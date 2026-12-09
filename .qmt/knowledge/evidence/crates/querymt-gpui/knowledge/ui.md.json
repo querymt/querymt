@@ -93,7 +93,7 @@
     },
     "row:crates/querymt-gpui/src/ui/mod.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae"
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea"
       },
       "text": "sha256-v1:a1eea2e3de897020361f634cda9a741827ef0ab9cc2cf1092217db3ae4cc7129"
     },
@@ -129,9 +129,9 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view.rs": "sha256-v1:48510b0f44ee312bb36b998644496e83bc6e28be5b047cd1d005e67cbf21f90e"
+        "crates/querymt-gpui/src/ui/session_view.rs": "sha256-v1:3a0c82637ec4c6b0b2dacc9536e6d3068a682d14114ffc91a13a3db84cf38add"
       },
-      "text": "sha256-v1:ffedb2dc62bcf9d3892f5afcc4d1cafa7f608afc9af2cddd62debf889452afb0"
+      "text": "sha256-v1:4aea6cf8494bc617a6ad4d3b9c087ed93bc9295577a2bc2eca9bf3fd53b7682b"
     },
     "row:crates/querymt-gpui/src/ui/session_view/tool_cards.rs": {
       "dependencies": {
@@ -141,9 +141,9 @@
     },
     "row:crates/querymt-gpui/src/ui/sidebar.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/sidebar.rs": "sha256-v1:81a2f4923eb987cc547d14612abab51d14dbb20e50bebb1a96a4efded7b48e47"
+        "crates/querymt-gpui/src/ui/sidebar.rs": "sha256-v1:1492924f91b2e3a1421c86b74ea4edb87ea4b7208e318b68ff1492a4eff6fc48"
       },
-      "text": "sha256-v1:2c3271b7dac9cca6ffb6bef0c5762bd4934bf749b5621adff7081b80e094e666"
+      "text": "sha256-v1:9039a5e9793d7e8d39ccc6a6ab3976703ec41ddd13f4a32e326cb4b0655751c7"
     },
     "row:crates/querymt-gpui/src/ui/start.rs": {
       "dependencies": {
@@ -169,7 +169,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -182,12 +182,12 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
       },
-      "text": "sha256-v1:4aefda9ab915013d426de2a9328efbdbaf22e097041ea2fe9e88db5c3faf6e1f"
+      "text": "sha256-v1:745a0aaf7b61466b1e88da0c61b03c67c3c9984de2b92a9e4c3c8e452cbea339"
     },
     "section:[\"UI shell, pages and the session pane\",\"Find in session\"]": {
       "dependencies": {
@@ -195,7 +195,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -208,7 +208,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -221,12 +221,12 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
       },
-      "text": "sha256-v1:6990f45a2e52434fe48db3d6c36146c880b1d5de5dc84f9d5f68a5a1efe29f9f"
+      "text": "sha256-v1:da85b139c8f5d43dcba1b3bef19f9ce580ff9bb70ebb317cb273633f53b69638"
     },
     "section:[\"UI shell, pages and the session pane\",\"Shared pieces\"]": {
       "dependencies": {
@@ -234,7 +234,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -247,12 +247,12 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
       },
-      "text": "sha256-v1:1989b7b9dc4dd3b92239eedddeffddcc6ea03728f509eca78a4f2aacd7a08558"
+      "text": "sha256-v1:cb3225931b1d8f64a404f0407771f36cab6278d94aec80ceb09acbd5f0062d49"
     },
     "section:[\"UI shell, pages and the session pane\",\"Theme and palette\"]": {
       "dependencies": {
@@ -260,7 +260,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -273,7 +273,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -286,7 +286,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -299,7 +299,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
@@ -312,7 +312,7 @@
         "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8",
         "crates/querymt-gpui/src/ui/diff_view.rs": "sha256-v1:44aed918bee2854579a0cb07eb5f08b0a1ecf2d9cdc3e645d8542c89f3837b3e",
         "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:b092578d165cc70f",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:0a3e069f8d4b8077724d415d7dae3eca08a5374cd001e3b967fc80b67f013aae",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:42ada2b7e71b2e4a752bc47dfd3ad3912444f5a3d2c9af3ed34b5030ff93e3ea",
         "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:b7b071b8e934dc78535cae1c9b6551c4044c4bb7eee9125b3823cd1601adaf49",
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:6c81d35b66d89685506d35ac2c4cdedd8fd1e54c03fadcf67f5e7b8f81b0de35",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
