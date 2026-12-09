@@ -22,6 +22,7 @@ pub mod authoring;
 pub mod commands;
 pub mod dispatch;
 pub mod host;
+pub mod list_view;
 pub mod matching;
 pub mod plan;
 pub mod show;

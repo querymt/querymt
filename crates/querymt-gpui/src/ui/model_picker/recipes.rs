@@ -1195,7 +1195,8 @@ impl ModelPicker {
                 let mut card = v_flex().p_3().gap_1p5().child(
                     h_flex()
                         .gap_2()
-                        .child(div().font_semibold().truncate().child(data.title.clone()))
+                        // The whole title: a pasted recipe's is read here before it is added.
+                        .child(div().min_w_0().font_semibold().child(data.title.clone()))
                         .when(data.status == "experimental", |el| {
                             el.child(tag("Experimental", p.warn))
                         })
@@ -1502,15 +1503,12 @@ impl ModelPicker {
                 .child(div().flex_1().min_w_0().child(text))
         };
         let saved = text("/origin") == "saved";
+        // The details show everything in full: text wraps, nothing is cut with an ellipsis.
         let mut head = v_flex().p_3().gap_1p5().child(
             h_flex()
                 .gap_2()
-                .child(
-                    div()
-                        .font_semibold()
-                        .truncate()
-                        .child(text("/recipe/title")),
-                )
+                .items_start()
+                .child(div().min_w_0().font_semibold().child(text("/recipe/title")))
                 .child(tag(&text("/recipe/status"), p.dim)),
         );
         let row_model = self.recipe_of_key(&details.key, cx);
@@ -1541,6 +1539,7 @@ impl ModelPicker {
             h_flex()
                 .id(kit::keyed("recipe-variant", ix.to_string()))
                 .gap_3()
+                .items_start()
                 .px_2p5()
                 .py_1p5()
                 .rounded(px(8.))
@@ -1551,9 +1550,9 @@ impl ModelPicker {
                         .flex_none()
                         .text_sm()
                         .font_semibold()
-                        .truncate()
                         .child(name),
                 )
+                // What a variant changes can be long (`a = 1, b = 2, ...`): it wraps.
                 .child(
                     div()
                         .flex_1()
@@ -1561,7 +1560,6 @@ impl ModelPicker {
                         .text_xs()
                         .text_color(p.dim)
                         .font_family(mono.clone())
-                        .truncate()
                         .child(changes),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {

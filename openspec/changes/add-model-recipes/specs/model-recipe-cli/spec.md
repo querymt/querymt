@@ -184,16 +184,16 @@ When `qmt` runs on a provider whose type has the base `llama_cpp`, with a model 
 - **THEN** no recipe is applied
 
 ### Requirement: Listing recipes
-`qmt recipes list` (also plain `qmt recipes`) SHALL print one line per saved or catalog recipe with its id, title, model file, size, state (`ready` or `not downloaded`), fit and origin. Recipes whose fit is `no` SHALL be left out unless `--all` is given. Stale catalogs SHALL be refreshed first, waiting at most 5 seconds for each; on a failed fetch the local copy is listed and a note is printed to stderr. `--json` SHALL print the same data as a JSON array.
+`qmt recipes list` (also plain `qmt recipes`) SHALL print a table with a header and one line per saved or catalog recipe, with its id, title, size and state (`ready` or `not downloaded`). Recipes whose fit is `no` SHALL be left out unless `--all` is given. Stale catalogs SHALL be refreshed first, waiting at most 5 seconds for each; on a failed fetch the local copy is listed and a note is printed to stderr. `--json` SHALL print every fact, the model file included, as a JSON array.
 
 #### Scenario: Default list
 - **GIVEN** three recipes, one of which does not fit this machine
 - **WHEN** the user runs `qmt recipes`
-- **THEN** two recipes are listed, and a last line says one more is hidden and names `--all`
+- **THEN** a header and two recipes are listed, and a note below the table says one more is hidden and names `--all`
 
 #### Scenario: List everything
 - **WHEN** the user runs `qmt recipes list --all`
-- **THEN** all three recipes are listed, the third with its fit shown as `no`
+- **THEN** all three recipes are listed, a `FIT` column is shown, and the third says `does not fit`
 
 #### Scenario: Catalog host unreachable
 - **GIVEN** a stale catalog whose host is unreachable
@@ -204,6 +204,31 @@ When `qmt` runs on a provider whose type has the base `llama_cpp`, with a model 
 - **GIVEN** a file in the saved recipes folder that is not a valid recipe
 - **WHEN** the user runs `qmt recipes list`
 - **THEN** the valid recipes are listed and a warning on stderr names the file and the cause
+
+### Requirement: The list leaves out what does not tell recipes apart
+A column that would say the same on every line SHALL be left out of the list: the provider type (`TYPE`) when every recipe is for the same type, the origin (`FROM`) when every recipe comes from the same place, and the fit (`FIT`) unless a recipe is known not to fit. Below the table, after a blank line, a note SHALL name how many recipes are hidden and `--all` (when any is), and a hint SHALL say how to run a recipe.
+
+#### Scenario: A column that is the same everywhere is left out
+- **GIVEN** three saved recipes for `llama_cpp`
+- **WHEN** the user runs `qmt recipes`
+- **THEN** the table has no `TYPE` and no `FROM` column
+
+#### Scenario: Recipes from two places
+- **GIVEN** a saved recipe and a catalog recipe
+- **WHEN** the user runs `qmt recipes`
+- **THEN** a `FROM` column names `saved` and the catalog
+
+### Requirement: The list fits the terminal
+On a terminal the list SHALL shorten each title, with `…`, so that no line is wider than the terminal, and SHALL dim the header unless `NO_COLOR` is set. When output is piped nothing SHALL be shortened or dimmed.
+
+#### Scenario: A long title on a narrow terminal
+- **GIVEN** a recipe whose title is wider than the terminal leaves room for
+- **WHEN** the user runs `qmt recipes` on that terminal
+- **THEN** the title is cut with `…`, the state stays whole and no line is wider than the terminal
+
+#### Scenario: Piped output
+- **WHEN** the user runs `qmt recipes | cat`
+- **THEN** every title is whole and the output holds no escape sequences
 
 ### Requirement: Showing a recipe
 `qmt recipes show <reference>` SHALL print the recipe without saving or downloading: title, id, status, origin and source, model files with their repository, size, state, requirements with the fit and its reason, the options it sets, each variant with the options it changes, caveats and measured results. `--json` SHALL print the same as one JSON object.
@@ -217,12 +242,12 @@ When `qmt` runs on a provider whose type has the base `llama_cpp`, with a model 
 - **THEN** the command fails with an error naming `config.system`
 
 ### Requirement: Provider facts in list and show
-`qmt recipes list` SHALL show each recipe's provider type, and `--json` SHALL carry it as `provider_type`. `qmt recipes show` SHALL print the provider type, the pin and whether it is trusted, and for each provider that runs the recipe its name and whether its build supports the recipe, with the reason when not. The summary printed before a question SHALL name the provider type and the provider the recipe will run on.
+`qmt recipes list` SHALL show each recipe's provider type whenever the listed recipes are not all for the same type, and `--json` SHALL always carry it as `provider_type`. `qmt recipes show` SHALL print the provider type, the pin and whether it is trusted, and for each provider that runs the recipe its name and whether its build supports the recipe, with the reason when not. The summary printed before a question SHALL name the provider type and the provider the recipe will run on.
 
 #### Scenario: List shows the provider type
 - **GIVEN** a recipe for `llama_cpp` and a recipe for `llama_cpp+club3090`
 - **WHEN** the user runs `qmt recipes list`
-- **THEN** each line shows its recipe's provider type
+- **THEN** a `TYPE` column shows each recipe's provider type
 
 #### Scenario: Show names the providers that run it
 - **GIVEN** providers `llama_cpp` and `fubar` both run recipe `qwen4-q4`, and `fubar` does not accept one of its options

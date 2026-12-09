@@ -11,6 +11,7 @@ use querymt_recipes::machine::{Fit, fit};
 use querymt_recipes::provider::Pins;
 use serde_json::{Value, json};
 
+use super::list_view::{self, FitText, Layout, ListRow};
 use super::plan::ProviderLoader;
 use super::show::{RunsOn, details, details_json, human_bytes, provider_json, provider_section};
 use super::step::{Action, PinAction, StepIo, StepOutcome, run_step};
@@ -46,6 +47,10 @@ pub async fn refresh_stale(env: &Env, wait: Duration, err: &mut dyn Write) {
 pub struct ListArgs {
     pub all: bool,
     pub json: bool,
+    /// Columns of the terminal the table is printed on; `None` shortens nothing.
+    pub width: Option<usize>,
+    /// Dim the table's header.
+    pub color: bool,
 }
 
 fn origin_name(origin: &Origin) -> String {
@@ -122,34 +127,36 @@ pub async fn list(
         writeln!(out, "{}", serde_json::to_string_pretty(&array)?)?;
         return Ok(());
     }
-    let table: Vec<[String; 8]> = rows
+    let table: Vec<ListRow> = rows
         .iter()
-        .map(|r| {
-            [
-                r.id.clone(),
-                r.title.clone(),
-                r.provider_type.clone(),
-                r.file.clone(),
-                r.size.map(human_bytes).unwrap_or_else(|| "-".into()),
-                r.state.to_string(),
-                r.fit.as_str().to_string(),
-                r.origin.clone(),
-            ]
+        .map(|r| ListRow {
+            id: r.id.clone(),
+            title: r.title.clone(),
+            provider_type: r.provider_type.clone(),
+            size: r.size.map(human_bytes),
+            state: r.state,
+            fit: match r.fit {
+                Fit::Yes => FitText::Fits,
+                Fit::No(_) => FitText::DoesNotFit,
+                Fit::Unknown => FitText::Unknown,
+            },
+            origin: r.origin.clone(),
         })
         .collect();
-    let mut widths = [0usize; 8];
-    for row in &table {
-        for (i, cell) in row.iter().enumerate() {
-            widths[i] = widths[i].max(cell.chars().count());
-        }
-    }
-    for row in &table {
-        let line: Vec<String> = row
-            .iter()
-            .enumerate()
-            .map(|(i, cell)| format!("{cell:<width$}", width = widths[i]))
-            .collect();
-        writeln!(out, "{}", line.join("  ").trim_end())?;
+    write!(
+        out,
+        "{}",
+        list_view::render(
+            &table,
+            Layout {
+                width: args.width,
+                color: args.color,
+            }
+        )
+    )?;
+    // A blank line sets the notes apart from the table.
+    if !table.is_empty() {
+        writeln!(out)?;
     }
     if hidden > 0 {
         writeln!(
@@ -158,6 +165,12 @@ pub async fn list(
             if hidden == 1 { " is" } else { "s are" },
             if hidden == 1 { "it does" } else { "they do" },
             if hidden == 1 { "it" } else { "them" },
+        )?;
+    }
+    if !table.is_empty() {
+        writeln!(
+            out,
+            "Run one with `qmt -r <id>`; see its details with `qmt recipes show <id>`."
         )?;
     }
     Ok(())

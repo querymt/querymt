@@ -25,7 +25,7 @@ use spinners::{Spinner, Spinners};
 use std::pin::Pin;
 use std::{
     borrow::Cow,
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
 };
 
 #[derive(Helper, Completer, Hinter, Validator)]
@@ -698,6 +698,63 @@ mod tests {
         assert!(displayed_text);
         assert!(execute_tools);
     }
+
+    struct FakeStdin {
+        terminal: bool,
+        data: io::Cursor<Vec<u8>>,
+    }
+
+    impl Read for FakeStdin {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            assert!(!self.terminal, "a terminal must not be read");
+            self.data.read(buf)
+        }
+    }
+
+    impl MaybeTerminal for FakeStdin {
+        fn is_terminal_input(&self) -> bool {
+            self.terminal
+        }
+    }
+
+    #[test]
+    fn a_terminal_is_not_read_for_piped_input() {
+        let mut stdin = FakeStdin {
+            terminal: true,
+            data: io::Cursor::new(b"never read".to_vec()),
+        };
+        assert!(read_piped_input(&mut stdin).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pipe_is_read_to_the_end() {
+        let mut stdin = FakeStdin {
+            terminal: false,
+            data: io::Cursor::new(b"piped".to_vec()),
+        };
+        assert_eq!(read_piped_input(&mut stdin).unwrap(), b"piped");
+    }
+}
+
+/// What was piped in. A terminal has nothing piped: reading it would wait for Ctrl+D, which
+/// made `qmt "hello"` hang until the user ended the input.
+fn read_piped_input<R: Read + MaybeTerminal>(stdin: &mut R) -> io::Result<Vec<u8>> {
+    let mut input = Vec::new();
+    if !stdin.is_terminal_input() {
+        stdin.read_to_end(&mut input)?;
+    }
+    Ok(input)
+}
+
+/// Whether an input is a terminal, so that tests can stand in for stdin.
+trait MaybeTerminal {
+    fn is_terminal_input(&self) -> bool;
+}
+
+impl MaybeTerminal for io::Stdin {
+    fn is_terminal_input(&self) -> bool {
+        self.is_terminal()
+    }
 }
 
 /// Handle piped input or single-shot chat
@@ -707,8 +764,7 @@ pub async fn chat_pipe(
     prompt: Option<&String>,
     tool_config: &ToolConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut input = Vec::new();
-    io::stdin().read_to_end(&mut input)?;
+    let input = read_piped_input(&mut io::stdin())?;
 
     let prompt = if let Some(p) = prompt {
         p.clone()

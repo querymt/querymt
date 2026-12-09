@@ -305,8 +305,10 @@ pub fn try_setup_telemetry_with_layers(
     } else {
         "error"
     };
-    let console_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(default_console_filter));
+    let console_filter = console_filter(
+        std::env::var(EnvFilter::DEFAULT_ENV).ok().as_deref(),
+        default_console_filter,
+    );
     let writer: BoxMakeWriter = if config.use_stderr {
         BoxMakeWriter::new(std::io::stderr)
     } else {
@@ -377,22 +379,53 @@ pub fn try_setup_telemetry_with_layers(
     Ok(None)
 }
 
+/// Whether a filter string has a directive for `name` (or a module under it).
+fn names_target(level: &str, name: &str) -> bool {
+    level.split(',').map(str::trim).any(|directive| {
+        let target = directive
+            .split(['=', '['])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        target == name
+            || target
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with("::"))
+    })
+}
+
+/// Targets of the Hugging Face download stack. At `info` they log every byte-range request of a
+/// transfer, which buried the console of an agent that was downloading a model (and kept going
+/// after the download was cancelled).
+const DOWNLOAD_QUIET_TARGETS: [&str; 6] = [
+    "xet_client",
+    "xet_data",
+    "xet_runtime",
+    "xet_core_structures",
+    "hf_xet",
+    "hf_hub",
+];
+
+/// The console filter: `RUST_LOG` when it is set and valid, else `default`. The download stack
+/// is limited to `warn` unless `RUST_LOG` names it.
+fn console_filter(rust_log: Option<&str>, default: &str) -> EnvFilter {
+    let Some(user) = rust_log.filter(|v| !v.trim().is_empty()) else {
+        return EnvFilter::new(default);
+    };
+    let quiet: String = DOWNLOAD_QUIET_TARGETS
+        .iter()
+        .filter(|target| !names_target(user, target))
+        .map(|target| format!("{target}=warn,"))
+        .collect();
+    EnvFilter::try_new(format!("{quiet}{user}"))
+        .or_else(|_| EnvFilter::try_new(user))
+        .unwrap_or_else(|_| EnvFilter::new(default))
+}
+
 fn telemetry_trace_filter(level: &str) -> EnvFilter {
     use tracing_subscriber::filter::LevelFilter;
 
-    let names_target = |name: &str| {
-        level.split(',').map(str::trim).any(|directive| {
-            let target = directive
-                .split(['=', '['])
-                .next()
-                .unwrap_or_default()
-                .trim();
-            target == name
-                || target
-                    .strip_prefix(name)
-                    .is_some_and(|rest| rest.starts_with("::"))
-        })
-    };
+    let names_target = |name: &str| names_target(level, name);
     let global_level = level
         .split(',')
         .filter_map(|directive| directive.trim().parse::<LevelFilter>().ok())
@@ -644,6 +677,49 @@ mod tests {
                     tracing::enabled!(target: "kameo::actor::kind", tracing::Level::INFO),
                     "{level}"
                 );
+            });
+        }
+    }
+
+    #[test]
+    fn console_limits_the_download_stack_to_warnings() {
+        for rust_log in ["info", "debug", "info,other=trace"] {
+            let subscriber =
+                tracing_subscriber::registry().with(console_filter(Some(rust_log), "error"));
+            tracing::subscriber::with_default(subscriber, || {
+                assert!(
+                    !tracing::enabled!(target: "xet_client::cas_client::retry_wrapper", tracing::Level::INFO),
+                    "{rust_log}"
+                );
+                assert!(
+                    tracing::enabled!(target: "xet_client::cas_client", tracing::Level::WARN),
+                    "{rust_log}"
+                );
+                assert!(
+                    tracing::enabled!(target: "querymt_agent_runtime", tracing::Level::INFO),
+                    "{rust_log}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn console_applies_a_directive_that_names_the_download_stack() {
+        let subscriber = tracing_subscriber::registry()
+            .with(console_filter(Some("info,xet_client=debug"), "error"));
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(tracing::enabled!(target: "xet_client::common", tracing::Level::DEBUG));
+            assert!(!tracing::enabled!(target: "hf_hub", tracing::Level::INFO));
+        });
+    }
+
+    #[test]
+    fn console_without_rust_log_uses_the_default() {
+        for rust_log in [None, Some(""), Some("  ")] {
+            let subscriber = tracing_subscriber::registry().with(console_filter(rust_log, "error"));
+            tracing::subscriber::with_default(subscriber, || {
+                assert!(!tracing::enabled!(target: "other", tracing::Level::WARN));
+                assert!(tracing::enabled!(target: "other", tracing::Level::ERROR));
             });
         }
     }

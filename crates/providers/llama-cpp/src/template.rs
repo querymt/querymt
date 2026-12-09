@@ -25,12 +25,65 @@ static MINIJINJA_ENV: LazyLock<Environment<'static>> = LazyLock::new(|| {
         },
     );
     env.add_function("strftime_now", strftime_now);
+    env.add_filter("tojson", tojson);
     env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
     env
 });
 
 fn strftime_now(format: String) -> String {
     chrono::Local::now().format(&format).to_string()
+}
+
+/// `tojson` as chat templates call it. They are written for Hugging Face's Jinja, whose
+/// `tojson` takes the arguments of Python's `json.dumps`; minijinja's takes only `indent` and
+/// rejects the rest (`unknown keyword argument 'ensure_ascii'`), which failed every prompt of a
+/// model whose template passes one.
+///
+/// `ensure_ascii=true` escapes non-ASCII characters; Hugging Face's filter defaults to `false`,
+/// so does this one. `sort_keys` and `separators` are accepted and ignored: the key order is
+/// the order of the context, and the separators are minijinja's.
+fn tojson(
+    value: &minijinja::Value,
+    indent: Option<minijinja::Value>,
+    kwargs: minijinja::value::Kwargs,
+) -> Result<minijinja::Value, minijinja::Error> {
+    let ensure_ascii: Option<bool> = kwargs.get("ensure_ascii")?;
+    let _sort_keys: Option<bool> = kwargs.get("sort_keys")?;
+    let _separators: Option<minijinja::Value> = kwargs.get("separators")?;
+    let indent = match indent {
+        Some(indent) => Some(indent),
+        None => kwargs.get::<Option<minijinja::Value>>("indent")?,
+    };
+    kwargs.assert_all_used()?;
+    let forwarded: Vec<(&str, minijinja::Value)> = indent
+        .map(|indent| ("indent", indent))
+        .into_iter()
+        .collect();
+    let json =
+        minijinja::filters::tojson(value, None, minijinja::value::Kwargs::from_iter(forwarded))?;
+    if ensure_ascii != Some(true) {
+        return Ok(json);
+    }
+    Ok(minijinja::Value::from_safe_string(escape_non_ascii(
+        json.as_str().unwrap_or_default(),
+    )))
+}
+
+/// `text` with every non-ASCII character written as `\uXXXX` (a surrogate pair above the BMP),
+/// as `json.dumps(ensure_ascii=True)` does.
+fn escape_non_ascii(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            out.push(ch);
+        } else {
+            let mut units = [0u16; 2];
+            for unit in ch.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -465,6 +518,57 @@ mod tests {
             reasoning_effort,
             reasoning_preservation: ReasoningPreservationContext::new(preserve_reasoning),
         }
+    }
+
+    fn render_tools(template: &str, tools: Value) -> String {
+        render_template_source(template, &context(true, None, Some(tools), None)).unwrap()
+    }
+
+    #[test]
+    fn tojson_accepts_the_arguments_of_python_json_dumps() {
+        // The MiMo template: it failed with "unknown keyword argument 'ensure_ascii'".
+        let tools = serde_json::json!([{"name": "grüße"}]);
+        let out = render_tools(
+            "{{ tools[0]|tojson(ensure_ascii=False) }}|{{ tools[0]|tojson(ensure_ascii=False, \
+             sort_keys=True, separators=(',', ':')) }}",
+            tools,
+        );
+        assert_eq!(
+            out, "{\"name\": \"grüße\"}|{\"name\": \"grüße\"}",
+            "non-ASCII stays as written"
+        );
+    }
+
+    #[test]
+    fn tojson_escapes_non_ascii_only_when_asked() {
+        let tools = serde_json::json!([{"name": "é😀"}]);
+        let out = render_tools(
+            "{{ tools[0]|tojson(ensure_ascii=True) }}|{{ tools[0]|tojson }}",
+            tools,
+        );
+        assert_eq!(
+            out,
+            "{\"name\": \"\\u00e9\\ud83d\\ude00\"}|{\"name\": \"é😀\"}"
+        );
+    }
+
+    #[test]
+    fn tojson_keeps_indent_as_an_argument_or_a_keyword() {
+        let tools = serde_json::json!([{"a": 1}]);
+        let positional = render_tools("{{ tools[0]|tojson(2) }}", tools.clone());
+        let keyword = render_tools("{{ tools[0]|tojson(indent=2, ensure_ascii=False) }}", tools);
+        assert_eq!(positional, "{\n  \"a\": 1\n}");
+        assert_eq!(keyword, positional);
+    }
+
+    #[test]
+    fn tojson_still_rejects_an_unknown_argument() {
+        let err = render_template_source(
+            "{{ tools|tojson(nonsense=1) }}",
+            &context(true, None, Some(serde_json::json!([])), None),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("nonsense"), "{err}");
     }
 
     #[test]

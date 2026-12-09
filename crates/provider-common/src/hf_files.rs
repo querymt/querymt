@@ -150,9 +150,48 @@ where
     Ok(paths)
 }
 
+/// Worker threads of the runtime one download runs on.
+const DOWNLOAD_WORKER_THREADS: usize = 4;
+
+/// Shuts its runtime down without waiting when dropped, which is safe in an async context.
+struct IsolatedRuntime(Option<tokio::runtime::Runtime>);
+
+impl Drop for IsolatedRuntime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// Run `work` on a runtime of its own, and stop everything it started when the returned future
+/// is dropped.
+///
+/// Dropping a future does not stop what it spawned. Hugging Face's client hands a transfer to
+/// background tasks (the byte ranges and a progress poller) that run on until the transfer ends,
+/// so a cancelled download kept fetching, kept logging, and sent progress of the old download
+/// into a new one. Those tasks live on this runtime, and dropping it ends them.
+async fn run_isolated<T, F>(work: F) -> Result<T, ModelRefError>
+where
+    T: Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+{
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(DOWNLOAD_WORKER_THREADS)
+        .thread_name("qmt-hf-download")
+        .enable_all()
+        .build()
+        .map_err(|e| ModelRefError::Download(format!("cannot start the download runtime: {e}")))?;
+    let task = runtime.spawn(work);
+    let _stop = IsolatedRuntime(Some(runtime));
+    task.await
+        .map_err(|e| ModelRefError::Download(format!("the download stopped: {e}")))
+}
+
 /// Download `files` from Hugging Face into the cache, one after the other, with one aggregated
 /// progress. `revision` applies to files that name none. A file already cached (when no revision
-/// is asked for) is not fetched again. Dropping the returned future cancels the download.
+/// is asked for) is not fetched again. Dropping the returned future cancels the download: the
+/// transfer stops, not only the wait for it.
 pub async fn download_hf_files(
     files: &[HfFileRef],
     revision: Option<&str>,
@@ -166,6 +205,14 @@ pub async fn download_hf_files(
             _ => file.clone(),
         })
         .collect();
+    run_isolated(download_cached_files(files, total_hint, progress)).await?
+}
+
+async fn download_cached_files(
+    files: Vec<HfFileRef>,
+    total_hint: Option<u64>,
+    progress: ProgressCallback,
+) -> Result<Vec<PathBuf>, ModelRefError> {
     download_files_with(&files, total_hint, progress, |file, report| async move {
         if file.revision.is_none()
             && let Some(path) = cached_hf_file(&file.repo, &file.file)
@@ -189,6 +236,42 @@ pub async fn download_hf_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn dropping_a_download_stops_the_tasks_it_spawned() {
+        let ticks = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&ticks);
+        let work = async move {
+            // Detached, as the transfer of the Hugging Face client is.
+            tokio::spawn(async move {
+                loop {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            std::future::pending::<()>().await
+        };
+        let outcome = tokio::time::timeout(Duration::from_millis(60), run_isolated(work)).await;
+        assert!(
+            outcome.is_err(),
+            "the work never ends, so the wait times out"
+        );
+        let at_cancel = ticks.load(Ordering::SeqCst);
+        assert!(at_cancel > 0, "the detached task ran");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            ticks.load(Ordering::SeqCst),
+            at_cancel,
+            "and stopped with the drop"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_isolated_run_returns_its_result() {
+        assert_eq!(run_isolated(async { 7 }).await.unwrap(), 7);
+    }
 
     fn event(downloaded: u64, total: Option<u64>) -> DownloadProgress {
         DownloadProgress {

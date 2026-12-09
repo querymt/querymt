@@ -95,13 +95,22 @@ async fn default_list() {
     let run = run_list(&fx, ListArgs::default()).await;
     run.result.unwrap();
     let lines: Vec<&str> = run.out.lines().collect();
-    assert_eq!(lines.len(), 3, "{}", run.out);
-    assert!(lines[0].starts_with("alpha") && lines[1].starts_with("beta"));
-    assert!(lines[0].contains("not downloaded") && lines[0].contains("saved"));
+    // The header, two recipes, a blank line, the note about the hidden one and the hint.
+    assert_eq!(lines.len(), 6, "{}", run.out);
+    assert!(lines[0].starts_with("ID") && lines[0].contains("STATE"));
+    assert!(lines[1].starts_with("alpha") && lines[2].starts_with("beta"));
+    assert!(lines[1].contains("not downloaded"), "{}", lines[1]);
     assert!(
-        lines[2].contains("1 more") && lines[2].contains("--all"),
+        lines[4].contains("1 more") && lines[4].contains("--all"),
         "{}",
-        lines[2]
+        lines[4]
+    );
+    assert!(lines[5].contains("qmt -r <id>"), "{}", lines[5]);
+    // Every recipe is saved and runs on llama_cpp: the columns that say so are left out.
+    assert!(
+        !run.out.contains("FROM") && !run.out.contains("TYPE"),
+        "{}",
+        run.out
     );
 }
 
@@ -112,17 +121,24 @@ async fn list_everything() {
         &fx,
         ListArgs {
             all: true,
-            json: false,
+            ..ListArgs::default()
         },
     )
     .await;
     run.result.unwrap();
     let lines: Vec<&str> = run.out.lines().collect();
-    assert_eq!(lines.len(), 3, "{}", run.out);
+    // The header, three recipes, a blank line and the hint.
+    assert_eq!(lines.len(), 6, "{}", run.out);
+    assert!(lines[0].contains("FIT"), "{}", lines[0]);
     assert!(
-        lines[2].starts_with("gamma") && lines[2].contains(" no "),
+        lines[3].starts_with("gamma") && lines[3].contains("does not fit"),
         "{}",
-        lines[2]
+        lines[3]
+    );
+    assert!(
+        !run.out.contains("more recipe"),
+        "nothing is hidden: {}",
+        run.out
     );
 
     let json = run_list(
@@ -130,6 +146,7 @@ async fn list_everything() {
         ListArgs {
             all: true,
             json: true,
+            ..ListArgs::default()
         },
     )
     .await;
@@ -149,7 +166,14 @@ async fn catalog_host_unreachable() {
     // No local copy: the catalog is stale, and its host does not answer.
     let run = run_list(&fx, ListArgs::default()).await;
     run.result.unwrap();
-    assert!(run.out.starts_with("carried"), "{}", run.out);
+    assert!(
+        run.out
+            .lines()
+            .nth(1)
+            .is_some_and(|l| l.starts_with("carried")),
+        "{}",
+        run.out
+    );
     assert!(run.err.contains("catalog `querymt`"), "{}", run.err);
 }
 
@@ -163,7 +187,14 @@ async fn invalid_saved_file() {
     .unwrap();
     let run = run_list(&fx, ListArgs::default()).await;
     run.result.unwrap();
-    assert!(run.out.starts_with("alpha"), "{}", run.out);
+    assert!(
+        run.out
+            .lines()
+            .nth(1)
+            .is_some_and(|l| l.starts_with("alpha")),
+        "{}",
+        run.out
+    );
     assert!(run.err.contains("broken.toml"), "{}", run.err);
     assert!(run.err.contains("title"), "the cause: {}", run.err);
 }
@@ -304,6 +335,7 @@ async fn list_shows_the_provider_type() {
     let run = run_list(&fx, ListArgs::default()).await;
     run.result.unwrap();
     let lines: Vec<&str> = run.out.lines().collect();
+    assert!(lines[0].contains("TYPE"), "two types: {}", run.out);
     let alpha = lines.iter().find(|l| l.starts_with("alpha")).unwrap();
     let beta = lines.iter().find(|l| l.starts_with("beta")).unwrap();
     assert!(
@@ -317,6 +349,7 @@ async fn list_shows_the_provider_type() {
         ListArgs {
             all: true,
             json: true,
+            ..ListArgs::default()
         },
     )
     .await;

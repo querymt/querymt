@@ -3,6 +3,8 @@
 use std::io::{IsTerminal, stdout};
 
 use anyhow::Result;
+use querymt::dynamic::PluginRegistryDynamicExt;
+use querymt::plugin::host::PluginRegistry;
 use serde_json::Value;
 
 use crate::cli_args::{RecipesCommands, SourcesCommands};
@@ -27,10 +29,25 @@ pub fn interactive() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
+/// The plugin registry a run builds, for `show` and `pull`: the same file (`--provider-config`)
+/// and the same loaders, so that native and wasm providers load as they do in a run. `None`
+/// when it cannot be built; the commands then go on without provider facts.
+async fn plugin_registry(provider_config: Option<String>) -> Option<PluginRegistry> {
+    let path = querymt_utils::providers::get_providers_config(provider_config)
+        .await
+        .map_err(|e| log::debug!("no providers config for recipes: {e}"))
+        .ok()?;
+    let registry = PluginRegistry::from_path(path)
+        .map_err(|e| log::debug!("providers config unreadable for recipes: {e}"))
+        .ok()?;
+    Some(registry.with_dynamic_loaders())
+}
+
 pub async fn run_recipes_command(
     command: Option<&RecipesCommands>,
     yes: bool,
     trust_provider: Option<String>,
+    provider_config: Option<String>,
 ) -> Result<()> {
     let env = Env::from_environment()?;
     let mut out = stdout().lock();
@@ -41,11 +58,19 @@ pub async fn run_recipes_command(
     });
     match command {
         RecipesCommands::List { all, json } => {
+            // On a terminal the table fits its width and dims its header; piped, it is whole.
+            let terminal = stdout().is_terminal();
+            let width = terminal
+                .then(|| terminal_size::terminal_size_of(std::io::stdout()))
+                .flatten()
+                .map(|(terminal_size::Width(columns), _)| usize::from(columns));
             commands::list(
                 &env,
                 ListArgs {
                     all: *all,
                     json: *json,
+                    width,
+                    color: terminal && std::env::var_os("NO_COLOR").is_none(),
                 },
                 &mut out,
                 &mut err,
@@ -57,7 +82,7 @@ pub async fn run_recipes_command(
             variant,
             json,
         } => {
-            let registry = querymt::plugin::host::PluginRegistry::from_default_config().ok();
+            let registry = plugin_registry(provider_config).await;
             let host = registry.as_ref().map(|registry| RegistryHost { registry });
             commands::show(
                 &env,
@@ -93,7 +118,7 @@ pub async fn run_recipes_command(
             let mut err_io = std::io::stderr();
             let terminal = interactive();
             // The registry is only needed for a recipe pinned to a provider build.
-            let registry = querymt::plugin::host::PluginRegistry::from_default_config().ok();
+            let registry = plugin_registry(provider_config).await;
             let host = registry.as_ref().map(|registry| RegistryHost { registry });
             let mut ask = Ask {
                 yes,

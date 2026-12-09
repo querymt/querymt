@@ -262,3 +262,48 @@
 - Contradicts a requirement or design decision: no
 - Status: resolved
 - Ruling: (1), (3) and (4) accepted; (2) resolved in review. (1) follows the spec's rule that an unsupported row has no action. (3) and (4) fill cases the spec leaves open and never trust or fetch without a user action. (2) contradicted design D12 ("The keyboard path, per the design guides") and the GPUI Kit accessibility checklist ("every action is reachable and operable by keyboard"): "Trust and continue" was mouse-only. Now the arrow keys choose between "Trust and continue" and "Cancel" (Cancel by default, so a repeated Enter meant for the row never trusts), the chosen button has the accent border, the action line names it, and Enter activates it. Tests `recipe_pins::pin_needs_confirmation` (Enter cancels by default) and `recipe_pins::pin_confirmation_with_the_keyboard`. Design D12 describes the four cases.
+
+## DEV-24: A cancelled download stops its transfer, because each download runs on its own runtime
+- Ref: tasks.md 4.1, 8.2; design D7 ("Cancel aborts the task"); model-recipe-sessions / Cancelling a download
+- Planned: cancelling aborts the download task, and dropping the `download_hf_files` future cancels the download.
+- Implemented: manual testing showed the transfer kept going after a cancel (the `hf-hub` client hands the transfer and a progress poller to background tasks that dropping the future does not stop), logging every range request. `download_hf_files` now runs the whole download on a runtime of its own (`run_isolated`, `crates/provider-common/src/hf_files.rs`) and shuts it down without waiting when the future is dropped, which ends those tasks. `querymt-utils` console filter limits `xet_client`, `xet_data`, `xet_runtime`, `xet_core_structures`, `hf_xet` and `hf_hub` to `warn` unless `RUST_LOG` names them.
+- Why: the design assumed that dropping the future cancels; it does not. A leaked transfer also wrote old progress into a new download of the same recipe.
+- Contradicts a requirement or design decision: no (it makes D7's cancel true)
+- Status: open
+- Ruling: pending review. Unit test `hf_files::tests::dropping_a_download_stops_the_tasks_it_spawned` covers the runtime; that the transfer of `hf-hub` stops with it is not covered offline and is checked by manual task 12.4 (cancel, then watch the console and the network).
+
+## DEV-25: `qmt recipes show` and `pull` build the registry as a run does
+- Ref: tasks.md 16.1; design D11
+- Planned: `show` and `pull` ask the registry for provider types.
+- Implemented: they built it with `PluginRegistry::from_default_config()`, which has no plugin loaders and ignores `--provider-config`, so native providers failed with "No registered loader for plugin type 'Native'". They now use the same path as a run (`get_providers_config` and `with_dynamic_loaders`).
+- Why: found in manual testing (10.4, 19.5).
+- Contradicts a requirement or design decision: no
+- Status: open
+- Ruling: pending review.
+
+## DEV-26: `qmt recipes list` is a table with a header and only the columns that differ
+- Ref: tasks.md 16.1; model-recipe-cli / Listing recipes, Provider facts in list and show
+- Planned: one line per recipe with id, title, model file, size, state, fit and origin (and the provider type).
+- Implemented: eight unlabelled columns wrapped on every normal terminal. The list is a table with a header (`ID`, `TITLE`, `SIZE`, `STATE`) that adds `TYPE`, `FROM` and `FIT` only when they tell recipes apart, shortens the title to the terminal width and dims the header on a terminal. The model file leaves the human list (it stays in `show` and `--json`). The spec, `docs/docs/cli/index.md` and the tests were updated.
+- Why: the output was unreadable in manual testing.
+- Contradicts a requirement or design decision: yes, the earlier text of "Listing recipes" and the scenario "List shows the provider type" (both rewritten in the same change)
+- Status: open
+- Ruling: pending review.
+
+## DEV-27: `qmt "<prompt>"` no longer waits for stdin on a terminal
+- Ref: tasks.md 10.4 (`qmt -r <id> "hello"`)
+- Planned: nothing; the behavior predates this change.
+- Implemented: `chat_pipe` read stdin to the end even with a prompt on the command line, so on a terminal `qmt -r tiny-qwen "hello"` waited for Ctrl+D. It reads stdin only when it is not a terminal. Not recipe-specific.
+- Why: it broke the documented way to run a recipe.
+- Contradicts a requirement or design decision: no
+- Status: open
+- Ruling: pending review.
+
+## DEV-28: llama.cpp chat templates may call `tojson` with the arguments of Python's `json.dumps`
+- Ref: seed catalog (`recipes/club-3090`), tasks.md 10.4
+- Planned: nothing; the provider's template environment predates this change.
+- Implemented: the catalog recipe `mimo9b-single-vision` failed every prompt with tools (`unknown keyword argument 'ensure_ascii'`) because its template calls `tojson(ensure_ascii=False)`. The template environment (`crates/providers/llama-cpp/src/template.rs`) now has a `tojson` that accepts `ensure_ascii` (escaping non-ASCII only when true), `indent`, and accepts and ignores `sort_keys` and `separators`.
+- Why: found in manual testing; a recipe that listed as supported could not run.
+- Contradicts a requirement or design decision: no
+- Status: open
+- Ruling: pending review. The catalog is not checked against each model's template; a recipe whose template needs another Python-only construct would still fail at the first prompt.

@@ -418,6 +418,7 @@ async fn run(
             command.as_ref(),
             args.yes,
             args.trust_provider.clone(),
+            args.provider_config.clone(),
         )
         .await?;
         return Ok(());

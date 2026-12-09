@@ -278,7 +278,7 @@ gets a recipe.
 
 | Command | What it does |
 |---------|--------------|
-| `qmt recipes` / `qmt recipes list [--all] [--json]` | One line per saved or catalog recipe: id, title, provider type, model file, size, state (`ready`, `not downloaded`), fit and origin. Recipes that do not fit are hidden without `--all`. Stale catalogs are refreshed first (at most 5 seconds each). |
+| `qmt recipes` / `qmt recipes list [--all] [--json]` | A table with one line per saved or catalog recipe: id, title, size and state (`ready`, `not downloaded`). A column is added only when it tells recipes apart: `TYPE` (provider type), `FROM` (origin), and `FIT` once a recipe is known not to fit. On a terminal long titles are shortened to the width. Recipes that do not fit are hidden without `--all`. `--json` carries every fact, including the model file. Stale catalogs are refreshed first (at most 5 seconds each). |
 | `qmt recipes show <ref> [--variant <id>] [--json]` | Print a recipe without saving or downloading it: its provider type, its pin and whether it is trusted, and each configured provider that runs it with whether that provider supports its options. |
 | `qmt recipes add <ref> [--replace]` | Print the summary, ask once, save. `--replace` replaces a different saved recipe with the same id. |
 | `qmt recipes pull <ref>` | Save the recipe if needed and download its missing files. |
