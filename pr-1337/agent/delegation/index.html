@@ -3266,7 +3266,8 @@ running: it waits for it, then hands the result to the model.</p>
 <p>While a delegate runs, the runtime watches its session. Every event it emits
 (streamed output, tool calls, tool progress) restarts a clock of
 <code>wait_timeout_secs</code>. When the delegate stays silent for that long, the
-delegation is cancelled (status <code>cancelled</code>, an isolated worktree is kept) and
+delegation is cancelled (status <code>cancelled</code>; what becomes of an isolated
+worktree is in the <code>reason</code>, see below) and
 the <code>delegation_cancelled</code> event carries a <code>reason</code>, for example
 <code>no delegate activity for 600s (wait_timeout_secs = 600); last event snapshot_start 600s ago</code>.
 The parent's wait message includes it. The last event named is whatever the
@@ -3283,13 +3284,23 @@ the tool runs.</p>
 <li>A tool call that is silent for longer than the limit is cancelled too. The
   built-in <code>shell</code> tool reports progress while a command runs, so a long quiet
   command (a build, a test run) does not count as silent; it is bounded by its
-  own <code>timeout_secs</code> instead (see <a href="../configuration/#shell-tool">Shell Tool</a>). Raise <code>wait_timeout_secs</code> if
-  an MCP tool of yours stays silent for longer. <code>0</code> turns the watchdog off.</li>
-<li>The <code>reason</code> also says what became of an isolated delegate's worktree. A
-  worktree with changes is kept, and the reason names the delegation to pass
-  as <code>handoff_from</code> to continue in it. A fresh worktree the delegate never
-  changed is removed, and the reason says a retry starts from a new one. A
-  worktree taken over by <code>handoff_from</code> is never removed.</li>
+  own <code>timeout_secs</code> instead (see <a href="../configuration/#shell-tool">Shell Tool</a>). The
+  shell tool reports progress every 10 seconds, so keep <code>wait_timeout_secs</code>
+  clearly above that (a few multiples of it at least): a limit at or just above
+  10 seconds can cancel a delegate before its first progress report. Raise
+  <code>wait_timeout_secs</code> if an MCP tool of yours stays silent for longer. <code>0</code> turns
+  the watchdog off.</li>
+<li>The <code>reason</code> also says what became of an isolated delegate's worktree, read
+  when the delegation ends. A worktree with changes, or one the cleanup could
+  not remove, is kept, and when it can be continued the reason names the
+  delegation to pass as <code>handoff_from</code>; otherwise (archived, failed, still being
+  provisioned or removed, without an owner, its checkout directory gone, or not
+  readable) it says why a handoff is not possible and names the workspace id. A fresh worktree the
+  delegate never changed (at its baseline, nothing uncommitted, untracked or
+  ignored) is removed if the cleanup succeeds within <code>cancel_grace_secs</code> of the
+  delegation being stopped (the time it takes to stop the delegate counts), and
+  the reason then says a retry starts from a new one. A worktree taken over by
+  <code>handoff_from</code> is never removed.</li>
 <li>A delegate that keeps emitting events is never cancelled by the watchdog.</li>
 </ul>
 <h3 id="parallel-delegations">Parallel Delegations</h3>
