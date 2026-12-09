@@ -1503,7 +1503,8 @@ fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div
         .font_family(mono.clone())
         .text_size(kit::mono_px_at(scale, 12.))
         .text_color(p.muted)
-        .child(text)
+        // An empty child would still take a line (an empty first row).
+        .when(!text.is_empty(), |el| el.child(text))
 }
 
 /// Height of each edit card's viewer: fitted to its diff, at most the
@@ -1561,6 +1562,7 @@ fn attaches_to_header(call: &ToolCall) -> bool {
         || is_shell(call)
         || is_read(call)
         || is_fetch(call)
+        || (!call.failed() && matches!(call.view(), ResultView::Search(_)))
         || (is_skill(call) && !call.failed() && SkillContent::parse(call.output()).is_some())
         || (!call.failed() && DelegateBrief::parse(call).is_some())
 }
@@ -2013,6 +2015,11 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
                 .children(more)
             },
         );
+    }
+    if !call.failed()
+        && let ResultView::Search(search) = call.view()
+    {
+        return tool_cards::search_attached(call, search, rc);
     }
     if is_shell(call) {
         // The header shows the command truncated; the full one heads the output.
@@ -9907,6 +9914,55 @@ mod tool_card_tests {
             super::tool_cards::occurrences("Foo(); fOO; foo", "foo", true),
             vec![0..3, 7..10, 12..15]
         );
+    }
+
+    #[test]
+    fn regex_search_marks_what_matched() {
+        use super::tool_cards::HitMarker;
+        let mut call = crate::session::ToolCall::new("t1");
+        call.set_input(Some(json!({"pattern": r#"5-hour|resets in|"Weekly""#})));
+        let marker = HitMarker::of(&call).expect("a regex");
+        assert_eq!(
+            marker.ranges(r#""five_hour" => "5-hour".into(), "Weekly""#),
+            vec![16..22, 32..40]
+        );
+        call.set_input(Some(json!({"pattern": "foo", "word_match": true, "case_insensitive": true, "fixed_strings": false, "include": "*.rs", "x": "fo."})));
+        // A literal stays a literal.
+        assert!(matches!(HitMarker::of(&call), Some(HitMarker::Literal(_))));
+        call.set_input(Some(
+            json!({"pattern": "fo+", "word_match": true, "case_insensitive": true}),
+        ));
+        let marker = HitMarker::of(&call).unwrap();
+        assert_eq!(marker.ranges("FOO food foo"), vec![0..3, 9..12]);
+        // Not this regex dialect: no marks rather than wrong ones.
+        call.set_input(Some(json!({"pattern": "(?<=a)b"})));
+        assert!(HitMarker::of(&call).is_none());
+    }
+
+    #[test]
+    fn search_paths_and_indent() {
+        use super::tool_cards::{common_indent, hit_path};
+        let mut call = crate::session::ToolCall::new("t1");
+        call.set_input(Some(json!({"pattern": "x", "path": "crates"})));
+        assert_eq!(
+            hit_path("gpui/src/a.rs", &call, "/w"),
+            "crates/gpui/src/a.rs"
+        );
+        call.set_input(Some(json!({"pattern": "x", "path": "/w/crates/"})));
+        assert_eq!(hit_path("a.rs", &call, "/w"), "crates/a.rs");
+        // A searched file is printed from the working directory.
+        call.set_input(Some(json!({"pattern": "x", "path": "src/a.rs"})));
+        assert_eq!(hit_path("src/a.rs", &call, "/w"), "src/a.rs");
+        call.set_input(Some(json!({"pattern": "x", "path": "."})));
+        assert_eq!(hit_path("src/a.rs", &call, "/w"), "src/a.rs");
+
+        assert_eq!(
+            common_indent(&["        a", "            b", "", "        c"]),
+            8
+        );
+        assert_eq!(common_indent(&["\t\ta", "\t b"]), 1);
+        assert_eq!(common_indent(&["a", "  b"]), 0);
+        assert_eq!(common_indent(&[]), 0);
     }
 
     fn reply(command: &str, arguments: &str, text: &str, code: Option<&str>) -> SessionView {

@@ -360,7 +360,8 @@ fn result_card(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
             )
         }
         ResultView::Json(json) => Some(json_card(call, json, copy_id, rc)),
-        ResultView::Search(search) => Some(search_card(call, search, copy_id, rc)),
+        // Attached to the row (`attaches_to_header`); kept for completeness.
+        ResultView::Search(search) => Some(search_attached(call, search, rc).into_any_element()),
         ResultView::Paths(paths) => Some(paths_card(call, paths, copy_id, rc)),
         // The shell's envelope from a tool that is not the shell (an MCP
         // tool, or kind `execute` under another name): the shell card's
@@ -607,19 +608,223 @@ pub(super) fn literal_query(call: &ToolCall) -> Option<LiteralQuery> {
     })
 }
 
-fn search_card(
-    call: &ToolCall,
-    search: &SearchView,
-    copy_id: SharedString,
-    rc: &RenderCtx,
-) -> AnyElement {
+/// What marks a hit: the literal, or the regex the tool searched with.
+pub(super) enum HitMarker {
+    Literal(LiteralQuery),
+    Regex(regex::Regex),
+}
+
+impl HitMarker {
+    /// The marker of `call`'s search: its literal (design D6), else its
+    /// pattern compiled as the tool did (`case_insensitive`, `word_match`).
+    /// `None` without a pattern or when it does not compile here.
+    pub(super) fn of(call: &ToolCall) -> Option<Self> {
+        if let Some(literal) = literal_query(call) {
+            return Some(Self::Literal(literal));
+        }
+        let input = call.input.as_ref()?;
+        let pattern = input.get("pattern")?.as_str().filter(|p| !p.is_empty())?;
+        let flag = |name: &str| {
+            input
+                .get(name)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        let source = if flag("word_match") {
+            format!(r"\b(?:{pattern})\b")
+        } else {
+            pattern.to_owned()
+        };
+        regex::RegexBuilder::new(&source)
+            .case_insensitive(flag("case_insensitive"))
+            .size_limit(1 << 20)
+            .build()
+            .ok()
+            .map(Self::Regex)
+    }
+
+    /// Byte ranges of the matches in `line`; empty matches are skipped.
+    pub(super) fn ranges(&self, line: &str) -> Vec<Range<usize>> {
+        match self {
+            Self::Literal(q) => occurrences(line, &q.text, q.insensitive),
+            Self::Regex(re) => re
+                .find_iter(line)
+                .map(|m| m.range())
+                .filter(|r| !r.is_empty())
+                .collect(),
+        }
+    }
+}
+
+/// The search heading: the pattern (or symbols), the options the row does not
+/// show as chips, and "Copy pattern". `None` without a pattern.
+fn search_heading(call: &ToolCall, rc: &RenderCtx) -> Option<Div> {
     let p = &rc.p;
-    let query = literal_query(call);
+    let input = call.input.as_ref()?;
+    let s = |key: &str| {
+        input
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let query = s("pattern")
+        .or_else(|| s("query"))
+        .map(str::to_owned)
+        .or_else(|| {
+            let symbols: Vec<&str> = input
+                .get("symbols")?
+                .as_array()?
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            (!symbols.is_empty()).then(|| symbols.join(", "))
+        })?;
+    let flag = |key: &str| {
+        input
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let count = |key: &str| {
+        input
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .filter(|n| *n > 0)
+    };
+    let mut chips: Vec<Div> = Vec::new();
+    if let Some(path) = s("path") {
+        let path = workspace_relative(path, &rc.cwd);
+        if path != "." && path != "./" {
+            chips.push(kit::icon_chip(IconName::Folder, path, p));
+        }
+    }
+    if let Some(include) = s("include") {
+        chips.push(kit::icon_chip(IconName::FileCode, include.to_owned(), p));
+    }
+    if let Some(kind) = s("file_type") {
+        chips.push(kit::chip(kind.to_owned(), p));
+    }
+    for (key, label) in [
+        ("fixed_strings", "literal"),
+        ("case_insensitive", "ignore case"),
+        ("word_match", "word"),
+    ] {
+        if flag(key) {
+            chips.push(kit::chip(label, p));
+        }
+    }
+    match (count("before_context"), count("after_context")) {
+        (Some(b), Some(a)) if a == b => chips.push(kit::chip(format!("±{a} lines"), p)),
+        (b, a) => {
+            chips.extend(b.map(|n| kit::chip(format!("−{n} lines"), p)));
+            chips.extend(a.map(|n| kit::chip(format!("+{n} lines"), p)));
+        }
+    }
+    if let Some(max) = count("max_results") {
+        chips.push(kit::chip(format!("max {max}"), p));
+    }
+    let copy = query.clone();
+    Some(card_heading(
+        "/",
+        h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(|| "search-pattern".into())
+                    .child(query),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_1()
+                    .font_weight(FontWeight::NORMAL)
+                    .debug_selector(|| "search-options".into())
+                    .children(chips),
+            )
+            .child(
+                kit::icon_button(
+                    SharedString::from(format!("search-copy-pattern-{}", call.id)),
+                    IconName::Copy,
+                    "Copy pattern",
+                )
+                .xsmall()
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                }),
+            ),
+        p,
+        &rc.mono,
+        rc.mono_scale,
+    ))
+}
+
+/// `file` as the workspace shows it: the tool prints paths under the searched
+/// directory, so that directory is put back in front (a searched file is
+/// printed from the working directory and left alone).
+pub(super) fn hit_path(file: &str, call: &ToolCall, cwd: &str) -> String {
+    let root = call
+        .input
+        .as_ref()
+        .and_then(|i| i.get("path"))
+        .and_then(serde_json::Value::as_str)
+        .map(|r| r.trim().trim_end_matches('/'))
+        .filter(|r| !r.is_empty() && *r != ".");
+    let joined = match root {
+        Some(root)
+            if !file.starts_with('/')
+                && !root.ends_with(file)
+                && !file.starts_with(&format!("{root}/")) =>
+        {
+            format!("{root}/{file}")
+        }
+        _ => file.to_owned(),
+    };
+    workspace_relative(&joined, cwd)
+}
+
+/// The whitespace every non-empty line of `texts` starts with, in bytes.
+pub(super) fn common_indent(texts: &[&str]) -> usize {
+    let mut lines = texts.iter().filter(|t| !t.trim().is_empty());
+    let Some(first) = lines.next() else {
+        return 0;
+    };
+    let indent = &first[..first.len() - first.trim_start().len()];
+    lines.fold(indent.len(), |n, line| {
+        line.bytes()
+            .zip(indent.bytes())
+            .take(n)
+            .take_while(|(a, b)| a == b)
+            .count()
+    })
+}
+
+/// Expanded search card, attached to its row like a shell card: the pattern
+/// and options, then one frame of hits grouped by file (shared indent
+/// removed, jumps between line numbers marked), then the tool's summary.
+pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let marker = HitMarker::of(call);
     let mark_bg = p.warn.opacity(0.3);
     let budget = line_cap(&call.id, rc.density.read_lines(), rc);
     let total: usize = search.files.iter().map(|f| f.hits.len()).sum();
     let mut left = budget;
-    let mut files = v_flex().gap_2().debug_selector(|| "search-hits".into());
+    let skip = |p: &Palette| {
+        div()
+            .w_full()
+            .pl(rems(0.4))
+            .text_color(p.dim.opacity(0.7))
+            .child("⋯")
+    };
+    let mut files = v_flex()
+        .w_full()
+        .gap_2()
+        .debug_selector(|| "search-hits".into());
     for (fi, file) in search.files.iter().enumerate() {
         if left == 0 {
             break;
@@ -631,8 +836,22 @@ fn search_card(
             .filter(|h| h.kind != HitKind::Gap)
             .map(|h| h.text.as_str())
             .collect();
+        // With context the lines are a snippet: keep their relative indent.
+        // Matches alone are scattered lines: each loses its own indent.
+        let context = shown.iter().any(|h| h.kind != HitKind::Match);
+        let indent = common_indent(&texts);
+        let dedented: Vec<&str> = texts
+            .iter()
+            .map(|t| {
+                if context {
+                    t.get(indent..).unwrap_or("")
+                } else {
+                    t.trim_start()
+                }
+            })
+            .collect();
         let lines = HighlightedLines::new(
-            &texts.join("\n"),
+            &dedented.join("\n"),
             language_for_path(&file.path).as_deref(),
             &rc.syntax,
         );
@@ -642,21 +861,24 @@ fn search_card(
             .max()
             .map_or(1, |n| n.to_string().len());
         let mut next = 0;
+        let mut previous: Option<u64> = None;
         let mut rows = v_flex().w_full();
         for hit in shown {
             if hit.kind == HitKind::Gap {
-                rows = rows.child(
-                    div()
-                        .w_full()
-                        .my_0p5()
-                        .border_t_1()
-                        .border_dashed()
-                        .border_color(p.border),
-                );
+                rows = rows.child(skip(p));
+                previous = None;
                 continue;
             }
-            let marks = match (&query, hit.kind == HitKind::Match) {
-                (Some(q), true) => occurrences(lines.line_text(next), &q.text, q.insensitive),
+            // Line numbers tell the jumps between bare matches.
+            if context
+                && let (Some(before), Some(line)) = (previous, hit.line)
+                && line > before + 1
+            {
+                rows = rows.child(skip(p));
+            }
+            previous = hit.line.or(previous);
+            let marks = match (&marker, hit.kind == HitKind::Match) {
+                (Some(m), true) => m.ranges(lines.line_text(next)),
                 _ => Vec::new(),
             };
             let line = lines.line_marked(next, &marks, Some(mark_bg));
@@ -666,13 +888,13 @@ fn search_card(
                 h_flex()
                     .w_full()
                     .items_start()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .flex_none()
                             .min_w(rems(0.65 * digits as f32))
                             .text_right()
-                            .text_color(p.dim)
+                            .text_color(if matched { p.muted } else { p.dim })
                             .child(hit.line.map(|n| n.to_string()).unwrap_or_default()),
                     )
                     .when_some(hit.label.clone(), |el, label| {
@@ -683,63 +905,93 @@ fn search_card(
                             .flex_1()
                             .min_w_0()
                             .text_color(if matched { p.text } else { p.muted })
+                            .when(!matched, |el| el.opacity(0.75))
                             .child(line),
                     ),
             );
         }
+        let path = hit_path(&file.path, call, &rc.cwd);
+        let (dir, name) = match path.rsplit_once('/') {
+            Some((dir, name)) => (format!("{dir}/"), name.to_owned()),
+            None => (String::new(), path.clone()),
+        };
         let count = file.matches();
         files = files.child(
             v_flex()
+                .w_full()
+                .gap_0p5()
+                .debug_selector(move || format!("search-file-{fi}"))
+                .when(fi > 0, |el| {
+                    el.pt_2().border_t_1().border_color(p.border.opacity(0.6))
+                })
                 .child(
                     h_flex()
+                        .w_full()
                         .gap_1p5()
-                        .text_xs()
-                        .child(kit::icon(IconName::FileCode, 13., p.dim))
+                        .child(kit::icon(file_icon(&name, false), 12., p.dim))
                         .child(
-                            div()
+                            h_flex()
+                                .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .font_family(rc.mono.clone())
-                                .text_color(p.text)
-                                .child(workspace_relative(&file.path, &rc.cwd)),
+                                .overflow_hidden()
+                                .child(div().min_w_0().truncate().text_color(p.dim).child(dir))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_semibold()
+                                        .text_color(p.text.opacity(0.88))
+                                        .child(name),
+                                ),
                         )
                         .child(div().flex_none().text_color(p.dim).child(format!(
                             "{count} {}",
                             if count == 1 { "match" } else { "matches" }
                         ))),
                 )
-                .child(
-                    framed(p, rc)
-                        .debug_selector(move || format!("search-file-{fi}"))
-                        .px_2()
-                        .py_1()
-                        .child(rows),
-                ),
+                .child(rows),
         );
     }
-    let summary = search.summary.clone();
-    titled(
-        copy_id,
-        "Result",
-        call.output().to_owned(),
-        v_flex()
-            .gap_1()
-            .child(files)
-            // The density's limit, expanded or not: `budget` only sets how
-            // many hits are drawn, so "Show fewer lines" stays once open.
-            .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
-            .when_some(summary, |el, s| {
-                el.child(
-                    div()
-                        .debug_selector(|| "search-summary".into())
-                        .text_xs()
-                        .text_color(if search.truncated { p.warn } else { p.dim })
-                        .child(s),
-                )
+    let block = flat_frame(p, &rc.mono, rc.mono_scale).child(files);
+    let copy = call.output().to_owned();
+    let footer = h_flex()
+        .w_full()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.dim)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .debug_selector(|| "search-summary".into())
+                .when(search.truncated, |el| el.text_color(p.warn))
+                .child(search.summary.clone().unwrap_or_else(|| {
+                    let n = search.files.len();
+                    format!("{n} {}", if n == 1 { "file" } else { "files" })
+                })),
+        )
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("search-copy-{}", call.id)),
+                IconName::Copy,
+                "Copy result",
+            )
+            .xsmall()
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
             }),
-        p,
-    )
-    .into_any_element()
+        );
+    v_flex()
+        .w_full()
+        .children(search_heading(call, rc))
+        .child(block)
+        // The density's limit, expanded or not: `budget` only sets how many
+        // hits are drawn, so "Show fewer lines" stays once open.
+        .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
+        .child(footer)
 }
 
 // ------------------------------------------------------------------- paths
