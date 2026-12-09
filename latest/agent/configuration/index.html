@@ -1822,6 +1822,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#shell-tool" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Shell Tool
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#tool-argument-handling" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3247,7 +3258,7 @@ codes, and the Rust/Python APIs.</p>
 <td><code>cancel_grace_secs</code></td>
 <td>integer</td>
 <td><code>5</code></td>
-<td>Zero or more, in seconds.</td>
+<td>Zero or more, in seconds. How long a cancelled delegation may take to stop before it is cut off; it is reported cancelled either way, unless it completed first.</td>
 </tr>
 <tr>
 <td><code>max_parallel</code></td>
@@ -4033,6 +4044,23 @@ sessions database, so a separate <code>--db</code> gets separate leases.</p>
 <a id="__codelineno-27-8" name="__codelineno-27-8"></a>&gt;<span class="w"> </span>/review<span class="w"> </span>HEAD<span class="w"> </span>--focus<span class="w"> </span>security
 </code></pre></div></td></tr></table></div>
 <p>For complete slash commands documentation, see <a href="../slash-commands/">Slash Commands Guide</a>.</p>
+<h2 id="shell-tool">Shell Tool</h2>
+<p>The built-in <code>shell</code> tool runs a command and returns <code>exit_code</code>, <code>stdout</code> and <code>stderr</code>.</p>
+<ul>
+<li><strong>Timeout.</strong> The optional <code>timeout_secs</code> argument (an integer of at least 1, default 1800) bounds one command. When it
+  expires the command and the processes it started are killed, and the call returns an ordinary result with the
+  output so far, <code>"timed_out": true</code> and a <code>note</code>. A hung command therefore ends by itself instead of holding a turn.</li>
+<li><strong>Progress.</strong> While a command runs, the tool reports <code>running 4m10s, 18 KB of output</code> every 10 seconds, whether or not
+  the command prints anything. These events are transient: clients show them, they are not stored and never reach the
+  model. They also keep the <a href="../delegation/#stalled-delegates">delegation watchdog</a> from mistaking a long quiet command
+  (a build, a test run) for a stalled delegate.</li>
+<li><strong>Long output.</strong> Output over <code>[agent.execution.tool_output]</code> <code>max_lines</code> or <code>max_bytes</code> keeps its <strong>end</strong>, not its
+  start: the model gets the exit status and the last lines of stdout and stderr, each led by a line saying how much
+  came before it. The two streams share the limits, and a short one leaves its share to the other. The complete output
+  is saved as plain text, one real line per output line, to the overflow file named in the notice, so <code>search_text</code>
+  and <code>read_tool</code> work on it. With <code>overflow_storage = "discard"</code> nothing is saved.</li>
+</ul>
+<p>Other tools keep the first lines of an over-long result.</p>
 <h2 id="tool-argument-handling">Tool Argument Handling</h2>
 <p>Builtin tool parameters use <code>snake_case</code> names everywhere. The edit tools were the
 only exception and were renamed in a single release:</p>
