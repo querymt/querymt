@@ -209,11 +209,15 @@ The provider SHALL accept `json_schema` (optional table: `name` string, `descrip
 - **THEN** responses are generated as free text
 
 ### Requirement: Streaming
-Streaming requests SHALL emit text deltas whose concatenation equals the text of the same response returned without streaming. A tool call SHALL be emitted as a tool-use start, its full arguments as one input delta and a tool-use completion. Every stream SHALL end with exactly one done chunk with the finish reason.
+Streaming requests SHALL emit text deltas. While every framework snapshot extends the text emitted before it, no delta SHALL repeat earlier text and the deltas SHALL concatenate to the non-streamed response text; a snapshot that does not extend it SHALL be handled as its scenario states. A tool call SHALL be emitted as a tool-use start, its full arguments as one input delta and a tool-use completion. Every stream SHALL end with exactly one done chunk with the finish reason.
 
 #### Scenario: Deltas reassemble the response
-- **WHEN** a streaming request generates a response
+- **WHEN** a streaming request generates a response and every snapshot extends the text emitted before it
 - **THEN** no text delta repeats earlier text, the concatenated deltas equal the final response text, and the stream ends with one done chunk with reason `Stop`
+
+#### Scenario: Snapshot that does not extend the emitted text
+- **WHEN** the framework yields a snapshot that does not extend the text already emitted
+- **THEN** the provider sends only the text past the common prefix as the next delta and logs a warning, deltas already sent are not retracted (so the concatenated deltas may differ from the final text), and the stream still ends with one done chunk
 
 #### Scenario: Streamed tool call
 - **WHEN** the model calls a tool during a streaming request
@@ -272,15 +276,15 @@ The provider SHALL accept an optional `spotlight` table with `scopes` (array of 
 - **THEN** creation fails with an error stating that Spotlight search requires macOS 27 or later
 
 ### Requirement: Spotlight search during generation
-With `spotlight` configured, the model SHALL be able to search the local Spotlight index within `scopes`, up to `limit` results per search, during generation; this tool SHALL run inside the provider and SHALL NOT appear as a function call. File paths or URLs the search returned SHALL be listed in order in the output extension `apple_fm.spotlight_sources`.
+With `spotlight` configured, the model SHALL be able to search the local Spotlight index during generation, up to `limit` results per search, without the search appearing as a function call. `scopes` SHALL be passed to the search but is advisory: the framework may not enforce it, so files outside the scopes may reach the model. `apple_fm.spotlight_sources` SHALL list each returned result once, in order, as its path or URL, or its file name when none is returned.
 
 #### Scenario: Answer grounded in local files
 - **WHEN** `spotlight.scopes = ["~/Documents"]` and the user asks `Which files mention the migration plan?`
-- **THEN** the response answers from indexed files, the output holds no function-call item for the search, and `apple_fm.spotlight_sources` lists the unique paths the search returned
+- **THEN** the response answers from indexed files, the output holds no function-call item for the search, and `apple_fm.spotlight_sources` lists each result the search returned once, as a path or URL, or as a file name when the framework returns no path
 
-#### Scenario: Search confined to scopes
-- **WHEN** a matching file exists only outside the configured scopes
-- **THEN** that file does not appear in `apple_fm.spotlight_sources`
+#### Scenario: Scopes are advisory
+- **WHEN** a Spotlight-enabled request asks about a matching file that exists only outside the configured scopes
+- **THEN** the request succeeds without a function-call item for the search, and if the framework returns that file it may reach the model and appear in `apple_fm.spotlight_sources`; the provider does not filter results by scope
 
 #### Scenario: Streaming requests carry no sources
 - **WHEN** a Spotlight-enabled request is streamed

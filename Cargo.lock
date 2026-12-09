@@ -14561,6 +14561,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "qmt-apple-fm"
+version = "0.6.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "log",
+ "querymt",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.2+spec-1.1.0",
+]
+
+[[package]]
 name = "qmt-codex"
 version = "0.6.0"
 dependencies = [

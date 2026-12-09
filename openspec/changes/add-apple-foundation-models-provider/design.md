@@ -58,6 +58,8 @@ uint32_t afm_shim_version(void);                              // checked at load
 
 The Swift side guarantees exactly one terminal event (`done` or `error`) per handle, including after `afm_cancel`.
 
+`afm_availability` also returns `context_size` (from `SystemLanguageModel.contextSize`, 4096 when the build SDK predates 26.4), which the provider reports as the chat capability `context_window` (DEV-9).
+
 Alternatives considered:
 - `swift-bridge` / `swift-rs`: typed bindings, but they add a codegen dependency and still need hand-written async bridging. JSON keeps both sides independently testable, and the payloads are small next to generation time.
 - An OpenAI-compatible sidecar process reused through `qmt-openai`: no linking, but a second process to supervise and package. The user chose the in-process plugin.
@@ -70,6 +72,7 @@ Alternatives considered:
 - Weak linking lets the plugin load on macOS 15. The shim checks `#available(macOS 26, *)` before touching the framework, which gives the "Plugin loads on older macOS" scenario.
 - Without `apple_fm_shim`, `src/ffi.rs` is replaced by `src/unavailable.rs`. That module answers availability with "needs macOS 26 or later on Apple silicon", so the "Provider creation fails on Linux" scenario holds.
 - `QMT_APPLE_FM_SKIP_SWIFT=1` lets clippy and the Linux-portable unit tests run on a Mac without Xcode 26.
+- As built (DEV-9): the macOS 14 deployment target comes from `platforms: [.macOS(.v14)]` in `Package.swift`, and the cdylib force-loads the static library and exports the six `afm_*` symbols (`-Wl,-force_load`, `-Wl,-exported_symbol`), without which the dylib does not carry them.
 
 **Spotlight gating.** A cargo feature `spotlight` passes `-Xswiftc -DAPPLE_FM_SPOTLIGHT`. Swift code under that condition also requires `canImport(_CoreSpotlight_FoundationModels)`. If the SDK lacks it, `build.rs` fails the build with a message naming the macOS 27 SDK, so a "spotlight" artifact never silently lacks Spotlight. Without the feature, a configured `spotlight` table fails creation as "not supported by this build".
 
@@ -89,6 +92,8 @@ crates/providers/apple-fm/src/
   provider.rs     AppleFmProvider: ChatProvider + LLMProvider (+ NotImplemented traits)
 ```
 
+As built (DEV-9): `bridge.rs` holds the events, the `Shim` trait, the trampoline and `Handle`, shared by `ffi.rs` and `unavailable.rs` so tests can substitute a fake shim (`testing.rs`); provider tests live in `tests.rs`; the factory lives in `lib.rs`.
+
 How a call is bridged:
 - `ffi::start` boxes a `futures::channel::mpsc::UnboundedSender<Event>` as `ctx`.
 - The `extern "C"` trampoline parses the JSON, sends it and wraps everything in `catch_unwind`. It frees `ctx` on the terminal event.
@@ -104,7 +109,7 @@ Each call builds `LanguageModelSession(model:tools:transcript:)` from the reques
 
 | querymt message | Transcript entry |
 |---|---|
-| system messages (joined with `\n\n`, in order) | `.instructions` (with tool definitions) |
+| system messages (joined with `\n\n`, in order; they arrive as the `system` config key, see below) | `.instructions` (with tool definitions) |
 | user text | `.prompt` |
 | assistant text | `.response` |
 | assistant function call (`id`, `name`, `arguments`) | `.toolCalls` (`Transcript.ToolCall(id:toolName:arguments:)`) |
@@ -112,9 +117,27 @@ Each call builds `LanguageModelSession(model:tools:transcript:)` from the reques
 | assistant reasoning | omitted |
 | image/audio/binary | rejected in Rust before the FFI call |
 
+System prompts (DEV-6): `ChatRole` has only `User` and `Assistant`, so a querymt conversation carries no system messages; the builder's `system()` reaches providers as the config key `system` (as in `qmt-llama-cpp`). The provider therefore accepts an optional `system` key (string, structured part or array, parsed with `querymt::params::deserialize_system_vec`) and uses its entries, joined with `\n\n` in order, as the instructions. It is not a separate instructions setting; it is how querymt delivers system messages.
+
 The final user or tool-result message is not put in the transcript. It is sent through `respond(to:)` or `streamResponse(to:)`; a trailing tool result is sent as its output entry plus an empty continuation prompt. Rust does the validation: it rejects an empty history, a trailing assistant message, orphan tool results and media. It sends the shim a flat, already-validated turn list.
 
-Fallback: if the spike (task 1.1) shows the SDK does not expose public `Transcript.*` initializers, the shim renders earlier turns into the instructions as tagged text. Tool calls become `<tool_call id name>{json}</tool_call>` and outputs become `<tool_output id>…</tool_output>`. That still satisfies the replay requirements at lower fidelity; it is chosen at build time and documented.
+Fallback: if the SDK did not expose public `Transcript.*` initializers, the shim would render earlier turns into the instructions as tagged text. Tool calls would become `<tool_call id name>{json}</tool_call>` and outputs `<tool_output id>…</tool_output>`.
+
+**Spike result (task 1.1): the Transcript path is chosen; the tagged-text fallback is not needed.** Environment: macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2, SDK `MacOSX27.2.sdk`, arm64, `SystemLanguageModel.default.availability == .available`. The spike target compiled with `platforms: [.macOS("26.0")]`.
+
+Scope of the evidence (see DEV-3): the task asked for the Xcode 26 SDK, but no Xcode 26 and no macOS 26 machine were available. All runtime results below (in D4, D5 and Open Questions) were observed on macOS 27.2.1 only. Statements about macOS 26 come from the `@available`/`@backDeployed` annotations and inlined bodies in the 27.2 SDK's `.swiftinterface`, not from runs. At review, a file using every replay initializer below, `ProxyTool`/`ToolCallError`, `GeneratedContent(json:)`/`jsonString`, `contextSize` and the `GenerationError` cases also type-checked with `swiftc -typecheck -target arm64-apple-macos26.0` against the Command Line Tools `MacOSX26.5.sdk`. SDKs older than 26.5 (Xcode 26.0–26.3) were not checked; the first shim build on the Xcode 26 CI job (tasks 2.2, 8.1) confirms them, and the tagged-text fallback below stays the documented plan B. Runtime behaviour on macOS 26 (error types thrown, tool concurrency, snapshots) is to be confirmed by the live tests of groups 4–6 on a macOS 26 machine when one is available.
+- All five entry kinds are built with public initializers (checked in the `.swiftinterface`, available since macOS 26.0) and `LanguageModelSession(model:tools:transcript:)` accepts them:
+  - `Transcript(entries: [Transcript.Entry])`
+  - `Transcript.Segment.text(Transcript.TextSegment(content:))` (`id` defaults to a UUID)
+  - `.instructions(Transcript.Instructions(segments:, toolDefinitions: [Transcript.ToolDefinition]))`; `Transcript.ToolDefinition(tool:)` or `(name:description:parameters:)`. The latter's `parameters` property is macOS 27+, the initializer is not.
+  - `.prompt(Transcript.Prompt(segments:))`
+  - `.response(Transcript.Response(assetIDs: [], segments:))` (the 26.0 initializer needs `assetIDs`; `init(metadata:segments:)` is macOS 27+)
+  - `.toolCalls(Transcript.ToolCalls([Transcript.ToolCall(id:toolName:arguments: GeneratedContent)]))`; build `arguments` with `GeneratedContent(json:)`
+  - `.toolOutput(Transcript.ToolOutput(id:toolName:segments:))`
+- Runtime (`testA2`, `testA3`, passed on 2 runs): a `.prompt`/`.response` pair set a code word that the next `respond(to:)` repeated, and the session's `transcript` afterwards held `instr, prompt, resp, prompt, resp`. A `.toolCalls`/`.toolOutput` pair holding "Blizzard, -37 degrees" was used in the answer, and no tool `call` ran during replay.
+- The combined 6-entry test (`testA`) failed its assertion on a model-quality point, not an SDK one: the answer used the tool output but replied "I am a foundation model" to "what was my name". The decisive evidence is `testA2`/`testA3`. Task 4.x tests should use unambiguous probes.
+- `Transcript.Entry` also has `.reasoning` (macOS 27+) and `.data` (macOS 27.2+). Both are unused because reasoning is omitted and media is rejected. `Entry` is `@nonexhaustive`, so Swift `switch` statements need `default`.
+- Replay needs no API annotated newer than macOS 26.0, which fits the macOS 26 availability check in D2.
 
 Alternative rejected: keeping a live session per conversation keyed by a history hash. Callers rewrite history (compaction, edits, mesh failover), sessions would leak, and the provider would become stateful.
 
@@ -146,8 +169,16 @@ sequenceDiagram
 How the proxy works:
 - `ProxyTool` uses `Arguments = GeneratedContent` and has a `parameters: GenerationSchema` built from the IR (D6).
 - Its `call` records the first invocation into a per-request recorder and throws `ProxyStop`.
-- The shim catches `LanguageModelSession.ToolCallError` whose `underlyingError is ProxyStop`. It emits `tool_call` with a fresh id (`call_` + UUID) and `done(tool_calls)`. The streamed text before the call is kept.
+- The shim catches `LanguageModelSession.ToolCallError` whose `underlyingError is ProxyStop`. It emits `tool_call` with a fresh id (`call_` + UUID) and `done(tool_calls)`. Any streamed text seen before the call is kept (the spike saw none; see below).
 - Any later concurrent invocation in the same turn is dropped, which gives the "One tool call per turn" scenario.
+
+**Spike result (task 1.1): proxy-throw behaviour is confirmed; keep the throwing proxy, not the "fixed output + cancel" alternative.** Same environment as D4.
+- `LanguageModelSession.ToolCallError` (`public var tool: any Tool`, `public var underlyingError: any Error`, `init(tool:underlyingError:)`) is thrown from `respond(to:)`. `underlyingError is ProxyStop` was `true` in every run (5 runs across the tests; also from `streamResponse`).
+- **Tools run concurrently.** With two tools and a prompt that needs both, both `call(arguments:)` bodies ran before the error surfaced (both were recorded in each run, in either order). They also finished before the `ToolCallError` reached the caller; nothing ran later in the next 1.5 s. So the expectation "before any later tool runs" is false; "later invocations are dropped" in the paragraph above still holds, but must be implemented in the recorder.
+- `ToolCallError.tool` is not always the first recorded call (in one run `get_time` was recorded first but the error named `get_weather`). The recorder must therefore be lock-protected (`ProxyTool` is `Sendable`, `call` is `@concurrent`), and the shim picks the call by a fixed rule: the first invocation to enter the recorder, ignoring `e.tool`. The rule is fixed but its outcome is not: when the model emits two calls in parallel, which one enters first can vary between runs. "The first call" in the spec scenario One tool call per turn therefore means the first call recorded by the shim; the model exposes no other order before the throw. This is harmless because proxy `call` bodies only record and throw and never run a real tool, so the dropped call has no side effect and the model can make it in a later turn. This refines the paragraph above (DEV-4); the observable behaviour (exactly one call returned) is unchanged.
+- Partial text before the call: in the streaming variant (`streamResponse`, instructions asking for "Checking now." first) the last snapshot before the throw was empty and `session.transcript` still held only the instructions. No text before the call could be obtained; this is one prompt and one model sample, so the shim should still keep and emit any text it has seen. No spec scenario requires text before a call, so nothing in the specs depends on this. With `respond(to:)` (non-streaming `chat`) the throw discards any partial text, so `chat` returns only the function call.
+- `Tool` protocol: `Arguments: ConvertibleFromGeneratedContent`, so `GeneratedContent` works as `Arguments`, `parameters: GenerationSchema`, and `@concurrent func call(arguments:) async throws -> Output`. `GeneratedContent.jsonString` renders `{"city": "Paris"}`.
+- On macOS 27 SDKs `GenerationError` is deprecated in favour of `LanguageModelError` (see D8).
 
 Alternative rejected: suspending `call()` until Rust delivers the result in a later `chat()`. That couples two independent requests, holds a session across agent approval delays, and breaks remote and mesh relaying.
 
@@ -156,16 +187,20 @@ Alternative rejected: suspending `call()` until Rust delivers the result in a la
 `schema.rs` normalizes a JSON Schema into a small IR that Swift maps one to one:
 
 ```json
-{"root": NODE, "defs": {"Name": NODE}}
-NODE = {"kind":"object","name":…,"description":…,"properties":[{"name","description","optional",NODE}]}
+{"root": NODE, "defs": [{"name": "Name", "node": NODE}]}
+NODE = {"kind":"object","name":…,"description":…,"properties":[{"name","description","optional","schema":NODE}]}
      | {"kind":"array","items":NODE,"min":n?,"max":n?}
      | {"kind":"string","enum":[…]?} | {"kind":"number"} | {"kind":"integer"} | {"kind":"boolean"}
      | {"kind":"any_of","choices":[NODE]} | {"kind":"ref","name":…}
 ```
 
+`defs` is an array and a property's node sits under `schema` because Swift decodes with `convertFromSnakeCase`, which would rewrite map keys (DEV-9).
+
 Rules:
 - `type: [T, "null"]` on a property becomes `optional`.
 - `const` becomes a one-value string `enum`.
+- `DynamicGenerationSchema` can name only objects, string enums and `anyOf`, so a `$ref` to any other definition (plain string, number, array, another `$ref`) is inlined and that definition is dropped from `defs`; a recursive chain through such definitions fails conversion, and so does a schema needing more than 1024 such inlinings (references to the same definition at every level would otherwise grow the output exponentially). A definition name present in both `$defs` and `definitions` fails conversion, because references are resolved by name.
+- `enum` (like `const`) is supported only on strings; on `number`, `integer` or `boolean` it fails conversion rather than being dropped, since the IR could not keep the allowed values.
 - Structural keywords that cannot be expressed fail with the keyword name: `oneOf`, `allOf`, `not`, `if`/`then`/`else`, `patternProperties`, schema-valued `additionalProperties`, `prefixItems`, and multi-type arrays other than `[T,"null"]`.
 - Validation-only keywords are dropped and logged at debug level: `pattern`, `format`, `minimum`, `maximum`, `minLength`, `maxLength`, `multipleOf`, `uniqueItems`, `default`, `examples`. Tool arguments are validated again by the agent (`tool-argument-handling`).
 - Tool schemas are converted per request, and errors name the tool. `json_schema.schema` is converted at provider creation, and errors name `json_schema`.
@@ -199,18 +234,26 @@ Putting conversion in Rust makes the supported subset unit-testable on Linux and
 | `.decodingFailure`, `.assetsUnavailable`, other | `LLMError::ProviderError` |
 | `CancellationError` | `LLMError::Cancelled` |
 
+The framework reports no finish reason, so the shim emits `length` when `SystemLanguageModel.tokenCount(for:)` of the response reaches `maximumResponseTokens` (DEV-9). That API needs macOS 26.4 at runtime and the 26.4+ SDK at build time; elsewhere a capped response finishes with `stop`.
+
+Spike note (task 1.1): the table uses the macOS 26 `LanguageModelSession.GenerationError` cases. The macOS 27 SDK deprecates them in favour of `LanguageModelError` (`.contextSizeExceeded`, `.rateLimited`, `.guardrailViolation`, `.refusal`, `.unsupportedLanguageOrLocale`, `.unsupportedGenerationGuide`, `.timeout`, ...; macOS 27.0+) and `SystemLanguageModel.Error` (assets). The shim must map both families. The new one is used under `#available(macOS 27, *)` and must also be guarded at compile time (for example `#if compiler(>=6.4)` or an SDK check), because the shim must still build with the Xcode 26 SDK, where `LanguageModelError` does not exist. Which family the macOS 27 runtime throws to a shim built against the Xcode 26 SDK was not observed; mapping both covers either case. See DEV-1.
+
+As built (DEV-8): instead of typed `catch` clauses with `#available` and compile-time guards, `classify(_:)` matches the reflected type name (`GenerationError`, `LanguageModelError`, `SystemLanguageModel.Error`, `LanguageModelSession.Error`) and the enum case name. The source names no macOS 27 type, so it builds with any Xcode 26 or 27 SDK and maps whichever family the runtime throws. `ErrorMappingTests` and `RealErrorTests` pin the case names against stand-ins and, where the SDK has them, the real framework values.
+
 Usage is always `None` (spec: Usage reporting).
 
-**Streaming.** `streamResponse` yields cumulative snapshots. Swift keeps the emitted prefix and sends only the suffix. If a snapshot does not extend the prefix, it sends the suffix after the common prefix and logs a warning, so no text is ever repeated. Tool calls stream as `ToolUseStart{index: 0, id, name}`, one `ToolUseInputDelta` with the full JSON, then `ToolUseComplete`. Every stream ends with `Done{finish_reason}`, matching `qmt-mrs`.
+**Streaming.** `streamResponse` yields cumulative snapshots. Swift keeps the emitted prefix and sends only the suffix. If a snapshot does not extend the prefix, it sends the suffix after the common prefix and logs a warning. Deltas already sent are not retracted, so for such a stream the concatenated deltas can differ from the final text (emitted `abc`, then snapshot `axc`, reassembles to `abcxc`); `done.text` still carries the last snapshot. A snapshot that is a strict prefix of the emitted text emits nothing. The spec's reassembly guarantee (scenario "Deltas reassemble the response") covers only snapshots that extend the earlier text, which is all that has been observed; the diverging case is the scenario "Snapshot that does not extend the emitted text" (DEV-5, option (a)). Tool calls stream as `ToolUseStart{index: 0, id, name}`, one `ToolUseInputDelta` with the full JSON, then `ToolUseComplete`. Every stream ends with `Done{finish_reason}`, matching `qmt-mrs`.
 
-**Capabilities.** `ChatCapabilities { streaming: true, options: max_tokens only, prompt_cache: NONE, tool_updates: false }`. If `report-local-model-context-window` has landed, the context window is also reported (Open Questions).
+**Capabilities.** `ChatCapabilities { streaming: true, options: max_tokens only, prompt_cache: NONE, tool_updates: false }`. As built, `ChatCapabilities::with_context_window` exists, so the provider also reports `context_window` from the `context_size` that `afm_availability` returns (D1, Open Questions); it is omitted only if the shim reports none.
 
 ### D9. Spotlight (feature `spotlight`, macOS 27)
 
 `AskRunner.runModel` is ported almost verbatim:
 - `FileSource(fetchAttributes: [.title, .displayName, .path, .contentURL, .contentDescription, .contentModificationDate])` with `scopes` and `maximumResultCount = limit`.
 - `SpotlightSearchTool(configuration: .init(sources: [.files(files)], guide: .focused(.documents)))`, added next to the proxy tools.
-- An observer task drains `tool.searchResults` into an ordered, de-duplicated collector, using `location(of:)`. The shim waits 50 ms after completion, then puts `sources` on the `done` event.
+- An observer task drains `tool.searchResults` into an ordered, de-duplicated collector, using `location(of:)`: the item's `path`, else its `contentURL`, else its `displayName` (file name). The shim waits 50 ms after completion, then puts `sources` on the `done` event.
+
+Scopes are advisory (DEV-7, option (b)). The provider passes `scopes` to `FileSource` and does not filter results itself. On macOS 27.2.1 the framework returned items carrying only `displayName` (`path`, `contentURL` and `title` nil although requested) and returned a file outside `FileSource.scopes`; the reference `spottr ask --in <scope>` behaves the same. Without paths the provider cannot filter by scope, so files outside the scopes may reach the model, and `apple_fm.spotlight_sources` may hold file names instead of paths. The feature stays off by default and is not published (the `spotlight` publish matrix entry stays commented out).
 
 Rust stores non-empty `sources` under `ChatOutput.extensions["apple_fm.spotlight_sources"]`. Legacy stream chunks have no extension channel, so streamed requests do not report sources (spec scenario "Streaming requests carry no sources").
 
@@ -224,7 +267,7 @@ The factory is `AppleFmFactory`: `name() = "apple_fm"`, `config_schema` from sch
 
 - **[`Transcript` entries lack public initializers in the shipping SDK]** → Task 1.1 spikes this first. D4's tagged-text fallback keeps the specs satisfiable; record the outcome in this file before group 4.
 - **[`ToolCallError` wrapping or proxy-throw behaviour differs from what is assumed]** → Same spike. Alternative within D5: the proxy returns a fixed output and the shim cancels the session's task after recording; observable behaviour stays the same.
-- **[About 4K-token context window is too small for agent system prompts plus tool schemas]** → Clear `ContextWindowExceeded` errors that compaction already handles; docs recommend it for short tasks and lightweight profiles, not as the default coding model.
+- **[Small context window (4096 tokens on macOS 26; reported by `contextSize`, 8192 observed on macOS 27.2) is too small for agent system prompts plus tool schemas]** → Clear `ContextWindowExceeded` errors that compaction already handles; docs recommend it for short tasks and lightweight profiles, not as the default coding model.
 - **[Apple rate-limits non-foreground processes]** → Mapped to retryable `RateLimited`; documented. Validate with `qmtcode` running as a background daemon (task 8.5).
 - **[Swift runtime linking inside a `dlopen`ed Rust cdylib]** → The runtime is the OS copy (`/usr/lib/swift`, present since macOS 12); there is no embedded runtime. Load is tested on the oldest supported macOS the CI offers.
 - **[Code signing / library validation if a signed host enables hardened runtime library validation]** → Same constraint as existing native plugins; no new handling. Noted in the docs.
@@ -238,5 +281,6 @@ Additive. There are no config, DB or wire migrations. Users opt in by adding a p
 
 ## Open Questions
 
-- Does the SDK expose the system model's context size (for example `SystemLanguageModel.contextSize`)? If yes, report it once `report-local-model-context-window` lands; if not, report the documented 4096. Either way the specs are unaffected.
+- **Resolved (task 1.1).** Yes: `SystemLanguageModel.contextSize: Int` (synchronous, `@available(macOS 26.0)`, `@backDeployed(before: macOS 26.4)`). In the SDK it returns the hard-coded `4096` on OS versions before 27 and the model's real size (`_contextSize`) on macOS 27+. On the spike machine (macOS 27.2.1) it returned `8192`. `SystemLanguageModel.tokenCount(for:)` (`async throws`, macOS 26.4+) also exists; it returned 3 for "hello world". Once `report-local-model-context-window` lands, report `contextSize`; per the SDK's inlined getter it is 4096 on macOS 26 and the model's size on 27, so no hard-coded value is needed. Building against `contextSize` needs the macOS 26.4+ SDK (it is `@backDeployed`); with an older Xcode 26 SDK, use 4096. The "about 4K" context in Risks and in the docs (task 3.5) holds only on macOS 26; both now state the limit per OS version. Specs are unaffected (they do not state a size).
+- Streaming snapshots (task 1.1 (c)), resolved: for `String` content, `streamResponse` snapshots are cumulative: one run gave 7 snapshots of lengths `73,117,171,171,214,214,214`, each having the previous one as a prefix. Repeated (identical-length) snapshots occur, so Swift should skip empty suffixes. This confirms the D8 streaming design; the prefix-mismatch handling there stays as a safeguard.
 - When will hosted macOS runners ship the macOS 27 SDK? This only decides when the `spotlight` artifact starts publishing.

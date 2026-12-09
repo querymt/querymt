@@ -81,6 +81,7 @@ nav:
       - 'Helper Macros': 'plugins/helper_macros.md'
       - 'Data Structures': 'plugins/data_structures.md'
     - 'OCI Plugins': 'plugins/oci_plugins.md'
+    - 'Apple Foundation Models': 'plugins/apple_fm.md'
   - MCP Integration: mcp.md
   - Agent:
     - Overview: agent/index.md

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- **`apple_fm` provider (`qmt-apple-fm`): Apple's on-device Foundation Models.**
+  A native plugin that runs the Apple Intelligence language model locally and
+  offline, with no API key. It supports chat and streaming, function tools (the
+  agent still runs the tools), structured output through `json_schema`,
+  temperature/sampling/`max_tokens` settings, an optional adapter file and
+  cancellation. Additive; nothing changes for existing providers. It needs an
+  Apple silicon Mac on macOS 26 or later with Apple Intelligence enabled, and Xcode 26
+  to build; elsewhere the plugin loads but provider creation fails with a clear
+  message. An optional `spotlight` setting lets the model search the local
+  Spotlight index (macOS 27 and later, plugin built with the `spotlight` feature;
+  off by default, and its `scopes` are advisory: files outside them may reach the model).
+  See `docs/docs/plugins/apple_fm.md`.
+
 ### Changed
 
 - **BREAKING: deleting a session removes its event journal and cost records.**
