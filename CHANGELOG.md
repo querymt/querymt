@@ -2023,6 +2023,16 @@
 
 ### Fixed
 
+- **Native providers that list models without a configured model (`apple_fm`,
+  `izwi`) now appear in the model catalog.** The agent skipped every native
+  provider whose config had no `model`, unless that provider was the active
+  one, so these providers never showed up in a model picker. The agent now
+  always asks the provider; `llama_cpp` lists nothing until a model is set, and
+  its cached and custom models are listed as before. A provider that
+  cannot be resolved, or whose config cannot be built for a reason other than
+  missing credentials, is now reported in the catalog's `provider_errors`
+  (and logged as a warning) instead of being dropped silently.
+
 - **Operations on a remote session opened while its owner was unreachable now
   connect the owner.** A remote session loaded from the local copy has no
   attachment; changing its model, mode, reasoning effort or LLM parameters,

@@ -149,6 +149,14 @@ Notation:
 - [x] 9.2 Confirm no downstream packages: `cargo tree -i qmt-apple-fm --workspace --depth 1` lists none, and `querymt` is unchanged (`git diff --stat crates/querymt` is empty). Verify: outputs recorded in the PR.
 - [x] 9.3 Run `openspec validate add-apple-foundation-models-provider --strict`. Verify: reports valid.
 
+## 10. Agent model catalog (DEV-11)
+
+- [x] 10.1 Stop the agent's catalog listing from dropping native providers that list without a configured model. Remove the "no configured model" check from `resolve_provider_config` (`CatalogListing`) and do not replace it in `model_registry`; each provider decides what it lists without a model. Verify: `cargo nextest run -p querymt-agent-runtime -E 'test(/native_factory_lists_without_a_configured_model/)'` passes; it registers a native factory that is not the active provider and expects its models to be listed.
+- [x] 10.2 `llama_cpp`'s `list_models` returns an empty list when the config names no model, so it stays quiet; a native factory with `supports_custom_models()` and a static catalog is listed. Verify: `custom_model_native_factory_with_a_static_catalog_is_listed` passes.
+- [x] 10.3 Report catalog failures instead of hiding them. A provider that cannot be resolved, or whose config cannot be built for a reason other than missing credentials or a login that must be redone, is returned as a `provider_errors` entry and logged at warn level; missing credentials stay a quiet skip. Verify: `only_missing_credentials_count_as_unconfigured` passes, and `cargo nextest run -p querymt-agent-runtime model_registry model_inventory provider_config account` is green.
+- [x] 10.4 Docs and release notes: `docs/docs/plugins/apple_fm.md` states that listing needs no `model`; CHANGELOG "Fixed" entry. Verify: present in both.
+- [x] 10.5 Manual check: with `apple_fm` registered in `~/.qmt/providers.toml` with no `[providers.config]`, start `qmtcode` and confirm `apple_fm/system` and `apple_fm/content-tagging` appear in the model picker.
+
 ## Workflow follow-up
 
 - Run the full live suite (`QMT_RUN_LIVE_APPLE_FM=1 … --run-ignored only`) on a ready Mac before archiving.

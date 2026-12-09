@@ -202,20 +202,9 @@ pub(crate) async fn resolve_provider_config(
                     ));
                 }
             }
-
-            if factory.as_http().is_none()
-                && builder
-                    .value()
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .is_none()
-            {
-                return Err(SessionError::InvalidOperation(format!(
-                    "No configured model was found for provider '{}'",
-                    provider_name
-                )));
-            }
+            // Whether a native factory needs a configured model to list its
+            // catalog is the caller's call (`model_registry`): factories such as
+            // `apple_fm` list without one.
         }
     }
 

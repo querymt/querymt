@@ -72,7 +72,9 @@ Provider creation checks the model:
   waited for.
 
 Listing models returns `system` and `content-tagging` only when the model is ready, and an
-empty list otherwise; listing does not fail.
+empty list otherwise; listing does not fail. Listing needs no `model` in the provider
+config, so `apple_fm` appears in the model pickers of the agent and desktop app as soon as
+it is registered in `providers.toml`.
 
 ## Context window and recommended uses
 

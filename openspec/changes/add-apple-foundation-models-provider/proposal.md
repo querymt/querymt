@@ -40,7 +40,7 @@ Macs with Apple Intelligence ship an on-device language model (Apple's Foundatio
 
 **Packages**
 - New: `qmt-apple-fm` (features `native` (default) and `api`; `spotlight` enables the macOS 27 SDK code path). It is not a default workspace member, like `qmt-llama-cpp`, `qmt-izwi` and `qmt-mrs`.
-- No changes to `querymt`, `querymt-agent-*`, `querymt-remote` or `querymt-gpui`.
+- One change to `querymt-agent-runtime`: model catalog listing (`model_registry.rs`, `session/provider_config.rs`) no longer requires a configured `model` from native factories that do not support custom models, and reports resolution failures in `provider_errors` (see DEV-11). No changes to `querymt`, the other `querymt-agent-*` crates, `querymt-remote` or `querymt-gpui`.
 
 **Public API and config**
 - New provider config schema (`deny_unknown_fields`): `model`, `adapter_path`, `temperature`, `sampling`, `max_tokens`, `json_schema`, `wait_until_ready`, `wait_timeout_secs`, `spotlight { scopes, limit }`. System messages in the conversation become the model's instructions, so there is no separate instructions key. This is additive; there are no agent-config, hook, middleware, ACP, Extism or DB-schema changes, and nothing is **BREAKING**.
@@ -59,4 +59,4 @@ Macs with Apple Intelligence ship an on-device language model (Apple's Foundatio
 - New `docs/docs/plugins/apple_fm.md`; CHANGELOG "Unreleased" entry.
 
 **Follow-ups**
-- querymt-desktop: none required. The provider appears through the existing model listing.
+- querymt-desktop: none required. The provider appears through the agent's model listing once the catalog change above is in (DEV-11); without it the agent skipped `apple_fm` unless its config named a `model`.
