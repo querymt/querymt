@@ -65,6 +65,7 @@ fn stdout_json(output: &Output) -> Value {
 enum Reply {
     Result(Value),
     Error(i64, &'static str),
+    StructuredError(Value),
     /// Send these requests, wait for their answers, then answer with the result.
     Inbound(Vec<Value>, Value),
 }
@@ -108,6 +109,9 @@ impl Agent {
                         "jsonrpc": "2.0", "id": frame["id"],
                         "error": {"code": code, "message": message},
                     }),
+                    Reply::StructuredError(error) => {
+                        json!({"jsonrpc": "2.0", "id": frame["id"], "error": error})
+                    }
                     Reply::Inbound(requests, result) => {
                         for request in &requests {
                             socket
@@ -1085,6 +1089,107 @@ async fn typed_pin_command_output_is_unchanged() {
 }
 
 // ---- 7.5 ext list online ----------------------------------------------------------------------
+
+#[tokio::test]
+async fn set_title_sends_title_or_explicit_null_and_prints_persisted_result() {
+    for (argument, sent, effective) in [
+        (
+            "  Build investigation  ",
+            json!("  Build investigation  "),
+            json!("Build investigation"),
+        ),
+        ("--reset", Value::Null, json!("Initial intent")),
+    ] {
+        let updated_at = "2026-03-01T10:00:00Z";
+        let persisted = json!({"title": effective, "updatedAt": updated_at});
+        let response = persisted.clone();
+        let agent = Agent::start(plain_init(), move |frame| {
+            match frame["method"].as_str().unwrap() {
+                "_querymt/capabilities" => {
+                    Reply::Result(json!({"methods": ["querymt/session/setTitle"]}))
+                }
+                "_querymt/session/setTitle" => Reply::Result(response.clone()),
+                _ => panic!("unexpected request: {frame}"),
+            }
+        })
+        .await;
+        let cfg = unique_dir("cfg");
+        let output =
+            run(cli(&cfg).args(["--quiet", "--url", &agent.url, "set-title", "s1", argument]))
+                .await;
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            stdout_json(&output),
+            json!({"ok": true, "title": effective, "updatedAt": updated_at})
+        );
+        let received = agent.finish().await;
+        assert_eq!(
+            methods(&received),
+            [
+                "initialize",
+                "_querymt/capabilities",
+                "_querymt/session/setTitle"
+            ]
+        );
+        assert_eq!(
+            request_of(&received, "_querymt/session/setTitle")["params"],
+            json!({"sessionId": "s1", "title": sent})
+        );
+    }
+}
+
+#[tokio::test]
+async fn set_title_does_not_send_mutation_when_not_advertised() {
+    let agent = Agent::start(plain_init(), |frame| {
+        assert_eq!(frame["method"], "_querymt/capabilities");
+        Reply::Result(json!({"methods": ["querymt/session/setPinned"]}))
+    })
+    .await;
+    let cfg = unique_dir("cfg");
+    let output =
+        run(cli(&cfg).args(["--quiet", "--url", &agent.url, "set-title", "s1", "--reset"])).await;
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(stdout_json(&output)["kind"], "unsupported");
+    assert_eq!(
+        methods(&agent.finish().await),
+        ["initialize", "_querymt/capabilities"]
+    );
+}
+
+#[tokio::test]
+async fn set_title_preserves_rpc_errors() {
+    for (error, kind) in [
+        (json!({"code": -32602, "message": "Invalid title"}), "rpc"),
+        (
+            json!({"code": -32603, "message": "Connect to the owner", "data": {"code": "title_remote_session"}}),
+            "rpc",
+        ),
+        (
+            json!({"code": -32601, "message": "Method not found"}),
+            "unsupported",
+        ),
+    ] {
+        let response = error.clone();
+        let agent = Agent::start(plain_init(), move |frame| {
+            match frame["method"].as_str().unwrap() {
+                "_querymt/capabilities" => {
+                    Reply::Result(json!({"methods": ["querymt/session/setTitle"]}))
+                }
+                "_querymt/session/setTitle" => Reply::StructuredError(response.clone()),
+                _ => panic!("unexpected request: {frame}"),
+            }
+        })
+        .await;
+        let cfg = unique_dir("cfg");
+        let output =
+            run(cli(&cfg).args(["--quiet", "--url", &agent.url, "set-title", "s1", "Draft"])).await;
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        let result = stdout_json(&output);
+        assert_eq!(result["kind"], kind);
+        assert_eq!(result["rpcError"], error);
+        agent.finish().await;
+    }
+}
 
 async fn list_online(
     init: Value,

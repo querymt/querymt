@@ -9,6 +9,7 @@ Session lists often show a clipped first prompt, which makes related conversatio
 - Add the discoverable ACP extension `_querymt/session/setTitle` for editing or resetting a locally owned session's title, including stored sessions that are not open. Persist the name using existing storage and return the committed effective title and activity time.
 - Show the saved name before the initial-intent fallback in owner-side mesh list and lookup results. Publish the effective title after commit, including the fallback when a reset reveals one.
 - Add one **Edit title** entry to the QueryMT Desktop (GPUI) sidebar, Sessions list and session header menus for supported local sessions. Use one editor with save, cancel and reset, and keep the catalog, header and quick open in sync with committed results and live updates.
+- Add `qmacp set-title` for renaming or resetting a local session through the same advertised ACP extension.
 
 ## Non-goals
 

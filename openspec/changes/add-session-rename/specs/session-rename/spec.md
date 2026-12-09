@@ -34,6 +34,15 @@ QueryMT SHALL advertise `querymt/session/setTitle` in the control `methods` list
 - **WHEN** a client checks the control capabilities and calls the extension against stores with and without naming support
 - **THEN** only the naming store advertises `querymt/session/setTitle`, and the unsupported store returns method-not-found
 
+### Requirement: qmacp can rename and reset a local session
+
+`qmacp set-title SESSION_ID` MUST require exactly one of `TITLE` or `--reset`. It MUST check that `_querymt/capabilities` advertises `querymt/session/setTitle` before sending the mutation.
+
+#### Scenario: qmacp reports the committed title for rename and reset
+- **WHEN** a caller supplies a title or `--reset` to a supporting server
+- **THEN** qmacp sends the title string or explicit `null`, respectively, and prints `ok: true` with the server's effective `title` and persisted `updatedAt`
+- **AND** a server rejection uses qmacp's existing RPC error envelope
+
 ### Requirement: List and lookup prefer the saved name
 The effective title SHALL be the persisted name when present, otherwise the existing initial-intent display fallback, or null if neither exists. Local list and search results and owner-side mesh list, lookup and resume results SHALL use this precedence.
 

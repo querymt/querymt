@@ -1,7 +1,7 @@
 # Session management
 
 Use this reference to discover real IDs, select a session, inspect/configure it,
-and manage lifecycle or pins. Commands require a running `qmtcode --acp-ws`;
+and manage titles, lifecycle, or pins. Commands require a running `qmtcode --acp-ws`;
 see [CLI setup](cli.md) for endpoints, permissions, and output handling.
 
 ## Discover capabilities, profiles, and models
@@ -90,6 +90,18 @@ The agent rejects an unknown, foreign or non-forkable cursor; the command exits 
 and its error carries the agent's code (`-32602`). Nothing is created then. A
 windowed or older agent may announce no cursors; `fork` without `--cursor` forks
 the whole session.
+
+## Rename or reset a session title
+
+```sh
+qmacp --quiet set-title "$SESSION_ID" 'Build investigation'
+qmacp --quiet set-title "$SESSION_ID" --reset
+```
+
+Supply exactly one of a title or `--reset`. This works for local sessions when
+`caps` lists `querymt/session/setTitle`. Connect to the owner to rename a remote
+session. Read `title` and `updatedAt` from the successful response: a reset clears
+the saved name and returns the default title, or `null` if there is none.
 
 ## Lifecycle and pins
 
