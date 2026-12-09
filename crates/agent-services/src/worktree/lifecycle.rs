@@ -78,15 +78,56 @@ impl WorkspaceStatus {
     }
 
     /// Whether the checkout holds nothing beyond its baseline: it exists, is
-    /// positively at the recorded baseline commit, and has no uncommitted,
-    /// untracked or ignored file. Anything that could not be observed (a
-    /// missing checkout, branch or baseline) is not "unchanged".
+    /// registered on its managed branch, is positively at the recorded
+    /// baseline commit, and has no uncommitted, untracked or ignored file.
+    /// Anything that could not be observed (a missing checkout, branch or
+    /// baseline) is not "unchanged".
     pub fn is_unchanged(&self) -> bool {
-        self.checkout_exists
-            && self.at_baseline
-            && self.unique_commit_count == 0
-            && self.is_clean_for_removal()
+        self.change().is_none()
     }
+
+    /// Why the checkout is not [unchanged](Self::is_unchanged), phrased to
+    /// follow "the workspace …"; `None` when it is unchanged.
+    pub fn change(&self) -> Option<String> {
+        if !self.checkout_exists {
+            return Some("has no checkout directory".to_string());
+        }
+        // A checkout off its managed branch (another branch, a detached HEAD)
+        // is not one removal may delete, whatever it holds.
+        if !self.registered {
+            return Some("is not checked out on its managed branch".to_string());
+        }
+        if self.unique_commit_count > 0 || !self.is_clean_for_removal() {
+            return Some(format!(
+                "has changes ({} uncommitted, {} untracked, {} ignored paths, {} commits beyond \
+                 its baseline)",
+                self.uncommitted.len(),
+                self.untracked.len(),
+                self.ignored.len(),
+                self.unique_commit_count,
+            ));
+        }
+        if !self.at_baseline {
+            return Some("is not checked out at its recorded baseline commit".to_string());
+        }
+        None
+    }
+}
+
+/// What a removal of a workspace may do, decided by
+/// [`WorkspaceManager::removal_preflight`] before anything changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemovalPlan {
+    /// The retained published result whose tree is the checkout's full
+    /// working state, when the checkout is not clean: removal may discard it.
+    preserved_by: Option<String>,
+    /// The managed branch tip the preservation checks saw (`None`: absent).
+    branch_tip: Option<String>,
+    /// Whether the branch has commits beyond the baseline that a retained
+    /// result contains: the branch is then retained.
+    commits_preserved: bool,
+    /// Refs that stay after the removal.
+    retained_refs: Vec<String>,
 }
 
 /// Outcome of a successful [`WorkspaceManager::remove`].
@@ -415,93 +456,17 @@ impl WorkspaceManager {
         // durable record — never a working directory guessed from it.
         let common_dir = &record.repository.common_dir;
         let checkout = record.checkout_path.clone();
-        let checkout_exists = checkout.is_dir();
 
-        // 1. Registration safety: a directory that is not a linked worktree,
-        //    or is not registered at the managed branch, is not ours to
-        //    delete — externally owned content is always preserved.
-        if checkout_exists {
-            if !checkout.join(".git").is_file() {
-                return Err(WorktreeError::InvalidOperation(format!(
-                    "preserving {}: it exists but is not a Git linked worktree (externally owned content is never deleted)",
-                    checkout.display()
-                )));
-            }
-            if !worktree_registered(self.git.as_ref(), common_dir, &checkout, &record.branch)
-                .await?
-            {
-                return Err(WorktreeError::InvalidOperation(format!(
-                    "preserving {}: it is not a registered checkout of managed branch {}",
-                    checkout.display(),
-                    record.branch
-                )));
-            }
-        }
-
-        // 2. Content safety: any uncommitted, untracked, or ignored file
-        //    blocks removal, unless the full working state is exactly the
-        //    tree of a retained published result.
-        let mut preserved_by = None;
-        if checkout_exists {
-            let live = self.observe(record).await?;
-            if !live.is_clean_for_removal() {
-                preserved_by = Some(self.preserving_result(record, &live).await?);
-            }
-        }
-
-        // 3. Result safety: commits beyond the baseline must be contained in
-        //    a retained recovery reference before the checkout may go away.
-        let result_refs: Vec<String> = self
-            .registry
-            .list_results(&record.id)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|result| result.result_ref)
-            .filter(|r| validate_ref_name(r).is_ok())
-            .collect();
-        let baseline_commit = record.baseline.as_ref().map(|b| b.baseline_commit.clone());
-        let branch_tip = self.branch_tip(common_dir, &record.branch).await?;
-
-        let mut commits_preserved = false;
-        let mut retained_refs = result_refs.clone();
-        // Baseline refs stay reachable while records reference them; they
-        // are retained (never deleted) and disclosed.
-        if record.baseline.is_some() {
-            retained_refs.push(baseline_ref_for(&record.id));
-        }
-        match (&baseline_commit, &branch_tip) {
-            (Some(base), Some(tip)) if tip == base => {
-                // Baseline-only checkout: the branch adds nothing.
-            }
-            (Some(base), Some(tip)) => {
-                let commits = self.commits_between(common_dir, base, tip).await?;
-                let mut preserved = false;
-                for r in &result_refs {
-                    if self.is_ancestor(common_dir, tip, r).await? {
-                        preserved = true;
-                        break;
-                    }
-                }
-                if !preserved {
-                    return Err(WorktreeError::UnpreservedCommits {
-                        workspace_id: record.id.to_string(),
-                        commits: PathSample::new(&commits),
-                    });
-                }
-                commits_preserved = true;
-                retained_refs.push(record.branch.as_str().to_string());
-            }
-            (None, Some(_)) => {
-                return Err(WorktreeError::InvalidOperation(format!(
-                    "workspace {} has a managed branch but no recorded baseline; refusing removal",
-                    record.id
-                )));
-            }
-            (_, None) => {
-                // Branch already absent: nothing more to preserve.
-            }
-        }
+        // Git never runs in a directory that is not a linked worktree.
+        Self::ensure_linked_worktree(record)?;
+        let live = self.observe(record).await?;
+        let checkout_exists = live.checkout_exists;
+        let RemovalPlan {
+            mut preserved_by,
+            branch_tip,
+            commits_preserved,
+            mut retained_refs,
+        } = self.removal_preflight(record, &live).await?;
 
         // Re-verify preservation immediately before claiming removal: the
         // checks above (ancestry, branch tip) take time, and a discarding
@@ -594,6 +559,118 @@ impl WorkspaceManager {
             branch_moved_during_removal,
             retained_refs,
             preserved_by,
+        })
+    }
+
+    /// Refuses a checkout directory that is not a Git linked worktree: it is
+    /// not ours to delete, and externally owned content is always preserved.
+    fn ensure_linked_worktree(record: &WorkspaceRecord) -> WorktreeResult<()> {
+        let checkout = &record.checkout_path;
+        if checkout.is_dir() && !checkout.join(".git").is_file() {
+            return Err(WorktreeError::InvalidOperation(format!(
+                "preserving {}: it exists but is not a Git linked worktree (externally owned content is never deleted)",
+                checkout.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Everything removal requires of a workspace before it changes anything,
+    /// decided on `live`, an observation of its checkout. Read-only: a refusal
+    /// here leaves the workspace exactly as it was, so callers that must not
+    /// change a workspace removal would refuse (archiving it first, say) ask
+    /// this before they change anything.
+    ///
+    /// 1. Registration safety: a directory that is not a linked worktree, or
+    ///    is not registered at the managed branch, is not ours to delete.
+    /// 2. Content safety: any uncommitted, untracked or ignored file blocks
+    ///    removal, unless the full working state is exactly the tree of a
+    ///    retained published result.
+    /// 3. Result safety: commits beyond the baseline must be contained in a
+    ///    retained recovery reference before the checkout may go away.
+    pub(crate) async fn removal_preflight(
+        &self,
+        record: &WorkspaceRecord,
+        live: &WorkspaceStatus,
+    ) -> WorktreeResult<RemovalPlan> {
+        let common_dir = &record.repository.common_dir;
+
+        // 1. Registration safety.
+        if live.checkout_exists {
+            Self::ensure_linked_worktree(record)?;
+            if !live.registered {
+                return Err(WorktreeError::InvalidOperation(format!(
+                    "preserving {}: it is not a registered checkout of managed branch {}",
+                    record.checkout_path.display(),
+                    record.branch
+                )));
+            }
+        }
+
+        // 2. Content safety.
+        let mut preserved_by = None;
+        if live.checkout_exists && !live.is_clean_for_removal() {
+            preserved_by = Some(self.preserving_result(record, live).await?);
+        }
+
+        // 3. Result safety.
+        let result_refs: Vec<String> = self
+            .registry
+            .list_results(&record.id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|result| result.result_ref)
+            .filter(|r| validate_ref_name(r).is_ok())
+            .collect();
+        let baseline_commit = record.baseline.as_ref().map(|b| b.baseline_commit.clone());
+        let branch_tip = self.branch_tip(common_dir, &record.branch).await?;
+
+        let mut commits_preserved = false;
+        let mut retained_refs = result_refs.clone();
+        // Baseline refs stay reachable while records reference them; they
+        // are retained (never deleted) and disclosed.
+        if record.baseline.is_some() {
+            retained_refs.push(baseline_ref_for(&record.id));
+        }
+        match (&baseline_commit, &branch_tip) {
+            (Some(base), Some(tip)) if tip == base => {
+                // Baseline-only checkout: the branch adds nothing.
+            }
+            (Some(base), Some(tip)) => {
+                let commits = self.commits_between(common_dir, base, tip).await?;
+                let mut preserved = false;
+                for r in &result_refs {
+                    if self.is_ancestor(common_dir, tip, r).await? {
+                        preserved = true;
+                        break;
+                    }
+                }
+                if !preserved {
+                    return Err(WorktreeError::UnpreservedCommits {
+                        workspace_id: record.id.to_string(),
+                        commits: PathSample::new(&commits),
+                    });
+                }
+                commits_preserved = true;
+                retained_refs.push(record.branch.as_str().to_string());
+            }
+            (None, Some(_)) => {
+                return Err(WorktreeError::InvalidOperation(format!(
+                    "workspace {} has a managed branch but no recorded baseline; refusing removal",
+                    record.id
+                )));
+            }
+            (_, None) => {
+                // Branch already absent: nothing more to preserve.
+            }
+        }
+
+        Ok(RemovalPlan {
+            preserved_by,
+            branch_tip,
+            commits_preserved,
+            retained_refs,
         })
     }
 
@@ -1045,6 +1122,25 @@ mod tests {
         fs::remove_dir_all(&record.checkout_path).unwrap();
         let status = manager.status(&record).await.unwrap();
         assert!(!status.checkout_exists && !status.is_unchanged());
+
+        // At the baseline commit but off the managed branch: removal would
+        // refuse it, so it is not "unchanged" either.
+        let (_repo, _storage, record, manager) = provision(&[("file.txt", "one")]).await;
+        let args = ["checkout", "--detach"];
+        CliGit::new()
+            .run(&record.checkout_path, &args)
+            .await
+            .unwrap()
+            .into_checked(&args)
+            .unwrap();
+        let status = manager.status(&record).await.unwrap();
+        assert!(status.at_baseline && status.is_clean_for_removal());
+        assert!(!status.registered && !status.is_unchanged());
+        assert_eq!(
+            status.change().as_deref(),
+            Some("is not checked out on its managed branch")
+        );
+        assert!(manager.remove(&record).await.is_err(), "removal refuses it");
     }
 
     #[tokio::test]

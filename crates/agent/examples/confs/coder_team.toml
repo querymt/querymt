@@ -226,7 +226,8 @@ next coder, not a reason to fail this one.
 
 
 Otherwise:
-1. Run `coderabbit review --agent --uncommitted` and validate its outputs. For a
+1. Run `coderabbit review --agent --uncommitted --include-untracked` (the coder
+   does not commit, so its new files are untracked) and validate its outputs. For a
    whole-change review there is nothing uncommitted: run
    `coderabbit review --agent --committed --base-commit <start commit>` instead.
    A retry of a cancelled or failed whole-change review may have left edits in

@@ -1625,6 +1625,46 @@ async fn remove_if_unchanged_keeps_a_changed_workspace_ready() {
     assert_eq!(removed.lifecycle, WorkspaceLifecycle::Removed);
 }
 
+/// A clean checkout at its baseline commit but off its managed branch (here a
+/// detached HEAD) is one that removal refuses: it is kept `Ready` with its
+/// owner, never archived first and left behind unusable.
+#[tokio::test]
+async fn remove_if_unchanged_keeps_a_checkout_off_its_branch_ready() {
+    use crate::worktree::{WorkspaceLifecycle, WorkspaceTarget, WorktreeOps};
+
+    let f = worktree_fixture(true).await;
+    let ops = WorktreeOps::new(f.service.clone());
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let record = f
+        .service
+        .registry()
+        .get_workspace_by_session(&owner)
+        .await
+        .unwrap()
+        .unwrap();
+    git_cmd(&record.checkout_path, &["checkout", "--detach"]);
+    let target = WorkspaceTarget::Workspace(record.id.to_string());
+
+    let err = ops
+        .remove_if_unchanged(
+            &f.handle,
+            &target,
+            Some(&owner),
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "workspace_changed", "{err}");
+    let kept = ops.lookup(record.id.as_str()).await.unwrap();
+    assert_eq!(kept.lifecycle, WorkspaceLifecycle::Ready);
+    assert_eq!(
+        kept.ownership.owner_session_id.as_deref(),
+        Some(owner.as_str())
+    );
+    assert!(record.checkout_path.is_dir());
+}
+
 /// The wait for the owner and the lease ends at the caller's deadline, with
 /// the workspace untouched.
 #[tokio::test]

@@ -678,11 +678,14 @@ the tool runs.
   delegation to pass as `handoff_from`; otherwise (archived, failed, still being
   provisioned or removed, without an owner, its checkout directory gone, or not
   readable) it says why a handoff is not possible and names the workspace id. A fresh worktree the
-  delegate never changed (at its baseline, nothing uncommitted, untracked or
-  ignored) is removed if the cleanup succeeds within `cancel_grace_secs` of the
-  delegation being stopped (the time it takes to stop the delegate counts), and
-  the reason then says a retry starts from a new one. A worktree taken over by
-  `handoff_from` is never removed.
+  delegate never changed (at its baseline commit on its managed branch, nothing
+  uncommitted, untracked or ignored) is removed, and the reason then says a
+  retry starts from a new one. The cleanup is best effort.
+  `cancel_grace_secs`, counted from when the delegation is stopped, bounds the
+  checks that decide it: reading the worktree, stopping the delegate and waiting
+  for its session to be created all count. A worktree not found unchanged
+  within it is kept. Once the checks have passed, the removal itself runs to its
+  end. A worktree taken over by `handoff_from` is never removed.
 - A delegate that keeps emitting events is never cancelled by the watchdog.
 
 ### Parallel Delegations

@@ -87,7 +87,9 @@ delegate's worktree:
   cancelled run.
 - It says the worktree had no changes and was removed: retry as a new delegation,
   without `handoff_from`. The retry has a new delegation id; where the removed run
-  was the coder (D1), that new id replaces D1 for the review and the merge.
+  was the coder (D1), that new id replaces D1 for the review and the merge. Where
+  it was the whole-change reviewer, the new id replaces the reviewer id you noted
+  in step 7, for a further retry and for the merge of its result.
 - It says the worktree cannot be continued by `handoff_from` (no owner, failed,
   archived, still being provisioned or removed), says not to delegate from it yet
   (it was still being taken over), or says its state is unknown: its files are

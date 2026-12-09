@@ -26,11 +26,15 @@
   provisioned or removed, without an owner) is named with why a handoff is not
   possible; a worktree whose checkout directory is gone is not claimed to be
   recoverable. A fresh worktree the delegate never changed (still at its baseline
-  commit, nothing uncommitted, untracked or ignored) is removed on cancel
-  instead of being left behind, within `cancel_grace_secs`, and the reason says
-  so. A delegation cut off while its session was being created no longer leaves
-  the worktree's ownership half moved, and that session keeps its profile,
-  delegate role and provider locks when restored.
+  commit on its managed branch, nothing uncommitted, untracked or ignored) is
+  removed on cancel instead of being left behind, and the reason says so. The
+  cleanup is best effort: what remains of `cancel_grace_secs` after the delegate
+  was stopped bounds its checks, and a worktree not found unchanged within it is
+  kept and named in the reason. A delegation cut off while its session was being
+  created no longer leaves the worktree's ownership half moved, and that session
+  keeps its profile, delegate role and provider locks when restored; it is
+  linked to its delegation, stopped and resolved also when shutdown cut the
+  delegation off.
 - `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/` and `.hypothesis/` are
   ignored as whole directories. Their inner `.gitignore` made every file count
   as an ignored file and blocked removing a delegate worktree.

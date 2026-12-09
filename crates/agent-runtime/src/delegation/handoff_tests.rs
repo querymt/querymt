@@ -1439,8 +1439,8 @@ fn session_start_gate() -> (tempfile::TempDir, std::path::PathBuf, std::path::Pa
 }
 
 /// Cancels `delegation_id` while its delegate's session is being created
-/// (held open by the gate), waits past the grace period so the run is cut
-/// off, and only then lets the creation finish.
+/// (held open by the gate), waits until the run is cut off and its terminal
+/// step has begun, and only then lets the creation finish.
 async fn cancel_during_session_creation(
     h: &TestHarness,
     parent: &str,
@@ -1455,17 +1455,35 @@ async fn cancel_during_session_creation(
     })
     .await
     .expect("the delegate's session is being created");
+    let mut stages = h.config.subscribe_events();
     h.config.emit_event(
         parent,
         AgentEventKind::DelegationCancelRequested {
             delegation_id: delegation_id.to_owned(),
         },
     );
-    // `cancel_grace_secs` is 1 from when the supervisor sees the
-    // cancellation: 1.5s of margin for the event to reach it, so the run is
-    // cut off by now. (The terminal step then waits up to
-    // `TERMINAL_STEP_LIMIT`, 30s, for the creation released below.)
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // The cancellation is published twice: once when it is requested, and
+    // again by the terminal step as it begins, after the run was cut off
+    // (`cancel_grace_secs` is 1) and before it waits for the creation, up to
+    // `TERMINAL_STEP_LIMIT`. Releasing the gate before the second would let
+    // the run finish the creation itself.
+    tokio::time::timeout(WAIT, async {
+        let mut seen = 0;
+        while seen < 2 {
+            let event = stages.recv().await.expect("event stream");
+            if let AgentEventKind::DelegationStageChanged {
+                delegation_id: id,
+                stage: Some(crate::control::delegation_notifications::DelegationStage::CancelRequested),
+                ..
+            } = event.kind()
+                && id == delegation_id
+            {
+                seen += 1;
+            }
+        }
+    })
+    .await
+    .expect("the cut-off run's terminal step begins");
     std::fs::write(release, "").expect("release the gate");
 }
 
@@ -1580,6 +1598,38 @@ async fn a_handoff_cut_off_during_session_creation_leaves_a_usable_worktree() {
         )),
         "the previous owner's stream records the transfer"
     );
+    // The run never got to announce its child; the terminal step did, once,
+    // so the parent's journal links the successor to its delegation. The
+    // coder's normal run announced its child with the confirmed model.
+    let parent_stream = h
+        .storage
+        .event_journal()
+        .load_session_stream(&parent, None, None)
+        .await
+        .unwrap();
+    let forks = |child: &str| {
+        parent_stream
+            .iter()
+            .filter_map(|event| match &event.kind {
+                AgentEventKind::SessionForked {
+                    child_session_id,
+                    fork_point_ref,
+                    selected_model_id,
+                    ..
+                } if child_session_id == child => {
+                    Some((fork_point_ref.clone(), selected_model_id.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let successor_forks = forks(&successor);
+    assert_eq!(successor_forks.len(), 1, "{successor_forks:?}");
+    assert_eq!(successor_forks[0].0, d2.public_id);
+    let coder_forks = forks(&coder_session);
+    assert_eq!(coder_forks.len(), 1, "{coder_forks:?}");
+    assert_eq!(coder_forks[0].0, d1.public_id);
+    assert!(coder_forks[0].1.is_some(), "{coder_forks:?}");
 
     // Stopped, resolved and no longer held: the worktree is handed on again.
     let (_d3, terminal) = delegate(
