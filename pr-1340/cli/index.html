@@ -639,6 +639,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../core/recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Model Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../core/chat/" class="md-nav__link">
         
   
@@ -1875,6 +1902,89 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#model-recipes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Model recipes
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Model recipes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#running-with-a-recipe" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Running with a recipe
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recipes-that-pin-a-provider-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Recipes that pin a provider build
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-matching-recipe-for-an-explicit-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A matching recipe for an explicit model
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#qmt-recipes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>qmt recipes</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#walk-through-from-a-link-to-a-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Walk-through: from a link to a chat
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#walk-through-writing-and-sharing-a-recipe" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Walk-through: writing and sharing a recipe
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2343,115 +2453,274 @@ are lost on reboot and may expire earlier.</p>
 <a id="__codelineno-8-16" name="__codelineno-8-16"></a><span class="w">  </span>-<span class="w"> </span>ollama-plugin:llama3
 <a id="__codelineno-8-17" name="__codelineno-8-17"></a><span class="w">  </span>-<span class="w"> </span>ollama-plugin:mistral
 </code></pre></div></td></tr></table></div>
+<h3 id="model-recipes">Model recipes</h3>
+<p>A recipe is one file that describes a runnable setup of a local model: the weight files on
+Hugging Face, the options to run them with, and what the machine needs. See
+<a href="../core/recipes/">Model recipes</a> for the document.</p>
+<h4 id="running-with-a-recipe">Running with a recipe</h4>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-9-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-9-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-9-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-9-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-9-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-9-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-9-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-9-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-9-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-9-10">10</a></span>
+<span class="normal"><a href="#__codelineno-9-11">11</a></span>
+<span class="normal"><a href="#__codelineno-9-12">12</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1"></a><span class="c1"># A saved or catalog recipe (nothing is asked when its files are cached)</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>qwen38-27b-single-iq4xs<span class="w"> </span><span class="s2">"hello"</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3"></a>
+<a id="__codelineno-9-4" name="__codelineno-9-4"></a><span class="c1"># A variant, by flag or in the id</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>qwen38-27b-single-iq4xs<span class="w"> </span>--variant<span class="w"> </span>instruct<span class="w"> </span><span class="s2">"hello"</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>qwen38-27b-single-iq4xs@instruct<span class="w"> </span><span class="s2">"hello"</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7"></a>
+<a id="__codelineno-9-8" name="__codelineno-9-8"></a><span class="c1"># Interactive chat on the recipe's model</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>qwen38-27b-single-iq4xs
+<a id="__codelineno-9-10" name="__codelineno-9-10"></a>
+<a id="__codelineno-9-11" name="__codelineno-9-11"></a><span class="c1"># A URL, a qmt://recipe/ link or a local recipe file</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>https://example.com/qwen4.toml<span class="w"> </span><span class="s2">"hello"</span>
+</code></pre></div></td></tr></table></div>
+<p><code>--recipe</code> (<code>-r</code>) picks a provider that runs the recipe's provider type and gives it the recipe's
+model files and options. A provider runs a recipe when the type its plugin reports is the recipe's
+type, or a build of the recipe's type (<code>llama_cpp+club3090</code> runs a <code>llama_cpp</code> recipe, never the
+other way round). <code>qmt</code> asks each configured provider for its type; the name does not matter.</p>
+<ul>
+<li>With one provider that runs the recipe, <code>qmt</code> uses it.</li>
+<li>With several, it does not pick one: it fails, names them, and asks for <code>--provider &lt;NAME&gt;</code> (<code>-p</code>).</li>
+<li><code>--provider</code> may be combined with <code>--recipe</code>; it fails when that provider's type does not run the
+  recipe, or when its build does not support one of the recipe's options (the option is named).</li>
+<li>With none, it uses the recipe's pinned build when it has one (see below); otherwise it fails and says which provider type to set up.</li>
+</ul>
+<p><code>--recipe</code> cannot be combined with <code>--model</code> or <code>-o model=...</code>. Explicit
+<code>--temperature</code>, <code>--top-p</code>, <code>--top-k</code>, <code>--max-tokens</code>, <code>--reasoning-effort</code> and <code>-o key=value</code>
+replace the recipe's options of the same name; the recipe's options replace the provider's
+configured ones.</p>
+<h4 id="recipes-that-pin-a-provider-build">Recipes that pin a provider build</h4>
+<p>A recipe for a patched build (<code>llama_cpp+club3090</code>, for example) may name the OCI artifact that
+holds the build (<code>provider.artifact</code>, with an optional <code>provider.signer</code>). When no configured
+provider runs the recipe, <code>qmt</code> offers to add that build. This is a separate question from the
+download of model files, because the artifact runs native code in your session: <code>qmt</code> shows the
+artifact, its digest and its signature, and asks. <code>--yes</code> does <strong>not</strong> answer it. Pass
+<code>--trust-provider &lt;DIGEST&gt;</code> (the <code>sha256:...</code> digest of the artifact) to trust exactly that
+artifact without a terminal. Without a terminal and without the flag, <code>qmt</code> fails and names the flag
+and the digest. A trusted artifact is recorded in <code>providers.toml</code> and registered as the provider
+<code>&lt;type&gt;-&lt;12 hex digits&gt;</code>; <code>qmt recipes show &lt;ref&gt;</code> tells whether a pin is trusted.</p>
+<p>When the recipe is not saved and not in a catalog, or its files are missing, <code>qmt</code> prints a summary
+(title, origin, model file and repository, download size, caveats) to stderr and asks once before
+saving and downloading, with a one-line progress display. <code>--yes</code> (<code>-y</code>) answers yes. Without a
+terminal <code>qmt</code> does not wait for an answer: it fails and names <code>--yes</code> and <code>qmt recipes pull</code>.
+Ctrl+C stops the download. A recipe that does not fit this machine gives a warning and runs anyway.</p>
+<h4 id="a-matching-recipe-for-an-explicit-model">A matching recipe for an explicit model</h4>
+<p>With <code>-p llama_cpp --model hf:&lt;owner&gt;/&lt;repo&gt;:&lt;file&gt;.gguf</code>, a ready recipe that covers the file is
+applied, and one line on stderr names it. Explicit flags and <code>-o</code> values still win. Pass
+<code>--no-recipe</code> to run the model with the provider's configuration only. A local file path never
+gets a recipe.</p>
+<h4 id="qmt-recipes"><code>qmt recipes</code></h4>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qmt recipes</code> / <code>qmt recipes list [--all] [--json]</code></td>
+<td>A table with one line per saved or catalog recipe: id, title, size and state (<code>ready</code>, <code>not downloaded</code>). A column is added only when it tells recipes apart: <code>TYPE</code> (provider type), <code>FROM</code> (origin), and <code>FIT</code> once a recipe is known not to fit. On a terminal long titles are shortened to the width. Recipes that do not fit are hidden without <code>--all</code>. <code>--json</code> carries every fact, including the model file. Stale catalogs are refreshed first (at most 5 seconds each).</td>
+</tr>
+<tr>
+<td><code>qmt recipes show &lt;ref&gt; [--variant &lt;id&gt;] [--json]</code></td>
+<td>Print a recipe without saving or downloading it: its provider type, its pin and whether it is trusted, and each configured provider that runs it with whether that provider supports its options.</td>
+</tr>
+<tr>
+<td><code>qmt recipes add &lt;ref&gt; [--replace]</code></td>
+<td>Print the summary, ask once, save. <code>--replace</code> replaces a different saved recipe with the same id.</td>
+</tr>
+<tr>
+<td><code>qmt recipes pull &lt;ref&gt;</code></td>
+<td>Save the recipe if needed and download its missing files.</td>
+</tr>
+<tr>
+<td><code>qmt recipes remove &lt;id&gt;</code></td>
+<td>Delete a saved recipe. Downloaded files are kept.</td>
+</tr>
+<tr>
+<td><code>qmt recipes export &lt;id&gt; [--link]</code></td>
+<td>Print the TOML document, or its <code>qmt://recipe/</code> link, and nothing else.</td>
+</tr>
+<tr>
+<td><code>qmt recipes init &lt;hf:owner/repo:file.gguf&gt; [-o k=v] [--temperature ..] [--top-p ..] [--top-k ..] [--max-tokens ..] [--id ..] [--title ..] [--type &lt;TYPE&gt;]</code></td>
+<td>Print a recipe for a model file and options. <code>--type</code> is the provider type the recipe is for (default <code>llama_cpp</code>; a patched build such as <code>llama_cpp+club3090</code> allows its own options). Options recipes cannot set are refused.</td>
+</tr>
+<tr>
+<td><code>qmt recipes pack &lt;folder&gt; [-o file] [--name n] [--check]</code></td>
+<td>Build a catalog from a folder. With <code>--check</code> and <code>-o</code>, write nothing and fail when the file is out of date.</td>
+</tr>
+<tr>
+<td><code>qmt recipes update</code></td>
+<td>Fetch every catalog now. Fails when a fetch failed.</td>
+</tr>
+<tr>
+<td><code>qmt recipes sources [add &lt;name&gt; &lt;url&gt; \| remove &lt;name&gt;]</code></td>
+<td>List the catalogs in use, or add (after fetching it to check it) or remove one.</td>
+</tr>
+</tbody>
+</table>
+<p><code>&lt;ref&gt;</code> is a recipe id (saved recipes first, then catalogs), <code>&lt;id&gt;@&lt;variant&gt;</code>, an <code>https://</code> URL, a
+<code>qmt://recipe/</code> link or a file. <code>--yes</code> applies to <code>add</code> and <code>pull</code> too.</p>
+<h4 id="walk-through-from-a-link-to-a-chat">Walk-through: from a link to a chat</h4>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-10-1">1</a></span>
+<span class="normal"><a href="#__codelineno-10-2">2</a></span>
+<span class="normal"><a href="#__codelineno-10-3">3</a></span>
+<span class="normal"><a href="#__codelineno-10-4">4</a></span>
+<span class="normal"><a href="#__codelineno-10-5">5</a></span>
+<span class="normal"><a href="#__codelineno-10-6">6</a></span>
+<span class="normal"><a href="#__codelineno-10-7">7</a></span>
+<span class="normal"><a href="#__codelineno-10-8">8</a></span>
+<span class="normal"><a href="#__codelineno-10-9">9</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1"></a><span class="c1"># Someone sends you a link. Look at it first; nothing is saved or downloaded.</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>recipes<span class="w"> </span>show<span class="w"> </span><span class="s1">'qmt://recipe/&lt;payload&gt;'</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3"></a>
+<a id="__codelineno-10-4" name="__codelineno-10-4"></a><span class="c1"># Use it: qmt prints the summary, asks once, saves, downloads with progress and answers.</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span><span class="s1">'qmt://recipe/&lt;payload&gt;'</span><span class="w"> </span><span class="s2">"hello"</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6"></a>
+<a id="__codelineno-10-7" name="__codelineno-10-7"></a><span class="c1"># Or in two steps</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8"></a>$<span class="w"> </span>qmt<span class="w"> </span>recipes<span class="w"> </span>pull<span class="w"> </span><span class="s1">'qmt://recipe/&lt;payload&gt;'</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>qwen4-35b-a3b-q4
+</code></pre></div></td></tr></table></div>
+<h4 id="walk-through-writing-and-sharing-a-recipe">Walk-through: writing and sharing a recipe</h4>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-11-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-11-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-11-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-11-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-11-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-11-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-11-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-11-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-11-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-11-10">10</a></span>
+<span class="normal"><a href="#__codelineno-11-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1"></a><span class="c1"># 1. Write a recipe from the options of a command that works for you</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>recipes<span class="w"> </span>init<span class="w"> </span>hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3"></a><span class="w">    </span>-o<span class="w"> </span><span class="nv">flash_attention</span><span class="o">=</span>enabled<span class="w"> </span>-o<span class="w"> </span><span class="nv">kv_cache_type_k</span><span class="o">=</span>q8_0<span class="w"> </span>--temperature<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4"></a><span class="w">    </span>--id<span class="w"> </span>qwen4-35b-a3b-q4<span class="w"> </span>&gt;<span class="w"> </span>qwen4.toml
+<a id="__codelineno-11-5" name="__codelineno-11-5"></a>
+<a id="__codelineno-11-6" name="__codelineno-11-6"></a><span class="c1"># 2. Add it, try it</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7"></a>$<span class="w"> </span>qmt<span class="w"> </span>recipes<span class="w"> </span>add<span class="w"> </span>./qwen4.toml
+<a id="__codelineno-11-8" name="__codelineno-11-8"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>qwen4-35b-a3b-q4<span class="w"> </span><span class="s2">"hello"</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9"></a>
+<a id="__codelineno-11-10" name="__codelineno-11-10"></a><span class="c1"># 3. Share it as a link (chat, e-mail) or as the file</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11"></a>$<span class="w"> </span>qmt<span class="w"> </span>recipes<span class="w"> </span><span class="nb">export</span><span class="w"> </span>qwen4-35b-a3b-q4<span class="w"> </span>--link
+</code></pre></div></td></tr></table></div>
 <h2 id="examples-advanced-usage">Examples &amp; Advanced Usage</h2>
 <p>Combine flags to customize LLM interactions.</p>
 <h4 id="specifying-a-provider-and-model">Specifying a Provider and Model</h4>
 <p>Use the <code>--provider</code> (<code>-p</code>) and <code>--model</code> flags, or combine them in the format <code>provider:model</code>.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-9-1">1</a></span>
-<span class="normal"><a href="#__codelineno-9-2">2</a></span>
-<span class="normal"><a href="#__codelineno-9-3">3</a></span>
-<span class="normal"><a href="#__codelineno-9-4">4</a></span>
-<span class="normal"><a href="#__codelineno-9-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1"></a><span class="c1"># Use the anthropic provider with the claude-3-sonnet model</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>anthropic<span class="w"> </span>--model<span class="w"> </span>claude-3-sonnet-20240229<span class="w"> </span><span class="s2">"Explain the concept of emergence."</span>
-<a id="__codelineno-9-3" name="__codelineno-9-3"></a>
-<a id="__codelineno-9-4" name="__codelineno-9-4"></a><span class="c1"># A more concise way to do the same</span>
-<a id="__codelineno-9-5" name="__codelineno-9-5"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>anthropic:claude-3-sonnet-20240229<span class="w"> </span><span class="s2">"Explain the concept of emergence."</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-12-1">1</a></span>
+<span class="normal"><a href="#__codelineno-12-2">2</a></span>
+<span class="normal"><a href="#__codelineno-12-3">3</a></span>
+<span class="normal"><a href="#__codelineno-12-4">4</a></span>
+<span class="normal"><a href="#__codelineno-12-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1"></a><span class="c1"># Use the anthropic provider with the claude-3-sonnet model</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>anthropic<span class="w"> </span>--model<span class="w"> </span>claude-3-sonnet-20240229<span class="w"> </span><span class="s2">"Explain the concept of emergence."</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3"></a>
+<a id="__codelineno-12-4" name="__codelineno-12-4"></a><span class="c1"># A more concise way to do the same</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>anthropic:claude-3-sonnet-20240229<span class="w"> </span><span class="s2">"Explain the concept of emergence."</span>
 </code></pre></div></td></tr></table></div>
 <h4 id="using-a-local-model-via-a-proxylocal-server">Using a Local Model via a Proxy/Local Server</h4>
 <p>Override the <code>--base-url</code> to point to a local service like Ollama.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-10-1">1</a></span>
-<span class="normal"><a href="#__codelineno-10-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1"></a><span class="c1"># Assuming you have an 'ollama' provider configured that works with OpenAI's API format</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>ollama:llama3<span class="w"> </span>--base-url<span class="w"> </span>http://localhost:11434<span class="w"> </span><span class="s2">"Who are you?"</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-13-1">1</a></span>
+<span class="normal"><a href="#__codelineno-13-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1"></a><span class="c1"># Assuming you have an 'ollama' provider configured that works with OpenAI's API format</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>ollama:llama3<span class="w"> </span>--base-url<span class="w"> </span>http://localhost:11434<span class="w"> </span><span class="s2">"Who are you?"</span>
 </code></pre></div></td></tr></table></div>
 <h4 id="setting-a-system-prompt">Setting a System Prompt</h4>
 <p>Guide the model's behavior with a system prompt using <code>--system</code> (<code>-s</code>).</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-11-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>-s<span class="w"> </span><span class="s2">"You are a helpful assistant that only speaks in rhyme."</span><span class="w"> </span><span class="s2">"What is a computer?"</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-14-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>-s<span class="w"> </span><span class="s2">"You are a helpful assistant that only speaks in rhyme."</span><span class="w"> </span><span class="s2">"What is a computer?"</span>
 </code></pre></div></td></tr></table></div>
 <h4 id="controlling-generation-parameters">Controlling Generation Parameters</h4>
 <p>Adjust temperature, max tokens, and other parameters for more creative or controlled output.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-12-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>--temperature<span class="w"> </span><span class="m">1</span>.2<span class="w"> </span>--max-tokens<span class="w"> </span><span class="m">100</span><span class="w"> </span><span class="s2">"Write a short, creative opening line for a fantasy novel."</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-15-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>--temperature<span class="w"> </span><span class="m">1</span>.2<span class="w"> </span>--max-tokens<span class="w"> </span><span class="m">100</span><span class="w"> </span><span class="s2">"Write a short, creative opening line for a fantasy novel."</span>
 </code></pre></div></td></tr></table></div>
 <h4 id="passing-custom-provider-specific-options">Passing Custom Provider-Specific Options</h4>
 <p>Use the <code>--options</code> (<code>-o</code>) flag to pass arbitrary key-value pairs that a specific plugin might support. Values are parsed as JSON if possible, otherwise as strings.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-13-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>some-custom-provider<span class="w"> </span>-o<span class="w"> </span><span class="nv">vision_mode</span><span class="o">=</span><span class="nb">true</span><span class="w"> </span>-o<span class="w"> </span><span class="nv">response_format</span><span class="o">=</span><span class="s1">'{"type": "json_object"}'</span><span class="w"> </span><span class="s2">"Analyze this image"</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-16-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>-p<span class="w"> </span>some-custom-provider<span class="w"> </span>-o<span class="w"> </span><span class="nv">vision_mode</span><span class="o">=</span><span class="nb">true</span><span class="w"> </span>-o<span class="w"> </span><span class="nv">response_format</span><span class="o">=</span><span class="s1">'{"type": "json_object"}'</span><span class="w"> </span><span class="s2">"Analyze this image"</span>
 </code></pre></div></td></tr></table></div>
 <h4 id="embedding-with-specific-dimensions">Embedding with Specific Dimensions</h4>
 <p>Some embedding models support custom dimensions.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-14-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>embed<span class="w"> </span><span class="s2">"This is a test"</span><span class="w"> </span>-p<span class="w"> </span>openai:text-embedding-3-small<span class="w"> </span>--dimensions<span class="w"> </span><span class="m">512</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-17-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1"></a>$<span class="w"> </span>qmt<span class="w"> </span>embed<span class="w"> </span><span class="s2">"This is a test"</span><span class="w"> </span>-p<span class="w"> </span>openai:text-embedding-3-small<span class="w"> </span>--dimensions<span class="w"> </span><span class="m">512</span>
 </code></pre></div></td></tr></table></div>
 <h4 id="using-tools-via-mcp">Using Tools via MCP</h4>
 <p>Create a file named <code>mcp-config.toml</code>. This file tells QueryMT how to launch and communicate with the tool server.</p>
 <p>Supported transport protocols:
 - <strong><code>stdio</code></strong>: Spawns an MCP server as a child process (requires <code>command</code>, optional <code>args</code> and <code>envs</code>)
 - <strong><code>http</code></strong>: Connects to an MCP server over HTTP using Streamable HTTP transport (requires <code>url</code>, optional <code>token</code>)</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-15-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-15-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-15-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-15-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-15-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-15-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-15-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-15-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-15-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-15-10">10</a></span>
-<span class="normal"><a href="#__codelineno-15-11">11</a></span>
-<span class="normal"><a href="#__codelineno-15-12">12</a></span>
-<span class="normal"><a href="#__codelineno-15-13">13</a></span>
-<span class="normal"><a href="#__codelineno-15-14">14</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1"></a><span class="c1"># mcp-config.toml - Stdio example</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2"></a><span class="k">[[mcp]]</span>
-<a id="__codelineno-15-3" name="__codelineno-15-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mem_server"</span>
-<a id="__codelineno-15-4" name="__codelineno-15-4"></a><span class="n">protocol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stdio"</span>
-<a id="__codelineno-15-5" name="__codelineno-15-5"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"npx"</span>
-<a id="__codelineno-15-6" name="__codelineno-15-6"></a><span class="n">args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"-y"</span><span class="p">,</span><span class="w"> </span><span class="s2">"@modelcontextprotocol/server-memory"</span><span class="p">]</span>
-<a id="__codelineno-15-7" name="__codelineno-15-7"></a><span class="c1"># envs = { VAR1 = "value1" } # optional environment variables</span>
-<a id="__codelineno-15-8" name="__codelineno-15-8"></a>
-<a id="__codelineno-15-9" name="__codelineno-15-9"></a><span class="c1"># HTTP example</span>
-<a id="__codelineno-15-10" name="__codelineno-15-10"></a><span class="k">[[mcp]]</span>
-<a id="__codelineno-15-11" name="__codelineno-15-11"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"http_server"</span>
-<a id="__codelineno-15-12" name="__codelineno-15-12"></a><span class="n">protocol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"http"</span>
-<a id="__codelineno-15-13" name="__codelineno-15-13"></a><span class="n">url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://api.example.com/mcp"</span>
-<a id="__codelineno-15-14" name="__codelineno-15-14"></a><span class="c1"># token = "your-bearer-token" # optional</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-18-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-18-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-18-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-18-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-18-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-18-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-18-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-18-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-18-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-18-10">10</a></span>
+<span class="normal"><a href="#__codelineno-18-11">11</a></span>
+<span class="normal"><a href="#__codelineno-18-12">12</a></span>
+<span class="normal"><a href="#__codelineno-18-13">13</a></span>
+<span class="normal"><a href="#__codelineno-18-14">14</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1"></a><span class="c1"># mcp-config.toml - Stdio example</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2"></a><span class="k">[[mcp]]</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mem_server"</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4"></a><span class="n">protocol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stdio"</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"npx"</span>
+<a id="__codelineno-18-6" name="__codelineno-18-6"></a><span class="n">args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"-y"</span><span class="p">,</span><span class="w"> </span><span class="s2">"@modelcontextprotocol/server-memory"</span><span class="p">]</span>
+<a id="__codelineno-18-7" name="__codelineno-18-7"></a><span class="c1"># envs = { VAR1 = "value1" } # optional environment variables</span>
+<a id="__codelineno-18-8" name="__codelineno-18-8"></a>
+<a id="__codelineno-18-9" name="__codelineno-18-9"></a><span class="c1"># HTTP example</span>
+<a id="__codelineno-18-10" name="__codelineno-18-10"></a><span class="k">[[mcp]]</span>
+<a id="__codelineno-18-11" name="__codelineno-18-11"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"http_server"</span>
+<a id="__codelineno-18-12" name="__codelineno-18-12"></a><span class="n">protocol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"http"</span>
+<a id="__codelineno-18-13" name="__codelineno-18-13"></a><span class="n">url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://api.example.com/mcp"</span>
+<a id="__codelineno-18-14" name="__codelineno-18-14"></a><span class="c1"># token = "your-bearer-token" # optional</span>
 </code></pre></div></td></tr></table></div>
 <p>When you ask a question that requires a tool, the LLM will request to use it, and <code>qmt</code> will handle the communication.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-16-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-16-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-16-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-16-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-16-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-16-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-16-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-16-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-16-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-16-10">10</a></span>
-<span class="normal"><a href="#__codelineno-16-11">11</a></span>
-<span class="normal"><a href="#__codelineno-16-12">12</a></span>
-<span class="normal"><a href="#__codelineno-16-13">13</a></span>
-<span class="normal"><a href="#__codelineno-16-14">14</a></span>
-<span class="normal"><a href="#__codelineno-16-15">15</a></span>
-<span class="normal"><a href="#__codelineno-16-16">16</a></span>
-<span class="normal"><a href="#__codelineno-16-17">17</a></span>
-<span class="normal"><a href="#__codelineno-16-18">18</a></span>
-<span class="normal"><a href="#__codelineno-16-19">19</a></span>
-<span class="normal"><a href="#__codelineno-16-20">20</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1"></a><span class="c1"># Ask the LLM to use the 'set' tool from our stdio server</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>--provider<span class="w"> </span>openai:gpt-4o-mini<span class="w"> </span>--mcp-config<span class="w"> </span>./mcp-config.toml
-<a id="__codelineno-16-3" name="__codelineno-16-3"></a>qmt<span class="w"> </span>-<span class="w"> </span>Interactive<span class="w"> </span>Chat
-<a id="__codelineno-16-4" name="__codelineno-16-4"></a>Provider:<span class="w"> </span>openai
-<a id="__codelineno-16-5" name="__codelineno-16-5"></a>Type<span class="w"> </span><span class="s1">'exit'</span><span class="w"> </span>to<span class="w"> </span>quit
-<a id="__codelineno-16-6" name="__codelineno-16-6"></a>──────────────────────────────────────────────────
-<a id="__codelineno-16-7" name="__codelineno-16-7"></a>::<span class="w"> </span>create<span class="w"> </span>two<span class="w"> </span>entities:<span class="w"> </span>qmt<span class="w"> </span>and<span class="w"> </span>awesome<span class="w"> </span>and<span class="w"> </span>connect<span class="w"> </span>qmt<span class="w"> </span>with<span class="w"> </span>an<span class="w"> </span>isa<span class="w"> </span>relation<span class="w"> </span>to<span class="w"> </span>awesome
-<a id="__codelineno-16-8" name="__codelineno-16-8"></a>┌─<span class="w"> </span>create_entities
-<a id="__codelineno-16-9" name="__codelineno-16-9"></a>└─<span class="w"> </span>calling...
-<a id="__codelineno-16-10" name="__codelineno-16-10"></a>┌─<span class="w"> </span>create_entities
-<a id="__codelineno-16-11" name="__codelineno-16-11"></a>└─<span class="w"> </span>generated
-<a id="__codelineno-16-12" name="__codelineno-16-12"></a>&gt;<span class="w"> </span>Assistant:<span class="w"> </span>The<span class="w"> </span>entities<span class="w"> </span><span class="s2">"qmt"</span><span class="w"> </span>and<span class="w"> </span><span class="s2">"awesome"</span><span class="w"> </span>have<span class="w"> </span>been<span class="w"> </span>successfully<span class="w"> </span>created,<span class="w"> </span>and<span class="w"> </span>the<span class="w"> </span>relation<span class="w"> </span><span class="s2">"isa"</span><span class="w"> </span>has<span class="w"> </span>been<span class="w"> </span>established<span class="w"> </span>from<span class="w"> </span><span class="s2">"qmt"</span><span class="w"> </span>to<span class="w"> </span><span class="s2">"awesome."</span><span class="w"> </span>If<span class="w"> </span>you<span class="w"> </span>need<span class="w"> </span>any<span class="w"> </span>further<span class="w"> </span>modifications<span class="w"> </span>or<span class="w"> </span>additional<span class="w"> </span>actions,<span class="w"> </span>just<span class="w"> </span><span class="nb">let</span><span class="w"> </span>me<span class="w"> </span>know!
-<a id="__codelineno-16-13" name="__codelineno-16-13"></a>──────────────────────────────────────────────────
-<a id="__codelineno-16-14" name="__codelineno-16-14"></a>::<span class="w"> </span>what<span class="w"> </span>is<span class="w"> </span>qmt?
-<a id="__codelineno-16-15" name="__codelineno-16-15"></a>┌─<span class="w"> </span>open_nodes
-<a id="__codelineno-16-16" name="__codelineno-16-16"></a>└─<span class="w"> </span>generated
-<a id="__codelineno-16-17" name="__codelineno-16-17"></a>&gt;<span class="w"> </span>Assistant:<span class="w"> </span>The<span class="w"> </span>entity<span class="w"> </span><span class="s2">"qmt"</span><span class="w"> </span>is<span class="w"> </span>of<span class="w"> </span><span class="nb">type</span><span class="w"> </span><span class="s2">"type1"</span><span class="w"> </span>and<span class="w"> </span>currently<span class="w"> </span>has<span class="w"> </span>no<span class="w"> </span>associated<span class="w"> </span>observations<span class="w"> </span>or<span class="w"> </span>relations<span class="w"> </span>other<span class="w"> </span>than<span class="w"> </span>the<span class="w"> </span>relation<span class="w"> </span>to<span class="w"> </span><span class="s2">"awesome"</span><span class="w"> </span>established<span class="w"> </span>earlier.<span class="w"> </span>If<span class="w"> </span>you<span class="w"> </span>need<span class="w"> </span>more<span class="w"> </span>information<span class="w"> </span>or<span class="w"> </span>to<span class="w"> </span>add<span class="w"> </span>observations,<span class="w"> </span>feel<span class="w"> </span>free<span class="w"> </span>to<span class="w"> </span>ask!
-<a id="__codelineno-16-18" name="__codelineno-16-18"></a>──────────────────────────────────────────────────
-<a id="__codelineno-16-19" name="__codelineno-16-19"></a>::
-<a id="__codelineno-16-20" name="__codelineno-16-20"></a>👋<span class="w"> </span>Goodbye!
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-19-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-19-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-19-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-19-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-19-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-19-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-19-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-19-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-19-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-19-10">10</a></span>
+<span class="normal"><a href="#__codelineno-19-11">11</a></span>
+<span class="normal"><a href="#__codelineno-19-12">12</a></span>
+<span class="normal"><a href="#__codelineno-19-13">13</a></span>
+<span class="normal"><a href="#__codelineno-19-14">14</a></span>
+<span class="normal"><a href="#__codelineno-19-15">15</a></span>
+<span class="normal"><a href="#__codelineno-19-16">16</a></span>
+<span class="normal"><a href="#__codelineno-19-17">17</a></span>
+<span class="normal"><a href="#__codelineno-19-18">18</a></span>
+<span class="normal"><a href="#__codelineno-19-19">19</a></span>
+<span class="normal"><a href="#__codelineno-19-20">20</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1"></a><span class="c1"># Ask the LLM to use the 'set' tool from our stdio server</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2"></a>$<span class="w"> </span>qmt<span class="w"> </span>--provider<span class="w"> </span>openai:gpt-4o-mini<span class="w"> </span>--mcp-config<span class="w"> </span>./mcp-config.toml
+<a id="__codelineno-19-3" name="__codelineno-19-3"></a>qmt<span class="w"> </span>-<span class="w"> </span>Interactive<span class="w"> </span>Chat
+<a id="__codelineno-19-4" name="__codelineno-19-4"></a>Provider:<span class="w"> </span>openai
+<a id="__codelineno-19-5" name="__codelineno-19-5"></a>Type<span class="w"> </span><span class="s1">'exit'</span><span class="w"> </span>to<span class="w"> </span>quit
+<a id="__codelineno-19-6" name="__codelineno-19-6"></a>──────────────────────────────────────────────────
+<a id="__codelineno-19-7" name="__codelineno-19-7"></a>::<span class="w"> </span>create<span class="w"> </span>two<span class="w"> </span>entities:<span class="w"> </span>qmt<span class="w"> </span>and<span class="w"> </span>awesome<span class="w"> </span>and<span class="w"> </span>connect<span class="w"> </span>qmt<span class="w"> </span>with<span class="w"> </span>an<span class="w"> </span>isa<span class="w"> </span>relation<span class="w"> </span>to<span class="w"> </span>awesome
+<a id="__codelineno-19-8" name="__codelineno-19-8"></a>┌─<span class="w"> </span>create_entities
+<a id="__codelineno-19-9" name="__codelineno-19-9"></a>└─<span class="w"> </span>calling...
+<a id="__codelineno-19-10" name="__codelineno-19-10"></a>┌─<span class="w"> </span>create_entities
+<a id="__codelineno-19-11" name="__codelineno-19-11"></a>└─<span class="w"> </span>generated
+<a id="__codelineno-19-12" name="__codelineno-19-12"></a>&gt;<span class="w"> </span>Assistant:<span class="w"> </span>The<span class="w"> </span>entities<span class="w"> </span><span class="s2">"qmt"</span><span class="w"> </span>and<span class="w"> </span><span class="s2">"awesome"</span><span class="w"> </span>have<span class="w"> </span>been<span class="w"> </span>successfully<span class="w"> </span>created,<span class="w"> </span>and<span class="w"> </span>the<span class="w"> </span>relation<span class="w"> </span><span class="s2">"isa"</span><span class="w"> </span>has<span class="w"> </span>been<span class="w"> </span>established<span class="w"> </span>from<span class="w"> </span><span class="s2">"qmt"</span><span class="w"> </span>to<span class="w"> </span><span class="s2">"awesome."</span><span class="w"> </span>If<span class="w"> </span>you<span class="w"> </span>need<span class="w"> </span>any<span class="w"> </span>further<span class="w"> </span>modifications<span class="w"> </span>or<span class="w"> </span>additional<span class="w"> </span>actions,<span class="w"> </span>just<span class="w"> </span><span class="nb">let</span><span class="w"> </span>me<span class="w"> </span>know!
+<a id="__codelineno-19-13" name="__codelineno-19-13"></a>──────────────────────────────────────────────────
+<a id="__codelineno-19-14" name="__codelineno-19-14"></a>::<span class="w"> </span>what<span class="w"> </span>is<span class="w"> </span>qmt?
+<a id="__codelineno-19-15" name="__codelineno-19-15"></a>┌─<span class="w"> </span>open_nodes
+<a id="__codelineno-19-16" name="__codelineno-19-16"></a>└─<span class="w"> </span>generated
+<a id="__codelineno-19-17" name="__codelineno-19-17"></a>&gt;<span class="w"> </span>Assistant:<span class="w"> </span>The<span class="w"> </span>entity<span class="w"> </span><span class="s2">"qmt"</span><span class="w"> </span>is<span class="w"> </span>of<span class="w"> </span><span class="nb">type</span><span class="w"> </span><span class="s2">"type1"</span><span class="w"> </span>and<span class="w"> </span>currently<span class="w"> </span>has<span class="w"> </span>no<span class="w"> </span>associated<span class="w"> </span>observations<span class="w"> </span>or<span class="w"> </span>relations<span class="w"> </span>other<span class="w"> </span>than<span class="w"> </span>the<span class="w"> </span>relation<span class="w"> </span>to<span class="w"> </span><span class="s2">"awesome"</span><span class="w"> </span>established<span class="w"> </span>earlier.<span class="w"> </span>If<span class="w"> </span>you<span class="w"> </span>need<span class="w"> </span>more<span class="w"> </span>information<span class="w"> </span>or<span class="w"> </span>to<span class="w"> </span>add<span class="w"> </span>observations,<span class="w"> </span>feel<span class="w"> </span>free<span class="w"> </span>to<span class="w"> </span>ask!
+<a id="__codelineno-19-18" name="__codelineno-19-18"></a>──────────────────────────────────────────────────
+<a id="__codelineno-19-19" name="__codelineno-19-19"></a>::
+<a id="__codelineno-19-20" name="__codelineno-19-20"></a>👋<span class="w"> </span>Goodbye!
 </code></pre></div></td></tr></table></div>
 <h2 id="command-line-reference">Command-Line Reference</h2>
 <h3 id="global-options">Global Options</h3>
@@ -2519,6 +2788,11 @@ are lost on reboot and may expire earlier.</p>
 <td><code>--provider-config &lt;PATH&gt;</code></td>
 <td></td>
 <td>Path to the provider plugins configuration file (e.g., <code>plugins.toml</code>).</td>
+</tr>
+<tr>
+<td><code>--trust-provider &lt;DIGEST&gt;</code></td>
+<td></td>
+<td>Trust the pinned provider build with this digest without asking (see <a href="#recipes-that-pin-a-provider-build">Recipes that pin a provider build</a>).</td>
 </tr>
 <tr>
 <td><code>--options &lt;KEY=VALUE&gt;</code></td>
