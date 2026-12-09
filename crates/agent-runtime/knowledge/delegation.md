@@ -72,8 +72,12 @@ On `DelegationRequested` (`handle_envelope`):
    `active_delegations`; if shutdown began meanwhile it is aborted and failed. Then it takes a
    permit from its parent session's semaphore, so delegations of one session beyond
    `max_parallel_delegations` queue per session; sessions never wait for each other, and a
-   delegate that delegates is its own parent session. A drop guard in the task removes the
-   session's idle semaphore from the map on every exit path.
+   delegate that delegates is its own parent session. The wait for the permit is raced against
+   the delegation's cancellation: a delegation cancelled while queued never runs and is
+   reported cancelled. A drop guard in the task removes the session's idle semaphore from the
+   map on every exit path. After the permit, `admit_delegation` derives the authority the run
+   executes under (from the stored origin; a peer's grant may restrict it), also raced against
+   the cancellation.
 
 ## Execution (`execute_delegation`)
 
@@ -118,11 +122,13 @@ In order:
 
 ## Outcomes
 
-- **Cancelled** during the prompt (requested, or stopped as stalled): the child session is
-  cancelled, status moves `Running` to `Cancelled`, `DelegationCancelled` is emitted (with a
-  `reason` only for a stall), and the retained workspace location (if any) is announced.
-  Nothing is integrated or deleted. A stall is therefore reported as a cancellation, not a
-  failure.
+- **Cancelled** (requested, or stopped as stalled; at any phase of the run): `cancel_delegation`
+  cancels the child's turn, moves status `Running` to `Cancelled` and emits
+  `DelegationCancelled`. Its `reason` is the stall report for a stall, plus, when the delegate
+  had an isolated worktree, a note on what became of it (retained, or removed because it was
+  unchanged; see "Stalled delegates"). The retained workspace location (if any) is also
+  announced as a hook notice. Nothing is integrated. A stall is therefore reported as a
+  cancellation, not a failure.
 - **Stop reason other than `EndTurn`** (context limit, max turns, refusal): failure
   ("stopped prematurely"), because the output is likely incomplete.
 - **Prompt error:** failure.
@@ -221,7 +227,9 @@ a delegate's summary or failure enters the parent's history.
 - A delegation is claimed once; duplicates are ignored.
 - Isolated execution never silently degrades to the parent's checkout.
 - An isolated workspace is allocated before its session and is retained, never auto-removed,
-  on failure or cancellation.
+  on failure. On cancellation it is retained too, except a fresh worktree the delegate never
+  changed (clean, no commit beyond its baseline, not taken over by `handoff_from`), which
+  `cancel_delegation` removes so a retry starts clean.
 - Delegate result capture and summaries never claim anything was integrated.
 - A failed summary never fails a delegation.
 - Model overrides are applied before reasoning effort.
