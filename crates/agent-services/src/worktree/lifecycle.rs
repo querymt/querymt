@@ -72,6 +72,12 @@ impl WorkspaceStatus {
     pub fn is_clean_for_removal(&self) -> bool {
         self.uncommitted.is_empty() && self.untracked.is_empty() && self.ignored.is_empty()
     }
+
+    /// Whether the checkout holds nothing beyond its baseline: no
+    /// uncommitted, untracked or ignored file and no commit of its own.
+    pub fn is_unchanged(&self) -> bool {
+        self.is_clean_for_removal() && self.unique_commit_count == 0
+    }
 }
 
 /// Outcome of a successful [`WorkspaceManager::remove`].

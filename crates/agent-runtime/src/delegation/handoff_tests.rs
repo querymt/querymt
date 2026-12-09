@@ -556,6 +556,63 @@ async fn cancelling_an_unchanged_delegate_removes_its_worktree() {
     assert!(!after.checkout_path.exists());
 }
 
+/// Removing the worktree of a cancelled delegate waits for the checkout to
+/// be free, at most for the grace period. A removal that cannot happen in
+/// that time keeps the worktree `Ready`, and the cancellation is published
+/// naming it.
+#[tokio::test]
+async fn cancellation_is_published_when_cleanup_outlasts_the_grace_period() {
+    let entered = Arc::new(Notify::new());
+    let settings = crate::config::DelegationSettings {
+        cancel_grace_secs: 1,
+        ..Default::default()
+    };
+    let h = TestHarness::new_with_watchdog(
+        vec![member(
+            "coder",
+            DelegateBehavior::PauseBeforeLlmCall {
+                entered: entered.clone(),
+                release: Arc::new(Notify::new()),
+            },
+        )],
+        true,
+        settings,
+        None,
+    )
+    .await;
+    let parent = h.env.session_id.clone();
+    let (d1, mut events) = request(&h, &parent, "coder", DelegationIsolation::Isolated, None).await;
+    tokio::time::timeout(WAIT, entered.notified())
+        .await
+        .expect("the coder starts");
+    let w = workspace_of(&h, &d1.public_id).await;
+    // Something else executing in the checkout keeps the removal waiting
+    // (`owner_active`) past the grace period.
+    let activity = crate::worktree::gate::CheckoutActivityLease::acquire(
+        service(&h).storage_root(),
+        &w.checkout_path,
+        false,
+    )
+    .expect("a shared activity lease");
+    h.config.emit_event(
+        &parent,
+        AgentEventKind::DelegationCancelRequested {
+            delegation_id: d1.public_id.clone(),
+        },
+    );
+
+    let reason = cancelled_reason(&mut events, &d1.public_id).await;
+
+    assert!(
+        reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
+        "{reason}"
+    );
+    drop(activity);
+    let after = workspace_of(&h, &d1.public_id).await;
+    assert_eq!(after.lifecycle, WorkspaceLifecycle::Ready);
+    assert!(after.checkout_path.exists());
+}
+
 // ── Seeding the previous owner's compaction summary (D7) ──────────────────
 
 /// Stores a compaction pair for `session`, then `after` (each entry one user

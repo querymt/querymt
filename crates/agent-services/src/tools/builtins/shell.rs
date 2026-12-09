@@ -11,7 +11,7 @@ use tokio::process::Command;
 use tokio::task::JoinHandle;
 
 use crate::tools::builtins::helpers::{
-    ToolTruncation, TruncationDirection, TruncationResult, truncate_output,
+    ToolTruncation, TruncationDirection, TruncationResult, tail_bytes, truncate_output,
 };
 use crate::tools::{CapabilityRequirement, FileAccess, Tool as ToolTrait, ToolContext, ToolError};
 
@@ -199,19 +199,112 @@ fn split_budget(a: usize, b: usize, total: usize) -> (usize, usize) {
     }
 }
 
-/// The end of `text` within `max_lines` lines and `max_bytes` bytes, led by a
-/// line saying how much came before it.
-fn keep_tail(text: &str, max_lines: usize, max_bytes: usize) -> String {
-    let cut = truncate_output(text, max_lines, max_bytes, TruncationDirection::Tail);
-    if !cut.was_truncated {
-        return text.to_owned();
+/// One output stream cut to its last lines; its bytes are cut later, to
+/// whatever share of the envelope's byte limit it gets.
+struct StreamTail {
+    original_lines: usize,
+    original_bytes: usize,
+    /// The stream's last lines (all of it when it has few enough).
+    lines: String,
+    lines_cut: bool,
+}
+
+/// What a stream keeps in the envelope: its text (omission line included)
+/// and the lines and bytes of output in it.
+struct KeptStream {
+    text: String,
+    lines: usize,
+    bytes: usize,
+}
+
+impl StreamTail {
+    fn new(text: &str, max_lines: usize) -> Self {
+        let cut = truncate_output(text, max_lines, usize::MAX, TruncationDirection::Tail);
+        let lines = if cut.was_truncated {
+            // The cut joins lines without the final newline; the kept end of
+            // the stream ends as the stream does.
+            let mut lines = cut.content;
+            if text.ends_with('\n') && !lines.is_empty() {
+                lines.push('\n');
+            }
+            lines
+        } else {
+            text.to_owned()
+        };
+        Self {
+            original_lines: cut.original_line_count,
+            original_bytes: cut.original_byte_count,
+            lines,
+            lines_cut: cut.was_truncated,
+        }
     }
-    format!(
-        "[{} earlier lines / {} bytes omitted]\n{}",
-        cut.original_line_count - cut.shown_line_count,
-        cut.original_byte_count - cut.shown_byte_count,
-        cut.content
-    )
+
+    /// The end of the stream within `max_bytes` bytes of output, led by a
+    /// line saying how much came before it.
+    fn keep(&self, max_bytes: usize) -> KeptStream {
+        let body = tail_bytes(&self.lines, max_bytes);
+        let (lines, bytes) = (body.lines().count(), body.len());
+        let text = if !self.lines_cut && bytes == self.lines.len() {
+            self.lines.clone()
+        } else {
+            format!(
+                "[{} earlier lines / {} bytes omitted]\n{body}",
+                self.original_lines.saturating_sub(lines),
+                self.original_bytes.saturating_sub(bytes),
+            )
+        };
+        KeptStream { text, lines, bytes }
+    }
+
+    /// The stream with every line it kept.
+    fn whole(&self) -> KeptStream {
+        self.keep(self.lines.len())
+    }
+
+    /// The longest end of the stream whose JSON string takes at most `room`
+    /// bytes in the envelope; nothing when not even the omission line fits.
+    fn fit(&self, room: usize) -> KeptStream {
+        let whole = self.whole();
+        if json_string_len(&whole.text) <= room {
+            return whole;
+        }
+        let nothing = KeptStream {
+            text: String::new(),
+            lines: 0,
+            bytes: 0,
+        };
+        let mut best = self.keep(0);
+        if json_string_len(&best.text) > room {
+            return nothing;
+        }
+        // Below the whole stream every rendering has its omission line, so
+        // the size grows with the bytes kept (its numbers only shrink). Only
+        // a measured fit is kept.
+        let (mut low, mut high) = (0, self.lines.len() - 1);
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            let candidate = self.keep(mid);
+            if json_string_len(&candidate.text) <= room {
+                best = candidate;
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        best
+    }
+}
+
+/// The bytes `text` takes as a JSON string body (quotes excluded), as
+/// `serde_json` writes it: `"`, `\` and the control characters escaped.
+fn json_string_len(text: &str) -> usize {
+    text.bytes()
+        .map(|byte| match byte {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        })
+        .sum()
 }
 
 /// The complete result as plain text, for the overflow file: the JSON
@@ -242,6 +335,10 @@ fn plain_text(envelope: &serde_json::Map<String, Value>, stdout: &str, stderr: &
 /// The model needs the end of a build or test run and the exit status, and
 /// the envelope is one JSON line, so the generic head cut would keep the start
 /// of stdout and drop stderr. `None` when `text` is not the envelope.
+///
+/// The byte limit applies to the envelope the model gets, escapes, keys,
+/// exit status and omission lines included: output full of escapes (colour
+/// codes, quotes) serializes to several times its own size.
 fn truncate_envelope(text: &str, max_lines: usize, max_bytes: usize) -> Option<ToolTruncation> {
     let mut envelope: serde_json::Map<String, Value> = serde_json::from_str(text).ok()?;
     let stdout = envelope.get("stdout")?.as_str()?.to_owned();
@@ -250,7 +347,7 @@ fn truncate_envelope(text: &str, max_lines: usize, max_bytes: usize) -> Option<T
     let (out_lines, err_lines) = (stdout.lines().count(), stderr.lines().count());
     let original_lines = out_lines + err_lines;
     let original_bytes = stdout.len() + stderr.len();
-    let untouched = original_lines <= max_lines && original_bytes <= max_bytes;
+    let untouched = original_lines <= max_lines && text.len() <= max_bytes;
     if untouched {
         return Some(ToolTruncation {
             result: TruncationResult {
@@ -266,17 +363,34 @@ fn truncate_envelope(text: &str, max_lines: usize, max_bytes: usize) -> Option<T
         });
     }
 
-    let (out_line_budget, err_line_budget) = split_budget(out_lines, err_lines, max_lines);
-    let (out_byte_budget, err_byte_budget) = split_budget(stdout.len(), stderr.len(), max_bytes);
-    let kept_out = keep_tail(&stdout, out_line_budget, out_byte_budget);
-    let kept_err = keep_tail(&stderr, err_line_budget, err_byte_budget);
     let overflow_text = plain_text(&envelope, &stdout, &stderr);
-    let shown_lines = kept_out.lines().count() + kept_err.lines().count();
-    let shown_bytes = kept_out.len() + kept_err.len();
-    envelope.insert("stdout".into(), Value::String(kept_out));
-    envelope.insert("stderr".into(), Value::String(kept_err));
+    let (out_line_budget, err_line_budget) = split_budget(out_lines, err_lines, max_lines);
+    let out = StreamTail::new(&stdout, out_line_budget);
+    let err = StreamTail::new(&stderr, err_line_budget);
+    drop((stdout, stderr));
+    // The streams share the room the rest of the envelope leaves, measured
+    // as they serialize. The share is decided once, from each stream's whole
+    // rendering: a stream that fits in half keeps all of it and leaves the
+    // rest to the other; each stream is then cut to its own share.
+    envelope.insert("stdout".into(), Value::String(String::new()));
+    envelope.insert("stderr".into(), Value::String(String::new()));
+    let room = max_bytes.saturating_sub(serde_json::to_string(&envelope).ok()?.len());
+    let (out_room, err_room) = split_budget(
+        json_string_len(&out.whole().text),
+        json_string_len(&err.whole().text),
+        room,
+    );
+    let (kept_out, kept_err) = (out.fit(out_room), err.fit(err_room));
+    let (shown_lines, shown_bytes) = (
+        kept_out.lines + kept_err.lines,
+        kept_out.bytes + kept_err.bytes,
+    );
+    envelope.insert("stdout".into(), Value::String(kept_out.text));
+    envelope.insert("stderr".into(), Value::String(kept_err.text));
     Some(ToolTruncation {
         result: TruncationResult {
+            // A limit below the bare envelope still gets valid JSON with the
+            // exit status and empty streams.
             content: serde_json::to_string(&envelope).ok()?,
             was_truncated: true,
             original_line_count: original_lines,
@@ -1316,6 +1430,143 @@ mod tests {
         let kept_stdout = kept["stdout"].as_str().unwrap();
         let (_marker, body) = kept_stdout.split_once('\n').expect("a marker line");
         assert!(body.len() <= 1001 && body.chars().all(|c| c == '\u{e9}'));
+    }
+
+    /// The byte limit holds for the envelope the model gets: colour codes
+    /// serialize to six bytes each, so their decoded size undercounts.
+    #[test]
+    fn escaped_output_fits_the_byte_limit_once_serialized() {
+        let line = "\x1b[31merror\x1b[0m \"quoted\"\n";
+        let stdout = line.repeat(600);
+        let text = envelope(&stdout, "boom\n");
+        assert!(stdout.len() + 5 < 20_000 && text.len() > 20_000);
+
+        let cut = truncate_envelope(&text, 2000, 20_000).expect("an envelope");
+
+        assert!(cut.result.was_truncated, "the serialized envelope is over");
+        assert!(
+            cut.result.content.len() <= 20_000,
+            "{}",
+            cut.result.content.len()
+        );
+        let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+        assert_eq!(kept["exit_code"], 101);
+        assert_eq!(kept["stderr"], "boom\n");
+        let kept_stdout = kept["stdout"].as_str().unwrap();
+        assert!(kept_stdout.starts_with('['), "{kept_stdout:.80}");
+        assert!(kept_stdout.ends_with(line), "the end is kept");
+    }
+
+    #[test]
+    fn a_limit_below_the_envelope_keeps_valid_json_and_the_exit_status() {
+        let text = envelope(&"x".repeat(10_000), &"y".repeat(10_000));
+
+        for max_bytes in [0, 10, 60, 120] {
+            let cut = truncate_envelope(&text, 2000, max_bytes).expect("an envelope");
+            let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+            assert_eq!(kept["exit_code"], 101, "max_bytes={max_bytes}");
+            assert!(cut.result.was_truncated);
+        }
+        let cut = truncate_envelope(&text, 2000, 200).expect("an envelope");
+        assert!(cut.result.content.len() <= 200, "{}", cut.result.content);
+    }
+
+    /// A stream whose whole rendering fits in half of the room keeps all of
+    /// it, also when a smaller budget would have given it an omission line
+    /// and pushed the envelope over the limit.
+    #[test]
+    fn a_stream_that_fits_in_half_keeps_all_of_it() {
+        // The other stream is cut by lines, the short one by nothing.
+        let text = envelope("a\nb\nc\n", &"e".repeat(50));
+        let cut = truncate_envelope(&text, 2, 140).expect("an envelope");
+        let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+        assert_eq!(kept["stderr"], "e".repeat(50), "{}", cut.result.content);
+        assert!(cut.result.content.len() <= 140);
+
+        // Both cut by bytes: the short stream still keeps all of it, and
+        // the long one the rest.
+        let text = envelope(&"x".repeat(5000), &"E".repeat(60));
+        let cut = truncate_envelope(&text, 2000, 200).expect("an envelope");
+        let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+        assert_eq!(kept["stderr"], "E".repeat(60), "{}", cut.result.content);
+        assert!(cut.result.content.len() <= 200);
+        let room_left = 200 - cut.result.content.len();
+        assert!(room_left < 4, "{room_left} bytes unused");
+    }
+
+    /// The kept end of a stream cut by lines ends as the stream does.
+    #[test]
+    fn a_stream_cut_by_lines_keeps_its_final_newline() {
+        let stdout: String = (0..10).map(|n| format!("line {n}\n")).collect();
+        let text = envelope(&stdout, "");
+
+        let cut = truncate_envelope(&text, 3, 10_000).expect("an envelope");
+
+        let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+        let kept_stdout = kept["stdout"].as_str().unwrap();
+        assert!(kept_stdout.ends_with("line 9\n"), "{kept_stdout}");
+        assert_eq!(cut.result.shown_line_count, 3);
+    }
+
+    #[test]
+    fn json_string_len_matches_serde_json() {
+        let mut text: String = (0u8..0x80).map(char::from).collect();
+        text.push_str("é\u{2028}😀\u{7f}");
+        for c in text.chars() {
+            let one = c.to_string();
+            assert_eq!(
+                json_string_len(&one),
+                serde_json::to_string(&one).unwrap().len() - 2,
+                "{:?}",
+                c
+            );
+        }
+        assert_eq!(
+            json_string_len(&text),
+            serde_json::to_string(&text).unwrap().len() - 2
+        );
+    }
+
+    /// Whatever the output, the result fits the byte limit, stays valid JSON
+    /// with the exit status, and a stream that fits in half keeps all of it.
+    #[test]
+    fn every_cut_fits_and_honours_the_shares() {
+        let pieces = ["x", "yy", "\n", "\"", "\x1b", "é", "\\", " ", "line\n"];
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = move |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize % bound
+        };
+        for _ in 0..600 {
+            let stream = |next: &mut dyn FnMut(usize) -> usize| {
+                let len = [0, 3, 40, 200, 1500][next(5)];
+                (0..len)
+                    .map(|_| pieces[next(pieces.len())])
+                    .collect::<String>()
+            };
+            let (stdout, stderr) = (stream(&mut next), stream(&mut next));
+            let max_lines = [2, 30, 2000][next(3)];
+            let max_bytes = [60, 140, 200, 400, 1000, 5000][next(6)];
+            let text = envelope(&stdout, &stderr);
+            let cut = truncate_envelope(&text, max_lines, max_bytes).expect("an envelope");
+            if !cut.result.was_truncated {
+                continue;
+            }
+            let case = format!("{stdout:?} {stderr:?} {max_lines} {max_bytes}");
+            assert!(cut.result.content.len() <= max_bytes, "{case}");
+            let kept: Value = serde_json::from_str(&cut.result.content).expect(&case);
+            assert_eq!(kept["exit_code"], 101, "{case}");
+            let bare = envelope("", "").len();
+            let half = max_bytes.saturating_sub(bare) / 2;
+            for (name, whole) in [("stdout", &stdout), ("stderr", &stderr)] {
+                let lines_fit = whole.lines().count() <= max_lines / 2;
+                if lines_fit && json_string_len(whole) <= half {
+                    assert_eq!(kept[name].as_str(), Some(whole.as_str()), "{name} {case}");
+                }
+            }
+        }
     }
 
     #[test]

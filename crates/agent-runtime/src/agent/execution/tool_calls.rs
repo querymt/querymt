@@ -305,11 +305,7 @@ async fn prepare_tool_call_inner(
                 Vec::new(),
             ));
         };
-        let tool = match &target {
-            ToolTarget::Builtin(tool) => Some(Arc::clone(tool)),
-            _ => None,
-        };
-        (tool, target, schema)
+        (target.builtin().cloned(), target, schema)
     };
     let mut repairs: Vec<Repair> = Vec::new();
 
@@ -641,15 +637,8 @@ async fn execute_prepared_inner(
     if let Some(model_is_error) = post_hook.is_error {
         is_error = model_is_error;
     }
-    result_blocks = truncate_model_tool_output(
-        config,
-        env,
-        &call.id,
-        &call.function.name,
-        result_blocks,
-        is_error,
-    )
-    .await;
+    result_blocks =
+        truncate_model_tool_output(config, env, &call.id, &target, result_blocks, is_error).await;
 
     // Extract text summary for event (display purposes)
     let result_text: String = result_blocks
@@ -831,7 +820,7 @@ async fn truncate_model_tool_output(
     config: &AgentConfig,
     env: &TurnEnv,
     call_id: &str,
-    tool_name: &str,
+    target: &ToolTarget,
     blocks: Vec<querymt::chat::ToolResultPart>,
     is_error: bool,
 ) -> Vec<querymt::chat::ToolResultPart> {
@@ -848,11 +837,12 @@ async fn truncate_model_tool_output(
         .filter_map(querymt::chat::ToolResultPart::as_text)
         .collect::<Vec<_>>()
         .join("\n");
-    // A tool that knows its own result shape cuts it itself (shell keeps the
-    // end of its output); everything else gets the generic head cut.
-    let tool = env.tool_set().find(tool_name);
+    // A built-in that knows its own result shape cuts it itself (shell keeps
+    // the end of its output); everything else gets the generic head cut. The
+    // target that ran decides: an MCP or provider tool sharing a built-in's
+    // name never gets that built-in's cut or hint.
+    let tool = target.builtin();
     let (truncation, direction, overflow_content) = match tool
-        .as_ref()
         .and_then(|tool| tool.truncate_result(&raw_text, policy.max_lines, policy.max_bytes))
     {
         Some(custom) => (
@@ -893,7 +883,7 @@ async fn truncate_model_tool_output(
             error: Some(format!("Failed to join overflow writer: {}", error)),
         },
     );
-    let hint = tool.as_ref().and_then(|tool| tool.truncation_hint());
+    let hint = tool.and_then(|tool| tool.truncation_hint());
     let suffix =
         format_truncation_message_with_overflow(&truncation, direction, Some(&overflow), hint);
     let mut result: Vec<querymt::chat::ToolResultPart> = blocks
@@ -935,6 +925,15 @@ pub(super) fn call_execution_class(env: &TurnEnv, name: &str) -> crate::tools::T
 }
 
 impl ToolTarget {
+    /// The built-in tool this target runs; `None` for MCP and provider tools,
+    /// also when they share a built-in's name.
+    pub(super) fn builtin(&self) -> Option<&Arc<dyn Tool>> {
+        match self {
+            Self::Builtin(tool) => Some(tool),
+            Self::Mcp(_) | Self::Provider => None,
+        }
+    }
+
     /// The tool a call to `name` runs: the one that claims the name in
     /// [`AgentConfig::tool_inventory`], so the tool that runs is the one that
     /// was offered. Sources are tried in its order (built-in, MCP servers in
@@ -2923,7 +2922,8 @@ mod genai_trace_tests {
         assert_eq!(envelope["stderr"], "boom\n");
         let stdout = envelope["stdout"].as_str().unwrap();
         assert!(stdout.contains("earlier lines"), "{stdout:.80}");
-        assert!(stdout.ends_with("\n4999\n5000"), "{stdout:.80}");
+        // The kept end ends as the output does, with its final newline.
+        assert!(stdout.ends_with("\n4999\n5000\n"), "{stdout:.80}");
 
         let saved = notice
             .split_once("Full output saved to: ")
@@ -2935,6 +2935,52 @@ mod genai_trace_tests {
         assert!(plain.starts_with("exit_code: 3\n"), "{plain:.80}");
         assert!(plain.contains("=== stdout ===\n1\n2\n3\n"));
         assert!(plain.ends_with("=== stderr ===\nboom\n"));
+    }
+
+    /// A provider tool that shares the built-in shell's name, run because
+    /// the policy excludes built-ins, gets the generic head cut: never the
+    /// built-in's own cut or hint.
+    #[tokio::test]
+    async fn provider_tool_named_like_a_builtin_gets_the_generic_cut() {
+        use crate::tools::{ToolRegistry, builtins::shell::ShellTool};
+
+        // Over the default byte limit: one JSON line, so only bytes are cut.
+        let stdout: String = (1..=50_000).map(|n| format!("{n}\n")).collect();
+        let envelope = serde_json::json!({"exit_code": 0, "stdout": stdout, "stderr": ""});
+        let envelope = envelope.to_string();
+        let mut mock = MockLlmProvider::new();
+        mock.expect_call_tool()
+            .times(1)
+            .returning(move |_, _| Ok(vec![querymt::chat::ToolResultPart::text(envelope.clone())]));
+        let fixture = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let (exec, turn) = fixture.turn().await;
+        let mut registry = ToolRegistry::new();
+        registry.add(Arc::new(ShellTool::new()));
+        let config = AgentConfigBuilder::from_provider(
+            fixture.storage.clone(),
+            fixture.config.provider.clone(),
+            fixture.storage.event_journal(),
+        )
+        .with_tool_registry(registry)
+        .build();
+        let mut exec = exec.tools_from(&config);
+        exec.tool_config.policy = crate::agent::core::ToolPolicy::ProviderOnly;
+        assert!(exec.tool_set().find("shell").is_some());
+
+        let call = mock_tool_call("provider-shell", "shell", r#"{"command":"x"}"#);
+        let result = execute_tool_call(&config, &call, &exec, &turn)
+            .await
+            .unwrap();
+
+        assert!(!result.is_error);
+        let text = result.content[0].as_text().unwrap();
+        assert!(
+            text.contains("[Output truncated: showing first "),
+            "{text:.200}"
+        );
+        assert!(!text.contains("earlier lines"), "{text:.200}");
+        let hint = ShellTool::new().truncation_hint().unwrap();
+        assert!(!text.contains(hint), "the built-in's hint leaked");
     }
 
     #[tokio::test]

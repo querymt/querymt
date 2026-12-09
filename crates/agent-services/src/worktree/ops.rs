@@ -442,6 +442,17 @@ pub struct RemoveOutcome {
     pub announcement: Option<Announcement>,
 }
 
+/// What a removal requires of the workspace's content beyond what removal
+/// itself preserves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemovalGuard {
+    /// Removal's own checks: content a retained result preserves may go.
+    None,
+    /// Nothing at all: checked under the exclusive lease, before archiving
+    /// ([`WorktreeOps::remove_if_unchanged`]).
+    Unchanged,
+}
+
 /// Result of [`WorktreeOps::archive_announced`].
 #[derive(Debug, Clone)]
 pub struct ArchiveOutcome {
@@ -1945,7 +1956,15 @@ impl WorktreeOps {
     ) -> RemoveOutcome {
         let mut announcement = None;
         let result = self
-            .remove_inner(host, target, archive, issuer, merged, &mut announcement)
+            .remove_inner(
+                host,
+                target,
+                archive,
+                issuer,
+                merged,
+                RemovalGuard::None,
+                &mut announcement,
+            )
             .await;
         RemoveOutcome {
             result,
@@ -1953,6 +1972,36 @@ impl WorktreeOps {
         }
     }
 
+    /// [`Self::remove`] with `archive`, of a workspace that must hold
+    /// nothing: no uncommitted, untracked or ignored file and no commit
+    /// beyond its baseline.
+    ///
+    /// The check is repeated after the owner is stopped, under the exclusive
+    /// activity lease and before anything changes: an owner that was still
+    /// writing when a caller looked cannot have the workspace archived.
+    ///
+    /// # Errors
+    /// `workspace_changed` when the workspace holds anything (it is left as
+    /// it was, `Ready` included), and the errors of [`Self::remove`].
+    pub async fn remove_if_unchanged(
+        &self,
+        host: &dyn OwnerHost,
+        target: &WorkspaceTarget,
+    ) -> Result<WorktreeRemoveResponse, WorktreeOpError> {
+        let mut announcement = None;
+        self.remove_inner(
+            host,
+            target,
+            true,
+            None,
+            None,
+            RemovalGuard::Unchanged,
+            &mut announcement,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn remove_inner(
         &self,
         host: &dyn OwnerHost,
@@ -1960,6 +2009,7 @@ impl WorktreeOps {
         archive: bool,
         issuer: Option<Issuer<'_>>,
         merged: Option<ArchiveMerge>,
+        guard: RemovalGuard,
         announcement_out: &mut Option<Announcement>,
     ) -> Result<WorktreeRemoveResponse, WorktreeOpError> {
         let record = self.resolve(target).await?;
@@ -1993,6 +2043,25 @@ impl WorktreeOps {
             let lease = self.acquire_exclusive_activity(&record).await?;
             (self.lookup(record.id.as_str()).await?, lease)
         };
+        if guard == RemovalGuard::Unchanged {
+            // Nothing can write in the checkout now: what is seen here is
+            // what the removal would discard.
+            let status = self.service.manager().status(&current).await?;
+            if !status.is_unchanged() {
+                return Err(WorktreeOpError::rejected(
+                    "workspace_changed",
+                    format!(
+                        "workspace {} has changes ({} uncommitted, {} untracked, {} ignored \
+                         paths, {} commits beyond its baseline); it is kept as it was",
+                        current.id,
+                        status.uncommitted.len(),
+                        status.untracked.len(),
+                        status.ignored.len(),
+                        status.unique_commit_count,
+                    ),
+                ));
+            }
+        }
         let mut archived = false;
         if needs_archive && current.lifecycle != WorkspaceLifecycle::Archived {
             current = self

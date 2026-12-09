@@ -212,7 +212,9 @@ Each call is prepared, then executed (`crates/agent-runtime/src/agent/execution/
    otherwise the session's permission lists decide), runs the tool, runs post-tool
    hooks on the complete output, and only then truncates the model-visible output
    (`truncate_model_tool_output`: the tool's own `truncate_result` when it has one, as `shell`
-   does to keep the end of its output, otherwise the first lines and bytes).
+   does to keep the end of its output, otherwise the first lines and bytes). The resolved
+   `ToolTarget` decides: only a built-in target uses its own cut and hint, so an MCP or
+   provider tool that shares a built-in's name gets the generic cut.
    Every `ToolCallStart` gets exactly one end event, also when the run is cancelled
    mid-call.
 4. Hook context contributions travel with the `ToolResult` and are stored after all

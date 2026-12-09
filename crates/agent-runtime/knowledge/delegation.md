@@ -139,23 +139,40 @@ In order:
   moves `Running` to
   `Complete` and `DelegationCompleted { result }` is emitted with the summary.
 
-`fail_delegation` is the single failure path: transition `Running` (else `Requested`) to
-`Failed`, resolve the child's terminal attempt, run the `delegation_failure` hook, and emit
-`DelegationFailed`.
+The run (`execute_delegation_inner_unboxed`) only does the work and returns a `RunEnd`
+(`Completed { summary }`, `Failed(Failure)` or `Stopped(StopCause)`); it reports nothing
+itself. What it creates is recorded in `DelegationProgress` as it goes (the child session
+and its actor once created, the isolated worktree from its allocation on).
+`finish_delegation` is the single terminal step, run by the delegation's own task after the
+run: `complete_delegation`, `fail_delegation` (transition `Running`, else `Requested`, to
+`Failed`, resolve the child's terminal attempt, run the `delegation_failure` hook, emit
+`DelegationFailed`) or `cancel_delegation`. The task then leaves the active set, and its
+`WorkflowActivity` ends (stage `None`) only after the terminal event.
 Status transitions are compare-and-set; losing the race (already cancelled, for example)
-silently ends the task.
+reports nothing. Waits on another actor or node in the terminal step (stopping the child's
+turn, resolving the child) are bounded by `TERMINAL_STEP_LIMIT` (30 s).
 
 ## Cancellation and shutdown
 
-- `DelegationCancelRequested` cancels one delegation's token, then waits up to
-  `cancel_grace_secs` for the task to finish before aborting it. A cancel that claimed the
-  terminal status but left the child unresolved (shutdown, or a run aborted after the grace
-  period) is finished by `DelegationCancellation`.
-- A parent `Cancelled` event does the same for every active delegation of that session.
+- `DelegationCancelRequested` requests the stage `CancelRequested` and cancels one
+  delegation's token. A parent `Cancelled` event does the same for every active delegation
+  of that session. Neither aborts or unregisters anything: the delegation's task does.
+- `supervise_delegation` runs the run until it ends or, once its token is cancelled (or a
+  peer's access is revoked, which cancels it), for at most `cancel_grace_secs` more; a run
+  that outlasts that is dropped where it stands and ends as `Stopped(Requested)`. A run that
+  fails after the cancellation was requested (a handoff or allocation refusing to start
+  because of it) also ends as `Stopped(Requested)`; a completed run keeps its result. Every
+  terminal step comes after it, so cutting a run off never loses its report, whatever phase
+  it was in (setup, prompt, verification).
+- A delegation cancelled while it waits for a slot or for its admission never runs and is
+  reported cancelled.
+- A run cut off inside its worktree allocation has not recorded the worktree;
+  `cancel_delegation` finds it by the delegation id. A run cut off inside the creation of a
+  shared delegate's session leaves that (never prompted) session unresolved.
 - `cancel_active_delegations` (shutdown) sets `shutting_down`, cancels all, waits 1 second per
-  task, aborts, and records `Cancelled`; the orchestrator ignores events afterwards.
-- `DelegationCancellation` resolves the child's terminal attempt exactly once, whichever path
-  gets there first.
+  task, aborts, and records `Cancelled`; the orchestrator ignores events afterwards. Shutdown
+  is the only abort: `DelegationProgress::resolve_if_cancelled` then resolves the child unless
+  the task already did (`resolve` is one-shot, so a replay never undoes a reopen).
 
 ## Stalled delegates
 
@@ -167,14 +184,15 @@ a long quiet command keeps the clock running and is bounded by its own `timeout_
 expiry it skips the cancel while the delegate waits for the user
 (pending-question map of a local delegate, or the last child event being
 `PermissionRequested`/`ElicitationRequested` for a remote one). Otherwise it returns a
-`StallReport`, and the cancel arm of `execute_delegation_inner_unboxed` (`StopCause::Stalled`)
-cancels the child, marks the delegation `cancelled` and emits `DelegationCancelled` with the
-report as `reason`. That arm is the only emitter of `DelegationCancelled`. Before emitting, it
+`StallReport`; the run returns `Stopped(StopCause::Stalled)` and `cancel_delegation` cancels
+the child, marks the delegation `cancelled` and emits `DelegationCancelled` with the report as
+`reason`. `cancel_delegation` is the only emitter of `DelegationCancelled`. Before emitting, it
 removes an isolated delegate's fresh worktree when it is clean and has no commit beyond its
-baseline (`remove_unchanged_workspace`: `WorktreeOps::remove` with archive, retried on
-`owner_active` for `cancel_grace_secs`; never for a worktree taken over by `handoff_from`), and
-appends a note to the `reason`: where the worktree is retained and the `handoff_from` id to
-continue in it, or that it was removed. The clock starts when
+baseline (`remove_unchanged_workspace`: `WorktreeOps::remove_if_unchanged`, which checks
+again under the exclusive lease once the owner is stopped, retried on `owner_active` for
+`cancel_grace_secs`; never for a worktree taken over by `handoff_from`), and appends a note
+to the `reason`: where the worktree is retained and the `handoff_from` id to continue in it,
+or that it was removed. The clock starts when
 the prompt is sent, so queue time is not charged. The reason reaches the parent through
 `match_wait_event` (live and journal recovery alike).
 

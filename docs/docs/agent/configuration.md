@@ -456,7 +456,7 @@ tools = ["edit", "write_file", "shell", "read_tool"]
 | `[agent] snapshot_policy` | string | `"diff"` | `"none"`, `"metadata"` or `"diff"`; anything else fails loading. The root and every delegate use it. |
 | `[agent.delegation] wait_policy` | string | `"any"` | `"any"` continues when the first delegation completes, `"all"` waits for all. |
 | `wait_timeout_secs` | integer | `600` | Zero or more, in seconds. The longest a running delegate may stay silent before its delegation is cancelled, under both wait policies. Every event of the delegate's session restarts the clock; time spent waiting for the user to answer a permission request or question does not count. `0` turns the limit off. The cancellation reason names this key and the delegate's last event. |
-| `cancel_grace_secs` | integer | `5` | Zero or more, in seconds. |
+| `cancel_grace_secs` | integer | `5` | Zero or more, in seconds. How long a cancelled delegation may take to stop before it is cut off; it is reported cancelled either way, unless it completed first. |
 | `max_parallel` | integer | `5` | At least 1; `0` fails loading. The delegations one parent session may run at once, per session and not per runtime or profile: sessions never wait for each other's delegations, and a delegate that delegates counts as its own parent session. |
 | `verification` | boolean | `false` | Run the verification pass after a delegation completes. |
 | `[agent.delegation.summary]` | table | absent (no planning summary) | Keys `provider` and `model` (required), `api_key`, `enabled` (default `true`), `max_tokens` (default 2000), `timeout_secs` (default 30), `min_history_tokens` (default 2000). |

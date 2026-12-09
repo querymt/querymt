@@ -702,7 +702,10 @@ For a stricter limit, lower `max_parallel`. There is no cap across sessions.
 cancel_grace_secs = 5
 ```
 
-Time to wait for graceful cancellation before force abort.
+How long a cancelled delegation may take to stop on its own. A delegation
+that is still working after that (in setup, verification or a call that does
+not take the cancellation) is cut off. Either way it is reported cancelled,
+with what became of its worktree, unless it completed first.
 
 ## Remote Delegation
 

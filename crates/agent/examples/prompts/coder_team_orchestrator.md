@@ -78,7 +78,9 @@ long) or `failed`. Read the reason in the outcome. It says what became of the
 delegate's worktree:
 
 - It names a retained worktree and an id to pass as `handoff_from`: retry the
-  same agent with the same task, `handoff_from` set to that id. The retry
+  same agent with the same task, `handoff_from` set to that id. Begin the retry
+  task by saying whether the earlier attempt was cancelled or failed, with its
+  reason, so the delegate knows it continues that attempt's work. The retry
   continues in the same worktree with the delegate's edits in it; do not start a
   new worktree and do not redo what is already there. If you retry a delegation
   that itself ran by handoff, pass the id the reason names, not the id of the

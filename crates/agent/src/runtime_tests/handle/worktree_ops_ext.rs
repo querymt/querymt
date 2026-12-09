@@ -1571,6 +1571,44 @@ async fn handoff_moves_ownership_without_touching_the_checkout() {
     );
 }
 
+/// Removing a workspace that must hold nothing checks it again once its
+/// owner is stopped: a changed workspace stays `Ready`, unarchived, with its
+/// files; an unchanged one is archived and removed as before.
+#[tokio::test]
+async fn remove_if_unchanged_keeps_a_changed_workspace_ready() {
+    use crate::worktree::{WorkspaceLifecycle, WorkspaceTarget, WorktreeOps};
+
+    let f = worktree_fixture(true).await;
+    let ops = WorktreeOps::new(f.service.clone());
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let record = f
+        .service
+        .registry()
+        .get_workspace_by_session(&owner)
+        .await
+        .unwrap()
+        .unwrap();
+    let edited = record.session_cwd().join("README.md");
+    std::fs::write(&edited, "owner edits\n").unwrap();
+    let target = WorkspaceTarget::Workspace(record.id.to_string());
+
+    let err = ops
+        .remove_if_unchanged(&f.handle, &target)
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "workspace_changed", "{err}");
+    let kept = ops.lookup(record.id.as_str()).await.unwrap();
+    assert_eq!(kept.lifecycle, WorkspaceLifecycle::Ready);
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "owner edits\n");
+
+    // Undo the edit: nothing is left, so the workspace goes.
+    std::fs::write(&edited, "hello\n").unwrap();
+    ops.remove_if_unchanged(&f.handle, &target).await.unwrap();
+    let removed = ops.lookup(record.id.as_str()).await.unwrap();
+    assert_eq!(removed.lifecycle, WorkspaceLifecycle::Removed);
+}
+
 /// 24.2: a checkout with other live execution refuses the handoff and
 /// nothing is created or moved.
 #[tokio::test]

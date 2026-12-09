@@ -110,7 +110,7 @@ fn head_bytes(text: &str, max_bytes: usize) -> &str {
 
 /// The longest suffix of `text` of at most `max_bytes` bytes that starts on a
 /// character boundary.
-fn tail_bytes(text: &str, max_bytes: usize) -> &str {
+pub fn tail_bytes(text: &str, max_bytes: usize) -> &str {
     let mut start = text.len().saturating_sub(max_bytes);
     while !text.is_char_boundary(start) {
         start += 1;
