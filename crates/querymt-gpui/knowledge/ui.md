@@ -422,7 +422,13 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   everything is gated on `AgentsStore::supports_recipes` (`querymt/recipes/preview` in
   `querymt/capabilities`); without it the picker is as before (no "Recipes" group, no
   "Untuned" mark, a pasted URL is search text).
-  - Store: `Model::recipe()` (`RecipeInfo`, parsed from `raw["recipe"]`), `Model::default_recipe()`.
+  - Store: `Model::recipe()` (`RecipeInfo`, parsed from `raw["recipe"]`: `provider_type`,
+    `support` (`supported` / `unsupported` / `unknown`), `support_reason` and `pin`
+    (`RecipePin { artifact, signer, trusted }`)), `Model::default_recipe()`,
+    `Model::takes_recipes()` (the agent says recipes apply to this cached file's provider).
+    An entry is one recipe on one provider (its `Model::provider`);
+    `recipe_provider_count` counts the providers that list a recipe id, `mark_pin_trusted`
+    sets `pin.trusted` on its rows until the list is read again.
     Per agent `AgentRuntime::recipes` (`RecipeState`): `downloads` (id → `DownloadView`:
     downloading, failed, no space), `started` (downloads this app started), the one `pending`
     (`PendingPick { recipe_id, key, target: PickTarget }`) and `notices`. `recipe_row_state`
@@ -444,9 +450,18 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     not-downloaded ones whose fit is not `no`; all fits and variants while searching, matched by
     title, id, variant name, `model_file` and `model_repo`). A cached file whose
     `default_recipe` is listed has no row, in the Recent group either (unless it is the current
-    model); one without gets the "Untuned" mark.
+    model); one without gets the "Untuned" mark, only when its entry has `takes_recipes`
+    (a file under another engine has none).
+    A recipe listed under more than one provider has one row per provider, each with the
+    provider's name as a tag (`RowFacts::provider`); with one provider the row shows no name.
+    A row whose `support` is `unsupported` says "Not supported: <reason>", is listed after the
+    other rows of the group, and has no action: `activate_recipe` returns before anything is
+    sent and the action line reads the reason. A row with an untrusted `pin` has a "Pinned
+    provider" badge.
     Enter or a click on a recipe row (`activate_recipe`): pick when ready, start the download
-    when missing or failed, nothing while downloading or while another recipe downloads.
+    when missing or failed, nothing while downloading or while another recipe downloads. On a
+    row with an untrusted pin Enter first calls `querymt/recipes/trustProvider` (`ask_trust`);
+    when the agent trusts it, `act_on_recipe` follows with the row as trusted.
     Cmd/Ctrl+Backspace is captured as the search field's `DeleteToBeginningOfLine` /
     `DeleteToPreviousWordStart` action and cancels the highlighted download; the row has a
     "Cancel" button. Row problems are words: "Download failed: <cause>", "Needs 15 GB free; 4 GB
@@ -457,7 +472,23 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     (`Loading` / `Failed` / `Ready`; Cmd/Ctrl+I or the row's button; main window only,
     `details_allowed` is set by the card frame; the recipe and its variants are rows for Up/Down
     and Enter; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
-    recipes). `close()` leaves the details first (Escape), then closes the picker.
+    recipes; the details also show the provider type, the row's provider and, for a pin, the
+    artifact, its digest, the signer and whether it is trusted: `provider_lines`),
+    and `trust` (`TrustPrompt`, the `TrustPin` state: the agent answered
+    `provider_confirmation_required`; the artifact, digest, the recipe's signer and the
+    signature result replace the list, with "Trust and continue" (`confirm_trust`, calls again
+    with `confirm = true`, then the row's action follows) and "Cancel" (`leave_trust`); Up/Down
+    switch `on_confirm` (`move_trust_choice`; "Cancel" is chosen when the state opens), the
+    chosen button has the accent border and the action line names it, Enter activates it
+    (`enter_trust`); another error shows its message with "Cancel" only). `trust_seq` is bumped
+    when the picker opens, closes or picks another model, so a late `trustProvider` answer to
+    an abandoned Enter does nothing. The preview reads
+    `targets` (`PreviewTarget { provider, model_id, support, support_reason, pin }`, supported
+    first) instead of `model_id`: it names the provider type and the pinned artifact; with one
+    supported target Enter adds and acts as before, with several (or an unsupported one) the
+    action reads "Add" and Enter saves, clears the search and highlights the first row without
+    choosing; with a `problem` and no targets Enter does nothing.
+    `close()` leaves the question, then the details first (Escape), then closes the picker.
 
 - **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For

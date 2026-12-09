@@ -284,6 +284,31 @@ impl TrustedPin {
             .unwrap_or_default()
     }
 
+    /// The registry entry of this trusted artifact (design D15): locked, so the registry checks
+    /// its digest, `kind` and `features`, and with the signature policy `trust` stands for.
+    pub fn provider_config(&self) -> querymt::plugin::host::ProviderConfig {
+        use querymt::plugin::host::{ProviderConfig, SignaturePolicy};
+        let (signature_policy, signer) = match self.trust {
+            Trust::HostSigner => (SignaturePolicy::HostSigner, None),
+            Trust::Signer => (
+                SignaturePolicy::Signer(self.signer.clone().unwrap_or_default()),
+                self.signer.clone(),
+            ),
+            Trust::Digest => (SignaturePolicy::DigestOnly, None),
+        };
+        ProviderConfig {
+            name: self.provider_name(),
+            path: self.artifact.clone(),
+            locked: true,
+            factory: Some(self.factory.clone()),
+            kind: Some(self.kind.clone()),
+            features: self.features.clone(),
+            signer,
+            signature_policy,
+            ..ProviderConfig::default()
+        }
+    }
+
     /// The name the agent registers the provider under (`<type>-<12 hex digits>`).
     pub fn provider_name(&self) -> String {
         let digest = self.digest();

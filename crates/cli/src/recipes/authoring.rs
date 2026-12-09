@@ -36,6 +36,8 @@ pub struct InitArgs {
     pub options: Vec<(String, Value)>,
     pub id: Option<String>,
     pub title: Option<String>,
+    /// `--type`: the provider type the recipe is for (default `llama_cpp`).
+    pub provider_type: Option<String>,
 }
 
 fn derived_id(file: &HfFile) -> String {
@@ -70,9 +72,15 @@ pub fn init_document(args: &InitArgs) -> Result<String> {
     table.insert("format".into(), toml::Value::Integer(1));
     table.insert("id".into(), toml::Value::String(id));
     table.insert("title".into(), toml::Value::String(title));
-    // Group 16.3 adds `--type`; until then the provider type is the base.
     let mut provider = toml::Table::new();
-    provider.insert("factory".into(), toml::Value::String("llama_cpp".into()));
+    provider.insert(
+        "factory".into(),
+        toml::Value::String(
+            args.provider_type
+                .clone()
+                .unwrap_or_else(|| "llama_cpp".to_string()),
+        ),
+    );
     table.insert("provider".into(), toml::Value::Table(provider));
     let mut model = toml::Table::new();
     model.insert(

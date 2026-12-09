@@ -169,6 +169,8 @@ impl SessionProvider {
 
     /// Gives the agent its recipe service (replacing an earlier one). Shared by clones.
     pub fn set_recipes(&self, recipes: Arc<crate::session::recipes::RecipeService>) {
+        // Trusted pinned builds are providers from the start (design D15).
+        recipes.register_pins(&self.plugin_registry);
         self.recipes.store(Some(recipes));
     }
 
@@ -177,9 +179,27 @@ impl SessionProvider {
         self.recipes.load_full()
     }
 
-    /// The configured provider that runs `llama_cpp`, the one recipes are listed under.
-    pub fn recipe_provider_name(&self) -> Option<String> {
-        crate::session::recipes::llama_provider_name(&self.plugin_registry.list_bindings())
+    /// A session on a host-added provider (a pinned build) whose trust was withdrawn does not
+    /// resolve: say which artifact it was, rather than only that the provider is unknown.
+    fn explain_pinned_failure(&self, provider: &str, error: LLMError) -> LLMError {
+        match self.withdrawn_pin(provider) {
+            Some(artifact) => LLMError::InvalidRequest(format!(
+                "provider `{provider}` runs the pinned build {artifact}, which is no longer trusted; trust it again to use this session"
+            )),
+            None => error,
+        }
+    }
+
+    /// The artifact of a host-added provider name whose trust was withdrawn (no longer
+    /// registered). Such a session runs nowhere else, not even on a mesh peer.
+    fn withdrawn_pin(&self, provider: &str) -> Option<String> {
+        let artifact = self
+            .recipes()
+            .and_then(|recipes| recipes.artifact_of_provider(provider))?;
+        self.plugin_registry
+            .added_provider(provider)
+            .is_none()
+            .then_some(artifact)
     }
 
     /// Whether `provider` and `model` are the agent's own configured model.
@@ -687,7 +707,11 @@ impl SessionProvider {
         }
 
         // ── Case 2: Try local provider ─────────────────────────────────────────
-        let binding = self.provider_resolver.resolve(provider_name).await;
+        let binding = self
+            .provider_resolver
+            .resolve(provider_name)
+            .await
+            .map_err(|error| self.explain_pinned_failure(provider_name, error));
 
         #[cfg(not(feature = "remote"))]
         let binding = binding.map_err(SessionError::ProviderError)?;
@@ -706,6 +730,7 @@ impl SessionProvider {
                 if !explicitly_local
                     && self.provider_resolver.allows_remote_fallback()
                     && allow_mesh_fallback
+                    && self.withdrawn_pin(provider_name).is_none()
                     && let Some(mesh) = mesh_handle
                 {
                     log::debug!(

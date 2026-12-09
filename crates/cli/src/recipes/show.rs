@@ -5,6 +5,7 @@ use std::path::Path;
 use querymt_recipes::document::Recipe;
 use querymt_recipes::files::{self, State};
 use querymt_recipes::machine::{Fit, MachineFacts, fit};
+use querymt_recipes::provider::{Support, TrustedPin};
 use serde_json::{Value, json};
 
 use super::Origin;
@@ -30,8 +31,20 @@ fn model_line(recipe: &Recipe) -> String {
 
 /// What is printed before the one question: title, origin, model file and repository, the
 /// download size when known, the caveats.
-pub fn summary(recipe: &Recipe, origin: &Origin, download_bytes: Option<u64>) -> String {
+pub fn summary(
+    recipe: &Recipe,
+    origin: &Origin,
+    download_bytes: Option<u64>,
+    provider: Option<&str>,
+) -> String {
     let mut text = format!("Recipe: {} ({})\n", recipe.title, recipe.id);
+    match provider {
+        Some(provider) => text.push_str(&format!(
+            "  Provider: {} (runs on `{provider}`)\n",
+            recipe.provider.factory
+        )),
+        None => text.push_str(&format!("  Provider: {}\n", recipe.provider.factory)),
+    }
     text.push_str(&format!("  Origin:   {}\n", origin.label()));
     if let Some(source) = &recipe.source {
         text.push_str(&format!("  Source:   {source}\n"));
@@ -184,6 +197,72 @@ pub fn details_json(
         "measured": recipe.measured.iter().map(|m| json!({
             "hardware": m.hardware, "date": m.date, "vram_mib": m.vram_mib,
             "tokens_per_second": m.tokens_per_second, "note": m.note,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// One provider that runs a recipe, and whether its build supports the recipe.
+#[derive(Debug, Clone)]
+pub struct RunsOn {
+    pub provider: String,
+    pub support: Support,
+}
+
+/// The provider type, the pin and the providers that run the recipe, as lines for `show`.
+pub fn provider_section(
+    recipe: &Recipe,
+    runs_on: &[RunsOn],
+    trusted: Option<&TrustedPin>,
+) -> String {
+    let mut out = format!("Provider: {}\n", recipe.provider.factory);
+    if let Some(pin) = &recipe.provider.pin {
+        out.push_str(&format!("Pin:      {}\n", pin.artifact));
+        out.push_str(&format!("  Digest:   {}\n", pin.digest()));
+        if let Some(signer) = &pin.signer {
+            out.push_str(&format!("  Signer:   {signer}\n"));
+        }
+        out.push_str(&format!(
+            "  Trusted:  {}\n",
+            match trusted {
+                Some(entry) => format!("yes ({})", entry.trust.as_str()),
+                None => "no (it is checked and asked about before it is fetched)".to_string(),
+            }
+        ));
+    }
+    if runs_on.is_empty() {
+        out.push_str(match &recipe.provider.pin {
+            Some(_) => "Runs on:  no configured provider; the pinned build above would be used\n",
+            None => "Runs on:  no configured provider reports this type\n",
+        });
+    } else {
+        out.push_str("Runs on:\n");
+        for row in runs_on {
+            let state = match &row.support {
+                Support::Supported => "supported".to_string(),
+                Support::Unsupported { reason, .. } => format!("not supported: {reason}"),
+                Support::Unknown => "support unknown".to_string(),
+            };
+            out.push_str(&format!("  {}: {state}\n", row.provider));
+        }
+    }
+    out
+}
+
+/// The same as [`provider_section`], as JSON.
+pub fn provider_json(recipe: &Recipe, runs_on: &[RunsOn], trusted: Option<&TrustedPin>) -> Value {
+    json!({
+        "provider_type": recipe.provider.factory,
+        "pin": recipe.provider.pin.as_ref().map(|pin| json!({
+            "artifact": pin.artifact,
+            "digest": pin.digest(),
+            "signer": pin.signer,
+            "trusted": trusted.is_some(),
+            "trust": trusted.map(|t| t.trust.as_str()),
+        })),
+        "runs_on": runs_on.iter().map(|row| json!({
+            "provider": row.provider,
+            "support": row.support.as_str(),
+            "support_reason": row.support.reason(),
         })).collect::<Vec<_>>(),
     })
 }

@@ -253,6 +253,7 @@ fn map_invite_record(record: &crate::agent::remote::invite::InviteRecord) -> Mes
     }
 }
 
+#[allow(unused_variables)] // `agent` is read with some feature sets only
 pub async fn status(agent: &LocalAgentHandle) -> MeshStatusInfo {
     #[cfg(not(feature = "remote"))]
     let _ = agent;

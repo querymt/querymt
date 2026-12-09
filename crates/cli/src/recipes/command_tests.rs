@@ -36,17 +36,26 @@ async fn run_ask(fx: &Fx, reference: &str, replace: bool, yes: bool, pull_it: bo
     let result = {
         let mut ask = Ask {
             yes,
+            trust_provider: None,
             interactive: true,
             io: StepIo {
                 err: &mut err,
                 prompter: &mut prompt,
                 downloader: &downloader,
                 progress: None,
+                pin: None,
             },
             out: &mut out,
         };
         if pull_it {
-            pull(&fx.env, reference, &mut ask, std::future::pending()).await
+            pull(
+                &fx.env,
+                reference,
+                Some(&fx.providers),
+                &mut ask,
+                std::future::pending(),
+            )
+            .await
         } else {
             add(
                 &fx.env,
@@ -164,7 +173,9 @@ async fn show_a_recipe_from_a_link() {
     let fx = Fx::new();
     let link = encode_link(&recipe_doc("linked", "[config]\ntemperature = 1.0\n"));
     let mut out = Vec::new();
-    show(&fx.env, &link, None, false, &mut out).await.unwrap();
+    show(&fx.env, &link, None, false, None, &mut out)
+        .await
+        .unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(
         text.contains("Recipe linked") && text.contains("temperature = 1.0"),
@@ -179,7 +190,7 @@ async fn show_an_invalid_recipe() {
     let fx = Fx::new();
     let link = encode_link(&recipe_doc("bad", "[config]\nsystem = \"hi\"\n"));
     let mut out = Vec::new();
-    let error = show(&fx.env, &link, None, false, &mut out)
+    let error = show(&fx.env, &link, None, false, None, &mut out)
         .await
         .unwrap_err()
         .to_string();
@@ -274,4 +285,130 @@ async fn remove_a_catalog_recipe() {
     fx.save(&recipe_doc("mine", ""));
     remove(&fx.env, "mine", &mut out).unwrap();
     assert!(fx.env.store.get("mine").is_none());
+}
+
+fn open_schema() -> serde_json::Value {
+    json!({"properties": {"model": {}, "n_ctx": {}, "flash_attention": {}}})
+}
+
+fn closed_schema() -> serde_json::Value {
+    json!({"properties": {"model": {}, "n_ctx": {}}, "additionalProperties": false})
+}
+
+#[tokio::test]
+async fn list_shows_the_provider_type() {
+    let fx = Fx::new();
+    fresh_empty_catalog(&fx);
+    fx.save(&recipe_doc("alpha", ""));
+    fx.save(&build_recipe_doc("beta", None, ""));
+    let run = run_list(&fx, ListArgs::default()).await;
+    run.result.unwrap();
+    let lines: Vec<&str> = run.out.lines().collect();
+    let alpha = lines.iter().find(|l| l.starts_with("alpha")).unwrap();
+    let beta = lines.iter().find(|l| l.starts_with("beta")).unwrap();
+    assert!(
+        alpha.contains("llama_cpp") && !alpha.contains(BUILD),
+        "{alpha}"
+    );
+    assert!(beta.contains(BUILD), "{beta}");
+
+    let json = run_list(
+        &fx,
+        ListArgs {
+            all: true,
+            json: true,
+        },
+    )
+    .await;
+    let rows: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(rows[0]["provider_type"], "llama_cpp");
+    assert_eq!(rows[1]["provider_type"], BUILD);
+}
+
+#[tokio::test]
+async fn show_names_the_providers_that_run_it() {
+    let mut fx = Fx::new();
+    fx.save(&recipe_doc(
+        "qwen4-q4",
+        "[config]\nflash_attention = \"enabled\"\n",
+    ));
+    fx.env.providers = unnamed_providers(&["llama_cpp", "fubar"]);
+    fx.providers = FakeProviders::new(&[
+        ("llama_cpp", "llama_cpp", Some(open_schema())),
+        ("fubar", "llama_cpp", Some(closed_schema())),
+    ]);
+    let mut out = Vec::new();
+    show(
+        &fx.env,
+        "qwen4-q4",
+        None,
+        false,
+        Some(&fx.providers),
+        &mut out,
+    )
+    .await
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("llama_cpp: supported"), "{text}");
+    let fubar = text.lines().find(|l| l.contains("fubar:")).expect(&text);
+    assert!(
+        fubar.contains("not supported") && fubar.contains("flash_attention"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn show_a_pinned_recipe() {
+    let mut fx = Fx::new();
+    fx.save(&build_recipe_doc(
+        "dspark",
+        Some("signer = \"querymt/club3090\"\n"),
+        "",
+    ));
+    fx.env.providers = unnamed_providers(&["llama_cpp"]);
+    let mut out = Vec::new();
+    show(
+        &fx.env,
+        "dspark",
+        None,
+        false,
+        Some(&fx.providers),
+        &mut out,
+    )
+    .await
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains(ARTIFACT), "{text}");
+    assert!(text.contains(DIGEST), "{text}");
+    assert!(text.contains("querymt/club3090"), "{text}");
+    assert!(text.contains("Trusted:  no"), "{text}");
+}
+
+/// DEV-20: `pull` asks the plugin of a provider without a `factory` key for its type before it
+/// proposes the recipe's pinned build, as `qmt -r` does.
+#[tokio::test]
+async fn pull_uses_a_configured_build_without_a_factory_key() {
+    let mut fx = Fx::new();
+    fresh_empty_catalog(&fx);
+    fx.save(&build_recipe_doc("dspark", Some(""), ""));
+    fx.env.providers = unnamed_providers(&["fubar"]);
+    fx.providers = FakeProviders::new(&[("fubar", BUILD, None)]);
+    // The step has no signature check here (`pin: None`): proposing the pin would fail.
+    let run = run_ask(&fx, "dspark", false, true, true).await;
+    run.result.unwrap();
+    assert_eq!(
+        *fx.providers.loads.lock().unwrap(),
+        vec!["fubar".to_string()]
+    );
+    assert_eq!(run.downloads, 1, "its files are downloaded");
+
+    // A provider of the base type does not run a build recipe: the pin is proposed.
+    let mut fx = Fx::new();
+    fresh_empty_catalog(&fx);
+    fx.save(&build_recipe_doc("dspark", Some(""), ""));
+    fx.env.providers = unnamed_providers(&["llama_cpp"]);
+    let run = run_ask(&fx, "dspark", false, true, true).await;
+    let error = run.result.unwrap_err().to_string();
+    assert!(error.contains("signature"), "{error}");
+    assert_eq!(run.downloads, 0, "nothing is downloaded");
 }

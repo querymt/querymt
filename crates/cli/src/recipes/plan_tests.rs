@@ -27,7 +27,7 @@ async fn prompt_with_a_ready_recipe() {
     let fx = ready_fx(VARIANTS);
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert_eq!(plan.provider.as_deref(), Some("llama_cpp"));
     assert!(plan.action.is_none(), "nothing to save or download");
     assert!(!plan.asks());
@@ -45,7 +45,7 @@ async fn chat_with_a_recipe() {
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
     input.interactive = true;
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert_eq!(plan.recipe.as_ref().unwrap().id, "qwen4-q4");
     assert_eq!(plan.provider.as_deref(), Some("llama_cpp"));
     assert!(!plan.asks());
@@ -57,7 +57,10 @@ async fn recipe_together_with_a_model() {
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
     input.model_flag = Some("other.gguf".into());
-    let error = plan_run(&input, &fx.env).await.unwrap_err().to_string();
+    let error = plan_run(&input, &fx.env, &fx.providers)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("--recipe") && error.contains("--model"),
         "{error}"
@@ -70,9 +73,12 @@ async fn llama_cpp_provider_not_configured() {
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
     input.providers.clear();
-    let error = plan_run(&input, &fx.env).await.unwrap_err().to_string();
+    let error = plan_run(&input, &fx.env, &fx.providers)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
-        error.contains("llama.cpp provider is not set up"),
+        error.contains("no provider of type `llama_cpp` is set up"),
         "{error}"
     );
     assert!(error.contains("providers.toml"), "{error}");
@@ -90,7 +96,7 @@ async fn variant_by_flag() {
     input.recipe = Some(url.into());
     input.variant = Some("instruct".into());
     input.yes = true;
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert_eq!(last(&plan, "temperature"), Some(&json!(0.7)));
     assert_eq!(plan.recipe.unwrap().variant.as_deref(), Some("instruct"));
 }
@@ -102,7 +108,7 @@ async fn variant_in_the_id() {
     fx.cache_model();
     let mut input = input();
     input.recipe = Some("qwen38-27b-iq4xs@instruct".into());
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert_eq!(last(&plan, "temperature"), Some(&json!(0.7)));
 }
 
@@ -113,7 +119,10 @@ async fn variant_the_recipe_lacks() {
     let mut input = input();
     input.recipe = Some("qwen38-27b-iq4xs".into());
     input.variant = Some("fast".into());
-    let error = plan_run(&input, &fx.env).await.unwrap_err().to_string();
+    let error = plan_run(&input, &fx.env, &fx.providers)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("fast") && error.contains("instruct"),
         "{error}"
@@ -126,7 +135,7 @@ async fn flag_replaces_a_recipe_option() {
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
     input.flags = vec![("temperature".into(), json!(0.2))];
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert_eq!(last(&plan, "temperature"), Some(&json!(0.2)));
     assert_eq!(last(&plan, "top_k"), Some(&json!(20)));
 }
@@ -137,7 +146,7 @@ async fn option_flag_replaces_a_recipe_option() {
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
     input.options = vec![("n_ctx".into(), json!(32768))];
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert_eq!(last(&plan, "n_ctx"), Some(&json!(32768)));
 }
 
@@ -152,7 +161,7 @@ async fn catalog_recipe_that_is_ready() {
     fx.cache_model();
     let mut input = input();
     input.recipe = Some("cat-recipe".into());
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert!(plan.action.is_none(), "nothing is saved or downloaded");
     assert!(!plan.asks());
 }
@@ -164,7 +173,10 @@ async fn piped_prompt_with_a_missing_download() {
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
     input.interactive = false;
-    let error = plan_run(&input, &fx.env).await.unwrap_err().to_string();
+    let error = plan_run(&input, &fx.env, &fx.providers)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("--yes") && error.contains("qmt recipes pull"),
         "{error}"
@@ -177,7 +189,7 @@ async fn piped_prompt_with_a_ready_recipe() {
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
     input.interactive = false;
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert!(plan.action.is_none());
 }
 
@@ -187,7 +199,7 @@ async fn recipe_that_does_not_fit() {
     fx.env.machine.gpus_gb = Some(vec![16.0]);
     let mut input = input();
     input.recipe = Some("qwen4-q4".into());
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert!(plan.recipe.is_some(), "the run continues");
     assert!(
         plan.messages
@@ -196,4 +208,122 @@ async fn recipe_that_does_not_fit() {
         "{:?}",
         plan.messages
     );
+}
+
+fn closed_schema() -> Value {
+    json!({"properties": {"model": {}, "n_ctx": {}}, "additionalProperties": false})
+}
+
+#[tokio::test]
+async fn one_provider_runs_the_recipe() {
+    let mut fx = ready_fx("");
+    fx.providers = FakeProviders::new(&[("fubar", "llama_cpp", None)]);
+    let mut input = input();
+    input.providers = unnamed_providers(&["fubar"]);
+    input.recipe = Some("qwen4-q4".into());
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    assert_eq!(plan.provider.as_deref(), Some("fubar"));
+}
+
+#[tokio::test]
+async fn two_providers_run_the_recipe() {
+    let mut fx = ready_fx("");
+    fx.providers = FakeProviders::new(&[
+        ("llama_cpp", "llama_cpp", None),
+        ("fubar", "llama_cpp", None),
+    ]);
+    let mut input = input();
+    input.providers = unnamed_providers(&["llama_cpp", "fubar"]);
+    input.recipe = Some("qwen4-q4".into());
+    let error = plan_run(&input, &fx.env, &fx.providers)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("`llama_cpp`") && error.contains("`fubar`") && error.contains("--provider"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn provider_chosen_with_a_flag() {
+    let mut fx = ready_fx("");
+    fx.providers = FakeProviders::new(&[
+        ("llama_cpp", "llama_cpp", None),
+        ("fubar", "llama_cpp", None),
+    ]);
+    let mut input = input();
+    input.providers = unnamed_providers(&["llama_cpp", "fubar"]);
+    input.recipe = Some("qwen4-q4".into());
+    input.provider_flag = Some("fubar".into());
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    assert_eq!(plan.provider.as_deref(), Some("fubar"));
+    // Only the chosen provider's plugin was asked.
+    assert_eq!(*fx.providers.loads.lock().unwrap(), ["fubar"]);
+}
+
+#[tokio::test]
+async fn provider_of_another_type_chosen() {
+    let mut fx = ready_fx("");
+    fx.providers = FakeProviders::new(&[("mrs", "mistralrs", None)]);
+    let mut input = input();
+    input.providers = unnamed_providers(&["mrs"]);
+    input.recipe = Some("qwen4-q4".into());
+    input.provider_flag = Some("mrs".into());
+    let error = plan_run(&input, &fx.env, &fx.providers)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("llama_cpp") && error.contains("mistralrs"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn recipe_the_chosen_build_does_not_support() {
+    let mut fx = Fx::new();
+    fx.save(&build_recipe_doc(
+        "dspark",
+        None,
+        "[config]\ndspark_window = 4\n",
+    ));
+    fx.providers = FakeProviders::new(&[("fubar", BUILD, Some(closed_schema()))]);
+    let mut input = input();
+    input.providers = unnamed_providers(&["fubar"]);
+    input.recipe = Some("dspark".into());
+    input.provider_flag = Some("fubar".into());
+    input.yes = true;
+    let error = plan_run(&input, &fx.env, &fx.providers)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("dspark_window") && error.contains("fubar"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn pinned_recipe_runs_on_the_host_added_provider() {
+    let mut fx = Fx::new();
+    fx.save(&build_recipe_doc("dspark", Some(""), ""));
+    fx.cache_model();
+    // A provider of the recipe's base does not run a recipe for the build; the pin does.
+    fx.providers = FakeProviders::new(&[("llama_cpp", "llama_cpp", None)]);
+    let mut input = input();
+    input.recipe = Some("dspark".into());
+    input.trust_provider = Some(DIGEST.into());
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    assert_eq!(
+        plan.provider.as_deref(),
+        Some("llama_cpp+club3090-3f2a9c1e77b0")
+    );
+    let pin = plan
+        .action
+        .expect("the pin is trusted and fetched")
+        .pin
+        .unwrap();
+    assert_eq!(pin.factory, BUILD);
+    assert_eq!(pin.trust_digest.as_deref(), Some(DIGEST));
 }

@@ -24,7 +24,8 @@
 - Implemented: the recording `llama_cpp` factory exists (`session::recipes::select_tests::Recording`) and `Fx::received()` reads what it receives, but the select tests assert the parameters stored in the session's LLM configuration (what the provider is built from), and `provider_options_the_recipe_does_not_set_are_kept` asserts the merge of provider static configuration and session parameters through `resolve_provider_config` (only with the `oauth` feature, where `builder_config` is exposed). `llama_cpp_provider_not_configured` checks `llama_provider_name(&[]) == None`, the function `enumerate_local_catalog` uses to decide whether to list recipes.
 - Why: provider static configuration cannot be injected into a statically registered test factory; the stored parameters plus the production merge cover the same behaviour.
 - Contradicts a requirement or design decision: no
-- Status: accepted
+- Status: superseded by groups 15 and 16 (previously accepted)
+- Superseded: the code this entry describes (`llama_provider_name`, `LLAMA_FACTORY`, the `llama_cpp` recording factory as the only provider) is replaced by the provider map of group 15, which finds providers by the type their plugin reports; the select tests now use typed fakes (`Typed`, `FakeLoader`).
 - Ruling: mostly resolved in review, the rest accepted. The recording factory's schema now keeps the inspected keys, so `session_runs_the_recipes_options` and `variant_is_applied` also assert what the factory receives (`Fx::received`); `provider_options_the_recipe_does_not_set_are_kept` asserts the merged `pruned_config_str` without the `oauth` gate; `llama_cpp_provider_not_configured` now lists through `enumerate_local_catalog` with a saved recipe and no `llama_cpp` provider. What stays: the static `n_threads` is checked through `resolve_provider_config` with an explicit binding, since a statically registered factory has no static configuration; tasks.md 7.3 says so.
 
 ## DEV-4: Recipe service is held in an `ArcSwapOption` on `SessionProvider`
@@ -96,7 +97,8 @@
 - Implemented: `recipes::plan::llama_provider` reads the configured providers (`name`, and the optional `factory` key) without loading a plugin: the provider named `llama_cpp`, else the first (by name) whose `factory = "llama_cpp"`. A provider with another name and no `factory` key is not recognised, and `qmt -r` then says the llama.cpp provider is not set up.
 - Why: the registry loads plugins lazily; loading every plugin (OCI pulls, WASM compile) just to start a run is slow, and the factory name is not known without loading.
 - Contradicts a requirement or design decision: no
-- Status: resolved
+- Status: superseded by groups 15 and 16 (previously resolved)
+- Superseded: `llama_provider` and `learn_factories` are removed; `recipes::plan` chooses the provider by the type each provider's plugin reports (DEV-21).
 - Ruling: resolved in review. D11 decides the factory, not the name; reading only `providers.toml` missed a provider such as `name = "local"` with the llama.cpp plugin and no `factory` key, which the spec counts as a configured provider that runs `llama_cpp`. `main.rs::plan_recipe` now also takes the factory of every already loaded binding (`list_bindings`), loads the provider an explicit-model run uses anyway (so matching works for it), and, only when no llama.cpp provider is found that way, loads the providers whose factory is unknown through `PluginRegistry::get` (`learn_factories`) before reporting it is not set up. A normal run loads no extra plugin. Design D11 describes this.
 
 ## DEV-CLI-2: Lint fixes in code outside the recipes work
@@ -170,3 +172,93 @@
 - Contradicts a requirement or design decision: yes (D15 "profiles and recipes share it")
 - Status: resolved
 - Ruling: resolved in review. Every build that links `querymt-recipes` (`querymt-agent-runtime`, `querymt-cli`, the `qmt-llama-cpp` test) already links `querymt` with more features, so `querymt-recipes` now depends on `querymt` with `default-features = false, features = ["plugin_host"]` (light: serde, toml, dirs; hakari unchanged) and both `document::check_pinned_artifact` and `provider::check_artifact` call `ProviderConfig::parse_pinned_reference`, keeping their messages. The shared rule now also refuses an image with an empty path segment (`oci://ghcr.io/@sha256:…`), for profiles and recipes alike. Design D1 lists the dependency; tasks.md 13.4 says recipes use the check.
+
+## DEV-14: `PluginRegistry::register_static_as` and a test-only pin loader
+- Ref: tasks.md 15.5 ("Tests use a fake artifact fetcher and recording factories"), design D15
+- Planned: a fake artifact fetcher; no change to `querymt` named.
+- Implemented: `PluginRegistry::register_static_as(name, factory)` (additive, `querymt`) registers a factory under a name of the caller's choosing. The agent's `PinLoader` trait (real one: `registry.get`, falling back to `load_and_process_plugin` to report why a load failed) is replaced in tests by `FakeLoader`, which registers a recording factory under the host-added name through `register_static_as`. The signature check is likewise a `SignatureChecker` fake (`set_signature_checker`).
+- Why: the registry pulls OCI artifacts before any `PluginLoader` runs, so a fake cannot be injected below `PluginRegistry::get`; sessions resolve providers through the registry, so a fake factory must be visible there under the host-added name.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. `register_static_as` is additive (no existing signature changes) and is the only way a test factory can stand where `PluginRegistry::get` resolves a host-added name, since the registry pulls OCI artifacts before any `PluginLoader` runs. Production goes through `RegistryLoader` (`registry.get`), so the fake does not bypass the trust, digest or signature checks of the real path. tasks.md 15.5 names the fakes (`PinLoader`/`FakeLoader`, `SignatureChecker`); design D15 names `register_static_as`.
+
+## DEV-15: Cached GGUF files are listed from the recipe service's cache root
+- Ref: tasks.md 15.2 (`Cached file under llama.cpp`, `Cached file under another engine`)
+- Planned: `fetch_cached_gguf_models` lists `~/.cache/huggingface/hub`.
+- Implemented: when the agent has a recipe service, `enumerate_local_catalog` lists cached GGUF files from the service's `cache_root` (the Hugging Face cache, `hf_cache_root()`); without one, as before.
+- Why: the listing tests need a temporary cache, and the files listed and the state of the recipes that cover them should read one cache.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. Both read `hf_cache_root()` in production; the service's root is the one the recipe states are computed from, so a listed file and the state of the recipe covering it can no longer disagree. No spec names the folder. Design D6 says so.
+
+## DEV-16: Pinned providers are loaded when selected or downloaded, not when models are listed
+- Ref: specs/model-recipe-sessions "Provider facts on a recipe entry" (`support` of a host-added entry), design D15
+- Planned: not stated; a host-added entry has `support = "unknown"` until its artifact is fetched.
+- Implemented: listing never loads a pinned artifact (loading a `host-signer` or `signer` pin verifies the signature against the registry, which would make a listing wait for the network). After a download, a selection or a restart in which the artifact is loaded, `support` is known; an artifact that is only cached shows `unknown` until the first selection or download. Selecting a trusted pin whose artifact is not on this machine fails with `recipe_not_downloaded` (the state counts the artifact) and fetches nothing.
+- Why: spec says selecting never starts a download; listing must not wait for the network.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted; it does not contradict tasks.md 15.5 or D15. Checked: trusted pins are *registered* (added to the registry with `add_provider`, which fetches and loads nothing) at start-up (`SessionProvider::set_recipes`) and on every local model refresh (`model_registry::add_recipes`, reached by `querymt/refreshModels` through `ModelInventory::trigger_refresh`), and after `trustProvider`. D15 separates registering from loading ("L --> F[fetch on download, load, compare the reported type]"), and specs/model-recipes defines `support` as `unknown` while the provider's options cannot be read and the selection spec says no download starts on selection, so loading at listing would contradict the spec (it would verify the signature over the network). Design D15 now states when a pinned artifact is loaded.
+
+## DEV-17: Concurrent writes of `providers.toml` are narrowed, not excluded
+- Ref: reviewer flag for groups 15/16 (writes from the CLI and the agent at the same time)
+- Planned: not specified.
+- Implemented: the agent serialises its own writes with a mutex and reads the file again just before adding an entry (`Pins::load`, `trust`, `Pins::save` writes a temporary file and renames it), so a trust recorded by `qmt` in between is kept unless both write inside that window. There is no file lock across processes.
+- Why: `Pins` has no cross-process lock and the window is a few milliseconds of a user action.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. No spec or design decision requires cross-process locking of `recipes/providers.toml`; the agent serialises its own writes, re-reads just before writing and writes atomically (temporary file and rename), so a concurrent `qmt` write is lost only inside a window of milliseconds, and the loss is visible (the artifact asks again). Recorded under design Risks.
+
+## DEV-18: Lint fixes in code outside the recipes work (runtime)
+- Ref: tasks.md 15.7 (`cargo clippy -p querymt-agent-runtime --all-targets -- -D warnings`)
+- Planned: the check passes with the new code only.
+- Implemented: `cargo cl-runtime` (features `remote,oauth,plugin-loaders,api`) passes with the new code. The plain command without features failed before this change on lints that depend on the feature set: unused imports (`session_registry.rs`, `delegation/root.rs`, `protocol.rs`, `remote/tests.rs`), an unneeded `mut` (`handle/core.rs`), an unused variable (`control/mesh.rs`), dead code (`load_telemetry.rs`, `load_snapshot.rs`, `mcp.rs`, `protocol.rs`, `provider.rs` test helper), `needless_bool` (`session_actor.rs`) and unreachable patterns (`mcp_resume_tests.rs`, `target_registry_tests.rs`). Each is silenced with a targeted `#[allow]` (or `cfg_attr`) and a comment, since the items are used under other features. No behaviour change.
+- Why: the plain command is what task 15.7 and the instructions name; removing the items would break builds with the `remote` feature.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. Checked the diff: each change is a targeted `#[allow]`/`cfg_attr` with a comment on items that are used under other feature sets (`remote`, `oauth`, test support); no item or behaviour changed. `cargo cl-runtime` (the alias task 15.7 names) passes, and so does the plain command. tasks.md 15.7 notes it, as 9.7 does for the CLI.
+
+## DEV-19: `qmt recipes show` loads plugins through the registry
+- Ref: tasks.md 16.3; model-recipe-cli / Show names the providers that run it
+- Planned: `show` prints which providers run the recipe and whether they support its options.
+- Implemented: `show` builds the plugin registry (`RegistryHost`, `recipes/host.rs`) and loads each configured provider, without a `factory` key, to learn its reported type and option schema. A provider that cannot be loaded is left out of the list. `show` without a loader (tests, `None`) uses only the `factory` key of `providers.toml` and reports support as unknown.
+- Why: the type is only known from the plugin; `show` previously needed no plugin.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. D11 already decides that `qmt` learns a provider's type from its plugin when `providers.toml` has no `factory` key, and specs/model-recipe-cli "Provider facts in list and show" requires the support of each provider's build, which only the loaded factory's schema gives. `list` stays plugin-free (it shows only the recipe's type). Design D11 names `show`.
+
+## DEV-20: `qmt recipes pull` proposes a pin by the `factory` key of `providers.toml` only
+- Ref: tasks.md 16.2; design D12
+- Planned: `pull` offers a pinned build when no configured provider runs the recipe type.
+- Implemented: `pull` (`commands.rs`, `Env.providers`) decides this from the `factory` key of the configured providers, without loading plugins. A configured provider that has no `factory` key but reports the recipe's type is not seen, so `pull` can offer the pin although `qmt -r` would use that provider. `qmt -r` and `show` load plugins and are exact.
+- Why: `pull` has no registry at that point, and loading every plugin for a download command was judged too heavy. The pin is only fetched after the user's separate confirmation, so the effect is an extra question.
+- Contradicts a requirement or design decision: no
+- Status: resolved
+- Ruling: resolved in review. specs/model-recipes "Recipe on a host-added provider" and design D15/Risks use a pinned artifact only when no configured provider runs the recipe, and D11 decides how `qmt` learns types (the `factory` key, else load the plugin). `pull` now decides this with `commands::configured_runs`: the `factory` key first, and only when no keyed provider runs the recipe, the providers without the key are loaded through the registry `pull` already built (`RegistryHost` as `ProviderLoader`, the same loader `show` and `qmt -r` use). A recipe a configured unkeyed build runs therefore no longer proposes, trusts or fetches its pin. Test `recipes::command_tests::pull_uses_a_configured_build_without_a_factory_key`.
+
+## DEV-21: `Env.providers` replaces `learn_factories` in the CLI
+- Ref: DEV-CLI-1; tasks.md 16.1
+- Planned: the provider-name check of `main.rs` and `llama_provider` are removed.
+- Implemented: `llama_provider`, `learn_factories` and the name check are gone. `Env.providers` (name and optional `factory`) feeds `plan_run`, which asks a `ProviderLoader` for the type. This supersedes DEV-CLI-1.
+- Why: the type comes from the plugin, not the name (D11).
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. It is what tasks.md 16.1 and D11 ask (`llama_provider`, the name check and `learn_factories` gone; the type comes from the plugin or the `factory` key). DEV-CLI-1 is marked superseded accordingly.
+
+## DEV-22: `register_static` can still replace a host-added provider
+- Ref: reviewer flag for groups 15/16; design D12
+- Planned: a statically registered factory must not replace a provider the host added from a pin.
+- Implemented: not handled. `add_provider` refuses a name held by a static factory, but `PluginRegistry::register_static` and `register_static_as` still overwrite a host-added factory of the same name. Host-added names are `<type>-<12 hex digits>`, which no built-in uses.
+- Why: no caller registers such a name; a guard would change the registry's contract beyond this change.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. D15 requires that adding a provider refuses a name held by a static factory, which `add_provider` does. The reverse is not a user-reachable path: `register_static`/`register_static_http` are called by embedding binaries and tests only (no production caller in the workspace registers after pins), and a static factory registers under the type it reports, which never has the `<type>-<12 hex>` shape of a host-added name unless the embedding code chooses it. `register_static_as` must replace by design (the test fakes of DEV-14 use it). The doc comments of `register_static` and `register_static_as` now say they replace an existing factory, including an added provider's, and to register static factories first.
+
+## DEV-23: Desktop details the spec leaves open (pin question, one unsupported target)
+- Ref: tasks.md 18.2, 18.3; model-picker / Pinned recipes ask before a provider is loaded, Preview of a recipe several providers run
+- Planned: the spec says Enter on a preview adds and acts when one provider runs the recipe, and only adds when more than one does; the question about a pin shows "Trust and continue" and "Cancel".
+- Implemented: (1) a preview with exactly one target that is `unsupported` reads "Add" and only saves, like a preview with several targets, because acting on an unsupported row does nothing; (2) Enter does nothing while the pin question is shown (the buttons answer it); (3) when `trustProvider` fails with an error other than `provider_confirmation_required`, the question is shown with the agent's message and "Cancel" only; (4) the action line of an untrusted pinned row reads "Trust provider, then <action>".
+- Why: the spec is silent on these cases; each is the closest behaviour that never trusts or fetches without a clear user action.
+- Contradicts a requirement or design decision: no
+- Status: resolved
+- Ruling: (1), (3) and (4) accepted; (2) resolved in review. (1) follows the spec's rule that an unsupported row has no action. (3) and (4) fill cases the spec leaves open and never trust or fetch without a user action. (2) contradicted design D12 ("The keyboard path, per the design guides") and the GPUI Kit accessibility checklist ("every action is reachable and operable by keyboard"): "Trust and continue" was mouse-only. Now the arrow keys choose between "Trust and continue" and "Cancel" (Cancel by default, so a repeated Enter meant for the row never trusts), the chosen button has the accent border, the action line names it, and Enter activates it. Tests `recipe_pins::pin_needs_confirmation` (Enter cancels by default) and `recipe_pins::pin_confirmation_with_the_keyboard`. Design D12 describes the four cases.

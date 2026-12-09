@@ -21,6 +21,7 @@ use querymt_recipes::store::{Source, Store};
 pub mod authoring;
 pub mod commands;
 pub mod dispatch;
+pub mod host;
 pub mod matching;
 pub mod plan;
 pub mod show;
@@ -72,6 +73,9 @@ pub struct Env {
     pub cache_root: PathBuf,
     pub machine: MachineFacts,
     pub transport: Arc<dyn Transport>,
+    /// The providers of `providers.toml` and the `factory` key they name, without loading any
+    /// plugin.
+    pub providers: Vec<plan::ProviderRef>,
 }
 
 impl Env {
@@ -87,6 +91,7 @@ impl Env {
             cache_root,
             machine: MachineFacts::detect(),
             transport: Arc::new(HttpTransport),
+            providers: configured_providers(),
         })
     }
 
@@ -103,6 +108,22 @@ impl Env {
         warnings.extend(catalogs.problems);
         (RecipeSet::new(saved.recipes, catalogs.catalogs), warnings)
     }
+}
+
+/// The providers of the default `providers.toml` (none when it cannot be read).
+fn configured_providers() -> Vec<plan::ProviderRef> {
+    querymt::plugin::host::PluginConfig::from_default_path()
+        .map(|config| {
+            config
+                .providers
+                .into_iter()
+                .map(|p| plan::ProviderRef {
+                    name: p.name,
+                    factory: p.factory,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A recipe named by a reference.

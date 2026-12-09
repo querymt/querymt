@@ -107,15 +107,18 @@
   or "Remove" in the model picker's recipe details), so the file is a plain
   cached file again (shown as "Untuned" in Desktop).
 
-- **BREAKING (provider behavior): no name-based sampling defaults for the
-  `llama_cpp` and `mistralrs` providers.** A model whose name contains `qwen`
+- **BREAKING (provider behavior): no name-based sampling defaults for providers
+  of base `llama_cpp` or `mistralrs`.** The base is the part of the
+  provider type before `+`, so a patched build such as `llama_cpp+club3090` is
+  covered too. A model whose name contains `qwen`
   no longer gets `temperature = 0.55, top_p = 1.0` on a local provider (nor the
   other name-based temperature, top-p and top-k defaults). Local models start
   from the provider's configuration, or from a recipe. To get the old values,
   set the option explicitly (`temperature`, `top_p`, `top_k` in the provider
   config, a `-o` flag or the session options).
   `ModelDefaults::for_model` in `querymt-agent-services` takes the provider's
-  factory name as a new argument.
+  type (the type its plugin reports, not the configured name) as a new
+  argument.
 
 - **BREAKING (display only): QueryMT Desktop shows `/worktree` replies as
   cards and colours other JSON command output.** `/worktree` replies are drawn
@@ -173,6 +176,45 @@
     (options, variants, caveats, "Copy link", "Copy as TOML", "Remove"), and an
     "Untuned" mark on cached files no recipe covers. Agents without recipe
     support are unchanged.
+  - **Provider types and patched builds.** A recipe is for a provider *type*,
+    `<base>` or `<base>+<build>` (`[provider] factory = "llama_cpp+club3090"`),
+    the type the provider's plugin reports, never the name it is configured
+    under. A provider of type `llama_cpp+club3090` runs recipes for
+    `llama_cpp+club3090` and for `llama_cpp`, not the other way round. A recipe
+    for a build may set the options that build accepts (`dspark_window`, ...);
+    a recipe a provider's build cannot take is listed as not supported, with
+    the option named.
+  - **Recipes per provider.** `querymt/models` lists a recipe once for each
+    provider that runs it (new fields `provider_type`, `support`,
+    `support_reason`, `pin`, and `takes_recipes` on cached files). `preview`,
+    `get` and `add` return `targets` (provider, `model_id`, support, pin) and a
+    `problem` when no provider runs the recipe; the top-level `model_id` of
+    `preview`, `add` and `get` is gone. Desktop shows a row per provider
+    (named when there are several), lists unsupported rows last without an
+    action, and shows "Untuned" only where `takes_recipes` is set. `qmt -r`
+    chooses the provider by type, accepts `--provider`, and fails naming the
+    candidates when several run the recipe.
+  - **Pinned builds.** A recipe may pin the OCI artifact of its provider
+    build (`provider.artifact` with an optional `provider.signer`, in
+    `recipes/providers.toml` once trusted). When no configured provider runs
+    the recipe, the host asks once, separately from the download of the model
+    files, shows the artifact, digest and signature result, and adds a provider
+    named `<type>-<12 hex digits>`. `--yes` does not answer that question;
+    `qmt --trust-provider <DIGEST>` trusts exactly that digest without a
+    terminal. New agent method `querymt/recipes/trustProvider {artifact,
+    confirm}` (errors `provider_confirmation_required`, `unknown_artifact`; the
+    selection errors `recipe_not_supported`, `provider_not_trusted`,
+    `recipe_provider_mismatch`, `provider_unavailable`), and the download
+    notification gains `phase = "provider"`. Desktop asks with "Trust and
+    continue" / "Cancel".
+  - **`querymt` signature policy.** A provider the host adds from a pin is
+    checked per artifact: the host's signer by default, the signer a recipe
+    names (a GitHub repository, with GitHub's certificate issuer), or the
+    digest alone once the user trusted it. A provider that is not trusted by
+    digest only is checked again whenever it is loaded. `qmt recipes init`
+    gains `--type <TYPE>` (default `llama_cpp`); `qmt recipes list` and
+    `show` show the provider type, the pin and the providers that run each
+    recipe.
 
 - **llama.cpp load options.** New `llama_cpp` keys: `load_mode`
   (`auto|none|mmap|mlock|mmap+mlock|dio`), `lazy_mode` (`on|auto|off`),

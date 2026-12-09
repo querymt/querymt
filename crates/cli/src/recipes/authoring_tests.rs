@@ -47,6 +47,7 @@ fn init_args(model: &str, options: Vec<(&str, serde_json::Value)>) -> InitArgs {
             .collect(),
         id: None,
         title: None,
+        provider_type: None,
     }
 }
 
@@ -236,4 +237,20 @@ async fn update_with_one_failing_catalog() {
     assert!(result.is_err(), "non-zero exit");
     assert!(text.contains("querymt: 2 recipes"), "{text}");
     assert!(text.contains("club: failed"), "{text}");
+}
+
+#[test]
+fn default_provider_type() {
+    let args = init_args("hf:owner/repo:m.gguf", vec![]);
+    let recipe = Recipe::parse(&init_document(&args).unwrap()).unwrap();
+    assert_eq!(recipe.provider.factory, "llama_cpp");
+}
+
+#[test]
+fn recipe_for_a_patched_build() {
+    let mut args = init_args("hf:owner/repo:m.gguf", vec![("dspark_window", json!(4))]);
+    args.provider_type = Some("llama_cpp+club3090".into());
+    let recipe = Recipe::parse(&init_document(&args).unwrap()).unwrap();
+    assert_eq!(recipe.provider.factory, "llama_cpp+club3090");
+    assert_eq!(recipe.config["dspark_window"], 4);
 }

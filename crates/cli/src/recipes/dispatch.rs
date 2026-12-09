@@ -10,7 +10,8 @@ use crate::cli_args::{RecipesCommands, SourcesCommands};
 use super::Env;
 use super::authoring::{self, InitArgs, PackArgs};
 use super::commands::{self, Ask, ListArgs};
-use super::step::{HfDownloader, StdinPrompter, StepIo, ctrl_c, terminal_progress_line};
+use super::host::RegistryHost;
+use super::step::{HfDownloader, PinIo, StdinPrompter, StepIo, ctrl_c, terminal_progress_line};
 
 /// A float flag as a JSON number that prints as typed (`0.2`, not `0.20000000298`).
 pub fn f32_value(value: f32) -> Value {
@@ -26,7 +27,11 @@ pub fn interactive() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
-pub async fn run_recipes_command(command: Option<&RecipesCommands>, yes: bool) -> Result<()> {
+pub async fn run_recipes_command(
+    command: Option<&RecipesCommands>,
+    yes: bool,
+    trust_provider: Option<String>,
+) -> Result<()> {
     let env = Env::from_environment()?;
     let mut out = stdout().lock();
     let mut err = std::io::stderr();
@@ -51,19 +56,33 @@ pub async fn run_recipes_command(command: Option<&RecipesCommands>, yes: bool) -
             reference,
             variant,
             json,
-        } => commands::show(&env, reference, variant.as_deref(), *json, &mut out).await,
+        } => {
+            let registry = querymt::plugin::host::PluginRegistry::from_default_config().ok();
+            let host = registry.as_ref().map(|registry| RegistryHost { registry });
+            commands::show(
+                &env,
+                reference,
+                variant.as_deref(),
+                *json,
+                host.as_ref().map(|h| h as &dyn super::plan::ProviderLoader),
+                &mut out,
+            )
+            .await
+        }
         RecipesCommands::Add { reference, replace } => {
             let mut prompter = StdinPrompter;
             let mut err_io = std::io::stderr();
             let terminal = interactive();
             let mut ask = Ask {
                 yes,
+                trust_provider: None,
                 interactive: terminal,
                 io: StepIo {
                     err: &mut err_io,
                     prompter: &mut prompter,
                     downloader: &HfDownloader,
                     progress: terminal.then(terminal_progress_line),
+                    pin: None,
                 },
                 out: &mut out,
             };
@@ -73,18 +92,33 @@ pub async fn run_recipes_command(command: Option<&RecipesCommands>, yes: bool) -
             let mut prompter = StdinPrompter;
             let mut err_io = std::io::stderr();
             let terminal = interactive();
+            // The registry is only needed for a recipe pinned to a provider build.
+            let registry = querymt::plugin::host::PluginRegistry::from_default_config().ok();
+            let host = registry.as_ref().map(|registry| RegistryHost { registry });
             let mut ask = Ask {
                 yes,
+                trust_provider,
                 interactive: terminal,
                 io: StepIo {
                     err: &mut err_io,
                     prompter: &mut prompter,
                     downloader: &HfDownloader,
                     progress: terminal.then(terminal_progress_line),
+                    pin: host.as_ref().map(|host| PinIo {
+                        checker: host,
+                        fetcher: host,
+                    }),
                 },
                 out: &mut out,
             };
-            commands::pull(&env, reference, &mut ask, ctrl_c()).await
+            commands::pull(
+                &env,
+                reference,
+                host.as_ref().map(|h| h as &dyn super::plan::ProviderLoader),
+                &mut ask,
+                ctrl_c(),
+            )
+            .await
         }
         RecipesCommands::Remove { id } => commands::remove(&env, id, &mut out),
         RecipesCommands::Export { id, link } => authoring::export(&env, id, *link, &mut out),
@@ -97,6 +131,7 @@ pub async fn run_recipes_command(command: Option<&RecipesCommands>, yes: bool) -
             max_tokens,
             id,
             title,
+            provider_type,
         } => {
             let mut all = options.clone();
             let mut flag = |key: &str, value: Value| all.push((key.to_string(), value));
@@ -118,6 +153,7 @@ pub async fn run_recipes_command(command: Option<&RecipesCommands>, yes: bool) -
                     options: all,
                     id: id.clone(),
                     title: title.clone(),
+                    provider_type: provider_type.clone(),
                 },
                 &mut out,
             )

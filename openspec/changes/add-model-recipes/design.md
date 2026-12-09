@@ -133,6 +133,8 @@ Alternatives:
 ### D6: Recipes join the model list in `enumerate_local_catalog`
 `enumerate_local_catalog` asks the recipe resolver for entries after the provider entries are known, and sets `default_recipe` on cached entries. A recipe gets one entry per provider that runs it (D14). `ModelEntry` gains `recipe: Option<RecipeSummary>`, `default_recipe: Option<String>` and `takes_recipes: bool` (all `skip_serializing_if`). `RecipeSummary` carries `provider_type`, `support`, `support_reason` and, on a host-added provider, `pin`. Besides the fields the spec names, `RecipeSummary` carries `model_repo` (the repository of `model.ref`), which the picker's search needs. Recipe entries are local only: `enumerate_remote_models` is unchanged, and what a node offers to peers (`provider_catalog`) keeps listing files, not recipes.
 
+With a recipe service, cached GGUF files are listed from the service's cache root (the Hugging Face cache, `hf_cache_root()`), the root the recipe states are computed from, so a listed file and the recipe covering it read one cache (tests pass a temporary one).
+
 Reading saved recipes and cached catalogs is file I/O on each local refresh (`LOCAL_TTL` 300 s, or `querymt/refreshModels`). A stale catalog is fetched in a spawned task that calls `ModelInventory::invalidate_local` and a refresh when the content changed, which produces `querymt/models/changed`.
 
 ### D7: The agent downloads recipe files itself, before selection
@@ -206,6 +208,7 @@ flowchart TD
 - The provider is chosen by type (D14), never by name.
   - With `--provider`, only that provider is loaded, and its reported type is checked against the recipe.
   - Without it, a provider's type is taken from the `factory` key of `providers.toml` when present and from factories already loaded. Providers whose type is still unknown are loaded through `PluginRegistry::get` to ask them. A user with several providers avoids those loads by passing `--provider` or by setting `factory`.
+  - `qmt recipes pull` decides whether a pinned recipe needs its pin the same way (the `factory` key first, then loading the providers without it), so it never proposes a pin a configured build makes unnecessary. `qmt recipes show` loads each configured provider to report its type and whether its build supports the recipe; a provider that cannot be loaded is left out. `qmt recipes list` loads no plugin and shows the recipe's type only.
   - The literal comparisons with `llama_cpp` go: `crates/cli/src/recipes/plan.rs` `llama_provider` and the provider-name check in `crates/cli/src/main.rs`.
 - The pin question is separate from the save-and-download question, because `--yes` must not cover it. `--trust-provider sha256:<digest>` answers it for one digest. A host-added provider is added to the registry `qmt` built from `providers.toml` (D15).
 
@@ -221,6 +224,10 @@ flowchart TD
 - Everything recipe-related is behind `supports_method("querymt/recipes/preview")`.
 - Provider facts (`store/recipes.rs` `RecipeInfo`): `provider_type`, `support` with its reason, and `pin`. Rows are keyed by model id, which already contains the provider, so one recipe under two providers is two rows with no new key. A row shows the provider name only when the recipe has more than one row.
 - A `TrustPin` state replaces the rows, as `Preview` and `Details` do, in both picker frames. Enter on an untrusted pinned row calls `querymt/recipes/trustProvider` without `confirm`. Success continues with the row's action. `provider_confirmation_required` opens the state with the error's data, and "Trust and continue" calls again with `confirm = true`.
+  - Keyboard: Up and Down switch between "Trust and continue" and "Cancel"; "Cancel" is chosen when the state opens, so an Enter meant for the row never trusts. The chosen button has the accent border, the action line names it, and Enter activates it. Escape cancels.
+  - Any other error from `trustProvider` opens the state with the agent's message and "Cancel" only.
+  - The action line of an untrusted pinned row reads "Trust provider, then <action>".
+  - A preview whose only target is `unsupported` reads "Add" and Enter only saves, as with several targets, since an unsupported row has no action.
 - The "Untuned" mark reads `takes_recipes` from the cached entry instead of assuming every cached GGUF row belongs to llama.cpp.
 - Keys are handled by the picker's search wrapper, not `src/ui/keys.rs`: Cmd/Ctrl+Backspace is the search field's own `DeleteToBeginningOfLine` / `DeleteToPreviousWordStart` action, captured to cancel the highlighted download (else the field edits as before); Cmd/Ctrl+I (details) is a `capture_key_down`. A `keys.rs` binding of the same chord would lose to the field's deeper `Input` context, or, bound in that context, replace line deletion in every input.
 
@@ -277,10 +284,12 @@ flowchart TD
   - They are added with `locked = true`, so the registry's existing digest, `kind` and `features` checks apply. A name that is configured, already added or held by a statically registered factory is refused; a provider removed while it loads is not registered.
   - `list_provider_names` keeps listing configured providers (profile checks mean those). `list_added_provider_names` lists the added ones and `all_provider_names` both.
   - The `oci://…@sha256:<64 hex>` reference check moves from `crates/agent/src/profiles.rs` next to `ProviderConfig`; profiles and recipes share it.
-- **Pins file** (`querymt-recipes`, `provider`). `recipes/providers.toml` records each trusted artifact and how it is verified at load (`trust`). The agent registers every entry at start-up and on `querymt/refreshModels`, under the name `<type>-<first 12 hex digits>`. `qmt` registers the one it needs.
+  - `register_static` and `register_static_as` replace a factory of the same name, including an added provider's; embedding code registers its static factories before providers are added. `register_static_as` (a factory under a chosen name) lets tests stand a fake factory where `get` resolves a host-added name.
+- **Pins file** (`querymt-recipes`, `provider`). `recipes/providers.toml` records each trusted artifact and how it is verified at load (`trust`). The agent registers every entry at start-up and on `querymt/refreshModels`, under the name `<type>-<first 12 hex digits>`. `qmt` registers the one it needs. The agent serialises its own writes, reads the file again just before adding an entry and writes it atomically; there is no lock across processes (Risks). Reading the file is serialised too, so an older read never replaces a newer one. An entry whose verification changed (for example edited from `digest` to `signer`) is registered again, dropping any factory loaded under the old policy.
+- **When an artifact is loaded.** Registering fetches and loads nothing. The artifact is fetched and loaded by a recipe's download (`phase = "provider"`) and by a selection when it is already cached; a listing never loads it, because loading a `signer` or `host-signer` entry verifies the signature over the network. Until it is loaded once in the process, a host-added entry has `support = "unknown"`. Selecting a trusted pin whose artifact is not on the machine fails with `recipe_not_downloaded` and fetches nothing.
 - **Type check.** After the first load, `factory.name()` must equal the entry's `factory`. If not, the provider is removed from the registry and the mismatch is reported. The trust entry stays, so the user sees why.
 - **Listing.** A recipe is listed under a host-added provider only while no configured provider runs it (D14). The provider itself stays registered while trusted, because sessions refer to it.
-- **Sessions.** A binding stores the provider's name, as today. A session on `llama_cpp+club3090-3f2a9c1e77b0` resolves through the registry when it is loaded again, so there is no migration. With the trust entry gone the name does not resolve, and the session's prompt fails naming the artifact.
+- **Sessions.** A binding stores the provider's name, as today. A session on `llama_cpp+club3090-3f2a9c1e77b0` resolves through the registry when it is loaded again, so there is no migration. With the trust entry gone the name does not resolve, and the session's prompt fails naming the artifact; it does not fall back to a mesh peer either.
 - **Profiles.** A runtime whose profile has `ProfileProviderMode::Locked` (`crates/agent-runtime/src/profile_host.rs`) gets no host-added provider.
 - **Automatic recipes.** A host-added provider lists no cached files, so picking a cached file (D4) never loads a pinned artifact.
 
@@ -316,6 +325,7 @@ Alternatives:
   - Mac-specific recipes can be added to `recipes/` by hand next to the converted ones.
 - **[Risk] Converted recipes may not behave as on llama-server.** The provider is in-process and builds its own prompt and sampling chain. Entries with a patched chat template are marked experimental (specs/model-recipe-catalogs "Entries that cannot be converted faithfully"). The first conversion is smoke-tested on real hardware before it is published (tasks, group 9).
 - **[Risk] The default catalog URL points at this repository's `main` branch.** A push to `main` publishes to every client within a day. The pack check in CI and review are the gate. Moving to a dedicated repository later changes only the default URL.
+- **[Risk] `qmt` and the agent write `recipes/providers.toml` at the same time.** Each re-reads the file just before writing and writes atomically, so a trust is lost only when both write within milliseconds; the lost artifact asks again. No cross-process lock.
 - **[Trade-off] One download at a time.** Simple to reason about and to cancel; a second recipe has to wait.
 - **[Trade-off] GPU memory through `nvidia-smi`.** No plugin contract change, but no figures for AMD or Intel GPUs.
 - **[Risk] `sysinfo` and `fs2` behave differently per platform.** Both are only used for a fit hint and a free-space check; a failed read gives `unknown` or skips the check, never an error. Linux and Windows paths are not verified on the macOS development machine; CI covers Linux.

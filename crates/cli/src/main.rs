@@ -296,6 +296,7 @@ async fn plan_recipe(
         no_recipe: args.no_recipe,
         yes: args.yes,
         provider_flag: args.backend.clone(),
+        trust_provider: args.trust_provider.clone(),
         model_flag: args.model.clone(),
         flags,
         options: args.options.clone(),
@@ -312,7 +313,8 @@ async fn plan_recipe(
         ..PlanInput::default()
     };
     // `providers.toml` names the factory only when it differs from the name. Factories already
-    // loaded fill in the rest for free.
+    // loaded fill in the rest for free; the plan asks the other plugins for their type only
+    // when it has to (a recipe without `--provider`).
     for (name, factory) in registry.list_bindings() {
         if let Some(p) = input
             .providers
@@ -342,36 +344,21 @@ async fn plan_recipe(
                     .flatten()
             })
         });
-        // The run loads this provider anyway: learn its factory now.
-        learn_factories(registry, &mut input.providers, |p| p.name == provider).await;
         input.provider = Some(provider);
-    } else if recipes::plan::llama_provider(&input.providers).is_none() {
-        // Nothing in the configuration says which provider runs `llama_cpp`: load the providers
-        // whose factory is unknown before reporting that none is set up.
-        learn_factories(registry, &mut input.providers, |_| true).await;
     }
-    plan_run(&input, &env).await
-}
-
-/// Load the providers `which` selects whose factory is not known yet, and record it.
-async fn learn_factories(
-    registry: &querymt::plugin::host::PluginRegistry,
-    providers: &mut [recipes::plan::ProviderRef],
-    which: impl Fn(&recipes::plan::ProviderRef) -> bool,
-) {
-    for p in providers.iter_mut() {
-        if p.factory.is_none()
-            && which(p)
-            && let Some(factory) = registry.get(&p.name).await
-        {
-            p.factory = Some(factory.name().to_string());
-        }
-    }
+    let host = recipes::host::RegistryHost { registry };
+    plan_run(&input, &env, &host).await
 }
 
 /// Save and download as the plan says: summary, one question, progress, Ctrl+C.
-async fn run_recipe_action(action: &recipes::step::Action) -> Result<()> {
-    use recipes::step::{HfDownloader, StdinPrompter, StepIo, StepOutcome, ctrl_c, run_step};
+async fn run_recipe_action(
+    action: &recipes::step::Action,
+    registry: &querymt::plugin::host::PluginRegistry,
+) -> Result<()> {
+    use recipes::step::{
+        HfDownloader, PinIo, StdinPrompter, StepIo, StepOutcome, ctrl_c, run_step,
+    };
+    let host = recipes::host::RegistryHost { registry };
     let env = recipes::Env::from_environment()?;
     let terminal = recipes::dispatch::interactive();
     let mut err = io::stderr();
@@ -381,6 +368,10 @@ async fn run_recipe_action(action: &recipes::step::Action) -> Result<()> {
         prompter: &mut prompter,
         downloader: &HfDownloader,
         progress: terminal.then(recipes::step::terminal_progress_line),
+        pin: Some(PinIo {
+            checker: &host,
+            fetcher: &host,
+        }),
     };
     match run_step(action, &env, &mut io, ctrl_c()).await? {
         StepOutcome::Done => Ok(()),
@@ -423,7 +414,12 @@ async fn run(
     }
 
     if let Some(Commands::Recipes { command }) = &args.command {
-        recipes::dispatch::run_recipes_command(command.as_ref(), args.yes).await?;
+        recipes::dispatch::run_recipes_command(
+            command.as_ref(),
+            args.yes,
+            args.trust_provider.clone(),
+        )
+        .await?;
         return Ok(());
     }
 
@@ -745,13 +741,15 @@ async fn run(
         eprintln!("{message}");
     }
     if let Some(action) = &recipe_plan.action {
-        run_recipe_action(action).await?;
+        run_recipe_action(action, &registry).await?;
     }
 
     let mut builder = registry.builder(prov_name.clone());
     // `--recipe` names the model itself; a matched recipe keeps the model the user named.
     let explicit_recipe = recipe_plan.provider.is_some();
-    if !explicit_recipe && let Some(m) = opt_model.or(args.model.clone()) {
+    // The model named with `provider:model`, a saved default or `--model`.
+    let resolved_model = opt_model.or(args.model.clone());
+    if !explicit_recipe && let Some(m) = resolved_model.clone() {
         builder = builder.model(m);
     }
     for sys in &args.system {
@@ -790,8 +788,14 @@ async fn run(
     }
 
     // Validate provider-specific requirements
-    if prov_name == "llama_cpp" && !explicit_recipe {
-        let has_model = args.options.iter().any(|(k, _)| k == "model") || args.model.is_some();
+    // A provider whose type has the base `llama_cpp` needs a model, whatever it is called.
+    let runs_llama = !explicit_recipe
+        && registry
+            .get(&prov_name)
+            .await
+            .is_some_and(|f| querymt_utils::provider_type::provider_base(f.name()) == "llama_cpp");
+    if runs_llama {
+        let has_model = args.options.iter().any(|(k, _)| k == "model") || resolved_model.is_some();
         if !has_model {
             eprintln!(
                 "{} The llama_cpp provider requires 'model' to be specified.",

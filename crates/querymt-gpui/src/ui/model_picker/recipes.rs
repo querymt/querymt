@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::store::recipes::{
-    CallError, PickTarget, RecipeInfo, RowState, free_size_text, size_text,
+    CallError, PickTarget, RecipeInfo, RecipePin, RowState, free_size_text, size_text,
 };
 
 /// How long a pasted reference rests before it is read.
@@ -39,9 +39,44 @@ pub(super) struct PreviewData {
     pub saved: bool,
     /// A different recipe is saved under this id.
     pub conflict: bool,
-    pub model_id: Option<String>,
+    /// The provider type of the recipe.
+    pub provider_type: String,
+    /// The providers that run the recipe, supported ones first.
+    pub targets: Vec<PreviewTarget>,
     pub problem: Option<String>,
     pub adding: bool,
+}
+
+/// One provider that runs a previewed recipe (an entry of the agent's `targets`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct PreviewTarget {
+    pub provider: String,
+    pub model_id: String,
+    pub support: String,
+    pub support_reason: Option<String>,
+    pub pin: Option<RecipePin>,
+}
+
+impl PreviewTarget {
+    fn parse(v: &Value) -> Option<Self> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        Some(Self {
+            provider: s("provider")?,
+            model_id: s("model_id")?,
+            support: s("support").unwrap_or_else(|| "supported".into()),
+            support_reason: s("support_reason"),
+            pin: v.get("pin").and_then(RecipePin::parse),
+        })
+    }
+
+    fn unsupported(&self) -> bool {
+        self.support == "unsupported"
+    }
+}
+
+/// The digest of an artifact reference (`oci://host/name@sha256:...`).
+pub(super) fn digest_of(artifact: &str) -> Option<&str> {
+    artifact.split_once('@').map(|(_, digest)| digest)
 }
 
 impl PreviewData {
@@ -74,14 +109,46 @@ impl PreviewData {
                 .get("saved_conflict")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            model_id: s("/model_id"),
+            provider_type: s("/recipe/provider/factory").unwrap_or_default(),
+            targets: {
+                let mut targets: Vec<PreviewTarget> = v
+                    .get("targets")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(PreviewTarget::parse)
+                    .collect();
+                targets.sort_by(|a, b| {
+                    (a.unsupported(), &a.provider).cmp(&(b.unsupported(), &b.provider))
+                });
+                targets
+            },
             problem: s("/problem"),
             adding: false,
         }
     }
 
-    fn info(&self) -> RecipeInfo {
+    /// The only provider the recipe can be used on now, when there is just one: Enter on the
+    /// preview then acts on it. With several (or an unsupported one) Enter only saves.
+    pub(super) fn single(&self) -> Option<&PreviewTarget> {
+        match self.targets.as_slice() {
+            [only] if !only.unsupported() => Some(only),
+            _ => None,
+        }
+    }
+
+    /// Enter on the preview does something.
+    pub(super) fn enterable(&self) -> bool {
+        !self.targets.is_empty() && self.problem.is_none()
+    }
+
+    /// The row info of the recipe on `target`.
+    fn info(&self, target: Option<&PreviewTarget>) -> RecipeInfo {
         RecipeInfo {
+            provider_type: self.provider_type.clone(),
+            support: target.map_or_else(|| "supported".into(), |t| t.support.clone()),
+            support_reason: target.and_then(|t| t.support_reason.clone()),
+            pin: target.and_then(|t| t.pin.clone()),
             id: self.id.clone(),
             title: self.title.clone(),
             status: self.status.clone(),
@@ -95,10 +162,13 @@ impl PreviewData {
         }
     }
 
-    /// `Add and use`, `Replace and download 14.4 GB`.
+    /// `Add and use`, `Replace and download 14.4 GB`; just `Add` when no single provider
+    /// takes the recipe.
     pub(super) fn action(&self) -> String {
         let verb = if self.conflict { "Replace" } else { "Add" };
-        if self.state == "ready" {
+        if self.single().is_none() {
+            verb.to_string()
+        } else if self.state == "ready" {
             format!("{verb} and use")
         } else {
             match self.size_bytes {
@@ -144,9 +214,50 @@ pub(super) struct Details {
     pub copied: Option<&'static str>,
 }
 
+/// The question about a pinned provider build, in place of the list (design D12, `TrustPin`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TrustPrompt {
+    /// The selection key of the row Enter was pressed on.
+    pub key: String,
+    pub info: RecipeInfo,
+    pub artifact: String,
+    pub digest: String,
+    /// The signer the recipe names.
+    pub signer: Option<String>,
+    /// `verified`, `not_verified` or `unchecked`, as the agent says.
+    pub signature: String,
+    pub signed_by: Option<String>,
+    /// Why the artifact cannot be trusted at all (the agent refused for another reason).
+    pub problem: Option<String>,
+    /// "Trust and continue" was sent.
+    pub asking: bool,
+    /// The button Enter activates: "Trust and continue" when set, else "Cancel" (the
+    /// default, so an Enter meant for the row never trusts). The arrow keys switch it.
+    pub on_confirm: bool,
+}
+
+impl TrustPrompt {
+    /// What the signature check found, in words.
+    pub(super) fn signature_text(&self) -> String {
+        match (self.signature.as_str(), &self.signed_by) {
+            ("verified", Some(by)) => format!("Signed by {by}"),
+            ("verified", None) => "Signature verified".to_string(),
+            ("not_verified", _) => "No signature verified".to_string(),
+            _ => "The signature could not be checked".to_string(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RecipeUi {
     pub preview: Option<Preview>,
+    /// The confirmation of a pinned provider build.
+    pub trust: Option<TrustPrompt>,
+    /// A `trustProvider` request is out.
+    pub trusting: bool,
+    /// The trust operation in progress; bumped when the picker opens, closes or picks another
+    /// model, so a late answer to an abandoned operation does nothing.
+    pub trust_seq: u64,
     last_query: String,
     /// The search text of the last change event.
     pub seen_value: String,
@@ -214,10 +325,22 @@ pub(super) struct RowFacts {
     pub progress: Option<String>,
     pub badges: Vec<&'static str>,
     pub fit_reason: Option<String>,
+    /// The provider's name, shown when the recipe is listed under several providers.
+    pub provider: Option<String>,
+    /// "Not supported: <reason>"; the row has no action.
+    pub unsupported: Option<String>,
 }
 
-pub(super) fn row_facts(info: &RecipeInfo, state: &RowState) -> RowFacts {
+/// `provider` is the row's provider when the recipe is listed under more than one.
+pub(super) fn row_facts(info: &RecipeInfo, state: &RowState, provider: Option<&str>) -> RowFacts {
+    let unsupported = info.unsupported().then(|| {
+        match info.support_reason.as_deref().filter(|r| !r.is_empty()) {
+            Some(reason) => format!("Not supported: {reason}"),
+            None => "Not supported".to_string(),
+        }
+    });
     let state_text = match state {
+        _ if unsupported.is_some() => unsupported.clone(),
         RowState::Ready | RowState::Downloading { .. } => None,
         RowState::Missing => Some(
             info.size_bytes
@@ -237,11 +360,14 @@ pub(super) fn row_facts(info: &RecipeInfo, state: &RowState) -> RowFacts {
         }),
         _ => None,
     };
-    let badges = match info.status.as_str() {
+    let mut badges = match info.status.as_str() {
         "experimental" => vec!["Experimental"],
         "caveats" => vec!["Caveats"],
         _ => Vec::new(),
     };
+    if info.untrusted_pin().is_some() {
+        badges.push("Pinned provider");
+    }
     RowFacts {
         title: info.row_title(),
         file: info.model_file.clone(),
@@ -254,6 +380,8 @@ pub(super) fn row_facts(info: &RecipeInfo, state: &RowState) -> RowFacts {
                 info.fit_reason.clone().unwrap_or_default()
             )
         }),
+        provider: provider.map(str::to_owned),
+        unsupported,
     }
 }
 
@@ -281,7 +409,80 @@ pub(super) fn preview_lines(data: &PreviewData) -> Vec<(&'static str, String)> {
         ("Status", data.status.clone()),
         ("Fit", fit),
     ];
+    if !data.provider_type.is_empty() {
+        lines.push(("Provider type", data.provider_type.clone()));
+    }
+    if !data.targets.is_empty() {
+        let names: Vec<String> = data
+            .targets
+            .iter()
+            .map(|t| match t.unsupported() {
+                true => format!("{} (not supported)", t.provider),
+                false => t.provider.clone(),
+            })
+            .collect();
+        lines.push(("Runs on", names.join(", ")));
+    }
+    if let Some(pin) = data.targets.iter().find_map(|t| t.pin.as_ref()) {
+        lines.push(("Pinned artifact", pin.artifact.clone()));
+        if let Some(digest) = digest_of(&pin.artifact) {
+            lines.push(("Digest", digest.to_string()));
+        }
+        if let Some(signer) = &pin.signer {
+            lines.push(("Signer", signer.clone()));
+        }
+    }
     lines.extend(data.caveats.iter().map(|c| ("Caveat", c.clone())));
+    lines
+}
+
+/// The provider facts of the details (`querymt/recipes/get` answer): the recipe's provider
+/// type, the provider the row is for, and for a pinned build its artifact, signer and trust.
+/// `row_pin` is the pin of the row the details were opened from.
+pub(super) fn provider_lines(
+    value: &Value,
+    row_provider: Option<&str>,
+    row_pin: Option<&RecipePin>,
+) -> Vec<(&'static str, String)> {
+    let text = |ptr: &str| {
+        value
+            .pointer(ptr)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let mut lines = Vec::new();
+    if let Some(kind) = text("/recipe/provider/factory") {
+        lines.push(("Provider type", kind));
+    }
+    if let Some(provider) = row_provider {
+        lines.push(("Provider", provider.to_string()));
+    }
+    if let Some(artifact) = text("/recipe/provider/pin/artifact") {
+        let known = value
+            .get("targets")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.get("pin").and_then(RecipePin::parse))
+            .find(|pin| pin.artifact == artifact)
+            .or_else(|| row_pin.filter(|pin| pin.artifact == artifact).cloned());
+        lines.push(("Pinned artifact", artifact.clone()));
+        if let Some(digest) = digest_of(&artifact) {
+            lines.push(("Digest", digest.to_string()));
+        }
+        lines.push((
+            "Signer",
+            text("/recipe/provider/pin/signer").unwrap_or_else(|| "None named".to_string()),
+        ));
+        lines.push((
+            "Trust",
+            if known.is_some_and(|pin| pin.trusted) {
+                "Trusted".to_string()
+            } else {
+                "Not trusted".to_string()
+            },
+        ));
+    }
     lines
 }
 
@@ -430,9 +631,13 @@ impl ModelPicker {
             .is_some_and(|agent| self.store.read(cx).supports_recipes(&agent))
     }
 
-    /// A cached file no recipe covers shows the "Untuned" mark (only with recipe support).
+    /// A cached file no recipe covers shows the "Untuned" mark, when the agent says recipes
+    /// apply to it (`takes_recipes`).
     pub(super) fn untuned(&self, m: &Model, cx: &App) -> bool {
-        m.is_cached_file() && m.default_recipe().is_none() && self.recipes_on(cx)
+        m.is_cached_file()
+            && m.takes_recipes()
+            && m.default_recipe().is_none()
+            && self.recipes_on(cx)
     }
 
     /// The recipe info of the model with selection key `key`.
@@ -461,6 +666,11 @@ impl ModelPicker {
 
     pub(super) fn details_shown(&self) -> bool {
         self.recipe_ui.details.is_some()
+    }
+
+    /// The question about a pinned provider build replaces the list.
+    pub(super) fn trust_shown(&self) -> bool {
+        self.recipe_ui.trust.is_some()
     }
 
     // ---- Enter on a recipe row ---------------------------------------------------------
@@ -496,8 +706,36 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else {
             return String::new();
         };
+        if info.unsupported() {
+            return match info.support_reason.as_deref().filter(|r| !r.is_empty()) {
+                Some(reason) => format!("Not supported: {reason}"),
+                None => "Not supported".to_string(),
+            };
+        }
         let store = self.store.read(cx);
-        match store.recipe_row_state(&agent, info) {
+        let state = store.recipe_row_state(&agent, info);
+        let base = self.recipe_base_action(&agent, info, &state, cx);
+        if info.untrusted_pin().is_some() && !matches!(state, RowState::Downloading { .. }) {
+            let mut chars = base.chars();
+            let lowered = chars
+                .next()
+                .map(|c| c.to_lowercase().chain(chars).collect::<String>())
+                .unwrap_or_default();
+            return format!("Trust provider, then {lowered}");
+        }
+        base
+    }
+
+    /// The action of a row whose provider is usable.
+    fn recipe_base_action(
+        &self,
+        agent: &str,
+        info: &RecipeInfo,
+        state: &RowState,
+        cx: &App,
+    ) -> String {
+        let store = self.store.read(cx);
+        match state.clone() {
             RowState::Ready => "Use".to_string(),
             RowState::Downloading { done, total } => match percent(done, total) {
                 Some(pct) => format!("Downloading {pct}%"),
@@ -505,7 +743,7 @@ impl ModelPicker {
             },
             state => {
                 if let Some((_, title)) = store
-                    .recipe_downloading(&agent)
+                    .recipe_downloading(agent)
                     .filter(|(id, _)| *id != info.id)
                 {
                     return format!("\"{title}\" is downloading");
@@ -525,13 +763,163 @@ impl ModelPicker {
     }
 
     /// Enter or a click on the recipe entry `key`: pick it when ready, start its download when
-    /// not, nothing while it downloads or another recipe does.
+    /// not, nothing while it downloads, another recipe does or the provider's build does not
+    /// support the recipe. A provider build pinned by the recipe is trusted first.
     pub(super) fn activate_recipe(
         &mut self,
         key: String,
         info: RecipeInfo,
         cx: &mut Context<Self>,
     ) {
+        let Some(agent) = self.agent(cx) else { return };
+        if info.unsupported() {
+            return;
+        }
+        let state = self.store.read(cx).recipe_row_state(&agent, &info);
+        if let Some(pin) = info.untrusted_pin().cloned()
+            && !matches!(state, RowState::Downloading { .. })
+        {
+            self.ask_trust(key, info, pin, false, cx);
+            return;
+        }
+        self.act_on_recipe(key, info, cx);
+    }
+
+    /// Ask the agent to trust `pin`. It answers that it does, or that the user must confirm
+    /// (the prompt replaces the list), or refuses.
+    fn ask_trust(
+        &mut self,
+        key: String,
+        info: RecipeInfo,
+        pin: RecipePin,
+        confirm: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recipe_ui.trusting {
+            return;
+        }
+        let Some(agent) = self.agent(cx) else { return };
+        let request = self.store.read(cx).recipe_call(
+            &agent,
+            "querymt/recipes/trustProvider",
+            json!({ "artifact": pin.artifact, "confirm": confirm }),
+        );
+        let Some(request) = request else { return };
+        self.recipe_ui.trusting = true;
+        self.recipe_ui.trust_seq += 1;
+        let seq = self.recipe_ui.trust_seq;
+        if let Some(prompt) = self.recipe_ui.trust.as_mut() {
+            prompt.asking = true;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |this, cx| {
+                this.recipe_ui.trusting = false;
+                // The user left this operation (closed or reopened the picker, or chose another
+                // model): the answer must not act on the old recipe.
+                if this.recipe_ui.trust_seq != seq {
+                    cx.notify();
+                    return;
+                }
+                // The prompt was cancelled (or the picker left) meanwhile: the answer is moot.
+                if confirm && this.recipe_ui.trust.is_none() {
+                    return;
+                }
+                match result {
+                    Ok(_) => {
+                        this.recipe_ui.trust = None;
+                        let agent = this.agent(cx);
+                        if let Some(agent) = agent {
+                            this.store.update(cx, |s, cx| {
+                                s.mark_pin_trusted(&agent, &pin.artifact);
+                                s.reload_models(&agent, cx);
+                            });
+                        }
+                        let mut info = info;
+                        if let Some(pin) = info.pin.as_mut() {
+                            pin.trusted = true;
+                        }
+                        *this.cursor.get_mut() = Some(key.clone());
+                        this.act_on_recipe(key, info, cx);
+                    }
+                    Err(e) => {
+                        let data = &e.data;
+                        let text = |k: &str| data.get(k).and_then(Value::as_str).map(str::to_owned);
+                        let confirmation =
+                            e.code.as_deref() == Some("provider_confirmation_required");
+                        this.recipe_ui.trust = Some(TrustPrompt {
+                            key,
+                            info,
+                            artifact: text("artifact").unwrap_or_else(|| pin.artifact.clone()),
+                            digest: text("digest")
+                                .or_else(|| digest_of(&pin.artifact).map(str::to_owned))
+                                .unwrap_or_default(),
+                            signer: pin.signer.clone(),
+                            signature: text("signature").unwrap_or_default(),
+                            signed_by: text("signed_by"),
+                            problem: (!confirmation || confirm).then(|| e.message.clone()),
+                            asking: false,
+                            on_confirm: false,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Trust and continue": ask the agent to trust the artifact with the user's confirmation.
+    pub(super) fn confirm_trust(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.recipe_ui.trust.clone() else {
+            return;
+        };
+        if prompt.problem.is_some() || prompt.asking {
+            return;
+        }
+        let Some(pin) = prompt.info.pin.clone() else {
+            return;
+        };
+        self.ask_trust(prompt.key, prompt.info, pin, true, cx);
+    }
+
+    /// Up and Down in the question: switch the button Enter activates. "Cancel" only when the
+    /// artifact cannot be trusted.
+    pub(super) fn move_trust_choice(&mut self, cx: &mut Context<Self>) {
+        if let Some(prompt) = self.recipe_ui.trust.as_mut()
+            && prompt.problem.is_none()
+        {
+            prompt.on_confirm = !prompt.on_confirm;
+            cx.notify();
+        }
+    }
+
+    /// Enter in the question: the button the keyboard is on.
+    pub(super) fn enter_trust(&mut self, cx: &mut Context<Self>) {
+        match self.recipe_ui.trust.as_ref().map(|p| p.on_confirm) {
+            Some(true) => self.confirm_trust(cx),
+            Some(false) => {
+                self.leave_trust(cx);
+            }
+            None => {}
+        }
+    }
+
+    /// "Cancel" or Escape in the question: the list again, the highlight on that recipe;
+    /// nothing is trusted or downloaded.
+    pub(super) fn leave_trust(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(prompt) = self.recipe_ui.trust.take() else {
+            return false;
+        };
+        *self.cursor.get_mut() = Some(prompt.key);
+        self.reveal_cursor.set(true);
+        cx.notify();
+        true
+    }
+
+    /// What a recipe row's state allows, once its provider is usable.
+    fn act_on_recipe(&mut self, key: String, info: RecipeInfo, cx: &mut Context<Self>) {
         let Some(agent) = self.agent(cx) else { return };
         let state = self.store.read(cx).recipe_row_state(&agent, &info);
         match state {
@@ -586,12 +974,22 @@ impl ModelPicker {
         if !self.recipes_on(cx) {
             return None;
         }
+        if let Some(prompt) = &self.recipe_ui.trust {
+            return Some(
+                if prompt.on_confirm && prompt.problem.is_none() {
+                    "Trust and continue"
+                } else {
+                    "Cancel"
+                }
+                .to_string(),
+            );
+        }
         if let Some(Preview {
             state: PreviewState::Ready(data),
             ..
         }) = &self.recipe_ui.preview
             && !data.saved
-            && data.model_id.is_some()
+            && data.enterable()
         {
             return Some(data.action());
         }
@@ -612,7 +1010,7 @@ impl ModelPicker {
             return;
         }
         self.recipe_ui.last_query = query.clone();
-        if self.recipe_ui.details.take().is_some() {
+        if self.recipe_ui.details.take().is_some() | self.recipe_ui.trust.take().is_some() {
             cx.notify();
         }
         if !(self.recipes_on(cx) && is_reference(&query)) {
@@ -703,15 +1101,16 @@ impl ModelPicker {
         let PreviewState::Ready(data) = &mut preview.state else {
             return;
         };
-        let Some(model_id) = data
-            .model_id
-            .clone()
-            .filter(|_| !data.adding && data.problem.is_none())
-        else {
+        if data.adding || !data.enterable() {
             return;
-        };
+        }
+        // One provider that supports the recipe: act on it. Otherwise the recipe is only
+        // saved, and the highlight goes to its first row.
+        let single = data.single().cloned();
+        let first = data.targets[0].model_id.clone();
         data.adding = true;
-        let (digest, replace, info) = (data.digest.clone(), data.conflict, data.info());
+        let (digest, replace) = (data.digest.clone(), data.conflict);
+        let acting = single.map(|target| (target.model_id.clone(), data.info(Some(&target))));
         let Some(agent) = self.agent(cx) else { return };
         let request = self.store.read(cx).recipe_call(
             &agent,
@@ -732,9 +1131,11 @@ impl ModelPicker {
                         this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
                     }
                     // The model list has not heard of it yet: act on what the preview knew.
-                    this.activate_recipe(model_id.clone(), info.clone(), cx);
-                    *this.cursor.get_mut() = Some(model_id.clone());
-                    *this.recipe_ui.wanted.borrow_mut() = Some(model_id.clone());
+                    if let Some((model_id, info)) = acting.clone() {
+                        this.activate_recipe(model_id, info, cx);
+                    }
+                    *this.cursor.get_mut() = Some(first.clone());
+                    *this.recipe_ui.wanted.borrow_mut() = Some(first.clone());
                     cx.notify();
                 }
                 Err(e) => {
@@ -852,14 +1253,22 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
         };
-        self.store
+        // A recipe listed under several providers lists each variant once.
+        let mut variants: Vec<(String, String)> = Vec::new();
+        for variant in self
+            .store
             .read(cx)
             .models(&agent)
             .iter()
             .filter_map(Model::recipe)
             .filter(|r| r.id == id)
             .filter_map(|r| r.variant)
-            .collect()
+        {
+            if !variants.iter().any(|(known, _)| *known == variant.0) {
+                variants.push(variant);
+            }
+        }
+        variants
     }
 
     pub(super) fn open_details_of(
@@ -922,11 +1331,23 @@ impl ModelPicker {
             .checked_sub(1)
             .and_then(|at| variants.get(at))
             .map(|v| v.0.clone());
-        store.models(&agent).iter().find_map(|m| {
+        // The row the details were opened from names the provider; its variants are on it.
+        let provider = store
+            .models(&agent)
+            .iter()
+            .find(|m| m.key() == details.key)
+            .map(|m| m.provider.clone());
+        let of_row = |m: &Model| {
             let info = m.recipe()?;
             (info.id == details.id && info.variant.as_ref().map(|v| v.0.clone()) == wanted)
                 .then(|| (m.key(), info))
-        })
+        };
+        store
+            .models(&agent)
+            .iter()
+            .filter(|m| Some(&m.provider) == provider.as_ref())
+            .find_map(of_row)
+            .or_else(|| store.models(&agent).iter().find_map(of_row))
     }
 
     /// Enter in the details: pick (or start the download of) the row's recipe or variant.
@@ -1092,13 +1513,25 @@ impl ModelPicker {
                 )
                 .child(tag(&text("/recipe/status"), p.dim)),
         );
-        for (label, content) in details_lines(&value) {
+        let row_model = self.recipe_of_key(&details.key, cx);
+        let mut lines = details_lines(&value);
+        lines.splice(
+            1..1,
+            provider_lines(
+                &value,
+                row_model.as_ref().map(|(m, _)| m.provider.as_str()),
+                row_model.as_ref().and_then(|(_, info)| info.pin.as_ref()),
+            ),
+        );
+        for (label, content) in lines {
             let row = line(label, content);
-            head = head.child(if matches!(label, "Files" | "Sets") {
-                row.font_family(mono.clone())
-            } else {
-                row
-            });
+            head = head.child(
+                if matches!(label, "Files" | "Sets" | "Pinned artifact" | "Digest") {
+                    row.font_family(mono.clone())
+                } else {
+                    row
+                },
+            );
         }
         // The recipe and its variants: rows the arrow keys move through.
         let rows = variant_changes(&value);
@@ -1213,6 +1646,97 @@ impl ModelPicker {
         out
     }
 
+    // ---- the question about a pinned provider build ---------------------------------------
+
+    /// The artifact, its digest, the signer and the signature result, with "Trust and
+    /// continue" and "Cancel", in place of the list.
+    pub(super) fn trust_rows(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(prompt) = self.recipe_ui.trust.clone() else {
+            return Vec::new();
+        };
+        let mono = kit::mono_family(cx);
+        let line = |label: &str, value: String, mono_text: bool| {
+            let value = div().flex_1().min_w_0().child(value);
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .child(
+                    div()
+                        .w(px(88.))
+                        .flex_none()
+                        .text_color(p.dim)
+                        .child(label.to_string()),
+                )
+                .child(if mono_text {
+                    value.font_family(mono.clone())
+                } else {
+                    value
+                })
+        };
+        let mut card = v_flex()
+            .id("recipe-trust")
+            .debug_selector(|| "recipe-trust".into())
+            .p_3()
+            .gap_1p5()
+            .child(div().font_semibold().child(format!(
+                "Trust the provider build for \"{}\"?",
+                prompt.info.title
+            )))
+            .child(line("Artifact", prompt.artifact.clone(), true))
+            .child(line("Digest", prompt.digest.clone(), true))
+            .child(line(
+                "Signer",
+                prompt
+                    .signer
+                    .clone()
+                    .unwrap_or_else(|| "None named".to_string()),
+                false,
+            ));
+        let buttons = h_flex().gap_2().pt_1();
+        // The button Enter activates has the accent border (the arrow keys switch it).
+        let chosen = |on: bool| {
+            move |el: gpui::Stateful<gpui::Div>| {
+                if on { el.border_color(p.accent) } else { el }
+            }
+        };
+        let on_confirm = prompt.on_confirm && prompt.problem.is_none();
+        let cancel = kit::flat_btn("recipe-trust-cancel", true, true, p)
+            .map(chosen(!on_confirm))
+            .debug_selector(|| "recipe-trust-cancel".into())
+            .child("Cancel")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_trust(cx);
+            }));
+        match &prompt.problem {
+            Some(problem) => {
+                card = card
+                    .child(div().text_xs().text_color(p.danger).child(problem.clone()))
+                    .child(buttons.child(cancel));
+            }
+            None => {
+                card = card
+                    .child(line("Signature", prompt.signature_text(), false))
+                    .child(div().text_xs().text_color(p.dim).child(
+                        "This build runs native code in your session. Nothing is fetched until you continue.",
+                    ))
+                    .child(
+                        buttons
+                            .child(
+                                kit::flat_btn("recipe-trust-confirm", true, true, p)
+                                    .map(chosen(on_confirm))
+                                    .debug_selector(|| "recipe-trust-confirm".into())
+                                    .child("Trust and continue")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_trust(cx);
+                                    })),
+                            )
+                            .child(cancel),
+                    );
+            }
+        }
+        vec![card.into_any_element()]
+    }
+
     // ---- rows ---------------------------------------------------------------------------
 
     /// The row of a recipe (or a variant of one).
@@ -1243,9 +1767,15 @@ impl ModelPicker {
         let details_ok = self.recipe_ui.details_allowed.get();
         let (cancel_id, details_key) = (info.id.clone(), key.clone());
 
-        let facts = row_facts(info, &state);
+        let store = self.store.read(cx);
+        // The provider's name tells rows of one recipe apart when several providers list it.
+        let provider =
+            (store.recipe_provider_count(&agent, &info.id) > 1).then(|| m.provider.clone());
+        let facts = row_facts(info, &state, provider.as_deref());
+        let unsupported = facts.unsupported.is_some();
         let state_text: Option<(String, Hsla)> = facts.state.map(|text| {
-            let danger = matches!(state, RowState::Failed(_) | RowState::NoSpace { .. });
+            let danger =
+                unsupported || matches!(state, RowState::Failed(_) | RowState::NoSpace { .. });
             (text, if danger { p.danger } else { detail_color })
         });
         let fit_reason = facts.fit_reason;
@@ -1280,6 +1810,7 @@ impl ModelPicker {
                             .when(is_selected, |el| {
                                 el.child(kit::icon(IconName::Check, 12., p.accent))
                             })
+                            .children(facts.provider.iter().map(|name| tag(name, p.dim)))
                             .children(facts.badges.iter().map(|badge| tag(badge, p.warn))),
                     )
                     .child(

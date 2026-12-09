@@ -11,11 +11,13 @@ use querymt_recipes::catalog::CatalogManager;
 use querymt_recipes::machine::MachineFacts;
 use querymt_recipes::reference::fake::FakeTransport;
 use querymt_recipes::store::Store;
+use serde_json::Value;
 use tempfile::TempDir;
 
 use super::Env;
-use super::plan::{PlanInput, ProviderRef};
-use super::step::{Downloader, Prompter};
+use super::plan::{LoadedProvider, PlanInput, ProviderLoader, ProviderRef};
+use super::step::{Downloader, PinFetcher, Prompter};
+use querymt_recipes::provider::{SignatureChecker, SignatureResult, TrustedPin};
 
 pub const REPO: &str = "unsloth/Qwen4-35B-A3B-GGUF";
 pub const FILE: &str = "Qwen4-35B-A3B-UD-Q4_K_XL.gguf";
@@ -38,6 +40,7 @@ pub fn machine_24gb() -> MachineFacts {
 
 pub struct Fx {
     pub env: Env,
+    pub providers: FakeProviders,
     pub transport: Arc<FakeTransport>,
     pub dir: TempDir,
     pub cache: TempDir,
@@ -54,9 +57,11 @@ impl Fx {
             cache_root: cache.path().to_path_buf(),
             machine: machine_24gb(),
             transport: transport.clone(),
+            providers: providers(),
         };
         Fx {
             env,
+            providers: FakeProviders::new(&[("llama_cpp", "llama_cpp", None)]),
             transport,
             dir,
             cache,
@@ -103,7 +108,7 @@ pub fn cache_file(root: &Path, repo: &str, path: &str) {
 pub fn providers() -> Vec<ProviderRef> {
     vec![ProviderRef {
         name: "llama_cpp".into(),
-        factory: None,
+        factory: Some("llama_cpp".into()),
     }]
 }
 
@@ -183,4 +188,106 @@ impl Downloader for FakeDownloader {
             None => Ok(()),
         }
     }
+}
+
+/// Providers by name, with the type their plugin reports and an option schema. Counts the loads.
+pub struct FakeProviders {
+    table: Mutex<Vec<(String, LoadedProvider)>>,
+    pub loads: Mutex<Vec<String>>,
+}
+
+impl FakeProviders {
+    pub fn new(providers: &[(&str, &str, Option<Value>)]) -> Self {
+        Self {
+            table: Mutex::new(
+                providers
+                    .iter()
+                    .map(|(name, kind, schema)| {
+                        (
+                            name.to_string(),
+                            LoadedProvider {
+                                provider_type: kind.to_string(),
+                                schema: schema.clone(),
+                            },
+                        )
+                    })
+                    .collect(),
+            ),
+            loads: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl ProviderLoader for FakeProviders {
+    async fn load(&self, name: &str) -> Option<LoadedProvider> {
+        self.loads.lock().unwrap().push(name.to_string());
+        self.table
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, p)| p.clone())
+    }
+}
+
+/// The providers a test configures, as `providers.toml` would name them: no `factory` key, so
+/// the plugin is asked for its type.
+pub fn unnamed_providers(names: &[&str]) -> Vec<ProviderRef> {
+    names
+        .iter()
+        .map(|name| ProviderRef {
+            name: name.to_string(),
+            factory: None,
+        })
+        .collect()
+}
+
+/// A signature check with fixed answers for the host's signer and for a named one.
+pub struct FakeChecker {
+    pub host: SignatureResult,
+    pub named: SignatureResult,
+}
+
+#[async_trait]
+impl SignatureChecker for FakeChecker {
+    async fn check(&self, _artifact: &str, signer: Option<&str>) -> SignatureResult {
+        if signer.is_some() {
+            self.named
+        } else {
+            self.host
+        }
+    }
+}
+
+/// Records the artifacts it was asked to fetch.
+#[derive(Default)]
+pub struct FakeFetcher {
+    pub fetched: Mutex<Vec<TrustedPin>>,
+    pub fail: Option<String>,
+}
+
+#[async_trait]
+impl PinFetcher for FakeFetcher {
+    async fn fetch(&self, entry: &TrustedPin) -> Result<(), String> {
+        self.fetched.lock().unwrap().push(entry.clone());
+        match &self.fail {
+            Some(error) => Err(error.clone()),
+            None => Ok(()),
+        }
+    }
+}
+
+pub const DIGEST: &str = "sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub const ARTIFACT: &str = "oci://ghcr.io/querymt/llama-cpp@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub const BUILD: &str = "llama_cpp+club3090";
+
+/// A recipe for the build `llama_cpp+club3090`, pinned to [`ARTIFACT`] when `pinned`.
+pub fn build_recipe_doc(id: &str, pin_extra: Option<&str>, config: &str) -> String {
+    let pin = pin_extra.map_or(String::new(), |extra| {
+        format!("artifact = \"{ARTIFACT}\"\nkind = \"native\"\n{extra}")
+    });
+    format!(
+        "format = 1\nid = \"{id}\"\ntitle = \"Recipe {id}\"\n[provider]\nfactory = \"{BUILD}\"\n{pin}[model]\nref = \"hf:{REPO}:{FILE}\"\nsize_bytes = 2000000000\n{config}"
+    )
 }

@@ -39,6 +39,34 @@ pub(crate) struct RecipeInfo {
     pub variant: Option<(String, String)>,
     /// `(bytes_done, bytes_total)` while the agent says it downloads.
     pub download: Option<(u64, Option<u64>)>,
+    /// The provider type the recipe is for (`llama_cpp`, `llama_cpp+club3090`).
+    pub provider_type: String,
+    /// `supported`, `unsupported` or `unknown`: whether this row's provider's build takes
+    /// every option of the recipe.
+    pub support: String,
+    /// Why the provider does not support the recipe, naming the option.
+    pub support_reason: Option<String>,
+    /// The artifact of a provider build this recipe pins, when this row is for it.
+    pub pin: Option<RecipePin>,
+}
+
+/// The `pin` of a recipe entry or of a preview target.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct RecipePin {
+    pub artifact: String,
+    /// The signer the recipe names.
+    pub signer: Option<String>,
+    pub trusted: bool,
+}
+
+impl RecipePin {
+    pub(crate) fn parse(v: &Value) -> Option<Self> {
+        Some(Self {
+            artifact: v.get("artifact")?.as_str()?.to_owned(),
+            signer: v.get("signer").and_then(Value::as_str).map(str::to_owned),
+            trusted: v.get("trusted").and_then(Value::as_bool).unwrap_or(false),
+        })
+    }
 }
 
 impl RecipeInfo {
@@ -72,7 +100,21 @@ impl RecipeInfo {
                     d.get("bytes_total").and_then(Value::as_u64),
                 )
             }),
+            provider_type: s("provider_type").unwrap_or_default(),
+            support: s("support").unwrap_or_else(|| "supported".into()),
+            support_reason: s("support_reason"),
+            pin: v.get("pin").and_then(RecipePin::parse),
         })
+    }
+
+    /// The provider's build does not support the recipe: the row has no action.
+    pub fn unsupported(&self) -> bool {
+        self.support == "unsupported"
+    }
+
+    /// The pin of a provider build the host has not been told to trust.
+    pub fn untrusted_pin(&self) -> Option<&RecipePin> {
+        self.pin.as_ref().filter(|pin| !pin.trusted)
     }
 
     /// The row title: the recipe's, followed by the variant's name.
@@ -96,6 +138,14 @@ impl Model {
             .get("default_recipe")
             .and_then(Value::as_str)
             .map(str::to_owned)
+    }
+
+    /// The agent says recipes apply to this entry's provider (cached files only).
+    pub(crate) fn takes_recipes(&self) -> bool {
+        self.raw
+            .get("takes_recipes")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// A cached GGUF file (the entries a recipe can cover).
@@ -272,6 +322,35 @@ impl AgentsStore {
             .filter_map(Model::recipe)
             .find(|r| r.state == "downloading")
             .map(|r| (r.id, r.title))
+    }
+
+    /// How many providers list the recipe `id`: its rows show the provider's name when more
+    /// than one does.
+    pub(crate) fn recipe_provider_count(&self, agent: &str, id: &str) -> usize {
+        let mut providers: Vec<&str> = self
+            .models(agent)
+            .iter()
+            .filter(|m| m.recipe().is_some_and(|r| r.id == id))
+            .map(|m| m.provider.as_str())
+            .collect();
+        providers.sort_unstable();
+        providers.dedup();
+        providers.len()
+    }
+
+    /// The agent trusts `artifact`: its rows say so until the list is read again.
+    pub(crate) fn mark_pin_trusted(&mut self, agent: &str, artifact: &str) {
+        let Some(rt) = self.runtime.get_mut(agent) else {
+            return;
+        };
+        for model in &mut rt.models {
+            let pin = model.raw.pointer_mut("/recipe/pin");
+            if let Some(pin) = pin
+                && pin.get("artifact").and_then(Value::as_str) == Some(artifact)
+            {
+                pin["trusted"] = json!(true);
+            }
+        }
     }
 
     /// The state a recipe row shows.

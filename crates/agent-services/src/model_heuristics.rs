@@ -303,8 +303,13 @@ fn substitute_session_id(value: &mut Value, session_id: &str) {
 // ---------------------------------------------------------------------------
 
 /// Factories that run models in-process from local weights.
+///
+/// A patched build (`<base>+<build>`) counts as its base.
 fn is_local_factory(factory: &str) -> bool {
-    matches!(factory, "llama_cpp" | "mistralrs")
+    matches!(
+        querymt_utils::provider_type::provider_base(factory),
+        "llama_cpp" | "mistralrs"
+    )
 }
 
 fn default_temperature(model: &str) -> Option<f32> {
@@ -672,6 +677,23 @@ mod tests {
             assert!(config.get("top_p").is_none(), "{factory}");
             assert!(config.get("top_k").is_none(), "{factory}");
         }
+    }
+
+    #[test]
+    fn patched_build_gets_no_name_based_defaults() {
+        let d = ModelDefaults::for_model(
+            "fubar",
+            "llama_cpp+club3090",
+            "Qwen4-35B-A3B-UD-Q4_K_XL.gguf",
+            None,
+        );
+        assert_eq!(d.temperature, None);
+        assert_eq!(d.top_p, None);
+        assert_eq!(d.top_k, None);
+        let mut config = json!({});
+        d.apply_to(&mut config, "session");
+        assert!(config.get("temperature").is_none());
+        assert!(config.get("top_p").is_none());
     }
 
     #[test]

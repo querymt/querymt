@@ -373,6 +373,8 @@ impl ModelPicker {
         self.open = true;
         self.recipe_ui.preview = None;
         self.recipe_ui.details = None;
+        self.recipe_ui.trust = None;
+        self.recipe_ui.trust_seq += 1;
         *self.cursor.get_mut() = None;
         self.clear_query(window, cx);
         self.query.update(cx, |s, cx| s.focus(window, cx));
@@ -382,12 +384,13 @@ impl ModelPicker {
     /// Close the picker; true when it was open.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) -> bool {
         // Escape in a recipe's details goes back to the list first.
-        if self.open && self.leave_details(cx) {
+        if self.open && (self.leave_trust(cx) || self.leave_details(cx)) {
             return true;
         }
         *self.recipe_ui.wanted.borrow_mut() = None;
         let was = std::mem::replace(&mut self.open, false);
         if was {
+            self.recipe_ui.trust_seq += 1;
             cx.notify();
         }
         was
@@ -433,6 +436,8 @@ impl ModelPicker {
 
     /// [`Self::pick`] of a model that can be chosen now.
     fn pick_model(&mut self, key: String, cx: &mut Context<Self>) {
+        // A trust request still out was for another recipe: its answer no longer acts.
+        self.recipe_ui.trust_seq += 1;
         // Another model was chosen for this target: a download that waits to be chosen for
         // it no longer is (a pick waiting for another session, mode or delegate is kept).
         if let Some(agent) = self.agent(cx)
@@ -453,8 +458,8 @@ impl ModelPicker {
 
     /// The groups as the list shows them.
     fn groups(&self, cx: &App) -> Vec<Group> {
-        // A preview or the details replace the list.
-        if self.preview_shown() {
+        // A preview, the details or the question about a pinned build replace the list.
+        if self.preview_shown() || self.trust_shown() {
             return Vec::new();
         }
         self.sections(cx)
@@ -542,6 +547,10 @@ impl ModelPicker {
     /// Up and Down in the search field; wraps around. False when there is
     /// nothing to move over.
     fn move_cursor(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        if self.trust_shown() {
+            self.move_trust_choice(cx);
+            return true;
+        }
         if self.details_shown() {
             self.move_details_row(down, cx);
             return true;
@@ -615,6 +624,12 @@ impl ModelPicker {
 
     /// Enter in the search field: the row the keyboard is on.
     fn pick_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The question about a pinned build: the button the arrow keys are on ("Cancel" until
+        // the user moves to "Trust and continue").
+        if self.trust_shown() {
+            self.enter_trust(cx);
+            return;
+        }
         if self.details_shown() {
             self.pick_details_row(cx);
             return;
@@ -709,6 +724,8 @@ impl ModelPicker {
         if recipes_on && query.is_empty() {
             let mut ready: Vec<Model> = Vec::new();
             let mut missing: Vec<Model> = Vec::new();
+            // Rows whose provider's build does not support the recipe come last.
+            let mut unsupported: Vec<Model> = Vec::new();
             for m in store.models(&agent) {
                 let Some(info) = m.recipe().filter(|r| r.variant.is_none()) else {
                     continue;
@@ -716,20 +733,32 @@ impl ModelPicker {
                 if taken.contains(&m.key()) {
                     continue;
                 }
+                let shown = match store.recipe_row_state(&agent, &info) {
+                    crate::store::recipes::RowState::Ready => true,
+                    _ => info.fit != "no" || info.state == "downloading",
+                };
+                if !shown {
+                    continue;
+                }
                 match store.recipe_row_state(&agent, &info) {
+                    _ if info.unsupported() => unsupported.push(named(m)),
                     crate::store::recipes::RowState::Ready => ready.push(named(m)),
-                    _ if info.fit != "no" || info.state == "downloading" => missing.push(named(m)),
-                    _ => {}
+                    _ => missing.push(named(m)),
                 }
             }
             let title = |m: &Model| {
-                m.recipe()
-                    .map(|r| r.title.to_lowercase())
-                    .unwrap_or_default()
+                (
+                    m.recipe()
+                        .map(|r| r.title.to_lowercase())
+                        .unwrap_or_default(),
+                    m.provider.clone(),
+                )
             };
             ready.sort_by_key(|m| title(m));
             missing.sort_by_key(|m| title(m));
+            unsupported.sort_by_key(|m| title(m));
             ready.extend(missing);
+            ready.extend(unsupported);
             if !ready.is_empty() {
                 sections.push(Section {
                     label: "Recipes".to_string(),
@@ -837,6 +866,9 @@ impl ModelPicker {
     /// modal, setup and the delegate dialog.
     pub(crate) fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.colours(cx);
+        if self.trust_shown() {
+            return self.trust_rows(&p, cx);
+        }
         if self.details_shown() {
             return self.details_rows(&p, cx);
         }
@@ -3145,6 +3177,20 @@ mod tests {
         })
     }
 
+    /// The entry of the recipe `id` listed under `provider`.
+    fn recipe_entry_on(
+        provider: &str,
+        id: &str,
+        title: &str,
+        state: &str,
+        extra: serde_json::Value,
+    ) -> serde_json::Value {
+        let mut entry = recipe_entry(id, title, state, "yes", extra);
+        entry["id"] = json!(format!("{provider}/recipe:{id}"));
+        entry["provider"] = json!(provider);
+        entry
+    }
+
     /// The agent advertises recipes and lists `entries`.
     fn with_recipes(entries: Vec<serde_json::Value>) -> impl FnOnce(&mut AgentsStore) {
         move |store| {
@@ -3245,7 +3291,7 @@ mod tests {
     fn cached_entry(file: &str, default_recipe: Option<&str>) -> serde_json::Value {
         let mut entry = json!({
             "id": format!("llama_cpp/hf:o/r:{file}"), "label": file, "provider": "llama_cpp",
-            "source": "cached",
+            "source": "cached", "takes_recipes": true,
         });
         if let Some(recipe) = default_recipe {
             entry["default_recipe"] = json!(recipe);
@@ -3304,7 +3350,18 @@ mod tests {
     fn facts(cx: &mut TestAppContext, rig: &Rig, model_id: &str) -> super::recipes::RowFacts {
         let info = recipe_info(cx, rig, model_id);
         let state = row_state(cx, rig, model_id);
-        super::recipes::row_facts(&info, &state)
+        // The provider's name is shown only when several providers list the recipe.
+        let provider = rig.app.read_with(cx, |app, cx| {
+            let store = app.store.read(cx);
+            let model = store
+                .models("test-agent")
+                .iter()
+                .find(|m| m.id == model_id)
+                .expect("a recipe row");
+            (store.recipe_provider_count("test-agent", &info.id) > 1)
+                .then(|| model.provider.clone())
+        });
+        super::recipes::row_facts(&info, &state, provider.as_deref())
     }
 
     /// The model new sessions are given (what a pick in the Start page's picker sets).
@@ -3739,6 +3796,142 @@ mod tests {
         }
 
         #[gpui_kit::test]
+        fn file_under_another_engine(cx: &mut TestAppContext) {
+            let mut other = cached_entry("other.gguf", None);
+            other["id"] = json!("mistralrs/hf:o/r:other.gguf");
+            other["provider"] = json!("mistralrs");
+            other["takes_recipes"] = json!(false);
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![other.clone()]));
+            let id = other["id"].as_str().unwrap().to_string();
+            assert!(listed(cx, &rig).contains(&id));
+            let untuned = picker(cx, &rig).read_with(cx, |p, cx| {
+                let model = p
+                    .store
+                    .read(cx)
+                    .models("test-agent")
+                    .iter()
+                    .find(|m| m.id == id)
+                    .cloned()
+                    .unwrap();
+                p.untuned(&model, cx)
+            });
+            assert!(!untuned, "no mark under an engine recipes do not apply to");
+        }
+
+        #[gpui_kit::test]
+        fn recipe_listed_under_two_providers(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![
+                    recipe_entry_on(
+                        "llama_cpp",
+                        "qwen4",
+                        "Qwen4 35B · 24 GB",
+                        "ready",
+                        json!({}),
+                    ),
+                    recipe_entry_on("fubar", "qwen4", "Qwen4 35B · 24 GB", "ready", json!({})),
+                ]),
+            );
+            let ids = listed(cx, &rig);
+            assert_eq!(
+                ids.iter().filter(|id| id.contains("recipe:qwen4")).count(),
+                2,
+                "{ids:?}"
+            );
+            assert_eq!(
+                facts(cx, &rig, "llama_cpp/recipe:qwen4")
+                    .provider
+                    .as_deref(),
+                Some("llama_cpp")
+            );
+            assert_eq!(
+                facts(cx, &rig, "fubar/recipe:qwen4").provider.as_deref(),
+                Some("fubar")
+            );
+            highlight(cx, &rig, "fubar/recipe:qwen4");
+            keys(cx, &rig, "enter");
+            assert_eq!(
+                launch_choice(cx, &rig).as_deref(),
+                Some("fubar/recipe:qwen4"),
+                "the recipe on fubar is the chosen model"
+            );
+        }
+
+        #[gpui_kit::test]
+        fn recipe_listed_under_one_provider(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry(
+                    "qwen4",
+                    "Qwen4",
+                    "ready",
+                    "yes",
+                    json!({}),
+                )]),
+            );
+            assert_eq!(facts(cx, &rig, QWEN).provider, None);
+        }
+
+        fn unsupported_rig(cx: &mut TestAppContext) -> Rig {
+            rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![
+                    recipe_entry_on(
+                        "fubar",
+                        "aardvark",
+                        "Aardvark",
+                        "ready",
+                        json!({"support": "unsupported",
+                            "support_reason": "the provider does not accept `dspark_window`"}),
+                    ),
+                    recipe_entry("qwen4", "Qwen4 35B · 24 GB", "ready", "yes", json!({})),
+                    recipe_entry("gemma4", "Gemma 4 31B", "missing", "yes", json!({})),
+                ]),
+            )
+        }
+
+        #[gpui_kit::test]
+        fn row_of_an_unsupported_recipe(cx: &mut TestAppContext) {
+            let rig = unsupported_rig(cx);
+            let ids = listed(cx, &rig);
+            let recipes: Vec<&String> = ids.iter().filter(|id| id.contains("recipe:")).collect();
+            assert_eq!(
+                recipes.last().map(|id| id.as_str()),
+                Some("fubar/recipe:aardvark"),
+                "after the supported rows, ready or not: {recipes:?}"
+            );
+            let row = facts(cx, &rig, "fubar/recipe:aardvark");
+            let text = row.state.expect("the row says it");
+            assert!(
+                text.starts_with("Not supported") && text.contains("dspark_window"),
+                "{text}"
+            );
+            highlight(cx, &rig, "fubar/recipe:aardvark");
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert!(
+                action.unwrap().contains("dspark_window"),
+                "the action reads the reason"
+            );
+        }
+
+        #[gpui_kit::test]
+        fn enter_on_an_unsupported_recipe(cx: &mut TestAppContext) {
+            let rig = unsupported_rig(cx);
+            highlight(cx, &rig, "fubar/recipe:aardvark");
+            keys(cx, &rig, "enter");
+            assert!(launch_choice(cx, &rig).is_none(), "nothing is picked");
+            assert!(sent(&rig, "recipes/download").is_none());
+            assert!(is_open(cx, &rig), "the picker stays open");
+        }
+
+        #[gpui_kit::test]
         fn agent_without_recipe_support(cx: &mut TestAppContext) {
             let bare = cached_entry("bare.gguf", None);
             let rig = rig(cx, 0, Page::Start, add_models(vec![bare.clone()]));
@@ -3760,6 +3953,210 @@ mod tests {
             search(cx, &rig, "https://example.com/qwen4.toml");
             assert!(!picker(cx, &rig).read_with(cx, |p, _| p.preview_shown()));
             assert!(sent(&rig, "recipes/preview").is_none());
+        }
+    }
+
+    mod recipe_pins {
+        use super::*;
+
+        const ARTIFACT: &str = "oci://ghcr.io/querymt/llama-cpp@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const BUILT: &str = "llama_cpp+club3090-3f2a9c1e77b0/recipe:dspark";
+
+        fn pinned(trusted: bool, state: &str) -> impl FnOnce(&mut AgentsStore) {
+            with_recipes(vec![recipe_entry_on(
+                "llama_cpp+club3090-3f2a9c1e77b0",
+                "dspark",
+                "Dspark",
+                state,
+                json!({"provider_type": "llama_cpp+club3090",
+                    "pin": {"artifact": ARTIFACT, "signer": "querymt/club3090", "trusted": trusted}}),
+            )])
+        }
+
+        fn trust_prompt(
+            cx: &mut TestAppContext,
+            rig: &Rig,
+        ) -> Option<super::super::recipes::TrustPrompt> {
+            picker(cx, rig).read_with(cx, |p, _| p.recipe_ui.trust.clone())
+        }
+
+        /// Enter on the highlighted pinned row, and the agent's answer to `trustProvider`.
+        fn enter_and_answer(
+            cx: &mut TestAppContext,
+            rig: &Rig,
+            answer: Result<serde_json::Value, serde_json::Value>,
+        ) {
+            highlight(cx, rig, BUILT);
+            keys(cx, rig, "enter");
+            let request = sent(rig, "recipes/trustProvider").expect("the agent is asked to trust");
+            assert!(
+                request.contains(ARTIFACT) && request.contains("\"confirm\":false"),
+                "{request}"
+            );
+            assert!(
+                sent(rig, "recipes/download").is_none(),
+                "nothing is fetched yet"
+            );
+            match answer {
+                Ok(v) => reply(cx, rig, &request, v),
+                Err(data) => reply_error(cx, rig, &request, data),
+            }
+        }
+
+        fn needs_confirmation() -> serde_json::Value {
+            json!({"error": "provider_confirmation_required", "message": "confirm",
+                "artifact": ARTIFACT, "digest": "sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "factory": "llama_cpp+club3090", "signature": "not_verified"})
+        }
+
+        #[gpui_kit::test]
+        fn row_of_an_untrusted_pinned_recipe(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
+            assert!(facts(cx, &rig, BUILT).badges.contains(&"Pinned provider"));
+        }
+
+        #[gpui_kit::test]
+        fn a_trusted_pin_shows_no_badge(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(true, "missing"));
+            assert!(!facts(cx, &rig, BUILT).badges.contains(&"Pinned provider"));
+        }
+
+        #[gpui_kit::test]
+        fn pin_trusted_without_a_question(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
+            enter_and_answer(
+                cx,
+                &rig,
+                Ok(json!({"artifact": ARTIFACT, "trust": "digest"})),
+            );
+            assert!(trust_prompt(cx, &rig).is_none(), "no confirmation is shown");
+            assert!(
+                sent(&rig, "recipes/download").is_some(),
+                "the download starts"
+            );
+        }
+
+        #[gpui_kit::test]
+        fn pin_needs_confirmation(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
+            enter_and_answer(cx, &rig, Err(needs_confirmation()));
+            let prompt = trust_prompt(cx, &rig).expect("the question is shown");
+            assert_eq!(prompt.artifact, ARTIFACT);
+            assert!(
+                prompt.digest.starts_with("sha256:3f2a"),
+                "{}",
+                prompt.digest
+            );
+            assert_eq!(prompt.signature_text(), "No signature verified");
+            assert_eq!(prompt.signer.as_deref(), Some("querymt/club3090"));
+            assert!(has_element(cx, &rig, "recipe-trust-confirm"));
+            assert!(has_element(cx, &rig, "recipe-trust-cancel"));
+            assert!(
+                sent(&rig, "recipes/download").is_none(),
+                "nothing is downloaded"
+            );
+            // Enter answers with the button the keyboard is on, "Cancel" until the user moves.
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Cancel"));
+            keys(cx, &rig, "enter");
+            assert!(trust_prompt(cx, &rig).is_none(), "the question is left");
+            assert!(sent(&rig, "recipes/trustProvider").is_none());
+            assert!(sent(&rig, "recipes/download").is_none());
+        }
+
+        /// The question is operable by keyboard: an arrow key moves to "Trust and continue",
+        /// Enter activates it.
+        #[gpui_kit::test]
+        fn pin_confirmation_with_the_keyboard(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
+            enter_and_answer(cx, &rig, Err(needs_confirmation()));
+            keys(cx, &rig, "down");
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Trust and continue"));
+            keys(cx, &rig, "enter");
+            cx.run_until_parked();
+            let request = sent(&rig, "recipes/trustProvider").expect("asked again");
+            assert!(request.contains("\"confirm\":true"), "{request}");
+            reply(
+                cx,
+                &rig,
+                &request,
+                json!({"artifact": ARTIFACT, "trust": "digest"}),
+            );
+            assert!(trust_prompt(cx, &rig).is_none());
+            assert!(
+                sent(&rig, "recipes/download").is_some(),
+                "the download starts"
+            );
+        }
+
+        /// The answer to a trust request the user walked away from does not act on the recipe.
+        #[gpui_kit::test]
+        fn late_trust_answer_after_the_picker_closed(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
+            highlight(cx, &rig, BUILT);
+            keys(cx, &rig, "enter");
+            let request = sent(&rig, "recipes/trustProvider").expect("the agent is asked");
+            picker(cx, &rig).update(cx, |p, cx| {
+                assert!(p.close(cx));
+            });
+            reply(
+                cx,
+                &rig,
+                &request,
+                json!({"artifact": ARTIFACT, "trust": "host-signer"}),
+            );
+            assert!(
+                sent(&rig, "recipes/download").is_none(),
+                "nothing starts for the abandoned pick"
+            );
+            assert!(launch_choice(cx, &rig).is_none(), "nothing is picked");
+        }
+
+        #[gpui_kit::test]
+        fn pin_confirmation_declined(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
+            enter_and_answer(cx, &rig, Err(needs_confirmation()));
+            picker(cx, &rig).update(cx, |p, cx| {
+                assert!(p.close(cx), "Escape leaves the question first");
+            });
+            assert!(trust_prompt(cx, &rig).is_none());
+            assert!(is_open(cx, &rig));
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+            assert_eq!(highlighted(cx, &rig), BUILT, "the list, on that recipe");
+            assert!(
+                sent(&rig, "recipes/trustProvider").is_none(),
+                "nothing is trusted"
+            );
+            assert!(sent(&rig, "recipes/download").is_none());
+            // "Cancel" does the same.
+            enter_and_answer(cx, &rig, Err(needs_confirmation()));
+            picker(cx, &rig).update(cx, |p, cx| {
+                p.leave_trust(cx);
+            });
+            assert!(trust_prompt(cx, &rig).is_none());
+        }
+
+        #[gpui_kit::test]
+        fn pin_confirmation_accepted(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
+            enter_and_answer(cx, &rig, Err(needs_confirmation()));
+            picker(cx, &rig).update(cx, |p, cx| p.confirm_trust(cx));
+            cx.run_until_parked();
+            let request = sent(&rig, "recipes/trustProvider").expect("asked again");
+            assert!(request.contains("\"confirm\":true"), "{request}");
+            reply(
+                cx,
+                &rig,
+                &request,
+                json!({"artifact": ARTIFACT, "trust": "confirmed"}),
+            );
+            assert!(trust_prompt(cx, &rig).is_none());
+            assert!(
+                sent(&rig, "recipes/download").is_some(),
+                "the download starts"
+            );
         }
     }
 
@@ -4211,7 +4608,7 @@ mod tests {
                 cx,
                 &rig,
                 &request,
-                json!({"digest": "d", "origin": "example.com", "fit": "yes", "state": "missing", "saved": false, "model_id": QWEN, "recipe": {"id": "qwen4", "title": "Qwen4", "status": "production", "model": {"file": "q.gguf", "repo": "o/r"}}}),
+                json!({"digest": "d", "origin": "example.com", "fit": "yes", "state": "missing", "saved": false, "targets": [{"provider": "llama_cpp", "model_id": QWEN, "support": "supported"}], "recipe": {"id": "qwen4", "title": "Qwen4", "status": "production", "model": {"file": "q.gguf", "repo": "o/r"}}}),
             );
             let Some(super::super::recipes::PreviewState::Ready(data)) = preview_state(cx, &rig)
             else {
@@ -4268,8 +4665,10 @@ mod tests {
         fn answer(id: &str, state: &str, extra: serde_json::Value) -> serde_json::Value {
             let mut v = json!({
                 "digest": "d", "origin": "example.com", "fit": "yes", "state": state,
-                "saved": false, "saved_conflict": false, "model_id": format!("llama_cpp/recipe:{id}"),
+                "saved": false, "saved_conflict": false,
+                "targets": [{"provider": "llama_cpp", "model_id": format!("llama_cpp/recipe:{id}"), "support": "supported"}],
                 "recipe": {"id": id, "title": id.to_uppercase(), "status": "production",
+                    "provider": {"factory": "llama_cpp"},
                     "model": {"file": format!("{id}.gguf"), "repo": "o/r", "size_bytes": 15_408_000_000u64}},
             });
             v.as_object_mut()
@@ -4514,6 +4913,89 @@ mod tests {
         }
 
         #[gpui_kit::test]
+        fn preview_names_the_provider_type(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            let artifact = "oci://ghcr.io/querymt/llama-cpp@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            let mut a = answer(
+                "dspark",
+                "missing",
+                json!({"targets": [{"provider": "llama_cpp+club3090-3f2a9c1e77b0",
+                    "model_id": "llama_cpp+club3090-3f2a9c1e77b0/recipe:dspark", "support": "supported",
+                    "pin": {"artifact": artifact, "trusted": false}}]}),
+            );
+            a["recipe"]["provider"] = json!({"factory": "llama_cpp+club3090",
+                "pin": {"artifact": artifact, "kind": "native", "features": []}});
+            read(cx, &rig, "qmt://recipe/abc", Ok(a));
+            let lines = super::super::recipes::preview_lines(&ready_preview(cx, &rig));
+            assert!(lines.contains(&("Provider type", "llama_cpp+club3090".to_string())));
+            assert!(
+                lines.contains(&("Pinned artifact", artifact.to_string())),
+                "{lines:?}"
+            );
+        }
+
+        fn two_targets() -> serde_json::Value {
+            json!({"targets": [
+                {"provider": "llama_cpp", "model_id": "llama_cpp/recipe:qwen4", "support": "supported"},
+                {"provider": "fubar", "model_id": "fubar/recipe:qwen4", "support": "supported"},
+            ]})
+        }
+
+        #[gpui_kit::test]
+        fn preview_of_a_recipe_two_providers_run(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(cx, &rig, URL, Ok(answer("qwen4", "ready", two_targets())));
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Add"));
+            keys(cx, &rig, "enter");
+            let add = sent(&rig, "recipes/add").expect("the recipe is saved");
+            reply(cx, &rig, &add, json!({"id": "qwen4"}));
+            assert!(
+                sent(&rig, "recipes/download").is_none(),
+                "nothing is downloaded"
+            );
+            assert!(launch_choice(cx, &rig).is_none(), "no model is chosen");
+            picker(cx, &rig).read_with(cx, |p, cx| {
+                assert_eq!(p.query.read(cx).value().as_ref(), "", "search is cleared");
+                assert!(!p.preview_shown());
+            });
+            rig.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    add_models(vec![
+                        recipe_entry_on("llama_cpp", "qwen4", "QWEN4", "ready", json!({})),
+                        recipe_entry_on("fubar", "qwen4", "QWEN4", "ready", json!({})),
+                    ])(s);
+                    cx.notify();
+                })
+            });
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+            assert_eq!(highlighted(cx, &rig), "fubar/recipe:qwen4", "its first row");
+            assert!(is_open(cx, &rig));
+        }
+
+        #[gpui_kit::test]
+        fn preview_of_a_recipe_no_provider_runs(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            let problem = "no provider of type `llama_cpp+club3090` is set up; add a provider whose plugin reports it";
+            read(
+                cx,
+                &rig,
+                URL,
+                Ok(answer(
+                    "dspark",
+                    "missing",
+                    json!({"targets": [], "problem": problem}),
+                )),
+            );
+            let data = ready_preview(cx, &rig);
+            assert_eq!(data.problem.as_deref(), Some(problem));
+            keys(cx, &rig, "enter");
+            assert!(sent(&rig, "recipes/add").is_none(), "nothing is saved");
+            assert!(is_open(cx, &rig));
+        }
+
+        #[gpui_kit::test]
         fn recipe_already_saved(cx: &mut TestAppContext) {
             let rig = rig(
                 cx,
@@ -4667,6 +5149,63 @@ mod tests {
             assert!(lines.contains(&("Sets", "kv_cache_type_k = \"q4_0\"".to_string())));
             assert!(lines.contains(&("Origin", "Saved on this machine".to_string())));
             assert!(lines.contains(&("Size", "Not stated · Ready".to_string())));
+        }
+
+        #[gpui_kit::test]
+        fn details_of_a_pinned_recipe(cx: &mut TestAppContext) {
+            let artifact = "oci://ghcr.io/querymt/llama-cpp@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry_on(
+                    "llama_cpp+club3090-3f2a9c1e77b0",
+                    "dspark",
+                    "Dspark",
+                    "ready",
+                    json!({"provider_type": "llama_cpp+club3090",
+                        "pin": {"artifact": artifact, "trusted": true}}),
+                )]),
+            );
+            let mut answer = get(
+                "saved",
+                json!({"id": "dspark", "title": "Dspark", "status": "production",
+                    "provider": {"factory": "llama_cpp+club3090",
+                        "pin": {"artifact": artifact, "kind": "native", "features": [], "signer": "querymt/club3090"}},
+                    "model": {"ref": "hf:o/r:q.gguf"}, "variants": []}),
+            );
+            answer["targets"] = json!([{"provider": "llama_cpp+club3090-3f2a9c1e77b0",
+                "model_id": "llama_cpp+club3090-3f2a9c1e77b0/recipe:dspark", "support": "supported",
+                "pin": {"artifact": artifact, "trusted": true}}]);
+            open(
+                cx,
+                &rig,
+                "llama_cpp+club3090-3f2a9c1e77b0/recipe:dspark",
+                answer,
+            );
+            let lines = picker(cx, &rig).read_with(cx, |p, cx| {
+                let details = p.recipe_ui.details.as_ref().unwrap();
+                let super::super::recipes::DetailsState::Ready(v) = &details.state else {
+                    panic!("details not read");
+                };
+                let (model, info) = p.recipe_of_key(&details.key, cx).unwrap();
+                super::super::recipes::provider_lines(v, Some(&model.provider), info.pin.as_ref())
+            });
+            assert!(
+                lines.contains(&("Provider type", "llama_cpp+club3090".to_string())),
+                "{lines:?}"
+            );
+            assert!(lines.contains(&("Provider", "llama_cpp+club3090-3f2a9c1e77b0".to_string())));
+            assert!(lines.contains(&("Pinned artifact", artifact.to_string())));
+            assert!(
+                lines.contains(&(
+                    "Digest",
+                    "sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        .to_string()
+                ))
+            );
+            assert!(lines.contains(&("Signer", "querymt/club3090".to_string())));
+            assert!(lines.contains(&("Trust", "Trusted".to_string())));
         }
 
         #[gpui_kit::test]

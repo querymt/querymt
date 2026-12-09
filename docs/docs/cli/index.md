@@ -233,11 +233,33 @@ $ qmt -r qwen38-27b-single-iq4xs
 $ qmt -r https://example.com/qwen4.toml "hello"
 ```
 
-`--recipe` (`-r`) picks the provider that runs `llama_cpp` and gives it the recipe's model files and
-options. It cannot be combined with `--provider`, `--model` or `-o model=...`. Explicit
+`--recipe` (`-r`) picks a provider that runs the recipe's provider type and gives it the recipe's
+model files and options. A provider runs a recipe when the type its plugin reports is the recipe's
+type, or a build of the recipe's type (`llama_cpp+club3090` runs a `llama_cpp` recipe, never the
+other way round). `qmt` asks each configured provider for its type; the name does not matter.
+
+- With one provider that runs the recipe, `qmt` uses it.
+- With several, it does not pick one: it fails, names them, and asks for `--provider <NAME>` (`-p`).
+- `--provider` may be combined with `--recipe`; it fails when that provider's type does not run the
+  recipe, or when its build does not support one of the recipe's options (the option is named).
+- With none, it uses the recipe's pinned build when it has one (see below); otherwise it fails and says which provider type to set up.
+
+`--recipe` cannot be combined with `--model` or `-o model=...`. Explicit
 `--temperature`, `--top-p`, `--top-k`, `--max-tokens`, `--reasoning-effort` and `-o key=value`
 replace the recipe's options of the same name; the recipe's options replace the provider's
 configured ones.
+
+#### Recipes that pin a provider build
+
+A recipe for a patched build (`llama_cpp+club3090`, for example) may name the OCI artifact that
+holds the build (`provider.artifact`, with an optional `provider.signer`). When no configured
+provider runs the recipe, `qmt` offers to add that build. This is a separate question from the
+download of model files, because the artifact runs native code in your session: `qmt` shows the
+artifact, its digest and its signature, and asks. `--yes` does **not** answer it. Pass
+`--trust-provider <DIGEST>` (the `sha256:...` digest of the artifact) to trust exactly that
+artifact without a terminal. Without a terminal and without the flag, `qmt` fails and names the flag
+and the digest. A trusted artifact is recorded in `providers.toml` and registered as the provider
+`<type>-<12 hex digits>`; `qmt recipes show <ref>` tells whether a pin is trusted.
 
 When the recipe is not saved and not in a catalog, or its files are missing, `qmt` prints a summary
 (title, origin, model file and repository, download size, caveats) to stderr and asks once before
@@ -256,13 +278,13 @@ gets a recipe.
 
 | Command | What it does |
 |---------|--------------|
-| `qmt recipes` / `qmt recipes list [--all] [--json]` | One line per saved or catalog recipe: id, title, model file, size, state (`ready`, `not downloaded`), fit and origin. Recipes that do not fit are hidden without `--all`. Stale catalogs are refreshed first (at most 5 seconds each). |
-| `qmt recipes show <ref> [--variant <id>] [--json]` | Print a recipe without saving or downloading it. |
+| `qmt recipes` / `qmt recipes list [--all] [--json]` | One line per saved or catalog recipe: id, title, provider type, model file, size, state (`ready`, `not downloaded`), fit and origin. Recipes that do not fit are hidden without `--all`. Stale catalogs are refreshed first (at most 5 seconds each). |
+| `qmt recipes show <ref> [--variant <id>] [--json]` | Print a recipe without saving or downloading it: its provider type, its pin and whether it is trusted, and each configured provider that runs it with whether that provider supports its options. |
 | `qmt recipes add <ref> [--replace]` | Print the summary, ask once, save. `--replace` replaces a different saved recipe with the same id. |
 | `qmt recipes pull <ref>` | Save the recipe if needed and download its missing files. |
 | `qmt recipes remove <id>` | Delete a saved recipe. Downloaded files are kept. |
 | `qmt recipes export <id> [--link]` | Print the TOML document, or its `qmt://recipe/` link, and nothing else. |
-| `qmt recipes init <hf:owner/repo:file.gguf> [-o k=v] [--temperature ..] [--top-p ..] [--top-k ..] [--max-tokens ..] [--id ..] [--title ..]` | Print a recipe for a model file and options. Options recipes cannot set are refused. |
+| `qmt recipes init <hf:owner/repo:file.gguf> [-o k=v] [--temperature ..] [--top-p ..] [--top-k ..] [--max-tokens ..] [--id ..] [--title ..] [--type <TYPE>]` | Print a recipe for a model file and options. `--type` is the provider type the recipe is for (default `llama_cpp`; a patched build such as `llama_cpp+club3090` allows its own options). Options recipes cannot set are refused. |
 | `qmt recipes pack <folder> [-o file] [--name n] [--check]` | Build a catalog from a folder. With `--check` and `-o`, write nothing and fail when the file is out of date. |
 | `qmt recipes update` | Fetch every catalog now. Fails when a fetch failed. |
 | `qmt recipes sources [add <name> <url> \| remove <name>]` | List the catalogs in use, or add (after fetching it to check it) or remove one. |
@@ -425,6 +447,7 @@ These options can be used with the main chat command.
 | `--max-tokens <INT>`       |       | The maximum number of tokens to generate in the response.                 |
 | `--mcp-config <PATH>`      |       | Path to a TOML configuration file for MCP tool servers.                   |
 | `--provider-config <PATH>` |       | Path to the provider plugins configuration file (e.g., `plugins.toml`).   |
+| `--trust-provider <DIGEST>` |      | Trust the pinned provider build with this digest without asking (see [Recipes that pin a provider build](#recipes-that-pin-a-provider-build)). |
 | `--options <KEY=VALUE>`    | `-o`  | Set a provider-specific parameter. Can be used multiple times.            |
 
 ### Subcommands

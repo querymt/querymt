@@ -24,6 +24,8 @@ fn action_of(fx: &Fx, ask: bool, model_extra: &str) -> Action {
         replace: false,
         ask,
         show_summary: true,
+        provider: None,
+        pin: None,
     }
 }
 
@@ -49,6 +51,7 @@ async fn new_recipe_from_a_url() {
         prompter: &mut prompt,
         downloader: &downloader,
         progress: None,
+        pin: None,
     };
     let outcome = run_step(&action(&fx, true), &fx.env, &mut io, std::future::pending())
         .await
@@ -78,6 +81,7 @@ async fn user_declines() {
         prompter: &mut prompt,
         downloader: &downloader,
         progress: None,
+        pin: None,
     };
     let outcome = run_step(&action(&fx, true), &fx.env, &mut io, std::future::pending())
         .await
@@ -102,6 +106,7 @@ async fn yes_flag() {
         prompter: &mut prompt,
         downloader: &downloader,
         progress: None,
+        pin: None,
     };
     let outcome = run_step(
         &action(&fx, false),
@@ -136,6 +141,7 @@ async fn progress_on_a_terminal() {
         progress: Some(Arc::new(move |text: &str| {
             sink.lock().unwrap().push(text.to_string())
         })),
+        pin: None,
     };
     // Two missing files: the model and its projector.
     let two = action_of(&fx, false, &format!("mmproj = \"hf:{REPO}:mmproj.gguf\"\n"));
@@ -169,6 +175,7 @@ async fn interrupted_download() {
         prompter: &mut prompt,
         downloader: &downloader,
         progress: None,
+        pin: None,
     };
     // Ctrl+C arrives once the download runs.
     let cancel = async move {
@@ -184,4 +191,188 @@ async fn interrupted_download() {
         downloader.dropped.load(Ordering::SeqCst),
         "the downloader was stopped"
     );
+}
+
+// ---- pinned provider builds (16.2) ----
+
+use querymt_recipes::provider::{Pins, SignatureResult, Trust};
+
+use super::step::{PinAction, PinIo};
+
+fn pinned_action(trust_digest: Option<&str>, terminal: bool, ask: bool) -> Action {
+    let recipe = Recipe::parse(&build_recipe_doc("p", Some(""), "")).unwrap();
+    let pin = recipe.provider.pin.clone().unwrap();
+    Action {
+        recipe,
+        origin: Origin::Saved,
+        save: false,
+        replace: false,
+        download: Vec::new(),
+        ask,
+        show_summary: false,
+        provider: Some("llama_cpp+club3090-3f2a9c1e77b0".into()),
+        pin: Some(PinAction {
+            factory: BUILD.into(),
+            pin,
+            trust_digest: trust_digest.map(str::to_string),
+            terminal,
+        }),
+    }
+}
+
+struct PinRun {
+    result: anyhow::Result<StepOutcome>,
+    asked: Vec<String>,
+    err: String,
+    fetched: usize,
+    pins: Pins,
+}
+
+async fn run_pin(
+    fx: &Fx,
+    action: &Action,
+    answer: bool,
+    host: SignatureResult,
+    named: SignatureResult,
+) -> PinRun {
+    let downloader = FakeDownloader::default();
+    let mut prompt = Prompt::new(answer);
+    let mut err = Vec::new();
+    let checker = FakeChecker { host, named };
+    let fetcher = FakeFetcher::default();
+    let result = {
+        let mut io = StepIo {
+            err: &mut err,
+            prompter: &mut prompt,
+            downloader: &downloader,
+            progress: None,
+            pin: Some(PinIo {
+                checker: &checker,
+                fetcher: &fetcher,
+            }),
+        };
+        run_step(action, &fx.env, &mut io, std::future::pending()).await
+    };
+    PinRun {
+        result,
+        asked: prompt.asked,
+        err: String::from_utf8(err).unwrap(),
+        fetched: fetcher.fetched.lock().unwrap().len(),
+        pins: Pins::load(fx.env.store.dir()).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn pin_confirmed_at_the_terminal() {
+    let fx = Fx::new();
+    let run = run_pin(
+        &fx,
+        &pinned_action(None, true, true),
+        true,
+        SignatureResult::NotVerified,
+        SignatureResult::NotVerified,
+    )
+    .await;
+    assert_eq!(run.result.unwrap(), StepOutcome::Done);
+    assert_eq!(run.asked.len(), 1, "{:?}", run.asked);
+    // The question shows the artifact, its digest and what was verified.
+    assert!(
+        run.err.contains(ARTIFACT) && run.err.contains(DIGEST),
+        "{}",
+        run.err
+    );
+    assert!(run.err.contains("No signature verified"), "{}", run.err);
+    let entry = run.pins.find(ARTIFACT).expect("recorded as trusted");
+    assert_eq!(entry.trust, Trust::Digest);
+    assert_eq!(run.fetched, 1);
+}
+
+#[tokio::test]
+async fn yes_flag_does_not_trust_a_pin() {
+    let fx = Fx::new();
+    // `--yes` leaves `ask` off; the question about the artifact is still asked.
+    let run = run_pin(
+        &fx,
+        &pinned_action(None, true, false),
+        false,
+        SignatureResult::NotVerified,
+        SignatureResult::NotVerified,
+    )
+    .await;
+    assert_eq!(run.asked.len(), 1);
+    assert_eq!(run.result.unwrap(), StepOutcome::Declined);
+    assert!(run.pins.entries().is_empty(), "nothing is recorded");
+    assert_eq!(run.fetched, 0, "nothing is fetched");
+}
+
+#[tokio::test]
+async fn trust_flag_with_the_digest() {
+    let fx = Fx::new();
+    let run = run_pin(
+        &fx,
+        &pinned_action(Some(DIGEST), false, false),
+        false,
+        SignatureResult::NotVerified,
+        SignatureResult::NotVerified,
+    )
+    .await;
+    assert_eq!(run.result.unwrap(), StepOutcome::Done);
+    assert!(run.asked.is_empty(), "no question");
+    assert!(run.pins.is_trusted(ARTIFACT));
+    assert_eq!(run.fetched, 1);
+}
+
+#[tokio::test]
+async fn trust_flag_with_another_digest() {
+    let fx = Fx::new();
+    let other = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let run = run_pin(
+        &fx,
+        &pinned_action(Some(other), false, false),
+        true,
+        SignatureResult::NotVerified,
+        SignatureResult::NotVerified,
+    )
+    .await;
+    let error = run.result.unwrap_err().to_string();
+    assert!(error.contains(DIGEST), "{error}");
+    assert_eq!(run.fetched, 0);
+    assert!(run.pins.entries().is_empty());
+}
+
+#[tokio::test]
+async fn pin_without_a_terminal() {
+    let fx = Fx::new();
+    let run = run_pin(
+        &fx,
+        &pinned_action(None, false, false),
+        true,
+        SignatureResult::NotVerified,
+        SignatureResult::NotVerified,
+    )
+    .await;
+    let error = run.result.unwrap_err().to_string();
+    assert!(
+        error.contains("--trust-provider") && error.contains(DIGEST),
+        "{error}"
+    );
+    assert!(run.asked.is_empty());
+    assert_eq!(run.fetched, 0);
+}
+
+#[tokio::test]
+async fn pin_signed_by_the_trusted_signer() {
+    let fx = Fx::new();
+    let run = run_pin(
+        &fx,
+        &pinned_action(None, false, false),
+        false,
+        SignatureResult::Verified,
+        SignatureResult::NotVerified,
+    )
+    .await;
+    assert_eq!(run.result.unwrap(), StepOutcome::Done);
+    assert!(run.asked.is_empty(), "no question");
+    assert_eq!(run.pins.find(ARTIFACT).unwrap().trust, Trust::HostSigner);
+    assert_eq!(run.fetched, 1);
 }

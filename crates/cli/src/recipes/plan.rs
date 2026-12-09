@@ -1,43 +1,40 @@
 //! Planning a run (design D11): what the command line asks for, as a value `main.rs` executes.
 
 use anyhow::{Result, anyhow, bail};
-use querymt_recipes::document::valid_id;
+use async_trait::async_trait;
+use querymt_recipes::document::{Recipe, valid_id};
 use querymt_recipes::files;
 use querymt_recipes::machine::{Fit, fit};
+use querymt_recipes::provider::{Support, host_added_name, runs, support};
+use querymt_recipes::resolve::ProviderView;
+use querymt_utils::provider_type::provider_base;
 use serde_json::Value;
 
 use super::matching::{matching_recipe, parse_hf_model};
-use super::step::Action;
+use super::step::{Action, PinAction};
 use super::{Env, Known, known_state, resolve_reference};
 
-/// A configured provider and, when `providers.toml` names it, its factory.
+/// A configured provider and, when `providers.toml` names it, its factory (its type).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRef {
     pub name: String,
     pub factory: Option<String>,
 }
 
-impl ProviderRef {
-    fn runs_llama(&self) -> bool {
-        self.factory.as_deref() == Some(LLAMA) || (self.factory.is_none() && self.name == LLAMA)
-    }
+/// What loading a provider's plugin told us.
+#[derive(Debug, Clone)]
+pub struct LoadedProvider {
+    /// The type its plugin reports (`<base>` or `<base>+<build>`).
+    pub provider_type: String,
+    /// Its option schema, when it could be read.
+    pub schema: Option<Value>,
 }
 
-const LLAMA: &str = "llama_cpp";
-
-/// The configured provider that runs `llama_cpp`: the one named like the factory when there is
-/// one, else the first by name.
-pub fn llama_provider(providers: &[ProviderRef]) -> Option<String> {
-    let mut names: Vec<&str> = providers
-        .iter()
-        .filter(|p| p.runs_llama())
-        .map(|p| p.name.as_str())
-        .collect();
-    names.sort_unstable();
-    if names.contains(&LLAMA) {
-        return Some(LLAMA.to_string());
-    }
-    names.first().map(|n| (*n).to_string())
+/// Loads a provider's plugin to ask for its type and options. The real one is the plugin
+/// registry; tests pass a table.
+#[async_trait]
+pub trait ProviderLoader: Send + Sync {
+    async fn load(&self, name: &str) -> Option<LoadedProvider>;
 }
 
 /// The command line, reduced to what planning needs.
@@ -50,6 +47,8 @@ pub struct PlanInput {
     pub yes: bool,
     /// `--provider` as given.
     pub provider_flag: Option<String>,
+    /// `--trust-provider`: the digest (`sha256:...`) of a pinned artifact the user trusts.
+    pub trust_provider: Option<String>,
     /// `--model` as given.
     pub model_flag: Option<String>,
     /// The provider the run uses when no recipe is given (flag, `provider:model` or default).
@@ -90,6 +89,14 @@ pub struct RunPlan {
     pub messages: Vec<String>,
 }
 
+/// Which provider runs a recipe.
+struct Chosen {
+    name: String,
+    loaded: Option<LoadedProvider>,
+    /// The provider is the host-added one that loads the recipe's pinned artifact.
+    host_added: bool,
+}
+
 impl RunPlan {
     /// No recipe is involved: `main.rs` runs as it did without recipes.
     pub fn none() -> RunPlan {
@@ -109,7 +116,87 @@ impl RunPlan {
     }
 }
 
-const LLAMA_NOT_SET_UP: &str = "the llama.cpp provider is not set up: no configured provider runs `llama_cpp`. Add one to ~/.qmt/providers.toml, for example:\n  [[providers]]\n  name = \"llama_cpp\"\n  path = \"oci://ghcr.io/querymt/llama-cpp:latest\"";
+fn not_set_up(recipe_type: &str) -> anyhow::Error {
+    anyhow!(
+        "no provider of type `{recipe_type}` is set up: no configured provider reports it. Add one to ~/.qmt/providers.toml, for example:\n  [[providers]]\n  name = \"llama_cpp\"\n  path = \"oci://ghcr.io/querymt/llama-cpp:latest\""
+    )
+}
+
+/// Choose the provider that runs `recipe` (design D11): the one `--provider` names, else the
+/// only one that runs it; several fail, none falls back to the recipe's pinned artifact.
+async fn choose_provider(
+    input: &PlanInput,
+    loader: &dyn ProviderLoader,
+    recipe: &Recipe,
+) -> Result<Chosen> {
+    let recipe_type = recipe.provider.factory.as_str();
+    if let Some(name) = &input.provider_flag {
+        if !input.providers.iter().any(|p| &p.name == name) {
+            bail!("provider `{name}` is not configured in providers.toml");
+        }
+        let loaded = loader
+            .load(name)
+            .await
+            .ok_or_else(|| anyhow!("provider `{name}` could not be loaded"))?;
+        if !runs(recipe_type, &loaded.provider_type) {
+            bail!(
+                "recipe `{}` is for `{recipe_type}`, but provider `{name}` reports `{}`",
+                recipe.id,
+                loaded.provider_type
+            );
+        }
+        return Ok(Chosen {
+            name: name.clone(),
+            loaded: Some(loaded),
+            host_added: false,
+        });
+    }
+    let mut running: Vec<(String, Option<LoadedProvider>)> = Vec::new();
+    for provider in &input.providers {
+        // `providers.toml` names the type with `factory`; otherwise the plugin is asked.
+        let (provider_type, loaded) = match &provider.factory {
+            Some(factory) => (factory.clone(), None),
+            None => match loader.load(&provider.name).await {
+                Some(loaded) => (loaded.provider_type.clone(), Some(loaded)),
+                None => continue,
+            },
+        };
+        if runs(recipe_type, &provider_type) {
+            running.push((provider.name.clone(), loaded));
+        }
+    }
+    running.sort_by(|a, b| a.0.cmp(&b.0));
+    match running.len() {
+        0 => match &recipe.provider.pin {
+            Some(pin) => Ok(Chosen {
+                name: host_added_name(recipe_type, pin),
+                loaded: None,
+                host_added: true,
+            }),
+            None => Err(not_set_up(recipe_type)),
+        },
+        1 => {
+            let (name, loaded) = running.remove(0);
+            let loaded = match loaded {
+                Some(loaded) => Some(loaded),
+                None => loader.load(&name).await,
+            };
+            Ok(Chosen {
+                name,
+                loaded,
+                host_added: false,
+            })
+        }
+        _ => {
+            let names: Vec<String> = running.iter().map(|(n, _)| format!("`{n}`")).collect();
+            bail!(
+                "several providers run recipe `{}` (type `{recipe_type}`): {}; choose one with `--provider <name>`",
+                recipe.id,
+                names.join(", ")
+            )
+        }
+    }
+}
 
 fn merged(
     recipe_options: Vec<(String, Value)>,
@@ -123,19 +210,23 @@ fn merged(
 }
 
 /// Plan a run.
-pub async fn plan_run(input: &PlanInput, env: &Env) -> Result<RunPlan> {
+pub async fn plan_run(
+    input: &PlanInput,
+    env: &Env,
+    loader: &dyn ProviderLoader,
+) -> Result<RunPlan> {
     match &input.recipe {
-        Some(reference) => plan_explicit(input, env, reference).await,
-        None => Ok(plan_matching(input, env)),
+        Some(reference) => plan_explicit(input, env, loader, reference).await,
+        None => Ok(plan_matching(input, env, loader).await),
     }
 }
 
-async fn plan_explicit(input: &PlanInput, env: &Env, reference: &str) -> Result<RunPlan> {
-    if input.provider_flag.is_some() {
-        bail!(
-            "`--recipe` cannot be used together with `--provider`: the recipe chooses the provider"
-        );
-    }
+async fn plan_explicit(
+    input: &PlanInput,
+    env: &Env,
+    loader: &dyn ProviderLoader,
+    reference: &str,
+) -> Result<RunPlan> {
     if input.model_flag.is_some() {
         bail!("`--recipe` cannot be used together with `--model`: the recipe names the model");
     }
@@ -145,8 +236,6 @@ async fn plan_explicit(input: &PlanInput, env: &Env, reference: &str) -> Result<
     if input.no_recipe {
         bail!("`--recipe` cannot be used together with `--no-recipe`");
     }
-    let provider = llama_provider(&input.providers).ok_or_else(|| anyhow!(LLAMA_NOT_SET_UP))?;
-
     let (set, _warnings) = env.recipe_set();
     let resolved = resolve_reference(env, &set, reference)
         .await
@@ -168,6 +257,19 @@ async fn plan_explicit(input: &PlanInput, env: &Env, reference: &str) -> Result<
         .effective_options(variant.as_deref())
         .map_err(|e| anyhow!("{e}"))?;
     let recipe_options: Vec<(String, Value)> = options.into_iter().collect();
+
+    let chosen = choose_provider(input, loader, recipe).await?;
+    // A build that lacks an option of the recipe fails before anything is saved or downloaded.
+    if let Some(loaded) = &chosen.loaded
+        && let Support::Unsupported { option, reason } =
+            support(recipe, variant.as_deref(), loaded.schema.as_ref())
+    {
+        bail!(
+            "provider `{}` does not support recipe `{}`: {reason} (option `{option}`)",
+            chosen.name,
+            recipe.id
+        );
+    }
 
     let known = known_state(env, &set, &resolved);
     if known == Known::Conflict {
@@ -192,6 +294,16 @@ async fn plan_explicit(input: &PlanInput, env: &Env, reference: &str) -> Result<
             reference
         );
     }
+    // The pinned artifact is trusted, fetched and loaded by the step, before anything else.
+    let pin = match (&recipe.provider.pin, chosen.host_added) {
+        (Some(pin), true) => Some(PinAction {
+            factory: recipe.provider.factory.clone(),
+            pin: pin.clone(),
+            trust_digest: input.trust_provider.clone(),
+            terminal: input.interactive,
+        }),
+        _ => None,
+    };
     let action = Action {
         recipe: recipe.clone(),
         origin: resolved.origin.clone(),
@@ -200,6 +312,8 @@ async fn plan_explicit(input: &PlanInput, env: &Env, reference: &str) -> Result<
         download,
         ask: needed && !input.yes,
         show_summary: needed,
+        provider: Some(chosen.name.clone()),
+        pin,
     };
 
     let mut messages = Vec::new();
@@ -214,37 +328,41 @@ async fn plan_explicit(input: &PlanInput, env: &Env, reference: &str) -> Result<
         ));
     }
     Ok(RunPlan {
-        provider: Some(provider),
+        provider: Some(chosen.name),
         params: merged(recipe_options, &input.flags, &input.options),
         recipe: Some(RecipeUse {
             id: recipe.id.clone(),
             variant,
             matched: false,
         }),
-        action: needed.then_some(action),
+        action: (needed || action.pin.is_some()).then_some(action),
         messages,
     })
 }
 
-fn plan_matching(input: &PlanInput, env: &Env) -> RunPlan {
+async fn plan_matching(input: &PlanInput, env: &Env, loader: &dyn ProviderLoader) -> RunPlan {
     if input.no_recipe {
         return RunPlan::none();
     }
     let (Some(provider), Some(model)) = (&input.provider, &input.model) else {
         return RunPlan::none();
     };
-    if !input
-        .providers
-        .iter()
-        .any(|p| &p.name == provider && p.runs_llama())
-    {
-        return RunPlan::none();
-    }
     let Some(file) = parse_hf_model(model) else {
         return RunPlan::none();
     };
+    // Recipes apply to a provider whose type has the base `llama_cpp`, whatever its name.
+    let Some(loaded) = loader.load(provider).await else {
+        return RunPlan::none();
+    };
+    if provider_base(&loaded.provider_type) != "llama_cpp" {
+        return RunPlan::none();
+    }
+    let view = ProviderView {
+        provider_type: &loaded.provider_type,
+        schema: loaded.schema.as_ref(),
+    };
     let (set, _) = env.recipe_set();
-    let Some(found) = matching_recipe(&set, &file, &env.machine, &env.cache_root) else {
+    let Some(found) = matching_recipe(&set, &file, &view, &env.machine, &env.cache_root) else {
         return RunPlan::none();
     };
     let Ok(mut options) = found.recipe.effective_options(None) else {

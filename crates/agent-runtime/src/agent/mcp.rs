@@ -250,6 +250,7 @@ impl McpConnectContext {
     /// Use a different credential backend (tests).
     #[cfg(all(any(test, feature = "test-support"), feature = "oauth"))]
     #[doc(hidden)]
+    #[allow(dead_code)] // used with some feature sets only
     pub fn with_secret_backend(
         mut self,
         backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,

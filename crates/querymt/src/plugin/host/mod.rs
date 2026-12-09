@@ -185,10 +185,24 @@ impl PluginRegistry {
     /// Register a pre-built factory for direct embedding.
     ///
     /// This is the primary API for binaries that link provider crates
-    /// statically instead of loading them as runtime plugins.
+    /// statically instead of loading them as runtime plugins. It replaces any factory of the
+    /// same name, including the loaded factory of a provider added with
+    /// [`add_provider`](Self::add_provider); register static factories before adding providers.
     pub fn register_static(&self, factory: Arc<dyn LLMProviderFactory>) {
         let name = factory.name().to_string();
         self.factories.write().unwrap().insert(name, factory);
+    }
+
+    /// Register a pre-built factory under a logical name of the caller's choosing, for example
+    /// the loaded factory of a provider added with [`add_provider`](Self::add_provider) when the
+    /// embedding application loaded the artifact itself (and tests that stand in for a pulled
+    /// artifact). The name is not checked against `factory.name()`, and a factory already held
+    /// under that name is replaced.
+    pub fn register_static_as(&self, name: &str, factory: Arc<dyn LLMProviderFactory>) {
+        self.factories
+            .write()
+            .unwrap()
+            .insert(name.to_string(), factory);
     }
 
     /// Register an HTTP provider factory, wrapping it in the adapter that

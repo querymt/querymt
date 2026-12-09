@@ -99,6 +99,11 @@ pub struct CliArgs {
     /// Answer yes to the question before saving or downloading a recipe
     #[arg(short = 'y', long, global = true)]
     pub yes: bool,
+
+    /// Trust the pinned provider build with this digest (sha256:<hex>) without asking; --yes
+    /// does not answer that question
+    #[arg(long, global = true, value_name = "DIGEST")]
+    pub trust_provider: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -243,6 +248,9 @@ pub enum RecipesCommands {
         id: Option<String>,
         #[arg(long)]
         title: Option<String>,
+        /// Provider type the recipe is for: llama_cpp or a build, llama_cpp+<build>
+        #[arg(long = "type", value_name = "PROVIDER_TYPE")]
+        provider_type: Option<String>,
     },
     /// Build a catalog from a folder of recipes
     Pack {

@@ -1815,9 +1815,14 @@ impl SessionActor {
         if self.is_local_node(selection.provider_node_id.as_deref())
             && !self.config.provider.is_profile_model(&provider, &model)
             && let Some(recipes) = self.config.provider.recipes()
-            && self.config.provider.recipe_provider_name().as_deref() == Some(provider.as_str())
             && let Some((repo, path)) = crate::session::recipes::split_hf_model(&model)
-            && let Some(recipe_model_id) = recipes.default_recipe_for(&provider, repo, path)
+            && let Some(factory) = self.config.provider.plugin_registry().get(&provider).await
+            && let fact = crate::session::recipes::ProviderFact::from_factory(
+                &provider,
+                factory.as_ref(),
+                false,
+            )
+            && let Some(recipe_model_id) = recipes.default_recipe_for(&fact, repo, path)
             && let Some((_, selector)) = recipe_model_id.split_once('/')
             && let Some((id, variant)) = querymt_recipes::document::parse_model_selector(selector)
         {
@@ -1856,10 +1861,16 @@ impl SessionActor {
             .config
             .provider
             .recipes()
-            .filter(|_| self.config.provider.recipe_provider_name().as_deref() == Some(provider))
             .ok_or_else(|| SelectError::Unknown(id.to_string()).into_agent_error())?;
+        // The provider named in the id runs the recipe, supports it and, for a pinned build, is
+        // trusted; a pinned build is fetched and loaded here (never an untrusted one).
+        let registry = self.config.provider.plugin_registry();
+        let fact = recipes
+            .provider_for_selection(&registry, provider, id)
+            .await
+            .map_err(SelectError::into_agent_error)?;
         let resolved = recipes
-            .resolve(provider, id, variant)
+            .resolve(&fact, id, variant)
             .map_err(SelectError::into_agent_error)?;
         let mut params = resolved.params(provider);
         params.system = self.get_session_system_prompt().await;
@@ -1874,6 +1885,7 @@ impl SessionActor {
     }
 
     /// Whether `node` designates this node: no node, `local`, or our own peer id.
+    #[cfg_attr(not(feature = "remote"), allow(clippy::needless_bool))]
     fn is_local_node(&self, node: Option<&str>) -> bool {
         let Some(node) = node else {
             return true;

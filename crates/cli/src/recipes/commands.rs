@@ -5,12 +5,15 @@ use std::io::Write;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow, bail};
+use querymt_recipes::document::Recipe;
 use querymt_recipes::files::{self, State};
 use querymt_recipes::machine::{Fit, fit};
+use querymt_recipes::provider::Pins;
 use serde_json::{Value, json};
 
-use super::show::{details, details_json, human_bytes};
-use super::step::{Action, StepIo, StepOutcome, run_step};
+use super::plan::ProviderLoader;
+use super::show::{RunsOn, details, details_json, human_bytes, provider_json, provider_section};
+use super::step::{Action, PinAction, StepIo, StepOutcome, run_step};
 use super::{Env, Known, Origin, known_state, resolve_reference};
 
 /// How long `list` waits for a stale catalog.
@@ -74,6 +77,7 @@ pub async fn list(
     struct Row {
         id: String,
         title: String,
+        provider_type: String,
         file: String,
         size: Option<u64>,
         state: &'static str,
@@ -92,6 +96,7 @@ pub async fn list(
         rows.push(Row {
             id: recipe.id.clone(),
             title: recipe.title.clone(),
+            provider_type: recipe.provider.factory.clone(),
             file: recipe.model.model.path.clone(),
             size: recipe.model.size_bytes,
             state: match files::state(recipe, &env.cache_root) {
@@ -107,7 +112,8 @@ pub async fn list(
             .iter()
             .map(|r| {
                 json!({
-                    "id": r.id, "title": r.title, "model": r.file, "size_bytes": r.size,
+                    "id": r.id, "title": r.title, "provider_type": r.provider_type, "model": r.file,
+                    "size_bytes": r.size,
                     "state": r.state, "fit": r.fit.as_str(), "fit_reason": r.fit.reason(),
                     "origin": r.origin,
                 })
@@ -116,12 +122,13 @@ pub async fn list(
         writeln!(out, "{}", serde_json::to_string_pretty(&array)?)?;
         return Ok(());
     }
-    let table: Vec<[String; 7]> = rows
+    let table: Vec<[String; 8]> = rows
         .iter()
         .map(|r| {
             [
                 r.id.clone(),
                 r.title.clone(),
+                r.provider_type.clone(),
                 r.file.clone(),
                 r.size.map(human_bytes).unwrap_or_else(|| "-".into()),
                 r.state.to_string(),
@@ -130,7 +137,7 @@ pub async fn list(
             ]
         })
         .collect();
-    let mut widths = [0usize; 7];
+    let mut widths = [0usize; 8];
     for row in &table {
         for (i, cell) in row.iter().enumerate() {
             widths[i] = widths[i].max(cell.chars().count());
@@ -156,11 +163,38 @@ pub async fn list(
     Ok(())
 }
 
+/// The configured providers that run `recipe`, and whether each build supports it. A provider
+/// whose plugin cannot be asked is left out.
+async fn runs_on(env: &Env, loader: Option<&dyn ProviderLoader>, recipe: &Recipe) -> Vec<RunsOn> {
+    let mut rows = Vec::new();
+    for provider in &env.providers {
+        let loaded = match loader {
+            Some(loader) => loader.load(&provider.name).await,
+            None => None,
+        };
+        let (provider_type, schema) = match (&provider.factory, loaded) {
+            (_, Some(loaded)) => (loaded.provider_type, loaded.schema),
+            (Some(factory), None) => (factory.clone(), None),
+            (None, None) => continue,
+        };
+        if !querymt_recipes::provider::runs(&recipe.provider.factory, &provider_type) {
+            continue;
+        }
+        rows.push(RunsOn {
+            provider: provider.name.clone(),
+            support: querymt_recipes::provider::support(recipe, None, schema.as_ref()),
+        });
+    }
+    rows.sort_by(|a, b| a.provider.cmp(&b.provider));
+    rows
+}
+
 pub async fn show(
     env: &Env,
     reference: &str,
     variant: Option<&str>,
     json: bool,
+    loader: Option<&dyn ProviderLoader>,
     out: &mut dyn Write,
 ) -> Result<()> {
     let (set, _) = env.recipe_set();
@@ -174,25 +208,35 @@ pub async fn show(
             .effective_options(Some(v))
             .map_err(|e| anyhow!("{e}"))?;
     }
+    let runs = runs_on(env, loader, &resolved.recipe).await;
+    let trusted = resolved.recipe.provider.pin.as_ref().and_then(|pin| {
+        Pins::load(env.store.dir())
+            .ok()
+            .and_then(|pins| pins.find(&pin.artifact).cloned())
+            .filter(|entry| entry.factory == resolved.recipe.provider.factory)
+    });
     if json {
-        let value = details_json(
+        let mut value = details_json(
             &resolved.recipe,
             &resolved.origin,
             &env.cache_root,
             &env.machine,
         );
+        value["provider"] = provider_json(&resolved.recipe, &runs, trusted.as_ref());
         writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
     } else {
-        write!(
-            out,
-            "{}",
-            details(
-                &resolved.recipe,
-                &resolved.origin,
-                &env.cache_root,
-                &env.machine
-            )
-        )?;
+        let text = details(
+            &resolved.recipe,
+            &resolved.origin,
+            &env.cache_root,
+            &env.machine,
+        );
+        // The provider facts follow the origin lines, before the files.
+        let section = provider_section(&resolved.recipe, &runs, trusted.as_ref());
+        match text.find("\nFiles:\n") {
+            Some(at) => write!(out, "{}{}{}", &text[..at + 1], section, &text[at + 1..])?,
+            None => write!(out, "{text}{section}")?,
+        }
     }
     Ok(())
 }
@@ -200,6 +244,8 @@ pub async fn show(
 /// The terminal and I/O a command that asks uses.
 pub struct Ask<'a, 'b> {
     pub yes: bool,
+    /// `--trust-provider`.
+    pub trust_provider: Option<String>,
     pub interactive: bool,
     pub io: StepIo<'a>,
     pub out: &'b mut dyn Write,
@@ -247,15 +293,47 @@ pub async fn add(
         download: Vec::new(),
         ask: save && !ask.yes,
         show_summary: save,
+        provider: None,
+        pin: None,
     };
     outcome_result(run_step(&action, env, &mut ask.io, cancel).await?)?;
     writeln!(ask.out, "Recipe `{id}` is saved. Run it with: qmt -r {id}")?;
     Ok(())
 }
 
+/// Whether a configured provider runs a recipe of type `recipe_type` (design D11): the
+/// `factory` key of `providers.toml` first; only when none matches, the providers without that
+/// key are loaded to ask for the type their plugin reports.
+async fn configured_runs(
+    env: &Env,
+    loader: Option<&dyn ProviderLoader>,
+    recipe_type: &str,
+) -> bool {
+    let by_key = env.providers.iter().any(|p| {
+        p.factory
+            .as_deref()
+            .is_some_and(|f| querymt_recipes::provider::runs(recipe_type, f))
+    });
+    if by_key {
+        return true;
+    }
+    let Some(loader) = loader else {
+        return false;
+    };
+    for provider in env.providers.iter().filter(|p| p.factory.is_none()) {
+        if let Some(loaded) = loader.load(&provider.name).await
+            && querymt_recipes::provider::runs(recipe_type, &loaded.provider_type)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub async fn pull(
     env: &Env,
     reference: &str,
+    loader: Option<&dyn ProviderLoader>,
     ask: &mut Ask<'_, '_>,
     cancel: impl Future<Output = ()>,
 ) -> Result<()> {
@@ -276,6 +354,17 @@ pub async fn pull(
     if needed && !ask.yes && !ask.interactive {
         return Err(no_terminal("downloading the recipe"));
     }
+    // A pinned recipe that no configured provider runs also brings its provider build.
+    let recipe_type = resolved.recipe.provider.factory.clone();
+    let pin = match &resolved.recipe.provider.pin {
+        Some(pin) if !configured_runs(env, loader, &recipe_type).await => Some(PinAction {
+            factory: recipe_type,
+            pin: pin.clone(),
+            trust_digest: ask.trust_provider.clone(),
+            terminal: ask.interactive,
+        }),
+        _ => None,
+    };
     let action = Action {
         recipe: resolved.recipe,
         origin: resolved.origin,
@@ -284,6 +373,8 @@ pub async fn pull(
         download,
         ask: needed && !ask.yes,
         show_summary: needed,
+        provider: None,
+        pin,
     };
     outcome_result(run_step(&action, env, &mut ask.io, cancel).await?)?;
     writeln!(ask.out, "Recipe `{id}` is ready. Run it with: qmt -r {id}")?;

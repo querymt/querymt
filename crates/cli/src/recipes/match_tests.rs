@@ -27,7 +27,7 @@ async fn explicit_model_with_a_covering_recipe() {
     let fx = ready();
     let mut input = explicit(&format!("hf:{REPO}:{FILE}"));
     input.flags = vec![("temperature".into(), json!(0.2))];
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     let used = plan.recipe.as_ref().expect("the recipe is applied");
     assert_eq!(used.id, "qwen4-q4");
     assert!(used.matched);
@@ -60,7 +60,7 @@ async fn recipe_turned_off() {
     let mut input = explicit(&format!("hf:{REPO}:{FILE}"));
     input.no_recipe = true;
     input.flags = vec![("temperature".into(), json!(0.2))];
-    let plan = plan_run(&input, &fx.env).await.unwrap();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
     assert!(plan.recipe.is_none());
     assert!(plan.params.is_empty(), "main applies the flags itself");
     assert!(plan.messages.is_empty(), "no recipe line");
@@ -69,7 +69,7 @@ async fn recipe_turned_off() {
 #[tokio::test]
 async fn local_file_path() {
     let fx = ready();
-    let plan = plan_run(&explicit("/models/qwen.gguf"), &fx.env)
+    let plan = plan_run(&explicit("/models/qwen.gguf"), &fx.env, &fx.providers)
         .await
         .unwrap();
     assert!(plan.recipe.is_none());

@@ -67,6 +67,9 @@ fn ext_method_handler(method: &str) -> Option<ExtHandler> {
         "querymt/recipes/preview" => |h, req| Box::pin(h.handle_ext_recipes_preview(req)),
         "querymt/recipes/add" => |h, req| Box::pin(h.handle_ext_recipes_add(req)),
         "querymt/recipes/get" => |h, req| Box::pin(h.handle_ext_recipes_get(req)),
+        "querymt/recipes/trustProvider" => {
+            |h, req| Box::pin(h.handle_ext_recipes_trust_provider(req))
+        }
         "querymt/recipes/remove" => |h, req| Box::pin(h.handle_ext_recipes_remove(req)),
         "querymt/recipes/download" => |h, req| Box::pin(h.handle_ext_recipes_download(req)),
         "querymt/recipes/cancelDownload" => {

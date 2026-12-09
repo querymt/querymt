@@ -55,6 +55,9 @@ pub struct ModelEntry {
     /// Set on a cached file that a ready recipe covers: the model id of its default recipe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_recipe: Option<String>,
+    /// Set on a cached file whose provider's type has a base recipes are defined for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_recipes: bool,
 }
 
 /// A recipe as a model list entry carries it.
@@ -77,6 +80,20 @@ pub struct RecipeSummary {
     #[typeshare(serialized_as = "Option<number>")]
     pub size_bytes: Option<u64>,
     pub caveat_count: u32,
+    /// The recipe's provider type (`provider.factory`).
+    #[serde(default)]
+    pub provider_type: String,
+    /// `supported`, `unsupported` or `unknown`: whether this entry's provider accepts the
+    /// recipe's options.
+    #[serde(default)]
+    pub support: String,
+    /// Which option the provider does not accept, when `support` is `unsupported`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_reason: Option<String>,
+    /// Set on an entry under a host-added provider: the pinned artifact and whether it is
+    /// trusted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<RecipePin>,
     /// The file name of `model.ref`.
     pub model_file: String,
     /// The Hugging Face repository of `model.ref`, so clients can search by it.
@@ -88,6 +105,17 @@ pub struct RecipeSummary {
     /// Set while the recipe downloads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<RecipeDownloadState>,
+}
+
+/// The pinned provider build of a recipe entry under a host-added provider.
+#[typeshare]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecipePin {
+    pub artifact: String,
+    /// The signer the recipe names, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<String>,
+    pub trusted: bool,
 }
 
 /// The variant a recipe entry stands for.
@@ -252,11 +280,18 @@ pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalo
         provider_names
     );
 
+    let added: std::collections::HashSet<String> =
+        registry.list_added_provider_names().into_iter().collect();
     let futures: Vec<_> = factories
         .into_iter()
         .map(|(provider_name, factory)| {
             let config = config.clone();
+            let host_added = added.contains(&provider_name);
             async move {
+                // A host-added provider (a trusted pinned build) lists recipe entries only.
+                if host_added {
+                    return (provider_name, Vec::new(), None);
+                }
                 let (mut models, error) = match fetch_catalog_models(&config, &provider_name).await
                 {
                     Ok(models) => (models, None),
@@ -265,11 +300,15 @@ pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalo
                 let catalog_count = models.len();
 
                 if factory.supports_custom_models() {
-                    let cached = fetch_cached_gguf_models(
-                        &provider_name,
-                        factory.name(),
-                        querymt_provider_common::list_cached_hf_gguf_models,
-                    );
+                    // The cache the recipe service reads (the Hugging Face cache), so the files
+                    // listed and the state of the recipes that cover them agree.
+                    let cache_root = config.provider.recipes().map(|r| r.cache_root().to_path_buf());
+                    let cached = fetch_cached_gguf_models(&provider_name, factory.name(), || {
+                        match &cache_root {
+                            Some(root) => querymt_provider_common::list_cached_gguf_models_in(root),
+                            None => querymt_provider_common::list_cached_hf_gguf_models(),
+                        }
+                    });
                     let cached_count = cached.len();
                     models.extend(cached);
 
@@ -308,7 +347,7 @@ pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalo
             catalog.provider_errors.insert(provider_name, error);
         }
     }
-    add_recipes(config, &mut catalog.models);
+    add_recipes(config, &mut catalog.models).await;
     log::debug!(
         "enumerate_local_models: returning {} total models, {} provider errors",
         catalog.models.len(),
@@ -317,25 +356,29 @@ pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalo
     catalog
 }
 
-/// Mark the cached files a ready recipe covers and add the recipe entries, under the configured
-/// provider that runs `llama_cpp`. Saved recipes and catalog copies are read again.
-fn add_recipes(config: &AgentConfig, models: &mut Vec<ModelEntry>) {
+/// Mark the cached files a ready recipe covers and add the recipe entries, under every provider
+/// that runs them (design D14). Saved recipes, the trusted pins and catalog copies are read
+/// again, and the trusted pinned builds are registered as providers.
+async fn add_recipes(config: &AgentConfig, models: &mut Vec<ModelEntry>) {
     let Some(recipes) = config.provider.recipes() else {
         return;
     };
-    let Some(provider) = config.provider.recipe_provider_name() else {
-        return;
-    };
+    let registry = config.provider.plugin_registry();
     recipes.reload();
+    recipes.register_pins(&registry);
+    let providers = recipes.providers(&registry);
     for model in models.iter_mut() {
-        if model.source != "cached" || model.provider != provider {
+        if model.source != "cached" || !model.takes_recipes {
             continue;
         }
+        let Some(fact) = providers.get(&model.provider) else {
+            continue;
+        };
         if let Some((repo, path)) = crate::session::recipes::split_hf_model(&model.model) {
-            model.default_recipe = recipes.default_recipe_for(&provider, repo, path);
+            model.default_recipe = recipes.default_recipe_for(fact, repo, path);
         }
     }
-    models.extend(recipes.entries(&provider));
+    models.extend(recipes.entries(&providers));
 }
 
 // ── Provider-level helpers ────────────────────────────────────────────────────
@@ -393,6 +436,7 @@ async fn fetch_catalog_models(
                 quant: None,
                 recipe: None,
                 default_recipe: None,
+                takes_recipes: false,
             })
             .collect()),
         Err(err) => {
@@ -416,9 +460,13 @@ fn fetch_cached_gguf_models(
 ) -> Vec<ModelEntry> {
     use querymt_provider_common::{canonical_id_from_hf, parse_gguf_metadata};
 
-    if !matches!(factory_name, "llama_cpp" | "mistralrs") {
+    // A patched build (`<base>+<build>`) is listed as its base.
+    let base = querymt_utils::provider_type::provider_base(factory_name);
+    if !matches!(base, "llama_cpp" | "mistralrs") {
         return Vec::new();
     }
+    // Recipes are defined for `llama_cpp` only.
+    let takes_recipes = base == "llama_cpp";
 
     let cached = match list_cached() {
         Ok(cached) => cached,
@@ -463,6 +511,7 @@ fn fetch_cached_gguf_models(
                 quant: Some(metadata.quant),
                 recipe: None,
                 default_recipe: None,
+                takes_recipes,
             }
         })
         .collect()
@@ -495,6 +544,7 @@ async fn fetch_custom_models(config: &AgentConfig, provider: &str) -> Vec<ModelE
                 quant: m.quant,
                 recipe: None,
                 default_recipe: None,
+                takes_recipes: false,
             }
         })
         .collect()
@@ -600,6 +650,7 @@ async fn enumerate_remote_models(mesh: &crate::agent::remote::MeshHandle) -> Vec
                     quant: m.quant,
                     recipe: None,
                     default_recipe: None,
+                    takes_recipes: false,
                 });
             }
         }
@@ -655,6 +706,30 @@ mod tests {
     }
 
     #[test]
+    fn cached_files_under_a_patched_build() {
+        let list = || {
+            Ok(vec![querymt_provider_common::CachedGgufModel {
+                repo: "fixture/demo-GGUF".into(),
+                filename: "demo-Q4_K_M.gguf".into(),
+                path: "demo-Q4_K_M.gguf".into(),
+                size_bytes: 0,
+                modified: std::time::SystemTime::UNIX_EPOCH,
+            }])
+        };
+        let cached = fetch_cached_gguf_models("fubar", "llama_cpp+club3090", list);
+        let [entry] = cached.as_slice() else {
+            panic!("expected one cached model")
+        };
+        assert_eq!(entry.provider, "fubar");
+        assert_eq!(entry.source, "cached");
+        assert!(entry.takes_recipes);
+        // mistralrs has no recipes: its files are listed without the mark.
+        let mrs = fetch_cached_gguf_models("mrs", "mistralrs", list);
+        assert_eq!(mrs.len(), 1);
+        assert!(!mrs[0].takes_recipes);
+    }
+
+    #[test]
     fn dedupe_models_source_priority() {
         let models = vec![
             ModelEntry {
@@ -669,6 +744,7 @@ mod tests {
                 quant: None,
                 recipe: None,
                 default_recipe: None,
+                takes_recipes: false,
             },
             ModelEntry {
                 id: "openai/model-a".into(),
@@ -682,6 +758,7 @@ mod tests {
                 quant: None,
                 recipe: None,
                 default_recipe: None,
+                takes_recipes: false,
             },
             ModelEntry {
                 id: "llama_cpp/model-b".into(),
@@ -695,6 +772,7 @@ mod tests {
                 quant: Some("Q8_0".into()),
                 recipe: None,
                 default_recipe: None,
+                takes_recipes: false,
             },
         ];
 
@@ -720,6 +798,7 @@ mod tests {
             quant: None,
             recipe: None,
             default_recipe: None,
+            takes_recipes: false,
         };
 
         let json = serde_json::to_value(&entry).expect("serialize");
@@ -744,6 +823,7 @@ mod tests {
             quant: None,
             recipe: None,
             default_recipe: None,
+            takes_recipes: false,
         };
 
         let json = serde_json::to_value(&entry).expect("serialize");

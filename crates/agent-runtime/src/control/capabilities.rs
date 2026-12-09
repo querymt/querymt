@@ -113,6 +113,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         "querymt/recipes/add".to_string(),
         "querymt/recipes/remove".to_string(),
         "querymt/recipes/get".to_string(),
+        "querymt/recipes/trustProvider".to_string(),
         "querymt/recipes/download".to_string(),
         "querymt/recipes/cancelDownload".to_string(),
         "querymt/auth/status".to_string(),
@@ -317,6 +318,7 @@ mod tests {
             "add",
             "remove",
             "get",
+            "trustProvider",
             "download",
             "cancelDownload",
         ] {

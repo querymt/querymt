@@ -19,7 +19,7 @@ use typeshare::typeshare;
 use crate::agent::handle::core::ClientNotifier;
 use crate::error::AgentError;
 use crate::model_inventory::ModelInventory;
-use crate::session::recipes::{ActiveDownload, RecipeService};
+use crate::session::recipes::{ActiveDownload, RecipeService, SelectError};
 
 /// The notification a client gets while a recipe downloads.
 pub const DOWNLOAD_PROGRESS_METHOD: &str = "querymt/recipes/downloadProgress";
@@ -44,6 +44,9 @@ pub struct RecipeDownloadProgress {
     pub bytes_per_second: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `provider` while a pinned provider build is fetched, before the recipe's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
 }
 
 impl RecipeDownloadProgress {
@@ -55,6 +58,7 @@ impl RecipeDownloadProgress {
             bytes_total,
             bytes_per_second: None,
             error: None,
+            phase: None,
         }
     }
 }
@@ -102,6 +106,8 @@ pub type FreeSpace = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 #[derive(Clone)]
 pub struct DownloadContext {
     pub service: Arc<RecipeService>,
+    /// The plugin registry pinned provider builds are fetched into.
+    pub plugins: Arc<querymt::plugin::host::PluginRegistry>,
     pub notifier: ClientNotifier,
     pub inventory: ModelInventory,
 }
@@ -168,7 +174,12 @@ impl RecipeDownloads {
     /// Start downloading the missing files of `recipe`. Returns at once.
     pub fn start(&self, ctx: &DownloadContext, recipe: &Recipe) -> Result<StartState, AgentError> {
         let service = &ctx.service;
-        if files::state(recipe, service.cache_root()) == files::State::Ready {
+        // A recipe on a host-added provider needs its pinned artifact first, and only a trusted
+        // one is ever fetched.
+        let pin = service
+            .pin_to_fetch(recipe, &ctx.plugins)
+            .map_err(SelectError::into_agent_error)?;
+        if pin.is_none() && files::state(recipe, service.cache_root()) == files::State::Ready {
             return Ok(StartState::Ready);
         }
         let mut task = lock(&self.task);
@@ -189,6 +200,7 @@ impl RecipeDownloads {
         }
         if recipe.model.size_bytes.is_some()
             && let Some(needed) = service.missing_bytes(recipe)
+            && needed > 0
         {
             let free_space = Arc::clone(&lock(&self.free_space));
             if let Some(free) = free_space(service.cache_root())
@@ -218,7 +230,7 @@ impl RecipeDownloads {
         let ctx = ctx.clone();
         let interval = self.interval;
         *task = Some(tokio::spawn(run_download(
-            ctx, downloader, id, refs, revision, total_hint, interval,
+            ctx, downloader, id, pin, refs, revision, total_hint, interval,
         )));
         Ok(StartState::Downloading)
     }
@@ -249,10 +261,35 @@ impl RecipeDownloads {
     }
 }
 
+/// The first phase of a download for a host-added provider: fetch the pinned artifact, load it
+/// and check the type it reports. `Err` is the text of the failure.
+async fn fetch_pinned_provider(
+    ctx: &DownloadContext,
+    id: &str,
+    entry: &querymt_recipes::provider::TrustedPin,
+    total: Option<u64>,
+) -> Result<(), String> {
+    let mut message = RecipeDownloadProgress::new(id, "downloading", 0, total);
+    message.phase = Some("provider".to_string());
+    ctx.notifier
+        .notify(DOWNLOAD_PROGRESS_METHOD, &message)
+        .await;
+    ctx.service
+        .load_pinned(&ctx.plugins, entry)
+        .await
+        .map(|_| ())
+        .map_err(|error| match error {
+            SelectError::PinUnavailable { message, .. } => message,
+            other => format!("{other:?}"),
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_download(
     ctx: DownloadContext,
     downloader: Arc<dyn Downloader>,
     id: String,
+    pin: Option<querymt_recipes::provider::TrustedPin>,
     refs: Vec<HfFileRef>,
     revision: Option<String>,
     total_hint: Option<u64>,
@@ -293,8 +330,27 @@ async fn run_download(
                 .await;
         }
     };
+    let provider_phase = match &pin {
+        Some(entry) => fetch_pinned_provider(&ctx, &id, entry, total_hint).await,
+        None => Ok(()),
+    };
     let (result, ()) = tokio::join!(
-        downloader.download(refs, revision, total_hint, callback),
+        async {
+            match provider_phase {
+                // The files are fetched only once the provider is fetched and reports the
+                // recipe's type.
+                Ok(()) if refs.is_empty() => Ok(()),
+                Ok(()) => {
+                    downloader
+                        .download(refs, revision, total_hint, callback)
+                        .await
+                }
+                Err(error) => {
+                    drop(callback);
+                    Err(error)
+                }
+            }
+        },
         forward
     );
     // A cancel has already taken the entry (and is aborting this task).
@@ -422,6 +478,7 @@ mod tests {
         agent.config.provider.set_recipes(f.service.clone());
         let ctx = DownloadContext {
             service: f.service.clone(),
+            plugins: agent.config.provider.plugin_registry(),
             notifier: agent.handle.client_notifier(),
             inventory: agent.handle.model_inventory.clone(),
         };
@@ -472,6 +529,95 @@ mod tests {
 
     fn is_final(method: &str, params: &serde_json::Value) -> bool {
         method == DOWNLOAD_PROGRESS_METHOD && params["state"] != "downloading"
+    }
+
+    /// A recipe `p` pinned to the build, saved in the rig's folder; its artifact is trusted
+    /// (and the pin registered as a provider) when `trusted`.
+    fn pinned_recipe(r: &Rig, trusted: bool) -> Recipe {
+        save_typed(&r.f, "p", BUILD, Some(""), "");
+        if trusted {
+            trust_artifact(&r.f, BUILD, querymt_recipes::provider::Trust::Digest);
+            r.f.service.register_pins(&r.ctx.plugins);
+        }
+        r.f.service.store().get("p").unwrap()
+    }
+
+    #[tokio::test]
+    async fn download_fetches_the_pinned_artifact_first() {
+        let mut r = rig().await;
+        let recipe = pinned_recipe(&r, true);
+        let loader = FakeLoader::new(BUILD);
+        r.f.service.set_pin_loader(loader.clone());
+        let mut scripted = Scripted::new(&r.f);
+        scripted.events = vec![(10, Some(20)), (20, Some(20))];
+        scripted.write = vec!["m.gguf".to_string()];
+        let calls = scripted.calls.clone();
+        let downloads =
+            RecipeDownloads::new(Arc::new(scripted), plenty()).with_interval(Duration::ZERO);
+        assert_eq!(
+            downloads.start(&r.ctx, &recipe).unwrap(),
+            StartState::Downloading
+        );
+        let seen = until(&mut r.rx, is_final).await;
+        let progress = progress_of(&seen);
+        assert_eq!(progress[0]["phase"], "provider");
+        assert!(progress[1..].iter().all(|p| p.get("phase").is_none()));
+        assert_eq!(progress.last().unwrap()["state"], "completed");
+        assert_eq!(loader.loads(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The entry is ready, and its support is known now that the build is loaded.
+        let models = crate::model_registry::enumerate_local_catalog(&r.agent.config)
+            .await
+            .models;
+        let entry = models
+            .iter()
+            .find(|m| m.source == "recipe" && m.provider == PINNED_PROVIDER)
+            .expect("the recipe is listed under the pinned provider");
+        let summary = entry.recipe.as_ref().unwrap();
+        assert_eq!(summary.state, "ready");
+        assert_eq!(summary.support, "supported");
+        assert!(summary.pin.as_ref().unwrap().trusted);
+    }
+
+    #[tokio::test]
+    async fn download_for_an_untrusted_pin() {
+        let r = rig().await;
+        let recipe = pinned_recipe(&r, false);
+        let loader = FakeLoader::new(BUILD);
+        r.f.service.set_pin_loader(loader.clone());
+        let scripted = Scripted::new(&r.f);
+        let calls = scripted.calls.clone();
+        let downloads = RecipeDownloads::new(Arc::new(scripted), plenty());
+        let AgentError::RecipeRejected { data, .. } = downloads.start(&r.ctx, &recipe).unwrap_err()
+        else {
+            panic!("expected a rejection");
+        };
+        assert_eq!(data["error"], "provider_not_trusted");
+        assert_eq!(data["artifact"], ARTIFACT);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(loader.loads(), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(r.f.service.active_download().is_none());
+    }
+
+    #[tokio::test]
+    async fn fetched_artifact_reports_another_type() {
+        let mut r = rig().await;
+        let recipe = pinned_recipe(&r, true);
+        r.f.service.set_pin_loader(FakeLoader::new("llama_cpp"));
+        let scripted = Scripted::new(&r.f);
+        let calls = scripted.calls.clone();
+        let downloads = RecipeDownloads::new(Arc::new(scripted), plenty());
+        downloads.start(&r.ctx, &recipe).unwrap();
+        let seen = until(&mut r.rx, is_final).await;
+        let last = progress_of(&seen).last().cloned().unwrap().clone();
+        assert_eq!(last["state"], "failed");
+        let error = last["error"].as_str().unwrap();
+        assert!(
+            error.contains(BUILD) && error.contains("llama_cpp"),
+            "{error}"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "no file is downloaded");
     }
 
     #[tokio::test]
@@ -600,7 +746,7 @@ mod tests {
             .expect("completed was sent");
         assert_eq!(methods.last().unwrap().0, "querymt/models/changed");
         assert!(completed < methods.len() - 1);
-        let summary = r.f.service.entries("llama_cpp").remove(0).recipe.unwrap();
+        let summary = r.f.service.entries(&llama()).remove(0).recipe.unwrap();
         assert_eq!(summary.state, "ready");
     }
 
@@ -616,7 +762,7 @@ mod tests {
         let last = progress_of(&seen).pop().unwrap().clone();
         assert_eq!(last["state"], "failed");
         assert!(last["error"].as_str().unwrap().contains("m.gguf"));
-        let summary = r.f.service.entries("llama_cpp").remove(0).recipe.unwrap();
+        let summary = r.f.service.entries(&llama()).remove(0).recipe.unwrap();
         assert_eq!(summary.state, "missing");
     }
 
@@ -639,7 +785,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let summary = r.f.service.entries("llama_cpp").remove(0).recipe.unwrap();
+        let summary = r.f.service.entries(&llama()).remove(0).recipe.unwrap();
         assert_eq!(summary.state, "downloading");
         assert_eq!(summary.download.unwrap().bytes_done, 40);
     }
@@ -657,7 +803,7 @@ mod tests {
         assert!(downloads.cancel(&r.ctx, "a").await);
         let seen = until(&mut r.rx, is_final).await;
         assert_eq!(progress_of(&seen).pop().unwrap()["state"], "cancelled");
-        let summary = r.f.service.entries("llama_cpp").remove(0).recipe.unwrap();
+        let summary = r.f.service.entries(&llama()).remove(0).recipe.unwrap();
         assert_eq!(summary.state, "missing");
         // No more files arrive, and a download of any recipe is accepted again.
         tokio::time::sleep(Duration::from_millis(50)).await;

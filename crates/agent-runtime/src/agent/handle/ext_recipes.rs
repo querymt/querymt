@@ -11,7 +11,7 @@ use super::utils::ext_json_response;
 use super::*;
 use crate::agent::recipe_downloads::DownloadContext;
 use crate::error::AgentError;
-use crate::session::recipes::{RecipeService, SelectError};
+use crate::session::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
 
 #[derive(serde::Deserialize)]
 struct ReferenceParams {
@@ -24,6 +24,13 @@ struct AddParams {
     digest: String,
     #[serde(default)]
     replace: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct TrustParams {
+    artifact: String,
+    #[serde(default)]
+    confirm: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -121,6 +128,7 @@ impl LocalAgentHandle {
     fn download_context(&self, service: Arc<RecipeService>) -> DownloadContext {
         DownloadContext {
             service,
+            plugins: self.config.provider.plugin_registry(),
             notifier: self.client_notifier(),
             inventory: self.model_inventory.clone(),
         }
@@ -153,11 +161,45 @@ impl LocalAgentHandle {
         }
     }
 
+    /// The providers `recipe` runs on, as `targets`, and the `problem` when there are none.
+    fn recipe_targets(&self, service: &RecipeService, recipe: &Recipe) -> (Value, Option<String>) {
+        let registry = self.config.provider.plugin_registry();
+        let providers = service.providers(&registry);
+        let targets = service.targets_of(recipe, &providers);
+        let list: Vec<Value> = targets
+            .iter()
+            .map(|target| {
+                let support =
+                    querymt_recipes::provider::support(recipe, None, target.fact.schema.as_ref());
+                let mut entry = json!({
+                    "provider": target.fact.name,
+                    "model_id": recipe.model_id(&target.fact.name, None),
+                    "support": support.as_str(),
+                });
+                let object = entry.as_object_mut().expect("an object");
+                if let Some(reason) = support.reason() {
+                    object.insert("support_reason".into(), json!(reason));
+                }
+                if let Some(pin) = &target.pin {
+                    object.insert("pin".into(), json!(pin));
+                }
+                entry
+            })
+            .collect();
+        let problem = targets.is_empty().then(|| {
+            format!(
+                "no provider of type `{}` is set up; add a provider whose plugin reports it",
+                recipe.provider.factory
+            )
+        });
+        (Value::Array(list), problem)
+    }
+
     /// What a preview and a get return about `recipe`.
     fn recipe_detail(&self, service: &RecipeService, recipe: &Recipe, origin: &str) -> Value {
         let fit = service.fit_of(recipe);
         let saved = service.store().get(&recipe.id);
-        let provider = self.config.provider.recipe_provider_name();
+        let (targets, problem) = self.recipe_targets(service, recipe);
         let mut out = json!({
             "recipe": recipe_json(recipe),
             "digest": recipe.digest,
@@ -166,6 +208,7 @@ impl LocalAgentHandle {
             "state": service.state_text(recipe),
             "saved": saved.as_ref().is_some_and(|s| s.digest == recipe.digest),
             "saved_conflict": saved.as_ref().is_some_and(|s| s.digest != recipe.digest),
+            "targets": targets,
         });
         let object = out.as_object_mut().expect("an object");
         if let Some(reason) = fit.reason() {
@@ -174,18 +217,8 @@ impl LocalAgentHandle {
         if let Some(bytes) = service.missing_bytes(recipe) {
             object.insert("missing_bytes".into(), json!(bytes));
         }
-        match provider {
-            Some(provider) => {
-                object.insert("model_id".into(), json!(recipe.model_id(&provider, None)));
-            }
-            None => {
-                object.insert(
-                    "problem".into(),
-                    json!(
-                        "the llama.cpp provider is not set up; add a provider that runs llama_cpp"
-                    ),
-                );
-            }
+        if let Some(problem) = problem {
+            object.insert("problem".into(), json!(problem));
         }
         out
     }
@@ -233,16 +266,48 @@ impl LocalAgentHandle {
         }
         service.reload();
         self.model_inventory.invalidate_local().await;
-        let model_id = self
-            .config
-            .provider
-            .recipe_provider_name()
-            .map(|provider| recipe.model_id(&provider, None));
-        ext_json_response(&json!({
+        let (targets, problem) = self.recipe_targets(&service, &recipe);
+        let mut out = json!({
             "id": recipe.id,
-            "model_id": model_id,
+            "targets": targets,
             "state": service.state_text(&recipe),
-        }))
+        });
+        if let Some(problem) = problem {
+            out["problem"] = json!(problem);
+        }
+        ext_json_response(&out)
+    }
+
+    pub(super) async fn handle_ext_recipes_trust_provider(
+        &self,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        let params: TrustParams = params(&req)?;
+        let service = self.recipe_service()?;
+        let registry = self.config.provider.plugin_registry();
+        match service
+            .trust_pin(&registry, &params.artifact, params.confirm)
+            .await
+        {
+            TrustOutcome::Trusted(trust) => {
+                self.model_inventory.invalidate_local().await;
+                ext_json_response(&json!({"artifact": params.artifact, "trust": trust.as_str()}))
+            }
+            TrustOutcome::NeedsConfirmation(confirmation) => Err(rejected(
+                confirmation.describe(),
+                confirmation_data(&confirmation),
+            )),
+            TrustOutcome::UnknownArtifact => Err(rejected(
+                format!(
+                    "no saved or catalog recipe pins `{}`; add the recipe first",
+                    params.artifact
+                ),
+                json!({"error": "unknown_artifact", "artifact": params.artifact}),
+            )),
+            TrustOutcome::NotSaved(cause) => Err(Error::from(AgentError::Provider(format!(
+                "could not record the trust: {cause}"
+            )))),
+        }
     }
 
     pub(super) async fn handle_ext_recipes_get(
@@ -342,7 +407,7 @@ mod tests {
     use crate::send_agent::SendAgent;
     use crate::session::recipes::RecipeService;
     use crate::session::recipes::select_tests::Recording;
-    use crate::session::recipes::test_support::{self, REPO, document};
+    use crate::session::recipes::test_support::{self, REPO, document, llama};
     use crate::test_utils::TestAgent;
 
     const URL: &str = "https://example.com/qwen4.toml";
@@ -447,7 +512,8 @@ mod tests {
         assert_eq!(result["recipe"]["sets"]["n_ctx"], 131072);
         assert_eq!(result["origin"], "example.com");
         assert_eq!(result["saved"], false);
-        assert_eq!(result["model_id"], "llama_cpp/recipe:qwen4");
+        assert_eq!(result["targets"][0]["provider"], "llama_cpp");
+        assert_eq!(result["targets"][0]["model_id"], "llama_cpp/recipe:qwen4");
         assert!(result["digest"].as_str().is_some_and(|d| !d.is_empty()));
         assert!(!rig.service.dir().join("qwen4.toml").exists());
     }
@@ -479,8 +545,13 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(result.get("model_id").is_none());
-        assert!(result["problem"].as_str().unwrap().contains("llama.cpp"));
+        assert_eq!(result["targets"], serde_json::json!([]));
+        assert!(
+            result["problem"]
+                .as_str()
+                .unwrap()
+                .contains("no provider of type `llama_cpp` is set up")
+        );
     }
 
     #[tokio::test]
@@ -501,9 +572,165 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(result["model_id"], "llama_cpp/recipe:qwen4");
+        assert_eq!(result["targets"][0]["model_id"], "llama_cpp/recipe:qwen4");
+        assert!(result.get("model_id").is_none());
         assert!(rig.service.store().get("qwen4").is_some());
         rig.models_changed().await;
+    }
+
+    #[tokio::test]
+    async fn targets_of_a_recipe_two_providers_run() {
+        let rig = rig(true).await;
+        rig.agent
+            .config
+            .provider
+            .plugin_registry()
+            .register_static_as(
+                "fubar",
+                Arc::new(test_support::Typed::new(
+                    "llama_cpp",
+                    test_support::OPEN_SCHEMA,
+                )),
+            );
+        rig.serve("qwen4-q4", "");
+        let result = rig
+            .call(
+                "querymt/recipes/preview",
+                serde_json::json!({"reference": URL}),
+            )
+            .await
+            .unwrap();
+        let ids: Vec<&str> = result["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["model_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["fubar/recipe:qwen4-q4", "llama_cpp/recipe:qwen4-q4"]);
+        assert!(result.get("problem").is_none());
+    }
+
+    fn pinned(rig: &Rig, extra: &str) {
+        let recipe = querymt_recipes::document::Recipe::parse(&test_support::typed_document(
+            "qwen4-dspark",
+            test_support::BUILD,
+            Some(extra),
+            "",
+        ))
+        .unwrap();
+        rig.service.store().save(&recipe, true).unwrap();
+        rig.service.reload();
+    }
+
+    #[tokio::test]
+    async fn targets_of_a_pinned_recipe() {
+        let rig = rig(false).await;
+        pinned(&rig, "");
+        let result = rig
+            .call(
+                "querymt/recipes/get",
+                serde_json::json!({"id": "qwen4-dspark"}),
+            )
+            .await
+            .unwrap();
+        let targets = result["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(
+            targets[0]["model_id"],
+            format!("{}/recipe:qwen4-dspark", test_support::PINNED_PROVIDER)
+        );
+        assert_eq!(targets[0]["pin"]["artifact"], test_support::ARTIFACT);
+        assert_eq!(targets[0]["pin"]["trusted"], false);
+    }
+
+    fn checker(
+        rig: &Rig,
+        host: querymt_recipes::provider::SignatureResult,
+        named: querymt_recipes::provider::SignatureResult,
+    ) {
+        rig.service
+            .set_signature_checker(test_support::FakeChecker::new(host, named));
+    }
+
+    #[tokio::test]
+    async fn trust_without_confirmation() {
+        use querymt_recipes::provider::SignatureResult::*;
+        let mut rig = rig(false).await;
+        pinned(&rig, "");
+        checker(&rig, Verified, NotVerified);
+        let result = rig
+            .call(
+                "querymt/recipes/trustProvider",
+                serde_json::json!({"artifact": test_support::ARTIFACT}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["trust"], "host-signer");
+        assert!(rig.service.pins().is_trusted(test_support::ARTIFACT));
+        rig.models_changed().await;
+    }
+
+    #[tokio::test]
+    async fn confirmation_required() {
+        use querymt_recipes::provider::SignatureResult::*;
+        let rig = rig(false).await;
+        pinned(&rig, "signer = \"acme/llama-build\"\n");
+        checker(&rig, NotVerified, Verified);
+        let error = rig
+            .call(
+                "querymt/recipes/trustProvider",
+                serde_json::json!({"artifact": test_support::ARTIFACT}),
+            )
+            .await
+            .unwrap_err();
+        let data = error_data(&error);
+        assert_eq!(data["error"], "provider_confirmation_required");
+        assert_eq!(data["signature"], "verified");
+        assert_eq!(data["signed_by"], "acme/llama-build");
+        assert_eq!(data["artifact"], test_support::ARTIFACT);
+        assert!(!rig.service.pins().is_trusted(test_support::ARTIFACT));
+    }
+
+    #[tokio::test]
+    async fn trust_after_confirmation() {
+        use querymt_recipes::provider::SignatureResult::*;
+        let rig = rig(false).await;
+        pinned(&rig, "");
+        checker(&rig, NotVerified, NotVerified);
+        let result = rig
+            .call(
+                "querymt/recipes/trustProvider",
+                serde_json::json!({"artifact": test_support::ARTIFACT, "confirm": true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["trust"], "digest");
+        assert!(rig.service.pins().is_trusted(test_support::ARTIFACT));
+        // The trusted artifact is a provider now.
+        assert_eq!(
+            rig.agent
+                .config
+                .provider
+                .plugin_registry()
+                .list_added_provider_names(),
+            [test_support::PINNED_PROVIDER]
+        );
+    }
+
+    #[tokio::test]
+    async fn artifact_no_recipe_pins() {
+        use querymt_recipes::provider::SignatureResult::*;
+        let rig = rig(false).await;
+        checker(&rig, Verified, Verified);
+        let error = rig
+            .call(
+                "querymt/recipes/trustProvider",
+                serde_json::json!({"artifact": test_support::ARTIFACT, "confirm": true}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error_data(&error)["error"], "unknown_artifact");
+        assert!(rig.service.pins().entries().is_empty());
     }
 
     #[tokio::test]
@@ -596,7 +823,7 @@ mod tests {
             .unwrap();
         let left: Vec<String> = rig
             .service
-            .entries("llama_cpp")
+            .entries(&llama())
             .into_iter()
             .map(|e| e.id)
             .collect();
