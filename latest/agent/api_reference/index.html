@@ -2359,6 +2359,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#rename-a-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rename a session
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#session-plans-in-sessionlist" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3827,23 +3838,33 @@ For remote sessions the same owner request supplies both status and excerpts.</p
 <li><strong>Load and replay.</strong> <code>session/load</code> replays one materialized <code>subagent_update</code> per child, before the history that references it, and the failed status at the point where the journal recorded the failure. Load snapshots carry the latest update of every child in <code>subagentUpdates</code>, including the live state of delegations that are still running, and, in <code>delegateToolCallUpdates</code>, the latest stage <code>tool_call_update</code> of every delegation that has a delegate tool call but no child yet and has not ended (empty when there is none; absent in snapshots of older agents). Replayed history does not carry that stage: the journal never records <code>queued</code>. The snapshot still carries <code>delegationUpdates</code> and the <code>querymt/session/delegationUpdate</code> notification is still sent alongside, until both are removed in the release that switches the desktop client.</li>
 </ul>
 <p>Clients without the capability receive no <code>subagent_update</code>, no session reference and no failed status update. They still receive the delegate tool call and the child session's events.</p>
+<h3 id="rename-a-session">Rename a session</h3>
+<p>Use <code>qmacp set-title SESSION_ID TITLE</code> to rename a local session or <code>qmacp set-title SESSION_ID --reset</code> to clear its saved name.</p>
+<p>Call <code>_querymt/capabilities</code> and check <code>methods</code> for <code>querymt/session/setTitle</code> (without a leading underscore). Naming stores advertise it on both stdio and WebSocket. The request uses the leading underscore:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-38-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1"></a><span class="p">{</span><span class="nt">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="nt">"id"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"method"</span><span class="p">:</span><span class="s2">"_querymt/session/setTitle"</span><span class="p">,</span><span class="nt">"params"</span><span class="p">:{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="s2">"session-id"</span><span class="p">,</span><span class="nt">"title"</span><span class="p">:</span><span class="s2">"  Build investigation  "</span><span class="p">}}</span>
+</code></pre></div></td></tr></table></div>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-39-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1"></a><span class="p">{</span><span class="nt">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="nt">"id"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"result"</span><span class="p">:{</span><span class="nt">"title"</span><span class="p">:</span><span class="s2">"Build investigation"</span><span class="p">,</span><span class="nt">"updatedAt"</span><span class="p">:</span><span class="s2">"2026-01-02T03:04:05Z"</span><span class="p">}}</span>
+</code></pre></div></td></tr></table></div>
+<p>Both parameters are required. <code>sessionId</code> must be a non-blank string. A title is plain text: it must contain 1–80 Unicode scalar values after trimming, and any control character or line separator (including U+2028/U+2029) is rejected even at the edges. Send <code>"title": null</code> to reset. The result always includes the committed effective title (the saved name, the original initial-intent display fallback, or <code>null</code>) and its persisted RFC 3339 <code>updatedAt</code>.</p>
+<p>The local owner performs the write, using any existing profile binding, without opening the transcript or calling a model. Invalid params return <code>-32602</code>; an unknown session returns <code>-32002</code>; an unsupported store returns <code>-32601</code>. Remote bookmarks and conflicting local/remote IDs are rejected with <code>error.data.code</code> of <code>title_remote_session</code> or <code>title_location_conflict</code> respectively. Connect directly to the owner to rename a remote session. A storage failure returns <code>title_storage_error</code> and emits no title update.</p>
+<p>Attached clients receive the committed <code>title</code> and <code>updatedAt</code> in a <code>session_info_update</code>. An omitted title in other updates leaves it unchanged; an explicit <code>null</code> clears it. On naming stores, local <code>session/load</code> responds with <code>_meta.title</code> and <code>_meta.updatedAt</code> outside the typed history snapshot. If replay already includes a metadata patch, that patch uses persisted values; a load does not add a patch to a journal without one.</p>
 <h3 id="session-plans-in-sessionlist">Session plans in <code>session/list</code></h3>
 <p>A session picker can show each session's todo progress without loading the session. <code>session/list</code> entries for local sessions carry the session's current plans under the top-level <code>_meta</code> key <code>querymt/plans</code>, an array of ACP plan content objects. Today it holds one <code>items</code> plan, the todo list:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-38-1">1</a></span>
-<span class="normal"><a href="#__codelineno-38-2">2</a></span>
-<span class="normal"><a href="#__codelineno-38-3">3</a></span>
-<span class="normal"><a href="#__codelineno-38-4">4</a></span>
-<span class="normal"><a href="#__codelineno-38-5">5</a></span>
-<span class="normal"><a href="#__codelineno-38-6">6</a></span>
-<span class="normal"><a href="#__codelineno-38-7">7</a></span>
-<span class="normal"><a href="#__codelineno-38-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1"></a><span class="p">{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
-<a id="__codelineno-38-2" name="__codelineno-38-2"></a><span class="w"> </span><span class="nt">"_meta"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-38-3" name="__codelineno-38-3"></a><span class="w">   </span><span class="nt">"querymt/plans"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-38-4" name="__codelineno-38-4"></a><span class="w">     </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"items"</span><span class="p">,</span><span class="w"> </span><span class="nt">"planId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"querymt-todos"</span><span class="p">,</span>
-<a id="__codelineno-38-5" name="__codelineno-38-5"></a><span class="w">      </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Add table"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"high"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">},</span>
-<a id="__codelineno-38-6" name="__codelineno-38-6"></a><span class="w">                  </span><span class="p">{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Wire list query"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"medium"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"in_progress"</span><span class="p">}]}</span>
-<a id="__codelineno-38-7" name="__codelineno-38-7"></a><span class="w">   </span><span class="p">]</span>
-<a id="__codelineno-38-8" name="__codelineno-38-8"></a><span class="w"> </span><span class="p">}}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-40-1">1</a></span>
+<span class="normal"><a href="#__codelineno-40-2">2</a></span>
+<span class="normal"><a href="#__codelineno-40-3">3</a></span>
+<span class="normal"><a href="#__codelineno-40-4">4</a></span>
+<span class="normal"><a href="#__codelineno-40-5">5</a></span>
+<span class="normal"><a href="#__codelineno-40-6">6</a></span>
+<span class="normal"><a href="#__codelineno-40-7">7</a></span>
+<span class="normal"><a href="#__codelineno-40-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1"></a><span class="p">{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
+<a id="__codelineno-40-2" name="__codelineno-40-2"></a><span class="w"> </span><span class="nt">"_meta"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-40-3" name="__codelineno-40-3"></a><span class="w">   </span><span class="nt">"querymt/plans"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-40-4" name="__codelineno-40-4"></a><span class="w">     </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"items"</span><span class="p">,</span><span class="w"> </span><span class="nt">"planId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"querymt-todos"</span><span class="p">,</span>
+<a id="__codelineno-40-5" name="__codelineno-40-5"></a><span class="w">      </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Add table"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"high"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">},</span>
+<a id="__codelineno-40-6" name="__codelineno-40-6"></a><span class="w">                  </span><span class="p">{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Wire list query"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"medium"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"in_progress"</span><span class="p">}]}</span>
+<a id="__codelineno-40-7" name="__codelineno-40-7"></a><span class="w">   </span><span class="p">]</span>
+<a id="__codelineno-40-8" name="__codelineno-40-8"></a><span class="w"> </span><span class="p">}}</span>
 </code></pre></div></td></tr></table></div>
 <ul>
 <li><strong>Same entries as <code>plan_update</code>.</strong> The entries are what a <code>plan_update</code> for the same todo list carries: same order, <code>content</code>, <code>priority</code> and <code>status</code>. <code>cancelled</code> todos and todos with an unknown status are left out.</li>
@@ -3911,52 +3932,52 @@ For remote sessions the same owner request supplies both status and excerpts.</p
 <p><strong><code>querymt/session/toolsChanged</code>.</strong> A notification with params <code>{ "session_id": "…" }</code>, sent to every client of the session (the event behind it, <code>tools_changed</code>, is ephemeral). It is a hint to read the inventory again, and it may repeat for one change. It is sent when a <code>session/resume</code> changed the session's MCP servers, when one of its MCP servers announced a changed tool list and the new list was read (no prompt needed), and when a turn offers a different tool set than the session's previous turn (the first turn after the session was started or loaded has no previous set and sends none). It is not sent for a resume that changed no server or for a turn that offers the same tools as the previous one.</p>
 <h2 id="remotemesh-api">Remote/Mesh API</h2>
 <h3 id="mesh-configuration">Mesh Configuration</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-39-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-39-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-39-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-39-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-39-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-39-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-39-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-39-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-39-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-39-10">10</a></span>
-<span class="normal"><a href="#__codelineno-39-11">11</a></span>
-<span class="normal"><a href="#__codelineno-39-12">12</a></span>
-<span class="normal"><a href="#__codelineno-39-13">13</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">MeshConfig</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-39-2" name="__codelineno-39-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">listen</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-39-3" name="__codelineno-39-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">discovery</span><span class="p">:</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="p">,</span>
-<a id="__codelineno-39-4" name="__codelineno-39-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">bootstrap_peers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-39-5" name="__codelineno-39-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">directory</span><span class="p">:</span><span class="w"> </span><span class="nc">DirectoryMode</span><span class="p">,</span>
-<a id="__codelineno-39-6" name="__codelineno-39-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">request_timeout</span><span class="p">:</span><span class="w"> </span><span class="nc">Duration</span><span class="p">,</span>
-<a id="__codelineno-39-7" name="__codelineno-39-7"></a><span class="p">}</span>
-<a id="__codelineno-39-8" name="__codelineno-39-8"></a>
-<a id="__codelineno-39-9" name="__codelineno-39-9"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-39-10" name="__codelineno-39-10"></a><span class="w">    </span><span class="n">Mdns</span><span class="p">,</span>
-<a id="__codelineno-39-11" name="__codelineno-39-11"></a><span class="w">    </span><span class="n">Kademlia</span><span class="p">,</span>
-<a id="__codelineno-39-12" name="__codelineno-39-12"></a><span class="w">    </span><span class="nb">None</span><span class="p">,</span>
-<a id="__codelineno-39-13" name="__codelineno-39-13"></a><span class="p">}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-41-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-41-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-41-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-41-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-41-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-41-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-41-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-41-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-41-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-41-10">10</a></span>
+<span class="normal"><a href="#__codelineno-41-11">11</a></span>
+<span class="normal"><a href="#__codelineno-41-12">12</a></span>
+<span class="normal"><a href="#__codelineno-41-13">13</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">MeshConfig</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-41-2" name="__codelineno-41-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">listen</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-41-3" name="__codelineno-41-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">discovery</span><span class="p">:</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="p">,</span>
+<a id="__codelineno-41-4" name="__codelineno-41-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">bootstrap_peers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-41-5" name="__codelineno-41-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">directory</span><span class="p">:</span><span class="w"> </span><span class="nc">DirectoryMode</span><span class="p">,</span>
+<a id="__codelineno-41-6" name="__codelineno-41-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">request_timeout</span><span class="p">:</span><span class="w"> </span><span class="nc">Duration</span><span class="p">,</span>
+<a id="__codelineno-41-7" name="__codelineno-41-7"></a><span class="p">}</span>
+<a id="__codelineno-41-8" name="__codelineno-41-8"></a>
+<a id="__codelineno-41-9" name="__codelineno-41-9"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-41-10" name="__codelineno-41-10"></a><span class="w">    </span><span class="n">Mdns</span><span class="p">,</span>
+<a id="__codelineno-41-11" name="__codelineno-41-11"></a><span class="w">    </span><span class="n">Kademlia</span><span class="p">,</span>
+<a id="__codelineno-41-12" name="__codelineno-41-12"></a><span class="w">    </span><span class="nb">None</span><span class="p">,</span>
+<a id="__codelineno-41-13" name="__codelineno-41-13"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="remote-session">Remote Session</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-40-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-40-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-40-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-40-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-40-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-40-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-40-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-40-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-40-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-40-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-40-2" name="__codelineno-40-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-40-3" name="__codelineno-40-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">session_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-40-4" name="__codelineno-40-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">agent_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-40-5" name="__codelineno-40-5"></a><span class="p">}</span>
-<a id="__codelineno-40-6" name="__codelineno-40-6"></a>
-<a id="__codelineno-40-7" name="__codelineno-40-7"></a><span class="k">impl</span><span class="w"> </span><span class="n">RemoteSession</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-40-8" name="__codelineno-40-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">create</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">config</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-40-9" name="__codelineno-40-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">attach</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">remote</span><span class="p">:</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">AgentSession</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-40-10" name="__codelineno-40-10"></a><span class="p">}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-42-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-42-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-42-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-42-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-42-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-42-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-42-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-42-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-42-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-42-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-42-2" name="__codelineno-42-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-42-3" name="__codelineno-42-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">session_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-42-4" name="__codelineno-42-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">agent_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-42-5" name="__codelineno-42-5"></a><span class="p">}</span>
+<a id="__codelineno-42-6" name="__codelineno-42-6"></a>
+<a id="__codelineno-42-7" name="__codelineno-42-7"></a><span class="k">impl</span><span class="w"> </span><span class="n">RemoteSession</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-42-8" name="__codelineno-42-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">create</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">config</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-42-9" name="__codelineno-42-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">attach</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">remote</span><span class="p">:</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">AgentSession</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-42-10" name="__codelineno-42-10"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h2 id="examples">Examples</h2>
 <p>See <code>examples/</code> directory for complete usage examples:</p>
