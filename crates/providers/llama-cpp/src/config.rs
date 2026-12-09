@@ -310,9 +310,11 @@ pub struct LlamaCppConfig {
     /// configured `override_tensor` entries, and cannot be combined with
     /// `cpu_moe = true`. Changing it reloads the model.
     pub n_cpu_moe: Option<u32>,
-    /// Bypass the host buffer type (llama.cpp `--no-host`). Host weights then
-    /// stay pageable instead of pinned, so uploads to the GPU are slower; useful
-    /// to leave memory unpinned. Unset keeps llama.cpp's default (off). Applies
+    /// Bypass the host buffer type (llama.cpp `--no-host`) and the MoE cache's
+    /// automatic registration of memory-mapped experts. Host weights are then not
+    /// pinned for GPU transfer, so uploads to the GPU are slower. It does not
+    /// cancel explicit locking: an mlock `load_mode` still locks host memory in
+    /// RAM. Unset keeps llama.cpp's default (off). Applies
     /// to the target and to an MTP sidecar model. Changing it reloads the model.
     pub no_host: Option<bool>,
     /// GPU cache, in MiB, for MoE expert weights kept in host memory (llama.cpp
@@ -324,7 +326,10 @@ pub struct LlamaCppConfig {
     /// experts exceed 1.2x the available memory, missing experts are read from
     /// the GGUF file with direct I/O (Linux and Windows; there is no option
     /// for it, `LLAMA_MOE_CACHE_DIRECT_IO=0|1` in the environment forces it).
-    /// A cache too small for one batch's experts in a layer fails the load.
+    /// A cache too small for one token's experts in a layer fails when a
+    /// context is created (during the load when `fit` runs, since the fit
+    /// creates one; otherwise when the first context is). A batch whose distinct
+    /// experts in a layer exceed the cache bypasses the cache for that layer.
     pub moe_cache_mib: Option<u32>,
     /// Share, 0.0 to 1.0, of MoE cache misses computed on the CPU instead of
     /// uploaded (llama.cpp `--moe-cache-cpu-share`). Unset keeps llama.cpp's
@@ -472,15 +477,17 @@ impl CpuExperts {
     }
 
     /// Tensor-name patterns to place in the CPU buffer type, as llama.cpp's `-cmoe` and
-    /// `-ncmoe` build them.
-    pub(crate) fn patterns(self) -> Vec<String> {
-        match self {
-            Self::None => Vec::new(),
-            Self::All => vec![FFN_EXPS_REGEX.to_owned()],
-            Self::FirstLayers(n) => (0..n)
-                .map(|layer| format!(r"blk\.{layer}{FFN_EXPS_REGEX}"))
-                .collect(),
-        }
+    /// `-ncmoe` build them. Lazy, so the caller's override limit stops an oversized
+    /// `n_cpu_moe` before its patterns are built.
+    pub(crate) fn patterns(self) -> impl Iterator<Item = String> {
+        let (all, first_layers) = match self {
+            Self::None => (false, 0),
+            Self::All => (true, 0),
+            Self::FirstLayers(n) => (false, n),
+        };
+        all.then(|| FFN_EXPS_REGEX.to_owned())
+            .into_iter()
+            .chain((0..first_layers).map(|layer| format!(r"blk\.{layer}{FFN_EXPS_REGEX}")))
     }
 }
 
@@ -1299,10 +1306,13 @@ moe_cache_mib = 3000
 
     #[test]
     fn cpu_experts_expand_like_llama_cpp() {
-        assert!(CpuExperts::None.patterns().is_empty());
-        assert_eq!(CpuExperts::All.patterns(), [FFN_EXPS_REGEX]);
+        assert_eq!(CpuExperts::None.patterns().count(), 0);
         assert_eq!(
-            CpuExperts::FirstLayers(2).patterns(),
+            CpuExperts::All.patterns().collect::<Vec<_>>(),
+            [FFN_EXPS_REGEX]
+        );
+        assert_eq!(
+            CpuExperts::FirstLayers(2).patterns().collect::<Vec<_>>(),
             [
                 r"blk\.0\.ffn_(up|down|gate|gate_up)_(ch|)exps",
                 r"blk\.1\.ffn_(up|down|gate|gate_up)_(ch|)exps",

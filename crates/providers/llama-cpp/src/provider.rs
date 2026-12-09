@@ -31,6 +31,7 @@ use querymt_provider_common::{
     download_hf_first_part_sync, download_hf_model_sync, parse_file_ref, parse_model_ref,
     resolve_hf_model, split_parts, terminal_progress, validate_hf_tag,
 };
+use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -100,7 +101,6 @@ impl LoadOptions {
             return Ok(params);
         }
         let buffer_types = llama_cpp_2::buffer_types();
-        let experts = self.cpu_experts.patterns();
         let expert_option = self.cpu_experts.option_name();
         let user = self
             .override_tensor
@@ -109,14 +109,18 @@ impl LoadOptions {
             .map(|(index, (pattern, buffer))| {
                 (
                     format!("override_tensor[{index}]"),
-                    pattern.as_str(),
+                    Cow::Borrowed(pattern.as_str()),
                     buffer.as_str(),
                 )
             });
-        let generated = experts
-            .iter()
-            .map(|pattern| (expert_option.to_owned(), pattern.as_str(), "CPU"));
+        // Lazy: `add_buft_override` rejects the entry past llama.cpp's limit, so an oversized
+        // `n_cpu_moe` never builds more patterns than that.
+        let generated = self
+            .cpu_experts
+            .patterns()
+            .map(|pattern| (expert_option.to_owned(), Cow::Owned(pattern), "CPU"));
         for (label, pattern, buffer) in user.chain(generated) {
+            let pattern: &str = &pattern;
             let Some((_, buft)) = buffer_types
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(buffer))
@@ -2282,7 +2286,7 @@ mod tests {
         use crate::config::CpuExperts;
         use querymt::error::LLMError;
         let Err(LLMError::InvalidRequest(message)) =
-            params_with(&cpu_experts(CpuExperts::FirstLayers(100_000)))
+            params_with(&cpu_experts(CpuExperts::FirstLayers(u32::MAX)))
         else {
             panic!("expected an InvalidRequest error");
         };
