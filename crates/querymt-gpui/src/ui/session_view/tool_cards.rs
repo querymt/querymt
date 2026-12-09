@@ -1280,8 +1280,9 @@ fn counted_noun(n: usize, one: &str, many: &str) -> String {
 pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx) -> Div {
     let p = &rc.p;
     let tree = paths.root.is_some();
-    // A row of a flat list holds about three names.
-    let max = rc.density.output_lines() * if tree { 1 } else { 3 };
+    // A row of a flat list holds about three names. A tree has no line
+    // limit: its folds keep it short.
+    let max = rc.density.output_lines() * 3;
     let mut left = line_cap(&call.id, max, rc);
     let total = paths.entries.len();
     let mut list = v_flex()
@@ -1290,20 +1291,59 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
         .debug_selector(|| "path-list".into());
     let mut folders = 0;
     if tree {
-        for (ix, entry) in paths.entries.iter().take(left).enumerate() {
+        let rows = visible_tree(paths, |key| {
+            rc.expanded.contains(&ls_open_key(&call.id, key))
+        });
+        for row in rows {
+            let entry = &paths.entries[row.ix];
+            let chevron: AnyElement = if entry.dir {
+                kit::icon(
+                    if row.open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    },
+                    12.,
+                    p.dim,
+                )
+                .into_any_element()
+            } else {
+                div().flex_none().w(px(12.)).into_any_element()
+            };
+            let key = row.key.clone();
             list = list.child(
                 h_flex()
-                    .id(SharedString::from(format!("path-{}-{ix}", call.id)))
-                    .gap_1p5()
+                    .id(SharedString::from(format!("path-{}-{}", call.id, row.ix)))
+                    .debug_selector({
+                        let key = row.key.clone();
+                        move || format!("ls-{key}")
+                    })
+                    .gap_1()
                     .pl(rems(1.0 * entry.depth as f32))
+                    .child(chevron)
                     .child(kit::icon(file_icon(&entry.path, entry.dir), 13., p.dim))
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
+                            .pl_0p5()
                             .text_color(if entry.dir { p.muted } else { p.text })
                             .child(entry.path.clone()),
-                    ),
+                    )
+                    .when(entry.dir, |el| {
+                        let weak = rc.weak.clone();
+                        let toggle = ls_open_key(&call.id, &key);
+                        el.cursor_pointer()
+                            .hover(|s| s.opacity(0.85))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.dim)
+                                    .opacity(0.7)
+                                    .child(row.children.to_string()),
+                            )
+                            .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx))
+                    }),
             );
         }
         folders = paths.entries.iter().filter(|e| e.dir).count();
@@ -1388,12 +1428,15 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
     if folders > 0 {
         parts.push(counted_noun(folders, "folder", "folders"));
     }
-    if paths.truncated {
+    // A tree stops at the tool's entry limit, which says nothing the user can
+    // act on; a cut glob list means a narrower pattern would show more.
+    let cut = paths.truncated && !tree;
+    if cut {
         parts.push("truncated".into());
     }
     let summary = div()
         .debug_selector(|| "path-summary".into())
-        .when(paths.truncated, |el| el.text_color(p.warn))
+        .when(cut, |el| el.text_color(p.warn))
         .child(parts.join(" · "));
     let body: AnyElement = if total == 0 {
         flat_note("No files.", p).into_any_element()
@@ -1406,8 +1449,69 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
     v_flex()
         .w_full()
         .child(body)
-        .children(more_lines(&call.id, total, max, rc))
+        .children(
+            (!tree)
+                .then(|| more_lines(&call.id, total, max, rc))
+                .flatten(),
+        )
         .child(attached_footer(call, summary, rc))
+}
+
+/// `expanded` key of an opened `ls` folder (folders start folded).
+fn ls_open_key(id: &str, folder: &str) -> String {
+    format!("ls:{id}:{folder}")
+}
+
+/// A row of an `ls` tree left visible by the folds.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TreeRow {
+    /// The entry's index in the listing.
+    pub ix: usize,
+    /// Its path from the listed folder (`assets/themes`): names repeat across
+    /// folders, this does not.
+    pub key: String,
+    /// Entries directly in it (a folder).
+    pub children: usize,
+    /// A folder that shows what is in it.
+    pub open: bool,
+}
+
+/// The rows of an `ls` tree that show, given which folders are `opened` (by
+/// key): folders start folded, and everything under a folded one is hidden.
+pub(super) fn visible_tree(paths: &PathsView, opened: impl Fn(&str) -> bool) -> Vec<TreeRow> {
+    let entries = &paths.entries;
+    let mut rows = Vec::new();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut hide_below: Option<usize> = None;
+    for (ix, entry) in entries.iter().enumerate() {
+        stack.truncate(entry.depth);
+        stack.push(&entry.path);
+        if hide_below.is_some_and(|d| entry.depth > d) {
+            continue;
+        }
+        hide_below = None;
+        let key = stack.join("/");
+        let children = if entry.dir {
+            entries[ix + 1..]
+                .iter()
+                .take_while(|e| e.depth > entry.depth)
+                .filter(|e| e.depth == entry.depth + 1)
+                .count()
+        } else {
+            0
+        };
+        let open = entry.dir && opened(&key);
+        if entry.dir && !open {
+            hide_below = Some(entry.depth);
+        }
+        rows.push(TreeRow {
+            ix,
+            key,
+            children,
+            open,
+        });
+    }
+    rows
 }
 
 // ------------------------------------------------------------------- shell

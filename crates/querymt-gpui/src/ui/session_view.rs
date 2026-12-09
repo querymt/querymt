@@ -9820,6 +9820,64 @@ mod tool_card_tests {
         assert_eq!(base, "");
     }
 
+    #[test]
+    fn ls_folders_start_folded_and_open_one_by_one() {
+        use super::tool_cards::visible_tree;
+        use crate::session::result_view::{PathEntry, PathsView};
+        let entry = |depth, path: &str, dir| PathEntry {
+            path: path.into(),
+            depth,
+            dir,
+        };
+        let tree = PathsView {
+            root: Some("/w/".into()),
+            entries: vec![
+                entry(0, "assets", true),
+                entry(1, "brand", true),
+                entry(2, "a.svg", false),
+                entry(2, "b.svg", false),
+                entry(1, "themes", true),
+                entry(2, "kit", true),
+                entry(3, "one.json", false),
+                entry(2, "x.json", false),
+                entry(0, "README.md", false),
+            ],
+            ..Default::default()
+        };
+        let keys = |opened: &[&str]| -> Vec<String> {
+            visible_tree(&tree, |k| opened.contains(&k))
+                .into_iter()
+                .map(|r| r.key)
+                .collect()
+        };
+        assert_eq!(keys(&[]), ["assets", "README.md"], "folders start folded");
+        assert_eq!(
+            keys(&["assets"]),
+            ["assets", "assets/brand", "assets/themes", "README.md"]
+        );
+        assert_eq!(
+            keys(&["assets", "assets/themes"]),
+            [
+                "assets",
+                "assets/brand",
+                "assets/themes",
+                "assets/themes/kit",
+                "assets/themes/x.json",
+                "README.md"
+            ]
+        );
+        // An opened folder inside a folded one stays hidden.
+        assert_eq!(keys(&["assets/themes"]), ["assets", "README.md"]);
+        // Counts are of entries directly in the folder.
+        let rows = visible_tree(&tree, |_| true);
+        assert_eq!(rows.len(), 9);
+        let themes = rows.iter().find(|r| r.key == "assets/themes").unwrap();
+        assert_eq!(themes.children, 2, "kit and x.json, not one.json");
+        assert!(themes.open);
+        // Files are never open.
+        assert!(rows.iter().all(|r| r.open == tree.entries[r.ix].dir));
+    }
+
     #[gpui_kit::test]
     fn ls_tree_renders_attached(cx: &mut gpui_kit::TestAppContext) {
         let view = with_call(
@@ -9842,6 +9900,13 @@ mod tool_card_tests {
         );
         assert!(vcx.debug_bounds("path-list").is_some());
         assert!(vcx.debug_bounds("path-summary").is_some());
+        // Folders start folded; a click opens one.
+        assert!(vcx.debug_bounds("ls-icons").is_some());
+        assert!(vcx.debug_bounds("ls-nfpm.yaml").is_some());
+        assert!(vcx.debug_bounds("ls-icons/a.png").is_none());
+        expand(cx, handle, &pane, "ls:t1:icons");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("ls-icons/a.png").is_some());
     }
 
     // desktop-tool-results / glob result
