@@ -67,7 +67,12 @@ is not a content-addressed identity.
 provider name to a requirement: an `oci://` artifact pinned to an `@sha256:` digest (64 hex
 digits), a `factory`, a `kind` of `native` or `wasm`, and optional `plugin_api`, `features`
 and `signer`. `validate_profile_provider_requirements` checks only the shape of these
-requirements, at load time.
+requirements, at load time. The artifact check is `ProviderConfig::parse_pinned_reference`
+(`querymt`), the same check recipe pins use; it also rejects an image with an empty path
+segment (`ghcr.io/@sha256:…`). The `factory` may name a provider type with a build
+(`<base>+<build>`, such as `llama_cpp+probe`), which works in a pin and in the resolved lock.
+Entries the profile provisions keep the default signature policy (the host's signer); only
+`signer` in the requirement changes whose signature is checked.
 
 At materialization (`build_profile_runtime`), `legacy` uses the shared global plugin registry
 unchanged. `overlay` and `locked` build a profile-specific registry

@@ -27,7 +27,7 @@
     },
     "row:crates/agent-services/knowledge/sessions.md": {
       "dependencies": {
-        "crates/agent-services/knowledge/sessions.md": "sha256-v1:a6398251c345069d3cef70bd7c131b5176e8c73e11a3a3011177bca4549686a7"
+        "crates/agent-services/knowledge/sessions.md": "sha256-v1:a2e518aa302d5918c1e568099e67d3dd2eae3d387117cc04e28b1f0d7852e66c"
       },
       "text": "sha256-v1:966f7417cca401a13b048e7025944063a243530ce3c6d1c0eaff40e4666e7e6e"
     },
@@ -39,7 +39,7 @@
     },
     "row:crates/agent/knowledge/profiles.md": {
       "dependencies": {
-        "crates/agent/knowledge/profiles.md": "sha256-v1:d064c54d7a5b559fd86df86f891cb7aca4ae4946dbec24a77dd893cb33b91548"
+        "crates/agent/knowledge/profiles.md": "sha256-v1:95cef3cef1b7cbbce5eb121e65816c404545479bfda0917f8c0b8615bed04a24"
       },
       "text": "sha256-v1:5edf7662c87d1aa3c7e1636590d6980b9839b4b23b7ae734a6274696cfb17327"
     },

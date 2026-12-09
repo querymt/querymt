@@ -134,6 +134,14 @@ reports in its capabilities, else the catalog's limit (the profile fallback appl
 catalog has no entry for the model); never at a value
 read from the provider's name or its raw configuration.
 
+The agent builder gives the provider its recipe service (`set_recipes`, shared by clones),
+which registers the trusted pinned builds as providers up front. A session on such a
+host-added provider whose trust was later withdrawn does not resolve: `explain_pinned_failure`
+turns the unknown-provider error into one naming the pinned artifact and asking to trust it
+again, and `withdrawn_pin` also keeps that session from falling back to a mesh peer, since a
+pinned build runs nowhere else. `is_profile_model` tells whether a provider and model are the
+agent's own configured model.
+
 When a session is created (`configure_new_session`), the session's template variables (cwd,
 datetime, provider, model, agent id, mesh) are rendered into the system prompt once, and the
 rendered config is what is stored as the session's LLM config. Building the template context
