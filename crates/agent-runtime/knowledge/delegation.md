@@ -114,7 +114,12 @@ In order:
    fallback). A model override is applied with `set_session_model`; reasoning effort is applied
    afterwards because a model change rebuilds the LLM config. With no reasoning override the
    child inherits the parent's effort. Any failure here tears down the child and fails.
-9. `SessionForked` (origin delegation) is emitted, including the confirmed model.
+9. `SessionForked` (origin delegation) is emitted through `DelegationProgress::announce_child`,
+   including the confirmed model. The announcement is one-shot and built from the `ForkLink`
+   set when the delegation is registered. A run that fails or is cut off after the child exists
+   but before this point has the child announced, without a model, by its terminal step (or by
+   the settlement of a late creation), so every child that exists is linked to its delegation
+   in the parent's journal.
 10. **Planning summary.** If a summarizer is configured, parent history is summarized, saved
     with `set_delegation_planning_summary`, and injected as `<planning-context>` through
     `set_planning_context`. The summary is charged to the cycle that requested the
@@ -181,8 +186,11 @@ turn, resolving the child) are bounded by `TERMINAL_STEP_LIMIT` (30 s).
   shared delegate's session leaves that (never prompted) session unresolved.
 - `cancel_active_delegations` (shutdown) sets `shutting_down`, cancels all, waits 1 second per
   task, aborts, and records `Cancelled`; the orchestrator ignores events afterwards. Shutdown
-  is the only abort: `DelegationProgress::resolve_if_cancelled` then resolves the child unless
-  the task already did (`resolve` is one-shot, so a replay never undoes a reopen).
+  is the only abort: `DelegationProgress::settle_if_cancelled` then settles the child
+  (`settle_cancelled_child`) unless the task already did. It first waits, without a limit and
+  outside shutdown's grace period, for a session creation the abort left running, so a child
+  made after the abort is announced, stopped, released and resolved rather than left running
+  (`resolve` is one-shot, so a replay never undoes a reopen).
 
 ## Stalled delegates
 
@@ -207,17 +215,20 @@ persists the child's profile route (`persist_delegate_runtime_binding` via `Dele
 a session that outlives a cut-off run restores under its profile, role and provider locks; a
 failed write stops it and fails the creation) and announces a handoff itself. The run persists
 the route only for sessions it creates outside a worktree. A creation that outlasts the wait is finished by
-`settle_late_creation`: once the task ends, the session it made is stopped, its hold ended and
-the child resolved. Then it removes an isolated delegate's fresh worktree
+`settle_late_creation` (the same `settle_cancelled_child`): once the task ends, the session it
+made is announced, stopped, its hold ended and the child resolved. Then it removes an isolated delegate's fresh worktree
 when it is `Ready`, owned by the attempt's own child session (or by nobody), at its baseline
 commit and clean (`remove_unchanged_workspace`: `WorktreeOps::remove_if_unchanged`, which checks
 owner and lifecycle before stopping anything and again, with the content, under the exclusive
-lease; every wait, the two read-only content checks included (`inspection_timeout` when the
-second runs out), ends at one deadline, `cancel_grace_secs` from the start of the terminal
+lease; every wait, the read of the workspace record and the two read-only content checks included
+(`inspection_timeout` when the second runs out), ends at one deadline, `cancel_grace_secs` from the start of the terminal
 step, so time spent stopping the child is not granted again, and only an already started
 removal runs past it; never for a worktree taken over by `handoff_from`, nor when the creation
 did not settle), and appends a note to the `reason` built from the worktree record read at that
-moment (`workspace_note`, `WorktreeReading`): retained with the `handoff_from` id only when it
+moment (`workspace_note`, `WorktreeReading`): when the record's checkout directory no longer
+exists (checked on disk, record left as it is) and its state would claim retained files
+(`Ready`, `Failed`, `Archived`, `Missing`), it is reported missing with no handoff offered,
+however far creation got; otherwise retained with the `handoff_from` id only when it
 is `Ready` with an owner, otherwise why it cannot be continued (no owner, failed, archived,
 provisioning, an interrupted removal, an unsettled creation with its current owner, a
 `Missing` checkout, which promises no recovery of its files), that it was removed, or that its
@@ -227,7 +238,8 @@ the hold is released and the `delegation_failure` hook has run; the hook's `erro
 `error_type` see the error alone, without the note. A fresh worktree whose
 session failed in `finalize_session` stays `Ready` under that stored, unloaded session, and a
 handoff from it works (`failure_report_follows_the_worktrees_actual_state`).
-The clock starts when
+The store writes and reads that report the delegation (the status claim, the worktree
+record for the note) are not cut off by the deadline: they decide what is reported. The clock starts when
 the prompt is sent, so queue time is not charged. The reason reaches the parent through
 `match_wait_event` (live and journal recovery alike).
 
