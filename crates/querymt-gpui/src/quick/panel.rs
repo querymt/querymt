@@ -807,6 +807,7 @@ impl QuickPanel {
                     agent,
                     local: true,
                     mode: Some(self.mode_now(cx)),
+                    delegate: None,
                 },
                 None => {
                     self.error = Some(LaunchError::NotConnected.to_string());
@@ -1492,6 +1493,7 @@ impl QuickPanel {
                 agent,
                 local: true,
                 mode: Some(self.mode_now(cx)),
+                delegate: None,
             };
             self.models.update(cx, |models, cx| {
                 models.set_target(Some(target));

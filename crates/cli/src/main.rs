@@ -21,6 +21,7 @@ mod chat;
 mod cli_args;
 mod embed;
 mod provider;
+mod recipes;
 mod secret_store;
 mod tracing;
 mod utils;
@@ -262,6 +263,123 @@ async fn resolve_provider_and_model(
     }
 }
 
+/// The recipe part of the command line, planned (see `recipes::plan`).
+async fn plan_recipe(
+    args: &CliArgs,
+    registry: &querymt::plugin::host::PluginRegistry,
+) -> Result<recipes::plan::RunPlan> {
+    use recipes::dispatch::{f32_value, interactive};
+    use recipes::plan::{PlanInput, ProviderRef, plan_run};
+
+    let mut flags = Vec::new();
+    if let Some(t) = args.temperature {
+        flags.push(("temperature".to_string(), f32_value(t)));
+    }
+    if let Some(p) = args.top_p {
+        flags.push(("top_p".to_string(), f32_value(p)));
+    }
+    if let Some(k) = args.top_k {
+        flags.push(("top_k".to_string(), serde_json::Value::from(k)));
+    }
+    if let Some(m) = args.max_tokens {
+        flags.push(("max_tokens".to_string(), serde_json::Value::from(m)));
+    }
+    if let Some(effort) = args.reasoning_effort {
+        flags.push((
+            "reasoning_effort".to_string(),
+            serde_json::Value::String(effort.to_string()),
+        ));
+    }
+    let mut input = PlanInput {
+        recipe: args.recipe.clone(),
+        variant: args.variant.clone(),
+        no_recipe: args.no_recipe,
+        yes: args.yes,
+        provider_flag: args.backend.clone(),
+        trust_provider: args.trust_provider.clone(),
+        model_flag: args.model.clone(),
+        flags,
+        options: args.options.clone(),
+        interactive: interactive(),
+        providers: registry
+            .config
+            .providers
+            .iter()
+            .map(|p| ProviderRef {
+                name: p.name.clone(),
+                factory: p.factory.clone(),
+            })
+            .collect(),
+        ..PlanInput::default()
+    };
+    // `providers.toml` names the factory only when it differs from the name. Factories already
+    // loaded fill in the rest for free; the plan asks the other plugins for their type only
+    // when it has to (a recipe without `--provider`).
+    for (name, factory) in registry.list_bindings() {
+        if let Some(p) = input
+            .providers
+            .iter_mut()
+            .find(|p| p.name == name && p.factory.is_none())
+        {
+            p.factory = Some(factory.name().to_string());
+        }
+    }
+    let env = match recipes::Env::from_environment() {
+        Ok(env) => env,
+        Err(e) if args.recipe.is_some() => return Err(e),
+        Err(e) => {
+            log::debug!("recipes unavailable: {e}");
+            return Ok(recipes::plan::RunPlan::none());
+        }
+    };
+    if args.recipe.is_none() {
+        // An explicit model: a matching recipe may apply to it.
+        let Ok((provider, model)) = resolve_provider_and_model(args, None, None).await else {
+            return Ok(recipes::plan::RunPlan::none());
+        };
+        input.model = model.or(args.model.clone()).or_else(|| {
+            args.options.iter().find_map(|(k, v)| {
+                (k == "model")
+                    .then(|| v.as_str().map(str::to_string))
+                    .flatten()
+            })
+        });
+        input.provider = Some(provider);
+    }
+    let host = recipes::host::RegistryHost { registry };
+    plan_run(&input, &env, &host).await
+}
+
+/// Save and download as the plan says: summary, one question, progress, Ctrl+C.
+async fn run_recipe_action(
+    action: &recipes::step::Action,
+    registry: &querymt::plugin::host::PluginRegistry,
+) -> Result<()> {
+    use recipes::step::{
+        HfDownloader, PinIo, StdinPrompter, StepIo, StepOutcome, ctrl_c, run_step,
+    };
+    let host = recipes::host::RegistryHost { registry };
+    let env = recipes::Env::from_environment()?;
+    let terminal = recipes::dispatch::interactive();
+    let mut err = io::stderr();
+    let mut prompter = StdinPrompter;
+    let mut io = StepIo {
+        err: &mut err,
+        prompter: &mut prompter,
+        downloader: &HfDownloader,
+        progress: terminal.then(recipes::step::terminal_progress_line),
+        pin: Some(PinIo {
+            checker: &host,
+            fetcher: &host,
+        }),
+    };
+    match run_step(action, &env, &mut io, ctrl_c()).await? {
+        StepOutcome::Done => Ok(()),
+        StepOutcome::Declined => Err(anyhow!("cancelled: nothing was saved or downloaded")),
+        StepOutcome::Interrupted => Err(anyhow!("interrupted")),
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let hf_download_config = querymt_provider_common::configure_hf_download_concurrency();
     tokio::runtime::Builder::new_multi_thread()
@@ -292,6 +410,17 @@ async fn run(
     #[cfg(feature = "service")]
     if let Some(Commands::Service { command }) = &args.command {
         handle_service_command(command).await?;
+        return Ok(());
+    }
+
+    if let Some(Commands::Recipes { command }) = &args.command {
+        recipes::dispatch::run_recipes_command(
+            command.as_ref(),
+            args.yes,
+            args.trust_provider.clone(),
+            args.provider_config.clone(),
+        )
+        .await?;
         return Ok(());
     }
 
@@ -503,7 +632,7 @@ async fn run(
                 }
 
                 let provider = builder.build().await?;
-                let embeddings = embed_pipe(&provider, text.as_ref(), separator.as_ref()).await?;
+                let embeddings = embed_pipe(&*provider, text.as_ref(), separator.as_ref()).await?;
 
                 // pretty-print as JSON
                 println!("{}", serde_json::to_string_pretty(&embeddings)?);
@@ -590,6 +719,9 @@ async fn run(
             Commands::Auth { command: _ } => {
                 unreachable!("Auth commands are handled before plugin loading")
             }
+            Commands::Recipes { .. } => {
+                unreachable!("Recipes commands are handled before plugin loading")
+            }
             #[cfg(feature = "service")]
             Commands::Service { command: _ } => {
                 unreachable!("Service commands are handled before plugin loading")
@@ -600,9 +732,25 @@ async fn run(
     }
 
     // Build provider + LLMBuilder
-    let (prov_name, opt_model) = resolve_provider_and_model(&args, None, None).await?;
+    let recipe_plan = plan_recipe(&args, &registry).await?;
+    let (prov_name, opt_model) = match &recipe_plan.provider {
+        Some(provider) => (provider.clone(), None),
+        None => resolve_provider_and_model(&args, None, None).await?,
+    };
+    let using_recipe = recipe_plan.recipe.is_some();
+    for message in &recipe_plan.messages {
+        eprintln!("{message}");
+    }
+    if let Some(action) = &recipe_plan.action {
+        run_recipe_action(action, &registry).await?;
+    }
+
     let mut builder = registry.builder(prov_name.clone());
-    if let Some(m) = opt_model.or(args.model.clone()) {
+    // `--recipe` names the model itself; a matched recipe keeps the model the user named.
+    let explicit_recipe = recipe_plan.provider.is_some();
+    // The model named with `provider:model`, a saved default or `--model`.
+    let resolved_model = opt_model.or(args.model.clone());
+    if !explicit_recipe && let Some(m) = resolved_model.clone() {
         builder = builder.model(m);
     }
     for sys in &args.system {
@@ -614,28 +762,41 @@ async fn run(
     if let Some(url) = &args.base_url {
         builder = builder.base_url(url.clone());
     }
-    if let Some(t) = args.temperature {
-        builder = builder.temperature(t);
-    }
-    if let Some(max) = args.max_tokens {
-        builder = builder.max_tokens(max);
-    }
-    if let Some(effort) = args.reasoning_effort {
-        builder = builder.reasoning_effort(effort);
-    }
-    if let Some(tp) = args.top_p {
-        builder = builder.top_p(tp);
-    }
-    if let Some(tk) = args.top_k {
-        builder = builder.top_k(tk);
-    }
-    for (k, v) in &args.options {
-        builder = builder.parameter(k.clone(), v.clone());
+    if using_recipe {
+        // The plan holds the recipe's options, then the explicit flags, then `-o`: later wins.
+        for (k, v) in &recipe_plan.params {
+            builder = builder.parameter(k.clone(), v.clone());
+        }
+    } else {
+        if let Some(t) = args.temperature {
+            builder = builder.temperature(t);
+        }
+        if let Some(max) = args.max_tokens {
+            builder = builder.max_tokens(max);
+        }
+        if let Some(effort) = args.reasoning_effort {
+            builder = builder.reasoning_effort(effort);
+        }
+        if let Some(tp) = args.top_p {
+            builder = builder.top_p(tp);
+        }
+        if let Some(tk) = args.top_k {
+            builder = builder.top_k(tk);
+        }
+        for (k, v) in &args.options {
+            builder = builder.parameter(k.clone(), v.clone());
+        }
     }
 
     // Validate provider-specific requirements
-    if prov_name == "llama_cpp" {
-        let has_model = args.options.iter().any(|(k, _)| k == "model") || args.model.is_some();
+    // A provider whose type has the base `llama_cpp` needs a model, whatever it is called.
+    let runs_llama = !explicit_recipe
+        && registry
+            .get(&prov_name)
+            .await
+            .is_some_and(|f| querymt_utils::provider_type::provider_base(f.name()) == "llama_cpp");
+    if runs_llama {
+        let has_model = args.options.iter().any(|(k, _)| k == "model") || resolved_model.is_some();
         if !has_model {
             eprintln!(
                 "{} The llama_cpp provider requires 'model' to be specified.",
@@ -647,6 +808,10 @@ async fn run(
             eprintln!("\n  {}", "HuggingFace model:".bright_yellow());
             eprintln!(
                 "    qmt -p llama_cpp -o model=\"Qwen/Qwen3-VL-8B-Instruct-GGUF:Qwen3VL-8B-Instruct-Q4_K_M.gguf\""
+            );
+            eprintln!("\n  {}", "Recipe:".bright_yellow());
+            eprintln!(
+                "    qmt -r <recipe id, URL or link>   (see `qmt recipes` for the recipes you can run)"
             );
             eprintln!(
                 "\n{}",
@@ -720,8 +885,8 @@ async fn run(
     let is_pipe = !io::stdin().is_terminal();
 
     if is_pipe || args.prompt.is_some() {
-        return chat_pipe(&provider, args.prompt.as_ref(), &tool_config).await;
+        return chat_pipe(&*provider, args.prompt.as_ref(), &tool_config).await;
     }
 
-    interactive_loop(&provider, &prov_name, &tool_config).await
+    interactive_loop(&*provider, &prov_name, &tool_config).await
 }

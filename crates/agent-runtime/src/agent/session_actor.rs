@@ -90,11 +90,14 @@ fn emit_hook_notices(config: &AgentConfig, session_id: &str, notices: Vec<HookNo
 
 /// The `provider_changed` a run announces after it resolves its model: the
 /// window the provider reports, as the session's context limit. `None` when
-/// the provider reports no window.
+/// the provider reports no window. `model_id` is the id the session reports when
+/// it is not `<provider>/<model>` (a recipe), so the announcement does not turn
+/// the session's model option back into the weights file.
 fn reported_window_announcement(
     llm_config: &LLMConfig,
     provider_node_id: Option<&str>,
     profile: &crate::middleware::ModelProfile,
+    model_id: Option<&str>,
 ) -> Option<AgentEventKind> {
     let window = profile.capabilities.context_window?;
     Some(AgentEventKind::ProviderChanged {
@@ -103,6 +106,7 @@ fn reported_window_announcement(
         config_id: llm_config.id,
         context_limit: Some(window.get()),
         provider_node_id: provider_node_id.map(str::to_owned),
+        model_id: model_id.map(str::to_owned),
     })
 }
 
@@ -119,14 +123,14 @@ pub(crate) async fn announce_reported_window(
         return;
     };
     let node = session_handle.provider_node_id();
-    let Some(event) = reported_window_announcement(llm_config, node, profile) else {
+    if profile.capabilities.context_window.is_none() {
         return;
-    };
+    }
     // The run is pinned to the binding it started with, but a model switch
     // can commit (and announce the new model) while the model loads. Clients
     // read `provider_changed` as the selection, so a superseded binding is
     // not announced.
-    match config
+    let state = match config
         .provider
         .history_store()
         .get_session_control(session_id)
@@ -142,7 +146,7 @@ pub(crate) async fn announce_reported_window(
             );
             return;
         }
-        Ok(_) => {}
+        Ok(state) => state,
         Err(error) => {
             // Without the control state the binding cannot be confirmed as
             // current. Every run announces its window, so the next run repairs
@@ -153,7 +157,14 @@ pub(crate) async fn announce_reported_window(
             );
             return;
         }
-    }
+    };
+    // The binding is the run's own (checked above): a recipe keeps its reported id.
+    let model_id = state
+        .as_ref()
+        .and_then(|state| crate::session::recipes::reported_model_id(&state.effective_model));
+    let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
+        return;
+    };
     config.emit_event(session_id, event);
 }
 
@@ -1653,6 +1664,8 @@ impl SessionActor {
                     config_id: binding.llm_config_id,
                     context_limit,
                     provider_node_id: binding.provider_node_id.clone(),
+                    model_id: crate::session::recipes::reported_model_id(binding)
+                        .map(str::to_string),
                 },
             );
         }
@@ -1779,6 +1792,13 @@ impl SessionActor {
     ) -> Result<SessionControlTransition, AgentError> {
         let (provider, model) =
             parse_transport_model_id(&selection.model_id, &previous.effective_model.provider);
+        // A recipe is resolved on every selection, so picking a changed recipe applies its
+        // current content; it never takes the current-binding shortcut below.
+        if let Some((id, variant)) = querymt_recipes::document::parse_model_selector(&model) {
+            return self
+                .apply_recipe_selection(previous, selection, &provider, id, variant)
+                .await;
+        }
         if self.is_current_binding(
             &previous.effective_model,
             &provider,
@@ -1789,6 +1809,26 @@ impl SessionActor {
                 current: previous.clone(),
                 previous,
             });
+        }
+        // A cached file that a ready recipe covers runs with that recipe, unless it is the
+        // agent's own configured model.
+        if self.is_local_node(selection.provider_node_id.as_deref())
+            && !self.config.provider.is_profile_model(&provider, &model)
+            && let Some(recipes) = self.config.provider.recipes()
+            && let Some((repo, path)) = crate::session::recipes::split_hf_model(&model)
+            && let Some(factory) = self.config.provider.plugin_registry().get(&provider).await
+            && let fact = crate::session::recipes::ProviderFact::from_factory(
+                &provider,
+                factory.as_ref(),
+                false,
+            )
+            && let Some(recipe_model_id) = recipes.default_recipe_for(&fact, repo, path)
+            && let Some((_, selector)) = recipe_model_id.split_once('/')
+            && let Some((id, variant)) = querymt_recipes::document::parse_model_selector(selector)
+        {
+            return self
+                .apply_recipe_selection(previous, selection, &provider, id, variant)
+                .await;
         }
         let mut params = self.config.provider.selection_params(&provider, &model);
         params.system = self.get_session_system_prompt().await;
@@ -1802,7 +1842,50 @@ impl SessionActor {
         .await
     }
 
+    /// Select recipe `id` (and `variant`) on `provider`: the session runs the recipe's model
+    /// files with its effective options, and reports the recipe as its model. Fails, leaving
+    /// the model unchanged, when the recipe is unknown, not downloaded or on another node.
+    async fn apply_recipe_selection(
+        &mut self,
+        previous: SessionControlState,
+        selection: &crate::agent::session_control::SessionModelSelection,
+        provider: &str,
+        id: &str,
+        variant: Option<&str>,
+    ) -> Result<SessionControlTransition, AgentError> {
+        use crate::session::recipes::SelectError;
+        if !self.is_local_node(selection.provider_node_id.as_deref()) {
+            return Err(SelectError::LocalOnly.into_agent_error());
+        }
+        let recipes = self
+            .config
+            .provider
+            .recipes()
+            .ok_or_else(|| SelectError::Unknown(id.to_string()).into_agent_error())?;
+        // The provider named in the id runs the recipe, supports it and, for a pinned build, is
+        // trusted; a pinned build is fetched and loaded here (never an untrusted one).
+        let registry = self.config.provider.plugin_registry();
+        let fact = recipes
+            .provider_for_selection(&registry, provider, id)
+            .await
+            .map_err(SelectError::into_agent_error)?;
+        let resolved = recipes
+            .resolve(&fact, id, variant)
+            .map_err(SelectError::into_agent_error)?;
+        let mut params = resolved.params(provider);
+        params.system = self.get_session_system_prompt().await;
+        params.reasoning_effort = previous.reasoning_effort;
+        self.apply_model_binding(
+            previous,
+            resolved.model_id,
+            selection.provider_node_id.clone(),
+            params,
+        )
+        .await
+    }
+
     /// Whether `node` designates this node: no node, `local`, or our own peer id.
+    #[cfg_attr(not(feature = "remote"), allow(clippy::needless_bool))]
     fn is_local_node(&self, node: Option<&str>) -> bool {
         let Some(node) = node else {
             return true;
@@ -9014,6 +9097,28 @@ mod tests {
             parse_transport_model_id("openrouter/openai/gpt-5.3-codex", "anthropic");
         assert_eq!(provider, "openrouter");
         assert_eq!(model, "openai/gpt-5.3-codex");
+    }
+
+    /// Provider types are `<base>+<build>` and a host-added provider is named
+    /// `<type>-<12 hex>`; neither may confuse the id parser (add-model-recipes 13.1).
+    #[test]
+    fn model_id_with_build_type_round_trips() {
+        let (provider, model) = parse_transport_model_id("fubar/recipe:x@v", "anthropic");
+        assert_eq!((provider.as_str(), model.as_str()), ("fubar", "recipe:x@v"));
+        assert_eq!(
+            querymt_recipes::document::parse_model_selector(&model),
+            Some(("x", Some("v")))
+        );
+
+        let id = "llama_cpp+probe-3f2a9c1e77b0/recipe:x";
+        let (provider, model) = parse_transport_model_id(id, "anthropic");
+        assert_eq!(provider, "llama_cpp+probe-3f2a9c1e77b0");
+        assert_eq!(model, "recipe:x");
+        assert_eq!(
+            querymt_recipes::document::parse_model_selector(&model),
+            Some(("x", None))
+        );
+        assert_eq!(format!("{provider}/{model}"), id);
     }
 
     #[test]

@@ -1,0 +1,105 @@
+# Fixture: a few club-3090 registry entries in the real file's shape.
+schema: 1
+
+entries:
+  llamacpp/demo-single-iq4xs:
+    origin: core
+    model: demo-27b
+    weights_variant: iq4xs
+    engine: llama-cpp-local
+    drafter: null
+    tp: 1
+    compose_path: models/demo-27b/llama-cpp/compose/single/iq4xs/q4kv-vision.yml
+    status: experimental
+    status_note: Single 3090, q4_0 KV at 262K with vision.
+    weights_companions:
+    - mmproj-f16
+    host_ram_gb: null
+    sampler_default_mode: thinking
+    sampler_profiles:
+      instruct:
+        temperature: 0.7
+        top_p: 0.8
+        top_k: 20
+        min_p: 0.0
+        presence_penalty: 1.5
+        repetition_penalty: 1.0
+      thinking:
+        temperature: 1.0
+        top_p: 0.95
+        top_k: 20
+        min_p: 0.0
+        presence_penalty: 0.0
+        repetition_penalty: 1.0
+  llamacpp/demo-dual-q8:
+    origin: core
+    model: demo-27b
+    weights_variant: q8
+    engine: llama-cpp-local
+    drafter: null
+    tp: 2
+    compose_path: models/demo-27b/llama-cpp/compose/dual/q8/q8kv.yml
+    status: experimental
+    status_note: null
+    weights_companions: []
+    host_ram_gb: null
+  llamacpp/demo-caveats:
+    origin: core
+    model: demo-27b
+    weights_variant: iq4xs
+    engine: llama-cpp-local
+    drafter: null
+    tp: 1
+    compose_path: models/demo-27b/llama-cpp/compose/single/iq4xs/caveats.yml
+    status: caveats
+    status_note: Vision is untested beyond one image; long prompts may run out of memory.
+    weights_companions: []
+    host_ram_gb: null
+  llamacpp/demo-patched:
+    origin: core
+    model: demo-27b
+    weights_variant: iq4xs
+    engine: llama-cpp-local
+    drafter: null
+    tp: 1
+    compose_path: models/demo-27b/llama-cpp/compose/single/iq4xs/patched.yml
+    status: production
+    status_note: null
+    weights_companions: []
+    host_ram_gb: null
+  llamacpp/demo-unmapped:
+    origin: core
+    model: demo-27b
+    weights_variant: iq4xs
+    engine: llama-cpp-local
+    drafter: null
+    tp: 1
+    compose_path: models/demo-27b/llama-cpp/compose/single/iq4xs/unmapped.yml
+    status: experimental
+    status_note: null
+    weights_companions: []
+    host_ram_gb: null
+  llamacpp/demo-old:
+    origin: core
+    model: demo-27b
+    weights_variant: iq4xs
+    engine: llama-cpp-local
+    drafter: null
+    tp: 1
+    compose_path: models/demo-27b/llama-cpp/compose/single/iq4xs/old.yml
+    status: deprecated
+    status_note: Retired.
+    weights_companions: []
+    host_ram_gb: null
+  vllm/demo-awq:
+    origin: core
+    model: demo-27b
+    weights_variant: awq
+    engine: vllm-stable
+    drafter: null
+    tp: 1
+    compose_path: models/demo-27b/vllm/compose/single/awq/base.yml
+    status: production
+    status_note: null
+    weights_companions: []
+    host_ram_gb: null

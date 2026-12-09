@@ -1,0 +1,310 @@
+{
+  "format": 1,
+  "name": "querymt",
+  "recipes": [
+    {
+      "author": "club-3090 contributors",
+      "config": {
+        "enable_thinking": true,
+        "flash_attention": "enabled",
+        "kv_cache_type_k": "q8_0",
+        "kv_cache_type_v": "q8_0",
+        "min_p": 0.0,
+        "n_batch": 4096,
+        "n_ctx": 262144,
+        "n_ubatch": 512,
+        "penalty_last_n": 256,
+        "repeat_penalty": 1.1,
+        "speculative": {
+          "n_max": 3,
+          "type": "mtp"
+        },
+        "temperature": 0.6,
+        "top_k": 20,
+        "top_p": 0.95
+      },
+      "format": 1,
+      "id": "hauhaucs-35ba3b-dual",
+      "license": "Apache-2.0",
+      "model": {
+        "ref": "hf:morikomorizz/Qwen3.6-35B-A3B-Uncensored-HauhauCS-MTP:Qwen3.6-35B-A3B-Uncensored-HauhauCS-MTP-Q6_K_P.gguf",
+        "revision": "49a080db7406cd98f94f0f2a18539bbcc1520444",
+        "size_bytes": 30000000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
+      },
+      "requires": {
+        "gpus": 2,
+        "vram_gb": 24
+      },
+      "source": "https://github.com/noonghunna/club-3090/blob/577610002f0f6387d0de2d3e35e1398fe4392fad/models/qwen3.6-35b-a3b/llama-cpp/compose/dual/morikomorizz-q6kp/mtp.yml",
+      "status": "experimental",
+      "title": "Qwen 3.6 35B-A3B morikomorizz-q6kp on 2 GPUs"
+    },
+    {
+      "author": "club-3090 contributors",
+      "caveats": [
+        "MiMo-V2.6-Distill-Qwen-9B (Xiaomi) on MAINLINE llama.cpp, single 3090: bartowski Q8_0 + q8_0 KV + -ub 4096, full 262144 ctx WITH vision, 17,426 / 24,576 MiB — GPU1 stays completely free. Arch CONFIRMED from the GGUF header (qwen35, block_count=32, full_attention_interval=4) as a Qwen3-Next…"
+      ],
+      "config": {
+        "flash_attention": "enabled",
+        "kv_cache_type_k": "q8_0",
+        "kv_cache_type_v": "q8_0",
+        "min_p": 0.0,
+        "n_batch": 4096,
+        "n_ctx": 262144,
+        "n_ubatch": 4096,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
+        "temperature": 0.6,
+        "top_k": 20,
+        "top_p": 0.95
+      },
+      "format": 1,
+      "id": "mimo9b-single-vision",
+      "license": "Apache-2.0",
+      "model": {
+        "mmproj": "hf:bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF:mmproj-MiMo-V2.6-Distill-Qwen-9B-f16.gguf",
+        "ref": "hf:bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF:MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf",
+        "revision": "4371da10c84fb26da3592d4cf312d24aa82b7b65",
+        "size_bytes": 9760000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
+      },
+      "requires": {
+        "gpus": 1,
+        "vram_gb": 24
+      },
+      "source": "https://github.com/noonghunna/club-3090/blob/577610002f0f6387d0de2d3e35e1398fe4392fad/models/mimo-v2.6-9b/llama-cpp/compose/single/bartowski-q8/full-vision.yml",
+      "status": "caveats",
+      "title": "MiMo V2.6 Distill Qwen 9B bartowski-q8 on 1 GPU",
+      "variant": [
+        {
+          "config": {
+            "enable_thinking": false,
+            "min_p": 0.0,
+            "presence_penalty": 1.5,
+            "repeat_penalty": 1.0,
+            "temperature": 0.7,
+            "top_k": 20,
+            "top_p": 0.8
+          },
+          "id": "instruct",
+          "name": "No thinking"
+        }
+      ]
+    },
+    {
+      "author": "club-3090 contributors",
+      "caveats": [
+        "club-3090 runs this model with a patched chat template; QueryMT uses the model's own template."
+      ],
+      "config": {
+        "flash_attention": "enabled",
+        "kv_cache_type_k": "q8_0",
+        "kv_cache_type_v": "q8_0",
+        "min_p": 0.0,
+        "n_batch": 4096,
+        "n_ctx": 262144,
+        "n_ubatch": 512,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
+        "speculative": {
+          "n_max": 2,
+          "type": "mtp"
+        },
+        "temperature": 1.0,
+        "top_k": 20,
+        "top_p": 0.95
+      },
+      "format": 1,
+      "id": "qwen38-27b-dual-q8kxl",
+      "license": "Apache-2.0",
+      "model": {
+        "ref": "hf:unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q8_K_XL.gguf",
+        "size_bytes": 31500000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
+      },
+      "requires": {
+        "gpus": 2,
+        "vram_gb": 24
+      },
+      "source": "https://github.com/noonghunna/club-3090/blob/577610002f0f6387d0de2d3e35e1398fe4392fad/models/qwen3.8-27b/llama-cpp/compose/dual/unsloth-q8kxl/q8kv.yml",
+      "status": "experimental",
+      "title": "Qwen 3.8 27B unsloth-q8kxl on 2 GPUs",
+      "variant": [
+        {
+          "config": {
+            "enable_thinking": false,
+            "min_p": 0.0,
+            "presence_penalty": 1.5,
+            "repeat_penalty": 1.0,
+            "temperature": 0.7,
+            "top_k": 20,
+            "top_p": 0.8
+          },
+          "id": "instruct",
+          "name": "No thinking"
+        }
+      ]
+    },
+    {
+      "author": "club-3090 contributors",
+      "caveats": [
+        "club-3090 runs this model with a patched chat template; QueryMT uses the model's own template."
+      ],
+      "config": {
+        "flash_attention": "enabled",
+        "kv_cache_type_k": "q4_0",
+        "kv_cache_type_v": "q4_0",
+        "min_p": 0.0,
+        "n_batch": 4096,
+        "n_ctx": 262144,
+        "n_ubatch": 512,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
+        "speculative": {
+          "n_max": 2,
+          "type": "mtp"
+        },
+        "temperature": 1.0,
+        "top_k": 20,
+        "top_p": 0.95
+      },
+      "format": 1,
+      "id": "qwen38-27b-single-iq4xs",
+      "license": "Apache-2.0",
+      "model": {
+        "mmproj": "hf:unsloth/Qwen3.8-27B-GGUF:mmproj-F16.gguf",
+        "ref": "hf:unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-IQ4_XS.gguf",
+        "revision": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+        "size_bytes": 15280000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
+      },
+      "requires": {
+        "gpus": 1,
+        "vram_gb": 24
+      },
+      "source": "https://github.com/noonghunna/club-3090/blob/577610002f0f6387d0de2d3e35e1398fe4392fad/models/qwen3.8-27b/llama-cpp/compose/single/unsloth-iq4xs/q4kv-vision.yml",
+      "status": "experimental",
+      "title": "Qwen 3.8 27B unsloth-iq4xs on 1 GPU",
+      "variant": [
+        {
+          "config": {
+            "enable_thinking": false,
+            "min_p": 0.0,
+            "presence_penalty": 1.5,
+            "repeat_penalty": 1.0,
+            "temperature": 0.7,
+            "top_k": 20,
+            "top_p": 0.8
+          },
+          "id": "instruct",
+          "name": "No thinking"
+        }
+      ]
+    },
+    {
+      "author": "club-3090 contributors",
+      "caveats": [
+        "club-3090 runs this model with a patched chat template; QueryMT uses the model's own template."
+      ],
+      "config": {
+        "flash_attention": "enabled",
+        "kv_cache_type_k": "q4_0",
+        "kv_cache_type_v": "q4_0",
+        "min_p": 0.0,
+        "n_batch": 4096,
+        "n_ctx": 262144,
+        "n_ubatch": 512,
+        "repeat_penalty": 1.0,
+        "speculative": {
+          "n_max": 2,
+          "type": "mtp"
+        },
+        "top_k": 20
+      },
+      "format": 1,
+      "id": "qwen38-27b-swift15-iq3s-mtp",
+      "license": "Apache-2.0",
+      "model": {
+        "mmproj": "hf:ukisai/Swift-1.5-Qwen3.8-27B-GGUF:mmproj-Swift-1.5-Qwen3.8-27B-F16.gguf",
+        "ref": "hf:ukisai/Swift-1.5-Qwen3.8-27B-GSQ-RCO-GGUF:Swift-1.5-Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf",
+        "size_bytes": 12200000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
+      },
+      "requires": {
+        "gpus": 1,
+        "vram_gb": 24
+      },
+      "source": "https://github.com/noonghunna/club-3090/blob/577610002f0f6387d0de2d3e35e1398fe4392fad/models/qwen3.8-27b/llama-cpp/compose/single/ukisai-swift15-gsq-rco-iq3s-mtp/base.yml",
+      "status": "experimental",
+      "title": "Qwen 3.8 27B ukisai-swift15-gsq-rco-iq3s-mtp on 1 GPU"
+    },
+    {
+      "author": "club-3090 contributors",
+      "config": {
+        "fit": true,
+        "flash_attention": "enabled",
+        "kv_cache_type_k": "q8_0",
+        "kv_cache_type_v": "q8_0",
+        "lazy_mode": "auto",
+        "min_p": 0.0,
+        "mmproj_use_gpu": false,
+        "n_batch": 4096,
+        "n_ctx": 262144,
+        "n_ubatch": 512,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
+        "speculative": {
+          "n_max": 3,
+          "type": "mtp"
+        },
+        "temperature": 1.0,
+        "top_k": 20,
+        "top_p": 0.95
+      },
+      "format": 1,
+      "id": "qwen4-35b-a3b-dual-udq4km",
+      "license": "Apache-2.0",
+      "model": {
+        "mmproj": "hf:unsloth/Qwen4-35B-A3B-GGUF:mmproj-BF16.gguf",
+        "ref": "hf:unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "size_bytes": 36100000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
+      },
+      "requires": {
+        "gpus": 2,
+        "vram_gb": 24
+      },
+      "source": "https://github.com/noonghunna/club-3090/blob/577610002f0f6387d0de2d3e35e1398fe4392fad/models/qwen4-35b-a3b/llama-cpp/compose/dual/unsloth-ud-q4km/base.yml",
+      "status": "experimental",
+      "title": "Qwen4 35B A3B unsloth-ud-q4km on 2 GPUs",
+      "variant": [
+        {
+          "config": {
+            "enable_thinking": false,
+            "min_p": 0.0,
+            "presence_penalty": 1.5,
+            "repeat_penalty": 1.0,
+            "temperature": 0.7,
+            "top_k": 20,
+            "top_p": 0.8
+          },
+          "id": "instruct",
+          "name": "No thinking"
+        }
+      ]
+    }
+  ]
+}

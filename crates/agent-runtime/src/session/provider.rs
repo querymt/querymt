@@ -84,6 +84,8 @@ pub struct SessionProvider {
     /// provider's default lifetime. Shared by clones, like the other runtime
     /// settings, because the agent builder sets it after the provider is shared.
     cache_ttl_secs: Arc<AtomicU32>,
+    /// The recipe service of this agent, set by the agent builder. Shared by clones.
+    recipes: Arc<arc_swap::ArcSwapOption<crate::session::recipes::RecipeService>>,
     /// Agent identifier used for `{{ agent_id }}` in system prompt templates.
     /// Set at build time via `with_agent_id` so that session creation can
     /// resolve per-agent template variables.
@@ -149,6 +151,7 @@ impl SessionProvider {
             cached_provider: Arc::new(ArcSwap::from_pointee(None)),
             declarations: Arc::default(),
             cache_ttl_secs: Arc::default(),
+            recipes: Arc::default(),
             agent_id: None,
             template_vars: Arc::default(),
             #[cfg(feature = "remote")]
@@ -162,6 +165,47 @@ impl SessionProvider {
     /// provider's default). Applies to providers built after the call.
     pub fn set_cache_ttl_secs(&self, ttl_secs: u32) {
         self.cache_ttl_secs.store(ttl_secs, Ordering::Relaxed);
+    }
+
+    /// Gives the agent its recipe service (replacing an earlier one). Shared by clones.
+    pub fn set_recipes(&self, recipes: Arc<crate::session::recipes::RecipeService>) {
+        // Trusted pinned builds are providers from the start (design D15).
+        recipes.register_pins(&self.plugin_registry);
+        self.recipes.store(Some(recipes));
+    }
+
+    /// The recipe service, when the agent has one.
+    pub fn recipes(&self) -> Option<Arc<crate::session::recipes::RecipeService>> {
+        self.recipes.load_full()
+    }
+
+    /// A session on a host-added provider (a pinned build) whose trust was withdrawn does not
+    /// resolve: say which artifact it was, rather than only that the provider is unknown.
+    fn explain_pinned_failure(&self, provider: &str, error: LLMError) -> LLMError {
+        match self.withdrawn_pin(provider) {
+            Some(artifact) => LLMError::InvalidRequest(format!(
+                "provider `{provider}` runs the pinned build {artifact}, which is no longer trusted; trust it again to use this session"
+            )),
+            None => error,
+        }
+    }
+
+    /// The artifact of a host-added provider name whose trust was withdrawn (no longer
+    /// registered). Such a session runs nowhere else, not even on a mesh peer.
+    fn withdrawn_pin(&self, provider: &str) -> Option<String> {
+        let artifact = self
+            .recipes()
+            .and_then(|recipes| recipes.artifact_of_provider(provider))?;
+        self.plugin_registry
+            .added_provider(provider)
+            .is_none()
+            .then_some(artifact)
+    }
+
+    /// Whether `provider` and `model` are the agent's own configured model.
+    pub fn is_profile_model(&self, provider: &str, model: &str) -> bool {
+        self.initial_config.provider.as_deref() == Some(provider)
+            && self.initial_config.model.as_deref() == Some(model)
     }
 
     /// The lifetime default system cache hints request (0: provider default).
@@ -663,7 +707,11 @@ impl SessionProvider {
         }
 
         // ── Case 2: Try local provider ─────────────────────────────────────────
-        let binding = self.provider_resolver.resolve(provider_name).await;
+        let binding = self
+            .provider_resolver
+            .resolve(provider_name)
+            .await
+            .map_err(|error| self.explain_pinned_failure(provider_name, error));
 
         #[cfg(not(feature = "remote"))]
         let binding = binding.map_err(SessionError::ProviderError)?;
@@ -682,6 +730,7 @@ impl SessionProvider {
                 if !explicitly_local
                     && self.provider_resolver.allows_remote_fallback()
                     && allow_mesh_fallback
+                    && self.withdrawn_pin(provider_name).is_none()
                     && let Some(mesh) = mesh_handle
                 {
                     log::debug!(
@@ -1006,6 +1055,7 @@ impl Clone for SessionProvider {
             cached_provider: Arc::clone(&self.cached_provider),
             declarations: Arc::clone(&self.declarations),
             cache_ttl_secs: Arc::clone(&self.cache_ttl_secs),
+            recipes: Arc::clone(&self.recipes),
             agent_id: self.agent_id.clone(),
             template_vars: Arc::clone(&self.template_vars),
             // Share the same Arcs/atomics so all clones see runtime updates.

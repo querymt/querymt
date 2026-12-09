@@ -11,6 +11,7 @@ pub(crate) mod ext_mesh;
 pub(crate) mod ext_models;
 pub(crate) mod ext_plugins;
 pub(crate) mod ext_profiles;
+pub(crate) mod ext_recipes;
 pub(crate) mod ext_remote;
 pub(crate) mod ext_roster;
 pub(crate) mod ext_schedules;
@@ -184,6 +185,9 @@ pub struct LocalAgentHandle {
     /// Non-blocking model inventory with snapshot-based reads and background refresh.
     /// This is the canonical public API for model listing and cache management.
     pub model_inventory: crate::model_inventory::ModelInventory,
+
+    /// The running recipe download, if any (one per agent).
+    pub(crate) recipe_downloads: Arc<crate::agent::recipe_downloads::RecipeDownloads>,
 
     /// Shared OAuth service for all auth operations across UI and ACP transports.
     pub oauth_service: crate::auth::service::OAuthService,

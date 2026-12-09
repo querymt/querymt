@@ -18,3 +18,5 @@ result
 .mypy_cache/
 .hypothesis/
 
+__pycache__/
+*.pyc

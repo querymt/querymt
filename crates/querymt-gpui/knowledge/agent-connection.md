@@ -121,7 +121,10 @@ mark, which a disconnect does not clear.
   `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current;
   pins, plans, mesh membership, MCP auth (`querymt/session/mcpAuthRequired`), tool
   inventory hints (`querymt/session/toolsChanged`), plugin updates, schedules, delegate
-  models and model catalog changes each have their own handler in `src/store/*.rs`.
+  models, model catalog changes and recipe download progress
+  (`querymt/recipes/downloadProgress`, `on_recipe_progress` in `src/store/recipes.rs`) each
+  have their own handler in `src/store/*.rs`. Recipe downloads belong to the connection that
+  reported them: `connect` and `disconnect` reset the runtime's `RecipeState`.
 - QueryMT extension methods are matched tolerant of a leading `_` (`_querymt/...` and
   `querymt/...`, via `trim_start_matches('_')` or `ends_with`); `session/update` and
   `elicitation/complete` are matched exactly.
@@ -302,6 +305,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/mcp_session.rs` | Attaching MCP servers to an open session through `session/resume`: the pending / held / sending / reconciling machine, the inventory gate and the composer chips. |
 | `../src/store/mcp_tools.rs` | A session's tool inventory (`querymt/session/tools`) and the `toolsChanged` hint; a read's answer resumes a waiting change. |
 | `../src/store/plugins.rs` | Provider plugin update progress. |
+| `../src/store/recipes.rs` | Model recipes (`querymt/recipes/*`): the per-agent `RecipeState` (downloads, the pending pick, notices), `downloadProgress` handling and trust; see the model picker part of [ui.md](ui.md). |
 | `../src/store/setup.rs` | First-run readiness and onboarding state; `finish_onboarding` gives an unmade usage data choice the default (on). |
 | `../src/store/agent_log.rs` | Per-agent log: app notes plus parsed agent stderr. |
 | `../src/store/devtools.rs` | Developer mode toggle and wire recording. |

@@ -1,0 +1,204 @@
+//! The files of a recipe and whether they are in the Hugging Face cache.
+
+use std::path::Path;
+
+use querymt_provider_common::{HfFileRef, cached_hf_file_in, split_parts};
+
+use crate::document::{HfFile, Recipe};
+
+/// Whether a recipe can be run without downloading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum State {
+    Ready,
+    Missing,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Ready => "ready",
+            State::Missing => "missing",
+        }
+    }
+}
+
+/// Every file the recipe needs: all parts of a split model file (only the first part when the
+/// recipe has shards), the projector, the shards and the draft model.
+pub fn needed_files(recipe: &Recipe) -> Vec<HfFile> {
+    let model = &recipe.model;
+    let mut files: Vec<HfFile> = if model.shards.is_empty() {
+        split_parts(&model.model.path)
+            .into_iter()
+            .map(|path| HfFile {
+                repo: model.model.repo.clone(),
+                path,
+            })
+            .collect()
+    } else {
+        vec![model.model.clone()]
+    };
+    files.extend(model.mmproj.clone());
+    files.extend(model.shards.iter().cloned());
+    files.extend(model.draft.clone());
+    files
+}
+
+/// The files of the recipe that are not in the cache at `cache_root`.
+pub fn missing_files(recipe: &Recipe, cache_root: &Path) -> Vec<HfFile> {
+    needed_files(recipe)
+        .into_iter()
+        .filter(|file| cached_hf_file_in(cache_root, &file.repo, &file.path).is_none())
+        .collect()
+}
+
+/// `ready` when every file is cached, `missing` otherwise.
+pub fn state(recipe: &Recipe, cache_root: &Path) -> State {
+    if missing_files(recipe, cache_root).is_empty() {
+        State::Ready
+    } else {
+        State::Missing
+    }
+}
+
+/// [`state`] on a provider that may need its pinned artifact: `pin_fetched` is `None` on a
+/// configured provider, and on a host-added one whether the pinned artifact has been fetched.
+pub fn state_with_pin(recipe: &Recipe, cache_root: &Path, pin_fetched: Option<bool>) -> State {
+    if pin_fetched == Some(false) {
+        return State::Missing;
+    }
+    state(recipe, cache_root)
+}
+
+/// The references to download for the files that are missing, at the recipe's revision.
+pub fn download_refs(recipe: &Recipe, cache_root: &Path) -> Vec<HfFileRef> {
+    missing_files(recipe, cache_root)
+        .iter()
+        .map(|file| file.to_ref(recipe.model.revision.as_deref()))
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn cache_file(root: &Path, repo: &str, path: &str) {
+    let file = root
+        .join(format!("models--{}", repo.replace('/', "--")))
+        .join("snapshots/abc")
+        .join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, b"gguf").unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::fixtures::doc;
+
+    const REPO: &str = "unsloth/Qwen4-35B-A3B-GGUF";
+
+    fn recipe(model_extra: &str, model_ref: &str) -> Recipe {
+        let text = doc("").replace("Qwen4-35B-A3B-UD-Q4_K_XL.gguf", model_ref);
+        Recipe::parse(&text.replace("[model]\n", &format!("[model]\n{model_extra}"))).unwrap()
+    }
+
+    #[test]
+    fn all_files_cached() {
+        let root = tempfile::tempdir().unwrap();
+        let r = recipe(&format!("mmproj = \"hf:{REPO}:mmproj.gguf\"\n"), "m.gguf");
+        cache_file(root.path(), REPO, "m.gguf");
+        cache_file(root.path(), REPO, "mmproj.gguf");
+        assert_eq!(state(&r, root.path()), State::Ready);
+        assert!(download_refs(&r, root.path()).is_empty());
+    }
+
+    #[test]
+    fn projector_not_cached() {
+        let root = tempfile::tempdir().unwrap();
+        let r = recipe(&format!("mmproj = \"hf:{REPO}:mmproj.gguf\"\n"), "m.gguf");
+        cache_file(root.path(), REPO, "m.gguf");
+        assert_eq!(state(&r, root.path()), State::Missing);
+        let refs = download_refs(&r, root.path());
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].file, "mmproj.gguf");
+    }
+
+    #[test]
+    fn pinned_artifact_not_fetched() {
+        let root = tempfile::tempdir().unwrap();
+        let r = recipe("", "m.gguf");
+        cache_file(root.path(), REPO, "m.gguf");
+        // Every file is cached; only the artifact of a host-added provider is missing.
+        assert_eq!(state_with_pin(&r, root.path(), Some(false)), State::Missing);
+        assert_eq!(state_with_pin(&r, root.path(), Some(true)), State::Ready);
+        assert_eq!(state_with_pin(&r, root.path(), None), State::Ready);
+        // The artifact is not a file to download from Hugging Face.
+        assert!(download_refs(&r, root.path()).is_empty());
+    }
+
+    #[test]
+    fn later_split_part_not_cached() {
+        let root = tempfile::tempdir().unwrap();
+        let r = recipe("", "m-00001-of-00002.gguf");
+        cache_file(root.path(), REPO, "m-00001-of-00002.gguf");
+        assert_eq!(state(&r, root.path()), State::Missing);
+        // With shards only the first part counts.
+        let with_shards = recipe(
+            &format!("shards = [\"hf:{REPO}:extra.bin\"]\n"),
+            "m-00001-of-00002.gguf",
+        );
+        cache_file(root.path(), REPO, "extra.bin");
+        assert_eq!(state(&with_shards, root.path()), State::Ready);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use querymt_provider_common::{
+        DownloadProgress, HfFileRef, ProgressCallback, download_hf_files,
+    };
+
+    /// Downloads a few kilobytes from Hugging Face, then aborts a second download midway.
+    /// Runs only with `QMT_RUN_LIVE_RECIPES=1` (and `--run-ignored`).
+    #[ignore = "needs the network; set QMT_RUN_LIVE_RECIPES=1"]
+    #[tokio::test]
+    async fn live_download_and_cancel() {
+        if std::env::var("QMT_RUN_LIVE_RECIPES").as_deref() != Ok("1") {
+            eprintln!("skipped: QMT_RUN_LIVE_RECIPES is not 1");
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        // SAFETY: this test is the only one that touches the environment, and nextest runs
+        // each test in its own process.
+        unsafe { std::env::set_var("HF_HOME", home.path()) };
+
+        let small = [HfFileRef::new(
+            "hf-internal-testing/tiny-random-gpt2",
+            "config.json",
+        )];
+        let total = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&total);
+        let progress: ProgressCallback = Box::new(move |p: DownloadProgress| {
+            seen.store(p.bytes_downloaded, Ordering::SeqCst);
+        });
+        let paths = download_hf_files(&small, None, None, progress)
+            .await
+            .unwrap();
+        assert!(paths[0].is_file());
+        assert!(total.load(Ordering::SeqCst) > 0);
+
+        let big = [HfFileRef::new(
+            "hf-internal-testing/tiny-random-gpt2",
+            "pytorch_model.bin",
+        )];
+        let task = tokio::spawn(async move {
+            let progress: ProgressCallback = Box::new(|_| {});
+            download_hf_files(&big, None, None, progress).await
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        task.abort();
+        let outcome = task.await;
+        assert!(outcome.is_err_and(|e| e.is_cancelled()));
+    }
+}

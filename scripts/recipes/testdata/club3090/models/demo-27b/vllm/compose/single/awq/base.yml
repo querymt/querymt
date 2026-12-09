@@ -1,0 +1,4 @@
+services:
+  vllm-demo:
+    image: vllm/vllm-openai:latest
+    command: --model /models/demo-27b-awq --max-model-len 32768

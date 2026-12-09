@@ -4225,6 +4225,7 @@ mod tests {
                     config_id: 1,
                     context_limit: None,
                     provider_node_id: Some("nas".into()),
+                    model_id: None,
                 },
             ] {
                 self.owner

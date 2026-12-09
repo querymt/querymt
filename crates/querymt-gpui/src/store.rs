@@ -25,6 +25,7 @@ pub(crate) mod mesh_toggle;
 mod pins;
 mod plans;
 pub(crate) mod plugins;
+pub(crate) mod recipes;
 pub(crate) mod remote_usage;
 pub(crate) mod setup;
 pub(crate) mod sidebar;
@@ -1303,6 +1304,8 @@ pub struct AgentRuntime {
     /// a read never replaces the answer of a later one.
     models_read_started: u64,
     models_read_applied: u64,
+    /// Recipe downloads, the pick that waits for one, and notices (`store::recipes`).
+    pub recipes: recipes::RecipeState,
     pub profiles: Vec<Profile>,
     /// The profile the agent starts sessions on when none is asked for
     /// (`active_profile_id` of `_querymt/profiles`).
@@ -1330,7 +1333,7 @@ pub struct AgentRuntime {
     exit: Option<transport::Exit>,
     pub connected_at: Option<f64>,
     pub busy: bool,
-    rpc: Option<Rc<RpcClient>>,
+    pub(crate) rpc: Option<Rc<RpcClient>>,
     tasks: Vec<Task<()>>,
     generation: u64,
     /// Consecutive automatic reconnect attempts since the last success.
@@ -3398,6 +3401,8 @@ impl AgentsStore {
         rt.title_order = titles::TitleOrder::default();
         // Actions in flight belonged to the old connection.
         rt.pending.clear();
+        // So did recipe downloads it reported: the model list says what still runs.
+        rt.recipes = Default::default();
         rt.remote_usage_wake = None;
         let generation = rt.generation;
         rt.schedules = Default::default();
@@ -3634,6 +3639,7 @@ impl AgentsStore {
             rt.title_order = titles::TitleOrder::default();
             // Actions in flight belonged to the old connection.
             rt.pending.clear();
+            rt.recipes = Default::default();
             rt.remote_usage_wake = None;
             rt.reconnect_attempt = 0;
             if let Some(rpc) = rt.rpc.take() {
@@ -5302,6 +5308,8 @@ impl AgentsStore {
                     if let Some(key) = key.as_ref().filter(|_| target.is_some()) {
                         self.refresh_delegates(key, cx);
                     }
+                } else if method.trim_start_matches('_') == recipes::PROGRESS {
+                    self.on_recipe_progress(id, &params, cx);
                 } else if method.contains("models/changed") {
                     // The agent rebuilt its catalog (credentials, plugins, mesh).
                     self.reload_models(id, cx);

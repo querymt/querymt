@@ -109,6 +109,13 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         "querymt/models".to_string(),
         "querymt/refreshModels".to_string(),
         "querymt/modelInfo".to_string(),
+        "querymt/recipes/preview".to_string(),
+        "querymt/recipes/add".to_string(),
+        "querymt/recipes/remove".to_string(),
+        "querymt/recipes/get".to_string(),
+        "querymt/recipes/trustProvider".to_string(),
+        "querymt/recipes/download".to_string(),
+        "querymt/recipes/cancelDownload".to_string(),
         "querymt/auth/status".to_string(),
         "querymt/auth/start".to_string(),
         "querymt/auth/complete".to_string(),
@@ -210,6 +217,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT.to_string(),
         "querymt/mesh/peerExpired".to_string(),
         "querymt/models/changed".to_string(),
+        crate::agent::recipe_downloads::DOWNLOAD_PROGRESS_METHOD.to_string(),
         "querymt/schedules/changed".to_string(),
         crate::acp::shared::QMT_NOTIFICATION_AGENTS_CHANGED.to_string(),
         crate::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE.to_string(),
@@ -298,6 +306,30 @@ mod tests {
             .remove("session_mcp_replace");
         let parsed: super::CapabilitiesInfo = serde_json::from_value(old).expect("old payload");
         assert!(!parsed.features.session_mcp_replace);
+    }
+
+    /// Covers model-recipe-sessions / Capabilities list the recipe methods.
+    #[tokio::test]
+    async fn capabilities_list_the_recipe_methods() {
+        let agent = crate::test_utils::TestAgent::new().await;
+        let capabilities = super::get_capabilities(&agent.handle);
+        for method in [
+            "preview",
+            "add",
+            "remove",
+            "get",
+            "trustProvider",
+            "download",
+            "cancelDownload",
+        ] {
+            let name = format!("querymt/recipes/{method}");
+            assert!(capabilities.methods.contains(&name), "{name}");
+        }
+        assert!(
+            capabilities
+                .notifications
+                .contains(&"querymt/recipes/downloadProgress".to_string())
+        );
     }
 
     /// Covers session-tool-inventory / Inventory is advertised, through the

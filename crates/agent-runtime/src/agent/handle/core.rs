@@ -184,6 +184,7 @@ impl LocalAgentHandle {
             #[cfg(feature = "remote")]
             attachment_watch_started: Default::default(),
             model_inventory,
+            recipe_downloads: Arc::default(),
             oauth_service,
             profiles,
             scheduler_handle: Arc::new(parking_lot::Mutex::new(None)),
@@ -444,6 +445,7 @@ impl LocalAgentHandle {
             &binding.provider,
             &binding.model,
             binding.provider_node_id.as_deref(),
+            crate::session::recipes::reported_model_id(binding),
         )
     }
 
@@ -1253,6 +1255,7 @@ impl LocalAgentHandle {
                 &model.provider,
                 &model.model,
                 model.provider_node_id.as_deref(),
+                crate::session::recipes::reported_model_id(&model),
             ));
             let mut response = LoadSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(current_mode))

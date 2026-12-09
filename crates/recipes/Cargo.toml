@@ -1,0 +1,37 @@
+[package]
+name = "querymt-recipes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Model recipes: documents, references, saved recipes, catalogs, machine fit"
+
+[lints]
+workspace = true
+
+[features]
+# The scripted HTTP transport and the other fakes, for consumers' tests.
+test-support = []
+
+[dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["plugin_host"] }
+querymt-provider-common = { path = "../provider-common" }
+querymt-utils = { path = "../querymt-utils", features = ["providers"] }
+async-trait.workspace = true
+base64.workspace = true
+fs2 = "0.4"
+jsonschema.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+thiserror.workspace = true
+tokio = { version = "1.0", features = ["rt", "time", "process", "sync", "macros"] }
+toml.workspace = true
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+# querymt-workspace-hack is only there to unify features (cargo hakari).
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "time", "test-util"] }

@@ -238,6 +238,7 @@ pub fn prompt_tool_execution(tool: &ToolCall) -> Result<(bool, Option<String>), 
 }
 
 /// Visualize a tool call start/result
+#[allow(dead_code)]
 pub fn visualize_tool_call(tool: &ToolCall, result: Option<bool>) {
     let base = tool.function.name.bold();
     let (styled, suffix) = if let Some(ok) = result {

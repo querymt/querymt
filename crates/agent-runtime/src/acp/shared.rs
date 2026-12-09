@@ -8990,6 +8990,7 @@ mod session_update_tests {
                 config_id: 1,
                 context_limit: limit,
                 provider_node_id: None,
+                model_id: None,
             },
         )
     }
@@ -9626,6 +9627,7 @@ mod session_update_tests {
                 config_id: 1,
                 context_limit: None,
                 provider_node_id: Some("provider-node".into()),
+                model_id: None,
             },
         );
         let mut translator = AcpLiveEventTranslator::new();
@@ -11640,6 +11642,7 @@ mod session_update_tests {
                     config_id: 1,
                     context_limit: Some(100),
                     provider_node_id: None,
+                    model_id: None,
                 },
             ),
             agent_event(

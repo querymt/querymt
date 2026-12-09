@@ -102,7 +102,7 @@ impl RpcClient {
         &self,
         method: &str,
         params: Value,
-    ) -> impl Future<Output = Result<Value, String>> + 'static {
+    ) -> impl Future<Output = Result<Value, String>> + 'static + use<> {
         let request = self.request_detailed(method, params);
         async move { request.await.map_err(|e| e.to_string()) }
     }
@@ -112,7 +112,7 @@ impl RpcClient {
         &self,
         method: &str,
         params: Value,
-    ) -> impl Future<Output = Result<Value, RpcError>> + 'static {
+    ) -> impl Future<Output = Result<Value, RpcError>> + 'static + use<> {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let (tx, rx) = oneshot::channel();

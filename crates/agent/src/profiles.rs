@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 #[cfg(feature = "plugin-loaders")]
 use querymt::dynamic::PluginRegistryDynamicExt;
-use querymt::plugin::host::{PluginConfig, PluginRegistry, ProviderConfig};
+use querymt::plugin::host::{PinnedReferenceError, PluginConfig, PluginRegistry, ProviderConfig};
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -609,25 +609,28 @@ fn validate_profile_provider_requirements(
                 "Profile '{profile_id}' has a provider requirement with an empty name or factory"
             ));
         }
-        let Some(reference) = requirement.artifact.strip_prefix("oci://") else {
-            return Err(anyhow!(
-                "Profile '{profile_id}' provider '{logical_name}' must use an oci:// artifact"
-            ));
-        };
-        let Some((image, digest)) = reference.rsplit_once("@sha256:") else {
-            return Err(anyhow!(
-                "Profile '{profile_id}' provider '{logical_name}' must pin an immutable @sha256 digest"
-            ));
-        };
-        if image.trim().is_empty() {
-            return Err(anyhow!(
-                "Profile '{profile_id}' provider '{logical_name}' has an empty OCI image reference"
-            ));
-        };
-        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(anyhow!(
-                "Profile '{profile_id}' provider '{logical_name}' has an invalid SHA-256 digest"
-            ));
+        match ProviderConfig::parse_pinned_reference(&requirement.artifact) {
+            Ok(_) => {}
+            Err(PinnedReferenceError::NotOci) => {
+                return Err(anyhow!(
+                    "Profile '{profile_id}' provider '{logical_name}' must use an oci:// artifact"
+                ));
+            }
+            Err(PinnedReferenceError::NoDigest) => {
+                return Err(anyhow!(
+                    "Profile '{profile_id}' provider '{logical_name}' must pin an immutable @sha256 digest"
+                ));
+            }
+            Err(PinnedReferenceError::EmptyImage) => {
+                return Err(anyhow!(
+                    "Profile '{profile_id}' provider '{logical_name}' has an empty OCI image reference"
+                ));
+            }
+            Err(PinnedReferenceError::InvalidDigest) => {
+                return Err(anyhow!(
+                    "Profile '{profile_id}' provider '{logical_name}' has an invalid SHA-256 digest"
+                ));
+            }
         }
         if !matches!(requirement.kind.as_str(), "native" | "wasm") {
             return Err(anyhow!(
@@ -1639,6 +1642,7 @@ fn provision_profile_registry(
             kind: Some(requirement.kind.clone()),
             features: requirement.features.clone(),
             signer: requirement.signer.clone(),
+            signature_policy: Default::default(),
         })
         .collect::<Vec<_>>();
     if mode == ProfileProviderMode::Overlay {
@@ -1871,6 +1875,42 @@ features = ["cuda12.9"]
             &builder.peer_delegate_ids(),
             &registry,
         )
+    }
+
+    /// A provider type with a build (`<base>+<build>`) works as the `factory` of a
+    /// profile pin and of a provider lock (add-model-recipes 13.1).
+    #[tokio::test]
+    async fn provider_type_with_build_resolves_in_a_profile_lock() {
+        let pinned =
+            PINNED_LLAMA.replace("factory = \"llama_cpp\"", "factory = \"llama_cpp+probe\"");
+        let content = format!(
+            "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{pinned}\n\
+             [agent]\nprovider = \"llama_cpp\"\nmodel = \"model.gguf\"\n"
+        );
+        check_profile_providers(&content, &[])
+            .await
+            .expect("a build type is a valid profile factory");
+
+        let config = PluginConfig {
+            providers: vec![ProviderConfig {
+                name: "fubar".into(),
+                path: "/tmp/libx.so".into(),
+                config: None,
+                locked: false,
+                factory: Some("llama_cpp+probe".into()),
+                plugin_api: None,
+                kind: None,
+                features: Vec::new(),
+                signer: None,
+                signature_policy: Default::default(),
+            }],
+            #[cfg(feature = "plugin-loaders")]
+            oci: None,
+        };
+        let lock = resolved_profile_provider_lock(ProfileProviderMode::Locked, &config)
+            .expect("lock")
+            .expect("locked mode has a lock");
+        assert_eq!(lock.providers["fubar"].factory, "llama_cpp+probe");
     }
 
     #[tokio::test]

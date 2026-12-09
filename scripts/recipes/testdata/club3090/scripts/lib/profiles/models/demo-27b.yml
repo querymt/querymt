@@ -1,0 +1,36 @@
+schema_version: 1
+id: demo-27b
+display_name: Demo-27B
+weights:
+  iq4xs:
+    path: demo-27b-gguf/iq4xs
+    size_gb: 14.35
+    format: gguf
+    hf_repo: example/Demo-27B-GGUF
+    revision: 4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+    files:
+      - Demo-27B-UD-IQ4_XS.gguf
+    kind: gguf
+  q8:
+    path: demo-27b-gguf/q8
+    size_gb: 30.9
+    format: gguf
+    hf_repo: example/Demo-27B-GGUF
+    files:
+      - Demo-27B-UD-Q8_K_XL.gguf
+    kind: gguf
+  mmproj-f16:
+    path: demo-27b-gguf
+    size_gb: 0.93
+    format: gguf
+    hf_repo: example/Demo-27B-GGUF
+    files:
+      - mmproj-F16.gguf
+    kind: mmproj
+  awq:
+    path: demo-27b-awq
+    size_gb: 17
+    format: safetensors
+    hf_repo: example/Demo-27B-AWQ
+    files: []
+    kind: main

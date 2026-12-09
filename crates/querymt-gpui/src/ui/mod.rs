@@ -456,7 +456,19 @@ impl QmtApp {
             cx.new(|cx| InputState::new(window, cx).placeholder("Callback URL or code"));
 
         let mut subs = vec![
-            cx.observe(&store, |this, _, cx| {
+            cx.observe_in(&store, window, |this, store, window, cx| {
+                // A recipe download ended: say so when the picker is not open to show it.
+                let notices = store.update(cx, |s, _| s.take_recipe_notices());
+                if !this.model_picker.read(cx).is_open() {
+                    for notice in notices {
+                        let notification = if notice.failed {
+                            gpui_kit::component::notification::Notification::error(notice.text)
+                        } else {
+                            gpui_kit::component::notification::Notification::success(notice.text)
+                        };
+                        gpui_kit::component::WindowExt::push_notification(window, notification, cx);
+                    }
+                }
                 this.open_pending_session(cx);
                 if this.page == Page::Automations {
                     this.load_automations(false, cx);

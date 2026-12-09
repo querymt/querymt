@@ -56,15 +56,28 @@ impl ModelDefaults {
     ///
     /// `model_info` supplies the model's output limit, which bounds the default
     /// `max_tokens` and becomes the escalation ceiling (see [`Self::output_caps`]).
-    pub fn for_model(provider: &str, model: &str, model_info: Option<&ModelInfo>) -> Self {
+    ///
+    /// `factory` is the name of the plugin factory that runs the provider. For
+    /// local engines (`llama_cpp`, `mistralrs`) no temperature, top-p or top-k
+    /// is chosen from the model name, whatever the provider is called: those
+    /// models get their sampling from a recipe or from explicit configuration.
+    pub fn for_model(
+        provider: &str,
+        factory: &str,
+        model: &str,
+        model_info: Option<&ModelInfo>,
+    ) -> Self {
         let output_limit = model_info
             .and_then(|info| info.limits.output)
             .and_then(|limit| u32::try_from(limit).ok())
             .filter(|&limit| limit > 0);
+        let name_based_sampling = !is_local_factory(factory);
         Self {
-            temperature: default_temperature(model),
-            top_p: default_top_p(model),
-            top_k: default_top_k(model),
+            temperature: name_based_sampling
+                .then(|| default_temperature(model))
+                .flatten(),
+            top_p: name_based_sampling.then(|| default_top_p(model)).flatten(),
+            top_k: name_based_sampling.then(|| default_top_k(model)).flatten(),
             max_tokens: default_max_tokens(provider, output_limit),
             output_limit,
             provider_options: default_provider_options(provider, model),
@@ -289,6 +302,16 @@ fn substitute_session_id(value: &mut Value, session_id: &str) {
 // Sampling parameter heuristics (model-level, keyed on model ID)
 // ---------------------------------------------------------------------------
 
+/// Factories that run models in-process from local weights.
+///
+/// A patched build (`<base>+<build>`) counts as its base.
+fn is_local_factory(factory: &str) -> bool {
+    matches!(
+        querymt_utils::provider_type::provider_base(factory),
+        "llama_cpp" | "mistralrs"
+    )
+}
+
 fn default_temperature(model: &str) -> Option<f32> {
     let id = model.to_lowercase();
 
@@ -444,7 +467,8 @@ mod tests {
     #[test]
     fn output_caps_for_large_output_model_start_at_32k_with_model_ceiling() {
         let info = info_with_output_limit(128_000);
-        let d = ModelDefaults::for_model("anthropic", "claude-sonnet-5-5", Some(&info));
+        let d =
+            ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-5-5", Some(&info));
         assert_eq!(d.max_tokens, Some(32_000));
         assert_eq!(
             d.output_caps(&json!({})),
@@ -461,7 +485,7 @@ mod tests {
         config: Value,
     ) -> Option<OutputCaps> {
         let info = limit.map(info_with_output_limit);
-        ModelDefaults::for_model("anthropic", "claude-sonnet-5-5", info.as_ref())
+        ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-5-5", info.as_ref())
             .with_reasoning_effort(effort)
             .output_caps(&config)
     }
@@ -548,8 +572,9 @@ mod tests {
     fn high_effort_cap_is_written_into_the_request_config() {
         use querymt::chat::ReasoningEffort::High;
         let info = info_with_output_limit(128_000);
-        let defaults = ModelDefaults::for_model("anthropic", "claude-sonnet-5-5", Some(&info))
-            .with_reasoning_effort(Some(High));
+        let defaults =
+            ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-5-5", Some(&info))
+                .with_reasoning_effort(Some(High));
         let mut config = json!({});
         defaults.apply_to(&mut config, "s");
         assert_eq!(config["max_tokens"], 64_000);
@@ -559,7 +584,7 @@ mod tests {
     fn providers_without_a_default_cap_are_not_given_one_at_high_effort() {
         use querymt::chat::ReasoningEffort::High;
         let info = info_with_output_limit(128_000);
-        let defaults = ModelDefaults::for_model("openai", "gpt-5", Some(&info))
+        let defaults = ModelDefaults::for_model("openai", "openai", "gpt-5", Some(&info))
             .with_reasoning_effort(Some(High));
         assert_eq!(defaults.max_tokens, None);
         assert_eq!(defaults.output_caps(&json!({})), None);
@@ -568,7 +593,7 @@ mod tests {
     #[test]
     fn output_caps_clamp_initial_cap_to_small_output_limit() {
         let info = info_with_output_limit(8_192);
-        let d = ModelDefaults::for_model("anthropic", "claude-3-haiku", Some(&info));
+        let d = ModelDefaults::for_model("anthropic", "anthropic", "claude-3-haiku", Some(&info));
         assert_eq!(
             d.output_caps(&json!({})),
             Some(OutputCaps {
@@ -580,7 +605,7 @@ mod tests {
 
     #[test]
     fn output_caps_for_unknown_anthropic_model_use_32k_for_both() {
-        let d = ModelDefaults::for_model("anthropic", "claude-unknown", None);
+        let d = ModelDefaults::for_model("anthropic", "anthropic", "claude-unknown", None);
         assert_eq!(
             d.output_caps(&json!({})),
             Some(OutputCaps {
@@ -593,7 +618,8 @@ mod tests {
     #[test]
     fn explicit_max_tokens_is_its_own_ceiling() {
         let info = info_with_output_limit(128_000);
-        let d = ModelDefaults::for_model("anthropic", "claude-sonnet-5-5", Some(&info));
+        let d =
+            ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-5-5", Some(&info));
         assert_eq!(
             d.output_caps(&json!({"max_tokens": 20_000})),
             Some(OutputCaps {
@@ -615,14 +641,14 @@ mod tests {
 
     #[test]
     fn output_caps_are_unknown_without_any_cap_source() {
-        let d = ModelDefaults::for_model("openai", "gpt-4o", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-4o", None);
         assert_eq!(d.output_caps(&json!({})), None);
     }
 
     #[test]
     fn non_anthropic_model_with_output_limit_keeps_provider_default_cap() {
         let info = info_with_output_limit(16_384);
-        let d = ModelDefaults::for_model("openai", "gpt-4o", Some(&info));
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-4o", Some(&info));
         assert_eq!(d.max_tokens, None);
         assert_eq!(d.output_limit, Some(16_384));
     }
@@ -633,57 +659,100 @@ mod tests {
 
     #[test]
     fn test_qwen_temperature() {
-        let d = ModelDefaults::for_model("alibaba", "qwen-2.5-coder", None);
+        let d = ModelDefaults::for_model("alibaba", "alibaba", "qwen-2.5-coder", None);
         assert_eq!(d.temperature, Some(0.55));
     }
 
     #[test]
+    fn local_qwen_model_without_a_recipe() {
+        for factory in ["llama_cpp", "mistralrs"] {
+            let d =
+                ModelDefaults::for_model("local", factory, "Qwen4-35B-A3B-UD-Q4_K_XL.gguf", None);
+            assert_eq!(d.temperature, None, "{factory}");
+            assert_eq!(d.top_p, None, "{factory}");
+            assert_eq!(d.top_k, None, "{factory}");
+            let mut config = json!({});
+            d.apply_to(&mut config, "session");
+            assert!(config.get("temperature").is_none(), "{factory}");
+            assert!(config.get("top_p").is_none(), "{factory}");
+            assert!(config.get("top_k").is_none(), "{factory}");
+        }
+    }
+
+    #[test]
+    fn patched_build_gets_no_name_based_defaults() {
+        let d = ModelDefaults::for_model(
+            "fubar",
+            "llama_cpp+club3090",
+            "Qwen4-35B-A3B-UD-Q4_K_XL.gguf",
+            None,
+        );
+        assert_eq!(d.temperature, None);
+        assert_eq!(d.top_p, None);
+        assert_eq!(d.top_k, None);
+        let mut config = json!({});
+        d.apply_to(&mut config, "session");
+        assert!(config.get("temperature").is_none());
+        assert!(config.get("top_p").is_none());
+    }
+
+    #[test]
+    fn hosted_qwen_model_keeps_its_default() {
+        let d = ModelDefaults::for_model("alibaba", "alibaba", "qwen-2.5-coder", None);
+        assert_eq!(d.temperature, Some(0.55));
+        let mut config = json!({});
+        d.apply_to(&mut config, "session");
+        assert_eq!(config["temperature"], json!(0.55f32));
+    }
+
+    #[test]
     fn test_claude_no_temperature() {
-        let d = ModelDefaults::for_model("anthropic", "claude-sonnet-4-20250514", None);
+        let d =
+            ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-4-20250514", None);
         assert_eq!(d.temperature, None);
     }
 
     #[test]
     fn test_gemini_temperature() {
-        let d = ModelDefaults::for_model("google", "gemini-2.5-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-2.5-pro", None);
         assert_eq!(d.temperature, Some(1.0));
     }
 
     #[test]
     fn test_glm_temperature() {
-        let d = ModelDefaults::for_model("zai", "glm-4.6", None);
+        let d = ModelDefaults::for_model("zai", "zai", "glm-4.6", None);
         assert_eq!(d.temperature, Some(1.0));
-        let d = ModelDefaults::for_model("zai", "glm-4.7", None);
+        let d = ModelDefaults::for_model("zai", "zai", "glm-4.7", None);
         assert_eq!(d.temperature, Some(1.0));
     }
 
     #[test]
     fn test_minimax_temperature() {
-        let d = ModelDefaults::for_model("minimax", "minimax-m2", None);
+        let d = ModelDefaults::for_model("minimax", "minimax", "minimax-m2", None);
         assert_eq!(d.temperature, Some(1.0));
     }
 
     #[test]
     fn test_kimi_k2_base_temperature() {
-        let d = ModelDefaults::for_model("moonshot", "kimi-k2", None);
+        let d = ModelDefaults::for_model("moonshot", "moonshot", "kimi-k2", None);
         assert_eq!(d.temperature, Some(0.6));
     }
 
     #[test]
     fn test_kimi_k2_thinking_temperature() {
-        let d = ModelDefaults::for_model("moonshot", "kimi-k2-thinking", None);
+        let d = ModelDefaults::for_model("moonshot", "moonshot", "kimi-k2-thinking", None);
         assert_eq!(d.temperature, Some(1.0));
     }
 
     #[test]
     fn test_kimi_k2_5_temperature() {
-        let d = ModelDefaults::for_model("moonshot", "kimi-k2.5", None);
+        let d = ModelDefaults::for_model("moonshot", "moonshot", "kimi-k2.5", None);
         assert_eq!(d.temperature, Some(1.0));
     }
 
     #[test]
     fn test_unknown_model_no_temperature() {
-        let d = ModelDefaults::for_model("some-provider", "some-model", None);
+        let d = ModelDefaults::for_model("some-provider", "some-provider", "some-model", None);
         assert_eq!(d.temperature, None);
     }
 
@@ -693,31 +762,32 @@ mod tests {
 
     #[test]
     fn test_qwen_top_p() {
-        let d = ModelDefaults::for_model("alibaba", "qwen-2.5-coder", None);
+        let d = ModelDefaults::for_model("alibaba", "alibaba", "qwen-2.5-coder", None);
         assert_eq!(d.top_p, Some(1.0));
     }
 
     #[test]
     fn test_gemini_top_p() {
-        let d = ModelDefaults::for_model("google", "gemini-2.5-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-2.5-pro", None);
         assert_eq!(d.top_p, Some(0.95));
     }
 
     #[test]
     fn test_minimax_top_p() {
-        let d = ModelDefaults::for_model("minimax", "minimax-m2", None);
+        let d = ModelDefaults::for_model("minimax", "minimax", "minimax-m2", None);
         assert_eq!(d.top_p, Some(0.95));
     }
 
     #[test]
     fn test_kimi_k2_5_top_p() {
-        let d = ModelDefaults::for_model("moonshot", "kimi-k2.5", None);
+        let d = ModelDefaults::for_model("moonshot", "moonshot", "kimi-k2.5", None);
         assert_eq!(d.top_p, Some(0.95));
     }
 
     #[test]
     fn test_claude_no_top_p() {
-        let d = ModelDefaults::for_model("anthropic", "claude-sonnet-4-20250514", None);
+        let d =
+            ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-4-20250514", None);
         assert_eq!(d.top_p, None);
     }
 
@@ -727,25 +797,26 @@ mod tests {
 
     #[test]
     fn test_minimax_m2_top_k() {
-        let d = ModelDefaults::for_model("minimax", "minimax-m2", None);
+        let d = ModelDefaults::for_model("minimax", "minimax", "minimax-m2", None);
         assert_eq!(d.top_k, Some(20));
     }
 
     #[test]
     fn test_minimax_m2_1_top_k() {
-        let d = ModelDefaults::for_model("minimax", "minimax-m2.1", None);
+        let d = ModelDefaults::for_model("minimax", "minimax", "minimax-m2.1", None);
         assert_eq!(d.top_k, Some(40));
     }
 
     #[test]
     fn test_gemini_top_k() {
-        let d = ModelDefaults::for_model("google", "gemini-2.5-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-2.5-pro", None);
         assert_eq!(d.top_k, Some(64));
     }
 
     #[test]
     fn test_claude_no_top_k() {
-        let d = ModelDefaults::for_model("anthropic", "claude-sonnet-4-20250514", None);
+        let d =
+            ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-4-20250514", None);
         assert_eq!(d.top_k, None);
     }
 
@@ -755,7 +826,8 @@ mod tests {
 
     #[test]
     fn test_anthropic_max_tokens() {
-        let d = ModelDefaults::for_model("anthropic", "claude-sonnet-4-20250514", None);
+        let d =
+            ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-4-20250514", None);
         assert_eq!(d.max_tokens, Some(32_000));
     }
 
@@ -772,7 +844,7 @@ mod tests {
             "claude-mythos-preview",
             "us.anthropic.claude-opus-4-7-v1:0",
         ] {
-            let d = ModelDefaults::for_model("anthropic", model, None);
+            let d = ModelDefaults::for_model("anthropic", "anthropic", model, None);
             assert!(
                 !d.provider_options.contains_key("reasoning_effort"),
                 "{model}: auto must be resolved by the provider"
@@ -783,7 +855,7 @@ mod tests {
 
     #[test]
     fn anthropic_defaults_strict_tools_only_when_unset() {
-        let d = ModelDefaults::for_model("anthropic", "claude-sonnet-5-5", None);
+        let d = ModelDefaults::for_model("anthropic", "anthropic", "claude-sonnet-5-5", None);
 
         let mut config = json!({});
         d.apply_to(&mut config, "sid");
@@ -799,13 +871,13 @@ mod tests {
             assert_eq!(config["strict_tools"], explicit);
         }
 
-        let other = ModelDefaults::for_model("openai", "gpt-4o", None);
+        let other = ModelDefaults::for_model("openai", "openai", "gpt-4o", None);
         assert!(!other.provider_options.contains_key("strict_tools"));
     }
 
     #[test]
     fn test_openai_no_max_tokens() {
-        let d = ModelDefaults::for_model("openai", "gpt-4o", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-4o", None);
         assert_eq!(d.max_tokens, None);
     }
 
@@ -815,27 +887,27 @@ mod tests {
 
     #[test]
     fn test_openai_extra_body_store_false() {
-        let d = ModelDefaults::for_model("openai", "gpt-4o", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-4o", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(extra["store"], json!(false));
     }
 
     #[test]
     fn test_openai_extra_body_prompt_cache_key() {
-        let d = ModelDefaults::for_model("openai", "gpt-4o", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-4o", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(extra["prompt_cache_key"], json!("__session_id__"));
     }
 
     #[test]
     fn test_google_no_raw_thinking_config_heuristic() {
-        let d = ModelDefaults::for_model("google", "gemini-2.5-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-2.5-pro", None);
         assert!(!d.provider_options.contains_key("thinkingConfig"));
     }
 
     #[test]
     fn test_google_gemini3_sets_reasoning_effort() {
-        let d = ModelDefaults::for_model("google", "gemini-3-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-3-pro", None);
         assert_eq!(
             d.provider_options.get("reasoning_effort"),
             Some(&json!("high"))
@@ -844,7 +916,7 @@ mod tests {
 
     #[test]
     fn test_openrouter_usage() {
-        let d = ModelDefaults::for_model("openrouter", "some-model", None);
+        let d = ModelDefaults::for_model("openrouter", "openrouter", "some-model", None);
         assert_eq!(
             d.provider_options.get("usage"),
             Some(&json!({"include": true}))
@@ -853,7 +925,7 @@ mod tests {
 
     #[test]
     fn test_openrouter_gemini3_sets_reasoning_effort() {
-        let d = ModelDefaults::for_model("openrouter", "gemini-3-pro", None);
+        let d = ModelDefaults::for_model("openrouter", "openrouter", "gemini-3-pro", None);
         assert_eq!(
             d.provider_options.get("reasoning_effort"),
             Some(&json!("high"))
@@ -862,7 +934,7 @@ mod tests {
 
     #[test]
     fn test_zai_thinking() {
-        let d = ModelDefaults::for_model("zai", "glm-4.6", None);
+        let d = ModelDefaults::for_model("zai", "zai", "glm-4.6", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(
             extra.get("thinking"),
@@ -872,7 +944,7 @@ mod tests {
 
     #[test]
     fn test_gpt5_reasoning_effort() {
-        let d = ModelDefaults::for_model("openai", "gpt-5", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-5", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(
             d.provider_options.get("reasoning_effort"),
@@ -885,7 +957,7 @@ mod tests {
 
     #[test]
     fn test_gpt5_pro_no_reasoning_effort() {
-        let d = ModelDefaults::for_model("openai", "gpt-5-pro", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-5-pro", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert!(!d.provider_options.contains_key("reasoning_effort"));
         // OpenAI defaults should still be present
@@ -894,13 +966,13 @@ mod tests {
 
     #[test]
     fn test_gpt5_chat_no_reasoning_effort() {
-        let d = ModelDefaults::for_model("openai", "gpt-5-chat", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-5-chat", None);
         assert!(!d.provider_options.contains_key("reasoning_effort"));
     }
 
     #[test]
     fn test_gpt5_dot_verbosity() {
-        let d = ModelDefaults::for_model("openai", "gpt-5.1", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-5.1", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(extra["verbosity"], json!("medium"));
         // Should also have reasoning effort default and OpenAI defaults
@@ -914,7 +986,7 @@ mod tests {
 
     #[test]
     fn test_gpt5_dot_azure_no_verbosity() {
-        let d = ModelDefaults::for_model("azure", "gpt-5.1", None);
+        let d = ModelDefaults::for_model("azure", "azure", "gpt-5.1", None);
         // Azure doesn't get OpenAI defaults, but does get reasoning effort default
         assert_eq!(
             d.provider_options.get("reasoning_effort"),
@@ -924,7 +996,7 @@ mod tests {
 
     #[test]
     fn test_gpt5_codex_no_verbosity() {
-        let d = ModelDefaults::for_model("openai", "gpt-5-codex", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-5-codex", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert!(extra.get("verbosity").is_none());
         // OpenAI provider should get generic reasoning_effort default
@@ -937,7 +1009,7 @@ mod tests {
 
     #[test]
     fn test_gpt5_dot_codex_provider_no_verbosity() {
-        let d = ModelDefaults::for_model("codex", "gpt-5.2", None);
+        let d = ModelDefaults::for_model("codex", "codex", "gpt-5.2", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert!(extra.get("verbosity").is_none());
         // Codex provider should get generic reasoning_effort default
@@ -949,7 +1021,7 @@ mod tests {
 
     #[test]
     fn test_unknown_provider_no_options() {
-        let d = ModelDefaults::for_model("some-provider", "some-model", None);
+        let d = ModelDefaults::for_model("some-provider", "some-provider", "some-model", None);
         assert!(d.provider_options.is_empty());
     }
 
@@ -959,7 +1031,7 @@ mod tests {
 
     #[test]
     fn test_apply_to_respects_user_temperature() {
-        let d = ModelDefaults::for_model("alibaba", "qwen-2.5-coder", None);
+        let d = ModelDefaults::for_model("alibaba", "alibaba", "qwen-2.5-coder", None);
         assert_eq!(d.temperature, Some(0.55));
 
         let mut config = json!({"model": "qwen-2.5-coder", "temperature": 0.8});
@@ -971,7 +1043,7 @@ mod tests {
 
     #[test]
     fn test_apply_to_fills_missing_temperature() {
-        let d = ModelDefaults::for_model("alibaba", "qwen-2.5-coder", None);
+        let d = ModelDefaults::for_model("alibaba", "alibaba", "qwen-2.5-coder", None);
         let mut config = json!({"model": "qwen-2.5-coder"});
         d.apply_to(&mut config, "session-1");
 
@@ -981,7 +1053,7 @@ mod tests {
 
     #[test]
     fn test_apply_to_fills_all_sampling_params() {
-        let d = ModelDefaults::for_model("google", "gemini-2.5-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-2.5-pro", None);
         let mut config = json!({"model": "gemini-2.5-pro"});
         d.apply_to(&mut config, "session-1");
 
@@ -992,7 +1064,7 @@ mod tests {
 
     #[test]
     fn test_apply_to_substitutes_session_id_in_extra_body() {
-        let d = ModelDefaults::for_model("openai", "gpt-4o", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-4o", None);
         let mut config = json!({"model": "gpt-4o"});
         d.apply_to(&mut config, "sess-abc-123");
 
@@ -1005,7 +1077,7 @@ mod tests {
 
     #[test]
     fn test_openai_responses_heuristics_build_cacheable_request() {
-        let defaults = ModelDefaults::for_model("openai", "gpt-5", None);
+        let defaults = ModelDefaults::for_model("openai", "openai", "gpt-5", None);
         let messages = vec![querymt::chat::ChatMessage::user().text("hello").build()];
         for session_id in ["session-1", "session-1", "session-2"] {
             let mut config = json!({
@@ -1027,7 +1099,7 @@ mod tests {
 
     #[test]
     fn test_codex_apply_to_omits_storage_default() {
-        let defaults = ModelDefaults::for_model("codex", "gpt-5.1-codex", None);
+        let defaults = ModelDefaults::for_model("codex", "codex", "gpt-5.1-codex", None);
         let mut config = json!({"model": "gpt-5.1-codex"});
         defaults.apply_to(&mut config, "session-1");
         assert_eq!(config["extra_body"]["prompt_cache_key"], "session-1");
@@ -1036,7 +1108,7 @@ mod tests {
 
     #[test]
     fn test_responses_preserves_user_extra_body_conflicts() {
-        let defaults = ModelDefaults::for_model("openai", "gpt-5", None);
+        let defaults = ModelDefaults::for_model("openai", "openai", "gpt-5", None);
         let mut config = json!({
             "model": "gpt-5", "api_key": "sk-test", "api_mode": "responses",
             "extra_body": {"promptCacheKey": "custom-key", "store": false}
@@ -1053,7 +1125,7 @@ mod tests {
 
     #[test]
     fn test_apply_to_user_extra_body_wins() {
-        let d = ModelDefaults::for_model("openai", "gpt-4o", None);
+        let d = ModelDefaults::for_model("openai", "openai", "gpt-4o", None);
         let mut config = json!({
             "model": "gpt-4o",
             "extra_body": { "prompt_cache_key": "custom-key", "store": true }
@@ -1070,7 +1142,7 @@ mod tests {
 
     #[test]
     fn test_apply_to_non_object_is_noop() {
-        let d = ModelDefaults::for_model("google", "gemini-2.5-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-2.5-pro", None);
         let mut config = json!("not-an-object");
         d.apply_to(&mut config, "session-1");
 
@@ -1083,13 +1155,13 @@ mod tests {
 
     #[test]
     fn test_is_empty_for_unknown() {
-        let d = ModelDefaults::for_model("unknown", "unknown", None);
+        let d = ModelDefaults::for_model("unknown", "unknown", "unknown", None);
         assert!(d.is_empty());
     }
 
     #[test]
     fn test_is_not_empty_for_known() {
-        let d = ModelDefaults::for_model("google", "gemini-2.5-pro", None);
+        let d = ModelDefaults::for_model("google", "google", "gemini-2.5-pro", None);
         assert!(!d.is_empty());
     }
 
@@ -1241,7 +1313,7 @@ mod tests {
 
     #[test]
     fn default_system_hints_reach_responses_with_provider_default_ttl() {
-        let defaults = ModelDefaults::for_model("openai", "gpt-5.6", None);
+        let defaults = ModelDefaults::for_model("openai", "openai", "gpt-5.6", None);
         let mut config = json!({"api_key": "sk-test", "model": "gpt-5.6", "api_mode": "responses", "system": ["stable", "later"]});
         defaults.apply_to(&mut config, "session");
         // `apply_to` adds no system hints; the declaration-driven step does.
@@ -1266,7 +1338,7 @@ mod tests {
     #[test]
     fn apply_to_never_transforms_the_system_prompt() {
         for provider in ["anthropic", "openai", "codex"] {
-            let d = ModelDefaults::for_model(provider, "gpt-4o", None);
+            let d = ModelDefaults::for_model(provider, provider, "gpt-4o", None);
             let mut config = json!({
                 "model": "gpt-4o",
                 "api_mode": "responses",
@@ -1344,7 +1416,7 @@ mod tests {
 
     #[test]
     fn test_codex_provider_prompt_cache_key() {
-        let d = ModelDefaults::for_model("codex", "gpt-5.1-codex", None);
+        let d = ModelDefaults::for_model("codex", "codex", "gpt-5.1-codex", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(extra["prompt_cache_key"], json!("__session_id__"));
         assert!(extra.get("store").is_none());
@@ -1352,7 +1424,7 @@ mod tests {
 
     #[test]
     fn test_gpt5_codex_reasoning_object() {
-        let d = ModelDefaults::for_model("codex", "gpt-5.1-codex", None);
+        let d = ModelDefaults::for_model("codex", "codex", "gpt-5.1-codex", None);
         let extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(
             d.provider_options.get("reasoning_effort"),
@@ -1365,7 +1437,7 @@ mod tests {
 
     #[test]
     fn test_gpt5_codex_max_reasoning_object() {
-        let d = ModelDefaults::for_model("codex", "gpt-5.1-codex-max", None);
+        let d = ModelDefaults::for_model("codex", "codex", "gpt-5.1-codex-max", None);
         let _extra = d.provider_options.get("extra_body").unwrap();
         assert_eq!(
             d.provider_options.get("reasoning_effort"),

@@ -24,6 +24,14 @@ pub enum AgentError {
     #[error("unknown provider: {name}")]
     UnknownProvider { name: String },
 
+    /// A recipe cannot be used as asked (unknown, not downloaded, local only ...). Maps to an
+    /// invalid-params error whose data carries `error` (a stable code) and the details.
+    #[error("{message}")]
+    RecipeRejected {
+        message: String,
+        data: serde_json::Value,
+    },
+
     #[error("mesh not bootstrapped -- start with --mesh")]
     MeshNotBootstrapped,
 
@@ -319,6 +327,13 @@ impl From<AgentError> for AcpError {
                 "reason": reason,
                 "message": e.to_string(),
             }));
+        }
+        if let AgentError::RecipeRejected { message, data } = &e {
+            let mut data = data.clone();
+            if let Some(object) = data.as_object_mut() {
+                object.insert("message".to_string(), serde_json::json!(message));
+            }
+            return AcpError::invalid_params().data(data);
         }
         if let AgentError::InvalidInteractionResponse { detail } = &e {
             return AcpError::invalid_params().data(detail.clone());

@@ -1,0 +1,9 @@
+services:
+  llama-cpp-caveats:
+    image: ${LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:0000}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-8022}:8080"
+    command: >-
+      --host 0.0.0.0 --port 8080
+      -m /models/demo-27b-gguf/iq4xs/Demo-27B-UD-IQ4_XS.gguf
+      -c 131072 -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 -np 1 --jinja

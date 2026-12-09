@@ -12,7 +12,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:91795a1090b8f45bc0f8bf6b7152b6b21ded96c82ce68115da30663aabd4cd07"
     },
@@ -27,7 +27,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:178da01b7a8b938617c9b7627e96267d01f34e60ee0021b38d3916ff0f715802"
     },
@@ -42,7 +42,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:b9e471a6e0941b129caaf5e0b8876d90ff13ef3f5f87d4872f97c1e234efc5fd"
     },
@@ -57,7 +57,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:d5b7a781ab6e05163330afa1b1433f1004dfac25c87d72f343ddfe1e11391f28"
     },
@@ -72,7 +72,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:4605fdf12d8ad774ec0ae2a68aa5eeb40e18165b0b0ce06013fb8834e6c8455b"
     },
@@ -87,7 +87,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:18764377c4267be2af56a515074dccab563ebc58f8949a9dd2675e0e2b0aba74"
     },
@@ -102,7 +102,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:eb010d6009fb0b7cdff44a250da2fd5f389f344fd4a55495bc3cbf5bc3539822"
     },
@@ -117,7 +117,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:d1cfd02295c1733bcab629b45412d207968d2e5159117b624f54b46b10f23ddc"
     },
@@ -132,7 +132,7 @@
         "crates/agent-runtime/src/agent/execution/turn.rs": "sha256-v1:3b5f036fb9a0b66254b1b04b8648434d50a1886599d5055372836337816375f7",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:95c3712e36db57ba613452a61f81e67da106afa4a1b4e16a6e4231cbafdc0360",
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
-        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:856fdfe32a5706129e0d099d0a47dbd2879d4c346d69d4444a04f2a783068cc0"
+        "crates/agent-runtime/src/session/provider.rs": "sha256-v1:fd20b008079aa81b5368c31655bcd8acf07e84eeb73c7284b0df5db84525b410"
       },
       "text": "sha256-v1:e5ca31275696f704aec2c9d17da0ef16a05eda0ee7faa162acfb85a8b945bf37"
     }
