@@ -98,7 +98,7 @@ global-hotkey = "0.10"
 tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
 interprocess = "2"
 # Decodes the app icon for the tray.
-png = "0.17"
+png = "0.18"
 # Self-update (src/update): HTTPS with rustls (ring, like tungstenite above),
 # minisign verification of the signed release manifest, semver precedence and
 # the SHA-256 of downloaded installers.
