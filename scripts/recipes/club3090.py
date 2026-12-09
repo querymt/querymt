@@ -206,18 +206,23 @@ def read_checkout(root: Path, commit: str | None = None) -> Checkout:
                 ["git", "-C", str(root), "rev-parse", "HEAD"],
                 capture_output=True, text=True, check=True,
             ).stdout.strip()
-        except (OSError, subprocess.CalledProcessError):
-            commit = "master"
+        except (OSError, subprocess.CalledProcessError) as error:
+            # `source` URLs must name a fixed commit, never a moving branch.
+            raise SystemExit(
+                f"cannot read the commit of {root} ({error}); pass it with --commit"
+            ) from error
     return Checkout(root=root, commit=commit, registry=entries, models={})
 
 
-_SUBST_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-([^${}]*)\}")
+_SUBST_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^${}]*)\}")
+_UNRESOLVED = re.compile(r"\$\{|\$[A-Za-z_]")
 _SUBST_ALT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\+[^${}]*\}")
 _SUBST_PLAIN = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
 def substitute(text: str) -> str:
-    """Resolve `${VAR:-default}` to its default and drop `${VAR:+...}` and `${VAR}`."""
+    """Resolve `${VAR:-default}` and `${VAR-default}` to the default and drop `${VAR:+...}`
+    and `${VAR}`. Any other interpolation is left in place for `read_command` to refuse."""
     previous = None
     while previous != text:
         previous = text
@@ -235,7 +240,11 @@ def read_command(checkout: Checkout, entry: dict) -> list[str]:
     command = service.get("command") or ""
     if isinstance(command, list):
         command = " ".join(str(part) for part in command)
-    return shlex.split(substitute(command))
+    command = substitute(command)
+    unresolved = _UNRESOLVED.search(command)
+    if unresolved:
+        raise ValueError(f"unresolved variable at `{command[unresolved.start():][:40]}`")
+    return shlex.split(command)
 
 
 # ---- conversion -------------------------------------------------------------------------
@@ -464,13 +473,18 @@ def convert_entry(checkout: Checkout, slug: str, entry: dict):
         return Skipped(slug, f"status {status}")
     try:
         tokens = read_command(checkout, entry)
-    except (OSError, KeyError, StopIteration, yaml.YAMLError) as error:
+    except (
+        OSError, KeyError, StopIteration, ValueError, TypeError, AttributeError, yaml.YAMLError,
+    ) as error:
         return Skipped(slug, f"compose file cannot be read ({error})")
     config, spec, unmapped, ignored, patched = parse_flags(tokens)
     if unmapped:
         shown = ", ".join(f"`{u}`" for u in unmapped)
         return Skipped(slug, f"option without a QueryMT counterpart: {shown}")
-    found = weights_of(checkout, entry)
+    try:
+        found = weights_of(checkout, entry)
+    except (OSError, yaml.YAMLError) as error:
+        return Skipped(slug, f"model profile cannot be read ({error})")
     if isinstance(found, str):
         return Skipped(slug, found)
     model_ref, mmproj, shards, draft, revision, size_bytes = found
@@ -630,7 +644,8 @@ def render_report(conversion: Conversion) -> str:
         lines.append(f"| `{c.recipe_id}` | `{c.slug}` | {c.status} | {left_out} |")
     lines += ["", "## Skipped", "", "| Entry | Reason |", "|-------|--------|"]
     for s in sorted(conversion.skipped, key=lambda s: s.slug):
-        lines.append(f"| `{s.slug}` | {s.reason} |")
+        reason = " ".join(s.reason.split()).replace("|", "\\|")
+        lines.append(f"| `{s.slug}` | {reason} |")
     return "\n".join(lines) + "\n"
 
 

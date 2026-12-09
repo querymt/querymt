@@ -178,3 +178,22 @@ def test_output_is_written_and_stale_files_are_removed(tmp_path, conversion):
     assert "Skipped" in report.read_text()
     for name in names:
         tomllib.loads((out / name).read_text())
+
+
+def test_compose_defaults_without_a_colon_are_resolved():
+    assert club3090.substitute("--a ${KV-q4_0} --b ${N:-2}${X:+y}") == "--a q4_0 --b 2"
+
+
+def test_unresolved_variable_skips_the_entry(tmp_path):
+    compose = tmp_path / "c.yml"
+    compose.write_text("services:\n  s:\n    command: --cache-type-k ${KV:?set it}\n")
+    checkout = club3090.Checkout(root=tmp_path, commit=COMMIT, registry={}, models={})
+    with pytest.raises(ValueError):
+        club3090.read_command(checkout, {"compose_path": "c.yml"})
+
+
+def test_skip_reasons_stay_in_one_table_cell():
+    conversion = club3090.Conversion(
+        COMMIT, [], [club3090.Skipped("x", "bad | value\nsecond line")]
+    )
+    assert "| `x` | bad \\| value second line |" in club3090.render_report(conversion)

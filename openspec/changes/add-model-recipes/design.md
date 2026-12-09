@@ -290,7 +290,7 @@ flowchart TD
 - **Type check.** After the first load, `factory.name()` must equal the entry's `factory`. If not, the provider is removed from the registry and the mismatch is reported. The trust entry stays, so the user sees why.
 - **Listing.** A recipe is listed under a host-added provider only while no configured provider runs it (D14). The provider itself stays registered while trusted, because sessions refer to it.
 - **Sessions.** A binding stores the provider's name, as today. A session on `llama_cpp+club3090-3f2a9c1e77b0` resolves through the registry when it is loaded again, so there is no migration. With the trust entry gone the name does not resolve, and the session's prompt fails naming the artifact; it does not fall back to a mesh peer either.
-- **Profiles.** A runtime whose profile has `ProfileProviderMode::Locked` (`crates/agent-runtime/src/profile_host.rs`) gets no host-added provider.
+- **Profiles.** A runtime whose profile has `ProfileProviderMode::Locked` (`crates/agent-runtime/src/profile_host.rs`) gets no host-added provider. The check is "the registry holds a provider with `locked = true`" (`RecipeService::host_added_forbidden`), the mark a profile registry gives every provider it declares; so an `overlay` profile that declares providers gets none either, which is the conservative reading.
 - **Automatic recipes.** A host-added provider lists no cached files, so picking a cached file (D4) never loads a pinned artifact.
 
 Alternatives:
