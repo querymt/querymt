@@ -1562,7 +1562,11 @@ fn attaches_to_header(call: &ToolCall) -> bool {
         || is_shell(call)
         || is_read(call)
         || is_fetch(call)
-        || (!call.failed() && matches!(call.view(), ResultView::Search(_) | ResultView::Outline(_)))
+        || (!call.failed()
+            && matches!(
+                call.view(),
+                ResultView::Search(_) | ResultView::Outline(_) | ResultView::Paths(_)
+            ))
         || (is_skill(call) && !call.failed() && SkillContent::parse(call.output()).is_some())
         || (!call.failed() && DelegateBrief::parse(call).is_some())
 }
@@ -2022,6 +2026,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
             ResultView::Outline(outline) => {
                 return tool_cards::outline_attached(call, outline, rc);
             }
+            ResultView::Paths(paths) => return tool_cards::paths_attached(call, paths, rc),
             _ => {}
         }
     }
@@ -9759,6 +9764,86 @@ mod tool_card_tests {
         assert!(vcx.debug_bounds("outline-items-types").is_none());
     }
 
+    #[test]
+    fn glob_paths_group_under_the_patterns_folder() {
+        use super::tool_cards::group_paths;
+        use crate::session::result_view::{PathEntry, PathsView};
+        let list = |paths: &[&str]| PathsView {
+            entries: paths
+                .iter()
+                .map(|p| PathEntry {
+                    path: (*p).into(),
+                    depth: 0,
+                    dir: false,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let names = |g: &super::tool_cards::PathGroup| -> Vec<String> {
+            g.names.iter().map(|(n, _, _)| n.clone()).collect()
+        };
+        let files = list(&[
+            "src/ui/start.rs",
+            "src/ui/view/cards.rs",
+            "src/ui/Kit.rs",
+            "src/ui/mermaid/svg.rs",
+            "src/ui/mermaid/paint.rs",
+        ]);
+        let (base, groups) = group_paths(&files, Some("src/ui/**/*.rs"));
+        assert_eq!(base, "src/ui/");
+        let dirs: Vec<&str> = groups.iter().map(|g| g.dir.as_str()).collect();
+        assert_eq!(
+            dirs,
+            ["", "mermaid", "view"],
+            "own files first, then folders"
+        );
+        assert_eq!(
+            names(&groups[0]),
+            ["Kit.rs", "start.rs"],
+            "by name, any case"
+        );
+        assert_eq!(names(&groups[1]), ["paint.rs", "svg.rs"]);
+        // The tool's path is kept for the tooltip.
+        assert_eq!(groups[1].names[0].2, "src/ui/mermaid/paint.rs");
+
+        // A pattern without a fixed folder: the folder all paths share.
+        let (base, groups) = group_paths(&files, Some("**/*.rs"));
+        assert_eq!(base, "src/ui/");
+        assert_eq!(groups.len(), 3);
+        // A fixed folder some paths are not in: the shared one.
+        let mixed = list(&["src/a.rs", "tests/b.rs"]);
+        let (base, groups) = group_paths(&mixed, Some("src/**"));
+        assert_eq!(base, "");
+        assert_eq!(groups.len(), 2);
+        // Nothing shared.
+        let (base, _) = group_paths(&list(&["a.rs", "b.rs"]), None);
+        assert_eq!(base, "");
+    }
+
+    #[gpui_kit::test]
+    fn ls_tree_renders_attached(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "ls",
+            "other",
+            "completed",
+            json!({"path": "pkg"}),
+            "/w/pkg/\n0 icons/\n1 a.png\n0 nfpm.yaml\n",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("tool-card-t1").is_some(),
+            "attached to its row"
+        );
+        assert!(
+            vcx.debug_bounds("tool-args").is_none(),
+            "no parameters table"
+        );
+        assert!(vcx.debug_bounds("path-list").is_some());
+        assert!(vcx.debug_bounds("path-summary").is_some());
+    }
+
     // desktop-tool-results / glob result
     #[gpui_kit::test]
     fn glob_result_renders_icons(cx: &mut gpui_kit::TestAppContext) {
@@ -9773,6 +9858,15 @@ mod tool_card_tests {
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("path-list").is_some());
+        assert!(
+            vcx.debug_bounds("tool-args").is_none(),
+            "no parameters table"
+        );
+        assert!(
+            vcx.debug_bounds("path-group-").is_some(),
+            "the base folder's files"
+        );
+        assert!(vcx.debug_bounds("path-group-ui").is_some());
         assert!(vcx.debug_bounds("path-summary").is_some());
         assert_eq!(
             super::tool_cards::file_icon("src/a.rs", false),

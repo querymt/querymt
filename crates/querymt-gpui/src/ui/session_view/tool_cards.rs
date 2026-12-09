@@ -363,7 +363,8 @@ fn result_card(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
         ResultView::Json(json) => Some(json_card(call, json, copy_id, rc)),
         // Attached to the row (`attaches_to_header`); kept for completeness.
         ResultView::Search(search) => Some(search_attached(call, search, rc).into_any_element()),
-        ResultView::Paths(paths) => Some(paths_card(call, paths, copy_id, rc)),
+        // Attached to the row (`attaches_to_header`); kept for completeness.
+        ResultView::Paths(paths) => Some(paths_attached(call, paths, rc).into_any_element()),
         // Attached to the row (`attaches_to_header`); kept for completeness.
         ResultView::Outline(outline) => {
             Some(outline_attached(call, outline, rc).into_any_element())
@@ -1196,73 +1197,217 @@ pub(super) fn file_icon(path: &str, dir: bool) -> IconName {
     }
 }
 
-fn paths_card(
-    call: &ToolCall,
-    paths: &PathsView,
-    copy_id: SharedString,
-    rc: &RenderCtx,
-) -> AnyElement {
-    let p = &rc.p;
-    let max = rc.density.output_lines();
-    let cap = line_cap(&call.id, max, rc);
-    let mut list = v_flex().w_full().debug_selector(|| "path-list".into());
-    if let Some(root) = &paths.root {
-        list = list.child(
-            div()
-                .text_xs()
-                .font_family(rc.mono.clone())
-                .text_color(p.dim)
-                .child(workspace_relative(root, &rc.cwd)),
-        );
+/// A folder of a file list and the names under it, relative to the list's
+/// base (`dir` empty: the base itself).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct PathGroup {
+    pub dir: String,
+    /// Name, whether it is a folder, and the path as the tool printed it.
+    pub names: Vec<(String, bool, String)>,
+}
+
+/// The fixed folder a glob pattern starts with: everything before its first
+/// wildcard, up to the last `/` (`src/ui/**/*.rs` → `src/ui/`).
+fn pattern_base(pattern: &str) -> &str {
+    let fixed = pattern
+        .find(['*', '?', '[', '{'])
+        .map_or(pattern, |at| &pattern[..at]);
+    fixed.rfind('/').map_or("", |at| &fixed[..=at])
+}
+
+/// The folder every path is in, with its trailing `/`.
+fn common_dir<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
+    let mut paths = paths.into_iter();
+    let Some(first) = paths.next() else {
+        return String::new();
+    };
+    let mut common = first.rfind('/').map_or("", |at| &first[..=at]);
+    for path in paths {
+        while !path.starts_with(common) {
+            common = common[..common.len() - 1]
+                .rfind('/')
+                .map_or("", |at| &common[..=at]);
+        }
     }
-    for (ix, entry) in paths.entries.iter().take(cap).enumerate() {
-        let (dir, name) = match entry.path.rsplit_once('/') {
-            Some((dir, name)) => (format!("{dir}/"), name),
-            None => (String::new(), entry.path.as_str()),
-        };
-        list = list.child(
-            h_flex()
-                .id(SharedString::from(format!("path-{}-{ix}", call.id)))
-                .gap_1p5()
-                .pl(rems(1.0 * entry.depth as f32))
-                .font_family(rc.mono.clone())
-                .text_size(rc.mono_px(12.))
-                .child(kit::icon(file_icon(&entry.path, entry.dir), 13., p.dim))
-                .child(
+    common.to_owned()
+}
+
+/// A flat file list as a base folder (dropped from every path: the row shows
+/// it) and groups by folder, the base's own files first, then each folder by
+/// name; names sorted within a group.
+pub(super) fn group_paths(paths: &PathsView, pattern: Option<&str>) -> (String, Vec<PathGroup>) {
+    let from_pattern = pattern.map(pattern_base).unwrap_or("");
+    let base = if !from_pattern.is_empty()
+        && paths
+            .entries
+            .iter()
+            .all(|e| e.path.starts_with(from_pattern))
+    {
+        from_pattern.to_owned()
+    } else {
+        common_dir(paths.entries.iter().map(|e| e.path.as_str()))
+    };
+    let mut groups: std::collections::BTreeMap<String, Vec<(String, bool, String)>> =
+        std::collections::BTreeMap::new();
+    for entry in &paths.entries {
+        let rest = &entry.path[base.len()..];
+        let (dir, name) = rest.rsplit_once('/').unwrap_or(("", rest));
+        groups.entry(dir.to_owned()).or_default().push((
+            name.to_owned(),
+            entry.dir,
+            entry.path.clone(),
+        ));
+    }
+    let groups = groups
+        .into_iter()
+        .map(|(dir, mut names)| {
+            names.sort_by_cached_key(|(name, _, _)| name.to_lowercase());
+            PathGroup { dir, names }
+        })
+        .collect();
+    (base, groups)
+}
+
+/// `n` with its noun, `one` or `many`.
+fn counted_noun(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Expanded file-list card (`glob`, `ls`), attached to its row. A flat list
+/// drops the folder the row already shows and groups the rest by folder, the
+/// names in columns; an `ls` tree keeps its nesting. The count is in the
+/// footer.
+pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let tree = paths.root.is_some();
+    // A row of a flat list holds about three names.
+    let max = rc.density.output_lines() * if tree { 1 } else { 3 };
+    let mut left = line_cap(&call.id, max, rc);
+    let total = paths.entries.len();
+    let mut list = v_flex()
+        .w_full()
+        .gap_1()
+        .debug_selector(|| "path-list".into());
+    let mut folders = 0;
+    if tree {
+        for (ix, entry) in paths.entries.iter().take(left).enumerate() {
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("path-{}-{ix}", call.id)))
+                    .gap_1p5()
+                    .pl(rems(1.0 * entry.depth as f32))
+                    .child(kit::icon(file_icon(&entry.path, entry.dir), 13., p.dim))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if entry.dir { p.muted } else { p.text })
+                            .child(entry.path.clone()),
+                    ),
+            );
+        }
+        folders = paths.entries.iter().filter(|e| e.dir).count();
+    } else {
+        let pattern = call
+            .input
+            .as_ref()
+            .and_then(|i| i.get("pattern"))
+            .and_then(serde_json::Value::as_str);
+        let (_, groups) = group_paths(paths, pattern);
+        // One width for every name, so the names line up in columns.
+        let widest = groups
+            .iter()
+            .flat_map(|g| &g.names)
+            .map(|(name, _, _)| name.chars().count())
+            .max()
+            .unwrap_or(0)
+            .clamp(8, 40);
+        let char_w = f32::from(rc.mono_px(12.)) * 0.62;
+        let cell_w = px(char_w * widest as f32 + f32::from(rc.mono_px(13.)) + 18.);
+        let mut ix = 0;
+        for group in &groups {
+            if left == 0 {
+                break;
+            }
+            let shown = &group.names[..group.names.len().min(left)];
+            left -= shown.len();
+            let nested = !group.dir.is_empty();
+            folders += usize::from(nested);
+            let mut names = h_flex()
+                .w_full()
+                .flex_wrap()
+                .when(nested, |el| el.pl(rems(1.25)));
+            for (name, dir, path) in shown {
+                let tip = hit_path(path, call, &rc.cwd);
+                names = names.child(
                     h_flex()
-                        .min_w_0()
-                        .child(div().flex_none().text_color(p.dim).child(dir))
+                        .id(SharedString::from(format!("path-{}-{ix}", call.id)))
+                        .flex_none()
+                        .w(cell_w)
+                        .gap_1p5()
+                        .pr_2()
+                        .child(kit::icon(file_icon(name, *dir), 13., p.dim))
                         .child(
                             div()
                                 .min_w_0()
                                 .truncate()
                                 .text_color(p.text)
-                                .child(name.to_owned()),
-                        ),
-                ),
-        );
+                                .child(name.clone()),
+                        )
+                        .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx)),
+                );
+                ix += 1;
+            }
+            let dir = group.dir.clone();
+            list = list.child(
+                v_flex()
+                    .w_full()
+                    .debug_selector(move || format!("path-group-{dir}"))
+                    .when(nested, |el| {
+                        el.child(
+                            h_flex()
+                                .gap_1p5()
+                                .text_color(p.dim)
+                                .child(kit::icon(IconName::Folder, 13., p.dim))
+                                .child(format!("{}/", group.dir))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .opacity(0.7)
+                                        .child(group.names.len().to_string()),
+                                ),
+                        )
+                    })
+                    .child(names),
+            );
+        }
     }
-    let summary = paths.summary.clone();
-    titled(
-        copy_id,
-        "Result",
-        call.output().to_owned(),
-        v_flex()
-            .gap_1()
+    // A tree lists its folders as entries; a flat list's folders are groups.
+    let files = if tree { total - folders } else { total };
+    let mut parts = vec![counted_noun(files, "file", "files")];
+    if folders > 0 {
+        parts.push(counted_noun(folders, "folder", "folders"));
+    }
+    if paths.truncated {
+        parts.push("truncated".into());
+    }
+    let summary = div()
+        .debug_selector(|| "path-summary".into())
+        .when(paths.truncated, |el| el.text_color(p.warn))
+        .child(parts.join(" · "));
+    let body: AnyElement = if total == 0 {
+        flat_note("No files.", p).into_any_element()
+    } else {
+        flat_frame(p, &rc.mono, rc.mono_scale)
+            .text_size(rc.mono_px(12.))
             .child(list)
-            .children(more_lines(&call.id, paths.entries.len(), max, rc))
-            .when_some(summary, |el, s| {
-                el.child(
-                    div()
-                        .debug_selector(|| "path-summary".into())
-                        .text_xs()
-                        .text_color(if paths.truncated { p.warn } else { p.dim })
-                        .child(s),
-                )
-            }),
-        p,
-    )
-    .into_any_element()
+            .into_any_element()
+    };
+    v_flex()
+        .w_full()
+        .child(body)
+        .children(more_lines(&call.id, total, max, rc))
+        .child(attached_footer(call, summary, rc))
 }
 
 // ------------------------------------------------------------------- shell
