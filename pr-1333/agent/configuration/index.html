@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.1.5">
+      <meta name="generator" content="zensical-0.1.6">
     
     
       
@@ -36,7 +36,7 @@
       
         
       
-      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.5cb9f1ba.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.66234c7e.min.css">
       
         
           
@@ -61,7 +61,7 @@
       
     
     
-    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
 
@@ -1849,6 +1849,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#shell-tool" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Shell Tool
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#tool-argument-handling" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2437,6 +2448,33 @@
     
   
   Event Ordering
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../session-storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session Storage
 
     
   </span>
@@ -3247,7 +3285,7 @@ codes, and the Rust/Python APIs.</p>
 <td><code>cancel_grace_secs</code></td>
 <td>integer</td>
 <td><code>5</code></td>
-<td>Zero or more, in seconds.</td>
+<td>Zero or more, in seconds. How long a cancelled delegation may take to stop before it is cut off; it is reported cancelled either way, unless it completed first.</td>
 </tr>
 <tr>
 <td><code>max_parallel</code></td>
@@ -4033,6 +4071,23 @@ sessions database, so a separate <code>--db</code> gets separate leases.</p>
 <a id="__codelineno-27-8" name="__codelineno-27-8"></a>&gt;<span class="w"> </span>/review<span class="w"> </span>HEAD<span class="w"> </span>--focus<span class="w"> </span>security
 </code></pre></div></td></tr></table></div>
 <p>For complete slash commands documentation, see <a href="../slash-commands/">Slash Commands Guide</a>.</p>
+<h2 id="shell-tool">Shell Tool</h2>
+<p>The built-in <code>shell</code> tool runs a command and returns <code>exit_code</code>, <code>stdout</code> and <code>stderr</code>.</p>
+<ul>
+<li><strong>Timeout.</strong> The optional <code>timeout_secs</code> argument (an integer of at least 1, default 1800) bounds one command. When it
+  expires the command and the processes it started are killed, and the call returns an ordinary result with the
+  output so far, <code>"timed_out": true</code> and a <code>note</code>. A hung command therefore ends by itself instead of holding a turn.</li>
+<li><strong>Progress.</strong> While a command runs, the tool reports <code>running 4m10s, 18 KB of output</code> every 10 seconds, whether or not
+  the command prints anything. These events are transient: clients show them, they are not stored and never reach the
+  model. They also keep the <a href="../delegation/#stalled-delegates">delegation watchdog</a> from mistaking a long quiet command
+  (a build, a test run) for a stalled delegate.</li>
+<li><strong>Long output.</strong> Output over <code>[agent.execution.tool_output]</code> <code>max_lines</code> or <code>max_bytes</code> keeps its <strong>end</strong>, not its
+  start: the model gets the exit status and the last lines of stdout and stderr, each led by a line saying how much
+  came before it. The two streams share the limits, and a short one leaves its share to the other. The complete output
+  is saved as plain text, one real line per output line, to the overflow file named in the notice, so <code>search_text</code>
+  and <code>read_tool</code> work on it. With <code>overflow_storage = "discard"</code> nothing is saved.</li>
+</ul>
+<p>Other tools keep the first lines of an over-long result.</p>
 <h2 id="tool-argument-handling">Tool Argument Handling</h2>
 <p>Builtin tool parameters use <code>snake_case</code> names everywhere. The edit tools were the
 only exception and were renamed in a single release:</p>
@@ -4526,7 +4581,7 @@ stays in place, and the placeholder is never executed.</p>
           </form>
         </aside>
       </div>
-      <script>var consent=__md_get("__consent");if(consent)for(var input of document.forms.consent.elements)input.name&&(input.checked=consent[input.name]||!1);else"file:"!==location.protocol&&setTimeout((function(){document.querySelector("[data-md-component=consent]").hidden=!1}),250);var form=document.forms.consent;for(var action of["submit","reset"])form.addEventListener(action,(function(e){if(e.preventDefault(),"reset"===e.type)for(var n of document.forms.consent.elements)n.name&&(n.checked=!1);__md_set("__consent",Object.fromEntries(Array.from(new FormData(form).keys()).map((function(e){return[e,!0]})))),location.hash="",location.reload()}))</script>
+      <script>var consent=__md_get("__consent");if(consent)for(var input of document.forms.consent.elements)input.name&&(input.checked=consent[input.name]||!1);else"file:"!==location.protocol&&setTimeout(function(){document.querySelector("[data-md-component=consent]").hidden=!1},250);var form=document.forms.consent;for(var action of["submit","reset"])form.addEventListener(action,function(e){if(e.preventDefault(),"reset"===e.type)for(var n of document.forms.consent.elements)n.name&&(n.checked=!1);__md_set("__consent",Object.fromEntries(Array.from(new FormData(form).keys()).map(function(e){return[e,!0]}))),location.hash="",location.reload()})</script>
     
     
       
@@ -4538,7 +4593,7 @@ stays in place, and the placeholder is never executed.</p>
       <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.tracking","toc.integrate","navigation.top","search.suggest","search.highlight","content.tabs.link","content.code.annotation","content.code.copy"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"stable","provider":"mike"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      <script src="../../assets/javascripts/bundle.6e080b7b.min.js"></script>
       
       
     

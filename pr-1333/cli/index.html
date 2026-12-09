@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.1.5">
+      <meta name="generator" content="zensical-0.1.6">
     
     
       
@@ -36,7 +36,7 @@
       
         
       
-      <link rel="stylesheet" href="../assets/stylesheets/modern/main.5cb9f1ba.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.66234c7e.min.css">
       
         
           
@@ -61,7 +61,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
 
@@ -1572,6 +1572,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../agent/session-storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent/export/" class="md-nav__link">
         
   
@@ -1892,6 +1919,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Running with a recipe
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recipes-that-pin-a-provider-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Recipes that pin a provider build
       </span>
     </span>
   </a>
@@ -2444,11 +2482,31 @@ Hugging Face, the options to run them with, and what the machine needs. See
 <a id="__codelineno-9-11" name="__codelineno-9-11"></a><span class="c1"># A URL, a qmt://recipe/ link or a local recipe file</span>
 <a id="__codelineno-9-12" name="__codelineno-9-12"></a>$<span class="w"> </span>qmt<span class="w"> </span>-r<span class="w"> </span>https://example.com/qwen4.toml<span class="w"> </span><span class="s2">"hello"</span>
 </code></pre></div></td></tr></table></div>
-<p><code>--recipe</code> (<code>-r</code>) picks the provider that runs <code>llama_cpp</code> and gives it the recipe's model files and
-options. It cannot be combined with <code>--provider</code>, <code>--model</code> or <code>-o model=...</code>. Explicit
+<p><code>--recipe</code> (<code>-r</code>) picks a provider that runs the recipe's provider type and gives it the recipe's
+model files and options. A provider runs a recipe when the type its plugin reports is the recipe's
+type, or a build of the recipe's type (<code>llama_cpp+club3090</code> runs a <code>llama_cpp</code> recipe, never the
+other way round). <code>qmt</code> asks each configured provider for its type; the name does not matter.</p>
+<ul>
+<li>With one provider that runs the recipe, <code>qmt</code> uses it.</li>
+<li>With several, it does not pick one: it fails, names them, and asks for <code>--provider &lt;NAME&gt;</code> (<code>-p</code>).</li>
+<li><code>--provider</code> may be combined with <code>--recipe</code>; it fails when that provider's type does not run the
+  recipe, or when its build does not support one of the recipe's options (the option is named).</li>
+<li>With none, it uses the recipe's pinned build when it has one (see below); otherwise it fails and says which provider type to set up.</li>
+</ul>
+<p><code>--recipe</code> cannot be combined with <code>--model</code> or <code>-o model=...</code>. Explicit
 <code>--temperature</code>, <code>--top-p</code>, <code>--top-k</code>, <code>--max-tokens</code>, <code>--reasoning-effort</code> and <code>-o key=value</code>
 replace the recipe's options of the same name; the recipe's options replace the provider's
 configured ones.</p>
+<h4 id="recipes-that-pin-a-provider-build">Recipes that pin a provider build</h4>
+<p>A recipe for a patched build (<code>llama_cpp+club3090</code>, for example) may name the OCI artifact that
+holds the build (<code>provider.artifact</code>, with an optional <code>provider.signer</code>). When no configured
+provider runs the recipe, <code>qmt</code> offers to add that build. This is a separate question from the
+download of model files, because the artifact runs native code in your session: <code>qmt</code> shows the
+artifact, its digest and its signature, and asks. <code>--yes</code> does <strong>not</strong> answer it. Pass
+<code>--trust-provider &lt;DIGEST&gt;</code> (the <code>sha256:...</code> digest of the artifact) to trust exactly that
+artifact without a terminal. Without a terminal and without the flag, <code>qmt</code> fails and names the flag
+and the digest. A trusted artifact is recorded in <code>providers.toml</code> and registered as the provider
+<code>&lt;type&gt;-&lt;12 hex digits&gt;</code>; <code>qmt recipes show &lt;ref&gt;</code> tells whether a pin is trusted.</p>
 <p>When the recipe is not saved and not in a catalog, or its files are missing, <code>qmt</code> prints a summary
 (title, origin, model file and repository, download size, caveats) to stderr and asks once before
 saving and downloading, with a one-line progress display. <code>--yes</code> (<code>-y</code>) answers yes. Without a
@@ -2470,11 +2528,11 @@ gets a recipe.</p>
 <tbody>
 <tr>
 <td><code>qmt recipes</code> / <code>qmt recipes list [--all] [--json]</code></td>
-<td>One line per saved or catalog recipe: id, title, model file, size, state (<code>ready</code>, <code>not downloaded</code>), fit and origin. Recipes that do not fit are hidden without <code>--all</code>. Stale catalogs are refreshed first (at most 5 seconds each).</td>
+<td>A table with one line per saved or catalog recipe: id, title, size and state (<code>ready</code>, <code>not downloaded</code>). A column is added only when it tells recipes apart: <code>TYPE</code> (provider type), <code>FROM</code> (origin), and <code>FIT</code> once a recipe is known not to fit. On a terminal long titles are shortened to the width. Recipes that do not fit are hidden without <code>--all</code>. <code>--json</code> carries every fact, including the model file. Stale catalogs are refreshed first (at most 5 seconds each).</td>
 </tr>
 <tr>
 <td><code>qmt recipes show &lt;ref&gt; [--variant &lt;id&gt;] [--json]</code></td>
-<td>Print a recipe without saving or downloading it.</td>
+<td>Print a recipe without saving or downloading it: its provider type, its pin and whether it is trusted, and each configured provider that runs it with whether that provider supports its options.</td>
 </tr>
 <tr>
 <td><code>qmt recipes add &lt;ref&gt; [--replace]</code></td>
@@ -2493,8 +2551,8 @@ gets a recipe.</p>
 <td>Print the TOML document, or its <code>qmt://recipe/</code> link, and nothing else.</td>
 </tr>
 <tr>
-<td><code>qmt recipes init &lt;hf:owner/repo:file.gguf&gt; [-o k=v] [--temperature ..] [--top-p ..] [--top-k ..] [--max-tokens ..] [--id ..] [--title ..]</code></td>
-<td>Print a recipe for a model file and options. Options recipes cannot set are refused.</td>
+<td><code>qmt recipes init &lt;hf:owner/repo:file.gguf&gt; [-o k=v] [--temperature ..] [--top-p ..] [--top-k ..] [--max-tokens ..] [--id ..] [--title ..] [--type &lt;TYPE&gt;]</code></td>
+<td>Print a recipe for a model file and options. <code>--type</code> is the provider type the recipe is for (default <code>llama_cpp</code>; a patched build such as <code>llama_cpp+club3090</code> allows its own options). Options recipes cannot set are refused.</td>
 </tr>
 <tr>
 <td><code>qmt recipes pack &lt;folder&gt; [-o file] [--name n] [--check]</code></td>
@@ -2732,6 +2790,11 @@ gets a recipe.</p>
 <td>Path to the provider plugins configuration file (e.g., <code>plugins.toml</code>).</td>
 </tr>
 <tr>
+<td><code>--trust-provider &lt;DIGEST&gt;</code></td>
+<td></td>
+<td>Trust the pinned provider build with this digest without asking (see <a href="#recipes-that-pin-a-provider-build">Recipes that pin a provider build</a>).</td>
+</tr>
+<tr>
 <td><code>--options &lt;KEY=VALUE&gt;</code></td>
 <td><code>-o</code></td>
 <td>Set a provider-specific parameter. Can be used multiple times.</td>
@@ -2939,7 +3002,7 @@ gets a recipe.</p>
           </form>
         </aside>
       </div>
-      <script>var consent=__md_get("__consent");if(consent)for(var input of document.forms.consent.elements)input.name&&(input.checked=consent[input.name]||!1);else"file:"!==location.protocol&&setTimeout((function(){document.querySelector("[data-md-component=consent]").hidden=!1}),250);var form=document.forms.consent;for(var action of["submit","reset"])form.addEventListener(action,(function(e){if(e.preventDefault(),"reset"===e.type)for(var n of document.forms.consent.elements)n.name&&(n.checked=!1);__md_set("__consent",Object.fromEntries(Array.from(new FormData(form).keys()).map((function(e){return[e,!0]})))),location.hash="",location.reload()}))</script>
+      <script>var consent=__md_get("__consent");if(consent)for(var input of document.forms.consent.elements)input.name&&(input.checked=consent[input.name]||!1);else"file:"!==location.protocol&&setTimeout(function(){document.querySelector("[data-md-component=consent]").hidden=!1},250);var form=document.forms.consent;for(var action of["submit","reset"])form.addEventListener(action,function(e){if(e.preventDefault(),"reset"===e.type)for(var n of document.forms.consent.elements)n.name&&(n.checked=!1);__md_set("__consent",Object.fromEntries(Array.from(new FormData(form).keys()).map(function(e){return[e,!0]}))),location.hash="",location.reload()})</script>
     
     
       
@@ -2951,7 +3014,7 @@ gets a recipe.</p>
       <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.tabs","navigation.sections","navigation.tracking","toc.integrate","navigation.top","search.suggest","search.highlight","content.tabs.link","content.code.annotation","content.code.copy"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"stable","provider":"mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      <script src="../assets/javascripts/bundle.6e080b7b.min.js"></script>
       
       
     
