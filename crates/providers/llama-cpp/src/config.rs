@@ -295,10 +295,41 @@ pub struct LlamaCppConfig {
     /// list reloads the model.
     #[serde(default, skip_serializing_if = "Vec::is_empty", alias = "ple")]
     pub shards: Vec<String>,
+    /// Keep all Mixture-of-Experts weights in host memory (llama.cpp `-cmoe` /
+    /// `--cpu-moe`). The experts of every layer go to the CPU buffer type while
+    /// attention and shared layers stay on the GPU, which is the layout the MoE
+    /// cache (`moe_cache_mib`) serves. Same as an `override_tensor` entry for
+    /// the expert tensors, placed after the configured `override_tensor`
+    /// entries (the first match wins). Like any tensor override it stops the
+    /// fit from moving layers. Cannot be combined with `n_cpu_moe`. Changing it
+    /// reloads the model.
+    pub cpu_moe: Option<bool>,
+    /// Keep the Mixture-of-Experts weights of the first N layers in host memory
+    /// (llama.cpp `-ncmoe` / `--n-cpu-moe`). The rest of the experts stay where
+    /// llama.cpp places them. Unset or `0` keeps none. Placed after the
+    /// configured `override_tensor` entries, and cannot be combined with
+    /// `cpu_moe = true`. Changing it reloads the model.
+    pub n_cpu_moe: Option<u32>,
+    /// Bypass the host buffer type (llama.cpp `--no-host`) and the MoE cache's
+    /// automatic registration of memory-mapped experts. Host weights are then not
+    /// pinned for GPU transfer, so uploads to the GPU are slower. It does not
+    /// cancel explicit locking: an mlock `load_mode` still locks host memory in
+    /// RAM. Unset keeps llama.cpp's default (off). Applies
+    /// to the target and to an MTP sidecar model. Changing it reloads the model.
+    pub no_host: Option<bool>,
     /// GPU cache, in MiB, for MoE expert weights kept in host memory (llama.cpp
     /// `--moe-cache-mib`). Split among devices like the layers. Unset
     /// disables it. Applies to the target model's contexts only. Experimental
     /// upstream.
+    ///
+    /// Also turns on llama.cpp's disk tier: when the memory-mapped host
+    /// experts exceed 1.2x the available memory, missing experts are read from
+    /// the GGUF file with direct I/O (Linux and Windows; there is no option
+    /// for it, `LLAMA_MOE_CACHE_DIRECT_IO=0|1` in the environment forces it).
+    /// A cache too small for one token's experts in a layer fails when a
+    /// context is created (during the load when `fit` runs, since the fit
+    /// creates one; otherwise when the first context is). A batch whose distinct
+    /// experts in a layer exceed the cache bypasses the cache for that layer.
     pub moe_cache_mib: Option<u32>,
     /// Share, 0.0 to 1.0, of MoE cache misses computed on the CPU instead of
     /// uploaded (llama.cpp `--moe-cache-cpu-share`). Unset keeps llama.cpp's
@@ -408,6 +439,55 @@ impl From<LazyMode> for llama_cpp_2::model::params::LlamaLazyMode {
             LazyMode::Auto => Self::Auto,
             LazyMode::On => Self::On,
         }
+    }
+}
+
+/// llama.cpp's `LLM_FFN_EXPS_REGEX`: the routed-expert FFN tensors, including fused `gate_up`.
+pub(crate) const FFN_EXPS_REGEX: &str = r"\.ffn_(up|down|gate|gate_up)_(ch|)exps";
+
+/// Which Mixture-of-Experts weights are kept in host memory, from `cpu_moe` and `n_cpu_moe`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CpuExperts {
+    /// No expert is forced onto the CPU.
+    #[default]
+    None,
+    /// The experts of every layer (`cpu_moe = true`).
+    All,
+    /// The experts of the first N layers (`n_cpu_moe = N`, `N > 0`).
+    FirstLayers(u32),
+}
+
+impl CpuExperts {
+    /// `cpu_moe = true` covers every layer, so it wins over any `n_cpu_moe`; the pair is
+    /// rejected by `validate_load_options` before a load.
+    pub(crate) fn from_config(cfg: &LlamaCppConfig) -> Self {
+        match (cfg.cpu_moe, cfg.n_cpu_moe) {
+            (Some(true), _) => Self::All,
+            (_, Some(n)) if n > 0 => Self::FirstLayers(n),
+            _ => Self::None,
+        }
+    }
+
+    /// The option that asked for these overrides, for error messages.
+    pub(crate) fn option_name(self) -> &'static str {
+        match self {
+            Self::All => "cpu_moe",
+            Self::None | Self::FirstLayers(_) => "n_cpu_moe",
+        }
+    }
+
+    /// Tensor-name patterns to place in the CPU buffer type, as llama.cpp's `-cmoe` and
+    /// `-ncmoe` build them. Lazy, so the caller's override limit stops an oversized
+    /// `n_cpu_moe` before its patterns are built.
+    pub(crate) fn patterns(self) -> impl Iterator<Item = String> {
+        let (all, first_layers) = match self {
+            Self::None => (false, 0),
+            Self::All => (true, 0),
+            Self::FirstLayers(n) => (false, n),
+        };
+        all.then(|| FFN_EXPS_REGEX.to_owned())
+            .into_iter()
+            .chain((0..first_layers).map(|layer| format!(r"blk\.{layer}{FFN_EXPS_REGEX}")))
     }
 }
 
@@ -639,6 +719,13 @@ impl LlamaCppConfig {
                     .unwrap_or_default()
             )));
         }
+        if self.cpu_moe == Some(true) && self.n_cpu_moe.is_some() {
+            return Err(invalid(
+                "`cpu_moe = true` already keeps the experts of every layer on the CPU: set \
+                 either `cpu_moe` or `n_cpu_moe`, not both"
+                    .to_owned(),
+            ));
+        }
         if let Some(share) = self.moe_cache_cpu_share
             && !(share.is_finite() && (0.0..=1.0).contains(&share))
         {
@@ -804,8 +891,8 @@ pub enum FlashAttentionPolicy {
 #[cfg(test)]
 mod tests {
     use super::{
-        GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale, SpeculativeConfig,
-        SpeculativeType,
+        CpuExperts, FFN_EXPS_REGEX, GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale,
+        SpeculativeConfig, SpeculativeType,
     };
 
     fn parse_json(lora: &str) -> Result<LlamaCppConfig, serde_json::Error> {
@@ -990,6 +1077,30 @@ moe_cache_mib = 4096
         }
     }
 
+    /// Keep in sync with the "Load options" section of
+    /// `docs/docs/core/available-providers.md`.
+    const DOCUMENTED_MOE_CACHE_EXAMPLE: &str = r#"
+model = "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
+cpu_moe = true
+moe_cache_mib = 3000
+"#;
+
+    #[test]
+    fn documented_moe_cache_example_parses() {
+        let cfg: LlamaCppConfig = toml::from_str(DOCUMENTED_MOE_CACHE_EXAMPLE).unwrap();
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::All);
+        assert_eq!(cfg.moe_cache_mib, Some(3000));
+        cfg.validate_load_options().unwrap();
+
+        let docs = include_str!("../../../../docs/docs/core/available-providers.md");
+        for line in DOCUMENTED_MOE_CACHE_EXAMPLE.trim().lines() {
+            assert!(
+                docs.contains(line),
+                "the docs example drifted from DOCUMENTED_MOE_CACHE_EXAMPLE: {line}"
+            );
+        }
+    }
+
     #[test]
     fn documented_load_options_are_in_the_option_table() {
         let docs = include_str!("../../../../docs/docs/core/available-providers.md");
@@ -1000,6 +1111,9 @@ moe_cache_mib = 4096
             "shards",
             "moe_cache_mib",
             "moe_cache_cpu_share",
+            "cpu_moe",
+            "n_cpu_moe",
+            "no_host",
         ] {
             assert!(
                 docs.contains(&format!("| `{key}` |")),
@@ -1172,6 +1286,55 @@ moe_cache_mib = 4096
         // Negative and non-integer sizes are not accepted.
         assert!(parse(r#""moe_cache_mib": -1"#).is_err());
         assert!(parse(r#""moe_cache_mib": 1.5"#).is_err());
+    }
+
+    #[test]
+    fn cpu_moe_options_default_to_off() {
+        let cfg: LlamaCppConfig = serde_json::from_str(r#"{"model": "m.gguf"}"#).unwrap();
+        assert_eq!(
+            (cfg.cpu_moe, cfg.n_cpu_moe, cfg.no_host),
+            (None, None, None)
+        );
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::None);
+        let cfg = parse(r#""cpu_moe": true, "no_host": true"#).unwrap();
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::All);
+        assert_eq!(cfg.no_host, Some(true));
+        // Negative and non-integer layer counts are not accepted.
+        assert!(parse(r#""n_cpu_moe": -1"#).is_err());
+        assert!(parse(r#""n_cpu_moe": 1.5"#).is_err());
+    }
+
+    #[test]
+    fn cpu_experts_expand_like_llama_cpp() {
+        assert_eq!(CpuExperts::None.patterns().count(), 0);
+        assert_eq!(
+            CpuExperts::All.patterns().collect::<Vec<_>>(),
+            [FFN_EXPS_REGEX]
+        );
+        assert_eq!(
+            CpuExperts::FirstLayers(2).patterns().collect::<Vec<_>>(),
+            [
+                r"blk\.0\.ffn_(up|down|gate|gate_up)_(ch|)exps",
+                r"blk\.1\.ffn_(up|down|gate|gate_up)_(ch|)exps",
+            ]
+        );
+        let n = |n| CpuExperts::from_config(&parse(&format!(r#""n_cpu_moe": {n}"#)).unwrap());
+        assert_eq!(n(0), CpuExperts::None);
+        assert_eq!(n(3), CpuExperts::FirstLayers(3));
+        // `cpu_moe = false` leaves `n_cpu_moe` in charge.
+        let cfg = parse(r#""cpu_moe": false, "n_cpu_moe": 4"#).unwrap();
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::FirstLayers(4));
+        assert!(cfg.validate_load_options().is_ok());
+    }
+
+    #[test]
+    fn cpu_moe_with_n_cpu_moe_is_rejected() {
+        let cfg = parse(r#""cpu_moe": true, "n_cpu_moe": 8"#).unwrap();
+        let err = cfg.validate_load_options().unwrap_err().to_string();
+        assert!(
+            err.contains("cpu_moe") && err.contains("n_cpu_moe"),
+            "{err}"
+        );
     }
 
     #[test]

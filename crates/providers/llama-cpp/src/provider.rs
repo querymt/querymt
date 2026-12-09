@@ -1,7 +1,7 @@
 use crate::backend::{install_abort_callback, llama_backend};
 use crate::config::{
-    DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode, SpeculativeConfig,
-    parse_override_tensor,
+    CpuExperts, DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode,
+    SpeculativeConfig, parse_override_tensor,
 };
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
@@ -31,6 +31,7 @@ use querymt_provider_common::{
     download_hf_first_part_sync, download_hf_model_sync, parse_file_ref, parse_model_ref,
     resolve_hf_model, split_parts, terminal_progress, validate_hf_tag,
 };
+use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,6 +47,11 @@ pub(crate) struct LoadOptions {
     pub lazy_mode: Option<LazyMode>,
     /// Parsed `override_tensor` entries `(pattern, buffer type)`, in configured order.
     pub override_tensor: Box<[(String, String)]>,
+    /// Experts forced into host memory by `cpu_moe` / `n_cpu_moe`. Applied after
+    /// `override_tensor`, so an explicit entry for the same tensors wins.
+    pub cpu_experts: CpuExperts,
+    /// `None` keeps llama.cpp's default (the host buffer type is used).
+    pub no_host: Option<bool>,
 }
 
 impl LoadOptions {
@@ -61,10 +67,21 @@ impl LoadOptions {
             load_mode: cfg.load_mode,
             lazy_mode: cfg.lazy_mode,
             override_tensor: override_tensor.unwrap_or_default().into(),
+            cpu_experts: CpuExperts::from_config(cfg),
+            no_host: cfg.no_host,
         }
     }
 
-    /// Apply load mode, lazy mode and the buffer type overrides to `params`.
+    /// Whether any tensor is placed by configuration, which makes a fit keep it and fail
+    /// rather than move layers.
+    pub(crate) fn has_overrides(&self) -> bool {
+        !self.override_tensor.is_empty() || self.cpu_experts != CpuExperts::None
+    }
+
+    /// Apply load mode, lazy mode, `no_host` and the buffer type overrides to `params`.
+    ///
+    /// The overrides are the `override_tensor` entries in order, then the expert patterns of
+    /// `cpu_moe` / `n_cpu_moe` (CPU buffer type); llama.cpp uses the first one that matches.
     ///
     /// Buffer type names are checked against what the devices offer, so the backend must be
     /// initialized. A bad buffer type fails here, before any model is loaded. So does an invalid
@@ -77,26 +94,52 @@ impl LoadOptions {
         if let Some(mode) = self.lazy_mode {
             params = params.with_lazy_mode(mode.into());
         }
-        if self.override_tensor.is_empty() {
+        if let Some(no_host) = self.no_host {
+            params = params.with_no_host(no_host);
+        }
+        if !self.has_overrides() {
             return Ok(params);
         }
         let buffer_types = llama_cpp_2::buffer_types();
-        for (index, (pattern, buffer)) in self.override_tensor.iter().enumerate() {
+        let expert_option = self.cpu_experts.option_name();
+        let user = self
+            .override_tensor
+            .iter()
+            .enumerate()
+            .map(|(index, (pattern, buffer))| {
+                (
+                    format!("override_tensor[{index}]"),
+                    Cow::Borrowed(pattern.as_str()),
+                    buffer.as_str(),
+                )
+            });
+        // Lazy: `add_buft_override` rejects the entry past llama.cpp's limit, so an oversized
+        // `n_cpu_moe` never builds more patterns than that.
+        let generated = self
+            .cpu_experts
+            .patterns()
+            .map(|pattern| (expert_option.to_owned(), Cow::Owned(pattern), "CPU"));
+        for (label, pattern, buffer) in user.chain(generated) {
+            let pattern: &str = &pattern;
             let Some((_, buft)) = buffer_types
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(buffer))
             else {
                 let available: Vec<&str> = buffer_types.iter().map(|(n, _)| n.as_str()).collect();
                 return Err(LLMError::InvalidRequest(format!(
-                    "override_tensor[{index}]: unknown buffer type `{buffer}`; available buffer \
-                     types: {}",
+                    "{label}: unknown buffer type `{buffer}`; available buffer types: {}",
                     available.join(", ")
                 )));
             };
             params.add_buft_override(pattern, *buft).map_err(|err| {
-                LLMError::InvalidRequest(format!(
-                    "override_tensor[{index}] `{pattern}`: not a valid regular expression: {err}"
-                ))
+                use llama_cpp_2::model::params::BuftOverrideError;
+                LLMError::InvalidRequest(match err {
+                    BuftOverrideError::TooMany(max) => format!(
+                        "{label} needs more tensor overrides than llama.cpp allows ({max} in \
+                         total, with `override_tensor`): lower `n_cpu_moe` or use `cpu_moe`"
+                    ),
+                    err => format!("{label} `{pattern}`: not a valid regular expression: {err}"),
+                })
             })?;
         }
         Ok(params)
@@ -253,16 +296,20 @@ fn target_model_params(
 }
 
 /// Model-load params for an MTP sidecar: always a single device (see
-/// [`ResolvedPlacement::for_sidecar`]). Of the load options only `load_mode` applies: lazy
-/// mode, tensor overrides and shards describe the target's files.
+/// [`ResolvedPlacement::for_sidecar`]). Of the load options only `load_mode` and `no_host`
+/// apply, as both say how host weights are held: lazy mode, tensor overrides, expert
+/// placement and shards describe the target's files.
 fn sidecar_model_params(
     placement: &ResolvedPlacement,
     n_gpu_layers: Option<u32>,
-    load_mode: Option<LoadMode>,
+    load: &LoadOptions,
 ) -> Result<LlamaModelParams, LLMError> {
     let mut params = LlamaModelParams::default();
-    if let Some(mode) = load_mode {
+    if let Some(mode) = load.load_mode {
         params = params.with_load_mode(mode.into());
+    }
+    if let Some(no_host) = load.no_host {
+        params = params.with_no_host(no_host);
     }
     if let Some(n) = n_gpu_layers {
         params = params.with_n_gpu_layers(n);
@@ -413,8 +460,9 @@ fn fit_failure_warning(n_ctx_min: u32, has_overrides: bool) -> String {
     if has_overrides {
         format!(
             "No allocation fits the free device memory (fit_min_ctx={n_ctx_min}) with the \
-             configured tensor overrides (override_tensor): the fit keeps them and would have \
-             to move layers. Loading with the configured overrides and the default offload"
+             configured tensor overrides (override_tensor, cpu_moe or n_cpu_moe): the fit keeps \
+             them and would have to move layers. Loading with the configured overrides and the \
+             default offload"
         )
     } else {
         format!(
@@ -455,7 +503,7 @@ fn settle_fit(
         Err(FitError::Failure) => {
             log::warn!(
                 "{}",
-                fit_failure_warning(settings.n_ctx_min, !load.override_tensor.is_empty())
+                fit_failure_warning(settings.n_ctx_min, load.has_overrides())
             );
             Ok(TargetParams::unfitted(unfitted()?))
         }
@@ -647,6 +695,78 @@ struct LoadedModels {
     fitted_n_ctx: Option<u32>,
     /// Whether a fit ran and set the target's params; see [`TargetParams::fit_applied`].
     fit_applied: bool,
+    /// What the target was loaded with, for the MoE cache check.
+    target_offload: TargetOffload,
+}
+
+/// The offload the target model was loaded with, after any fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TargetOffload {
+    /// `llama_model_params::n_gpu_layers`; negative means all layers.
+    n_gpu_layers: i32,
+    /// Tensor buffer-type overrides: configured ones plus those a fit chose.
+    n_overrides: usize,
+}
+
+/// What decides whether the MoE cache has anything to serve.
+#[derive(Debug, Clone, Copy)]
+struct MoeCacheFacts {
+    /// Whether the model has experts; `None` when its metadata does not say.
+    is_moe: Option<bool>,
+    /// Whether any GPU device is present for the cache to live on.
+    has_gpu: bool,
+    n_layer: u32,
+    offload: TargetOffload,
+}
+
+impl MoeCacheFacts {
+    fn of(model: &LlamaModel, offload: TargetOffload) -> Self {
+        use llama_cpp_2::LlamaBackendDeviceType::{Gpu, IntegratedGpu};
+        let is_moe = model.meta_val_str("general.architecture").ok().map(|arch| {
+            model
+                .meta_val_str(&format!("{arch}.expert_count"))
+                .ok()
+                .and_then(|count| count.trim().parse::<u32>().ok())
+                .is_some_and(|count| count > 0)
+        });
+        Self {
+            is_moe,
+            has_gpu: llama_cpp_2::list_llama_ggml_backend_devices()
+                .iter()
+                .any(|d| matches!(d.device_type, Gpu | IntegratedGpu)),
+            n_layer: model.n_layer(),
+            offload,
+        }
+    }
+}
+
+/// The warning for a configured MoE cache that cannot do anything, or `None` when it can (or
+/// is not configured). llama.cpp also logs this, but its log is off by default.
+///
+/// The cache serves experts that stay in host memory, so it is idle when the model has none,
+/// there is no GPU to hold the cache, or every layer is offloaded with no tensor override: then
+/// the experts are already in device memory. Any override or partial offload may leave experts
+/// on the host, so those cases stay quiet.
+fn moe_cache_unused_warning(cfg: &LlamaCppConfig, facts: &MoeCacheFacts) -> Option<String> {
+    let mib = cfg.moe_cache_mib.filter(|mib| *mib > 0)?;
+    let reason = if facts.is_moe == Some(false) {
+        "the model has no experts"
+    } else if !facts.has_gpu {
+        "no GPU device is available to hold the cache"
+    } else if facts.offload.n_overrides == 0
+        && u32::try_from(facts.offload.n_gpu_layers).map_or(true, |n| n >= facts.n_layer)
+    {
+        "every layer is offloaded and no tensor is placed on the CPU, so the experts are already \
+         in device memory"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "moe_cache_mib = {mib} has no effect for {}: {reason}. The cache only serves experts kept \
+         in host memory; set `cpu_moe = true` (or `n_cpu_moe`, `override_tensor`) to keep them \
+         there, or let `fit` move them when the model does not fit the GPU.",
+        cfg.model
+    ))
 }
 
 /// The error for a target model that llama.cpp rejected (`action` is "load" or "fit") while
@@ -698,6 +818,10 @@ fn load_models(
         fitted_n_ctx,
         fit_applied,
     } = key.target_params()?;
+    let target_offload = TargetOffload {
+        n_gpu_layers: params.n_gpu_layers(),
+        n_overrides: params.tensor_buft_override_patterns().len(),
+    };
     let target = match key.load_files() {
         LoadFiles::File(path) => LlamaModel::load_from_file(backend, path, &params),
         LoadFiles::Splits(paths) => LlamaModel::load_from_splits(backend, &paths, &params),
@@ -710,7 +834,7 @@ fn load_models(
             LlamaModel::load_from_file(
                 backend,
                 path,
-                &sidecar_model_params(&key.placement, key.mtp_n_gpu_layers, key.load.load_mode)?,
+                &sidecar_model_params(&key.placement, key.mtp_n_gpu_layers, &key.load)?,
             )
             .map_err(|e| LLMError::ProviderError(format!("Failed to load MTP sidecar: {e}")))?,
         )),
@@ -722,6 +846,7 @@ fn load_models(
         loras,
         fitted_n_ctx,
         fit_applied,
+        target_offload,
     })
 }
 
@@ -958,8 +1083,14 @@ impl LlamaCppProvider {
             loras,
             fitted_n_ctx,
             fit_applied,
+            target_offload,
         } = load_models(&backend, &key)?;
         let cfg = with_fitted_n_ctx(cfg, fitted_n_ctx);
+        if let Some(warning) =
+            moe_cache_unused_warning(&cfg, &MoeCacheFacts::of(&model, target_offload))
+        {
+            log::warn!("{warning}");
+        }
 
         let model_hf_repo = match parse_model_ref(&cfg.model) {
             Ok(ModelRef::Hf(hf_ref)) => Some(hf_ref.repo),
@@ -1377,9 +1508,10 @@ impl LLMProvider for LlamaCppProvider {}
 #[cfg(test)]
 mod tests {
     use super::{
-        GenerationGate, LoadOptions, ModelCacheKey, Offload, bundled_mtp_requested, cache_key,
-        chat_capabilities, fit_settings, hold_generation, missing_context_size_warning, offload,
-        sidecar_model_params, target_model_params, with_fitted_n_ctx,
+        GenerationGate, LoadOptions, ModelCacheKey, MoeCacheFacts, Offload, TargetOffload,
+        bundled_mtp_requested, cache_key, chat_capabilities, fit_settings, hold_generation,
+        missing_context_size_warning, moe_cache_unused_warning, offload, sidecar_model_params,
+        target_model_params, with_fitted_n_ctx,
     };
     use crate::config::{
         LlamaCppConfig, LoraAdapterConfig, LoraScale, SpeculativeConfig, SpeculativeType,
@@ -1487,7 +1619,7 @@ mod tests {
     #[test]
     fn sidecar_params_never_split() {
         let p = placement_for(r#""tensor_split":[3,1],"split_mode":"layer""#);
-        let params = sidecar_model_params(&p, Some(7), None).unwrap();
+        let params = sidecar_model_params(&p, Some(7), &LoadOptions::default()).unwrap();
         assert!(params.tensor_split().is_empty(), "sidecar is not split");
         assert_eq!(params.n_gpu_layers(), 7);
     }
@@ -1966,7 +2098,7 @@ mod tests {
         LoadOptions {
             load_mode: Some(crate::config::LoadMode::Mmap),
             lazy_mode: Some(crate::config::LazyMode::On),
-            override_tensor: Box::default(),
+            ..LoadOptions::default()
         }
     }
 
@@ -2070,17 +2202,160 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_takes_only_the_load_mode() {
+    fn sidecar_takes_only_the_load_mode_and_no_host() {
+        use crate::config::CpuExperts;
         use llama_cpp_2::model::params::{LlamaLazyMode, LlamaLoadMode};
-        let params = sidecar_model_params(
-            &ResolvedPlacement::default(),
-            None,
-            Some(crate::config::LoadMode::Mlock),
-        )
-        .unwrap();
+        let load = LoadOptions {
+            load_mode: Some(crate::config::LoadMode::Mlock),
+            no_host: Some(true),
+            // The target's files and expert placement do not apply to a sidecar.
+            lazy_mode: Some(crate::config::LazyMode::On),
+            cpu_experts: CpuExperts::All,
+            ..overrides(&[("token_embd", "CPU")])
+        };
+        let params = sidecar_model_params(&ResolvedPlacement::default(), None, &load).unwrap();
         assert_eq!(params.load_mode(), LlamaLoadMode::Mlock);
+        assert!(params.no_host());
         assert_eq!(params.lazy_mode(), LlamaLazyMode::Auto);
         assert!(params.tensor_buft_override_patterns().is_empty());
+    }
+
+    #[test]
+    fn no_host_is_applied_and_unset_keeps_the_llama_cpp_default() {
+        let defaults = llama_cpp_2::model::params::LlamaModelParams::default();
+        let unset = params_with(&LoadOptions::default()).unwrap();
+        assert_eq!(unset.no_host(), defaults.no_host());
+        assert!(!unset.no_host());
+        let load = |no_host| LoadOptions {
+            no_host: Some(no_host),
+            ..LoadOptions::default()
+        };
+        assert!(params_with(&load(true)).unwrap().no_host());
+        assert!(!params_with(&load(false)).unwrap().no_host());
+    }
+
+    fn cpu_experts(experts: crate::config::CpuExperts) -> LoadOptions {
+        LoadOptions {
+            cpu_experts: experts,
+            ..LoadOptions::default()
+        }
+    }
+
+    #[test]
+    fn cpu_moe_places_every_expert_tensor_in_the_cpu_buffer() {
+        use crate::config::{CpuExperts, FFN_EXPS_REGEX};
+        let params = params_with(&cpu_experts(CpuExperts::All)).unwrap();
+        assert_eq!(
+            params.tensor_buft_override_patterns(),
+            vec![FFN_EXPS_REGEX.to_owned()]
+        );
+        assert!(cpu_experts(CpuExperts::All).has_overrides());
+        assert!(!LoadOptions::default().has_overrides());
+    }
+
+    #[test]
+    fn n_cpu_moe_places_the_first_layers_experts_in_the_cpu_buffer() {
+        use crate::config::CpuExperts;
+        let params = params_with(&cpu_experts(CpuExperts::FirstLayers(2))).unwrap();
+        assert_eq!(
+            params.tensor_buft_override_patterns(),
+            vec![
+                r"blk\.0\.ffn_(up|down|gate|gate_up)_(ch|)exps".to_owned(),
+                r"blk\.1\.ffn_(up|down|gate|gate_up)_(ch|)exps".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn configured_overrides_come_before_the_expert_overrides() {
+        // llama.cpp uses the first matching override, so an explicit entry for the experts
+        // wins over `cpu_moe`.
+        use crate::config::{CpuExperts, FFN_EXPS_REGEX};
+        let load = LoadOptions {
+            cpu_experts: CpuExperts::All,
+            ..overrides(&[("token_embd", "CPU")])
+        };
+        assert_eq!(
+            params_with(&load).unwrap().tensor_buft_override_patterns(),
+            vec!["token_embd".to_owned(), FFN_EXPS_REGEX.to_owned()]
+        );
+    }
+
+    #[test]
+    fn too_many_expert_overrides_name_n_cpu_moe() {
+        use crate::config::CpuExperts;
+        use querymt::error::LLMError;
+        let Err(LLMError::InvalidRequest(message)) =
+            params_with(&cpu_experts(CpuExperts::FirstLayers(u32::MAX)))
+        else {
+            panic!("expected an InvalidRequest error");
+        };
+        assert!(
+            message.contains("n_cpu_moe") && message.contains("cpu_moe"),
+            "{message}"
+        );
+    }
+
+    // -- MoE cache that has nothing to serve
+
+    fn facts(
+        is_moe: Option<bool>,
+        has_gpu: bool,
+        n_gpu_layers: i32,
+        n_overrides: usize,
+    ) -> MoeCacheFacts {
+        MoeCacheFacts {
+            is_moe,
+            has_gpu,
+            n_layer: 40,
+            offload: TargetOffload {
+                n_gpu_layers,
+                n_overrides,
+            },
+        }
+    }
+
+    fn cached(mib: Option<u32>) -> LlamaCppConfig {
+        let mut cfg = base_config();
+        cfg.moe_cache_mib = mib;
+        cfg
+    }
+
+    #[test]
+    fn idle_moe_cache_is_reported() {
+        let say = |mib, facts| moe_cache_unused_warning(&cached(mib), &facts);
+        // Every layer offloaded (a negative count means all) with nothing on the CPU.
+        for n_gpu_layers in [-1, 40, 99] {
+            let warning = say(Some(4096), facts(Some(true), true, n_gpu_layers, 0)).unwrap();
+            assert!(
+                warning.contains("moe_cache_mib = 4096") && warning.contains("cpu_moe"),
+                "{warning}"
+            );
+        }
+        assert!(
+            say(Some(1024), facts(Some(false), true, 99, 0))
+                .unwrap()
+                .contains("no experts")
+        );
+        assert!(
+            say(Some(1024), facts(Some(true), false, 99, 8))
+                .unwrap()
+                .contains("no GPU")
+        );
+    }
+
+    #[test]
+    fn moe_cache_with_host_experts_or_no_cache_is_quiet() {
+        let say = |mib, facts| moe_cache_unused_warning(&cached(mib), &facts);
+        // Not configured, or explicitly disabled.
+        assert!(say(None, facts(Some(false), false, -1, 0)).is_none());
+        assert!(say(Some(0), facts(Some(false), false, -1, 0)).is_none());
+        // Any override may leave experts on the host: the fit's, `cpu_moe`, `override_tensor`.
+        assert!(say(Some(4096), facts(Some(true), true, -1, 1)).is_none());
+        // So may a partial offload.
+        assert!(say(Some(4096), facts(Some(true), true, 12, 0)).is_none());
+        // A model whose metadata does not say stays quiet on that point.
+        assert!(say(Some(4096), facts(None, true, 12, 0)).is_none());
     }
 
     // -- cache identity
@@ -2120,6 +2395,22 @@ mod tests {
         let lazy = key_with(|c| c.lazy_mode = Some(crate::config::LazyMode::On), &[]);
         assert_ne!(none, mmap, "load_mode");
         assert_ne!(none, lazy, "lazy_mode");
+    }
+
+    #[test]
+    fn expert_placement_and_no_host_reload_the_model() {
+        let none = key_with(|_| {}, &[]);
+        let cpu_moe = key_with(|c| c.cpu_moe = Some(true), &[]);
+        let first_four = key_with(|c| c.n_cpu_moe = Some(4), &[]);
+        let first_eight = key_with(|c| c.n_cpu_moe = Some(8), &[]);
+        let no_host = key_with(|c| c.no_host = Some(true), &[]);
+        assert_ne!(none, cpu_moe, "cpu_moe");
+        assert_ne!(none, first_four, "n_cpu_moe");
+        assert_ne!(first_four, first_eight, "n_cpu_moe count");
+        assert_ne!(none, no_host, "no_host");
+        // Off and unset load the same model.
+        assert_eq!(none, key_with(|c| c.cpu_moe = Some(false), &[]));
+        assert_eq!(none, key_with(|c| c.n_cpu_moe = Some(0), &[]));
     }
 
     #[test]
