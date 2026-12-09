@@ -33,6 +33,18 @@ Defines how optional features (extensions) are composed into an agent runtime: h
 - **WHEN** a client reads `querymt/capabilities` from a runtime built without the mesh feature
 - **THEN** `notifications` contains no `querymt/mesh/` notification
 
+#### Scenario: Profile methods with profiles or a mesh
+- **WHEN** a client reads `querymt/capabilities` from a runtime that has profiles, or that has a mesh running
+- **THEN** `methods` contains `querymt/profiles` and the delegate-model methods, and `notifications` contains their change notification
+
+#### Scenario: Profile methods without profiles and without a mesh
+- **WHEN** a client reads `querymt/capabilities` from a runtime that has no profiles and no mesh running
+- **THEN** `methods` contains neither `querymt/profiles` nor a delegate-model method
+
+#### Scenario: Recovery method called outside a client connection
+- **WHEN** an elicitation recovery method named in `methods` is called through the Rust API, without a client connection
+- **THEN** the answer is the recovery-denied error that a connection without recovery support gets, not method-not-found (`-32601`)
+
 #### Scenario: Report is otherwise unchanged
 - **WHEN** a client reads `querymt/capabilities` before and after this change from runtimes with the same features and state
 - **THEN** `querymt_control_version`, `agent`, `transport`, `features`, `mesh_access_version` and `elicitation_recovery` are equal
@@ -64,16 +76,50 @@ A runtime SHALL fail to start when two features register the same extension meth
 - **WHEN** a runtime is composed with two features that both register `querymt/schedules/list`
 - **THEN** startup fails with an error naming `querymt/schedules/list` and both features
 
-### Requirement: Features start in order and stop in reverse
-A runtime SHALL start the background work of its features in the order in which they are composed, and on shutdown SHALL stop them in the reverse order. Shutdown SHALL stop every started feature even when one of them fails to stop, and SHALL stop each feature at most once.
+### Requirement: Two features cannot fill the same single role
+A runtime SHALL fail to start when two features both fill a role that only one feature can fill, such as deciding where a session lives. The error SHALL name the role and both features, and no client connection SHALL be accepted.
+
+#### Scenario: Two features decide where sessions live
+- **WHEN** a runtime is composed with two features that both decide where a session lives
+- **THEN** startup fails with an error naming that role and both features
+
+### Requirement: A runtime does not start without a feature it needs
+When a composed feature requires a role that no composed feature fills, the runtime SHALL fail to start. The error SHALL name the missing role and the feature that requires it, and no client connection SHALL be accepted.
+
+#### Scenario: Feature composed without the one it needs
+- **WHEN** a runtime is composed with a feature that requires a role no composed feature fills
+- **THEN** startup fails with an error naming the role and the requiring feature
+
+### Requirement: Features start after what they depend on and stop in reverse
+A runtime SHALL start the background work of a feature after that of every composed feature it depends on, and on shutdown SHALL stop features in the reverse of the order in which they were started. Shutdown SHALL stop every started feature even when one of them fails to stop, and SHALL stop each feature at most once. A feature that is still stopping at its deadline SHALL NOT delay the others, and shutdown as a whole SHALL return within its total time limit.
 
 #### Scenario: Shutdown order
-- **WHEN** a runtime composed of features A, then B, then C shuts down
+- **WHEN** a runtime composed of feature A, feature B that depends on A, and feature C that depends on B shuts down
 - **THEN** C is stopped first, then B, then A
+
+#### Scenario: Feature listed before the one it depends on
+- **WHEN** a runtime is composed with feature B listed before feature A, and B depends on A
+- **THEN** A is started before B, and B is stopped before A
+
+#### Scenario: Features that depend on each other
+- **WHEN** a runtime is composed with two features that each depend on the other
+- **THEN** startup fails with an error naming both features
 
 #### Scenario: One feature fails to stop
 - **WHEN** feature B returns an error while stopping
 - **THEN** feature A is still stopped, and the error of B is logged at warning level
+
+#### Scenario: One feature does not stop in time
+- **WHEN** feature B is still stopping at its deadline
+- **THEN** feature A is stopped, and the overrun of B is logged at warning level
+
+#### Scenario: Several features do not stop in time
+- **WHEN** so many features are still stopping at their deadlines that the total time limit is reached
+- **THEN** shutdown returns at the total time limit, and every started feature has been asked to stop
+
+#### Scenario: Shutdown of a runtime with schedules, a mesh and delegation
+- **WHEN** a runtime that runs schedules, has joined a mesh and has delegate agents shuts down
+- **THEN** the scheduler stops first, then delegation and its delegate agents stop, then the mesh is left
 
 #### Scenario: Shutdown requested twice
 - **WHEN** shutdown is requested a second time after it completed
@@ -90,8 +136,55 @@ When runtime startup is aborted because a feature failed to start, the runtime S
 - **WHEN** the scheduler cannot acquire its lease at startup
 - **THEN** the runtime starts, and the schedule methods answer as they do before this change
 
+### Requirement: Delegate and profile agents get the features of their runtime
+A delegate agent SHALL run with its own configured skills, hooks and middleware and with its runtime's worktree management, repository knowledge, model recipes and mesh, as before this change. Each profile's runtime SHALL start and stop its own features. A request for a session SHALL be served by the runtime that owns the session, whichever profile or delegate that is, as before this change.
+
+#### Scenario: Delegate with its own skills, hooks and middleware
+- **WHEN** a task is delegated to an agent configured with its own skills, hooks and middleware, before and after this change
+- **THEN** the delegate offers the same tools and runs the same hooks and middleware
+
+#### Scenario: Delegate in a runtime that manages worktrees
+- **WHEN** a task is delegated with isolation in a runtime that manages worktrees
+- **THEN** the delegate runs in an isolated worktree, as before this change
+
+#### Scenario: Delegate created after the mesh was joined
+- **WHEN** a delegate agent is first used after its runtime joined a mesh
+- **THEN** the delegate can use the mesh, as before this change
+
+#### Scenario: Delegate whose model is a recipe
+- **WHEN** a task is delegated to an agent whose configured model is a downloaded recipe, before and after this change
+- **THEN** the delegate runs the same model files with the same options
+
+#### Scenario: Second profile
+- **WHEN** a second profile's runtime is created
+- **THEN** it starts its own scheduler, and shutting it down stops only its own features
+
+#### Scenario: Session of another profile on one connection
+- **WHEN** a client calls a session method for a session that belongs to a profile other than the active one
+- **THEN** the call is answered from that profile's runtime, with the same result as before this change
+
+#### Scenario: Session of a delegate agent
+- **WHEN** a client calls a session method for the session of a delegate agent
+- **THEN** the call is answered from that delegate's runtime, with the same result as before this change
+
 ### Requirement: Composition does not change feature behaviour
-A runtime composed of the same features and configuration as before this change SHALL behave the same in configuration loading, hooks, middleware decisions, tool calls, model selection, ACP session updates and persisted session state.
+A runtime composed of the same features and configuration as before this change SHALL behave the same in configuration loading, hooks, middleware decisions, tool calls, delegation waits, undo and redo, model selection, ACP session updates and persisted session state.
+
+#### Scenario: Prompt blocked by a hook
+- **WHEN** a prompt hook blocks a prompt in a runtime that also delivers repository knowledge
+- **THEN** the prompt is refused with the hook's reason, and no repository knowledge is recorded as delivered for it
+
+#### Scenario: Two delegations awaited in one turn
+- **WHEN** an agent delegates two tasks in one turn and both finish, before and after this change
+- **THEN** the agent is told the same outcomes in the same words
+
+#### Scenario: Prompt after an undo
+- **WHEN** a client undoes a turn and then sends a new prompt, before and after this change
+- **THEN** the undone turn is removed from the session's history and plan before the new turn starts
+
+#### Scenario: Undo on a session owned by another node
+- **WHEN** an attaching agent with full access undoes and then redoes a turn of a session owned by another node, both on builds with this change
+- **THEN** the owner restores the same files as before this change
 
 #### Scenario: Recipe picked as a session's model
 - **WHEN** a client sets a session's model to a recipe that is downloaded, before and after this change

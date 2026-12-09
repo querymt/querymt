@@ -32,6 +32,21 @@ A node SHALL answer a session request in the message form used before this chang
 - **WHEN** an attaching agent with this change loads a session whose owner runs a build from before this change
 - **THEN** the load fails with an error stating that the owner's node must run a compatible build, and the attachment is not replaced because of it
 
+### Requirement: A session is served to peers whenever its node is in a mesh
+A node SHALL serve a loaded session to authorised peers in every mesh scope the node is in, whether the session was loaded before or after the node joined that scope. When a node's mesh is replaced by another, the node SHALL refuse a reference obtained through the first mesh with "actor not running".
+
+#### Scenario: Session loaded before the mesh was joined
+- **WHEN** a session is loaded on a node that is in no mesh, and the node then joins a mesh
+- **THEN** a peer with session access can look the session up and send it a request
+
+#### Scenario: Scope joined later
+- **WHEN** a node that is in one scope and has a loaded session joins a second scope
+- **THEN** a peer in the second scope can look the session up, and the session's name in the first scope is not registered a second time
+
+#### Scenario: Mesh replaced
+- **WHEN** a node's mesh is replaced by another mesh while a session is loaded
+- **THEN** a request through a reference from the first mesh is answered "actor not running", and the session can be looked up in the second mesh
+
 ## MODIFIED Requirements
 
 ### Requirement: Session requests name their session

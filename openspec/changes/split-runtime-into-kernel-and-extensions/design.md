@@ -2,35 +2,35 @@
 
 ## Context
 
-See proposal.md (Why). This section records the measured state the decisions rest on. Line counts are `wc -l` on the working tree of `feat/gpui_mesh` on 2026-12-08, comments and blanks included, tests included unless stated. That branch does not hold the recipe code of `add-model-recipes` groups 1 to 12 (`d87e8d2d1..1db986082`): 3.0k lines in `crates/agent-runtime/src`, 1.6k of them tests, in three new files. Those lines were added to the totals, the `agent/handle/`, `session/` and `agent/*.rs` rows, the test split and the method counts below on 2026-12-09, from `1db986082`.
+See proposal.md (Why). This section records the measured state the decisions rest on. Line counts are `wc -l` on `refact/agent-runtime-ext` at `6e6b54e9a` on 2026-12-10, comments and blanks included, tests included unless stated. `crates/agent-runtime`, `crates/agent` and `crates/agent-services` are the same there and on `main` at `441edba2e` (`git diff --stat` is empty), so the mesh work of `feat/gpui_mesh` and the recipe code of `add-model-recipes` are in the numbers. A gated site is a line that contains the literal `cfg(feature = "remote")`.
 
-**Size by area** (`crates/agent-runtime/src`, 246k lines, 294 files):
+**Size by area** (`crates/agent-runtime/src`, 250k lines, 296 files):
 
 | Area | Lines | Area | Lines |
 |---|---|---|---|
-| `agent/execution/` | 26.5k | `skills/` | 7.7k |
-| `agent/handle/` | 24.1k | `config/` | 6.5k |
-| `agent/remote/` | 22.3k | `hooks/` | 5.8k |
-| `acp/` | 21.3k | `control/` | 5.8k |
-| `agent/*.rs` (session actor, materializer, registry, cross-feature tests) | 48.5k | `test_utils/` | 5.0k |
-| `delegation/` | 13.3k | `api/` | 4.2k |
+| `agent/execution/` | 26.6k | `skills/` | 7.7k |
+| `agent/handle/` | 24.5k | `config/` | 6.5k |
+| `agent/remote/` | 22.4k | `hooks/` | 5.8k |
+| `acp/` | 21.5k | `control/` | 6.0k |
+| `agent/*.rs` (session actor, materializer, registry, cross-feature tests) | 48.8k | `test_utils/` | 5.1k |
+| `delegation/` | 14.8k | `api/` | 4.1k |
 | `dotagents/` | 12.4k | `auth/` | 4.1k |
-| `session/` | 11.5k | `scheduler/` | 3.6k |
+| `session/` | 12.9k | `scheduler/` | 3.6k |
 | `middleware/` | 8.4k | `slash_commands/` | 2.9k |
 
-About 130k lines are tests: 50.6k in dedicated test files and 79.1k in inline `#[cfg(test)] mod` tails.
+About 129k lines are tests: 45.0k in files named `*_tests.rs`, `*_test.rs` or `tests.rs`, and 83.6k in inline `#[cfg(test)] mod` tails.
 
 **Where the features meet.** Five places hold every feature at once:
 
-- `agent/handle/mod.rs` `LocalAgentHandle`: 28 files contain an `impl LocalAgentHandle` block, with about 300 methods. Its fields cover mesh (11 of them behind `cfg(feature = "remote")`), OAuth, profiles, the scheduler, delegation, recipe downloads and the slash watcher. The name appears 112 times in `agent/handle`, 59 in `delegation`, 42 in `acp`, 35 in `control` and 21 in `elicitation.rs`.
+- `agent/handle/mod.rs` `LocalAgentHandle`: 28 files contain an `impl LocalAgentHandle` block, with several hundred methods (404 functions at method indentation in the production part of those files; other `impl` blocks in the same files are counted too). Its fields cover mesh (10 of them behind `cfg(feature = "remote")`), OAuth, profiles, the scheduler, delegation, recipe downloads and the slash watcher. The name appears 117 times in `agent/handle`, 60 in `delegation`, 35 in `control`, 21 in `acp` and 21 in `elicitation.rs`.
 - `agent/agent_config.rs` `AgentConfig`: 42 fields, among them `roster`, `skill_catalog`, `schedule_repository`, `knowledge_store`, `workspace_service`, `hooks`, `slash_command_registry`, `todo_store`, `pending_elicitations`. `middleware/factory.rs` `MiddlewareFactory::create` takes the whole struct.
 - `agent/handle/ext.rs` `ext_method_handler`: one `match` over 71 literal method names plus two constant groups. `control/capabilities.rs` `get_capabilities` keeps a second, hand-written list of methods and notifications; 11 served methods are in the first and not the second.
-- `agent/session_actor.rs` `SessionActor`: 57 `Message` impls and 89 `cfg(feature = "remote")` sites.
+- `agent/session_actor.rs` `SessionActor`: 60 `Message` impls and 84 gated sites.
 - `acp/shared.rs`: 4.8k production lines, of which `AcpLiveEventTranslator` and the replay functions translate every event kind of every feature.
 
-**The mesh is not a module.** 847 `cfg(feature = "remote")` sites in 61 files. Outside `agent/remote/` the largest are `agent/session_actor.rs` (89), `session/provider.rs` (65), `agent/session_registry.rs` (59), `agent/handle/session_operation.rs` (43), `model_inventory.rs` (42), `scheduler/mod.rs` (37) and `api/sessions.rs` (33). `middleware/middleware_driver.rs` `Middleware` has a `cfg(feature = "remote")` method (`fallback_context_tokens`) and `supports_restricted_mesh`.
+**The mesh is not a module.** 783 gated sites in 61 files. Outside `agent/remote/` the largest are `agent/session_actor.rs` (84), `session/provider.rs` (61), `agent/session_registry.rs` (59), `model_inventory.rs` (41), `scheduler/mod.rs` (36), `agent/handle/session_operation.rs` (34) and `api/sessions.rs` (29). `middleware/middleware_driver.rs` `Middleware` has a `cfg(feature = "remote")` method (`fallback_context_tokens`) and `supports_restricted_mesh`.
 
-**Feature-to-feature references** (`crate::` path counts, tests included): `delegation` names `worktree` 54 times, `agent::remote` 30, `dotagents` 14, `hooks` 9; `dotagents` names `delegation` 7 and `skills` 6; `hooks` names `worktree` 9; `auth` names `model_inventory` 2. `scheduler`, `slash_commands` and `skills` name almost only kernel-side modules.
+**Feature-to-feature references** (`crate::` path counts, tests included): `delegation` names `worktree` 73 times, `agent::remote` 32, `dotagents` 14, `hooks` 9, `skills` 6, `knowledge` 5; `dotagents` names `delegation` 7 and `skills` 6; `hooks` names `worktree` 9; `auth` names `model_inventory` 2. `slash_commands` and `skills` name almost only kernel-side modules. `crate::worktree` is a re-export of `querymt_agent_services::worktree`, a lower package. The scheduler and the mesh name each other: `scheduler/mod.rs` has 36 gated sites and takes a `PeerTurn` in three places, and `agent/remote/node_manager.rs` starts a scheduler (`get_or_start_scheduler`) and applies a peer's schedule changes (`PeerScheduleMutation`).
 
 **Recipes sit in kernel files.** `add-model-recipes` had no feature package to use:
 
@@ -38,11 +38,31 @@ About 130k lines are tests: 50.6k in dedicated test files and 79.1k in inline `#
 - `session/provider.rs` `SessionProvider`: a `recipes` slot with `set_recipes`, `recipes()` and `recipe_provider_name`. `agent/agent_config_builder.rs` fills it from `RecipeService::from_environment`.
 - `session/recipes.rs` (1.2k lines): `RecipeService`, `SelectError` and `reported_model_id`, which `agent/handle/core.rs` and `agent/session_actor.rs` call for the model id a session reports.
 - `agent/handle/mod.rs`: the field `recipe_downloads`. `error.rs`: `AgentError::RecipeRejected`.
-- `agent/handle/ext_recipes.rs` (six `querymt/recipes/*` methods) and `agent/recipe_downloads.rs` (the download task and the `querymt/recipes/downloadProgress` notification).
+- `agent/handle/ext_recipes.rs` (seven `querymt/recipes/*` methods on `refact/agent-runtime-ext`, `querymt/recipes/trustProvider` among them) and `agent/recipe_downloads.rs` (the download task and the `querymt/recipes/downloadProgress` notification).
 
 The model list and recipes call each other. `model_registry.rs` `add_recipes` asks the recipe service for entries and marks cached files with their default recipe; `agent/handle/ext_models.rs` reloads recipes and refreshes catalogs; a finished download and a changed catalog call `model_inventory.rs` `ModelInventory::invalidate_local`. `querymt-recipes` (`crates/recipes`, 3.8k lines) is a lower package with no agent dependency.
 
 **What already works as a plug-in point:** `querymt_agent_services` `Tool`, `middleware/middleware_driver.rs` `Middleware` with `middleware/factory.rs` `MiddlewareFactory`, `profile_host.rs` `ProfileRuntimeHost`, `agent/session_mcp.rs` `SessionMcpAttachmentSource`, `agent/remote/transport.rs` `MeshTransport`.
+
+**Checked against the code** (2026-12-09 at `a038a2099` and 2026-12-10 at `6e6b54e9a`, both on `refact/agent-runtime-ext`). Decisions D2 to D9 and D11 rest on these:
+
+- **Delegation runs inside the turn loop.** `agent/execution/tool_calls.rs` `record_tool_side_effects` has a branch for `tool_name == "delegate"` of about 240 lines. It runs after the tool call, raises the pre-delegation hook, resolves the worktree isolation, records the delegation, rewrites the stored tool arguments and returns the wait. `agent/execution/turn.rs` `Turn` carries `suspended_delegations` and `suspended_recovery`, and `middleware/state.rs` `WaitReason` has one variant. `agent/execution/wait.rs` holds the any/all policy, parks the waits on a steer, reconciles them before each request and waits again at run end.
+- **All waits of a turn share one receiver and one journal read.** `agent/execution/wait.rs` `transition_waiting_for_event` matches completion events on one broadcast receiver and marks its `DelegationRecovery` dirty when the receiver lags. `durable_wait_outcomes` reads the journal once for every awaited id. `recover_suspended` keeps the recovery across reconcile passes, so a read that is slower than one pass's budget finishes in a later one. The text for the model differs by policy (`format_wait_outcome` for any, `format_wait_all_item` and `format_wait_all_summary` for all).
+- **A suspended wait is not restored after a restart.** A run with no live owner is closed as `interrupted` when its session is loaded (`session/run_reconcile.rs` `reconcile_orphaned_run`).
+- **Snapshots and undo run on the prompt and tool path.** A prompt first calls `agent/undo.rs` `cleanup_revert_on_prompt`, which deletes the undone messages, prunes the journal and rewinds the todo list. The session actor takes the pre-turn snapshot from `AgentConfig::snapshot_backend`, and `agent/execution/tool_calls.rs` uses `agent/snapshots.rs` `SnapshotState` around every tool call that is not read-only. `Undo` and `Redo` are handled in the actor's mailbox and take the checkout mutation gate, which exists only for a managed checkout (`agent/session_materializer.rs` `materialize_session_actor`). The revert cleanup of a prompt runs in the detached run (`execute_prompt_inner_unboxed`), not in the mailbox, so the mailbox orders an undo against other messages and not against a running turn. Both are served to mesh peers with Full access (`agent/remote/remote_actor_impl.rs`), and `agent/remote/actor_ref.rs` has a remote arm for each.
+- **Nothing adds text to the system prompt.** Skills add a session-bound tool (`agent/execution/turn.rs` `build_tool_set`) and a notice (`agent/execution/transitions.rs` `announce_skill_problems`). The roster listing is part of `agent/builtin_tools/delegate.rs` `DelegateTool::definition`. Repository knowledge is delivered by five functions of `agent/repository_delivery.rs` (`attach_policy`, `orientation_contexts`, `index_contexts`, `post_compaction_contexts`, `restore_state`), which run next to the hook stages and read what the hooks already contributed.
+- **A restricted turn gets its tools from three features at once.** `agent/execution/tool_calls.rs` `restricted_mesh_tool` offers `shell`, a `read_tool` with a confined definition, and, when no workspace service exists, a `delegate` tool whose definition is rewritten to the local roster members that are not isolated.
+- **Hooks are 15 typed stages with one caller each.** `hooks/engine.rs` has 15 `run_*` functions, each with a request and a result type. Ten serve the kernel. Five (`run_pre_delegation`, `run_delegation_start`, `run_post_delegation`, `run_delegation_failure`, `run_subagent_change`) serve delegation, which is why `delegation` names `hooks`.
+- **The prompt hook and repository delivery are not symmetric.** In `agent/session_actor.rs` a restricted turn skips both `run_user_prompt_submit` and `orientation_contexts`. A hook that blocks returns before `orientation_contexts` runs. A hook error fails the prompt, and `orientation_contexts` is documented there as additive and fail-open. It takes the turn, the session's tool configuration and its working directory, none of which is a field of `UserPromptSubmitRequest`. `attach_policy` does not run where the `SessionStart` hook runs: it is called while a session is prepared, before its actor exists (`agent/session_materializer.rs` `prepare_new_session_with_workspace`, `create_pending_handoff_successor`), and the hook is raised in `finalize_session_with_index`, after registration.
+- **Worktree placement is part of session preparation, and a fork is placed in steps.** `agent/session_materializer.rs` names the worktree service when it prepares a new, a loaded and a forked session (`prepare_new_session_with_workspace`, `resolve_new_session_workspace`, `resolve_existing_workspace`, `materialize_session_actor`), and a failure there fails the request. A fork is planned (`plan_fork_isolation`), copied in the session store with a durable pending intent, executed (`execute_fork_isolation`: allocate, bind the owner, mark the workspace failed if binding fails) and finalized (`finalize_fork_isolation`: working directory, intent completed, snapshot store linked, response metadata). `recover_pending_fork` finishes an interrupted one and is called from the worktree methods. A handoff successor follows the same pattern (`create_pending_handoff_successor`, `publish_handoff_successor`, `roll_back_handoff_successor`, `discard_pending_handoff_successor`). `supports_restricted_cold_resume` reads the hooks, the MCP servers and the workspace service to decide whether a peer may resume a stored session, and `agent/remote/node_manager.rs` asks it.
+- **A process has more than one runtime.** Every local roster member is its own `LocalAgentHandle`, built by `delegation/member.rs` `build_local_member` from a `MemberBuildSpec` (its own skills, hooks, middleware and MCP servers) plus what `inherit_runtime` takes from the parent (snapshot policy, workspace service, repository knowledge) and the mesh. It is built through `AgentConfigBuilder::new`, which sets the recipe service on every `SessionProvider`, so a member has recipe selection today. Every profile is a full root, built by `crates/agent/src/profiles.rs` `build_profile_runtime` through `AgentBuilder::build` with a shared `AgentInfra`, and starts its own scheduler. `delegation/root.rs` `build_root` builds a temporary handle only to call the closures of `AgentBuilder::middleware`.
+- **One connection serves sessions of several runtimes.** There is one method table, on the handle a connection is bound to (`agent/handle/ext.rs` `handle_ext_method`). A handler finds the runtime that owns the session itself: `agent/handle/session_control.rs` `session_host` and `bound_session_handle` ask the profile host for the session's binding and return the profile's root or one of its delegates (`profile_host.rs` `ProfileRuntimeView::session_handle`), and `member_hosting_session` looks through the built members. The handle files that D3 keeps in the kernel call the profile host about twenty times (`session_binding`, `list_profiles`, `runtime_for_profile`, `active_profile_id`, `workspace_profiles`, `materialized_runtimes`, `forget_session_binding`). `ProfileRuntimeHost` has two methods behind `cfg(feature = "remote")`.
+- **A session is published to a mesh that is joined later.** `agent/session_registry.rs` `SessionExports::set_mesh` publishes every registered session when a mesh is set and withdraws them when the mesh is replaced, and `publish_scope` publishes them to one scope that was joined later. Registration runs under the registry mutex. `SessionMaterializer` holds a mesh handle of its own and passes it to the actor (`with_mesh`), `PreparedSession::register_in_dht` says whether a session is exported, and `agent/remote/node_manager.rs` builds a `SessionMaterializer` of its own and resolves profile and delegate handles for a peer's fork.
+- **Stop is not the reverse of start, and it does not wait.** `AgentBuilder::build` (`crates/agent/src/api/agent.rs`) starts the delegation listener, joins the mesh, starts the global slash-command watch, then the scheduler. `LocalAgentHandle::shutdown` (`agent/handle/core.rs`) awaits the delegation service and the members, then only requests the rest: `request_shutdown` on the scheduler, `clear_mesh`, and `AgentConfig::shutdown`.
+- **The kernel uses part of `acp/` and `control/`.** `acp::protocol` is a re-export of `querymt_agent_core::protocol`. Kernel-list production code also uses `acp/client_bridge.rs`, `acp/cwd.rs`, the constants `QUERYMT_META_NAMESPACE` and `SESSION_LOAD_SNAPSHOT_RESPONSE_KEY` of `acp/shared.rs`, `control/notifications.rs` and `control/tool_inventory.rs`. `delegation/` uses `acp/trace_context.rs`. `session/load_snapshot.rs` calls `acp/shared.rs` `subagent_update_from_snapshot` and `delegate_tool_call_update`.
+- **Two listed methods are served by the transport only.** `get_capabilities` lists the methods named by `control/elicitation_recovery.rs` `ELICITATION_RECOVERY_LIST_PENDING_METHOD` and `ELICITATION_RECOVERY_ATTACH_METHOD`. Only the dispatcher in `acp/shared.rs` serves them, with per-connection state; `SendAgent::ext_method` answers them with `-32601`. The same dispatcher hard-codes which methods are session-scoped (`querymt_session_id_from_request`) and which attach the session first (`attach_before_querymt_ext_method`).
+- **`AgentError` is the wire error of mesh session replies** (`agent/remote/remote_actor_impl.rs`), so renaming a variant changes the mesh wire.
+- **Two `as_any` escape hatches.** `SendAgent` has one production implementor and an `as_any` that about 14 production sites use to get the concrete handle back. `querymt_agent_services` `ToolContext` has an `as_any` that no production code downcasts, and per-feature getters next to it (`workspace_service`, `knowledge_store`, `repository_knowledge`, `workspace_query_bridge`, `owner_host` among them).
 
 **Measured cost** (2026-12-04, `refact/agent-runtime` task 1.1, `rustc 1.100.0`, aarch64-apple-darwin, 48 GB): `cargo t-runtime --no-run` after a one-line edit takes 19 to 21 s with a peak of 5.6 to 6.6 GB and one process at 4.7 to 5.0 GB; `cargo cl-runtime` 8 to 10 s and 3.5 to 4.0 GB; a first build in a fresh worktree 232 s and 8.1 GB. The `--lib --tests` aliases and `scripts/measure-agent-edit-loop.sh` from that work are already on this branch.
 
@@ -57,8 +77,10 @@ The model list and recipes call each other. `model_registry.rs` `add_recipes` as
 - A kernel that compiles and tests without any feature package, with at most 25k production lines.
 - Every feature in its own package, with its tests, depending on the kernel and at most on the features it really builds on.
 - Feature packages are siblings: an edit in one rebuilds that package and the composition root, not the other features.
-- Adding a feature needs no edit in the kernel beyond, at most, a new contribution point.
+- A feature that uses the existing contribution shapes needs no edit in the kernel's turn loop, session actor or registry. It still edits the packages that hold shared contracts: its configuration section in `querymt-agent-config`, a capability flag or event kind in `querymt-agent-protocol-types`, the translation of a new event kind in `querymt-agent-acp`, and its line in the composition root. A new port is a kernel edit, shown by the committed public-item list (D15).
+- The kernel's extension API is written, documented and compiled before any feature moves behind it (phase 2).
 - Each phase lands on its own with all tests passing and recorded measurements.
+- One leaf feature is a package of its own, measured and reviewed, before the gateway and the turn-loop seams are built (D14, tasks 3.9 to 3.13).
 
 **Non-Goals:**
 - A stable, versioned extension API for third parties. The contract is internal to this workspace and may change with its users.
@@ -102,25 +124,39 @@ flowchart BT
 | Package | Directory | Contents today (under `crates/agent-runtime/src`) | Lines today |
 |---|---|---|---|
 | `querymt-agent-config` | `crates/agent-config` | `config/`, `template.rs` | 9.4k |
-| `querymt-agent-kernel` | `crates/agent-kernel` | `agent/execution/`, `agent/{session_actor,session_registry,session_materializer,messages,core,agent_config,agent_config_builder,turn_control,tools,utils,objective,event_chunk,mcp,mcp_server_set,mcp_server_change,session_mcp,session_tool_inventory,load_telemetry,protocol}.rs`, `agent/builtin_tools/` (except `delegate.rs`, `route_delegation_to_peer.rs`, `use_remote_provider.rs`), `session/` (except `recipes.rs`), `middleware/{middleware_driver,driver,factory,state,assembly,error,flow}`, `elicitation.rs`, `error.rs`, `send_agent.rs`, `chat_session.rs`, the kernel half of `agent/handle/` (D3) | about 75k with tests before the cuts; target 25k production |
+| `querymt-agent-kernel` | `crates/agent-kernel` | `agent/execution/`, `agent/{session_actor,session_registry,session_materializer,messages,core,agent_config,agent_config_builder,turn_control,tools,utils,objective,event_chunk,mcp,mcp_server_set,mcp_server_change,session_mcp,session_tool_inventory,load_telemetry,protocol,undo,snapshots}.rs`, `agent/undo_tests.rs`, the cases of `agent/undo_integration_tests.rs` that use no other feature, `agent/builtin_tools/` (except `delegate.rs`, `route_delegation_to_peer.rs`, `use_remote_provider.rs`), `session/` (except `recipes.rs`), `middleware/{middleware_driver,driver,factory,state,assembly,error,flow}`, `elicitation.rs`, `error.rs`, `send_agent.rs`, `chat_session.rs`, `acp/{client_bridge,cwd,trace_context}.rs`, `control/tool_inventory.rs`, the kernel part of `control/notifications.rs`, the constants `QUERYMT_META_NAMESPACE` and `SESSION_LOAD_SNAPSHOT_RESPONSE_KEY` of `acp/shared.rs`, the kernel half of `agent/handle/` (D3), the new module `extension/` (D2) | about 81k with tests before the cuts; target 25k production |
 | `querymt-agent-testkit` | `crates/agent-testkit` | `test_utils/` | 5.0k |
 | `querymt-agent-mesh` | `crates/agent-mesh` | `agent/remote/`, `agent/handle/{remote_connect,remote_mesh,remote_nodes,remote_sessions,ext_mesh,ext_remote}.rs`, `control/{mesh,remote}.rs`, `api/mesh/`, the mesh halves of `agent/session_registry.rs`, `model_inventory.rs`, `scheduler/mod.rs`, `session/provider.rs`, the two routing tools | about 35k |
-| `querymt-agent-worktree` | `crates/agent-worktree` | `agent/handle/ext_worktree_ops.rs`, `agent/{undo,snapshots}.rs`, `agent/undo_tests.rs`, `agent/undo_integration_tests.rs`, the worktree half of `agent/session_materializer.rs` | about 8k |
-| `querymt-agent-delegation` | `crates/agent-delegation` | `delegation/`, `agent/builtin_tools/delegate.rs`, `agent/handle/{delegation_hold,roster_changes,ext_roster}.rs`, `control/delegate_models.rs`, `agent/delegation_loop_tests.rs`, the delegation half of `agent/execution/wait.rs` | about 19k |
+| `querymt-agent-worktree` | `crates/agent-worktree` | `agent/handle/ext_worktree_ops.rs`, the worktree half of `agent/session_materializer.rs` (placement, fork isolation, handoff successors). The workspace service itself is already below the kernel, in `querymt_agent_services::worktree` | about 4k |
+| `querymt-agent-delegation` | `crates/agent-delegation` | `delegation/`, `agent/builtin_tools/delegate.rs`, `agent/handle/{delegation_hold,roster_changes,ext_roster}.rs`, `control/delegate_models.rs`, `agent/delegation_loop_tests.rs`, the delegation half of `agent/execution/wait.rs`, the `delegate` branches of `agent/execution/tool_calls.rs` `record_tool_side_effects` and `restricted_mesh_tool` | about 20k |
 | `querymt-agent-skills` | `crates/agent-skills` | `skills/`, `slash_commands/`, `agent/slash_reload.rs` | 10.9k |
 | `querymt-agent-dotagents` | `crates/agent-dotagents` | `dotagents/` | 12.4k |
 | `querymt-agent-hooks` | `crates/agent-hooks` | `hooks/` | 5.8k |
 | `querymt-agent-scheduler` | `crates/agent-scheduler` | `scheduler/`, `control/schedules.rs`, `agent/handle/{scheduler,ext_schedules}.rs` | 4.4k |
 | `querymt-agent-providers` | `crates/agent-providers` | `auth/`, `mcp_auth.rs`, `model_inventory.rs`, `model_registry.rs`, `agent/handle/{ext_auth,ext_models,model_registry}.rs`, and the recipe files `session/recipes.rs`, `agent/recipe_downloads.rs`, `agent/handle/ext_recipes.rs` | about 11.9k |
 | `querymt-agent-middleware` | `crates/agent-middleware` | `middleware/{output_limit,dedup_check,parallel_edit_guard,context,modes,limits,presets}.rs` and their tests | about 6k |
-| `querymt-agent-acp` | `crates/agent-acp` | `acp/`, `control/{notifications,elicitation_recovery,tool_inventory,capabilities}.rs` | about 24k |
+| `querymt-agent-acp` | `crates/agent-acp` | `acp/` without the files and constants the kernel row names, `control/elicitation_recovery.rs` | about 22k |
 | `querymt-agent` (existing) | `crates/agent` | gains `api/` (except `api/mesh/`), `profile_host.rs`, `agent/handle/{ext_profiles,ext_plugins}.rs`, `plugin_update.rs`, `knowledge/`, `agent/repository_delivery.rs`, cross-feature tests | about 9k added |
+
+Five sets of definitions move below the kernel, because packages that may not depend on each other share them:
+
+| Definitions | From | To |
+|---|---|---|
+| `CapabilitiesInfo`, `ControlFeatureInfo`, `ControlTransportInfo`, `ControlAgentInfo`, `ElicitationRecoveryCapability` | `control/capabilities.rs`, `control/elicitation_recovery.rs` | `querymt-agent-protocol-types`, which `scripts/generate-types.sh` already reads (D4) |
+| `TypeMap`, `Stage`, the object-safe stage raiser | new (D2) | `querymt-agent-core`, so that `querymt-agent-services` can use them |
+| the request and result types of the five delegation stages, with `UpdatedDelegation` | `hooks/engine.rs` | `querymt-agent-services`, next to `control::delegation_notifications` (D6) |
+| `AfterCallCx`, `WaitTicket`, `Waiter`, `WaitSet` | new (D6) | `querymt-agent-services`, next to `Tool`, which gets the method that uses them |
+| `MemberBuildSpec` | `delegation/member.rs` | `querymt-agent-config` (D3) |
+
+`control/notifications.rs` is split by owner in task 9.2: what kernel files call stays in the kernel, the rest goes to the package of its feature.
 
 Rules:
 - **A feature package depends on the kernel and on the lower packages. A feature-to-feature dependency is allowed only where the diagram shows it**: delegation uses worktree isolation, dotagents turns agent files into roster members and skills. A new edge is a design change.
-- **The mesh depends on no other feature, and no other feature depends on the mesh.** Delegation to a peer, peer schedules and remote models reach the mesh through kernel traits (D6, D9).
-- **`querymt-agent-acp` depends on no feature.** It gets methods, notifications and event projections from the registry (D4, D11).
-- **Recipes live in `querymt-agent-providers`, and only that package depends on `querymt-recipes`.** The kernel has no path to `querymt-recipes`; recipe selection reaches a session through `ModelSelectionResolver` (D6).
+- **The mesh depends on no other feature, and no other feature depends on the mesh.** Delegation to a peer, peer schedules and remote models reach the mesh through kernel traits (D6, D9). The mesh reaches the scheduler the same way: a peer's schedule change goes through the kernel port `ScheduleControl`, which the scheduler provides, and the scheduler is started by its own extension, not by the node manager (D14, task 3.10).
+- **Snapshots and undo stay in the kernel.** The prompt path, every tool call and two actor messages use them, and peers can ask for an undo (Context). The worktree package decides where a session lives and serves the worktree methods; it does not own the snapshot backend, the snapshot policy or undo.
+- **`querymt-agent-acp` depends on no feature.** It gets methods and notifications from the router (D4) and translates events by matching `AgentEventKind`, a closed enum of `querymt-agent-protocol-types` (D11). It is itself an extension: it registers the methods that only a transport can serve.
+- **Delegation loses the edges it has today and D1 does not show.** Its uses of `skills`, of `knowledge` and of a member's worktree settings go through `MemberInstaller` (D3); a member's snapshot settings are kernel settings that `derive_member` copies. Its use of `hooks` goes through stages (D6). Its use of `dotagents` plan types ends when those types are in `querymt-agent-config` (task 8.3), which also removes the cycle with the `dotagents` to `delegation` edge. Its use of `acp/trace_context.rs` ends when that file is in the kernel.
+- **Recipes live in `querymt-agent-providers`, and only that package depends on `querymt-recipes`.** The kernel has no path to `querymt-recipes`; recipe selection reaches a session through the `ModelSelection` port (D6).
 - **MCP connections and compaction stay in the kernel** (proposal, Non-goals).
 
 **Why a star:** `split-agent-runtime-crate` D1 states that in its chain "no pair of the four is independent, so nothing here compiles in parallel from scratch", and it keeps handle, delegation, mesh, ACP and control in one top package. The references between features counted above are few and one-directional once the handle and `AgentConfig` no longer carry them, so siblings are reachable.
@@ -133,59 +169,218 @@ Rules:
 
 ### D2. The extension contract
 
-The kernel defines one trait and one registry. An extension is a value built by the composition root from its configuration section; it registers contributions once, before any session exists.
+An extension is a value built by the composition root from its configuration section. It installs its contributions once, before any session exists. Every contribution has one of four shapes:
+
+| Shape | What it is | Used for |
+|---|---|---|
+| Call | a name with exactly one handler | extension methods and notifications (D4) |
+| Port | a kernel trait that the kernel, or a feature, asks at run time. A single port has at most one provider; a list port has its providers in contribution order | single: `SessionPlacement`, `ModelSelection` (D6), `EndpointResolver` (D9), `ScheduleControl` (D14). Lists: `SessionTools`, `ModelSource` (D6), `MemberInstaller`, `SessionHost` (D3), `SessionObserver` (D8) |
+| Stage | a typed event raised at a fixed point. Its handlers run in two phases, decide then enrich, and each sees the outcome so far | the hook stages and repository knowledge delivery (D6) |
+| Existing | `Tool` and `MiddlewareFactory`, registered as today. `Tool` gains two methods with defaults (D6) | tools, what a tool sets off after its call, and turn middleware |
 
 ```rust
+#[async_trait]
 pub trait Extension: Send + Sync + 'static {
-    fn name(&self) -> &'static str;
-    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), ExtensionError>;
-    async fn start(&self, rt: &Runtime) -> Result<(), ExtensionError> { Ok(()) }
-    async fn stop(&self) {}
-    fn report(&self, _caps: &mut CapabilitiesInfo) {}
+    fn id(&self) -> ExtensionId;
+    /// What must be running before this extension starts (see Lifecycle).
+    fn after(&self) -> Vec<After> { Vec::new() }   // After::Extension(id) | After::Port(PortId)
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError>;
+    async fn start(&self, rt: &WeakAgentRuntime) -> Result<(), ExtensionError> { Ok(()) }
+    async fn stop(&self) -> Result<(), ExtensionError> { Ok(()) }
 }
+
+// Ports. One kernel struct with a named, private field per port and typed accessors.
+pub struct Ports { /* session_placement: Option<Arc<dyn SessionPlacement>>, model_sources: Vec<Arc<dyn ModelSource>>, … */ }
+
+b.ports().session_placement(worktree.clone())?;   // single: a second provider is an error naming both
+b.ports().model_source(mesh.clone());             // list: appended in contribution order
+b.require(PortId::EndpointResolver);              // checked when the runtime is built
+rt.ports().session_placement()                    // Option<&Arc<dyn SessionPlacement>>
+rt.ports().model_sources()                        // &[Arc<dyn ModelSource>]
+
+// Stages. `Stage`, `StageOutcome`, `StageError` and the object-safe raiser are in querymt-agent-core.
+pub trait Stage: Send + 'static {
+    type Outcome: StageOutcome;
+    const NAME: &'static str;
+}
+pub trait StageOutcome: Default + Send {
+    /// True when the outcome so far stops the action the stage announces.
+    fn blocks(&self) -> bool { false }
+}
+pub enum Phase { Decide, Enrich }
+#[async_trait]
+pub trait Handles<S: Stage>: Send + Sync {
+    fn phase(&self) -> Phase { Phase::Decide }
+    async fn handle(&self, cx: &StageCx<'_>, stage: &S, out: &mut S::Outcome) -> Result<(), StageError>;
+}
+b.handler::<PreToolUse>(hooks.clone());
+let out = rt.raise(cx, PreToolUse { /* fields */ }).await?;  // no handler: S::Outcome::default()
 ```
 
-Contribution points on `Registry`. Each replaces a place where features are hard-wired today:
+The signatures above have not been compiled. Phase 2 lands them as code with tests before any feature uses them (D14).
 
-| Contribution | Replaces |
+- **Typed ports.** `Ports` has one field per port: `Option<Arc<dyn P>>` for a single port and `Vec<Arc<dyn P>>` for a list. A lookup is a field read, and a port that does not exist does not compile. Every port trait is defined in the kernel, because the packages on its two sides may not depend on each other (D1). A feature that another feature is built from is reached by constructor argument, not by a port. Adding a port is a kernel edit and shows in the committed public-item list (D15).
+- **`TypeMap`.** A small typed map (`TypeId` to `Box<dyn Any + Send + Sync>`, no `Clone` bound) in `querymt-agent-core`. It is used where the kernel cannot name the type: the handlers of a stage (keyed by the stage type), per-session extension state (D7), the per-call state a transport hands to a method handler (D4) and the state a feature's tools read (D5).
+- **Stage handlers get a context and run in two phases.** `StageCx` gives the runtime and, when the stage belongs to a live session, its `LocalSession`, so a handler reaches its per-session state (D7). All `Decide` handlers run first, in contribution order. An error of one fails the raise, as a hook error fails the action today. If the outcome then blocks (`StageOutcome::blocks`), no `Enrich` handler runs. An `Enrich` handler only adds to the outcome; its error is logged at warning level and the raise goes on. This is the asymmetry the prompt path has today (Context).
+- **No lookup of another extension.** A feature that builds on another (D1) gets it as a constructor argument from the composition root. There is no `rt.extension::<T>()`.
+- **A port nobody provides is `None` at run time.** That is the state "feature not composed". An extension that cannot work without a port calls `b.require(PortId::…)`, and building the runtime fails with `InstallError::MissingPort` naming the port and the extension (specs/agent-extensions, "A runtime does not start without a feature it needs").
+- **Errors.** `InstallError` (`DuplicateMethod`, `DuplicateNotification`, `DuplicatePort`, each with the name and both extension ids, `MissingPort` and `DependencyCycle`), `ExtensionError` (start and stop, with its source) and `StageError` are `thiserror` enums marked `#[non_exhaustive]`. The builder knows which extension is installing, so a duplicate names both without either passing its id.
+- **Async traits.** A trait held as `dyn` uses `#[async_trait]`, as `Tool` and `TurnMiddleware` do. A native `async fn` in a trait is not dyn-compatible.
+- **No reference cycle.** `start` gets a `WeakAgentRuntime`. A handler gets `&AgentRuntime` with each call, so an extension has no reason to keep a strong reference.
+- **Surface rules.** The kernel module `extension/` has `#![warn(missing_docs, unreachable_pub)]`. Outcome and answer enums are `#[non_exhaustive]` and `#[must_use]`. Each `dyn` trait has its own file, because a shifted trait span rebuilds every implementor (`middleware/middleware_driver.rs` states the cost).
+
+What each hard-wired place becomes:
+
+| Today | Becomes |
 |---|---|
-| `method(name, available, handler)`, `notification(name, available)` | `agent/handle/ext.rs` `ext_method_handler`, the lists in `control/capabilities.rs` `get_capabilities`, the constants `QMT_NOTIFICATION_*` in `acp/shared.rs` and `DOWNLOAD_PROGRESS_METHOD` in `agent/recipe_downloads.rs` |
-| `tool(Arc<dyn Tool>)`, `tool_source(...)` | the built-in tool list in `agent/builtin_tools/`, tools added by `agent/agent_config_builder.rs` |
-| `middleware_factory(Arc<dyn MiddlewareFactory>)` | the fixed registration in `middleware/factory.rs` |
-| `interceptor(Arc<dyn LifecycleInterceptor>)` | direct calls into `hooks/engine.rs` from `agent/execution/` and `agent/session_actor.rs` |
-| `session_observer(Arc<dyn SessionObserver>)` | mesh export in `agent/session_registry.rs` `SessionRegistry::register_prepared_session`, slash reload, worktree binding in `agent/session_materializer.rs` |
-| `endpoint_resolver(Arc<dyn EndpointResolver>)` | `agent/remote/actor_ref.rs` `SessionActorRef::Remote` and the remote arms of `agent/handle/session_operation.rs` |
-| `provider_source(...)`, `model_source(...)` | `session/provider.rs` use of `agent/remote/provider_host_backend.rs` `hosted_provider`, the `cfg(feature = "remote")` function in `model_inventory.rs` |
-| `model_selection(Arc<dyn ModelSelectionResolver>)` | the recipe branches of `agent/session_actor.rs` `apply_model_selection`, `SessionActor::apply_recipe_selection`, the `recipes` slot of `session/provider.rs` `SessionProvider`, the `recipe:` test in `session/recipes.rs` `reported_model_id` |
-| `prompt_contributor(...)` | skill, roster and repository-knowledge text assembled in `agent/execution/` and `agent/agent_config.rs` |
-| `wait_source(...)` | delegation completion handling in `agent/execution/wait.rs` `DelegationRecovery` |
-| `event_projector(kinds, projector)` | the per-kind arms of `acp/shared.rs` `AcpLiveEventTranslator` |
+| `agent/handle/ext.rs` `ext_method_handler`, the lists in `control/capabilities.rs` `get_capabilities`, the constants `QMT_NOTIFICATION_*` in `acp/shared.rs` and `DOWNLOAD_PROGRESS_METHOD` in `agent/recipe_downloads.rs` | calls (D4) |
+| the built-in tool list in `agent/builtin_tools/`, tools added by `agent/agent_config_builder.rs` | `b.tool(...)` |
+| the fixed registration in `middleware/factory.rs` | `b.middleware_factory(...)` with `FactoryCx` (D5) |
+| direct calls into `hooks/engine.rs` and `agent/repository_delivery.rs` from `agent/execution/`, `agent/session_actor.rs`, `agent/session_materializer.rs` and `agent/handle/` | stages (D6) |
+| the `delegate` and `write_file`/`apply_patch` branches of `agent/execution/tool_calls.rs` `record_tool_side_effects`, `agent/execution/wait.rs` `DelegationRecovery` | `Tool::after_call` and `WaitSet` (D6) |
+| `agent/execution/tool_calls.rs` `restricted_mesh_tool` | `Tool::restricted_definition` (D6) |
+| `agent/session_materializer.rs` `supports_restricted_cold_resume` | a fact each extension states at install (D6) |
+| the skill branch of `agent/execution/turn.rs` `build_tool_set`, `agent/execution/transitions.rs` `announce_skill_problems` | `SessionTools` list (D6) |
+| the worktree steps of `agent/session_materializer.rs` | `SessionPlacement` (D6) |
+| mesh export in `agent/session_registry.rs` `SessionRegistry::register_prepared_session`, `SessionExports::set_mesh` and `publish_scope`, `PreparedSession::register_in_dht`, the mesh handle of `SessionMaterializer` and `SessionActor::with_mesh` | `SessionObserver` list and mesh extension state (D8) |
+| `agent/remote/actor_ref.rs` `SessionActorRef::Remote` and the remote arms of `agent/handle/session_operation.rs` | `EndpointResolver` (D9) |
+| `agent/handle/session_control.rs` `session_host`, `bound_session_handle`, `member_hosting_session`, `owned_session_ref` and the other uses of the profile host in kernel-list files | `SessionHost` list (D3) |
+| `agent/remote/node_manager.rs` `get_or_start_scheduler`, `start_scheduler`, its scheduler slot and its `PeerScheduleMutation` code | `ScheduleControl` (D14, task 3.10) |
+| `session/provider.rs` use of `agent/remote/provider_host_backend.rs` `hosted_provider` | `TurnPrincipal::wrap_provider` (D6) |
+| the `cfg(feature = "remote")` function in `model_inventory.rs` | `ModelSource` list (D6) |
+| the recipe branches of `agent/session_actor.rs` `apply_model_selection`, `SessionActor::apply_recipe_selection`, the `recipes` slot of `session/provider.rs` `SessionProvider`, the `recipe:` test in `session/recipes.rs` `reported_model_id` | `ModelSelection` (D6) |
+| `delegation/member.rs` `build_local_member` and `inherit_runtime` | `MemberInstaller` list (D3) |
 
-`start` and `stop` follow the order in specs/agent-extensions ("Features start in order and stop in reverse", "An aborted startup stops what it started"). They replace the hand-written `LocalAgentHandle::shutdown` and the fields `delegation_service`, `scheduler_handle`, `slash_global_watch`, `mesh` in `agent/handle/mod.rs`.
+**Two orders, kept apart.** A change to one cannot change the other.
 
-Extension state lives in the extension value. Code inside the extension's package reaches it directly. Another package reaches it with `rt.extension::<T>()` only when it has a Cargo dependency on that package (D1); the lookup returns `None` when the extension is not composed.
+*Contribution order* is the order of the composition root's list: worktree, hooks, providers, middleware, delegation, mesh, skills, dotagents, scheduler, the root's own extensions (profiles, repository knowledge delivery, plugin update), ACP. It decides the order of tools, of the providers of a list port and of the handlers within one phase of a stage, and nothing else. What has more than one contributor, and what pins its order:
+
+| Contribution | Order | Pinned by |
+|---|---|---|
+| tools offered to the model | the kernel's built-ins, then each extension's in list order | the cache-prefix tests (`agent/execution/prefix.rs`, `agent/prompt_usage_tests.rs`) |
+| `ModelSource` | the providers package builds its own list, then appends each source in list order | the `model_inventory.rs` tests |
+| `MemberInstaller` | list order; each installer writes its own part of the member's builder | the member parity test (D3) |
+| `SessionHost` | profiles, then delegation; the first that claims the session answers | the handle tests |
+| stage handlers | decide phase, then enrich phase; list order within a phase | task 7.3 records today's order per stage |
+
+`SessionTools` and `SessionObserver` have one provider each today.
+
+*Lifecycle order* is computed from what each extension declares in `after`: `After::Extension(id)` for an extension it is built from (D1), and `After::Port(id)` for a port it calls while it runs. `start` runs so that every extension follows what it declared, with the list order as the tie-break. A declared port that nobody provides adds no constraint. A cycle fails the build with `InstallError::DependencyCycle`. `stop` is the reverse of `start` (specs/agent-extensions, "Features start after what they depend on and stop in reverse", "An aborted startup stops what it started"). The test `lifecycle_order_of_the_default_composition` records the computed order (task 7.9).
+
+Delegation and the scheduler both call the mesh through `EndpointResolver` and declare it. Two things follow, and both differ from today (Context):
+
+- **Start:** the mesh is joined before the delegation listener starts. Today the listener starts first.
+- **Stop:** the scheduler stops first, then delegation with its member runtimes, then the mesh, and the kernel state last. Today delegation and its members stop before the scheduler. The mesh still stops after delegation, as today. The delegation extension shuts its member runtimes down in its own `stop`.
+
+**Stopping.**
+
+- Each `stop` has a deadline, 5 s by default. The whole shutdown has a cap, 15 s by default. Both numbers are choices, not measurements; task 2.3 records how long today's shutdown takes in the handle tests as the reference.
+- An extension still stopping at its deadline is logged at warning level. Its `stop` future is moved to a detached task and keeps running, and shutdown goes on with the next extension. The future is not dropped, because a `stop` cut off at an await point could leave a lease or a published name behind.
+- When the cap is reached, every remaining `stop` is started in order and detached at once.
+- Today's shutdown waits only for delegation and its members (Context). With this change it can take longer, by at most the cap.
+- A port keeps answering after its provider stopped: with the answer of a missing provider for a lookup, and with a refusal for a call. It never waits. Each port trait's documentation states its answer, and `port_called_after_stop_answers_without_waiting` checks the rule with a test extension (task 2.3).
+
+`tokio_util` `CancellationToken`, already a dependency, carries the stop signal. `start` and `stop` replace the hand-written `LocalAgentHandle::shutdown` and the fields `delegation_service`, `scheduler_handle`, `slash_global_watch`, `mesh` in `agent/handle/mod.rs`.
 
 **Alternatives considered:**
-- *Global registration with `inventory` or `linkme`.* Rejected: the composition root should state what a build contains, in order, and tests must be able to compose a subset.
-- *One trait per contribution point, no common `Extension`.* Rejected: start/stop order and the capabilities report need one list.
+- *Ports stored by `TypeId` behind `Slot` and `Chain` marker traits, so that a feature can define a port* (the second draft). Rejected: no port in this design is defined by a feature. The two sides of a port may not depend on each other, so its trait has to be in the kernel, and a feature that builds on another gets it as an argument. The registry gave a run-time lookup that can miss and bought nothing that is used.
+- *One list for every order* (the second draft). Rejected: stopping in the reverse of the list stopped the mesh before delegation, which calls it, and a fix to the lifecycle would have changed the tool order and with it the cache prefix.
+- *Twelve named contribution methods on one `Registry`* (the first draft of this design). Rejected: it gave six mechanisms (a name registry, ordered lists, first-match resolvers, a lookup of other extensions, closures sent into the session actor, a sibling actor), every new contribution was a kernel edit, and three of the twelve did not match the code: nothing contributes prompt text, worktree binding decides where a session lives, and an event projector needs per-connection state.
+- *Global registration with `inventory` or `linkme`.* Rejected: the composition root should state what a build contains, in order, and tests and member runtimes must be able to compose a subset.
+- *One trait per contribution point, no common `Extension`.* Rejected: start and stop order need one list.
+- *Stages with exactly one handler.* Rejected: repository knowledge delivery runs after the hooks at the same points and reads what they added.
+- *Stage handlers without phases, each reading the outcome to see whether an earlier one blocked.* Rejected: a delivery handler that forgets the check marks cards as delivered for a prompt that was refused.
+- *`http::Extensions` as the typed map.* Rejected: its `insert` requires `Clone`.
+- *`jsonrpsee` `RpcModule`, or the ACP SDK's `JsonRpcRequest` derive, for methods.* Rejected: the first is a new dependency (D13) and has no availability that depends on state. The second would make `querymt-agent-protocol-types`, which builds for wasm and depends only on the schema crate, depend on the SDK.
+- *`tokio-graceful-shutdown` for the lifecycle.* Rejected: it is built around a value that owns the process's top level, and its documentation does not promise a stop order.
 
-### D3. `Runtime` replaces `LocalAgentHandle`
+### D3. `AgentRuntime` replaces `LocalAgentHandle`
 
-The kernel's `Runtime` holds what every agent needs: the kernel context (D5), the session registry and materializer, the client bridge state, default mode and reasoning effort, and the composed extensions. The methods in `agent/handle/{core,session_control,session_lifecycle,session_config,session_operation,send_agent_impl,send_agent_lifecycle,send_agent_config,agent_handle_impl,admin_cancel,runtime_observation}.rs` stay on it. Every other `impl LocalAgentHandle` file moves to the package named in D1 and becomes methods on that extension taking `&Runtime`.
+The kernel's `AgentRuntime` holds what every agent needs: the kernel context (D5), the session registry and materializer, the client bridge state, default mode and reasoning effort, the method router, the ports and the installed extensions. The name `Runtime` is not used: the kernel already has `SessionRuntime`, the `GetRuntime` message and `LocalSession::runtime()`, and tokio's `Runtime` is in scope in several files.
 
-`send_agent.rs` `SendAgent` stays the ACP-facing trait and is implemented by `Runtime`. Extension methods are dispatched by the registry router, not by `SendAgent::ext_method` matching names.
+The methods in `agent/handle/{core,session_control,session_lifecycle,session_config,session_operation,send_agent_impl,send_agent_lifecycle,send_agent_config,agent_handle_impl,admin_cancel,runtime_observation}.rs` stay on it. Every other `impl LocalAgentHandle` file moves to the package named in D1 and becomes methods on that extension taking `&AgentRuntime`. `WeakAgentRuntime` and `AgentRuntimeBuilder` get their final names in phase 2; until task 7.9 renames the handle, a signature that says `AgentRuntime` here takes `LocalAgentHandle`.
 
-There is no trait over the whole handle. Where a feature needs something from another, it is one of the contribution points in D2.
+`send_agent.rs` `SendAgent` stays the ACP-facing trait and is implemented by `AgentRuntime`. Extension methods are dispatched by the router, not by `SendAgent::ext_method` matching names. `SendAgent::as_any` is removed. The trait gets `fn local(&self) -> Option<&AgentRuntime>`, answered by its one production implementor, and the about 14 downcasts use it. A trait that names its implementor is not an abstraction; it is kept because the transport tests implement `SendAgent` with doubles (`acp/shared.rs` `CancelTestAgent`, `Dummy`), which answer `None`. Removing the trait is not part of this change.
+
+There is no trait over the whole handle. Where a feature needs something from another, it is a port (D2) or a constructor argument.
+
+**More than one runtime per process** (Context):
+
+- **Profile runtimes are separate roots.** Each is built by the same builder and installs its own extension values. What the process shares (plugin registry, storage, event fanout, shared OAuth servers, the mesh handle) is passed by `Arc` through `AgentInfra`, as today. Each starts and stops its own extensions, so each runs its own scheduler, as today.
+- **Member runtimes are derived from their parent.** The delegation extension calls the kernel's `AgentRuntime::derive_member(&MemberBuildSpec)`. It builds a kernel runtime from the spec (model, tool policy, MCP servers, mode, permissions) and then runs the parent's `MemberInstaller` list on the member's builder:
+
+  ```rust
+  pub trait MemberInstaller: Send + Sync {
+      fn install_member(
+          &self,
+          member: &MemberBuildSpec,
+          b: &mut AgentRuntimeBuilder,
+      ) -> Result<(), InstallError>;
+  }
+  ```
+
+  Skills install the member's catalog, hooks its stage handlers, the middleware package its drivers, worktree the shared placement, the providers package the shared recipe service behind `ModelSelection`, the root the shared repository knowledge, the mesh its shared state. The snapshot policy and backend are kernel settings, and `derive_member` copies them itself, as `inherit_runtime` does today. This replaces `build_local_member`, `inherit_runtime` and the member call of `LocalAgentHandle::set_mesh_local`, and it is why delegation no longer names those packages (D1). A member runtime has ports, tools, middleware and a method table, and no extension lifecycle of its own. `MemberBuildSpec` is plain data built from configuration and moves to `querymt-agent-config`.
+- **A test compares a member with its parent.** `install` and `install_member` are two paths that nothing else keeps in step: a member has recipe selection today only because every builder sets the recipe service (Context), and it would lose it without an installer. `member_gets_what_its_parent_provides`, in the composition root, builds the default composition, derives a member and compares the two: for every `PortId`, every stage and every session-scoped method, whether each has a provider. The accepted differences are a list in the test, each with its reason (a member has no scheduler, no ACP and no `SessionHost`). A new port, stage or extension that is not on the list fails the test (task 7.8).
+- **A session is served by the runtime that owns it.** One connection serves sessions of several runtimes (Context). `SessionHost` is a list port:
+
+  ```rust
+  #[async_trait]
+  pub trait SessionHost: Send + Sync {
+      /// The runtime that owns `session_id`, built if needed. `Ok(None)`: not a session of this host.
+      async fn resolve(&self, session_id: &str) -> Result<Option<HostedSession>, Error>;
+      /// The same, without building a runtime or loading a session.
+      async fn resolve_loaded(&self, session_id: &str) -> Option<HostedSession>;
+      /// Gives a stored session that has no owner one, where the host does that today.
+      async fn adopt(&self, session_id: &str) -> Result<(), Error> { Ok(()) }
+      /// Called when the session is deleted.
+      async fn forget(&self, session_id: &str) {}
+  }
+  ```
+
+  `HostedSession` is the owning runtime and the fields the host's errors report today (`profileId`, `agentId`). The profiles extension provides the port from the session bindings and the delegation extension from its built members. It replaces `agent/handle/session_control.rs` `session_host`, `bound_session_handle`, `owned_session_ref`, `member_hosting_session` and `adopt_unbound_session_binding`. The other calls of the profile host in kernel-list files (`list_profiles`, `active_profile_id`, `workspace_profiles`) are in functions that move to the profiles or the worktree extension; task 7.9 lists every call and how it was cut (Open Questions). `ProfileRuntimeHost` moves to the composition root with `profile_host.rs` and loses `set_mesh_handle` and `set_mesh`: each profile runtime composes its own mesh extension over the shared handle.
+- **The temporary handle goes.** The closure of `AgentBuilder::middleware` takes `&FactoryCx` (D5) and not the handle, so `delegation/root.rs` `build_root` builds one handle. The examples in the repository ignore the closure's argument.
 
 ### D4. Method routing and the capabilities report
 
-`Registry::method` stores a boxed handler per method. `ext_method_handler`'s doc comment explains why each handler future is built in its own function (a single `match` made one 673 KiB frame); the router keeps that property because each registration is its own function.
+A method and a notification are types, so a name is written once:
 
-`available` is a predicate over the extension's current state. `querymt/capabilities` lists a method when it is registered and available, and a call to a registered method always reaches its handler, so a method of a present but inactive feature keeps its present answer (specs/agent-extensions, "A method of an absent feature is not found"). An unregistered name is answered by the router with `-32601`.
+```rust
+pub trait Method: 'static {
+    const NAME: &'static str;
+    type Params: DeserializeOwned + Send;
+    type Reply: Serialize;
+}
+pub trait Notification: 'static {
+    const NAME: &'static str;
+    type Payload: Serialize;
+}
 
-`control/capabilities.rs` `CapabilitiesInfo`, `ControlFeatureInfo`, `ControlTransportInfo` and `ControlAgentInfo` move to the kernel unchanged, with their `#[typeshare]` attributes. The kernel fills `methods` and `notifications` from the registry and the kernel-owned flags; each extension sets its own flags in `Extension::report`. A new feature flag is still an edit of this struct, because the struct is a typeshare contract with `querymt-gpui`.
+b.method::<ListSchedules>(Self::list_schedules)   // async fn(&Self, CallCx<'_>, Params) -> Result<Reply, Error>; the future must be Send
+    .when(|rt| /* available in this state */)
+    .session_scoped(|params| &params.session_id)
+    .attach_first();
+let changed: Notifier<SchedulesChanged> = b.notification::<SchedulesChanged>();
+```
 
-A golden test records the report for the builds and states listed in task 2.5 and fails on any difference other than those the spec names.
+A registration stores a boxed handler and, with it, what is spread over three places today:
+
+- **The parameter type.** The router parses once and answers invalid-params itself. The handler files in `agent/handle/` each carry their own copy of that helper today.
+- **Availability** (`when`), a predicate over `&AgentRuntime` that reproduces a condition of `get_capabilities`.
+- **Session scoping** (`session_scoped`, `attach_first`): where the session id is and whether the session is attached before the call. `acp/shared.rs` hard-codes both by method name today (`querymt_session_id_from_request`, `attach_before_querymt_ext_method`).
+
+`ext_method_handler`'s doc comment explains why each handler future is built in its own function (a single `match` made one 673 KiB frame); the router keeps that property because each registration is its own function.
+
+`querymt/capabilities` lists a method when it is registered and available, and a call to a registered method always reaches its handler, so a method of a present but inactive feature keeps its present answer (specs/agent-extensions, "A method of an absent feature is not found"). An unregistered name is answered by the router with `-32601`. Only a registered notification can be sent: `b.notification` returns the typed `Notifier` that sends it.
+
+**A session-scoped call is served by the runtime that owns the session.** For a registration marked `session_scoped`, the router of the connection's runtime reads the session id, asks the `SessionHost` list (D3) and hands the call to the router of the owning runtime. The handler then runs on that runtime's extension values, and `CallCx` carries that runtime. When no host claims the session, the connection's runtime serves the call, and it serves every call that is not session-scoped. `querymt/capabilities` reports the connection's runtime. Today each handler resolves the owner itself (Context), so task 3.1 lists, for every session-scoped method, what its handler reads from the owning handle, and records any method that has to run on the connection's runtime instead.
+
+**Methods only a transport can serve.** A handler gets a `CallCx`: the runtime and a `TypeMap` filled by the caller. The ACP transport puts its connection id and its elicitation-recovery registry there. `querymt-agent-acp` is an extension and registers the two elicitation-recovery methods, which only its dispatcher serves today (Context). Called without connection state, they answer the denial the dispatcher gives today for a transport without recovery. "Every listed method is served" then holds for them too.
+
+**A condition that spans two features.** `get_capabilities` lists the profile methods and their notification when profiles exist or a mesh is running. The profiles extension registers them with a predicate over a kernel fact: its own state, or an `EndpointResolver` that is present and active. Neither extension names the other.
+
+**The report types are a contract, not kernel code.** `CapabilitiesInfo`, `ControlFeatureInfo`, `ControlTransportInfo`, `ControlAgentInfo` and `ElicitationRecoveryCapability` move to `querymt-agent-protocol-types` unchanged, with their `#[typeshare]` attributes (D1). The kernel's `get_capabilities` fills `methods` and `notifications` from the router and sets the kernel-owned flags. An extension contributes with `b.report(|parts, rt| ...)`, where `parts` gives the feature flags, the transport description and the optional fields, and not `methods` or `notifications`. A new feature flag is an edit of the contract package and of its extension, not of the kernel.
+
+A golden test (task 3.5) records the report for the builds and states listed in task 1.4 and fails on any difference other than those the spec names. `listed_method_is_served` (task 3.4) asserts that the handler of each listed method was reached. An error code other than `-32601` is not enough: the router answers invalid-params before any handler runs, so that check would pass for a handler that is never called.
 
 ### D5. `KernelContext` replaces `AgentConfig`
 
@@ -193,16 +388,22 @@ A golden test records the report for the builds and states listed in task 2.5 an
 
 | Stays (kernel) | Moves to |
 |---|---|
-| `provider`, `storage`, `event_sink`, `tool_config`, `tool_registry`, `middleware_drivers`, `auth_methods`, `mcp_servers`, `shared_oauth_servers`, `max_steps`, `permissions`, `max_prompt_bytes`, `execution_timeout_secs`, `execution_policy`, `compaction`, `pending_elicitations`, `session_mcp_attachment_source`, `session_bridges`, `default_mode`, `default_reasoning_effort`, `workspace_manager_actor`, `context_window_override`, `stored_shape_check`, `todo_store` | |
+| `provider`, `storage`, `event_sink`, `tool_config`, `tool_registry`, `middleware_drivers`, `auth_methods`, `mcp_servers`, `shared_oauth_servers`, `max_steps`, `permissions`, `max_prompt_bytes`, `execution_timeout_secs`, `execution_policy`, `compaction`, `pending_elicitations`, `session_mcp_attachment_source`, `session_bridges`, `default_mode`, `default_reasoning_effort`, `workspace_manager_actor`, `context_window_override`, `stored_shape_check`, `todo_store`, `snapshot_policy`, `snapshot_backend`, `snapshot_gc_config` | |
 | | delegation: `roster`, `delegate_model_overrides`, `delegation_wait_policy` |
-| | worktree: `workspace_service`, `snapshot_policy`, `snapshot_backend`, `snapshot_gc_config` |
+| | worktree: `workspace_service` |
 | | skills: `skill_catalog`, `slash_command_registry`, `slash_commands_config` |
 | | hooks: `hooks` |
 | | scheduler: `schedule_repository` |
 | | root (knowledge delivery): `knowledge_store`, `repository_knowledge`, `repository_delivery`, `repository_retrieval_usable`, `counted_in_retrieval_usable` |
-| | removed: `owner_host` (the owner is the `Runtime`) |
+| | removed: `owner_host` (the owner is the `AgentRuntime`) |
 
-`MiddlewareFactory::create` takes a `FactoryContext` with the kernel context and `&Registry` lookups instead of `&AgentConfig`. `Middleware::fallback_context_tokens` and `supports_restricted_mesh` become one un-gated method `restricted_turn_support()` read through the turn principal (D6).
+`MiddlewareFactory::create` takes `&FactoryCx` instead of `&AgentConfig`. `FactoryCx` has the three things the factories read today: `event_sink`, `tool_registry` and `execution_policy`. The closure of `AgentBuilder::middleware` takes the same value (D3).
+
+The two mesh-related methods of `Middleware` answer different questions and stay two methods. `fallback_context_tokens` is a context-size default that the mesh provider host also reads; it loses its `cfg(feature = "remote")` and keeps its name. `supports_restricted_mesh` is renamed `supports_restricted_turns`, and the turn loop asks it when the turn's `TurnPolicy` is restricted (D6).
+
+`querymt_agent_services` `ToolContext` gets `fn extensions(&self) -> &TypeMap`, read as `cx.extensions().get::<T>()`. A generic method would make the trait unusable as `dyn ToolContext`. Getters that only one feature's tools read (`workspace_service`, `knowledge_store`, `repository_knowledge`, `workspace_query_bridge` and the others task 7.10 lists) become lookups as their feature leaves. `owner_host` and `as_any` are removed, and no per-feature getter is added after this change.
+
+The kernel cannot name what goes into that map, so an extension registers it: `b.tool_state(Arc<T>)` at install. The kernel puts every registered value into the map of each tool context it builds. A lookup that finds nothing means the feature is not composed, and the tool gives the answer it gives today when its getter returns `None`. This is a lookup that can miss at run time, the same trade as a port nobody provides; it is limited to tools, which are built without knowing the runtime they will run in.
 
 `provider` (`session/provider.rs` `SessionProvider`) stays without its `recipes` slot, `set_recipes`, `recipes()` and `recipe_provider_name`. The recipe service and the handle's `recipe_downloads` become state of the providers extension, which builds the service where `agent/agent_config_builder.rs` calls `RecipeService::from_environment` today. Tests that call `set_recipes` replace the service on the extension value. `SessionProvider::is_profile_model` stays: it names no feature.
 
@@ -210,50 +411,186 @@ The struct is renamed `KernelContext` when the last feature field leaves, so the
 
 ### D6. Seams in the turn loop
 
-Five traits in the kernel let features take part in a turn, or in the choice of its model, without the kernel naming them.
+The kernel names no feature in a turn. What features need from a turn is one principal trait, a set of stages, two methods on `Tool` and four ports (D2).
 
-**`TurnPrincipal`** — who asked for this turn. `agent/session_actor.rs` `TurnAuthority` becomes `{ Local, External(Arc<dyn TurnPrincipal>) }`; `PeerTurn` moves to the mesh package almost unchanged and implements it.
+#### `TurnPrincipal`: who asked for this turn
 
-| Method | Replaces |
+`agent/session_actor.rs` `TurnAuthority` becomes `{ Local, External(Arc<dyn TurnPrincipal>) }`. `PeerTurn` moves to the mesh package almost unchanged and implements the trait. The trait answers what needs the principal's state. What the turn loop reads on every step is a plain value, `TurnPolicy`, computed once when the turn starts.
+
+| Member | Replaces |
 |---|---|
+| `origin() -> OriginId`, `origin_label()` | `TurnAuthority::can_control`, `owns_schedule`, the `"peer"` label in `delegation/core.rs`. `OriginId` is a newtype compared by value, so no principal is downcast to compare two of them |
 | `check(binding)`, `check_mutation()` | `PeerTurn::grant_for`, `PeerTurn::check_mutation`, the peer branch of `agent/execution/turn.rs` `TurnEnv::require_turn_authority` |
 | `revoked(binding)` (a future that ends the turn) | `PeerTurn::revoked` |
-| `same_origin(other)`, `origin_label()` | `TurnAuthority::can_control`, `owns_schedule`, the `"peer"` label in `delegation/core.rs` |
-| `tool_policy()` (restricted, shell, confined read) | `TurnEnv::allows_workflow_tool`, `restricted_mesh_turn` |
-| `provider_route(session)` | `session/provider.rs` `SessionHandle::for_mesh_turn`, `routes_to_peer_node` |
+| `policy() -> TurnPolicy` (restricted turn, confined read), `allows_tool(name)` | `TurnEnv::restricted_mesh_turn`, `TurnEnv::allows_workflow_tool`, which names `shell` and the two routing tools today |
+| `wrap_provider(built)` | `session/provider.rs` `SessionHandle::for_mesh_turn`, `mesh_turn_denied`, `routes_to_peer_node` and the use of `agent/remote/provider_host_backend.rs` `hosted_provider`. The wrap is per turn and keyed on the peer, so it belongs to the principal and needs no port |
 | `interaction_scope()` | `agent/session_actor.rs` `PeerInteractionScope` |
 
-**`LifecycleInterceptor`** — the stages `hooks/config.rs` `HookEventConfig` names (session start and end, prompt submit, pre and post tool use, permission request, context, stop, pre and post compaction), with the decisions hooks can return today. Delegation and roster stages are raised by the delegation package through the same interceptor list, as named custom stages. The hooks package registers one interceptor; hook behaviour is unchanged.
+#### Stages: the hook points
 
-**`WaitSource`** — something outside the session that a turn can suspend on. The generic half of `agent/execution/wait.rs` (`WaitCondition`, suspend, resume, `inject_wait_message`) stays; `DelegationRecovery`, `recovery_outcomes` and the delegation outcome formatting move to the delegation package behind the trait.
+Ten kernel stage types replace the ten `hooks/engine.rs` `run_*` calls in kernel files. Each is raised where the call is today. An eleventh, `SessionPrepared`, is new:
 
-**`PromptContributor`** — text and cache-prefix parts added to the system prompt and context. Skills, the roster listing in the `delegate` tool definition and repository knowledge register one each; the order is the registration order, fixed by the composition root to today's order and guarded by the prompt snapshot tests.
-
-**`ModelSelectionResolver`** — a model id that is not a plain `<provider>/<model>`. `apply_model_selection` keeps parsing the id, the current-binding shortcut and `apply_model_binding`, and asks the registered resolvers at the two places where it names recipes today. The providers package registers one.
-
-| Method | Replaces |
+| Stage | Raised in |
 |---|---|
-| `owns(model)` | the `recipe:` prefix test of `session/recipes.rs` `reported_model_id`; the function stays in the kernel for `agent/handle/core.rs`, `announce_reported_window` and the `provider_changed` event, and asks the resolvers |
-| `resolve(selection)`, asked before the current-binding shortcut | `querymt_recipes::document::parse_model_selector` and `SessionActor::apply_recipe_selection` |
-| `redirect(selection)`, asked after the shortcut | the branch that runs a cached file with its default recipe (`RecipeService::default_recipe_for`) |
+| `SessionPrepared` | `agent/session_materializer.rs`, when a session is created in the store and before its actor exists (`prepare_new_session_with_workspace`, `create_pending_handoff_successor`). No hook handles it |
+| `SessionStart` | `agent/session_materializer.rs` `finalize_session_with_index`, after registration |
+| `SessionEnd` | `agent/handle/send_agent_lifecycle.rs` |
+| `UserPromptSubmit` | `agent/session_actor.rs` |
+| `PreToolUse`, `PermissionRequest`, `PostToolUse` | `agent/execution/tool_calls.rs` |
+| `Context` | `agent/execution/transitions.rs` |
+| `Stop` | `agent/execution/mod.rs` |
+| `PreCompaction`, `PostCompaction` | `agent/execution/maintenance.rs` |
 
-A selection carries the provider, the model part of the id, whether the node is this one (`SessionActor::is_local_node`) and whether the pair is the agent's own configured model (`SessionProvider::is_profile_model`). An answer is nothing, a binding to apply (the reported model id and the parameters) or a rejection. The kernel adds the system prompt and the reasoning effort to the parameters, as `apply_recipe_selection` does today.
+A stage has the fields of today's request type, and its `Outcome` the fields of today's result type, so every decision a hook can return today can still be returned. With no handler the outcome is the default: go on and change nothing. The hooks package installs one handler per stage, and its engine keeps its session-keyed state. Hook behaviour is unchanged.
 
-`AgentError::RecipeRejected` is renamed `AgentError::Rejected`. It keeps its mapping to an invalid-params error with `data.error` and `data.message`; the error values (`recipe_not_downloaded`, `recipe_local_only` and the others) are produced in the providers package. With no resolver registered, every id is handled as `<provider>/<model>`.
+The five delegation stages (`PreDelegation`, `DelegationStart`, `PostDelegation`, `DelegationFailure`, `SubagentChange`) are types below both packages (D1). The delegation package raises them and the hooks package handles them. Neither depends on the other, and no stage is named by a string.
+
+Repository knowledge delivery, in the composition root, is an `Enrich` handler (D2) on the stages where `agent/repository_delivery.rs` is called today: `SessionPrepared` (`attach_policy`), `UserPromptSubmit` (`orientation_contexts`), `PostToolUse` (`index_contexts`) and `PostCompaction` (`post_compaction_contexts`). The hooks are `Decide` handlers. So delivery runs after the hooks, sees their outcome, does not run when a hook blocked, and cannot fail the action, which is what the prompt path does today (Context). `attach_policy` gets a stage of its own because it runs before the session has an actor, where `SessionStart` is not raised; its handler gets the session id from the stage and no `LocalSession`. What `orientation_contexts` takes besides the prompt (the session's tool configuration and working directory) it reads from the `LocalSession` in `StageCx`, and its per-turn state (`restore_state`, the delivery state on `Turn`) becomes per-session extension state (D7).
+
+The kernel does not raise `UserPromptSubmit` on a restricted turn, because it calls neither the hook nor the delivery there today (Context). Task 7.1 records, for each other stage, whether it is raised on a restricted turn today, and keeps that.
+
+#### `Tool::after_call` and `WaitSet`: what a finished tool call sets off
+
+`Tool`, in `querymt-agent-services`, gets a method with a default. This breaks no implementor and moves the trait's span once.
+
+```rust
+// on `Tool`:
+/// Runs after the call succeeded and its batch is ordered, before the result is stored.
+async fn after_call(&self, cx: &mut dyn AfterCallCx) -> Result<Option<WaitTicket>, AfterCallError> { Ok(None) }
+
+pub struct WaitTicket { pub id: String, pub waiter: Arc<dyn Waiter> }
+
+pub trait Waiter: Send + Sync {
+    /// One set for every ticket this waiter issued in the turn.
+    fn open(&self, session_id: &str, ids: Vec<String>) -> Box<dyn WaitSet>;
+}
+
+#[async_trait]
+pub trait WaitSet: Send {
+    fn pending(&self) -> Vec<String>;
+    fn add(&mut self, ids: Vec<String>);
+    /// Resolves when the set's own policy (any or all) is met.
+    /// Cancel-safe: a dropped call loses no outcome.
+    async fn wait(&mut self) -> WaitReport;
+    /// The bounded pass before a request: what ended since the last report.
+    /// A read slower than `budget` goes on in the next call.
+    async fn reconcile(&mut self, budget: Duration) -> Option<WaitReport>;
+    /// What the model is told when a steer parks the waits.
+    fn parked_notice(&self) -> String;
+}
+
+pub struct WaitReport { pub message: String, pub ended: Vec<String> }
+```
+
+These signatures are not compiled either; task 2.2 lands them with the stage types.
+
+`after_call` runs where `record_tool_side_effects` runs. The tool with the name of the finished call is asked, so the kernel function matches no tool name: the `delegate` branch becomes `DelegateTool::after_call` in the delegation package, and the `write_file`/`apply_patch` branch becomes the `after_call` of those two built-in tools. It is a second method and not part of `Tool::call`, because `call` runs before the batch is ordered and its context cannot rewrite what is stored.
+
+`AfterCallCx` is an object-safe trait that the kernel implements over the turn. It gives what the `delegate` branch reads and writes today:
+
+| `AfterCallCx` gives | The branch uses it for |
+|---|---|
+| the call id, the result's content and error flag (writable), the stored arguments (writable) | the "blocked" answers, the disclosed execution workspace, the rewritten arguments |
+| session, turn, batch and cycle ids | `PreDelegationRequest`, `DelegationRequested` |
+| working directory, model, permission mode | `PreDelegationRequest` |
+| the turn's `TurnPolicy`, `allows_tool(name)`, the stored origin, and `require_authority()` | the restricted-turn rules and the two `require_turn_authority` checks |
+| the session's records (`querymt_agent_services::session::runtime::RuntimeContext`) | `record_delegation`, `record_artifact` |
+| `emit(AgentEventKind)` | hook notices, `DelegationRequested`, `ArtifactRecorded` |
+| the stage raiser (D1) | `PreDelegation` |
+
+The roster and the workspace service are not in the context: the delegation extension builds its tool with them.
+
+A wait is one stateful object per waiter and turn, not one object per awaited id. The kernel collects the tickets of a turn, groups them by waiter and opens one `WaitSet` for each group; a later ticket of the same waiter is added to the open set. The set then owns what the waits of a turn share today (Context): its event receiver, the lag flag, the batched journal read and the read that is still running between two passes.
+
+| The kernel keeps (true of any wait) | The set keeps (true of a delegation) |
+|---|---|
+| suspending the turn, cancellation, parking the sets on a steer and injecting `parked_notice`, calling `reconcile` before each request with the pass's budget, waiting again at run end, `inject_wait_message` | matching completion events, recovery from the journal (`DelegationRecovery`, `durable_wait_outcomes`), the any/all policy, and the text of a report (`format_wait_outcome`, `format_wait_all_item`, `format_wait_all_summary`) |
+
+`Turn::suspended_delegations` and `suspended_recovery` become a list of `Box<dyn WaitSet>`; `WaitReason` and `WaitCondition` go. A wait is not persisted (Context).
+
+#### `Tool::restricted_definition`: what a restricted turn offers
+
+`restricted_mesh_tool` names three tools and three features (Context). `Tool` gets a second method with a default:
+
+```rust
+/// The definition this tool offers on a restricted turn. `None`: it is not offered.
+fn restricted_definition(&self, cx: &dyn RestrictedCx) -> Option<querymt::chat::Tool> { None }
+```
+
+On a restricted turn the kernel offers a built-in tool when the session's tool configuration allows it, the principal allows its name (`TurnPrincipal::allows_tool`) and the tool returns a definition. `shell` returns its normal definition and `read_tool` its confined one. `delegate` returns the rewritten one, or `None` when a workspace service exists or no local member without isolation is left; that logic moves to the delegation package with the tool. The rule that an MCP or provider tool of the same name is never substituted stays in the kernel: only built-in tools are asked.
+
+#### `SessionTools` (list): tools bound to one session
+
+`bind(session)` returns the tools a provider adds for that session; it replaces the skill branch of `build_tool_set`. `offered(tools, cx)` is called with the tools a request offers; it replaces `announce_skill_problems`. The order is contribution order (D2). The roster listing needs no port: it is part of the `delegate` tool's own definition. Nothing contributes prompt text, so there is no prompt port.
+
+#### `SessionPlacement` (single): where a session lives
+
+Placing a new or a loaded session is one question. Placing a fork is two, with a write to the session store between them (Context). The port has one call for each step:
+
+| Call | Asked | Replaces in `agent/session_materializer.rs` |
+|---|---|---|
+| `place_new` | when a session is created | `resolve_new_session_workspace` and the worktree part of `prepare_new_session_with_workspace` |
+| `place_loaded` | when a session's actor is built | `resolve_existing_workspace` and the placement part of `materialize_session_actor`: readiness, ownership, the activity lease and the mutation gate |
+| `plan_fork` | before the store copies the session | `plan_fork_isolation` |
+| `commit_fork` | after the copy | `execute_fork_isolation` and `finalize_fork_isolation` |
+| `release` | when a later step of the preparation fails | `release_unstarted_workspace` |
+
+Each call answers with a placement (the working directory, the execution mode, the gate and lease the session runs under, and the metadata of the response) or refuses, and a refusal fails the request as `worktree_error_to_acp` does today. The gate and lease types are in `querymt_agent_services::worktree`, below the kernel, so the kernel can hold them without naming the worktree package. Without a provider a session lives in the directory it was asked for.
+
+The kernel keeps the order of the steps and the durable pending intent, because they are writes to the session store. It offers the worktree package two things in return: `complete_pending_placement(session_id)`, which the worktree methods call where they call `recover_pending_fork` today, and the pending-session steps a handoff successor uses (create with an intent, publish, discard, roll back). Task 7.6 lists each function of the materializer that names the workspace service, with the side of the port it ends on.
+
+It is a port and not a stage because it decides and can fail.
+
+#### Restricted cold resume: a fact stated at install
+
+`supports_restricted_cold_resume` is true when hooks are disabled, there are no MCP servers, the session MCP attachment source is statically empty and there is no workspace service (Context). The MCP half is kernel state. The hooks and the worktree extension each register a predicate at install, `b.restricted_cold_resume(|| …)`, and the kernel's function is the conjunction of those and its own half. The mesh keeps asking the kernel.
+
+#### `ModelSelection` (single): a model id that is not a plain `<provider>/<model>`
+
+`apply_model_selection` keeps parsing the id, the current-binding shortcut and `apply_model_binding`. It asks the port once, before the shortcut, and gets one answer:
+
+```rust
+#[must_use]
+#[non_exhaustive]
+pub enum SelectionAnswer {
+    NotMine,
+    Bind(ModelBinding),
+    Reject(SelectionRejection),
+}
+```
+
+A selection carries the provider, the model part of the id, whether the current-binding shortcut applies to it, whether the node is this one (`SessionActor::is_local_node`) and whether the pair is the agent's own configured model (`SessionProvider::is_profile_model`). One call replaces the two places that name recipes today, without a rule about the order of two calls:
+
+| The providers package | Replaces |
+|---|---|
+| binds a recipe id, whatever the current binding is | `querymt_recipes::document::parse_model_selector` and `SessionActor::apply_recipe_selection`, which run before the shortcut |
+| binds a cached file to its default recipe, only when the shortcut does not apply | the branch after the shortcut (`RecipeService::default_recipe_for`) |
+
+A binding is the reported model id and the parameters. The kernel adds the system prompt and the reasoning effort to the parameters, as `apply_recipe_selection` does today. A second method, `owns(model)`, replaces the `recipe:` prefix test of `session/recipes.rs` `reported_model_id`; the function stays in the kernel for `agent/handle/core.rs`, `announce_reported_window` and the `provider_changed` event, and asks the port. With no provider of the port, every id is handled as `<provider>/<model>`.
+
+`AgentError::RecipeRejected` is renamed `AgentError::ModelSelectionRejected`. It keeps its mapping to an invalid-params error with `data.error` and `data.message`; the error values (`recipe_not_downloaded`, `recipe_local_only` and the others) are produced in the providers package. `AgentError` is the wire error of mesh session replies (Context), so the variant is renamed in the commit that redefines the session wire messages (D8 G2), not with this seam.
+
+#### `ModelSource` (list): the models a session can be offered
+
+The trait is in the kernel because the mesh and the providers package may not depend on each other (D1). The providers package asks the list when it builds the model list, and the mesh contributes the models of its peers. It replaces the `cfg(feature = "remote")` function in `model_inventory.rs` and the mesh handle that `ModelInventory` holds.
 
 ### D7. `SessionActor` handles session work only
 
-Target message set, about 20: `Prompt`, `SubmitSessionInput`, `DiscardQueuedInput`, `Cancel`, `PromptFinished`, `RunPhaseChanged`, `ScheduledPrompt`, `Shutdown`, `ShutdownForDelete`, `GetRuntimeStatus`, `GetRuntime`, `GetSessionControl`, `SessionDeliveryBarrier`, `SetMode`/`GetMode`, `SetLlmConfig`/`GetLlmConfig`/`SetSessionModel`/`SetProvider`, `SetReasoningEffort`/`GetReasoningEffort`, the tool-policy messages, the three interaction messages, and one `WithSession` message that runs a boxed closure with access to the session's state.
+Target message set, 32 of today's 60: `Prompt`, `SubmitSessionInput`, `DiscardQueuedInput`, `Cancel`, `PromptFinished`, `RunPhaseChanged`, `ScheduledPrompt`, `Shutdown`, `ShutdownForDelete`, `GetRuntimeStatus`, `GetRuntime`, `GetSessionControl`, `SessionDeliveryBarrier`, `SetMode`/`GetMode`, `SetLlmConfig`/`GetLlmConfig`/`SetSessionModel`/`SetProvider`, `SetReasoningEffort`/`GetReasoningEffort`, the five tool-policy messages, the three interaction messages, `Undo`, `Redo` and `SetPlanningContext`.
 
 | Leaves the actor | Goes to |
 |---|---|
 | `SubscribeEvents`, `SubscribePeerEvents`, `UnsubscribeEvents`, `UnsubscribePeerEvents`, `VerifyAttachment`, `VerifyPeerAttachment`, `PeerShutdown`, `GetPeerLlmConfig`, `GetPeerFileIndex`, `ReadPeerFile`, `SeedPeerRun`, `PeerInteraction<_>` wrappers, fields `mesh` and `relay_forwarder_handles`, the link case in `on_link_died` | mesh gateway (D8) |
-| `Undo`, `Redo` | worktree package, through `WithSession` |
-| `apply_recipe_selection` and the recipe branches of `apply_model_selection` (functions, not messages) | providers package, through `ModelSelectionResolver` (D6) |
+| `apply_recipe_selection` and the recipe branches of `apply_model_selection` (functions, not messages) | providers package, through the `ModelSelection` port (D6) |
 | `GetSessionSlashRegistry`, `ReloadSlashCommands` | skills package, as per-session extension state |
 | `GetFileIndex`, `ReadRemoteFile`, `GetHistory`, `GetUserPrompts`, `GetEventStream*`, `GetSessionLimits`, `GetToolInventory`, `ProbeToolConfig` | plain reads on `LocalSession` that do not need the mailbox (they read the journal, the store or shared state) |
+| `ExtMethod`, `ExtNotification` | removed. Both handlers ignore their message and answer a constant, and only two tests of `agent/session_actor.rs` send them |
 
-Per-session extension state is a typed map on the session runtime, created by `SessionObserver::session_started` and dropped with the session.
+`Undo` and `Redo` stay messages of the actor. Snapshots and undo are kernel code (D1) and both messages are served to peers (D9). How an undo is ordered against a running turn is left as it is (Context). `SetPlanningContext` stays too: it rewrites the session's stored LLM configuration, and delegation sends it to local and remote sessions (`delegation/core.rs`).
+
+Per-session extension state is typed. `LocalSession::ext::<T>()` returns the session's `Arc<T>` if there is one, and `LocalSession::ext_or_insert_with::<T>(init)` creates it on first use; it is kept in a `TypeMap` (D2) and dropped with the session. The slash registry of a session and the delivery state of repository knowledge are such values.
+
+There is no message that runs a closure inside the actor. A closure with access to the session's state would let a feature rebuild, untyped, the coupling this change removes.
 
 ### D8. SessionGateway: the remote identity of a session
 
@@ -287,21 +624,25 @@ sequenceDiagram
 
 **G1. Identity.** `SessionGateway` is an actor in the mesh package with `RemoteActor::REMOTE_ID = "querymt::SessionActor"`. References handed to peers, the router key and the published names all use the gateway's actor id. These three switch in one commit.
 
-**G2. Message ids.** Every session message gets the id `querymt::session::<Name>` (today `querymt::<Name>`). A mixed pair of nodes then fails with "unknown message", which `mesh-actor-references` already reports as an incompatible build (specs/mesh-actor-references, "Session messages from older builds are not served"). `querymt::EventRelayActor`, `querymt::RelayedEvent` and `querymt::RelayLagged` keep their ids.
+**G2. Message ids.** Every session message gets the id `querymt::session::<Name>` (today `querymt::<Name>`). A mixed pair of nodes then fails with "unknown message", which `mesh-actor-references` already reports as an incompatible build (specs/mesh-actor-references, "Session messages from older builds are not served"). `querymt::EventRelayActor`, `querymt::RelayedEvent` and `querymt::RelayLagged` keep their ids. The same commit renames `AgentError::RecipeRejected` (D6), because `AgentError` is the wire error of session replies.
 
-**G3. Wire types.** The mesh package defines `wire::{Prompt, SubmitInput, Cancel, …}` with serde and the ids. Kernel messages lose `Serialize`/`Deserialize`, `agent/messages.rs` `ForSession`, the `pass: Option<ModelPass>` fields, and the `#[serde(skip)] authority` fields. "Authority is never taken from the wire" then holds by construction: a kernel message cannot be decoded. `wire::Subscribe` carries a required relay reference and name; `after_source_seq` and the name-only form are gone (specs/remote-session-sync, "A subscription names its relay directly").
+**G3. Wire types.** The mesh package defines `wire::{Prompt, SubmitInput, Cancel, Undo, Redo, SetPlanningContext, …}` with serde and the ids. Every session message a peer can send today has a wire type, with the access its route has today; task 4.5 lists them against `register_session_routes`. Kernel messages lose `Serialize`/`Deserialize`, `agent/messages.rs` `ForSession`, the `pass: Option<ModelPass>` fields, and the `#[serde(skip)] authority` fields. "Authority is never taken from the wire" then holds by construction: a kernel message cannot be decoded. `wire::Subscribe` carries a required relay reference and name; `after_source_seq` and the name-only form are gone (specs/remote-session-sync, "A subscription names its relay directly").
 
-**G4. What the gateway owns.** The routes of `register_session_routes`, `agent/session_registry.rs` `SessionExports` and `LocalSessionExport`, the forwarder map, the `MeshHandle`, the subscription handlers, `PeerTurn` construction, the LLM-config redaction of `GetPeerLlmConfig`, and the shareable-path check of the file routes (`agent/file_proxy.rs`).
+**G4. What the gateway owns.** The routes of `register_session_routes`, the forwarder map, the `MeshHandle`, the subscription handlers, `PeerTurn` construction, the LLM-config redaction of `GetPeerLlmConfig`, and the shareable-path check of the file routes (`agent/file_proxy.rs`). `agent/session_registry.rs` `SessionExports` and `LocalSessionExport` become state of the mesh extension, which owns the gateways (G10).
 
 **G5. Calls do not pass through the gateway's mailbox.** A route closure calls `LocalSession` directly, as `remote_actor_impl.rs` `ask_local` calls the session actor today. Only the forwarder map is changed through the gateway's mailbox.
 
-**G6. Lifetime.** One gateway per exported session, created synchronously in the `SessionObserver::session_registered` callback so the node manager can read its id for the handoff straight after registration. The gateway watches the session's shutdown one way and then withdraws its routes, deregisters its names and stops. It is not linked with `ActorRef::link`: `SessionActor::on_link_died` stops the session when a linked actor dies abnormally, which the test `only_observer_link_failures_are_isolated` asserts for unrelated actors.
+**G6. Lifetime.** One gateway per exported session. When a mesh is set, the gateway is created synchronously in the `SessionObserver::session_registered` callback, so the node manager can read its id for the handoff straight after registration. The callback runs under the registry mutex, as the export does today: it does not await and does not call the registry. The gateway watches the session's shutdown one way and then withdraws its routes, deregisters its names and stops. It is not linked with `ActorRef::link`: `SessionActor::on_link_died` stops the session when a linked actor dies abnormally, which the test `only_observer_link_failures_are_isolated` asserts for unrelated actors.
 
 **G7. Liveness before every call.** Each route closure checks that the session is alive and answers "actor not running", not delivered, otherwise (specs/mesh-actor-references, "A session reference ends with its session"). This covers the time between the session stopping and the gateway's withdrawal.
 
 **G8. Delivery certainty.** `LocalSession` exposes calls with a mailbox timeout and a reply timeout and a typed error that separates "not running", "not delivered", "outcome unknown" and a handler error, so `remote_actor_impl.rs` `ask_local`'s mapping to `SharingRejection` is kept exactly.
 
 **G9. Subscription replacement.** The new forwarder subscribes to the fanout before the old one is dropped (specs/remote-session-sync, "Replacing a subscription loses no events").
+
+**G10. Publication follows the mesh, not only registration.** The observer is told of every local session that is registered or removed, whether or not a mesh exists. The mesh extension keeps that set and does what `SessionExports` does today (Context): it creates and publishes a gateway for each session when a mesh is set, withdraws them when the mesh is replaced by another export runtime, publishes them to a scope that is joined later, and does not publish again what a scope already holds (specs/mesh-actor-references, "A session is served to peers whenever its node is in a mesh"). `PreparedSession::register_in_dht` is `true` at each of its six production sites and is removed. `SessionMaterializer` loses its mesh handle with `set_mesh`, `clear_mesh` and `mesh()`, and `SessionActor::with_mesh` goes with the actor's `mesh` field.
+
+**G11. The node manager uses the runtime, not copies of its parts.** `agent/remote/node_manager.rs` builds a `SessionMaterializer` of its own and resolves profile and delegate handles through the profile host (Context). It uses the runtime's materializer and the `SessionHost` list (D3) instead, and `handoff_for_local_actor` returns the gateway's reference in place of `into_remote_ref` on the session actor.
 
 **What stays in the kernel:** `SessionDeliveryBarrier` (it publishes a marker in the session's own sequence and is unrelated to subscriptions), the interaction handlers (they read the running turn; their peer scoping goes through `TurnPrincipal::interaction_scope`), and a `shutdown(authority)` that replaces `PeerShutdown`.
 
@@ -314,9 +655,9 @@ sequenceDiagram
 
 ### D9. `SessionEndpoint` replaces `SessionActorRef`
 
-`agent/remote/actor_ref.rs` `SessionActorRef` is an enum with a `cfg(feature = "remote")` variant and 66 gated sites. It becomes an object-safe kernel trait with the operations both sides support (prompt, input, cancel, mode, model, history and event chunks, interactions, runtime status, delivery barrier, shutdown). `LocalSession` implements it in the kernel; `RemoteSession` implements it in the mesh package over `wire::*`.
+`agent/remote/actor_ref.rs` `SessionActorRef` is an enum with a `cfg(feature = "remote")` variant and 63 gated sites. It becomes an object-safe kernel trait with the operations both sides support (prompt, input, cancel, mode, model, history and event chunks, interactions, runtime status, delivery barrier, undo, redo, planning context, shutdown). Task 5.4 lists every method of `SessionActorRef` that has a remote arm today and checks that each is on the trait. `LocalSession` implements it in the kernel; `RemoteSession` implements it in the mesh package over `wire::*`.
 
-Operations that only a local session has (`runtime()`, `tool_inventory()`, `with_session`) are on `LocalSession` only, which removes arms that today return an error for the remote variant.
+Operations that only a local session has (`runtime()`, `tool_inventory()`, `ext::<T>()`) are on `LocalSession` only, which removes arms that today return an error for the remote variant.
 
 The registry stores `Arc<dyn SessionEndpoint>` plus, for local sessions, the `LocalSession`. Remote attachments (`InstalledRemoteAttachment`, `PreparedRemoteAttachment`, the connect gates and cooldowns in `agent/handle/remote_connect.rs`) are mesh extension state keyed by session id; the kernel registry asks the registered `EndpointResolver` for a session it does not host.
 
@@ -328,19 +669,27 @@ The composition root passes each extension its typed section. A `[mesh]` section
 
 **Alternative considered:** extensions claim top-level sections at load time and the schema is assembled from them. Rejected for this change: `deny_unknown_fields` errors and the published schema would change, and the proposal keeps configuration behaviour fixed.
 
-### D11. Event projection is split, the vocabulary is not
+### D11. Event projection stays in the ACP package
 
-`AgentEventKind` and the journal stay as they are. `acp/shared.rs` `AcpLiveEventTranslator` keeps the cross-cutting state (run tracking, cursors, usage projection) and asks the registry for the projector of an event kind. A projector is `fn(&AgentEvent, &mut ProjectionCtx) -> Projection`, registered for a set of kinds by the package that owns them: delegation kinds by delegation, compaction and tool kinds by the kernel, mesh kinds by the mesh, skill notices by skills. A kind without a projector produces no update, as an unmatched kind does today.
+`AgentEventKind` and the journal stay as they are. `acp/shared.rs` `AcpLiveEventTranslator` and the replay functions move to `querymt-agent-acp` whole and keep matching event kinds.
 
-The guard is the existing translator tests, which move with the code (`acp/shared.rs` `tests` and `session_update_tests`, `acp/subagent_updates_tests.rs`, `acp/cursor_updates_tests.rs`, `acp/session_core_conformance.rs`), plus one new replay comparison. No recorded journal exists in the repository today, so task 8.1 records one from a scripted session that covers every event kind with a projector, stores its update sequence, and compares against it after the split.
+- `AgentEventKind` is a closed enum of `querymt-agent-protocol-types`. Matching one of its variants is a dependency on that package, not on a feature package.
+- Going by their names, 37 of the 42 kinds the translator matches belong to no feature.
+- The translator keeps per-connection delegation state (`delegation_updates`, `announced_children`, `referenced_tool_calls`, `delegate_stages`). A projector registered per kind would have to keep that state where the kernel or the ACP package names delegation.
+- ACP production code names a feature module once. Task 9.2 cuts that reference.
+
+The guard for the move is the existing translator tests, which move with the code (`acp/shared.rs` `tests` and `session_update_tests`, `acp/subagent_updates_tests.rs`, `acp/cursor_updates_tests.rs`, `acp/session_core_conformance.rs`), plus one new replay comparison. No recorded journal exists in the repository today, so task 9.1 records one from a scripted session that covers every event kind the translator matches, stores its update sequence, and compares against it after the move.
+
+**Alternative considered:** *a projector per event kind, registered by the package that owns the kind* (the first draft of this design). Rejected for the reasons above.
 
 ### D12. Tests
 
 - Tests move with their file and stay unit tests of the package that receives the file.
 - A test that needs a package its own does not depend on moves to the lowest package that sees everything it uses; if that is no feature package, it becomes an integration test in `crates/agent/tests/it/`, next to the existing ones (`lan_mesh_capabilities.rs`, `dotagents_runtime_e2e_test.rs`).
 - `test_utils/` becomes `querymt-agent-testkit`, a normal package used as a dev-dependency, so helper code is compiled once and not as part of each package's test build. Feature-specific fixtures (`agent/remote/test_helpers.rs`) stay with their feature behind its `test-support` feature.
-- The recipe tests that start a session (`session/recipes.rs` `select_tests` and `cached_tests`) move with their file to the providers package and keep their assertions. They are the guard for `ModelSelectionResolver`.
-- **Invariant:** the sorted test names from `cargo nextest list` over all agent packages, with the binary id and module path prefix removed, equal the baseline after every phase, except for tests listed by name under the task that deletes or replaces them.
+- The recipe tests that start a session (`session/recipes.rs` `select_tests` and `cached_tests`) move with their file to the providers package and keep their assertions. They are the guard for the `ModelSelection` port.
+- `crates/agent/src/runtime_tests/` (about 20k lines) tests the handle through the composition root and stays there. Every group that changes the handle runs it (`cargo t-agent -E 'test(/runtime_tests::/)'`); compiling it with `--no-run` is not enough.
+- **Invariant:** the sorted test names from `cargo nextest list` over all agent packages, with the binary id and module path prefix removed, equal the baseline after every phase, except for tests listed by name under the task that deletes or replaces them. The comparison is by name only. It shows a test that disappeared, not one that landed in the wrong package or lost an assertion, so each move task also runs the moved tests in their new package and states "no assertion change" where that is required.
 
 ### D13. Features, dependencies and special builds
 
@@ -351,75 +700,108 @@ The guard is the existing translator tests, which move with the code (`acp/share
 - `wasm32-wasip1` provider plugins: no agent package is in a provider's dependency closure; `cargo build -p qmt-openai --release --target wasm32-wasip1` is run once at the end as proof.
 - `querymt-agent-py` and `querymt-mobile-ffi` use `querymt_agent::` paths; they are updated in the phase that changes a path they use and built in every phase.
 - `querymt-gpui` (native and `wasm32-unknown-unknown`) depends on `querymt-agent-session-core` and `querymt-agent-protocol-types`, not on the runtime; typeshare output is compared byte for byte.
+- `scripts/generate-types.sh` lists package directories by hand, and `crates/agent-runtime` holds 166 `#[typeshare]` items today. Every task that moves such an item to a new package adds that directory to the script in the same commit.
 
 ### D14. Method: seams in place, then renames
 
 Same method as `split-agent-crate` D2 and `split-agent-runtime-crate` D2:
 1. Introduce the seam inside `crates/agent-runtime` and move the feature behind it while it is still one crate.
-2. Move the files with a commit that contains only `git mv`, so open branches rebase through renames.
+2. Move the files with a commit that contains only `git mv`, so open branches rebase through renames. That commit does not build on its own; the commit after it, in the same PR, does. "Every phase passes" is therefore true of a PR and not of each commit, and a `git bisect` skips the rename commits, which each task names.
 3. Add the `Cargo.toml`, the registration in the composition root, and CI and alias entries.
 
 `querymt-agent-runtime` is renamed to `querymt-agent-kernel` when the last feature has left it.
 
 ```mermaid
 flowchart TD
-  P1[1 Baseline and boundary check] --> P2[2 Registry, router, capabilities]
-  P2 --> P3[3 SessionGateway in place]
-  P3 --> P4[4 SessionEndpoint and TurnPrincipal<br/>no cfg remote in kernel files]
-  P4 --> P5[5 Extract mesh]
-  P2 --> P6[6 KernelContext and Runtime diet]
-  P6 --> P7[7 Extract worktree, delegation, skills,<br/>dotagents, hooks, scheduler, providers, middleware]
-  P5 --> P8[8 Extract ACP, config, testkit;<br/>rename kernel; remove runtime]
-  P7 --> P8
-  P8 --> P9[9 Enforcement, measurement, docs, downstream]
+  P1[1 Baseline and boundary check] --> P2[2 Kernel extension API]
+  P2 --> P3[3 Method router and capabilities]
+  P3 --> T[3.9 to 3.13 Tracer: extract the scheduler,<br/>measure, review]
+  T --> P4[4 SessionGateway in place]
+  P4 --> P5[5 TurnPrincipal and SessionEndpoint<br/>no cfg remote in kernel files]
+  P5 --> P6[6 Extract mesh]
+  T --> P7[7 Stages, ports, KernelContext,<br/>AgentRuntime, session actor]
+  P7 --> P8[8 Extract worktree, delegation, skills,<br/>dotagents, hooks, providers, middleware]
+  P6 --> P9[9 Extract ACP, config, testkit;<br/>rename kernel; remove runtime]
+  P8 --> P9
+  P9 --> P10[10 Enforcement, measurement, docs, downstream]
 ```
 
-Phases 3 to 5 (mesh) and 6 to 7 (the other features) are independent after phase 2 and can run in parallel. Within phase 7 the order is worktree, delegation, then the rest in any order, because of the edges in D1. In phase 6, the model selection seam starts after `add-model-recipes` group 15 has landed (proposal, Coordination).
+Phase 2 lands the API of D2 as compiled, documented and tested code with no feature behind it. It is reviewed on its own, because every later phase is written against it.
+
+**One package is extracted before the seams are built.** Until a package has its own `Cargo.toml`, nothing but a text scan checks the boundary (D15), and the contract of phase 2 has no user outside the crate. So the scheduler is extracted end to end straight after phase 3: its methods and notification through the router, its capability flag, its `start` and `stop`, its tests, its CI entries and a measurement. It is the smallest feature (3.6k lines) that uses all of those. It is not a clean leaf (Context), so the extraction brings three small pieces forward that are needed later anyway:
+
+- the `OriginId` part of `TurnPrincipal` (D6), in place of the three `PeerTurn` uses and `owns_schedule`;
+- the part of `EndpointResolver` that says whether a mesh is active and when that changes (D4, D9), in place of the scheduler's watch on the provider's mesh handle;
+- `ScheduleControl`, a single port the scheduler provides and the mesh asks: pause, resume, trigger and remove a schedule for an origin. It replaces the node manager's own scheduler slot, its lazy start of a scheduler (`get_or_start_scheduler`), which moves behind the port, and its `PeerScheduleMutation` code.
+
+Task 3.13 reports what the extraction cost, what the measurement shows and every place where the contract did not fit, and the change goes on after that report is reviewed. There is no numeric threshold.
+
+Phases 4 to 6 (mesh) and 7 to 8 (the other features) are independent in design after the tracer and can run in parallel: `LocalSession` and per-session state come from phase 2, and worktree placement uses its own port, not the mesh's `SessionObserver`. They are not independent in files. Tasks 5.1 and 7.5 both edit `agent/execution/tool_calls.rs`, `agent/execution/turn.rs` and `agent/session_actor.rs`, and both streams lower values in the allowance file, so the stream that lands second rebases over the first. Within phase 8 the order is worktree, delegation, then the rest in any order, because of the edges in D1. `add-model-recipes` group 15 has landed, so the model selection seam (task 7.12) waits for nothing.
 
 ### D15. Enforcement
 
 `scripts/check-agent-kernel.py`, run in CI, fails when:
 - the kernel's production lines (lines before a file's first `#[cfg(test)] mod`) exceed the budget in `scripts/agent-kernel-allowance.json`;
-- a kernel file contains one of the words `mesh`, `peer`, `delegat`, `worktree`, `skill`, `schedul`, `dotagent`, `hook`, `recipe` outside comments, beyond the per-word count in the allowance file;
-- a feature package's `Cargo.toml` has a dependency on another feature package that the allowance file does not list.
+- a feature package's `Cargo.toml` has a dependency on another feature package that the allowance file does not list, or the kernel's has one on any feature package;
+- the kernel's public items differ from the committed list `scripts/agent-kernel-public-api.txt`. The script writes the list from the sources (item path and kind), so a change to the kernel's surface is a visible diff in review.
 
-The allowance file starts at the measured values and is only ever lowered. The budget ends at 25k lines and the word counts at the values recorded in task 9.2. During phases 2 to 7 the script runs on the kernel file list from D1 inside `crates/agent-runtime`.
+The allowance file starts at the measured values and is only ever lowered. The budget ends at 25k lines, set in task 10.2.
+
+**While everything is one crate (phases 2 to 8), Cargo cannot see the boundary.** For those phases only, the script runs on the kernel file list of D1 inside `crates/agent-runtime` and also counts the words `mesh`, `peer`, `delegat`, `worktree`, `skill`, `schedul`, `dotagent`, `hook`, `recipe` outside comments, against a per-word allowance. This count is a progress meter and not the boundary: it cannot tell a seam from a renamed dependency, and it counts kernel names such as `HookCx`. It also cannot see a method call: `handle.scheduler()` in a kernel file names no feature module, and the handle has `impl` blocks in 28 files (Context). And the line budget can be met by moving types below the kernel, which D1 does five times, so a lower count is not by itself less coupling. So each task that lowers a count also lists the references it removed, the tracer extraction (D14) tests the boundary with the compiler before the large seams are built, and the count is dropped in task 10.2, when the Cargo edges enforce the boundary.
+
+No item is made `pub` only to cross a package boundary without a decision: the packages are built with `unreachable_pub`, and there is no `#[doc(hidden)] pub` allowance.
 
 ### D16. Measurement
 
 `scripts/measure-agent-edit-loop.sh`, two runs each, same machine, with date and `rustc -V`, recorded in tasks.md:
 - before (phase 1): the table of `split-agent-runtime-crate` task 1.1 is reused if `rustc -V` is unchanged, otherwise rerun;
-- after phases 5, 7 and 9: a shift probe in one file each of the kernel, the mesh, delegation and ACP, with that package's `t-<pkg> --no-run` and `cl-<pkg>`, and the root's `cargo t-agent --no-run`; wall time, peak RSS, largest process;
+- after the tracer (task 3.12): a shift probe in the kernel and in the scheduler package, with `t-scheduler --no-run`, `cl-scheduler`, `t-runtime --no-run` and `cl-runtime`;
+- after phases 6, 8 and 10: a shift probe in one file each of the kernel, the mesh, delegation and ACP, with that package's `t-<pkg> --no-run` and `cl-<pkg>`, and the root's `cargo t-agent --no-run`; wall time, peak RSS, largest process;
 - first build of `cargo t-agent --no-run` in a fresh worktree.
 
 ## Risks / Trade-offs
 
-- [The gateway changes the remote identity of every session in one commit] → It is done in place in phase 3, behind the existing mesh tests, before any file moves. The eight tests that pin subscription behaviour (four in `agent/session_actor.rs`, two in `agent/remote/tests.rs`, two in `agent/handle/remote_connect.rs`) move to the gateway and keep their assertions.
-- [A route closure that calls the session directly could reorder two requests from one peer that today queue in one mailbox] → Calls that go to the actor still queue in its mailbox in arrival order; only subscription state and plain reads leave it. Task 3.7 adds an ordering test for prompt, steer and cancel from one peer.
-- [Trait objects on the turn path: principal, interceptors, wait sources, prompt contributors] → All are per turn or per stage, none per token. `crates/agent/benches/turn_step.rs` is run before phase 2 and after phases 4 and 7.
-- [`with_session` closures let a feature reach into session state and rebuild the coupling] → The closure gets a narrow `SessionState` view, not `&mut SessionActor`; the kernel check counts its users and the allowance only goes down.
-- [`rt.extension::<T>()` becomes a service locator] → It only resolves across a Cargo dependency edge, and the edges are limited by D1 and checked by D15.
-- [The kernel budget is missed because MCP, compaction and elicitation are large] → Today the MCP files (`agent/{mcp,mcp_server_change,mcp_server_set,session_mcp}.rs`) are 1.9k lines with tests, compaction (`session/compaction.rs`, `agent/execution/maintenance.rs`) is 1.8k production lines and `elicitation.rs` 1.6k. If the kernel ends above 25k, task 9.2 records the measured size and the three largest files, and the budget is set there; extracting them is a follow-up, not part of this change.
-- [Feature packages still rebuild when the kernel's public surface changes] → Inherent to a star. The kernel's surface is kept to the traits and handles in D2 to D9; phase 9 reports how often the kernel was edited during phases 5 to 8.
-- [Prompt text or cache prefix changes when contributors are reordered] → Registration order is fixed in the root to today's order; the existing prompt and cache-prefix tests (`agent/execution/prefix.rs`, `agent/prompt_usage_tests.rs`) are the guard.
-- [Capabilities list changes break a client that treats an unknown method as an error] → The additions are methods that were already served. `querymt-gpui` and `qmacp` manifests are checked in task 9.6.
-- [Merge conflicts with eleven open changes] → In-place seam commits are small; move commits are renames only; mesh work starts after `feat/gpui_mesh` lands.
-- [`add-model-recipes` groups 13 to 19 keep editing the recipe files and the session actor's model selection] → The selection seam (task 6.8) waits for group 15. Before that, tasks 2.2 and 2.3 only change how the recipe methods are registered and where the download state lives.
-- [The selection seam changes which check runs first when a model is picked] → The resolver is asked at the two places where the actor names recipes today, in the same order. The 13 tests of `select_tests` and the 3 of `cached_tests` in `session/recipes.rs` pass without an assertion change.
+- [The gateway changes the remote identity of every session in one commit] → It is done in place in phase 4, behind the existing mesh tests, before any file moves. The eight tests that pin subscription behaviour (four in `agent/session_actor.rs`, two in `agent/remote/tests.rs`, two in `agent/handle/remote_connect.rs`) move to the gateway and keep their assertions.
+- [A route closure that calls the session directly could reorder two requests from one peer that today queue in one mailbox] → Calls that go to the actor still queue in its mailbox in arrival order; only subscription state and plain reads leave it. Task 4.7 adds an ordering test for prompt, steer and cancel from one peer.
+- [Trait objects on the turn path (principal, stage handlers, `Tool::after_call`, session tools) and a `TypeId` lookup per raised stage] → All are per turn, per stage or per tool call, none per token. `crates/agent/benches/turn_step.rs` is run before phase 2 and after phases 5 and 7.
+- [A port nobody provides is `None` at run time, not a compile error] → That is the state of a build without the feature. An extension that needs a port declares it, and the runtime is not built without it (D2). The capabilities golden test and `listed_method_is_served` catch a predicate that reads the wrong port.
+- [Fifteen stage types replace fifteen hook calls] → Each stage is one commit that swaps one call, and the hooks tests pass after each. The stage and outcome types take their fields from today's request and result types unchanged.
+- [The relative order of a hook and repository knowledge delivery changes at a stage] → Task 7.3 records today's order at each of the three stages delivery shares with a hook before it moves delivery. Hooks are decide handlers and delivery is an enrich handler, so delivery runs second and not at all after a block (D2).
+- [The stop order changes] → The scheduler now stops before delegation, so no schedule fires into a runtime whose delegates are stopping. The mesh still stops after delegation. The spec names the order, `shutdown_order` asserts it, and `CHANGELOG.md` records it.
+- [The start order changes: the mesh is joined before the delegation listener starts] → The listener needs no mesh to start, and a member gets the mesh through its `MemberInstaller` whenever it is built. Task 7.9 runs the delegation and mesh tests against the computed order and records any test that depended on the old one.
+- [Shutdown can take longer: it waits for every feature, up to a deadline each and a cap in total] → Today only delegation and its members are awaited. Task 2.3 records today's shutdown time as the reference, and the two numbers are configuration of the builder (D2).
+- [`install` and `install_member` drift apart, and a member silently loses a feature] → `member_gets_what_its_parent_provides` compares a member with its parent and fails on a difference that is not listed (D3).
+- [A session-scoped call now runs on the owning runtime's handler, where today the connection's handler resolves the owner] → Until task 7.8 every runtime has the same method table, so the two give the same answer. Task 3.1 records what each such handler reads from the owning handle, and the parity test covers a member's method table (D3, D4).
+- [`Tool` gets two methods, so every implementor in every package rebuilds once] → Both have defaults, so no implementor changes. The trait is in a file of its own for this reason (`querymt-agent-services` `tools/tool.rs`).
+- [The tracer shows that the contract does not fit] → That is its purpose. It runs before the gateway and the turn-loop seams, when changing the contract costs one feature and not ten (D14, task 3.13).
+- [The kernel budget is missed because MCP, compaction and elicitation are large] → Today the MCP files (`agent/{mcp,mcp_server_change,mcp_server_set,session_mcp}.rs`) are 1.9k lines with tests, compaction (`session/compaction.rs`, `agent/execution/maintenance.rs`) is 1.8k production lines and `elicitation.rs` 1.6k. If the kernel ends above 25k, task 10.2 records the measured size and the three largest files, and the budget is set there; extracting them is a follow-up, not part of this change.
+- [Feature packages still rebuild when the kernel's public surface changes] → Inherent to a star. The kernel's surface is kept to the traits and handles in D2 to D9, and the committed public-item list (D15) shows every change to it. Phase 10 reports how often the kernel was edited during phases 6 to 9.
+- [The tool list or the cache prefix changes when session tools are bound through a list port] → The order is contribution order, fixed in the root and independent of the lifecycle order (D2); the existing prompt and cache-prefix tests (`agent/execution/prefix.rs`, `agent/prompt_usage_tests.rs`) are the guard.
+- [Capabilities list changes break a client that treats an unknown method as an error] → The additions are methods that were already served. `querymt-gpui` and `qmacp` manifests are checked in task 10.6.
+- [Merge conflicts with eleven open changes] → In-place seam commits are small; move commits are renames only.
+- [`add-model-recipes` has one task open, in its group 19] → It is an integration check and rebases like the other open changes. Its group 15 has landed, so task 7.12 records what that group added to the files the selection seam cuts.
+- [The selection seam changes which check runs first when a model is picked] → The port is asked once, before the current-binding shortcut, and is told whether the shortcut applies, which is the one fact the second place depends on today (D6). The 13 tests of `select_tests` and the 3 of `cached_tests` in `session/recipes.rs` pass without an assertion change.
 - [Log filters on module paths change] → `agent/remote/mod.rs` `log_target_tests` is copied to each package and asserts its prefix; docs and `CHANGELOG.md` list the new prefixes.
-- [Items become `pub` only because they cross a package boundary] → They are marked `#[doc(hidden)]` and counted per package; task 9.3 narrows or documents each.
+- [Items become `pub` only because they cross a package boundary] → `unreachable_pub` and the committed public-item list of the kernel (D15) make each one a reviewed decision; task 10.3 checks that each is documented.
 - [Twelve new packages add `Cargo.toml`, CI and alias upkeep] → One table in `scripts/ci-agent-affected.sh` drives path filters, clippy and coverage flags; aliases follow one pattern.
 
 ## Migration Plan
 
 Nothing to deploy and no data to migrate: no session DB, configuration or typeshare change.
 
-- **Mesh:** nodes must run builds from the same side of phase 3. A mixed pair reports an incompatible build. `CHANGELOG.md` says so under "Unreleased", and the phase lands in one release.
-- **Rust users of `querymt_agent`:** paths change in the phases that move code; the workspace's own users (`querymt-cli`, `querymt-agent-py`, `querymt-mobile-ffi`, examples, benches) are updated in the same commit.
-- **Rollback:** each phase is one PR or a short series and can be reverted on its own; a rename commit reverts cleanly. Reverting phase 3 restores the old message ids and therefore mesh compatibility with older builds.
+- **Mesh:** nodes must run builds from the same side of phase 4. That phase also renames a variant of the wire error (D8 G2). A mixed pair reports an incompatible build. `CHANGELOG.md` says so under "Unreleased", and the phase lands in one release.
+- **Rust users of `querymt_agent`:** paths change in the phases that move code; the workspace's own users (`querymt-cli`, `querymt-agent-py`, `querymt-mobile-ffi`, examples, benches) are updated in the same commit. The closure of `AgentBuilder::middleware` takes the factory context instead of the handle (D3).
+- **Shutdown:** the scheduler stops before delegation, and shutdown waits for each feature up to its deadline (D2). `CHANGELOG.md` says so under "Unreleased".
+- **Rollback:** each phase is one PR or a short series and can be reverted on its own; a rename commit reverts cleanly. Reverting phase 4 restores the old message ids and therefore mesh compatibility with older builds.
 
 ## Open Questions
 
-- **Does delegation to a peer need more than `EndpointResolver` and the two routing tools?** `delegation/` names `agent::remote` 30 times, tests included. Task 7.3 lists the production sites before the delegation move; if one needs a new kernel trait, it is added to D6 and the task list gains one seam task. The package boundary does not change.
-- **Does a pinned artifact that becomes a provider need more than `Extension::start`?** `add-model-recipes` D15 (not implemented yet) registers trusted pins with `PluginRegistry` at start-up and on `querymt/refreshModels`, and registers none under a profile with locked providers. The profile is known to the composition root (`profile_host.rs`). Task 6.8 records what group 15 added and whether the providers extension must be given the profile's provider mode when it is composed.
-- **Final kernel budget.** Set from the measurement in task 9.2.
+- **Does delegation to a peer need more than `EndpointResolver` and the two routing tools?** `delegation/` names `agent::remote` 30 times, tests included. Task 8.3 lists the production sites before the delegation move; if one needs a new port, it is added to D6 and the task list gains one seam task. The package boundary does not change.
+- **Does a pinned artifact that becomes a provider need more than `Extension::start`?** `add-model-recipes` group 15 has landed: trusted pins are registered with `PluginRegistry` at start-up and on `querymt/refreshModels`, and none under a profile with locked providers. The composition root knows the profile's provider mode (`AgentBuilder::with_profile_provider_check`). Task 7.12 records what group 15 added and whether the providers extension must be given that mode when it is composed.
+- **Where does `session/load_snapshot.rs` end up?** It calls two projection functions of `acp/shared.rs` (Context). Task 9.2 lists its callers and decides by this rule: if a kernel file calls it, the two functions move into the kernel next to it, since they are pure and name only protocol types; otherwise the file moves to `querymt-agent-acp`.
+- **Does repository knowledge delivery fit the stages as they are?** `attach_policy` does not: it has the stage `SessionPrepared` (D6). `orientation_contexts` runs after the prompt hook and before the user's prompt is stored. If something between the two moments matters to it, task 7.3 adds a stage for it; the approach does not change. The same task checks that `index_contexts` and `post_compaction_contexts` read nothing that `StageCx` and the stage's fields do not give.
+- **Does `SessionHost` cover every use of the profile host in kernel-list files?** There are about twenty (Context). Task 7.9 lists each one and decides by this rule: a question about who owns a session goes through the port; anything else moves, with the function that asks it, to the profiles or the worktree extension. A use that fits neither is recorded and gets a method on the port, which is a kernel edit shown in the public-item list.
+- **Does any session-scoped method have to run on the connection's runtime?** Task 3.1 lists what each handler reads from the owning handle. A method that needs the connection's state gets that state through `CallCx`, as the recovery methods do (D4).
+- **Are a 5 s deadline and a 15 s cap right?** Both are choices. Task 2.3 records how long shutdown takes today, and the numbers are set from that.
+- **Does the contract hold for a real feature?** Task 3.13 reports on the scheduler extraction, and the change goes on after review. There is no numeric threshold.
+- **Final kernel budget.** Set from the measurement in task 10.2.
