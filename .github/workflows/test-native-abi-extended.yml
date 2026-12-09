@@ -31,6 +31,7 @@ on:
       - 'crates/querymt/src/error.rs'
       - 'crates/querymt/Cargo.toml'
       - 'crates/native-plugin-fixture/**'
+      - 'scripts/rustc-randomize-layout.sh'
       - '.github/workflows/test-native-abi-extended.yml'
   schedule:
     - cron: '0 4 * * 1'
@@ -103,9 +104,14 @@ jobs:
       - name: Install nightly
         uses: dtolnay/rust-toolchain@nightly
 
+      # Only the workspace's crates are randomized (the wrapper runs for those
+      # alone). RUSTFLAGS=-Zrandomize-layout would reach every dependency, and
+      # some pin the size of their types at compile time (jsonschema does).
+      # sccache cannot sit in front of a workspace wrapper, so it is off here.
       - name: Build the fixture with randomized layout
         env:
-          RUSTFLAGS: -Zrandomize-layout
+          RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/scripts/rustc-randomize-layout.sh
+          RUSTC_WRAPPER: ""
         run: cargo +nightly build -p querymt-native-plugin-fixture --release --target-dir target/randomized
 
       - name: Load the randomized-layout plugin under stable

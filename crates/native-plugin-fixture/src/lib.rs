@@ -56,8 +56,10 @@ pub mod bench_support;
 pub const FIXTURE_RUSTC: &str = env!("FIXTURE_RUSTC");
 /// Optimization level this library was built with (`OPT_LEVEL`).
 pub const FIXTURE_OPT_LEVEL: &str = env!("FIXTURE_OPT_LEVEL");
-/// Whether this library was built with randomized type layout.
-pub const FIXTURE_RANDOMIZED_LAYOUT: &str = env!("FIXTURE_RANDOMIZED_LAYOUT");
+/// Whether this library was built with randomized type layout: through `RUSTFLAGS`
+/// (seen by the build script) or through `scripts/rustc-randomize-layout.sh` (the cfg).
+pub const FIXTURE_RANDOMIZED_LAYOUT: bool =
+    cfg!(qmt_randomized_layout) || matches!(env!("FIXTURE_RANDOMIZED_LAYOUT").as_bytes(), b"true");
 
 /// Name the factory reports.
 pub const FACTORY_NAME: &str = "fixture";
@@ -111,7 +113,7 @@ impl Stats {
                 .map_or(0, |handle| handle.metrics().num_workers()),
             rustc: FIXTURE_RUSTC.to_string(),
             opt_level: FIXTURE_OPT_LEVEL.to_string(),
-            randomized_layout: FIXTURE_RANDOMIZED_LAYOUT == "true",
+            randomized_layout: FIXTURE_RANDOMIZED_LAYOUT,
         }
     }
 }
