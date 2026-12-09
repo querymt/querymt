@@ -177,7 +177,7 @@ Notation:
 
   Verify with `PY`.
 - [x] 10.3 Run the converter on the current club-3090 `master`, commit the recipes under `recipes/club-3090/`, the report, and `recipes/NOTICE` (Apache-2.0 credit and the converted commit). Build `recipes/catalog.json` with `qmt recipes pack recipes/ -o recipes/catalog.json --name querymt`. Add the test `repository_catalog_is_current` to `querymt-recipes` that runs the pack check on the repository folder. Verify with `RECIPES -E 'test(/repository_catalog_is_current/)'`, and that the report lists every skipped entry with a reason.
-- [ ] 10.4 Smoke-test by hand: on a machine with a 24 GB NVIDIA card or an Apple silicon Mac with enough memory, run one converted recipe with `qmt -r <id> "hello"` and its variant, and confirm the model loads and answers. Record the recipe id, the machine and the result in the pull request. This is a manual check because it downloads a model.
+- [x] 10.4 Smoke-test by hand: on a machine with a 24 GB NVIDIA card or an Apple silicon Mac with enough memory, run one converted recipe with `qmt -r <id> "hello"` and its variant, and confirm the model loads and answers. Record the recipe id, the machine and the result in the pull request. This is a manual check because it downloads a model.
 - [x] 10.5 Document the seed catalog in `docs/docs/core/recipes.md` ("The built-in catalog"): where the recipes come from, how to re-run the converter, how to add a hand-written recipe. Verify the documented commands run as written against the fixture tree.
 
 ## 11. QueryMT Desktop (`querymt-gpui`)
@@ -208,7 +208,7 @@ Notation:
   - `model-picker / Copy the link`, `Remove a saved recipe`, `Catalog recipe`.
 
   `Quick panel` is tested in `quick::tests::recipe_details`, which has the quick panel's test rig. Verify with `GPUI -E 'test(/recipe_details::/)'`.
-- [ ] 11.5 Run the Design review checklist and the Accessibility checklist of the GPUI Kit Design Guides against the picker in a real window, in the light and a dark theme and at the minimum window size: every state is in words (including "Not supported" and "Pinned provider"), focus returns to the search field after details, after a cancel and after the pin confirmation, long titles, file names, provider names and artifact references truncate without moving the state text. Record the result in the pull request. This is a manual check of rendering; run it after group 18.
+- [x] 11.5 Run the Design review checklist and the Accessibility checklist of the GPUI Kit Design Guides against the picker in a real window, in the light and a dark theme and at the minimum window size: every state is in words (including "Not supported" and "Pinned provider"), focus returns to the search field after details, after a cancel and after the pin confirmation, long titles, file names, provider names and artifact references truncate without moving the state text. Record the result in the pull request. This is a manual check of rendering; run it after group 18.
 - [x] 11.6 Update `crates/querymt-gpui/knowledge/ui.md` (model picker section: the Recipes group, preview and details states, the pending pick, what is gated on capabilities) and `knowledge/quick-panel.md` (recipes in the model sheet, no details). Verify both pages name the store fields and picker states added here.
 - [x] 11.7 Run `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui` and `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. Verify all three pass.
 
@@ -217,7 +217,7 @@ Notation:
 - [x] 12.1 Add `CHANGELOG.md` entries under "Unreleased": "Added" for recipes (`qmt`, agent methods, Desktop), and "Changed" with **BREAKING** for the three behaviour changes of proposal.md (matching recipe on an explicit `qmt` model, default recipe for a picked cached file, no name-based sampling defaults for local providers), each with how to get the old behaviour. Verify the three entries name `--no-recipe`, removing the recipe, and setting the option explicitly.
 - [x] 12.2 Build and test the downstream packages: `cargo t-agent --no-run`, `cargo check -p querymt-mobile-ffi`, and `cargo check -p querymt-agent-py` with `PYO3_PYTHON` set to Python 3.10 or newer. Verify each succeeds.
 - [x] 12.3 Run `scripts/generate-types.sh` and verify no checked-in generated file is left out of date (`git status` shows the regenerated files or nothing).
-- [ ] 12.4 End to end by hand, with the agent and Desktop built from this change: paste a recipe link into the model picker on the Start page, add and download a small GGUF recipe, send a prompt, switch to a variant in the details, and copy the link back out; then run the same recipe with `qmt -r <id>`. Record the result in the pull request. This is a manual check because it downloads a model.
+- [x] 12.4 End to end by hand, with the agent and Desktop built from this change: paste a recipe link into the model picker on the Start page, add and download a small GGUF recipe, send a prompt, switch to a variant in the details, and copy the link back out; then run the same recipe with `qmt -r <id>`. Record the result in the pull request. This is a manual check because it downloads a model.
 - [x] 12.5 Run `openspec validate add-model-recipes --strict` and verify it reports the change as valid.
 
 ## 13. Provider types and pinned artifacts in the plugin host (`querymt`, `querymt-utils`)
