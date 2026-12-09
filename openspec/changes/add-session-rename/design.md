@@ -34,6 +34,10 @@ Adapt `AgentsStore::change_title`, `offers_title_edit` and `project_title_notifi
 
 Reuse #1322's `title_observed` approach in `crates/agent-session-core/src/core.rs`, `snapshot_loaded` in `crates/agent-session-core/src/snapshot.rs:168`, and the `SessionInfoUpdate` handling in `crates/agent-session-core/src/updates.rs:294`. Preserve an observed title or explicit clear across history hydration; omission does not change it. In GPUI the header and editor may fall back to the catalog only when the title has not been observed. A confirmed null must not be masked by a catalog title; use the existing untitled display and leave the editor input empty.
 
+### D5. Expose the same operation in qmacp
+
+`qmacp set-title` checks the advertised method before sending a title or a reset. It prints the committed result in the normal output envelope and preserves the server's errors through the existing RPC error mapping.
+
 ## Rollout
 
 No schema or index migration and no backfill; existing names and intent data are immediately usable. Agents without the capability do not offer rename in Desktop. The client projection is shared by native and WASM GPUI builds. No new dependency, provider plugin (`wasm32-wasip1`), config, Python/mobile FFI or transport-specific title protocol is needed.

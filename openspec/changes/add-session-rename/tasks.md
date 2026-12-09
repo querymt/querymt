@@ -43,3 +43,9 @@ Run in the project devShell with temporary databases and fake ACP fixtures. Run 
   - `nix develop -c cargo fmt -p querymt-agent-core -p querymt-agent-sqlite -p querymt-agent-runtime -p querymt-agent -p querymt-agent-session-core -p querymt-gpui -- --check`
   - Run the CI-feature Clippy aliases with `nix develop -c sh -ec 'for package in core sqlite runtime agent gpui; do cargo "cl-$package"; done'` and `nix develop -c cargo clippy -p querymt-agent-session-core --all-targets --features test-support -- -D warnings`.
   - `nix develop -c openspec validate add-session-rename --strict`
+
+## 5. qmacp command
+
+- [x] 5.1 Add `qmacp set-title SESSION_ID TITLE` and `qmacp set-title SESSION_ID --reset` (D5), with capability discovery, the persisted result envelope, and existing RPC error mapping. Cover clap exclusivity, exact string/null requests, a missing capability, and peer errors. Verify:
+  - `nix develop -c cargo check --locked -p qmacp --all-targets`
+  - `nix develop -c cargo nextest run --locked --profile ci --package qmacp --package qmcp -E 'test(/set_title_/)'`

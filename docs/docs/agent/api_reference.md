@@ -825,6 +825,8 @@ Clients without the capability receive no `subagent_update`, no session referenc
 
 ### Rename a session
 
+Use `qmacp set-title SESSION_ID TITLE` to rename a local session or `qmacp set-title SESSION_ID --reset` to clear its saved name.
+
 Call `_querymt/capabilities` and check `methods` for `querymt/session/setTitle` (without a leading underscore). Naming stores advertise it on both stdio and WebSocket. The request uses the leading underscore:
 
 ```json

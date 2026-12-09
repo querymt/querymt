@@ -194,6 +194,16 @@ pub enum Command {
         #[arg(long, action = clap::ArgAction::Set)]
         archived: Option<bool>,
     },
+    /// Rename a local session or reset its title to the default.
+    SetTitle {
+        session_id: String,
+        /// New session title.
+        #[arg(required_unless_present = "reset")]
+        title: Option<String>,
+        /// Clear the saved title and use the default.
+        #[arg(long, conflicts_with = "title")]
+        reset: bool,
+    },
     /// Pin a session.
     Pin { session_id: String },
     /// Unpin a session.
@@ -601,6 +611,9 @@ pub async fn run(
             pretty,
             set_lifecycle(client, session_id, resolved, archived).await?,
         ),
+        Command::SetTitle {
+            session_id, title, ..
+        } => write_ok(pretty, set_title(client, session_id, title).await?),
         Command::Pin { session_id } => {
             write_ok(pretty, set_pinned(client, session_id, true).await?)
         }
@@ -1276,6 +1289,32 @@ async fn set_lifecycle(
     Ok(extension_payload(&response))
 }
 
+async fn set_title(
+    client: &AcpClient,
+    session_id: String,
+    title: Option<String>,
+) -> Result<Value, CliError> {
+    const METHOD: &str = "querymt/session/setTitle";
+    client.initialize().await.map_err(CliError::from_request)?;
+    let capabilities = client
+        .extension("querymt/capabilities", json!({}))
+        .await
+        .map_err(CliError::from_request)?;
+    if !extension_payload(&capabilities)["methods"]
+        .as_array()
+        .is_some_and(|methods| methods.iter().any(|method| method == METHOD))
+    {
+        return Err(CliError::unsupported(format!(
+            "server does not advertise support for {METHOD}"
+        )));
+    }
+    let response = client
+        .extension(METHOD, json!({"sessionId": session_id, "title": title}))
+        .await
+        .map_err(CliError::from_request)?;
+    Ok(extension_payload(&response))
+}
+
 async fn set_pinned(
     client: &AcpClient,
     session_id: String,
@@ -1904,6 +1943,21 @@ mod tests {
             lifecycle_patch_params("session-1", None, None),
             Err(CliError::Usage(_))
         ));
+    }
+
+    #[test]
+    fn set_title_requires_exactly_one_of_title_or_reset() {
+        assert!(matches!(
+            parse_exec_line("set-title s1 'Build investigation'").unwrap(),
+            Command::SetTitle { session_id, title: Some(title), reset: false }
+                if session_id == "s1" && title == "Build investigation"
+        ));
+        assert!(matches!(
+            parse_exec_line("set-title s1 --reset").unwrap(),
+            Command::SetTitle { session_id, title: None, reset: true } if session_id == "s1"
+        ));
+        assert!(parse_exec_line("set-title s1").is_err());
+        assert!(parse_exec_line("set-title s1 Draft --reset").is_err());
     }
 
     #[test]

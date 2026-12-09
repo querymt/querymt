@@ -65,7 +65,7 @@ label agent-to-agent messages.
 | Task | Reference |
 |---|---|
 | Install, select endpoint/flags, handle output/permissions, or batch commands | [CLI setup and I/O](cli.md) |
-| Discover sessions/models/profiles, inspect/configure, manage lifecycle or pins | [Session management](sessions.md) |
+| Discover sessions/models/profiles, inspect/configure, rename with `set-title`, manage lifecycle or pins | [Session management](sessions.md) |
 | Prompt, follow/watch, steer/queue, discard, cancel, or close | [Live control](control.md) |
 | Design a task-specific callback and resume after an external event | [Callbacks and examples](callbacks.md) |
 | Use qmacp to validate a running qmtcode candidate | [Testing qmtcode](testing.md) |

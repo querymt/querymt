@@ -247,7 +247,7 @@ Discover: `caps`, `profiles`, `models`, `account`
 
 Account: `account [--provider <name>] [--refresh]` prints `querymt/auth/account`: one entry per provider with `status` (`ok`, `unsupported`, `unauthenticated`, `error`) and, for `ok`, the provider-reported `plan`, usage `limits` (percent used, window, reset time, scope) and `credits`. It fails explicitly when the server does not advertise `auth_account`.
 
-Sessions: `new`, `sessions`, `find`, `inspect`, `status`, `close`
+Sessions: `new`, `sessions`, `find`, `inspect`, `status`, `set-title`, `close`
 
 Lifecycle: `get-lifecycle`, `set-lifecycle`; `--resolution any|open|resolved` and `--archive any|excluded|only` filter `sessions` and `find` on the server before pagination. Pins: `pin`, `unpin`; `--pinned` (or `--pinned=false`) filters `sessions` and `find` on the server before pagination. Omitting a filter preserves the existing listing behavior.
 
@@ -341,7 +341,17 @@ qmacp --quiet sessions --pinned
 qmacp --quiet find --query 'build' --pinned=false
 ```
 
-`exec` runs several commands on one connection. It is not a shell. Lifecycle and pin commands are supported in `exec` too:
+Rename a local session with `set-title SESSION_ID TITLE`, or clear the saved
+name with `set-title SESSION_ID --reset`. The command requires the agent to
+advertise `querymt/session/setTitle` and returns `ok`, the effective `title`
+(which may be `null` after reset), and the persisted `updatedAt`.
+
+```sh
+qmacp --quiet set-title "$SESSION_ID" 'Build investigation'
+qmacp --quiet set-title "$SESSION_ID" --reset
+```
+
+`exec` runs several commands on one connection. It is not a shell. Lifecycle, pin, and title commands are supported in `exec` too:
 
 ```sh
 qmacp --quiet exec <<EOF
