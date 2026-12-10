@@ -507,6 +507,22 @@ pub fn danger_btn(id: impl Into<ElementId>, enabled: bool, p: &Palette) -> State
     )
 }
 
+/// A destructive action that is not the point of its place (Stop sharing in
+/// a settings list): no fill, its text a muted danger tint, a faint danger
+/// wash on hover. Tells it apart from the neutral actions next to it without
+/// shouting.
+pub fn quiet_danger_btn(id: impl Into<ElementId>, enabled: bool, p: &Palette) -> Stateful<Div> {
+    let danger = p.danger;
+    flat_tone(
+        id,
+        enabled,
+        true,
+        p,
+        (transparent_black(), danger.opacity(0.1)),
+        danger.opacity(0.8),
+    )
+}
+
 /// [`action_btn`] in the accent fill: the one primary action of a dialog or
 /// panel (desktop `.action-btn-accent`).
 pub fn accent_btn(

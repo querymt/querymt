@@ -71,8 +71,23 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   drawn by `QmtApp` and driven by the store: the Join dialog (`ui/mesh_join.rs`, a
   projection of `JoinFlow`), the Invite dialog (`ui/mesh_invite.rs`: expiry, `Create
   invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing.rs
-  render_machine_modal`: fixed 600x640, no animation, `Show their sessions`, the sharing
-  editor), and `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
+  render_machine_modal`: no animation, 760 wide and as tall as its content, at most 720 (or
+  92% of a smaller window), past which the body scrolls between the fixed header and save bar;
+  its top stays where a full-height dialog would start (`top_anchored`), so it grows downward,
+  choosing Custom included, without moving): the sessions setting, "What X can use here", then
+  "What X lets you use", one under the other. One row per setting, its name left and its
+  control right (`setting_row`); the meaning of the chosen Access (`access_said`, the former texts) and Tools follows its name on the same
+  line, dim (`titled_row`; each Access choice also keeps its own tooltip); Tools is a menu of
+  levels (`tools_said`, the texts of the former level bar; no warning colour at any level, the
+  shell included). Destructive actions (Stop sharing, for the
+  peer and per provider, and dropping a provider gone from here) are `kit::quiet_danger_btn`:
+  no fill, muted danger text, a faint danger wash on hover. Each shared provider is one line
+  (models, limit used with a thin bar, `usage_meter`, `+N model limits`) that opens to its
+  controls (`open_providers`; always open when just added, its limit is being edited, or a
+  chosen model is gone). The peer's side (`incoming_view`) reads the same way, read-only: Access
+  and Tools as values with the same subtitle, its providers as lines with meters and a line per
+  model limit. The save bar is pinned under the scrolling body (`save_bar`), so an unsaved
+  change shows on every tab), and `MeshAction` confirmations (revoke, leave).
   (`close_topmost` order: Join, Invite, the mesh confirmations (`close_mesh_confirm`: restart
   and `MeshAction`), then on the Mesh page the models dialog, quota editor and machine dialog
   (`SharingPage::close_editor`)); closing a machine dialog keeps unsaved drafts and returns focus to its row.
