@@ -11,6 +11,53 @@
 //! allows only one global `ActorSwarm` per process, but one mesh is sufficient
 //! because actors registered under distinct DHT names simulate separate nodes.
 
+/// Test seam: `session` is running a turn started by `peer`, as after its
+/// prompt arrived over the mesh.
+#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
+pub(crate) async fn seed_peer_run(
+    session: &crate::agent::local_session::LocalSession,
+    run_id: querymt_agent_core::model::TurnId,
+    peer: std::sync::Arc<crate::agent::session_actor::PeerTurn>,
+) {
+    session
+        .seed_run(
+            run_id,
+            crate::agent::session_actor::TurnAuthority::Peer(peer),
+        )
+        .await;
+}
+
+/// Test seam for fixtures that simulate several nodes on one mesh: the session
+/// is running a turn that this node itself started as a peer (the loopback
+/// peer, with the mesh's grant). A peer reaches a session's pending
+/// interactions only while its own turn runs, so a fixture seeds this run and
+/// registers its interactions under the returned run id.
+#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
+pub async fn seed_loopback_peer_run(
+    actor: &kameo::actor::ActorRef<crate::agent::session_actor::SessionActor>,
+    mesh: &querymt_remote::MeshHandle,
+) -> String {
+    use crate::agent::session_actor::PeerTurn;
+    use querymt_remote::{NodeId, peer_access::PeerGrantKey};
+    let me = NodeId::from_peer_id(*mesh.peer_id());
+    let store: std::sync::Arc<dyn querymt_remote::peer_access::GrantStore> =
+        mesh.quota_store().clone();
+    let peer = PeerTurn::test_peer(
+        PeerGrantKey {
+            host: me.clone(),
+            peer: me,
+        },
+        querymt_remote::peer_access::PeerGrant::Full,
+        store,
+    );
+    let run_id = querymt_agent_core::model::TurnId::new();
+    let id = run_id.to_string();
+    // The seed does not read the session id; the actor alone names the session.
+    let session = crate::agent::local_session::LocalSession::new(String::new(), actor.clone());
+    seed_peer_run(&session, run_id, peer).await;
+    id
+}
+
 #[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
 #[doc(hidden)]
 pub mod fixtures {
@@ -722,7 +769,13 @@ pub mod fixtures {
         pub async fn new() -> Self {
             let f = AgentConfigFixture::new().await;
             let registry = Arc::new(Mutex::new(SessionRegistry::new(f.config.clone())));
-            let nm = RemoteNodeManager::new(f.config.clone(), registry.clone(), None, None);
+            let nm = RemoteNodeManager::new(
+                f.config.clone(),
+                registry.clone(),
+                std::sync::Arc::new(crate::agent::SessionMaterializer::new(f.config.clone())),
+                None,
+                None,
+            );
             let actor_ref = RemoteNodeManager::spawn(nm);
             Self {
                 actor_ref,
@@ -741,6 +794,7 @@ pub mod fixtures {
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
                 registry.clone(),
+                std::sync::Arc::new(crate::agent::SessionMaterializer::new(f.config.clone())),
                 Some(mesh.clone()),
                 None,
             );
@@ -785,6 +839,7 @@ pub mod fixtures {
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
                 registry.clone(),
+                std::sync::Arc::new(crate::agent::SessionMaterializer::new(f.config.clone())),
                 Some(mesh.clone()),
                 None,
             );

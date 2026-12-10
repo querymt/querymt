@@ -310,6 +310,9 @@ mod tests {
         let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.config.clone(),
             registry.clone(),
+            std::sync::Arc::new(crate::agent::SessionMaterializer::new(
+                config.config.clone(),
+            )),
             Some(mesh.clone()),
             None,
         ));
@@ -388,6 +391,9 @@ mod tests {
         let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.config.clone(),
             registry.clone(),
+            std::sync::Arc::new(crate::agent::SessionMaterializer::new(
+                config.config.clone(),
+            )),
             Some(mesh.clone()),
             None,
         ));

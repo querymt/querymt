@@ -970,13 +970,10 @@ mod remote_members {
                 .local_actor_ref(&child)
                 .expect("the peer hosts the child session")
                 .clone();
-            child_actor
-                .ask(crate::agent::session_actor::SeedPeerRun {
-                    run_id,
-                    peer: root_peer,
-                })
-                .await
-                .unwrap();
+            let child_session =
+                crate::agent::local_session::LocalSession::new(child.clone(), child_actor);
+            crate::agent::remote::test_helpers::seed_peer_run(&child_session, run_id, root_peer)
+                .await;
         }
         let (tx, waiter) = tokio::sync::oneshot::channel();
         register_pending_permission(

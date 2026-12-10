@@ -1041,6 +1041,7 @@ mod access {
             let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
                 handle.config.clone(),
                 handle.registry.clone(),
+                handle.session_materializer.clone(),
                 Some(mesh.clone()),
                 handle.ports().schedule_control().cloned(),
             ));
@@ -1144,6 +1145,7 @@ mod access {
             let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
                 handle.config.clone(),
                 handle.registry.clone(),
+                handle.session_materializer.clone(),
                 Some(mesh.clone()),
                 handle.ports().schedule_control().cloned(),
             ));

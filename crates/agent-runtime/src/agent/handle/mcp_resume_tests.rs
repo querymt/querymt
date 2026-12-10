@@ -1666,10 +1666,12 @@ mod remote_hosted {
             RemoteNodeManager::new(
                 owner.config.clone(),
                 owner.handle.registry.clone(),
+                std::sync::Arc::new(crate::agent::SessionMaterializer::new(owner.config.clone())),
                 Some(mesh.clone()),
                 owner.handle.ports().schedule_control().cloned(),
             )
             .with_profiles_slot(owner.handle.profiles.clone())
+            .with_session_hosts(owner.handle.ports().session_hosts())
             .with_node_name("owner".to_string()),
         );
         crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &manager);

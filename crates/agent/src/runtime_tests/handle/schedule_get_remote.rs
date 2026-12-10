@@ -57,6 +57,9 @@ async fn test_querymt_schedule_get_remote_missing_returns_not_found() {
     let node_manager = RemoteNodeManager::new(
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
+        std::sync::Arc::new(crate::agent::SessionMaterializer::new(
+            remote.handle.config.clone(),
+        )),
         Some(mesh.clone()),
         remote.handle.ports().schedule_control().cloned(),
     )

@@ -509,10 +509,14 @@ async fn register_remote_node(
     let node_manager = RemoteNodeManager::new(
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
+        std::sync::Arc::new(crate::agent::SessionMaterializer::new(
+            remote.handle.config.clone(),
+        )),
         Some(mesh.clone()),
         remote.handle.ports().schedule_control().cloned(),
     )
     .with_profiles_slot(remote.handle.profiles.clone())
+    .with_session_hosts(remote.handle.ports().session_hosts())
     .with_node_name(node_name.to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
     crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &node_manager_ref);

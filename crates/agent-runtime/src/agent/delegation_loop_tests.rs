@@ -2647,6 +2647,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct(
             crate::agent::remote::RemoteNodeManager::new(
                 config.clone(),
                 owner.registry.clone(),
+                std::sync::Arc::new(crate::agent::SessionMaterializer::new(config.clone())),
                 Some(mesh.clone()),
                 owner.ports().schedule_control().cloned(),
             )

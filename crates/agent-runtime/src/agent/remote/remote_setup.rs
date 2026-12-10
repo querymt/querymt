@@ -116,10 +116,12 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
     let node_manager = RemoteNodeManager::new(
         handle.config.clone(),
         handle.registry.clone(),
+        handle.session_materializer.clone(),
         Some(mesh.clone()),
         handle.ports().schedule_control().cloned(),
     )
-    .with_profiles_slot(handle.profiles.clone());
+    .with_profiles_slot(handle.profiles.clone())
+    .with_session_hosts(handle.ports().session_hosts());
     let node_manager = match node_name.clone() {
         Some(name) => node_manager.with_node_name(name),
         None => node_manager,

@@ -128,6 +128,9 @@ async fn spawn_test_node_manager_with_mesh()
     let nm = RemoteNodeManager::new(
         config.clone(),
         registry.clone(),
+        std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            config.clone(),
+        )),
         Some(mesh.clone()),
         Some(schedules),
     );
@@ -293,6 +296,9 @@ async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_schedu
     let manager = RemoteNodeManager::spawn(RemoteNodeManager::new(
         config.clone(),
         registry.clone(),
+        std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            config.clone(),
+        )),
         None,
         Some(schedules.clone()),
     ));

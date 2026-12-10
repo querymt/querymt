@@ -576,7 +576,7 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
 
     // A peer cancels only a run of its own: the owner session runs a turn that
     // the loopback peer (this node, attached as a remote member) started.
-    crate::agent::session_actor::seed_loopback_peer_run(&local_ref, mesh).await;
+    crate::agent::remote::test_helpers::seed_loopback_peer_run(&local_ref, mesh).await;
     let mut rx = f.handle.subscribe_events();
     let notif = CancelNotification::new(SessionId::from(session_id.clone()));
     SendAgent::cancel(&f.handle, notif)
@@ -631,6 +631,9 @@ async fn node_discovery_does_not_trust_a_dht_name_for_another_peer() {
     let node_manager = RemoteNodeManager::new(
         remote_cfg.handle.config.clone(),
         remote_cfg.handle.registry.clone(),
+        std::sync::Arc::new(crate::agent::SessionMaterializer::new(
+            remote_cfg.handle.config.clone(),
+        )),
         Some(mesh.clone()),
         remote_cfg.handle.ports().schedule_control().cloned(),
     )

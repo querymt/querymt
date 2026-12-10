@@ -580,7 +580,6 @@ agent/objective.rs: type ObjectiveRevision
 agent/session_actor.rs: fn impl SessionActor::new
 agent/session_actor.rs: fn impl SessionActor::with_control_state
 agent/session_actor.rs: fn impl SessionActor::with_reasoning_effort
-agent/session_actor.rs: fn seed_loopback_peer_run
 agent/session_actor.rs: struct SessionActor
 agent/session_materializer.rs: enum PreparedSessionResult
 agent/session_materializer.rs: field struct PreparedSession::actor_ref

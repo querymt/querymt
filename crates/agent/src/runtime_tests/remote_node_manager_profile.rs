@@ -39,8 +39,14 @@ async fn test_owner_profile_identity_is_listed_and_available_by_session_id() {
         },
     ));
     let profile_slot = Arc::new(arc_swap::ArcSwap::from_pointee(None));
-    let manager = RemoteNodeManager::new(config, registry, None, None)
-        .with_profiles_slot(profile_slot.clone());
+    let manager = RemoteNodeManager::new(
+        config.clone(),
+        registry,
+        std::sync::Arc::new(crate::agent::SessionMaterializer::new(config.clone())),
+        None,
+        None,
+    )
+    .with_profiles_slot(profile_slot.clone());
     let node = RemoteNodeManager::spawn(manager);
     let session = node
         .ask(CreateRemoteSession { cwd: None })

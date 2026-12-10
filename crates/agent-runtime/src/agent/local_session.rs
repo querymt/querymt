@@ -269,6 +269,41 @@ impl LocalSession {
         ask_with_timeouts(&self.actor, message, timeouts).await
     }
 
+    /// Stops the session on behalf of `authority`.
+    ///
+    /// A caller that is not local must be allowed to cancel the running turn
+    /// and every queued prompt; the check, the grant's re-read and the stop
+    /// happen in one handler, so no turn starts in between. `timeouts` bound
+    /// the wait for the mailbox and for the answer; the actor may stop later.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalCallError::Handler`] with `MeshAccessDenied` when the caller may
+    /// not stop the session; the other cases as [`Self::call`].
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) async fn shutdown(
+        &self,
+        authority: crate::agent::session_actor::TurnAuthority,
+        timeouts: CallTimeouts,
+    ) -> Result<(), LocalCallError<crate::error::AgentError>> {
+        self.call(crate::agent::session_actor::ShutdownAs(authority), timeouts)
+            .await
+    }
+
+    /// Test seam: the session is running a turn that `authority` started.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) async fn seed_run(
+        &self,
+        run_id: querymt_agent_core::model::TurnId,
+        authority: crate::agent::session_actor::TurnAuthority,
+    ) {
+        self.actor
+            .ask(crate::agent::session_actor::SeedRun { run_id, authority })
+            .await
+            .expect("seed the run");
+    }
+
     /// A handle that does not keep the session's actor alive. A route that
     /// outlives a request holds this, so that it does not change when the
     /// actor stops (deviations.md DEV-27).

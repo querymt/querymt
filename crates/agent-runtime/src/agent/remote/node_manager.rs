@@ -584,6 +584,8 @@ mod remote_impl {
         /// Configuration and provider access.
         pub config: Arc<AgentConfig>,
         pub(crate) profiles: crate::agent::handle::ProfileRuntimeSlot,
+        /// The runtime's `SessionHost` list: says which runtime owns a session.
+        pub(crate) session_hosts: Arc<[Arc<dyn crate::extension::SessionHost>]>,
         /// Local session registry — we manage sessions via this.
         pub registry: Arc<Mutex<SessionRegistry>>,
         /// Session materializer for heavy async work (DB, MCP, actor spawn).
@@ -631,16 +633,14 @@ mod remote_impl {
         pub fn new(
             config: Arc<AgentConfig>,
             registry: Arc<Mutex<SessionRegistry>>,
+            session_materializer: Arc<crate::agent::session_materializer::SessionMaterializer>,
             mesh: Option<MeshHandle>,
             schedules: Option<Arc<dyn ScheduleControl>>,
         ) -> Self {
-            let session_materializer = Arc::new(
-                crate::agent::session_materializer::SessionMaterializer::new(config.clone()),
-            );
-
             let shared_state = RemoteNodeManagerState {
                 config,
                 profiles: Arc::new(arc_swap::ArcSwap::from_pointee(None)),
+                session_hosts: Arc::from(Vec::new()),
                 registry,
                 session_materializer,
                 session_meta: Arc::new(Mutex::new(HashMap::new())),
@@ -662,6 +662,17 @@ mod remote_impl {
             profiles: crate::agent::handle::ProfileRuntimeSlot,
         ) -> Self {
             self.shared_state.profiles = profiles;
+            self
+        }
+
+        /// Resolve the runtime that owns a session through the runtime's
+        /// `SessionHost` list (`handle.ports().session_hosts()`).
+        #[must_use]
+        pub fn with_session_hosts(
+            mut self,
+            hosts: impl Into<Arc<[Arc<dyn crate::extension::SessionHost>]>>,
+        ) -> Self {
+            self.shared_state.session_hosts = hosts.into();
             self
         }
 
@@ -815,6 +826,37 @@ mod remote_impl {
         }
     }
 
+    /// The error a `SessionHost` reports for a session it claims and cannot
+    /// serve, as an internal error with one line of text: the host's message
+    /// (`data.message` where it gives one), not the pretty-printed ACP data.
+    fn host_error(error: &crate::acp::protocol::Error) -> AgentError {
+        let message = error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("message"))
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| error.message.clone(), str::to_owned);
+        AgentError::Internal(message)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn host_error_keeps_one_line_of_the_hosts_message() {
+        let error = crate::acp::protocol::Error::internal_error().data(serde_json::json!({
+            "message": "Failed to load profile 'alpha': not found",
+            "profileId": "alpha",
+        }));
+        assert!(matches!(
+            host_error(&error),
+            AgentError::Internal(text) if text == "Failed to load profile 'alpha': not found"
+        ));
+        let bare = crate::acp::protocol::Error::invalid_params();
+        assert!(matches!(
+            host_error(&bare),
+            AgentError::Internal(text) if text == bare.message
+        ));
+    }
+
     impl RemoteNodeManagerState {
         /// Resolve display metadata only when the owner's live catalog contains the binding.
         async fn session_profile(&self, session_id: &str) -> Option<RemoteSessionProfile> {
@@ -850,19 +892,20 @@ mod remote_impl {
             )>,
             AgentError,
         > {
-            let profiles = self.profiles.load_full();
-            let Some(profiles) = profiles.as_ref().as_ref() else {
+            let mut owner = None;
+            for host in self.session_hosts.iter() {
+                if let Some(hosted) = host
+                    .resolve(session_id)
+                    .await
+                    .map_err(|error| host_error(&error))?
+                {
+                    owner = Some(hosted.runtime);
+                    break;
+                }
+            }
+            let Some(handle) = owner else {
                 return Ok(None);
             };
-            let Some(binding) = profiles.session_binding(session_id).await else {
-                return Ok(None);
-            };
-            let runtime = profiles.runtime_for_profile(&binding.profile_id).await?;
-            let handle = runtime
-                .session_handle(binding.agent_id.as_deref())
-                .ok_or_else(|| {
-                    AgentError::Internal(format!("Unknown owner runtime for session {session_id}"))
-                })?;
             let local = &*handle;
             if local.mesh().is_none()
                 && let Some(mesh) = &self.mesh
@@ -891,23 +934,16 @@ mod remote_impl {
             &self,
             session_id: &str,
         ) -> Option<crate::agent::remote::SessionActorRef> {
-            let loaded = self.profiles.load_full();
-            if let Some(profiles) = loaded.as_ref().as_ref()
-                && let Ok(Some(binding)) = self
-                    .config
-                    .provider
-                    .history_store()
-                    .get_session_runtime_binding(session_id)
-                    .await
-            {
-                let runtime = profiles
-                    .materialized_runtimes()
-                    .await
-                    .into_iter()
-                    .find(|runtime| runtime.profile_id() == binding.profile_id)?;
-                let handle = runtime.session_handle(binding.agent_id.as_deref())?;
-                let local = &*handle;
-                return local.registry.lock().await.get(session_id).cloned();
+            for host in self.session_hosts.iter() {
+                if let Some(hosted) = host.resolve_loaded(session_id).await {
+                    return hosted
+                        .runtime
+                        .registry
+                        .lock()
+                        .await
+                        .get(session_id)
+                        .cloned();
+                }
             }
             self.registry.lock().await.get(session_id).cloned()
         }
@@ -2423,6 +2459,7 @@ mod remote_impl {
         let manager = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.clone(),
             registry.clone(),
+            std::sync::Arc::new(crate::agent::SessionMaterializer::new(config.clone())),
             None,
             None,
         ));
@@ -2615,26 +2652,34 @@ mod remote_impl {
             let not_stopped = |error: &dyn std::fmt::Display| AgentError::SessionTimeout {
                 details: format!("session {} did not stop: {error}", msg.session_id),
             };
+            let session = crate::agent::local_session::LocalSession::new(
+                msg.session_id.clone(),
+                actor.clone(),
+            );
             let requested = match peer {
                 // The session checks the peer's grant and turn ownership in
                 // the handler that stops it.
-                Some(peer) => match actor
-                    .ask(crate::agent::session_actor::PeerShutdown(peer.clone()))
-                    .mailbox_timeout(SHUTDOWN_TIMEOUT)
-                    .reply_timeout(SHUTDOWN_TIMEOUT)
-                    .send()
+                Some(peer) => session
+                    .shutdown(
+                        crate::agent::session_actor::TurnAuthority::Peer(peer.clone()),
+                        crate::agent::local_session::CallTimeouts::uniform(SHUTDOWN_TIMEOUT),
+                    )
                     .await
-                {
-                    Ok(()) => Ok(()),
-                    Err(kameo::error::SendError::HandlerError(error)) => return Err(error),
-                    Err(error) => Err(error.to_string()),
-                },
+                    .map_err(|error| match error {
+                        crate::agent::local_session::LocalCallError::Handler(error) => Err(error),
+                        other => Ok(other.to_string()),
+                    }),
                 None => actor
                     .tell(crate::agent::messages::Shutdown)
                     .mailbox_timeout(SHUTDOWN_TIMEOUT)
                     .send()
                     .await
-                    .map_err(|error| error.to_string()),
+                    .map_err(|error| Ok(error.to_string())),
+            };
+            let requested = match requested {
+                Ok(()) => Ok(()),
+                Err(Err(error)) => return Err(error),
+                Err(Ok(error)) => Err(error),
             };
             // An actor that is no longer running has stopped already.
             if let Err(error) = requested

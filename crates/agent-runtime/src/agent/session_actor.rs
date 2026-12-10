@@ -743,6 +743,16 @@ impl TurnAuthority {
         }
     }
 
+    /// Checks a one-shot mutation of the session at the last boundary before
+    /// its side effect: a peer's grant is re-read, a local caller needs none.
+    async fn check_mutation(&self) -> Result<(), AgentError> {
+        match self {
+            Self::Local => Ok(()),
+            #[cfg(feature = "remote")]
+            Self::Peer(peer) => peer.check_mutation().await,
+        }
+    }
+
     fn can_control(&self, target: &Self) -> bool {
         if matches!(self, Self::Local) {
             return true;
@@ -2322,59 +2332,24 @@ pub(crate) struct PeerInteraction<M> {
     pub(crate) message: M,
 }
 
-/// Test seam: the session is running a turn started by `peer`, as after its
-/// prompt arrived over the mesh.
-#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
-pub(crate) struct SeedPeerRun {
+/// Test seam: the session is running a turn that `authority` started, as after
+/// a prompt arrived. Sent by [`LocalSession::seed_run`](crate::agent::local_session::LocalSession::seed_run).
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) struct SeedRun {
     pub(crate) run_id: querymt_agent_core::model::TurnId,
-    pub(crate) peer: Arc<PeerTurn>,
+    pub(crate) authority: TurnAuthority,
 }
 
-#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
-impl Message<SeedPeerRun> for SessionActor {
+#[cfg(any(test, feature = "test-support"))]
+impl Message<SeedRun> for SessionActor {
     type Reply = ();
 
-    async fn handle(
-        &mut self,
-        msg: SeedPeerRun,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
+    async fn handle(&mut self, msg: SeedRun, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         self.run = RunSlot::Running(
             ActiveRun::new(msg.run_id, 1, CancellationToken::new()),
-            TurnAuthority::Peer(msg.peer),
+            msg.authority,
         );
     }
-}
-
-/// Test seam for fixtures that simulate several nodes on one mesh: the session
-/// is running a turn that this node itself started as a peer (the loopback
-/// peer, with the mesh's grant). A peer reaches a session's pending
-/// interactions only while its own turn runs, so a fixture seeds this run and
-/// registers its interactions under the returned run id.
-#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
-#[doc(hidden)]
-pub async fn seed_loopback_peer_run(
-    actor: &kameo::actor::ActorRef<SessionActor>,
-    mesh: &querymt_remote::MeshHandle,
-) -> String {
-    use querymt_remote::{NodeId, peer_access::PeerGrantKey};
-    let me = NodeId::from_peer_id(*mesh.peer_id());
-    let store: Arc<dyn querymt_remote::peer_access::GrantStore> = mesh.quota_store().clone();
-    let peer = PeerTurn::test_peer(
-        PeerGrantKey {
-            host: me.clone(),
-            peer: me,
-        },
-        querymt_remote::peer_access::PeerGrant::Full,
-        store,
-    );
-    let run_id = querymt_agent_core::model::TurnId::new();
-    let id = run_id.to_string();
-    actor
-        .ask(SeedPeerRun { run_id, peer })
-        .await
-        .expect("seed the loopback peer run");
-    id
 }
 
 #[cfg(feature = "remote")]
@@ -2649,26 +2624,24 @@ impl Message<ShutdownForDelete> for SessionActor {
     }
 }
 
-/// A peer's request to stop this runtime.
+/// A request to stop this runtime on behalf of `authority`
+/// ([`LocalSession::shutdown`](crate::agent::local_session::LocalSession::shutdown)).
 ///
-/// Stopping cancels the running turn and drops queued prompts, so the peer
-/// must be allowed to cancel each of them, as for [`Cancel`]. The check and
-/// the stop happen in one handler, so no turn can start in between, and the
-/// grant is re-read here, at the last boundary before the side effect.
-#[cfg(feature = "remote")]
-pub(crate) struct PeerShutdown(pub(crate) Arc<PeerTurn>);
+/// Stopping cancels the running turn and drops queued prompts, so a caller that
+/// is not local must be allowed to cancel each of them, as for [`Cancel`]. The
+/// check and the stop happen in one handler, so no turn can start in between,
+/// and the grant is re-read here, at the last boundary before the side effect.
+pub(crate) struct ShutdownAs(pub(crate) TurnAuthority);
 
-#[cfg(feature = "remote")]
-impl Message<PeerShutdown> for SessionActor {
+impl Message<ShutdownAs> for SessionActor {
     type Reply = Result<(), AgentError>;
 
     async fn handle(
         &mut self,
-        PeerShutdown(peer): PeerShutdown,
+        ShutdownAs(caller): ShutdownAs,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        peer.check_mutation().await?;
-        let caller = TurnAuthority::Peer(peer);
+        caller.check_mutation().await?;
         let foreign_run = self
             .run
             .authority()
@@ -2682,36 +2655,6 @@ impl Message<PeerShutdown> for SessionActor {
         }
         ctx.stop();
         Ok(())
-    }
-}
-
-/// [`GetLlmConfig`] for a mesh peer.
-///
-/// Only a full grant sees the stored provider parameters and endpoint: they
-/// can hold the owner's provider-specific credentials, headers, base URL and
-/// system prompt, none of which a session grant bounds.
-#[cfg(feature = "remote")]
-pub(crate) struct GetPeerLlmConfig {
-    pub(crate) full: bool,
-}
-
-#[cfg(feature = "remote")]
-impl Message<GetPeerLlmConfig> for SessionActor {
-    type Reply = Result<Option<LLMConfig>, AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: GetPeerLlmConfig,
-        ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let config = <Self as Message<GetLlmConfig>>::handle(self, GetLlmConfig, ctx).await?;
-        Ok(config.map(|mut config| {
-            if !msg.full {
-                config.params = None;
-                config.endpoint.clear();
-            }
-            config
-        }))
     }
 }
 
@@ -2987,116 +2930,6 @@ impl Message<crate::agent::messages::ReadRemoteFile> for SessionActor {
             .await
             .map_err(FileProxyError::ReadError)?;
 
-        Ok(ReadRemoteFileResponse::from_blocks(blocks))
-    }
-}
-
-#[cfg(feature = "remote")]
-pub(crate) struct GetPeerFileIndex;
-
-#[cfg(feature = "remote")]
-impl Message<GetPeerFileIndex> for SessionActor {
-    type Reply = Result<
-        crate::agent::file_proxy::GetFileIndexResponse,
-        crate::agent::file_proxy::FileProxyError,
-    >;
-
-    async fn handle(
-        &mut self,
-        _: GetPeerFileIndex,
-        ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        use crate::agent::file_proxy::is_shareable_path;
-        match <Self as Message<crate::agent::messages::GetFileIndex>>::handle(
-            self,
-            crate::agent::messages::GetFileIndex,
-            ctx,
-        )
-        .await
-        {
-            Ok(mut index) => {
-                index
-                    .files
-                    .retain(|entry| is_shareable_path(std::path::Path::new(&entry.path)));
-                Ok(index)
-            }
-            #[cfg(target_os = "linux")]
-            Err(crate::agent::file_proxy::FileProxyError::IndexNotReady) => {
-                use crate::agent::file_proxy::{FileProxyError, GetFileIndexResponse};
-                let root = self
-                    .runtime
-                    .cwd
-                    .as_deref()
-                    .ok_or(FileProxyError::NoWorkingDirectory)?;
-                let files = crate::tools::builtins::read_shared::list_confined_workspace(root)
-                    .await
-                    .map_err(FileProxyError::ReadError)?;
-                Ok(GetFileIndexResponse {
-                    files,
-                    generated_at: std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs(),
-                    workspace_root: root.display().to_string(),
-                })
-            }
-            Err(error) => Err(error),
-        }
-    }
-}
-
-#[cfg(feature = "remote")]
-pub(crate) struct ReadPeerFile(pub(crate) ReadRemoteFile);
-
-#[cfg(feature = "remote")]
-impl Message<ReadPeerFile> for SessionActor {
-    type Reply = Result<
-        crate::agent::file_proxy::ReadRemoteFileResponse,
-        crate::agent::file_proxy::FileProxyError,
-    >;
-
-    async fn handle(
-        &mut self,
-        ReadPeerFile(msg): ReadPeerFile,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        use crate::agent::file_proxy::{FileProxyError, ReadRemoteFileResponse, is_shareable_path};
-        use crate::tools::builtins::read_shared::{DEFAULT_READ_LIMIT, render_confined_file};
-        use std::path::Path;
-
-        let cwd = self
-            .runtime
-            .cwd
-            .as_deref()
-            .ok_or(FileProxyError::NoWorkingDirectory)?;
-        // Anchor to the session's workspace, not an ancestor discovered by a
-        // fresh scan influenced by files the peer can access.
-        let index = self
-            .runtime
-            .workspace_handle
-            .get()
-            .and_then(|workspace| workspace.file_index());
-        let root = index.as_ref().map_or(cwd, |index| index.root.as_path());
-        let supplied = Path::new(&msg.path);
-        let joined = if supplied.is_absolute() {
-            supplied.to_owned()
-        } else {
-            cwd.join(supplied)
-        };
-        let relative = joined
-            .strip_prefix(root)
-            .map_err(|_| FileProxyError::AccessDenied)?;
-        if !is_shareable_path(relative) {
-            return Err(FileProxyError::AccessDenied);
-        }
-        let blocks = render_confined_file(
-            root,
-            relative,
-            msg.offset,
-            msg.limit.min(DEFAULT_READ_LIMIT),
-        )
-        .await
-        .map_err(FileProxyError::ReadError)?;
         Ok(ReadRemoteFileResponse::from_blocks(blocks))
     }
 }
@@ -8838,7 +8671,22 @@ mod tests {
         captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     }
 
+    #[cfg(feature = "remote")]
+    const TIMEOUTS: crate::agent::local_session::CallTimeouts =
+        crate::agent::local_session::CallTimeouts::new(
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(5),
+        );
+
     impl SelectionFixture {
+        #[cfg(feature = "remote")]
+        fn local_session(&self) -> crate::agent::local_session::LocalSession {
+            crate::agent::local_session::LocalSession::new(
+                self.session_id.clone(),
+                self.actor_ref.clone(),
+            )
+        }
+
         async fn new() -> Self {
             Self::build(|actor| actor).await
         }
@@ -9023,10 +8871,13 @@ mod tests {
         let (_grants, _, _, peer) = sessions_peer(&dir).await;
         let f = SelectionFixture::build(running(TurnAuthority::Local)).await;
 
-        let stopped = f.actor_ref.ask(PeerShutdown(peer)).await;
+        let stopped = f
+            .local_session()
+            .shutdown(TurnAuthority::Peer(peer), TIMEOUTS)
+            .await;
         assert!(matches!(
             stopped,
-            Err(kameo::error::SendError::HandlerError(
+            Err(crate::agent::local_session::LocalCallError::Handler(
                 AgentError::MeshAccessDenied
             ))
         ));
@@ -9040,7 +8891,10 @@ mod tests {
         let (_grants, _, _, peer) = sessions_peer(&dir).await;
         let f = SelectionFixture::build(running(TurnAuthority::Peer(peer.clone()))).await;
 
-        f.actor_ref.ask(PeerShutdown(peer)).await.expect("stop");
+        f.local_session()
+            .shutdown(TurnAuthority::Peer(peer), TIMEOUTS)
+            .await
+            .expect("stop");
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
             f.actor_ref.wait_for_shutdown(),
@@ -9060,10 +8914,13 @@ mod tests {
             .await
             .unwrap();
 
-        let stopped = f.actor_ref.ask(PeerShutdown(peer)).await;
+        let stopped = f
+            .local_session()
+            .shutdown(TurnAuthority::Peer(peer), TIMEOUTS)
+            .await;
         assert!(matches!(
             stopped,
-            Err(kameo::error::SendError::HandlerError(
+            Err(crate::agent::local_session::LocalCallError::Handler(
                 AgentError::MeshAccessDenied
             ))
         ));
@@ -9156,20 +9013,18 @@ mod tests {
     async fn peer_llm_config_hides_provider_parameters_below_full_grant() {
         let f = SelectionFixture::new().await;
         f.control().await;
-        let full = f
-            .actor_ref
-            .ask(GetPeerLlmConfig { full: true })
+        let session = f.local_session();
+        let full = crate::agent::remote::session_gateway::peer_llm_config(&session, true, TIMEOUTS)
             .await
             .unwrap()
             .expect("bound config");
         assert!(full.params.is_some(), "fixture profile stores parameters");
 
-        let restricted = f
-            .actor_ref
-            .ask(GetPeerLlmConfig { full: false })
-            .await
-            .unwrap()
-            .expect("bound config");
+        let restricted =
+            crate::agent::remote::session_gateway::peer_llm_config(&session, false, TIMEOUTS)
+                .await
+                .unwrap()
+                .expect("bound config");
         assert_eq!(
             (restricted.provider.as_str(), restricted.model.as_str()),
             (full.provider.as_str(), full.model.as_str())

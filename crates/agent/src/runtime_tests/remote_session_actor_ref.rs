@@ -143,7 +143,8 @@ mod session_actor_ref_remote_tests {
     /// pending interactions of a session only while its own turn runs. The
     /// fixture registers interactions under the returned run id.
     async fn seed_peer_run(local: &kameo::actor::ActorRef<SessionActor>) -> String {
-        crate::agent::session_actor::seed_loopback_peer_run(local, get_test_mesh().await).await
+        crate::agent::remote::test_helpers::seed_loopback_peer_run(local, get_test_mesh().await)
+            .await
     }
 
     // ── E.1 ──────────────────────────────────────────────────────────────────
@@ -217,6 +218,7 @@ mod session_actor_ref_remote_tests {
             crate::agent::remote::RemoteNodeManager::new(
                 owner_config.clone(),
                 owner_handle.registry.clone(),
+                std::sync::Arc::new(crate::agent::SessionMaterializer::new(owner_config.clone())),
                 Some(mesh.clone()),
                 owner_handle.ports().schedule_control().cloned(),
             )

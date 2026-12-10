@@ -81,6 +81,9 @@ async fn test_querymt_remote_attach_session_missing_persisted_session_surfaces_e
     let node_manager = RemoteNodeManager::new(
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
+        std::sync::Arc::new(crate::agent::SessionMaterializer::new(
+            remote.handle.config.clone(),
+        )),
         Some(mesh.clone()),
         remote.handle.ports().schedule_control().cloned(),
     )

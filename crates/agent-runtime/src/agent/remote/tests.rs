@@ -1051,7 +1051,13 @@ mod node_manager_tests {
     -> (ActorRef<RemoteNodeManager>, Arc<AgentConfig>, TempDir) {
         let (config, td) = test_agent_config().await;
         let registry = Arc::new(Mutex::new(SessionRegistry::new(config.clone())));
-        let nm = RemoteNodeManager::new(config.clone(), registry.clone(), None, None);
+        let nm = RemoteNodeManager::new(
+            config.clone(),
+            registry.clone(),
+            std::sync::Arc::new(crate::agent::SessionMaterializer::new(config.clone())),
+            None,
+            None,
+        );
         let actor_ref = RemoteNodeManager::spawn(nm);
         (actor_ref, config, td)
     }
@@ -1066,7 +1072,13 @@ mod node_manager_tests {
         // exported on the mesh when registered, before their handoff is sent.
         registry.set_mesh(Some(mesh.clone()));
         let registry = Arc::new(Mutex::new(registry));
-        let nm = RemoteNodeManager::new(config.clone(), registry.clone(), Some(mesh.clone()), None);
+        let nm = RemoteNodeManager::new(
+            config.clone(),
+            registry.clone(),
+            std::sync::Arc::new(crate::agent::SessionMaterializer::new(config.clone())),
+            Some(mesh.clone()),
+            None,
+        );
         let actor_ref = RemoteNodeManager::spawn(nm);
         crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &actor_ref);
         (actor_ref, config, td)
@@ -2608,6 +2620,79 @@ mod node_manager_tests {
             owner.shut_down().await;
         }
 
+        /// A peer's prompt, steer and cancel are in flight together (nothing is
+        /// awaited between the sends) while the session is busy. They reach the
+        /// session through its mailbox in the order they were sent: the prompt
+        /// queues behind the peer's running turn, the steer is accepted by it,
+        /// and the cancel discards the steer, never the other way round.
+        #[tokio::test]
+        async fn prompt_steer_cancel_from_one_peer_keep_their_order() {
+            use crate::agent::messages::{Cancel, Prompt, SubmitSessionInput};
+            use crate::agent::remote::test_helpers::seed_loopback_peer_run;
+            use crate::agent::turn_control::{InputDelivery, SubmitInput, SubmitInputResult};
+
+            let owner = Owner::start("peer-turn-order", PeerGrant::Full).await;
+            let run_id = seed_loopback_peer_run(&owner.session, &owner.mesh).await;
+            let mut events = owner.config.event_sink.fanout().subscribe();
+            let release = owner.hold_the_session().await;
+
+            let prompt = owner.request(&Prompt::new(crate::acp::protocol::PromptRequest::new(
+                owner.id.clone(),
+                vec!["queued prompt".into()],
+            )));
+            let steer = owner.request(&SubmitSessionInput::new(SubmitInput {
+                session_id: owner.id.clone(),
+                client_input_id: None,
+                expected_run_id: Some(run_id),
+                delivery: InputDelivery::Steer,
+                prompt: vec!["steer".into()],
+            }));
+            let cancel = owner.request(&Cancel);
+            // The prompt waits for a turn that never completes here, so its
+            // answer is not awaited past a short time.
+            let (_prompt_answer, steered, cancelled, ()) = tokio::join!(
+                tokio::time::timeout(Duration::from_millis(500), owner.send(prompt)),
+                owner.send(steer),
+                owner.send(cancel),
+                async {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    release.notify_one();
+                },
+            );
+
+            let Ok(SwarmResponse::Ask(Ok(bytes))) = steered else {
+                panic!("the steer must be accepted by the peer's own run: {steered:?}");
+            };
+            assert!(matches!(
+                rmp_serde::from_slice::<SubmitInputResult>(&bytes).unwrap(),
+                SubmitInputResult::Steered { .. }
+            ));
+            assert!(
+                matches!(cancelled, Ok(SwarmResponse::Ask(Ok(_)))),
+                "{cancelled:?}"
+            );
+
+            let mut seen = Vec::new();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while seen.last() != Some(&"SteeringDiscarded") {
+                    match events.recv().await.unwrap().kind() {
+                        AgentEventKind::InputQueued { .. } => seen.push("InputQueued"),
+                        AgentEventKind::SteeringAccepted { .. } => seen.push("SteeringAccepted"),
+                        AgentEventKind::SteeringDiscarded { .. } => seen.push("SteeringDiscarded"),
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("events seen: {seen:?}"));
+            assert_eq!(
+                seen,
+                ["InputQueued", "SteeringAccepted", "SteeringDiscarded"],
+                "prompt, steer and cancel are handled in the order they were sent"
+            );
+            owner.shut_down().await;
+        }
+
         #[tokio::test]
         async fn event_produced_right_after_the_acknowledgement() {
             let owner = Owner::start("event-after-ack", sessions_grant()).await;
@@ -3229,6 +3314,7 @@ mod node_manager_tests {
         let nm = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.clone(),
             registry.clone(),
+            std::sync::Arc::new(crate::agent::SessionMaterializer::new(config.clone())),
             Some(mesh.clone()),
             None,
         ));

@@ -18,12 +18,16 @@
 //! implementations live here: a node never dispatches through kameo's own
 //! message registry.
 
-use crate::agent::local_session::{LocalSession, WeakLocalSession};
+use crate::agent::file_proxy::{
+    FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse, is_shareable_path,
+};
+use crate::agent::local_session::{LocalCallError, LocalSession, WeakLocalSession};
 use crate::agent::messages;
 use crate::agent::remote::event_forwarder::PeerSubscription;
 use crate::agent::remote::event_forwarder::{EventForwarder, EventForwarderHandle};
 use crate::agent::remote::remote_actor_impl::{
     CONTROL, FAST_INDEX, FAST_READ, READ, ReplyWire, TURN, WireError, ask_local, ask_session,
+    wire_failure,
 };
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
 use crate::agent::remote::wire::{self, PlainWire, WireMessage};
@@ -302,6 +306,52 @@ pub(crate) fn session_route<W, L, F>(
     router.register::<SessionGateway, W, _, _, _, _>(scope.gateway.id(), access, handler);
 }
 
+/// Install the guarded route for the wire message `W` whose answer the gateway
+/// builds itself from reads of the session (what only a peer is shown), instead
+/// of asking the session for one kernel message. The request is checked as
+/// [`session_route`] checks it; `serve` gets the authenticated peer, the decoded
+/// message and the session, and its failures are the wire error `E`.
+pub(crate) fn session_route_with<W, R, E, F, Fut>(
+    router: &InboundRouter,
+    scope: SessionScope<'_>,
+    access: InboundAccess,
+    serve: F,
+) where
+    SessionGateway: RemoteMessage<W>,
+    W: WireMessage + serde::de::DeserializeOwned + Send + 'static,
+    R: serde::Serialize + Send + 'static,
+    E: RemoteCallError + serde::Serialize + Send + 'static,
+    F: Fn(PeerRequest, W, LocalSession) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<R, E>> + Send + 'static,
+{
+    let session = scope.session.clone();
+    let session_id: Arc<str> = Arc::from(scope.session.session_id());
+    let handler = move |origin, wire: W| {
+        let live = session.upgrade().filter(LocalSession::is_alive);
+        let served = match live {
+            Some(live) if wire.session_id() == &*session_id => Ok(serve(origin, wire, live)),
+            Some(_) => {
+                tracing::debug!(
+                    requested = %wire.session_id(),
+                    "mesh request for a session this gateway does not serve"
+                );
+                Err(not_running_as::<E>())
+            }
+            None => Err(not_running_as::<E>()),
+        };
+        async move { served?.await }
+    };
+    router.register::<SessionGateway, W, _, _, _, _>(scope.gateway.id(), access, handler);
+}
+
+fn not_running_as<E: RemoteCallError>() -> E {
+    E::transport(RemoteTransportFailure::new(
+        RemoteTransportFailureKind::ActorUnavailable,
+        DeliveryCertainty::NotDelivered,
+        "actor not running",
+    ))
+}
+
 /// Install the guarded route for the wire message `W` that the gateway itself
 /// handles (the subscription messages): the request is checked as
 /// [`session_route`] checks it and then asked of the gateway's mailbox, never
@@ -409,18 +459,20 @@ fn register_session_controls(router: &InboundRouter, scope: SessionScope<'_>) {
     session_route_read::<wire::GetSessionControl>(router, scope);
     session_route_read::<wire::GetMode>(router, scope);
     session_route_read::<wire::GetSessionLimits>(router, scope);
-    session_route::<wire::GetLlmConfig, _, _>(
+    session_route_with::<wire::GetLlmConfig, _, _, _, _>(
         router,
         scope,
         InboundAccess::Sessions,
-        READ,
-        |origin, _| {
-            Ok(crate::agent::session_actor::GetPeerLlmConfig {
-                full: matches!(
-                    origin.grant(),
-                    Some(querymt_remote::peer_access::PeerGrant::Full)
-                ),
-            })
+        move |origin, _, session| {
+            let full = matches!(
+                origin.grant(),
+                Some(querymt_remote::peer_access::PeerGrant::Full)
+            );
+            async move {
+                peer_llm_config(&session, full, READ)
+                    .await
+                    .map_err(wire_failure::<_, AgentError>)
+            }
         },
     );
     session_route_read::<wire::GetReasoningEffort>(router, scope);
@@ -600,28 +652,150 @@ pub(crate) fn register_session_turns(
 }
 
 pub(crate) fn register_file_proxy(router: &InboundRouter, scope: SessionScope<'_>) {
-    use crate::agent::session_actor::{GetPeerFileIndex, ReadPeerFile};
-
-    session_route::<wire::GetFileIndex, _, _>(
+    session_route_with::<wire::GetFileIndex, _, _, _, _>(
         router,
         scope,
         InboundAccess::Filesystem,
-        FAST_INDEX,
-        |_, _| Ok(GetPeerFileIndex),
+        |_, _, session| async move {
+            peer_file_index(&session, FAST_INDEX)
+                .await
+                .map_err(wire_failure::<_, FileProxyError>)
+        },
     );
-    session_route::<wire::ReadRemoteFile, _, _>(
+    session_route_with::<wire::ReadRemoteFile, _, _, _, _>(
         router,
         scope,
         InboundAccess::Filesystem,
-        FAST_READ,
-        |_, wire| {
-            Ok(ReadPeerFile(messages::ReadRemoteFile {
+        |_, wire, session| async move {
+            let request = messages::ReadRemoteFile {
                 path: wire.path,
                 offset: wire.offset,
                 limit: wire.limit,
-            }))
+            };
+            read_peer_file(&session, request, FAST_READ)
+                .await
+                .map_err(wire_failure::<_, FileProxyError>)
         },
     );
+}
+
+/// The session's LLM config as a mesh peer may see it.
+///
+/// Only a full grant sees the stored provider parameters and endpoint: they
+/// can hold the owner's provider-specific credentials, headers, base URL and
+/// system prompt, none of which a session grant bounds.
+pub(crate) async fn peer_llm_config(
+    session: &LocalSession,
+    full: bool,
+    timeouts: CallTimeouts,
+) -> Result<Option<crate::session::store::LLMConfig>, LocalCallError<AgentError>> {
+    let config = session.call(messages::GetLlmConfig, timeouts).await?;
+    Ok(config.map(|mut config| {
+        if !full {
+            config.params = None;
+            config.endpoint.clear();
+        }
+        config
+    }))
+}
+
+/// The session's file index as a mesh peer may see it: only shareable paths.
+async fn peer_file_index(
+    session: &LocalSession,
+    timeouts: CallTimeouts,
+) -> Result<GetFileIndexResponse, LocalCallError<FileProxyError>> {
+    match session.call(messages::GetFileIndex, timeouts).await {
+        Ok(mut index) => {
+            index
+                .files
+                .retain(|entry| is_shareable_path(std::path::Path::new(&entry.path)));
+            Ok(index)
+        }
+        #[cfg(target_os = "linux")]
+        Err(LocalCallError::Handler(FileProxyError::IndexNotReady)) => {
+            let runtime = session_runtime(session, timeouts).await?;
+            let root = runtime
+                .cwd
+                .as_deref()
+                .ok_or(LocalCallError::Handler(FileProxyError::NoWorkingDirectory))?;
+            let files = crate::tools::builtins::read_shared::list_confined_workspace(root)
+                .await
+                .map_err(|error| LocalCallError::Handler(FileProxyError::ReadError(error)))?;
+            Ok(GetFileIndexResponse {
+                files,
+                generated_at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs(),
+                workspace_root: root.display().to_string(),
+            })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The runtime state of a session that a peer's file read is anchored to.
+async fn session_runtime<E>(
+    session: &LocalSession,
+    timeouts: CallTimeouts,
+) -> Result<Arc<crate::agent::core::SessionRuntime>, LocalCallError<E>> {
+    let reply =
+        session
+            .call(messages::GetRuntime, timeouts)
+            .await
+            .map_err(|error| match error {
+                LocalCallError::Handler(never) => match never {},
+                LocalCallError::NotRunning => LocalCallError::NotRunning,
+                LocalCallError::NotDelivered => LocalCallError::NotDelivered,
+                LocalCallError::OutcomeUnknown(unknown) => LocalCallError::OutcomeUnknown(unknown),
+            })?;
+    Ok(reply.0)
+}
+
+/// Reads a file of the session's workspace for a mesh peer. The read is
+/// anchored to the workspace the session already indexed, not to an ancestor
+/// found by a fresh scan that files the peer can reach could influence, and
+/// only shareable paths are read.
+async fn read_peer_file(
+    session: &LocalSession,
+    request: messages::ReadRemoteFile,
+    timeouts: CallTimeouts,
+) -> Result<ReadRemoteFileResponse, LocalCallError<FileProxyError>> {
+    use crate::tools::builtins::read_shared::{DEFAULT_READ_LIMIT, render_confined_file};
+    use std::path::Path;
+
+    let denied = |error| LocalCallError::Handler(error);
+    let runtime = session_runtime(session, timeouts).await?;
+    let cwd = runtime
+        .cwd
+        .as_deref()
+        .ok_or(denied(FileProxyError::NoWorkingDirectory))?;
+    let index = runtime
+        .workspace_handle
+        .get()
+        .and_then(|workspace| workspace.file_index());
+    let root = index.as_ref().map_or(cwd, |index| index.root.as_path());
+    let supplied = Path::new(&request.path);
+    let joined = if supplied.is_absolute() {
+        supplied.to_owned()
+    } else {
+        cwd.join(supplied)
+    };
+    let relative = joined
+        .strip_prefix(root)
+        .map_err(|_| denied(FileProxyError::AccessDenied))?;
+    if !is_shareable_path(relative) {
+        return Err(denied(FileProxyError::AccessDenied));
+    }
+    let blocks = render_confined_file(
+        root,
+        relative,
+        request.offset,
+        request.limit.min(DEFAULT_READ_LIMIT),
+    )
+    .await
+    .map_err(|error| denied(FileProxyError::ReadError(error)))?;
+    Ok(ReadRemoteFileResponse::from_blocks(blocks))
 }
 
 pub(crate) fn register_session_subscriptions(
