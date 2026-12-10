@@ -390,7 +390,15 @@ fn summary_of(line: &str, shape: impl Fn(&[&str]) -> bool) -> Option<(String, bo
     if !shape(&parts) {
         return None;
     }
-    Some((inner.to_owned(), parts.last() == Some(&"truncated")))
+    // The cut is kept as the flag, not in the text: the cards say it only
+    // in developer mode.
+    let truncated = parts.last() == Some(&"truncated");
+    let shown = if truncated {
+        &parts[..parts.len() - 1]
+    } else {
+        &parts[..]
+    };
+    Some((shown.join(", "), truncated))
 }
 
 fn counted(part: &str, words: &[&str]) -> bool {
@@ -483,7 +491,6 @@ fn parse_search(text: &str, lenient: bool) -> Option<SearchView> {
         }
         if line == REFS_CAPPED {
             view.files.extend(file.take());
-            view.summary = Some(line.to_owned());
             view.truncated = true;
             continue;
         }
@@ -577,7 +584,9 @@ fn parse_paths(text: &str, named: bool) -> Option<PathsView> {
                 depth: 0,
             });
         }
-        if view.entries.is_empty() {
+        // Nothing but glob's own `(0 matches)` is an empty list; without
+        // that summary, no paths is not a path list.
+        if view.entries.is_empty() && view.summary.is_none() {
             return None;
         }
     }
@@ -900,10 +909,8 @@ mod tests {
             panic!("not a search");
         };
         assert!(search.truncated);
-        assert_eq!(
-            search.summary.as_deref(),
-            Some("40 files, 500 matches, truncated")
-        );
+        // The cut is the flag; the cards say it only to developers.
+        assert_eq!(search.summary.as_deref(), Some("40 files, 500 matches"));
     }
 
     #[test]
@@ -978,6 +985,11 @@ mod tests {
             panic!("not paths");
         };
         assert!(empty.entries.is_empty());
+        // glob's own empty summary is an empty list.
+        let ResultView::Paths(none) = view("glob", "search", "(0 matches)") else {
+            panic!("an empty glob is an empty path list");
+        };
+        assert!(none.entries.is_empty());
     }
 
     const OUTLINE: &str = "path: /w/src/store/accounts.rs

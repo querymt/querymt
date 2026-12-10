@@ -9986,6 +9986,31 @@ mod tool_card_tests {
         assert_eq!(options, ["ignore case", "±2 lines", "max 15"]);
     }
 
+    // A cut search is not a problem: the footer says "truncated" only to
+    // developers; the summary text never carries it.
+    #[test]
+    fn truncated_is_said_only_in_developer_mode() {
+        let ResultView::Search(search) = ResultView::of(
+            "search_text",
+            "search",
+            false,
+            "src/a.rs\n3:foo\n(1 file, 1 matches, truncated)",
+        ) else {
+            panic!("a search");
+        };
+        assert!(search.truncated);
+        assert_eq!(search.summary.as_deref(), Some("1 file, 1 matches"));
+        let options = ["max 1".to_owned()];
+        assert_eq!(
+            super::tool_cards::search_said(&search, &options, false),
+            "1 file, 1 matches · max 1"
+        );
+        assert_eq!(
+            super::tool_cards::search_said(&search, &options, true),
+            "1 file, 1 matches · truncated · max 1"
+        );
+    }
+
     #[gpui_kit::test]
     fn index_renders_an_outline_card(cx: &mut gpui_kit::TestAppContext) {
         let text = "path: /w/src/a.rs\nlanguage: rust\n\nimports:\n  - use std::fmt [1]\n\n\
@@ -10782,6 +10807,45 @@ mod tool_card_tests {
             open.size.height > closed.size.height,
             "opens to its full text"
         );
+    }
+
+    // A search or file list that found nothing says so, with an icon, where
+    // the results would be.
+    #[gpui_kit::test]
+    fn empty_results_say_nothing_was_found(cx: &mut gpui_kit::TestAppContext) {
+        for (title, kind, input, output) in [
+            (
+                "Search text",
+                "search",
+                json!({ "pattern": "no_such_name" }),
+                "(0 files, 0 matches)",
+            ),
+            (
+                "glob",
+                "search",
+                json!({ "pattern": "**/*.none" }),
+                "(0 matches)",
+            ),
+            (
+                "ls",
+                "search",
+                json!({ "path": "empty" }),
+                "/w/empty/\n(0 entries)",
+            ),
+        ] {
+            let view = with_call(title, kind, "completed", input, output);
+            let (handle, pane) = open(cx, view);
+            expand(cx, handle, &pane, "t1");
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(
+                vcx.debug_bounds("tool-card-t1").is_some(),
+                "{title}: a card"
+            );
+            assert!(
+                vcx.debug_bounds("empty-state").is_some(),
+                "{title}: says empty"
+            );
+        }
     }
 
     fn asked() -> serde_json::Value {

@@ -205,10 +205,15 @@ whole row folds.
 **Tool cards.** Every tool call opens as a card attached to its row, under the same header strip
 (`tool_card_frame`). The calls with their own card (`has_own_card`): search hits grouped by file
 (line gutter, match and context lines, language colours by path, queries marked; no heading, as the
-row names the pattern and path: the footer is the tool's summary, "truncated" included, in the
-footer's dim colour, then the options as words after `·` (`search_options`: include glob, file
+row names the pattern and path: the footer is the tool's summary (`search_said`), then the
+options as words after `·` (`search_options`: include glob, file
 type, literal, ignore case, word, context lines, `max N`), and "Copy pattern" (a search icon)
-before "Copy result"), glob and `ls`
+before "Copy result"; a search that found nothing shows `empty_state`, a dim `SearchX` icon and "No
+results found" centred where the hits would be), glob and `ls` (empty: `FolderSearch`, "No files
+found"; glob's `(0 matches)` is an empty path list, not text). A cut result is not a problem:
+the parser keeps it as `truncated` and drops the word from the summary text (`summary_of`; the
+`find_references` "Results capped" line is the flag too), and the search and file-list footers say
+"truncated" only in developer mode, in the footer's dim colour, never the warning colour
 path lists, the `index` outline, and the shell, read, fetch, skill and delegate cards (the delegate
 card, `render_delegate_content`, shows the objective and, under a dim "Expected output" label, the
 brief's `expected_output` before "Show details"; the rest of the brief stays behind it), and the

@@ -856,16 +856,13 @@ pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderC
                 .child(rows),
         );
     }
-    let block = flat_frame(p, &rc.mono, rc.mono_scale).child(files);
+    let block = if search.files.is_empty() {
+        empty_state(IconName::SearchX, "No results found", rc)
+    } else {
+        flat_frame(p, &rc.mono, rc.mono_scale).child(files)
+    };
     let (query, options) = search_options(call);
-    let mut said = search.summary.clone().unwrap_or_else(|| {
-        let n = search.files.len();
-        format!("{n} {}", if n == 1 { "file" } else { "files" })
-    });
-    for option in options {
-        said.push_str(" · ");
-        said.push_str(&option);
-    }
+    let said = search_said(search, &options, rc.developer);
     let summary = div()
         .debug_selector(|| "search-summary".into())
         .truncate()
@@ -888,6 +885,40 @@ pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderC
         // hits are drawn, so "Show fewer lines" stays once open.
         .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
         .child(attached_footer(call, summary, copy_pattern, rc))
+}
+
+/// The search footer's text: the tool's summary (else the file count),
+/// "truncated" for developers only (a cut is not a problem), then the
+/// options, joined by ` · `.
+pub(super) fn search_said(search: &SearchView, options: &[String], developer: bool) -> String {
+    let mut said = search.summary.clone().unwrap_or_else(|| {
+        let n = search.files.len();
+        format!("{n} {}", if n == 1 { "file" } else { "files" })
+    });
+    if search.truncated && developer {
+        said.push_str(" · truncated");
+    }
+    for option in options {
+        said.push_str(" · ");
+        said.push_str(option);
+    }
+    said
+}
+
+/// The body of a result card with nothing in it: a dim icon and a line,
+/// centred where the results would be.
+fn empty_state(icon: IconName, text: &'static str, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    h_flex()
+        .debug_selector(|| "empty-state".into())
+        .w_full()
+        .justify_center()
+        .gap_2()
+        .py_4()
+        .text_sm()
+        .text_color(p.dim)
+        .child(kit::icon(icon, 16., p.dim))
+        .child(text)
 }
 
 /// The last line of an attached result card (search, outline): the summary,
@@ -1352,16 +1383,16 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
     }
     // A tree stops at the tool's entry limit, which says nothing the user can
     // act on; a cut glob list means a narrower pattern would show more.
-    let cut = paths.truncated && !tree;
-    if cut {
+    // Not a problem either way: said only to developers, in the footer's
+    // colour.
+    if paths.truncated && !tree && rc.developer {
         parts.push("truncated".into());
     }
     let summary = div()
         .debug_selector(|| "path-summary".into())
-        .when(cut, |el| el.text_color(p.warn))
         .child(parts.join(" · "));
     let body: AnyElement = if total == 0 {
-        flat_note("No files.", p).into_any_element()
+        empty_state(IconName::FolderSearch, "No files found", rc).into_any_element()
     } else {
         flat_frame(p, &rc.mono, rc.mono_scale)
             .text_size(rc.mono_px(12.))
