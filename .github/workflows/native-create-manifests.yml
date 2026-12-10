@@ -12,6 +12,13 @@ on:
         required: false
         type: boolean
         default: false
+      variant:
+        description: >
+          Optional name of an experimental build (e.g. moecache): every tag written
+          is prefixed `<variant>-` (scripts/release/plugin-tags.sh reads PLUGIN_VARIANT)
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -21,6 +28,8 @@ permissions:
 jobs:
   create-multi-platform-manifests:
     runs-on: ubuntu-latest
+    env:
+      PLUGIN_VARIANT: ${{ inputs.variant }}
 
     steps:
       - name: Check out the release scripts

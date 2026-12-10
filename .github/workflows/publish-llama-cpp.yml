@@ -1,17 +1,40 @@
 name: "Build & Publish: llama-cpp Provider"
 
+# EXPERIMENTAL `moecache` build: llama.cpp with `--moe-cache-mib auto`
+# (ggml-org/llama.cpp#34056, not yet in a release), for the provider option
+# `moe_cache_mib = "auto"`. This file lives on the branch
+# experimental/llama-cpp-moe-cache-auto only. It publishes to the same
+# ghcr.io/querymt/llama-cpp repository as the regular builds, with every tag
+# prefixed `moecache-` (PLUGIN_VARIANT, see scripts/release/plugin-tags.sh):
+#
+#   push to the branch   moecache-<version>-dev.<sha7>-<feature>, moecache-latest-<feature>
+#   tag moecache-vX.Y.Z  moecache-X.Y.Z-<feature>, moecache-stable-<feature>
+#
+# so it never writes a tag of the regular builds. Use e.g.
+#   path = "oci://ghcr.io/querymt/llama-cpp:moecache-latest-metal"
+#
 # Native builds take up to three and a half hours (the CUDA variants compile
-# their kernels from scratch), so they no longer run on every push to main:
-# nightly when the provider changed (see the `changes` job), on release tags,
-# and on demand. The nightly build is what moves the `latest*` tags.
+# their kernels from scratch), so a push builds only when something the
+# provider depends on changed, and a build can be started on demand.
 on:
   push:
-    tags: [ 'v*.*.*' ]
-  schedule:
-    # 22:00 UTC, so the run is done before the 03:00 UTC app nightly
-    # (nightly.yml) and the two do not compete for the concurrent-job pool.
-    - cron: '0 22 * * *'
+    branches: [ 'experimental/llama-cpp-moe-cache-auto' ]
+    # Path filters do not apply to tag pushes: a moecache tag always builds.
+    paths:
+      - 'crates/providers/llama-cpp/**'
+      - 'crates/querymt/**'
+      - 'crates/provider-common/**'
+      - 'Cargo.lock'
+      - '.github/actions/native-setup/**'
+      - '.github/actions/native-publish/**'
+      - '.github/workflows/publish-llama-cpp.yml'
+      - '.github/workflows/native-create-manifests.yml'
+      - 'scripts/release/plugin-tags.sh'
+    tags: [ 'moecache-v*.*.*' ]
   workflow_dispatch:
+
+env:
+  PLUGIN_VARIANT: moecache
 
 permissions:
   contents: read
@@ -290,6 +313,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           github_actor: ${{ github.actor }}
           repository_owner: ${{ github.repository_owner }}
+          variant: moecache
 
   create-manifests:
     needs: build
@@ -298,4 +322,5 @@ jobs:
     with:
       provider: llama-cpp
       is_tagged_release: ${{ github.ref_type == 'tag' }}
+      variant: moecache
     secrets: inherit

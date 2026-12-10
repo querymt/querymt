@@ -33,6 +33,13 @@ inputs:
   repository_owner:
     description: GitHub repository owner for GHCR image path
     required: true
+  variant:
+    description: >
+      Optional name of an experimental build (e.g. moecache), published to the same
+      repository with every tag prefixed `<variant>-` (see scripts/release/plugin-tags.sh).
+      A release tag is then `<variant>-v<version>`.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -42,6 +49,8 @@ runs:
     - name: Check the release tag matches the crate version
       if: github.ref_type == 'tag'
       shell: bash
+      env:
+        PLUGIN_VARIANT: ${{ inputs.variant }}
       run: scripts/release/plugin-tags.sh --check-release-ref "${GITHUB_REF_NAME}" "${VERSION}"
 
     # CUDA kernel builds (cudaforge, used by the mistral.rs/candle build scripts)
@@ -189,6 +198,7 @@ runs:
         FEATURE_TAG: ${{ inputs.feature_tag }}
         PLUGIN_OS: ${{ inputs.os }}
         PLUGIN_ARCH: ${{ inputs.arch }}
+        PLUGIN_VARIANT: ${{ inputs.variant }}
       run: |
         set -euo pipefail
         IMAGE_BASE="ghcr.io/${{ inputs.repository_owner }}/${{ inputs.crate }}"
@@ -229,12 +239,19 @@ runs:
 
         echo "Pushing native artifact to ${IMAGE_BASE}:${PLATFORM_TAG} (native plugin ABI ${ABI})"
 
+        # An experimental build names its variant, so a host can point back to it.
+        variant_annotation=()
+        if [[ -n "${PLUGIN_VARIANT}" ]]; then
+          variant_annotation=(--annotation "mt.query.plugin.variant=${PLUGIN_VARIANT}")
+        fi
+
         oras push "${IMAGE_BASE}:${PLATFORM_TAG}" \
           --config oci-config.json:application/vnd.oci.image.config.v1+json \
           --annotation "mt.query.plugin.type=native" \
           --annotation "mt.query.plugin.api=${ABI}" \
           --annotation "mt.query.plugin.revision=${GITHUB_SHA}" \
           --annotation "mt.query.plugin.feature=${{ inputs.feature_tag }}" \
+          ${variant_annotation[@]+"${variant_annotation[@]}"} \
           --annotation "org.opencontainers.image.version=${{ env.VERSION }}" \
           --annotation "org.opencontainers.image.os=${{ inputs.os }}" \
           --annotation "org.opencontainers.image.architecture=${{ inputs.arch }}" \

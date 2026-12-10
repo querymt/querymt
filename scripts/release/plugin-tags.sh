@@ -19,6 +19,12 @@
 #
 # --check-release-ref fails unless <ref-name> is `v<version>`, so a release tag
 # can only publish the crate version it names.
+#
+# Env PLUGIN_VARIANT (optional, e.g. moecache) names an experimental build of the
+# plugin, published to the same repository. Every tag it prints then starts with
+# `<variant>-` (moecache-0.6.0-metal, moecache-latest-metal, ...), so the build
+# never writes a tag of the regular builds, and its release tag is
+# `<variant>-v<version>`.
 set -euo pipefail
 
 usage() {
@@ -26,12 +32,19 @@ usage() {
   exit 2
 }
 
+variant="${PLUGIN_VARIANT:-}"
+if [ -n "$variant" ] && ! [[ "$variant" =~ ^[a-z][a-z0-9]*$ ]]; then
+  echo "plugin-tags: PLUGIN_VARIANT must be lowercase letters and digits, got '$variant'" >&2
+  exit 1
+fi
+prefix="${variant:+$variant-}"
+
 if [ "${1:-}" = "--check-release-ref" ]; then
   [ "$#" -eq 3 ] || usage
   ref="$2"
   version="$3"
-  if [ "$ref" != "v$version" ]; then
-    echo "plugin-tags: release tag '$ref' does not match the plugin crate version '$version' (expected 'v$version')" >&2
+  if [ "$ref" != "${prefix}v$version" ]; then
+    echo "plugin-tags: release tag '$ref' does not match the plugin crate version '$version' (expected '${prefix}v$version')" >&2
     exit 1
   fi
   exit 0
@@ -79,11 +92,11 @@ elif [ -n "$feature$os$arch" ]; then
 fi
 
 if [ "$channel" = release ]; then
-  base="$version"
-  alias_prefix="stable"
+  base="${prefix}$version"
+  alias_prefix="${prefix}stable"
 else
-  base="$version-dev.${sha:0:7}"
-  alias_prefix="latest"
+  base="${prefix}$version-dev.${sha:0:7}"
+  alias_prefix="${prefix}latest"
 fi
 
 if [ "$kind" = wasm ]; then

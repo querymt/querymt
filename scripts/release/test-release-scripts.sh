@@ -283,6 +283,32 @@ for channel in release main; do
 done
 expect_eq "no_unversioned_per_platform_tag" "" "$bad"
 
+# An experimental variant build prefixes every tag and never writes a regular one.
+var_index="$(PLUGIN_VARIANT=moecache pt main 0.6.0 "$SHA" native metal)"
+var_default="$(PLUGIN_VARIANT=moecache pt main 0.6.0 "$SHA" native default)"
+var_platform="$(PLUGIN_VARIANT=moecache pt main 0.6.0 "$SHA" native metal darwin arm64)"
+var_release="$(PLUGIN_VARIANT=moecache pt release 0.6.0 "$SHA" native default)"
+if has_tag "$var_index" moecache-0.6.0-dev.abc1234-metal && has_tag "$var_index" moecache-latest-metal \
+  && has_tag "$var_default" moecache-latest && has_tag "$var_default" moecache-0.6.0-dev.abc1234 \
+  && has_tag "$var_platform" moecache-0.6.0-dev.abc1234-darwin-arm64-metal \
+  && has_tag "$var_release" moecache-0.6.0 && has_tag "$var_release" moecache-stable \
+  && has_tag "$var_release" moecache-stable-default && has_tag "$var_release" moecache-0.6.0-default \
+  && ! printf '%s\n%s\n%s\n%s\n' "$var_index" "$var_default" "$var_platform" "$var_release" \
+    | grep -qvE '^moecache-'; then
+  pass "variant_build_tags_are_prefixed"
+else fail "variant_build_tags_are_prefixed: $var_index $var_default $var_platform $var_release"; fi
+if PLUGIN_VARIANT=moecache "$here/plugin-tags.sh" --check-release-ref moecache-v0.6.0 0.6.0 2>/dev/null \
+  && ! PLUGIN_VARIANT=moecache "$here/plugin-tags.sh" --check-release-ref v0.6.0 0.6.0 2>/dev/null \
+  && ! "$here/plugin-tags.sh" --check-release-ref moecache-v0.6.0 0.6.0 2>/dev/null; then
+  pass "variant_release_tag_names_the_variant"
+else fail "variant_release_tag_names_the_variant"; fi
+if PLUGIN_VARIANT="Bad-Name" "$here/plugin-tags.sh" main 0.6.0 "$SHA" wasm 2>/dev/null; then
+  fail "plugin-tags rejects a malformed variant"; else pass "plugin-tags rejects a malformed variant"; fi
+# Without a variant the tags are the regular ones, whatever the environment held before.
+if [ "$(PLUGIN_VARIANT= pt release 0.6.0 "$SHA" native metal)" = "$rel_index" ]; then
+  pass "empty variant leaves the tags alone"
+else fail "empty variant leaves the tags alone"; fi
+
 # Argument validation: a build never guesses a tag.
 if "$here/plugin-tags.sh" nightly 0.6.0 "$SHA" native metal 2>/dev/null; then
   fail "plugin-tags rejects an unknown channel"; else pass "plugin-tags rejects an unknown channel"; fi
