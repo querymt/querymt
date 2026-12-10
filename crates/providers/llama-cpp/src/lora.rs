@@ -225,6 +225,11 @@ pub(crate) struct Models<'a> {
     pub target: &'a Arc<LlamaModel>,
     pub draft: Option<&'a Arc<LlamaModel>>,
     pub loras: &'a LoraSet,
+    /// Releases the model's kept context. Set for a request that runs in a context of
+    /// its own: [`new_target_context`] calls it right before it allocates, so a request
+    /// refused before then (a prompt that does not fit, media too large for a batch)
+    /// leaves the kept context as it is, and two contexts are never alive.
+    pub release_kept: Option<&'a dyn Fn()>,
 }
 
 /// Create a generation context on the target model and apply the configured
@@ -244,6 +249,9 @@ pub(crate) fn new_target_context<'m>(
     samplers: Option<LlamaSampler>,
     lora_cfg: &[LoraAdapterConfig],
 ) -> Result<LlamaContext<'m>, TargetContextError> {
+    if let Some(release_kept) = models.release_kept {
+        release_kept();
+    }
     let mut ctx = match samplers {
         Some(sampler) => models
             .target

@@ -141,10 +141,13 @@ impl CliStreamState {
 }
 
 /// The usage log line. `input_tokens` counts only the prompt tokens a
-/// provider processed; `cache_read` the ones it reused, so the prompt size is
-/// their sum.
+/// provider processed, `cache_read` the ones it reused and `cache_write` the
+/// ones it wrote to a cache, so the prompt size is their sum.
 fn format_usage_line(usage: &querymt::Usage) -> String {
-    let prompt = usage.input_tokens.saturating_add(usage.cache_read);
+    let prompt = usage
+        .input_tokens
+        .saturating_add(usage.cache_read)
+        .saturating_add(usage.cache_write);
     let mut line = format!("Tokens usage (in/out): {}/{}", prompt, usage.output_tokens);
     if usage.cache_read > 0 {
         line.push_str(&format!(" ({} cached)", usage.cache_read));
@@ -466,6 +469,31 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(format_usage_line(&usage), "Tokens usage (in/out): 100/10");
+    }
+
+    #[test]
+    fn usage_line_counts_cache_writes_in_the_prompt() {
+        let usage = querymt::Usage {
+            input_tokens: 20,
+            output_tokens: 10,
+            cache_read: 300,
+            cache_write: 400,
+            ..Default::default()
+        };
+        assert_eq!(
+            format_usage_line(&usage),
+            "Tokens usage (in/out): 720/10 (300 cached)"
+        );
+        let written_only = querymt::Usage {
+            input_tokens: 20,
+            output_tokens: 10,
+            cache_write: 400,
+            ..Default::default()
+        };
+        assert_eq!(
+            format_usage_line(&written_only),
+            "Tokens usage (in/out): 420/10"
+        );
     }
 
     fn message(text: &str) -> ChatOutputItem {

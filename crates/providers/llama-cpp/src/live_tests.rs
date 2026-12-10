@@ -2,14 +2,20 @@
 //! `reuse-llama-cpp-context`). They are ignored and need a model:
 //!
 //! ```text
+//! # text only:
 //! QMT_RUN_LIVE_LLAMA_REUSE=1 QMT_LLAMA_REUSE_MODEL=/path/qwen35.gguf \
 //!   cargo nextest run -p qmt-llama-cpp --no-default-features --features native \
-//!   --run-ignored only --no-capture -E 'test(/live_reuse/)'
+//!   --run-ignored only --no-capture \
+//!   -E 'test(/live_reuse/) & !test(/live_reuse_speculative/)'
 //!
 //! # speculative decoding, a model with MTP tensors:
 //! QMT_RUN_LIVE_LLAMA_REUSE=1 QMT_LLAMA_REUSE_MTP_MODEL=/path/mtp.gguf \
-//!   cargo nextest run ... -E 'test(/live_reuse_speculative/)'
+//!   cargo nextest run -p qmt-llama-cpp --no-default-features --features native \
+//!   --run-ignored only --no-capture -E 'test(/live_reuse_speculative/)'
 //! ```
+//!
+//! With `QMT_RUN_LIVE_LLAMA_REUSE=1`, a selected test whose model variable is not
+//! set fails instead of passing without running.
 //!
 //! `QMT_LLAMA_REUSE_STRICT=1` turns a difference between the greedy runs with and
 //! without the cache into a failure; without it the difference is printed.
@@ -31,12 +37,11 @@ fn gate() -> bool {
     }
 }
 
-fn model(var: &str) -> Option<String> {
-    let value = std::env::var(var).ok();
-    if value.is_none() {
-        eprintln!("skipped: set {var} to a local GGUF");
-    }
-    value
+/// The model of an opted-in test. A missing variable fails the test: it was
+/// selected and opted in, so returning would report a pass without inference.
+fn model(var: &str) -> String {
+    std::env::var(var)
+        .unwrap_or_else(|_| panic!("QMT_RUN_LIVE_LLAMA_REUSE=1 is set: set {var} to a local GGUF"))
 }
 
 fn config(model: String, cache_prompt: bool, speculative: bool) -> LlamaCppConfig {
@@ -80,17 +85,50 @@ fn ask(provider: &LlamaCppProvider, messages: &[ChatMessage]) -> (String, Usage)
     )
 }
 
+/// The first request of a conversation.
+fn first_request() -> Vec<ChatMessage> {
+    vec![
+        ChatMessage::user().text(system_prompt()).build(),
+        ChatMessage::user()
+            .text("Name one prime number above 100.")
+            .build(),
+    ]
+}
+
+/// The next request, which carries the reply to the first.
+fn second_request(reply: &str) -> Vec<ChatMessage> {
+    let mut messages = first_request();
+    messages.push(ChatMessage::assistant().text(reply.to_owned()).build());
+    messages.push(ChatMessage::user().text("And one above 200.").build());
+    messages
+}
+
 /// The first request of a conversation and the next one, which carries the reply.
 fn conversation(provider: &LlamaCppProvider) -> [(String, Usage); 2] {
-    let system = ChatMessage::user().text(system_prompt()).build();
-    let q1 = ChatMessage::user()
-        .text("Name one prime number above 100.")
-        .build();
-    let first = ask(provider, &[system.clone(), q1.clone()]);
-    let reply = ChatMessage::assistant().text(first.0.clone()).build();
-    let q2 = ChatMessage::user().text("And one above 200.").build();
-    let second = ask(provider, &[system, q1, reply, q2]);
+    let first = ask(provider, &first_request());
+    let second = ask(provider, &second_request(&first.0));
     [first, second]
+}
+
+/// The second request of one transcript, on a provider with the cache warmed by the
+/// first request and on one without the cache: both see the same prompt.
+fn greedy_pair(model: &str, speculative: bool) -> [(String, Usage); 2] {
+    let cached =
+        LlamaCppProvider::new(config(model.to_owned(), true, speculative)).expect("provider");
+    let (reply, _) = ask(&cached, &first_request());
+    let second = second_request(&reply);
+    let with_cache = ask(&cached, &second);
+    drop(cached);
+
+    let plain =
+        LlamaCppProvider::new(config(model.to_owned(), false, speculative)).expect("provider");
+    let without_cache = ask(&plain, &second);
+    assert!(with_cache.1.cache_read > 0, "the cached run reuses");
+    assert_eq!(
+        without_cache.1.cache_read, 0,
+        "the control run reuses nothing"
+    );
+    [with_cache, without_cache]
 }
 
 /// Sizes of the checkpoints of the kept target context.
@@ -169,9 +207,7 @@ fn live_reuse_two_request_conversation() {
     if !gate() {
         return;
     }
-    let Some(model) = model("QMT_LLAMA_REUSE_MODEL") else {
-        return;
-    };
+    let model = model("QMT_LLAMA_REUSE_MODEL");
     let provider = LlamaCppProvider::new(config(model, true, false)).expect("provider");
     let [(_, first), (_, second)] = conversation(&provider);
     eprintln!("first:  {first:?}");
@@ -201,9 +237,7 @@ fn live_reuse_prompt_cache_turned_off() {
     if !gate() {
         return;
     }
-    let Some(model) = model("QMT_LLAMA_REUSE_MODEL") else {
-        return;
-    };
+    let model = model("QMT_LLAMA_REUSE_MODEL");
     let provider = LlamaCppProvider::new(config(model, false, false)).expect("provider");
     let [(_, first), (_, second)] = conversation(&provider);
     assert_eq!(first.cache_read, 0);
@@ -222,16 +256,8 @@ fn live_reuse_greedy_reply_matches_without_the_cache() {
     if !gate() {
         return;
     }
-    let Some(model) = model("QMT_LLAMA_REUSE_MODEL") else {
-        return;
-    };
-    let cached = LlamaCppProvider::new(config(model.clone(), true, false)).expect("provider");
-    let [_, (with_cache, usage)] = conversation(&cached);
-    assert!(usage.cache_read > 0);
-    drop(cached);
-
-    let plain = LlamaCppProvider::new(config(model, false, false)).expect("provider");
-    let [_, (without_cache, _)] = conversation(&plain);
+    let model = model("QMT_LLAMA_REUSE_MODEL");
+    let [(with_cache, _), (without_cache, _)] = greedy_pair(&model, false);
     compare("text", &with_cache, &without_cache);
 }
 
@@ -242,9 +268,7 @@ fn live_reuse_speculative_conversation() {
     if !gate() {
         return;
     }
-    let Some(model) = model("QMT_LLAMA_REUSE_MTP_MODEL") else {
-        return;
-    };
+    let model = model("QMT_LLAMA_REUSE_MTP_MODEL");
     let provider = LlamaCppProvider::new(config(model, true, true)).expect("provider");
     let [(_, first), (_, second)] = conversation(&provider);
     eprintln!("first:  {first:?}");
@@ -272,15 +296,7 @@ fn live_reuse_speculative_greedy_reply_matches_without_the_cache() {
     if !gate() {
         return;
     }
-    let Some(model) = model("QMT_LLAMA_REUSE_MTP_MODEL") else {
-        return;
-    };
-    let cached = LlamaCppProvider::new(config(model.clone(), true, true)).expect("provider");
-    let [_, (with_cache, usage)] = conversation(&cached);
-    assert!(usage.cache_read > 0);
-    drop(cached);
-
-    let plain = LlamaCppProvider::new(config(model, false, true)).expect("provider");
-    let [_, (without_cache, _)] = conversation(&plain);
+    let model = model("QMT_LLAMA_REUSE_MTP_MODEL");
+    let [(with_cache, _), (without_cache, _)] = greedy_pair(&model, true);
     compare("speculative", &with_cache, &without_cache);
 }

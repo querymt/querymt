@@ -6,6 +6,13 @@ Scenarios are in `specs/llama-cpp-context-reuse/spec.md` and are cited below as 
 cargo nextest run -p qmt-llama-cpp --no-default-features --features native -E 'test(/<name>/)'
 ```
 
+The usage-line tests and the ATIF test of task 5.2 are in other packages:
+
+```
+cargo nextest run -p querymt-cli -E 'test(/usage_line_/)'
+cargo nextest run -p querymt-agent-services -E 'test(/prompt_tokens_include_cache_read_and_cached_tokens_report_it/)'
+```
+
 Groups 1 to 5 are step 1 (requests without speculative decoding) and are complete on their own. Groups 6 and 7 are step 2 (speculative decoding).
 
 ## 1. Fork additions for step 1 (`llama-cpp-rs`)

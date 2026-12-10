@@ -29,6 +29,10 @@ pub(crate) trait PairParts {
     fn spec_state(&mut self) -> Result<Option<Vec<u8>>, String>;
     /// Restore the speculative state (`common_speculative_set_state`).
     fn set_spec_state(&mut self, data: &[u8]) -> Result<(), String>;
+    /// Put the speculative state back to that of a new pair, so a prompt processed
+    /// from the start does not carry state of the one before (for MTP, the hidden
+    /// row the head carries into the next prompt's first token).
+    fn reset_spec_state(&mut self);
 
     /// Decode a prompt batch in the target with an output at every position and sync
     /// the draft with it (the speculative object's `process`).
@@ -52,6 +56,8 @@ impl<P: PairParts> ContextOps for Pair<P> {
     fn clear(&mut self) {
         self.0.target_mut().clear();
         self.0.draft_mut().clear();
+        // A cleared pair processes its next prompt from the start, like a new one.
+        self.0.reset_spec_state();
     }
 
     fn seq_rm_from(&mut self, from: i32) -> bool {
@@ -148,6 +154,21 @@ pub(crate) fn finish_run<P: PairParts>(kept: &mut Kept<Pair<P>>) -> bool {
 /// The real pair: the speculative object, which owns the target and the draft context.
 pub(crate) struct SpecPair<'m> {
     pub(crate) spec: MtpSpeculative<'m>,
+    /// The speculative state of the pair when it was created.
+    initial_spec: Option<Vec<u8>>,
+}
+
+impl<'m> SpecPair<'m> {
+    pub(crate) fn new(mut spec: MtpSpeculative<'m>) -> Self {
+        let initial_spec = match spec.state() {
+            Ok(state) => state,
+            Err(err) => {
+                log::warn!("failed to read the initial speculative state: {err}");
+                None
+            }
+        };
+        Self { spec, initial_spec }
+    }
 }
 
 impl<'m> PairParts for SpecPair<'m> {
@@ -168,6 +189,13 @@ impl<'m> PairParts for SpecPair<'m> {
     }
     fn set_spec_state(&mut self, data: &[u8]) -> Result<(), String> {
         self.spec.set_state(data).map_err(|e| e.to_string())
+    }
+    fn reset_spec_state(&mut self) {
+        if let Some(initial) = &self.initial_spec
+            && let Err(err) = self.spec.set_state(initial)
+        {
+            log::warn!("failed to reset the speculative state: {err}");
+        }
     }
     fn process_prompt(&mut self, tokens: &[LlamaToken], first_pos: i32) -> Result<(), String> {
         let mut batch = LlamaBatch::new(tokens.len().max(1), 1);
@@ -201,6 +229,8 @@ pub(crate) mod fake {
         /// The speculative state last set.
         pub(crate) spec_set: Vec<Vec<u8>>,
         pub(crate) fail_spec_set: bool,
+        /// How many times the speculative state was reset to a new pair's.
+        pub(crate) spec_resets: usize,
     }
 
     impl FakeParts {
@@ -210,6 +240,7 @@ pub(crate) mod fake {
                 draft: FakeContext::new(can_rewind),
                 spec_set: Vec::new(),
                 fail_spec_set: false,
+                spec_resets: 0,
             }
         }
     }
@@ -236,6 +267,9 @@ pub(crate) mod fake {
             }
             self.spec_set.push(data.to_vec());
             Ok(())
+        }
+        fn reset_spec_state(&mut self) {
+            self.spec_resets += 1;
         }
         fn process_prompt(&mut self, tokens: &[LlamaToken], first_pos: i32) -> Result<(), String> {
             self.target.decode_prompt(tokens, first_pos, true)?;
@@ -401,6 +435,38 @@ mod tests {
         next.extend(toks(9_000..9_010));
         let done = run(&mut kept, &next, 2);
         assert_eq!((done.reused, done.processed), (102, 10));
+    }
+
+    /// A prompt that shares nothing with the kept one starts from a fresh speculative
+    /// state, while a usable checkpoint still restores all three states.
+    #[test]
+    fn an_unrelated_prompt_starts_from_a_fresh_speculative_state() {
+        let mut kept = pair(false);
+        run(&mut kept, &toks(0..200), 1);
+        round(&mut kept, 900, &[901], 1);
+        assert!(finish_run(&mut kept));
+        let before = kept.ctx.0.spec_resets;
+        run(&mut kept, &toks(10_000..10_100), 2);
+        assert!(
+            kept.ctx.0.spec_resets > before,
+            "the full prefill resets the speculative state"
+        );
+        assert!(kept.ctx.0.spec_set.is_empty(), "no checkpoint was restored");
+
+        // A prompt that shares its start resumes from a checkpoint: no reset.
+        round(&mut kept, 900, &[901], 1);
+        assert!(finish_run(&mut kept));
+        let before = kept.ctx.0.spec_resets;
+        let mut next = toks(10_000..10_100);
+        next.extend(toks(20_000..20_030));
+        let done = run(&mut kept, &next, 3);
+        assert!(done.reused > 0);
+        assert_eq!(kept.ctx.0.spec_resets, before);
+        assert_eq!(
+            kept.ctx.0.spec_set.len(),
+            1,
+            "the checkpoint's state is set"
+        );
     }
 
     #[test]

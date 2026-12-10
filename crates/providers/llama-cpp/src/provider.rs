@@ -628,9 +628,8 @@ fn missing_context_size_warning(
     };
     Some(format!(
         "No context size is set for {}: {reason}. The provider reports no context window. \
-         Plain requests use llama.cpp's 512-token default; tool requests and requests \
-         using speculative decoding (MTP) size their context to the prompt plus `max_tokens`, \
-         up to the model's trained size. Set `n_ctx` to choose a size.",
+         Each request sizes its context to the prompt plus `max_tokens`, up to the \
+         model's trained size. Set `n_ctx` to choose a size.",
         cfg.model
     ))
 }
@@ -868,6 +867,26 @@ pub(crate) struct LlamaCppProvider {
     pub(crate) worker: Arc<ModelWorker>,
 }
 
+/// Release the kept context of a model another model replaces. An idle worker releases
+/// it at once; a busy one releases it as soon as its current job ends, without waiting
+/// for another request on the old model.
+fn release_replaced_context(worker: Arc<crate::worker::Worker<ModelEnv>>) {
+    match worker.try_run(|slot, _| slot.release()) {
+        Ok(_) | Err(TryRunError::Gone) => {}
+        Err(TryRunError::Busy(release)) => {
+            // Queued behind the running job; the thread holds the worker until then.
+            let spawned = thread::Builder::new()
+                .name("llama-cpp-release-replaced".into())
+                .spawn(move || {
+                    let _ = worker.run(release);
+                });
+            if let Err(err) = spawned {
+                log::warn!("could not defer the release of the replaced kept context: {err}");
+            }
+        }
+    }
+}
+
 /// The job as the worker runs it: with the kept slot and without media (a request with
 /// media does not use the worker).
 fn on_worker<T, F>(
@@ -903,6 +922,7 @@ impl Dispatcher {
             target: &self.model,
             draft: self.mtp_model.as_ref(),
             loras: &self.loras,
+            release_kept: None,
         }
     }
 
@@ -943,8 +963,14 @@ impl Dispatcher {
     ) -> Result<T, LLMError> {
         if let Some(why) = bypass_reason(cfg, !media.bitmaps.is_empty()) {
             log::debug!("request does not use the kept context: {why:?}");
-            self.release_kept();
-            return job(self.models(), None, media);
+            // Released when the request creates its context, after its prompt and
+            // media were checked: a refused request leaves the kept context intact.
+            let release = || self.release_kept();
+            let models = Models {
+                release_kept: Some(&release),
+                ..self.models()
+            };
+            return job(models, None, media);
         }
         let Ok(worker) = self.worker.get() else {
             return job(self.models(), None, media);
@@ -988,6 +1014,7 @@ impl LlamaCppProvider {
             target: &self.model,
             draft: self.mtp_model.as_ref(),
             loras: &self.loras,
+            release_kept: None,
         }
     }
 
@@ -1191,21 +1218,21 @@ impl LlamaCppProvider {
         }
         let replaced_worker = guard.as_ref().map(|cached| Arc::clone(&cached.worker));
         drop(guard);
-        // Another model replaces the cached one: free its kept context now, so it does not
-        // hold device memory while the new model is fitted and loaded. A request still
-        // running on it keeps its context.
-        if let Some(worker) = replaced_worker.and_then(|w| w.peek()) {
-            let _ = worker.try_run(|slot, _| {
-                slot.release();
-            });
-        }
 
+        // Checked before the cached model's context is released: a request for a model
+        // that cannot be loaded leaves the cached one as it is.
         let model_path = key.model_path.as_path();
         if !model_path.exists() {
             return Err(LLMError::InvalidRequest(format!(
                 "Model path does not exist: {}",
                 model_path.display()
             )));
+        }
+        // Another model replaces the cached one: free its kept context now, so it does not
+        // hold device memory while the new model is fitted and loaded. A request still
+        // running on it keeps its context until it ends.
+        if let Some(worker) = replaced_worker.and_then(|w| w.peek()) {
+            release_replaced_context(worker);
         }
         let LoadedModels {
             model,
@@ -1528,6 +1555,11 @@ impl ChatProvider for LlamaCppProvider {
 
             thread::spawn(move || {
                 let _turn = hold_generation(gate.as_deref());
+                // The consumer may have gone while the request waited for its turn: it
+                // then does not run, and the kept context is not touched.
+                if tx.is_closed() {
+                    return;
+                }
                 let job_cfg = cfg.clone();
                 let job_tx = tx.clone();
                 match dispatcher.dispatch(
@@ -1580,6 +1612,10 @@ impl ChatProvider for LlamaCppProvider {
 
         thread::spawn(move || {
             let _turn = hold_generation(gate.as_deref());
+            // The consumer may have gone while the request waited for its turn.
+            if tx.is_closed() {
+                return;
+            }
             let job_cfg = cfg.clone();
             let job_tx = tx.clone();
             match dispatcher.dispatch(

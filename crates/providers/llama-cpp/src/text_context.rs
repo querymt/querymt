@@ -309,6 +309,8 @@ impl ModelEnv {
             target: &self.model,
             draft: self.mtp_model.as_ref(),
             loras: &self.loras,
+            // The worker's own requests use the kept slot.
+            release_kept: None,
         }
     }
 }

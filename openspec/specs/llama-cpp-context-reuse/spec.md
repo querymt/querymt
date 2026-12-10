@@ -69,7 +69,7 @@ Whatever was reused, when generation starts the context SHALL hold the request's
 - **THEN** generation starts from a context that holds the request's prompt and nothing after it
 
 ### Requirement: Models that cannot be rewound reuse from a checkpoint
-For a model whose context cannot drop the end of a sequence (recurrent, hybrid, and sliding-window models without `swa_full`), the provider SHALL take checkpoints while it processes a prompt and SHALL resume a later request from the newest checkpoint that lies at or before the shared prompt start. Without such a checkpoint the whole prompt SHALL be processed. Each prompt SHALL leave a checkpoint within `n_ubatch + 4` tokens of its end.
+For a model whose context cannot drop the end of a sequence (recurrent, hybrid, and sliding-window models without `swa_full`), the provider SHALL take checkpoints while it processes a prompt and SHALL resume a later request from the newest checkpoint that lies at or before the shared prompt start. Without such a checkpoint the whole prompt SHALL be processed. When checkpoints are enabled (`ctx_checkpoints > 0`) and the context's state can be saved, each prompt SHALL leave a checkpoint within `n_ubatch + 4` tokens of its end; a state that cannot be saved leaves the existing checkpoints as they are, and a later request without a usable checkpoint processes its whole prompt.
 
 #### Scenario: Hybrid model continues a conversation
 - **GIVEN** a hybrid model and a completed request with a prompt of 8,238 tokens

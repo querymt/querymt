@@ -178,7 +178,7 @@ pub(crate) fn run_mtp<'m>(
         };
         Ok((
             Kept::new(
-                Pair(SpecPair { spec }),
+                Pair(SpecPair::new(spec)),
                 caps,
                 n_batch as usize,
                 n_ubatch as usize,
@@ -233,6 +233,13 @@ pub(crate) fn run_mtp<'m>(
         stats.termination = GenerationTermination::ConsumerClosed;
         return Ok(stats);
     }
+    if cancelled() {
+        // The consumer went away after the prompt was processed: nothing is sampled,
+        // and the kept pair holds the prompt.
+        stats.termination = GenerationTermination::ConsumerClosed;
+        finish_run(kept);
+        return Ok(stats);
+    }
     let spec = &mut kept.ctx.0.spec;
     spec.begin(&tokens)
         .map_err(|e| LLMError::ProviderError(format!("MTP begin failed: {e}")))?;
@@ -251,6 +258,12 @@ pub(crate) fn run_mtp<'m>(
     let mut pending = sampler.sample(spec.target_context(), -1);
 
     'generate: while stats.output_tokens < max_tokens {
+        // Checked at every round, whether or not the callback had anything to send:
+        // no draft is made for a consumer that is gone. The committed prefix stays.
+        if cancelled() {
+            stats.termination = GenerationTermination::ConsumerClosed;
+            break;
+        }
         if model.vocab().is_eog(pending) {
             stats.termination = GenerationTermination::Eog;
             break;
@@ -261,6 +274,24 @@ pub(crate) fn run_mtp<'m>(
             break;
         }
         if stats.output_tokens >= max_tokens {
+            // The last token was delivered: both contexts process it, with no draft
+            // after it, so the kept pair holds the whole reply. It joins the kept
+            // tokens only once both have.
+            batch.clear();
+            batch
+                .add(pending, pending_position, &[SEQ_ID], true)
+                .map_err(|e| LLMError::ProviderError(e.to_string()))?;
+            spec.target_context_mut().decode(&mut batch).map_err(|e| {
+                LLMError::ProviderError(format!(
+                    "MTP final decode failed at position {pending_position}: {e}"
+                ))
+            })?;
+            spec.process(&batch).map_err(|e| {
+                LLMError::ProviderError(format!(
+                    "MTP final sync failed at position {pending_position}: {e}"
+                ))
+            })?;
+            kept.tokens.push(pending);
             break;
         }
 

@@ -243,22 +243,15 @@ fn common_prefix(a: &[LlamaToken], b: &[LlamaToken]) -> usize {
     a.iter().zip(b).take_while(|(x, y)| x == y).count()
 }
 
-/// Port of the server's `create_checkpoint`, with `n_tokens_start` the tokens the
-/// context holds before the batch is decoded.
-fn create_checkpoint<C: ContextOps>(
-    kept: &mut Kept<C>,
-    n_tokens_start: usize,
-    pos_min: i32,
-    pos_max: i32,
-    limit: usize,
-    task_id: u64,
-) {
-    // Evict checkpoints within min-step of a previous checkpoint, unless this request
-    // created them. Only when the list is full, otherwise short prompts keep just the
-    // oldest checkpoint.
+/// The server's checkpoint eviction, bringing the list down to `max_len`: first the
+/// checkpoints within min-step of a previous one, unless request `task_id` created
+/// them, then the oldest.
+fn evict_checkpoints<C: ContextOps>(kept: &mut Kept<C>, max_len: usize, task_id: u64) {
+    // Only when the list is full, otherwise short prompts keep just the oldest
+    // checkpoint.
     let mut last: i64 = -1;
     let mut i = 0;
-    while kept.checkpoints.len() + 1 >= limit && i < kept.checkpoints.len() {
+    while kept.checkpoints.len() >= max_len && i < kept.checkpoints.len() {
         let cur = &kept.checkpoints[i];
         if cur.id_task != task_id && last >= 0 && cur.n_tokens as i64 <= last + CHECKPOINT_MIN_STEP
         {
@@ -273,7 +266,7 @@ fn create_checkpoint<C: ContextOps>(
         i += 1;
     }
 
-    while kept.checkpoints.len() >= limit && !kept.checkpoints.is_empty() {
+    while kept.checkpoints.len() > max_len {
         let cur = kept.checkpoints.remove(0);
         log::debug!(
             "erasing old context checkpoint (n_tokens = {}, size = {} bytes)",
@@ -281,13 +274,32 @@ fn create_checkpoint<C: ContextOps>(
             C::state_size(&cur.data)
         );
     }
+}
+
+/// Port of the server's `create_checkpoint`, with `n_tokens_start` the tokens the
+/// context holds before the batch is decoded.
+///
+/// The state is saved before any checkpoint is evicted: when the save fails, the
+/// existing checkpoints, including one at the same `n_tokens`, stay usable.
+fn create_checkpoint<C: ContextOps>(
+    kept: &mut Kept<C>,
+    n_tokens_start: usize,
+    pos_min: i32,
+    pos_max: i32,
+    limit: usize,
+    task_id: u64,
+) {
+    let Some(data) = kept.ctx.save_state() else {
+        log::debug!("failed to save a context checkpoint at {n_tokens_start} tokens");
+        return;
+    };
+
+    // Room for the new checkpoint.
+    evict_checkpoints(kept, limit.saturating_sub(1), task_id);
 
     // Replace an existing checkpoint at the same n_tokens instead of appending a duplicate.
     kept.checkpoints.retain(|c| c.n_tokens != n_tokens_start);
 
-    let Some(data) = kept.ctx.save_state() else {
-        return;
-    };
     log::trace!(
         "created context checkpoint {} of {} (pos_min = {pos_min}, pos_max = {pos_max}, n_tokens = {n_tokens_start}, size = {} bytes)",
         kept.checkpoints.len() + 1,
@@ -324,6 +336,21 @@ pub(crate) fn prepare<C: ContextOps>(
     prompt: &[LlamaToken],
     opts: &PrepareOpts<'_>,
 ) -> Result<Prepared, PrepareError> {
+    // A consumer gone before anything changed leaves the kept context as it is.
+    if (opts.cancelled)() {
+        return Ok(Prepared {
+            reused: 0,
+            processed: 0,
+            cancelled: true,
+        });
+    }
+
+    // A kept context reused under a lower `ctx_checkpoints` keeps no more than the
+    // current limit. The live state is untouched, so a shared prefix is still reused.
+    if kept.checkpoints.len() > opts.ctx_checkpoints {
+        evict_checkpoints(kept, opts.ctx_checkpoints, opts.task_id);
+    }
+
     let n_tokens = prompt.len();
 
     // Tokens shared with the kept tokens.
@@ -544,6 +571,8 @@ pub(crate) mod fake {
         pub(crate) fail_decode_at: Option<usize>,
         /// Refuse to restore a state.
         pub(crate) fail_restore: bool,
+        /// Refuse to save a state.
+        pub(crate) fail_save: bool,
         pub(crate) shared: Rc<Shared>,
     }
 
@@ -554,6 +583,7 @@ pub(crate) mod fake {
                 can_rewind,
                 fail_decode_at: None,
                 fail_restore: false,
+                fail_save: false,
                 shared: Rc::default(),
             }
         }
@@ -625,7 +655,7 @@ pub(crate) mod fake {
 
         fn save_state(&mut self) -> Option<Vec<u8>> {
             self.record(Call::Save);
-            Some(encode(&self.tokens))
+            (!self.fail_save).then(|| encode(&self.tokens))
         }
 
         fn state_size(state: &Vec<u8>) -> usize {
@@ -968,6 +998,98 @@ mod tests {
         assert!(at.len() <= 4);
         assert_eq!(at.last(), Some(&90), "the new one is kept");
         assert_eq!(at.first(), Some(&10), "the first is kept");
+    }
+
+    /// A failed save keeps the checkpoints there were, including one at the same
+    /// position and the oldest one of a full list.
+    #[test]
+    fn a_failed_save_keeps_the_existing_checkpoints() {
+        let mut kept = hybrid();
+        kept.ctx.tokens = toks(0..40_000);
+        for n in [1_000, 10_000, 20_000, 30_000] {
+            kept.checkpoints.push(checkpoint_at(n, 1));
+        }
+        kept.ctx.fail_save = true;
+        create_checkpoint(&mut kept, 30_000, 29_999, 29_999, 4, 2);
+        let at: Vec<usize> = kept.checkpoints.iter().map(|c| c.n_tokens).collect();
+        assert_eq!(at, [1_000, 10_000, 20_000, 30_000]);
+
+        // The save succeeds: the one at the same position is replaced.
+        kept.ctx.fail_save = false;
+        create_checkpoint(&mut kept, 30_000, 29_999, 29_999, 4, 2);
+        let at: Vec<usize> = kept.checkpoints.iter().map(|c| c.n_tokens).collect();
+        assert_eq!(at, [10_000, 20_000, 30_000]);
+        assert_eq!(kept.checkpoints.last().unwrap().id_task, 2);
+    }
+
+    /// A kept context reused with `ctx_checkpoints = 0` drops its checkpoints and still
+    /// reuses its live state.
+    #[test]
+    fn a_lower_checkpoint_limit_applies_to_a_reused_context() {
+        let mut kept = rewindable();
+        let first = toks(0..200);
+        run(&mut kept, &first, 32, 1);
+        kept.checkpoints.push(checkpoint_at(100, 1));
+        kept.checkpoints.push(checkpoint_at(150, 1));
+        let next = toks(0..250);
+        let done = run(&mut kept, &next, 0, 2);
+        assert!(kept.checkpoints.is_empty(), "the limit of zero keeps none");
+        assert_eq!(done.reused, 200, "the live state is still reused");
+
+        // A positive limit evicts the oldest.
+        let mut kept = hybrid();
+        kept.ctx.tokens = toks(0..40_000);
+        kept.tokens = kept.ctx.tokens.clone();
+        for n in [1_000, 10_000, 20_000, 30_000] {
+            kept.checkpoints.push(checkpoint_at(n, 1));
+        }
+        let cancel = || true;
+        let opts = PrepareOpts {
+            ctx_checkpoints: 2,
+            task_id: 2,
+            cancelled: &cancel,
+        };
+        // Cancelled at once: nothing changes but the limit.
+        let _ = prepare(&mut kept, &toks(0..40_000), &opts).unwrap();
+        assert_eq!(
+            kept.checkpoints.len(),
+            4,
+            "a cancelled request changes nothing"
+        );
+        let opts = PrepareOpts {
+            ctx_checkpoints: 2,
+            task_id: 2,
+            cancelled: &never,
+        };
+        let _ = prepare(&mut kept, &toks(0..40_001), &opts).unwrap();
+        let at: Vec<usize> = kept.checkpoints.iter().map(|c| c.n_tokens).collect();
+        assert!(at.len() <= 2, "{at:?}");
+        assert!(!at.contains(&1_000), "the oldest goes first: {at:?}");
+    }
+
+    /// A consumer that is gone before preparation starts leaves the kept context as
+    /// it is.
+    #[test]
+    fn stream_dropped_before_preparation_changes_nothing() {
+        let mut kept = hybrid();
+        let first = toks(0..200);
+        run(&mut kept, &first, 32, 1);
+        let checkpoints = kept.checkpoints.len();
+        let calls = kept.ctx.calls().len();
+        let gone = || true;
+        let opts = PrepareOpts {
+            ctx_checkpoints: 32,
+            task_id: 2,
+            cancelled: &gone,
+        };
+        // A prompt that shares only the start would otherwise cut the kept tokens.
+        let done = prepare(&mut kept, &toks(0..50), &opts).unwrap();
+        assert!(done.cancelled);
+        assert_eq!((done.reused, done.processed), (0, 0));
+        assert_eq!(kept.tokens, first);
+        assert_eq!(kept.ctx.tokens, first);
+        assert_eq!(kept.checkpoints.len(), checkpoints);
+        assert_eq!(kept.ctx.calls().len(), calls, "no call reached the context");
     }
 
     /// reuse / Checkpoint limit of zero

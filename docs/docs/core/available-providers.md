@@ -474,7 +474,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 | Option | Type | Description |
 |---|---|---|
 | `model` | string | Local GGUF path, a Hugging Face file `owner/repo:path/file.gguf`, or a Hugging Face quantization tag `owner/repo:Q4_K_M`. See [Model references](#model-references) |
-| `n_ctx` | integer | Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (`fit = false`, or `n_gpu_layers`, a device placement option or a `speculative.model` sidecar is set), generation uses llama.cpp's 512-token default and the load logs a warning. The window the provider reports to the agent is the configured or fitted size |
+| `n_ctx` | integer | Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (`fit = false`, or `n_gpu_layers`, a device placement option or a `speculative.model` sidecar is set), the load logs a warning and each request sizes its context to the prompt plus `max_tokens`, up to the model's trained size. The window the provider reports to the agent is the configured or fitted size |
 | `n_gpu_layers` | integer | Layers to offload to GPU. `0` = CPU only, `99` = all layers |
 | `flash_attention` | string | `"auto"` \| `"enabled"` \| `"disabled"` |
 | `kv_cache_type_k` | string | KV cache key quantization: `"f16"`, `"q8_0"`, `"q4_0"` |

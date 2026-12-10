@@ -1,12 +1,13 @@
 use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
-use crate::context::{ContextSettings, estimate_context_memory};
-use crate::generation::acquire_text_context;
+use crate::context::ContextSettings;
+use crate::generation::{
+    acquire_text_context, check_media_chunks, context_creation_error, tokenize_media,
+};
 use crate::lora::{Models, new_target_context};
 use crate::multimodal::MediaInputs;
 use crate::text_context::{Holder, TargetSlot};
 use llama_cpp_2::context::params::LlamaContextParams;
-use llama_cpp_2::mtmd::{MtmdBitmap, MtmdInputChunkType, MtmdInputText};
 use querymt::error::LLMError;
 use std::num::NonZeroU32;
 
@@ -58,22 +59,12 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
     let backend = llama_backend()?;
 
     if let Some(mm_ctx) = mm_ctx.filter(|_| !bitmaps.is_empty()) {
-        // Requests with media are processed whole in a context of their own. The kept
-        // context is released first, so two are never alive.
-        if let Some(slot) = slot {
-            slot.release();
-        }
-        // Multimodal path: tokenize first so n_ctx autosizing is based on true input size.
-        let input_text = MtmdInputText {
-            text: prompt.to_string(),
-            add_special: cfg.add_bos.unwrap_or(true),
-            parse_special: true,
-        };
-        let bitmap_refs: Vec<&MtmdBitmap> = bitmaps.iter().collect();
+        // Requests with media are processed whole in a context of their own. The prompt
+        // is tokenized and checked first (so n_ctx autosizing is based on the true input
+        // size, and a refused request leaves the kept context alone); the kept context
+        // is released right before the new one is created, so two are never alive.
         let mut mm_ctx = mm_ctx.lock()?;
-        let chunks = mm_ctx
-            .tokenize(input_text, &bitmap_refs)
-            .map_err(|e| LLMError::ProviderError(format!("MTMD tokenization failed: {}", e)))?;
+        let chunks = tokenize_media(&mm_ctx, prompt, cfg, bitmaps)?;
 
         let (input_tokens, n_len_total, n_ctx) = prefill_bounds(
             chunks.total_tokens(),
@@ -85,6 +76,7 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
         let settings = ContextSettings::from_config(cfg);
         let n_batch = settings.n_batch(n_ctx.get());
         let n_ubatch = settings.n_ubatch(n_batch, true);
+        check_media_chunks(&chunks, n_ubatch as usize)?;
 
         let mut ctx_params = LlamaContextParams::default();
         ctx_params = ctx_params.with_n_ctx(Some(n_ctx));
@@ -98,38 +90,15 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
         }
         ctx_params = settings.apply(ctx_params)?;
 
+        if let Some(slot) = slot {
+            slot.release();
+        }
         let mut ctx =
             new_target_context(models, &backend, ctx_params, None, &cfg.lora).map_err(|err| {
-                err.into_llm_error(|e| {
-                    let est = estimate_context_memory(model, cfg, n_ctx.get());
-                    LLMError::ProviderError(format!(
-                        "Failed to create context (n_ctx={}): {}. {}\n\
-                         Try reducing n_ctx or using KV cache quantization.",
-                        n_ctx.get(),
-                        e,
-                        est.summary()
-                    ))
-                })
+                err.into_llm_error(|e| context_creation_error(model, cfg, n_ctx.get(), e))
             })?;
 
         check_context_fit(n_len_total.cast_unsigned(), ctx.n_ctx())?;
-
-        // Vision models decode media chunks non-causally, which requires each media
-        // chunk to fit in a single physical micro-batch.
-        let n_ubatch = settings.n_ubatch(n_batch, true) as usize;
-        for i in 0..chunks.len() {
-            if let Some(chunk) = chunks.get(i)
-                && chunk.chunk_type() != MtmdInputChunkType::Text
-            {
-                let media_tokens = chunk.n_tokens();
-                if media_tokens > n_ubatch {
-                    return Err(LLMError::InvalidRequest(format!(
-                        "Image produces {media_tokens} tokens but n_ubatch is {n_ubatch}. \
-                         Increase n_batch/n_ubatch or use a lower-resolution image."
-                    )));
-                }
-            }
-        }
 
         let n_past = chunks
             .eval_chunks(&mut mm_ctx, &mut ctx, 0, 0, n_batch as i32, true)
@@ -199,7 +168,7 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
 }
 
 // Both tokenizers feed this check before allocating a native context.
-fn prefill_bounds(
+pub(crate) fn prefill_bounds(
     input: usize,
     output: u32,
     configured_ctx: Option<u32>,

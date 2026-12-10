@@ -2,23 +2,25 @@ use crate::backend::llama_backend;
 use crate::chat_format::ParsedDelta;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::LlamaCppConfig;
-use crate::context::{ContextSettings, DEFAULT_N_BATCH_CAP, estimate_context_memory};
+use crate::context::{ContextSettings, estimate_context_memory};
 use crate::lora::{Models, new_target_context};
 use crate::messages;
 use crate::multimodal::MediaInputs;
 use crate::response::{GeneratedText, GenerationTermination};
 use crate::text_context::{Holder, TargetSlot, TextContext, TextRequest, acquire_text};
+use crate::tools::prefill::prefill_bounds;
 use crate::tools::sampler::{SamplingParams, build_fallback_sampler, build_standard_sampler};
 use futures::channel::mpsc;
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
-use llama_cpp_2::mtmd::{MtmdBitmap, MtmdInputChunkType, MtmdInputText};
+use llama_cpp_2::mtmd::{
+    MtmdBitmap, MtmdContext, MtmdInputChunkType, MtmdInputChunks, MtmdInputText,
+};
 use querymt::Usage;
 use querymt::chat::ChatMessage;
 use querymt::error::LLMError;
 use std::collections::HashSet;
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 /// Build a prompt from chat messages using optional chat template.
@@ -213,6 +215,147 @@ fn preserved_token_set(
     preserved
 }
 
+/// The parameters of a context for one request.
+pub(crate) struct RequestContext {
+    pub(crate) params: LlamaContextParams,
+    pub(crate) n_ctx: u32,
+    pub(crate) n_batch: u32,
+}
+
+/// Size a context for a prompt of `input` tokens and `max_tokens`: the configured
+/// `n_ctx`, which must hold both, or else the request's size capped by the model's
+/// trained size, as tool prefill does. A kept context that is already large enough
+/// is reused regardless (see [`crate::slot::Slot::acquire`]).
+pub(crate) fn request_context(
+    cfg: &LlamaCppConfig,
+    model: &LlamaModel,
+    settings: &ContextSettings,
+    input: usize,
+    max_tokens: u32,
+    has_multimodal: bool,
+) -> Result<RequestContext, LLMError> {
+    let (_, _, n_ctx) = prefill_bounds(input, max_tokens, cfg.n_ctx, model.n_ctx_train())?;
+    let n_batch = settings.n_batch(n_ctx.get());
+    let n_ubatch = settings.n_ubatch(n_batch, has_multimodal);
+    let mut params = LlamaContextParams::default()
+        .with_n_ctx(Some(n_ctx))
+        .with_n_batch(n_batch)
+        .with_n_ubatch(n_ubatch);
+    if let Some(n_threads) = cfg.n_threads {
+        params = params.with_n_threads(n_threads);
+    }
+    if let Some(n_threads_batch) = cfg.n_threads_batch {
+        params = params.with_n_threads_batch(n_threads_batch);
+    }
+    Ok(RequestContext {
+        params: settings.apply(params)?,
+        n_ctx: n_ctx.get(),
+        n_batch,
+    })
+}
+
+/// Tokenize a text prompt; an empty result is refused.
+fn tokenize_text(
+    model: &LlamaModel,
+    cfg: &LlamaCppConfig,
+    prompt: &str,
+) -> Result<Vec<llama_cpp_2::token::LlamaToken>, LLMError> {
+    let tokens = model
+        .vocab()
+        .tokenize(prompt.as_bytes(), cfg.add_bos.unwrap_or(true), true);
+    if tokens.is_empty() {
+        return Err(LLMError::InvalidRequest(
+            "Prompt tokenization resulted in an empty sequence".into(),
+        ));
+    }
+    Ok(tokens)
+}
+
+/// Tokenize a prompt with media markers and its bitmaps.
+pub(crate) fn tokenize_media(
+    mm_ctx: &MtmdContext,
+    prompt: &str,
+    cfg: &LlamaCppConfig,
+    bitmaps: &[MtmdBitmap],
+) -> Result<MtmdInputChunks, LLMError> {
+    let input_text = MtmdInputText {
+        text: prompt.to_string(),
+        add_special: cfg.add_bos.unwrap_or(true),
+        parse_special: true,
+    };
+    let bitmap_refs: Vec<&MtmdBitmap> = bitmaps.iter().collect();
+    mm_ctx
+        .tokenize(input_text, &bitmap_refs)
+        .map_err(|e| LLMError::ProviderError(format!("MTMD tokenization failed: {}", e)))
+}
+
+/// Vision models (Qwen-VL, LLaVA, etc.) decode media chunks with non-causal
+/// attention, which requires each media chunk to fit in one physical micro-batch.
+pub(crate) fn check_media_chunks(
+    chunks: &MtmdInputChunks,
+    n_ubatch: usize,
+) -> Result<(), LLMError> {
+    for i in 0..chunks.len() {
+        if let Some(chunk) = chunks.get(i)
+            && chunk.chunk_type() != MtmdInputChunkType::Text
+        {
+            let media_tokens = chunk.n_tokens();
+            if media_tokens > n_ubatch {
+                return Err(LLMError::InvalidRequest(format!(
+                    "Image produces {media_tokens} tokens but n_ubatch is {n_ubatch}. \
+                     Increase n_batch/n_ubatch or use a lower-resolution image."
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The error of a context that could not be created, with a memory estimate.
+pub(crate) fn context_creation_error(
+    model: &Arc<LlamaModel>,
+    cfg: &LlamaCppConfig,
+    n_ctx: u32,
+    e: llama_cpp_2::LlamaContextLoadError,
+) -> LLMError {
+    let est = estimate_context_memory(model, cfg, n_ctx);
+    LLMError::ProviderError(format!(
+        "Failed to create context (n_ctx={n_ctx}): {e}. {}\n\
+         Try reducing n_ctx or using KV cache quantization.",
+        est.summary()
+    ))
+}
+
+/// Decode a whole prompt in batches of `n_batch`, with the logits of its last token.
+fn decode_prompt_tokens(
+    ctx: &mut llama_cpp_2::context::LlamaContext<'_>,
+    tokens: &[llama_cpp_2::token::LlamaToken],
+    n_batch: usize,
+    model: &Arc<LlamaModel>,
+    cfg: &LlamaCppConfig,
+) -> Result<(), LLMError> {
+    let n_ctx = ctx.n_ctx();
+    let mut batch = LlamaBatch::new(n_batch, 1);
+    let last_index = tokens.len().saturating_sub(1);
+    for chunk_start in (0..tokens.len()).step_by(n_batch.max(1)) {
+        batch.clear();
+        let chunk_end = (chunk_start + n_batch).min(tokens.len());
+        for (i, &token) in tokens.iter().enumerate().take(chunk_end).skip(chunk_start) {
+            batch
+                .add(token, i as i32, &[0], i == last_index)
+                .map_err(|e| LLMError::ProviderError(e.to_string()))?;
+        }
+        ctx.decode(&mut batch).map_err(|e| {
+            let est = estimate_context_memory(model, cfg, n_ctx);
+            LLMError::ProviderError(format!(
+                "Failed to decode prompt batch (n_ctx={n_ctx}): {e}. {}",
+                est.summary()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 /// Get a context that holds `tokens` for the text paths: the kept context prepared for
 /// them, or a context of their own when there is no `slot`. Errors are worded like the
 /// context creation and prompt decoding they replace.
@@ -378,34 +521,8 @@ fn generate_inner<'a, 'm>(
     }
 
     let settings = ContextSettings::from_config(cfg);
-    let mut ctx_params = LlamaContextParams::default();
-    let effective_n_ctx;
-    let effective_n_batch;
-    if let Some(n_ctx) = cfg.n_ctx {
-        let n_ctx = NonZeroU32::new(n_ctx)
-            .ok_or_else(|| LLMError::InvalidRequest("n_ctx must be greater than zero".into()))?;
-        let n_batch = settings.n_batch(n_ctx.get());
-        let n_ubatch = settings.n_ubatch(n_batch, mm_ctx.is_some());
-        ctx_params = ctx_params.with_n_ctx(Some(n_ctx));
-        ctx_params = ctx_params.with_n_batch(n_batch);
-        ctx_params = ctx_params.with_n_ubatch(n_ubatch);
-        effective_n_ctx = n_ctx.get();
-        effective_n_batch = n_batch;
-    } else {
-        effective_n_ctx = 0; // will use llama.cpp default
-        effective_n_batch = DEFAULT_N_BATCH_CAP;
-    }
-    if let Some(n_threads) = cfg.n_threads {
-        ctx_params = ctx_params.with_n_threads(n_threads);
-    }
-    if let Some(n_threads_batch) = cfg.n_threads_batch {
-        ctx_params = ctx_params.with_n_threads_batch(n_threads_batch);
-    }
-    ctx_params = settings.apply(ctx_params)?;
-
     let sampling_params = SamplingParams::from_config(cfg, temperature);
     let backend_sampling = cfg.backend_sampling.unwrap_or(false);
-    let samplers = backend_sampling.then(|| build_standard_sampler(model, &sampling_params));
     let media_run = mm_ctx.is_some() && !bitmaps.is_empty();
     let n_batch: usize;
     let n_past: i32;
@@ -415,184 +532,82 @@ fn generate_inner<'a, 'm>(
 
     if media_run || backend_sampling {
         // Requests the prompt cache does not cover are processed whole in a context
-        // of their own. The kept context is released first, so two are never alive.
+        // of their own. The prompt is tokenized and checked first: the context is
+        // sized from it, and a refused request leaves the kept context alone. The
+        // kept context is released right before the new one is created, so two are
+        // never alive.
+        let mut mm_guard = match mm_ctx.filter(|_| media_run) {
+            Some(mm_ctx) => Some(mm_ctx.lock()?),
+            None => None,
+        };
+        let (chunks, tokens) = match mm_guard.as_deref() {
+            Some(mm) => (Some(tokenize_media(mm, prompt, cfg, bitmaps)?), Vec::new()),
+            None => (None, tokenize_text(model, cfg, prompt)?),
+        };
+        let total_tokens = chunks
+            .as_ref()
+            .map_or(tokens.len(), |chunks| chunks.total_tokens());
+
+        // Early exit for max_tokens=0
+        if max_tokens == 0 {
+            return Ok(GeneratedText {
+                text: String::new(),
+                usage: Usage {
+                    input_tokens: total_tokens as u32,
+                    output_tokens: 0,
+                    cache_read: 0,
+                    cache_write: 0,
+                    reasoning_tokens: 0,
+                    cache_write_tiers: None,
+                },
+                termination: GenerationTermination::MaxTokens,
+            });
+        }
+
+        let own = request_context(
+            cfg,
+            model,
+            &settings,
+            total_tokens,
+            max_tokens,
+            mm_ctx.is_some(),
+        )?;
+        if let Some(chunks) = &chunks {
+            check_media_chunks(chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
+        }
         if let Some(slot) = slot {
             slot.release();
         }
-        let mut ctx = new_target_context(models, &backend, ctx_params, samplers, &cfg.lora).map_err(
-        |err| {
-            err.into_llm_error(|e| {
-                let n = if effective_n_ctx > 0 {
-                    effective_n_ctx
-                } else {
-                    512
-                };
-                let est = estimate_context_memory(model, cfg, n);
-                LLMError::ProviderError(format!(
-                    "Failed to create context: {}. {}\nTry reducing n_ctx or using KV cache quantization.",
-                    e,
-                    est.summary()
-                ))
-            })
-        },
-    )?;
+        let samplers = backend_sampling.then(|| build_standard_sampler(model, &sampling_params));
+        let mut ctx = new_target_context(models, &backend, own.params, samplers, &cfg.lora)
+            .map_err(|err| {
+                err.into_llm_error(|e| context_creation_error(model, cfg, own.n_ctx, e))
+            })?;
 
-        let n_ctx_total_old = ctx.n_ctx() as i32;
-        let n_batch_old = settings.n_batch(n_ctx_total_old as u32);
-
-        // UNIFIED TOKENIZATION AND EVALUATION
-        let (n_past_old, input_tokens_old) = if let Some(mm_ctx) =
-            mm_ctx.filter(|_| !bitmaps.is_empty())
-        {
-            // Multimodal path: use MTMD tokenization
-            let input_text = MtmdInputText {
-                text: prompt.to_string(),
-                add_special: cfg.add_bos.unwrap_or(true),
-                parse_special: true,
-            };
-
-            let bitmap_refs: Vec<&MtmdBitmap> = bitmaps.iter().collect();
-            let mut mm_ctx = mm_ctx.lock()?;
-            let chunks = mm_ctx
-                .tokenize(input_text, &bitmap_refs)
-                .map_err(|e| LLMError::ProviderError(format!("MTMD tokenization failed: {}", e)))?;
-
-            let total_tokens = chunks.total_tokens();
-
-            // Validate that each media chunk fits within n_ubatch.
-            // Vision models (Qwen-VL, LLaVA, etc.) use non-causal attention for
-            // image decoding, requiring all image tokens in a single ubatch.
-            let n_ubatch = settings.n_ubatch(effective_n_batch, true) as usize;
-            for i in 0..chunks.len() {
-                if let Some(chunk) = chunks.get(i)
-                    && chunk.chunk_type() != MtmdInputChunkType::Text
-                {
-                    let img_tokens = chunk.n_tokens();
-                    if img_tokens > n_ubatch {
-                        return Err(LLMError::InvalidRequest(format!(
-                            "Image produces {img_tokens} tokens but n_ubatch is {n_ubatch}. \
-                         Increase n_batch/n_ubatch or use a lower-resolution image."
-                        )));
-                    }
-                }
-            }
-
-            // Early exit for max_tokens=0
-            if max_tokens == 0 {
-                return Ok(GeneratedText {
-                    text: String::new(),
-                    usage: Usage {
-                        input_tokens: total_tokens as u32,
-                        output_tokens: 0,
-                        cache_read: 0,
-                        cache_write: 0,
-                        reasoning_tokens: 0,
-                        cache_write_tiers: None,
-                    },
-                    termination: GenerationTermination::MaxTokens,
-                });
-            }
-
-            // Check if we fit in context
-            let n_len_total = total_tokens as i32 + max_tokens as i32;
-            if n_len_total > n_ctx_total_old {
-                return Err(LLMError::InvalidRequest(format!(
-                    "Prompt + max_tokens ({}) exceeds context window ({})",
-                    n_len_total, n_ctx_total_old
-                )));
-            }
-
-            // Evaluate chunks (handles both text and image encoding)
-            let n_past = chunks
+        // Evaluate the prompt (text and media encoding).
+        let n_past_own = match (&chunks, mm_guard.as_deref_mut()) {
+            (Some(chunks), Some(mm)) => chunks
                 .eval_chunks(
-                    &mut mm_ctx,
+                    mm,
                     &mut ctx,
                     0, // n_past starts at 0
                     0, // seq_id
-                    n_batch_old as i32,
+                    own.n_batch as i32,
                     true, // logits_last
                 )
-                .map_err(|e| LLMError::ProviderError(format!("MTMD evaluation failed: {}", e)))?;
-
-            (n_past, total_tokens)
-        } else {
-            // Text-only path: standard tokenization
-            let add_bos = cfg.add_bos.unwrap_or(true);
-            let tokens = model.vocab().tokenize(prompt.as_bytes(), add_bos, true);
-
-            if tokens.is_empty() {
-                return Err(LLMError::InvalidRequest(
-                    "Prompt tokenization resulted in an empty sequence".into(),
-                ));
+                .map_err(|e| LLMError::ProviderError(format!("MTMD evaluation failed: {}", e)))?,
+            _ => {
+                decode_prompt_tokens(&mut ctx, &tokens, own.n_batch as usize, model, cfg)?;
+                tokens.len() as i32
             }
-
-            let input_tokens = tokens.len();
-
-            // Early exit for max_tokens=0
-            if max_tokens == 0 {
-                return Ok(GeneratedText {
-                    text: String::new(),
-                    usage: Usage {
-                        input_tokens: input_tokens as u32,
-                        output_tokens: 0,
-                        cache_read: 0,
-                        cache_write: 0,
-                        reasoning_tokens: 0,
-                        cache_write_tiers: None,
-                    },
-                    termination: GenerationTermination::MaxTokens,
-                });
-            }
-
-            // Check if we fit in context
-            let n_len_total = tokens.len() as i32 + max_tokens as i32;
-            if n_len_total > n_ctx_total_old {
-                return Err(LLMError::InvalidRequest(format!(
-                    "Prompt + max_tokens ({}) exceeds context window ({})",
-                    n_len_total, n_ctx_total_old
-                )));
-            }
-
-            // Decode prompt in chunks (standard batched decode)
-            let mut batch = LlamaBatch::new(n_batch_old as usize, 1);
-            let last_index = tokens.len().saturating_sub(1);
-
-            for chunk_start in (0..tokens.len()).step_by(n_batch_old as usize) {
-                batch.clear();
-                let chunk_end = (chunk_start + n_batch_old as usize).min(tokens.len());
-                for (i, &token) in tokens.iter().enumerate().take(chunk_end).skip(chunk_start) {
-                    let is_last = i == last_index;
-                    batch
-                        .add(token, i as i32, &[0], is_last)
-                        .map_err(|e| LLMError::ProviderError(e.to_string()))?;
-                }
-                ctx.decode(&mut batch).map_err(|e| {
-                    let est = estimate_context_memory(model, cfg, n_ctx_total_old as u32);
-                    LLMError::ProviderError(format!(
-                        "Failed to decode prompt batch (n_ctx={}): {}. {}",
-                        n_ctx_total_old,
-                        e,
-                        est.summary()
-                    ))
-                })?;
-            }
-
-            (tokens.len() as i32, input_tokens)
         };
-        let (past, input) = (n_past_old, input_tokens_old);
-        n_batch = n_batch_old as usize;
-        n_past = past;
-        input_tokens = input;
+        n_batch = own.n_batch as usize;
+        n_past = n_past_own;
+        input_tokens = total_tokens;
         cache_read = 0;
         holder = Holder::own(ctx);
     } else {
-        let add_bos = cfg.add_bos.unwrap_or(true);
-        let tokens = model.vocab().tokenize(prompt.as_bytes(), add_bos, true);
-        if tokens.is_empty() {
-            return Err(LLMError::InvalidRequest(
-                "Prompt tokenization resulted in an empty sequence".into(),
-            ));
-        }
+        let tokens = tokenize_text(model, cfg, prompt)?;
         // Early exit for max_tokens=0
         if max_tokens == 0 {
             return Ok(GeneratedText {
@@ -608,12 +623,20 @@ fn generate_inner<'a, 'm>(
                 termination: GenerationTermination::MaxTokens,
             });
         }
+        let own = request_context(
+            cfg,
+            model,
+            &settings,
+            tokens.len(),
+            max_tokens,
+            mm_ctx.is_some(),
+        )?;
         let text = acquire_text_context(
             models,
             cfg,
             &backend,
-            ctx_params,
-            effective_n_ctx,
+            own.params,
+            own.n_ctx,
             &tokens,
             max_tokens,
             slot,
@@ -806,31 +829,6 @@ fn generate_streaming_inner<'a, 'm>(
     }
 
     let settings = ContextSettings::from_config(cfg);
-    let mut ctx_params = LlamaContextParams::default();
-    let effective_n_ctx;
-    let effective_n_batch;
-    if let Some(n_ctx) = cfg.n_ctx {
-        let n_ctx = NonZeroU32::new(n_ctx)
-            .ok_or_else(|| LLMError::InvalidRequest("n_ctx must be greater than zero".into()))?;
-        let n_batch = settings.n_batch(n_ctx.get());
-        let n_ubatch = settings.n_ubatch(n_batch, mm_ctx.is_some());
-        ctx_params = ctx_params.with_n_ctx(Some(n_ctx));
-        ctx_params = ctx_params.with_n_batch(n_batch);
-        ctx_params = ctx_params.with_n_ubatch(n_ubatch);
-        effective_n_ctx = n_ctx.get();
-        effective_n_batch = n_batch;
-    } else {
-        effective_n_ctx = 0; // will use llama.cpp default
-        effective_n_batch = DEFAULT_N_BATCH_CAP;
-    }
-    if let Some(n_threads) = cfg.n_threads {
-        ctx_params = ctx_params.with_n_threads(n_threads);
-    }
-    if let Some(n_threads_batch) = cfg.n_threads_batch {
-        ctx_params = ctx_params.with_n_threads_batch(n_threads_batch);
-    }
-    ctx_params = settings.apply(ctx_params)?;
-
     let n_batch: usize;
     let n_past: i32;
     let input_tokens: usize;
@@ -840,119 +838,60 @@ fn generate_streaming_inner<'a, 'm>(
     let gone = || tx.is_closed();
 
     if let Some(mm_ctx) = mm_ctx.filter(|_| !bitmaps.is_empty()) {
-        // Requests with media are processed whole in a context of their own. The kept
-        // context is released first, so two are never alive.
+        // Requests with media are processed whole in a context of their own. The
+        // prompt is tokenized and checked first: the context is sized from it, and a
+        // refused request leaves the kept context alone. The kept context is released
+        // right before the new one is created, so two are never alive.
+        log::debug!(
+            "generate_streaming_with_thinking: MTMD tokenization with {} bitmap(s)",
+            bitmaps.len()
+        );
+        let mut mm_ctx = mm_ctx.lock()?;
+        let chunks = tokenize_media(&mm_ctx, &result.prompt, cfg, bitmaps)?;
+        let total_tokens = chunks.total_tokens();
+
+        if max_tokens == 0 {
+            return Ok((
+                Usage {
+                    input_tokens: total_tokens as u32,
+                    output_tokens: 0,
+                    cache_read: 0,
+                    cache_write: 0,
+                    reasoning_tokens: 0,
+                    cache_write_tiers: None,
+                },
+                GenerationTermination::MaxTokens,
+            ));
+        }
+
+        let own = request_context(cfg, model, &settings, total_tokens, max_tokens, true)?;
+        check_media_chunks(&chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
         if let Some(slot) = slot {
             slot.release();
         }
         let mut ctx =
-            new_target_context(models, &backend, ctx_params, None, &cfg.lora).map_err(|err| {
-                err.into_llm_error(|e| {
-                    let n = if effective_n_ctx > 0 {
-                        effective_n_ctx
-                    } else {
-                        512
-                    };
-                    let est = estimate_context_memory(model, cfg, n);
-                    LLMError::ProviderError(format!(
-                        "Failed to create context: {}. {}\n\
-                     Try reducing n_ctx or using KV cache quantization.",
-                        e,
-                        est.summary()
-                    ))
-                })
+            new_target_context(models, &backend, own.params, None, &cfg.lora).map_err(|err| {
+                err.into_llm_error(|e| context_creation_error(model, cfg, own.n_ctx, e))
             })?;
 
-        let n_ctx_total = ctx.n_ctx() as i32;
-        let n_batch_local = settings.n_batch(n_ctx_total as u32) as usize;
-        let (past, input) = {
-            // Multimodal path: use MTMD tokenization so image embeddings are encoded.
-            let input_text = MtmdInputText {
-                text: result.prompt.clone(),
-                add_special: cfg.add_bos.unwrap_or(true),
-                parse_special: true,
-            };
-
-            let bitmap_refs: Vec<&MtmdBitmap> = bitmaps.iter().collect();
-            log::debug!(
-                "generate_streaming_with_thinking: MTMD tokenization with {} bitmap(s)",
-                bitmap_refs.len()
-            );
-            let mut mm_ctx = mm_ctx.lock()?;
-            let chunks = mm_ctx
-                .tokenize(input_text, &bitmap_refs)
-                .map_err(|e| LLMError::ProviderError(format!("MTMD tokenization failed: {}", e)))?;
-
-            let total_tokens = chunks.total_tokens();
-
-            // Validate that each media chunk fits within n_ubatch.
-            // Vision models (Qwen-VL, LLaVA, etc.) use non-causal attention for
-            // image decoding, requiring all image tokens in a single ubatch.
-            let n_ubatch = settings.n_ubatch(effective_n_batch, true) as usize;
-            for i in 0..chunks.len() {
-                if let Some(chunk) = chunks.get(i)
-                    && chunk.chunk_type() != MtmdInputChunkType::Text
-                {
-                    let img_tokens = chunk.n_tokens();
-                    if img_tokens > n_ubatch {
-                        return Err(LLMError::InvalidRequest(format!(
-                            "Image produces {img_tokens} tokens but n_ubatch is {n_ubatch}. \
-                         Increase n_batch/n_ubatch or use a lower-resolution image."
-                        )));
-                    }
-                }
-            }
-
-            if max_tokens == 0 {
-                return Ok((
-                    Usage {
-                        input_tokens: total_tokens as u32,
-                        output_tokens: 0,
-                        cache_read: 0,
-                        cache_write: 0,
-                        reasoning_tokens: 0,
-                        cache_write_tiers: None,
-                    },
-                    GenerationTermination::MaxTokens,
-                ));
-            }
-
-            let n_len_total = total_tokens as i32 + max_tokens as i32;
-            if n_len_total > n_ctx_total {
-                return Err(LLMError::InvalidRequest(format!(
-                    "Prompt + max_tokens ({n_len_total}) exceeds context window ({n_ctx_total})"
-                )));
-            }
-
-            let n_past = chunks
-                .eval_chunks(
-                    &mut mm_ctx,
-                    &mut ctx,
-                    0, // n_past starts at 0
-                    0, // seq_id
-                    n_batch_local as i32,
-                    true, // logits_last
-                )
-                .map_err(|e| LLMError::ProviderError(format!("MTMD evaluation failed: {}", e)))?;
-
-            (n_past, total_tokens)
-        };
-        n_batch = n_batch_local;
+        let past = chunks
+            .eval_chunks(
+                &mut mm_ctx,
+                &mut ctx,
+                0, // n_past starts at 0
+                0, // seq_id
+                own.n_batch as i32,
+                true, // logits_last
+            )
+            .map_err(|e| LLMError::ProviderError(format!("MTMD evaluation failed: {}", e)))?;
+        n_batch = own.n_batch as usize;
         n_past = past;
-        input_tokens = input;
+        input_tokens = total_tokens;
         cache_read = 0;
         holder = Holder::own(ctx);
     } else {
         // Text-only path: standard tokenization.
-        let add_bos = cfg.add_bos.unwrap_or(true);
-        let tokens = model
-            .vocab()
-            .tokenize(result.prompt.as_bytes(), add_bos, true);
-        if tokens.is_empty() {
-            return Err(LLMError::InvalidRequest(
-                "Prompt tokenization resulted in an empty sequence".into(),
-            ));
-        }
+        let tokens = tokenize_text(model, cfg, &result.prompt)?;
         if max_tokens == 0 {
             return Ok((
                 Usage {
@@ -966,16 +905,16 @@ fn generate_streaming_inner<'a, 'm>(
                 GenerationTermination::MaxTokens,
             ));
         }
-        let text = acquire_text_context(
-            models,
+        let own = request_context(
             cfg,
-            &backend,
-            ctx_params,
-            effective_n_ctx,
-            &tokens,
+            model,
+            &settings,
+            tokens.len(),
             max_tokens,
-            slot,
-            &gone,
+            mm_ctx.is_some(),
+        )?;
+        let text = acquire_text_context(
+            models, cfg, &backend, own.params, own.n_ctx, &tokens, max_tokens, slot, &gone,
         )?;
         n_batch = text.n_batch;
         n_past = tokens.len() as i32;
@@ -1020,6 +959,14 @@ fn generate_streaming_inner<'a, 'm>(
         thinking_budget_for(model, cfg.effective_thinking_budget(), result, max_tokens);
 
     while n_cur < n_len_total {
+        // Checked at every token, not only when the parser has text to send: tokens
+        // the parser holds back (a partial marker, thinking it buffers) would
+        // otherwise keep generating for a consumer that is gone. What was decoded
+        // stays in the context.
+        if tx.is_closed() {
+            termination = GenerationTermination::ConsumerClosed;
+            break;
+        }
         let token = sampler.sample(&kept.ctx, batch.n_tokens() - 1);
         if model.vocab().is_eog(token) {
             if output_tokens == 0 && allow_fallback && !fallback_used {

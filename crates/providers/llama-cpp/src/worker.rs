@@ -115,10 +115,25 @@ impl<E: Env> Worker<E> {
             }
         }
         let done = Done(Arc::clone(&self.pending));
+        let alive = Arc::clone(&self.alive);
         let queued = boxed::<E, _>(move |slot, env| {
-            let _done = done;
-            let result = job(slot, env);
-            let _ = result_tx.send(result);
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(slot, env))) {
+                Ok(result) => {
+                    // Released before the result is sent, so the caller, once it has
+                    // the result, finds the worker idle and can reserve it at once.
+                    drop(done);
+                    let _ = result_tx.send(result);
+                }
+                Err(panic) => {
+                    // The worker is published as gone before the failed request hears
+                    // of it, so no request it wakes is sent to this thread. The job is
+                    // not run again: it may have produced part of its output.
+                    alive.store(false, Ordering::SeqCst);
+                    drop(result_tx);
+                    drop(done);
+                    std::panic::resume_unwind(panic);
+                }
+            }
         });
         let sent = {
             let tx = self.tx.lock().unwrap_or_else(PoisonError::into_inner);
@@ -365,6 +380,36 @@ mod tests {
             .run(|slot, _| slot.value.clone())
             .unwrap();
         assert!(again.is_empty(), "the slot starts empty");
+    }
+
+    /// The request whose job panicked hears of it only after the worker is published
+    /// as gone, so a retry does not reach the dying thread.
+    #[test]
+    fn a_panicked_job_is_reported_after_the_worker_is_gone() {
+        let log = Log::default();
+        let w = worker(&log);
+        let result = w.run(|_, _| -> u32 { panic!("job failed") });
+        assert_eq!(result, Err(WorkerGone));
+        assert!(
+            !w.is_alive(),
+            "published as gone before the failure is reported"
+        );
+        assert!(matches!(w.try_run(|_, _| ()), Err(TryRunError::Gone)));
+    }
+
+    /// A caller that has its result finds the worker idle at once.
+    #[test]
+    fn the_worker_is_idle_when_the_result_arrives() {
+        let log = Log::default();
+        let w = worker(&log);
+        for i in 0..200u32 {
+            w.run(move |slot, _| slot.value.push(i)).unwrap();
+            assert!(
+                !w.is_busy(),
+                "the reservation is released before the result"
+            );
+            assert!(w.try_run(|_, _| ()).is_ok());
+        }
     }
 
     /// reuse / Request while the kept context is busy on an unfitted model

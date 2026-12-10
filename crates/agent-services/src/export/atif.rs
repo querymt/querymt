@@ -431,11 +431,15 @@ impl ATIFBuilder {
                 }})
             });
             // `querymt::Usage` splits the prompt into processed tokens
-            // (`input_tokens`) and reused ones (`cache_read`). ATIF's
-            // `prompt_tokens` is the whole prompt, and `cached_tokens` the
-            // part of it that was served from a cache.
+            // (`input_tokens`), reused ones (`cache_read`) and ones written to
+            // a cache (`cache_write`). ATIF's `prompt_tokens` is the whole
+            // prompt, and `cached_tokens` the part of it served from a cache.
             let m = AtifMetrics {
-                prompt_tokens: Some(u.input_tokens.saturating_add(u.cache_read)),
+                prompt_tokens: Some(
+                    u.input_tokens
+                        .saturating_add(u.cache_read)
+                        .saturating_add(u.cache_write),
+                ),
                 completion_tokens: Some(u.output_tokens),
                 cached_tokens: Some(u.cache_read),
                 cost_usd: turn.cost_usd,
@@ -444,9 +448,16 @@ impl ATIFBuilder {
                 logprobs: None,
                 extra,
             };
-            self.total_prompt_tokens += m.prompt_tokens.unwrap_or(0);
-            self.total_completion_tokens += m.completion_tokens.unwrap_or(0);
-            self.total_cached_tokens += m.cached_tokens.unwrap_or(0);
+            // ATIF totals are `u32`: saturate at its limit rather than wrap.
+            self.total_prompt_tokens = self
+                .total_prompt_tokens
+                .saturating_add(m.prompt_tokens.unwrap_or(0));
+            self.total_completion_tokens = self
+                .total_completion_tokens
+                .saturating_add(m.completion_tokens.unwrap_or(0));
+            self.total_cached_tokens = self
+                .total_cached_tokens
+                .saturating_add(m.cached_tokens.unwrap_or(0));
             m
         });
 
@@ -963,10 +974,11 @@ mod tests {
 
     #[test]
     fn prompt_tokens_include_cache_read_and_cached_tokens_report_it() {
-        let usage = |input_tokens, cache_read| querymt::Usage {
+        let usage = |input_tokens, cache_read, cache_write| querymt::Usage {
             input_tokens,
             output_tokens: 10,
             cache_read,
+            cache_write,
             ..Default::default()
         };
         let request_end = |seq, usage| {
@@ -988,14 +1000,16 @@ mod tests {
         };
         let events = vec![
             ev(1, AgentEventKind::LlmRequestStart { message_count: 1 }),
-            request_end(2, usage(100, 8000)),
+            request_end(2, usage(100, 8000, 0)),
             ev(3, AgentEventKind::LlmRequestStart { message_count: 1 }),
-            request_end(4, usage(50, 0)),
+            request_end(4, usage(50, 0, 0)),
+            ev(5, AgentEventKind::LlmRequestStart { message_count: 1 }),
+            request_end(6, usage(20, 300, 400)),
         ];
         let json = export(&events);
 
         let steps = json["steps"].as_array().unwrap();
-        assert_eq!(steps.len(), 2);
+        assert_eq!(steps.len(), 3);
         // Processed 100 + reused 8000 = a prompt of 8100, 8000 of it cached.
         assert_eq!(steps[0]["metrics"]["prompt_tokens"], 8100);
         assert_eq!(steps[0]["metrics"]["cached_tokens"], 8000);
@@ -1003,11 +1017,52 @@ mod tests {
         // Nothing reused: the prompt is the processed count.
         assert_eq!(steps[1]["metrics"]["prompt_tokens"], 50);
         assert_eq!(steps[1]["metrics"]["cached_tokens"], 0);
+        // Cache writes are part of the prompt, but not cached tokens.
+        assert_eq!(steps[2]["metrics"]["prompt_tokens"], 720);
+        assert_eq!(steps[2]["metrics"]["cached_tokens"], 300);
 
         let total = &json["final_metrics"];
-        assert_eq!(total["total_prompt_tokens"], 8150);
-        assert_eq!(total["total_cached_tokens"], 8000);
-        assert_eq!(total["total_completion_tokens"], 20);
+        assert_eq!(total["total_prompt_tokens"], 8870);
+        assert_eq!(total["total_cached_tokens"], 8300);
+        assert_eq!(total["total_completion_tokens"], 30);
+    }
+
+    #[test]
+    fn token_totals_saturate_instead_of_overflowing() {
+        let usage = querymt::Usage {
+            input_tokens: u32::MAX - 10,
+            output_tokens: 1,
+            cache_read: u32::MAX - 10,
+            ..Default::default()
+        };
+        let request_end = |seq| {
+            ev(
+                seq,
+                AgentEventKind::LlmRequestEnd {
+                    usage: Some(usage.clone()),
+                    tool_calls: 0,
+                    finish_reason: None,
+                    cost_usd: None,
+                    cumulative_cost_usd: None,
+                    context_tokens: 0,
+                    metrics: querymt_agent_core::events::ExecutionMetrics { steps: 1, turns: 1 },
+                    accounting: None,
+                    prefix_change: None,
+                    idle_secs: None,
+                },
+            )
+        };
+        let events = vec![
+            ev(1, AgentEventKind::LlmRequestStart { message_count: 1 }),
+            request_end(2),
+            ev(3, AgentEventKind::LlmRequestStart { message_count: 1 }),
+            request_end(4),
+        ];
+        let json = export(&events);
+        let total = &json["final_metrics"];
+        assert_eq!(total["total_prompt_tokens"], u32::MAX);
+        assert_eq!(total["total_cached_tokens"], u32::MAX);
+        assert_eq!(total["total_completion_tokens"], 2);
     }
 
     // ── Shared-ledger accounting ───────────────────────────────────────────
