@@ -153,6 +153,13 @@ In order:
   the completed delegate's idle actor stays loaded and must be unloaded first). Status
   moves `Running` to
   `Complete` and `DelegationCompleted { result }` is emitted with the summary.
+  The approval prompt of `accept_delegation_result` carries what it would integrate in
+  `_meta.querymt.acceptReview` (`{ resultCommit, changedPaths: [{ path, kind }] }`,
+  `accept_review` in `agent/execution/tool_calls.rs`), from
+  `WorkspaceService::preview_acceptance`: the read-only review of the one retained result the
+  commit prefix names, for the session that created the delegation only. Without one (no
+  managed workspaces, another session, no single match, a review error) the prompt has no
+  review and the acceptance reports why.
 
 The run (`execute_delegation_inner_unboxed`) only does the work and returns a `RunEnd`
 (`Completed { summary }`, `Failed(Failure)` or `Stopped(StopCause)`); it reports nothing
