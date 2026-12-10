@@ -830,8 +830,14 @@ mod tests {
         // Each actor is served through a gateway with its routes on the mesh.
         original.wait_for_startup().await;
         replacement.wait_for_startup().await;
-        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &original, &id);
-        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &replacement, &id);
+        for actor in [&original, &replacement] {
+            crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
+                &mesh,
+                actor,
+                &id,
+                Some(host.config.event_sink.fanout().clone()),
+            );
+        }
         let replacement_remote =
             crate::agent::remote::test_helpers::fixtures::gateway_ref(&replacement).await;
         handle

@@ -2866,3 +2866,65 @@ mod todo_rewind {
         Ok(())
     }
 }
+
+// ==================== Undo and redo from another node ====================
+
+/// An attaching agent with full access undoes and then redoes a turn of a
+/// session that another node owns, through the session wire: the owner
+/// restores the same files as for a local undo and redo.
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn undo_on_a_session_owned_by_another_node() -> Result<()> {
+    use crate::agent::remote::SessionActorRef;
+    use crate::agent::remote::test_helpers::fixtures::remote_session_over_test_mesh;
+
+    // The owner: a session with a recorded turn, one file changed by it.
+    let owner = UndoTestFixture::new().await?;
+    owner.write_file("test.txt", "original")?;
+    owner.write_file("kept.txt", "untouched")?;
+    let session_id = owner.create_session().await?;
+    let user_msg_id = owner
+        .add_user_message(&session_id, "Change the file")
+        .await?;
+    let (turn_id, pre_snapshot) = owner.take_pre_snapshot(&session_id).await?;
+    owner.write_file("test.txt", "modified")?;
+    owner
+        .take_post_snapshot(&session_id, &turn_id, &pre_snapshot)
+        .await?;
+    assert_eq!(owner.read_file("test.txt")?, "modified");
+
+    // The attaching agent reaches the session through the owner's gateway.
+    let SessionActorRef::Local(actor) = owner
+        .handle
+        .registry
+        .lock()
+        .await
+        .get(&session_id)
+        .expect("the session is registered")
+        .clone()
+    else {
+        panic!("the owner's session is local");
+    };
+    let remote = remote_session_over_test_mesh(
+        &actor,
+        &session_id,
+        owner.handle.config.event_sink.fanout().clone(),
+    )
+    .await;
+    assert!(remote.is_remote());
+
+    let undone = remote
+        .undo(user_msg_id.clone())
+        .await
+        .expect("undo through the session wire");
+    assert_eq!(owner.read_file("test.txt")?, "original");
+    assert_eq!(owner.read_file("kept.txt")?, "untouched");
+    assert_eq!(undone.reverted_files, vec!["test.txt".to_string()]);
+    assert_eq!(undone.message_id, user_msg_id);
+
+    let redone = remote.redo().await.expect("redo through the session wire");
+    assert!(redone.restored);
+    assert_eq!(owner.read_file("test.txt")?, "modified");
+    assert_eq!(owner.read_file("kept.txt")?, "untouched");
+    Ok(())
+}

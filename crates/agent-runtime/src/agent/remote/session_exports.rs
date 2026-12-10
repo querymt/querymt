@@ -349,12 +349,11 @@ mod tests {
                     actor_remote_id: <SessionGateway as kameo::remote::RemoteActor>::REMOTE_ID
                         .into(),
                     message_remote_id: <SessionGateway as kameo::remote::RemoteMessage<
-                        crate::agent::messages::GetMode,
+                        crate::agent::remote::wire::GetMode,
                     >>::REMOTE_ID
                         .into(),
-                    payload: rmp_serde::to_vec_named(&crate::agent::messages::ForSession {
+                    payload: rmp_serde::to_vec_named(&crate::agent::remote::wire::GetMode {
                         session_id: id.clone(),
-                        message: crate::agent::messages::GetMode,
                     })
                     .unwrap(),
                     mailbox_timeout: None,

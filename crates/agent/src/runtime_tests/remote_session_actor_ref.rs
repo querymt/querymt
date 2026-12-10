@@ -101,8 +101,8 @@ mod session_actor_ref_remote_tests {
         // A host-side session actor carries the mesh: SubscribeEvents resolves
         // the event relay through it (mirrors production hosts).
         let host_config = config.clone();
-        let actor =
-            SessionActor::new(config, session_id.clone(), runtime).with_mesh(Some(mesh.clone()));
+        let actor = SessionActor::new(config, session_id.clone(), runtime);
+        host_config.provider.set_mesh(Some(mesh.clone()));
         let local_ref = SessionActor::spawn(actor);
         local_ref.wait_for_startup().await;
 
@@ -110,10 +110,11 @@ mod session_actor_ref_remote_tests {
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
         );
-        let gateway = crate::agent::remote::test_helpers::fixtures::serve_session(
+        let gateway = crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
             mesh,
             &local_ref,
             &session_id,
+            Some(host_config.event_sink.fanout().clone()),
         );
         mesh.register_actor(gateway, dht_name.clone()).await;
 
@@ -603,18 +604,9 @@ mod session_actor_ref_remote_tests {
         let (session_ref, _local, _config, session_id) = remote_session_ref_with_host("e8").await;
         let mesh = get_test_mesh().await;
 
-        // Phase-5 contract: a relay name that is not published in the DHT must
-        // fail the subscription instead of silently reporting a connected
-        // event path (plan §5).
-        let missing_name = dht_name::event_relay("remote-e-e8-missing", mesh.peer_id());
-        let missing = session_ref.subscribe_events(98, missing_name).await;
-        assert!(
-            missing.is_err(),
-            "unregistered relay must fail subscription"
-        );
-
-        // Happy path through the retained DHT fallback: publish a real relay
-        // under the name and roundtrip subscribe/unsubscribe.
+        // Publish a real relay under the name and roundtrip subscribe/unsubscribe
+        // with a direct reference to it (a subscription without one is refused:
+        // task 4.5).
         let storage = Arc::new(
             SqliteStorage::connect(":memory:".into())
                 .await
@@ -642,7 +634,11 @@ mod session_actor_ref_remote_tests {
         // be the relay's own.
         let relay_id = relay_ref.id().sequence_id();
         let result = session_ref
-            .subscribe_events(relay_id, relay_dht_name.clone())
+            .subscribe_events_direct(
+                relay_id,
+                relay_ref.clone().into_remote_ref().await,
+                relay_dht_name.clone(),
+            )
             .await;
         assert!(
             result.is_ok(),

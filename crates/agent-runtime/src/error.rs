@@ -24,10 +24,10 @@ pub enum AgentError {
     #[error("unknown provider: {name}")]
     UnknownProvider { name: String },
 
-    /// A recipe cannot be used as asked (unknown, not downloaded, local only ...). Maps to an
+    /// A model selection cannot be used as asked (recipe unknown, not downloaded ...). Maps to an
     /// invalid-params error whose data carries `error` (a stable code) and the details.
     #[error("{message}")]
-    RecipeRejected {
+    ModelSelectionRejected {
         message: String,
         data: serde_json::Value,
     },
@@ -328,7 +328,7 @@ impl From<AgentError> for AcpError {
                 "message": e.to_string(),
             }));
         }
-        if let AgentError::RecipeRejected { message, data } = &e {
+        if let AgentError::ModelSelectionRejected { message, data } = &e {
             let mut data = data.clone();
             if let Some(object) = data.as_object_mut() {
                 object.insert("message".to_string(), serde_json::json!(message));

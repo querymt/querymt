@@ -2808,7 +2808,12 @@ mod tests {
             .with_mesh(Some(mesh.clone())),
         );
         actor.wait_for_startup().await;
-        crate::agent::remote::test_helpers::fixtures::serve_session(mesh, &actor, session_id);
+        crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
+            mesh,
+            &actor,
+            session_id,
+            Some(config.event_sink.fanout().clone()),
+        );
         actor
     }
 
@@ -4669,41 +4674,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verify_attachment_reports_live_and_ended_delivery() {
-        let fixture = RestartingOwner::attached().await;
-        let installed = fixture.installed().await;
-        let session_ref = installed.session_ref.clone();
-        let name = installed.relay_dht_name.clone();
-
-        let live = session_ref
-            .verify_attachment(installed.attachment_id, name.clone())
-            .await
-            .unwrap();
-        assert!(live.subscribed);
-        let other_name = session_ref
-            .verify_attachment(installed.attachment_id, "other-name".into())
-            .await
-            .unwrap();
-        assert!(!other_name.subscribed, "the relay name must match");
-        let other_relay = session_ref
-            .verify_attachment(installed.attachment_id + 1, name.clone())
-            .await
-            .unwrap();
-        assert!(!other_relay.subscribed);
-
-        session_ref
-            .unsubscribe_events(installed.attachment_id, name.clone())
-            .await
-            .unwrap();
-        let ended = session_ref
-            .verify_attachment(installed.attachment_id, name)
-            .await
-            .unwrap();
-        assert!(!ended.subscribed, "an unsubscribed relay is not live");
-        fixture.clean_up().await;
-    }
-
-    #[tokio::test]
     async fn owner_restarted_while_a_session_was_attached() {
         let mut fixture = RestartingOwner::attached().await;
         let mut live = fixture.viewer.config.event_sink.fanout().subscribe();
@@ -4785,28 +4755,117 @@ mod tests {
         fixture.clean_up().await;
     }
 
-    #[tokio::test]
-    async fn owner_stopped_delivering_events_during_the_outage() {
-        let fixture = RestartingOwner::attached().await;
-        let mut live = fixture.viewer.config.event_sink.fanout().subscribe();
-        let installed = fixture.installed().await;
-        // The owner ended this attachment's delivery but still serves the session.
-        installed
-            .session_ref
-            .unsubscribe_events(installed.attachment_id, installed.relay_dht_name.clone())
-            .await
-            .unwrap();
-        fixture.mark_unverified().await;
+    /// The gateway's attachment check and unsubscription (task 4.4), on the
+    /// restarting-owner fixture.
+    mod session_gateway {
+        use super::*;
 
-        let connected = fixture
-            .viewer
-            .ensure_remote_session_connected(&fixture.session_id, None, RemoteConnectReason::Open)
-            .await
-            .unwrap();
-        assert_ne!(connected.attachment_id, fixture.first.attachment_id);
+        /// A message id of the session wire before this change.
+        #[derive(serde::Deserialize)]
+        struct OldGetMode {}
 
-        fixture.emit_on_owner("live after replacement").await;
-        let delivered = tokio::time::timeout(Duration::from_secs(3), async {
+        impl kameo::remote::RemoteMessage<OldGetMode>
+            for crate::agent::remote::session_gateway::SessionGateway
+        {
+            const REMOTE_ID: &'static str = "querymt::GetMode";
+        }
+
+        #[tokio::test]
+        async fn newer_attaching_agent_older_owner() {
+            use crate::agent::remote::session_gateway::SessionGateway;
+            use querymt_remote::mesh_ingress::InboundAccess;
+
+            let fixture = RestartingOwner::attached().await;
+            let first = fixture.first.attachment_id;
+            // The owner serves its session under the ids of the older build only.
+            let gateway = crate::agent::remote::test_helpers::fixtures::gateway_of(&fixture.actor);
+            let router = fixture.mesh.inbound_router();
+            router.withdraw_actor(gateway.id());
+            router.register::<SessionGateway, OldGetMode, (), (), _, _>(
+                gateway.id(),
+                InboundAccess::Full,
+                |_, _| async { Ok::<(), ()>(()) },
+            );
+            fixture.mark_unverified().await;
+
+            let error = fixture
+                .viewer
+                .ensure_remote_session_connected(
+                    &fixture.session_id,
+                    None,
+                    RemoteConnectReason::Open,
+                )
+                .await
+                .expect_err("an owner on an incompatible build cannot be attached");
+            assert_eq!(error.code(), "remote_upgrade_required", "{error:?}");
+            assert!(!error.is_retriable());
+            assert!(!error.owner_unreachable());
+            // The attachment was not replaced because of it.
+            assert_eq!(fixture.installed().await.attachment_id, first);
+            fixture.clean_up().await;
+        }
+
+        #[tokio::test]
+        async fn verify_attachment_reports_live_and_ended_delivery() {
+            let fixture = RestartingOwner::attached().await;
+            let installed = fixture.installed().await;
+            let session_ref = installed.session_ref.clone();
+            let name = installed.relay_dht_name.clone();
+
+            let live = session_ref
+                .verify_attachment(installed.attachment_id, name.clone())
+                .await
+                .unwrap();
+            assert!(live.subscribed);
+            let other_name = session_ref
+                .verify_attachment(installed.attachment_id, "other-name".into())
+                .await
+                .unwrap();
+            assert!(!other_name.subscribed, "the relay name must match");
+            let other_relay = session_ref
+                .verify_attachment(installed.attachment_id + 1, name.clone())
+                .await
+                .unwrap();
+            assert!(!other_relay.subscribed);
+
+            session_ref
+                .unsubscribe_events(installed.attachment_id, name.clone())
+                .await
+                .unwrap();
+            let ended = session_ref
+                .verify_attachment(installed.attachment_id, name)
+                .await
+                .unwrap();
+            assert!(!ended.subscribed, "an unsubscribed relay is not live");
+            fixture.clean_up().await;
+        }
+
+        #[tokio::test]
+        async fn owner_stopped_delivering_events_during_the_outage() {
+            let fixture = RestartingOwner::attached().await;
+            let mut live = fixture.viewer.config.event_sink.fanout().subscribe();
+            let installed = fixture.installed().await;
+            // The owner ended this attachment's delivery but still serves the session.
+            installed
+                .session_ref
+                .unsubscribe_events(installed.attachment_id, installed.relay_dht_name.clone())
+                .await
+                .unwrap();
+            fixture.mark_unverified().await;
+
+            let connected = fixture
+                .viewer
+                .ensure_remote_session_connected(
+                    &fixture.session_id,
+                    None,
+                    RemoteConnectReason::Open,
+                )
+                .await
+                .unwrap();
+            assert_ne!(connected.attachment_id, fixture.first.attachment_id);
+
+            fixture.emit_on_owner("live after replacement").await;
+            let delivered = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
                 let event = live.recv().await.unwrap();
                 if matches!(
@@ -4818,11 +4877,12 @@ mod tests {
             }
         })
         .await;
-        assert!(
-            delivered.is_ok(),
-            "later events reach connected clients as live updates"
-        );
-        fixture.clean_up().await;
+            assert!(
+                delivered.is_ok(),
+                "later events reach connected clients as live updates"
+            );
+            fixture.clean_up().await;
+        }
     }
 
     #[tokio::test]

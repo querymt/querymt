@@ -344,29 +344,31 @@ mod remote_paths {
         );
     }
 
-    fn session_ask<M: serde::Serialize>(actor_id: ActorId, message: M) -> SwarmRequest
+    fn session_ask<M: crate::agent::remote::wire::ToWire>(
+        actor_id: ActorId,
+        message: M,
+    ) -> SwarmRequest
     where
-        crate::agent::remote::session_gateway::SessionGateway: RemoteMessage<M>,
+        M::Wire: serde::Serialize,
+        crate::agent::remote::session_gateway::SessionGateway: RemoteMessage<M::Wire>,
     {
         session_ask_for(actor_id, SESSION_ID, message)
     }
 
-    fn session_ask_for<M: serde::Serialize>(
+    fn session_ask_for<M: crate::agent::remote::wire::ToWire>(
         actor_id: ActorId,
         session_id: &str,
         message: M,
     ) -> SwarmRequest
     where
-        crate::agent::remote::session_gateway::SessionGateway: RemoteMessage<M>,
+        M::Wire: serde::Serialize,
+        crate::agent::remote::session_gateway::SessionGateway: RemoteMessage<M::Wire>,
     {
         SwarmRequest::Ask {
             actor_id,
             actor_remote_id: <crate::agent::remote::session_gateway::SessionGateway as RemoteActor>::REMOTE_ID.into(),
-            message_remote_id: <crate::agent::remote::session_gateway::SessionGateway as RemoteMessage<M>>::REMOTE_ID.into(),
-            payload: rmp_serde::to_vec_named(&messages::ForSession {
-                session_id: session_id.to_string(),
-                message,
-            })
+            message_remote_id: <crate::agent::remote::session_gateway::SessionGateway as RemoteMessage<M::Wire>>::REMOTE_ID.into(),
+            payload: rmp_serde::to_vec_named(&message.to_wire(session_id))
             .unwrap(),
             mailbox_timeout: None,
             reply_timeout: None,

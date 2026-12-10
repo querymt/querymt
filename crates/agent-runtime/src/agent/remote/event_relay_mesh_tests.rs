@@ -7,7 +7,6 @@
 #[allow(clippy::module_inception)]
 mod event_relay_mesh_tests {
     use crate::agent::core::SessionRuntime;
-    use crate::agent::remote::SessionActorRef;
     use crate::agent::remote::event_forwarder::EventForwarder;
     use crate::agent::remote::event_relay::{EventRelayActor, RelayedEvent};
     use crate::agent::remote::test_helpers::fixtures::{AgentConfigFixture, get_test_mesh};
@@ -16,7 +15,6 @@ mod event_relay_mesh_tests {
     use crate::session::sqlite_storage::SqliteStorage;
     use kameo::actor::Spawn;
     use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope, EventOrigin};
-    use querymt_agent_index::{FileIndexConfig, FunctionIndexConfig, WorkspaceIndexActor};
     use querymt_agent_services::event_fanout::EventFanout;
     use querymt_agent_services::event_sink::EventSink;
     use std::collections::HashMap;
@@ -402,7 +400,13 @@ mod event_relay_mesh_tests {
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
         session_ref_local.wait_for_startup().await;
-        let session_ref = SessionActorRef::Local(session_ref_local);
+        let session_ref =
+            crate::agent::remote::test_helpers::fixtures::remote_session_over_test_mesh(
+                &session_ref_local,
+                &session_id,
+                f.config.event_sink.fanout().clone(),
+            )
+            .await;
 
         let relay_dht_name =
             crate::agent::remote::dht_name::event_relay(&session_id, mesh.peer_id());
@@ -418,12 +422,13 @@ mod event_relay_mesh_tests {
             None,
         );
         let relay_ref = EventRelayActor::spawn(relay);
+        let relay_actor_id = relay_ref.id().sequence_id();
         let relay_remote_ref = relay_ref.into_remote_ref().await;
 
         // The fallback name is deliberately not registered. A successful reply
         // proves the direct capability installed the forwarder without DHT propagation.
         session_ref
-            .subscribe_events_direct(1, relay_remote_ref, relay_dht_name)
+            .subscribe_events_direct(relay_actor_id, relay_remote_ref, relay_dht_name)
             .await
             .expect("direct subscription should install the forwarder");
 
@@ -468,131 +473,6 @@ mod event_relay_mesh_tests {
     }
 
     // ── F.5 ──────────────────────────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn test_subscribe_events_without_relay_in_dht_returns_error() {
-        let test_id = Uuid::now_v7().to_string();
-        let mesh = get_test_mesh().await;
-
-        let f = AgentConfigFixture::new().await;
-        let session_id = format!("s-f5-{}", test_id);
-
-        let runtime = SessionRuntime::new(
-            None,
-            HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
-        );
-        let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
-            .with_mesh(Some(mesh.clone()));
-        let session_ref_local = SessionActor::spawn(actor);
-        session_ref_local.wait_for_startup().await;
-        let session_ref = SessionActorRef::Local(session_ref_local);
-
-        // Intentionally do NOT register the relay in the DHT.
-        let relay_dht_name =
-            crate::agent::remote::dht_name::event_relay(&session_id, mesh.peer_id());
-
-        let result = session_ref.subscribe_events(99, relay_dht_name).await;
-        assert!(
-            result.is_err(),
-            "subscription must not acknowledge before a forwarder is installed"
-        );
-    }
-
-    /// If the workspace index became ready before SubscribeEvents installs the
-    /// forwarder, the session should emit a catch-up WorkspaceIndexReady once
-    /// subscribe completes so the local side eventually observes readiness.
-    #[tokio::test]
-    async fn test_subscribe_events_reemits_workspace_index_ready_if_already_ready() {
-        let test_id = Uuid::now_v7().to_string();
-        let mesh = get_test_mesh().await;
-
-        let f = AgentConfigFixture::new().await;
-        let session_id = format!("s-f5-ready-{}", test_id);
-
-        let temp_dir = tempfile::TempDir::new().expect("temp dir");
-        let root = temp_dir.path().to_path_buf();
-        std::fs::write(root.join("main.rs"), "fn main() {}\n").expect("write fixture file");
-
-        let runtime = SessionRuntime::new(
-            Some(root.clone()),
-            HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
-        );
-
-        // Simulate "index was already built" before SubscribeEvents by pre-setting
-        // runtime.workspace_handle.
-        let workspace = WorkspaceIndexActor::create(
-            root.clone(),
-            FileIndexConfig::default(),
-            FunctionIndexConfig::default(),
-        )
-        .await
-        .expect("create workspace index");
-        assert!(
-            runtime.workspace_handle.set(workspace).is_ok(),
-            "workspace handle should be unset"
-        );
-
-        let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
-            .with_mesh(Some(mesh.clone()));
-        let session_ref_local = SessionActor::spawn(actor);
-        session_ref_local.wait_for_startup().await;
-        let session_ref = SessionActorRef::Local(session_ref_local);
-
-        // Register relay expected by SubscribeEvents.
-        let relay_dht_name =
-            crate::agent::remote::dht_name::event_relay(&session_id, mesh.peer_id());
-        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
-        let journal = storage.event_journal();
-        let fanout = Arc::new(EventFanout::new());
-        let relay_sink = Arc::new(EventSink::new(journal, fanout));
-        let relay = EventRelayActor::new(
-            relay_sink.clone(),
-            session_id.clone(),
-            "f5-ready-relay".to_string(),
-            None,
-            None,
-        );
-        let relay_ref = EventRelayActor::spawn(relay);
-        mesh.register_actor(relay_ref.clone(), relay_dht_name.clone())
-            .await;
-        let _ = relay_ref;
-
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-
-        let mut rx = relay_sink.fanout().subscribe();
-
-        session_ref
-            .subscribe_events(123, relay_dht_name.clone())
-            .await
-            .expect("subscribe_events should succeed");
-
-        // Catch-up event should be forwarded shortly after subscribe.
-        let mut saw_ready = false;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-        while tokio::time::Instant::now() < deadline {
-            match tokio::time::timeout(std::time::Duration::from_millis(250), rx.recv()).await {
-                Ok(Ok(env))
-                    if env.as_durable().is_some_and(|de| {
-                        matches!(de.kind, AgentEventKind::WorkspaceIndexReady { .. })
-                            && de.session_id == session_id
-                    }) =>
-                {
-                    saw_ready = true;
-                    break;
-                }
-                Ok(Ok(_)) => continue,
-                Ok(Err(_)) => break,
-                Err(_) => continue,
-            }
-        }
-
-        assert!(
-            saw_ready,
-            "expected catch-up WorkspaceIndexReady after SubscribeEvents for pre-ready workspace"
-        );
-    }
 
     // ── F.5b — Session-id filtering ─────────────────────────────────────────
 
@@ -801,7 +681,13 @@ mod event_relay_mesh_tests {
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
         session_ref_local.wait_for_startup().await;
-        let session_ref = SessionActorRef::Local(session_ref_local);
+        let session_ref =
+            crate::agent::remote::test_helpers::fixtures::remote_session_over_test_mesh(
+                &session_ref_local,
+                &session_id,
+                f.config.event_sink.fanout().clone(),
+            )
+            .await;
 
         // Register a relay so subscribe actually starts a forwarder.
         let relay_dht_name =
@@ -825,13 +711,19 @@ mod event_relay_mesh_tests {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
         session_ref
-            .subscribe_events(7, relay_dht_name.clone())
+            .subscribe_events_direct(
+                relay_ref.id().sequence_id(),
+                relay_ref.clone().into_remote_ref().await,
+                relay_dht_name.clone(),
+            )
             .await
             .expect("subscribe");
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
         // Unsubscribe — the forwarder task should be aborted.
-        let result = session_ref.unsubscribe_events(7, relay_dht_name).await;
+        let result = session_ref
+            .unsubscribe_events(relay_ref.id().sequence_id(), relay_dht_name)
+            .await;
         assert!(result.is_ok(), "unsubscribe_events should return Ok");
 
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -864,10 +756,11 @@ mod event_relay_mesh_tests {
             &session_id,
         );
         mesh.register_actor(
-            crate::agent::remote::test_helpers::fixtures::serve_session(
+            crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
                 mesh,
                 &local_ref,
                 &session_id,
+                Some(fixture.config.event_sink.fanout().clone()),
             ),
             session_dht.clone(),
         )
@@ -961,10 +854,11 @@ mod event_relay_mesh_tests {
             &session_id,
         );
         mesh.register_actor(
-            crate::agent::remote::test_helpers::fixtures::serve_session(
+            crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
                 mesh,
                 &local_ref,
                 &session_id,
+                Some(fixture.config.event_sink.fanout().clone()),
             ),
             session_dht.clone(),
         )
@@ -1047,10 +941,11 @@ mod event_relay_mesh_tests {
             &session_id,
         );
         mesh.register_actor(
-            crate::agent::remote::test_helpers::fixtures::serve_session(
+            crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
                 mesh,
                 &session_ref_local,
                 &session_id,
+                Some(f.config.event_sink.fanout().clone()),
             ),
             session_dht,
         )

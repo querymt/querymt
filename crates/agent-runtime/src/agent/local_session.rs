@@ -135,6 +135,10 @@ where
 struct SessionState {
     session_id: String,
     ext: Mutex<TypeMap>,
+    /// The fanout the session's events are published on, when the registrant
+    /// knows it (a peer's live subscription reads it without the mailbox).
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    events: Option<Arc<querymt_agent_services::event_fanout::EventFanout>>,
 }
 
 /// A session served by an actor in this process.
@@ -193,13 +197,40 @@ impl LocalSession {
     /// The handle of the session `session_id`, served by `actor`.
     #[must_use]
     pub fn new(session_id: impl Into<String>, actor: ActorRef<SessionActor>) -> Self {
+        Self::build(session_id.into(), actor, None)
+    }
+
+    /// The handle of the session `session_id`, served by `actor`, whose events
+    /// are published on `events`.
+    #[must_use]
+    pub(crate) fn with_events(
+        session_id: impl Into<String>,
+        actor: ActorRef<SessionActor>,
+        events: Arc<querymt_agent_services::event_fanout::EventFanout>,
+    ) -> Self {
+        Self::build(session_id.into(), actor, Some(events))
+    }
+
+    fn build(
+        session_id: String,
+        actor: ActorRef<SessionActor>,
+        events: Option<Arc<querymt_agent_services::event_fanout::EventFanout>>,
+    ) -> Self {
         Self {
             actor,
             state: Arc::new(SessionState {
-                session_id: session_id.into(),
+                session_id,
                 ext: Mutex::new(TypeMap::new()),
+                events,
             }),
         }
+    }
+
+    /// The fanout the session's events are published on, if it is known.
+    #[must_use]
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn events(&self) -> Option<&Arc<querymt_agent_services::event_fanout::EventFanout>> {
+        self.state.events.as_ref()
     }
 
     /// The session id.

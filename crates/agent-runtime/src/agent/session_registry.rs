@@ -210,11 +210,6 @@ pub(crate) async fn live_session(
     }
 }
 
-/// Controls how a materialized session actor is integrated with remote infra.
-pub struct SessionMaterializationOptions {
-    pub attach_mesh_handle: bool,
-}
-
 /// Manages session actors. Lives on the server layer.
 pub struct SessionMaterialization {
     pub actor_ref: ActorRef<SessionActor>,
@@ -486,8 +481,11 @@ impl SessionRegistry {
                 if existing.is_some() {
                     self.observers.removed(&prepared.session_id);
                 }
-                let session =
-                    LocalSession::new(prepared.session_id.clone(), prepared.actor_ref.clone());
+                let session = LocalSession::with_events(
+                    prepared.session_id.clone(),
+                    prepared.actor_ref.clone(),
+                    prepared.events.clone(),
+                );
                 self.local_sessions
                     .insert(prepared.session_id.clone(), session.clone());
                 session

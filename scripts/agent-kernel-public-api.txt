@@ -446,8 +446,6 @@ agent/messages.rs: field struct EventStreamPage::events
 agent/messages.rs: field struct EventStreamPage::latest_source_seq
 agent/messages.rs: field struct ExtMethod::req
 agent/messages.rs: field struct ExtNotification::notif
-agent/messages.rs: field struct ForSession::message
-agent/messages.rs: field struct ForSession::session_id
 agent/messages.rs: field struct GetEventStreamChunk::after_source_seq
 agent/messages.rs: field struct GetEventStreamChunk::before_source_seq
 agent/messages.rs: field struct GetEventStreamChunk::max_bytes
@@ -457,7 +455,6 @@ agent/messages.rs: field struct GetEventStreamSince::after_source_seq
 agent/messages.rs: field struct GetEventStreamSince::limit
 agent/messages.rs: field struct GetUserPrompts::message_ids
 agent/messages.rs: field struct ListPendingInteractions::assign_authority
-agent/messages.rs: field struct Prompt::pass
 agent/messages.rs: field struct Prompt::req
 agent/messages.rs: field struct ReadRemoteFile::limit
 agent/messages.rs: field struct ReadRemoteFile::offset
@@ -486,16 +483,7 @@ agent/messages.rs: field struct SetReasoningEffort::effort
 agent/messages.rs: field struct SetSessionModel::selection
 agent/messages.rs: field struct SetToolPolicy::policy
 agent/messages.rs: field struct SubmitSessionInput::input
-agent/messages.rs: field struct SubmitSessionInput::pass
-agent/messages.rs: field struct SubscribeEvents::after_source_seq
-agent/messages.rs: field struct SubscribeEvents::relay_actor_id
-agent/messages.rs: field struct SubscribeEvents::relay_dht_name
-agent/messages.rs: field struct SubscribeEvents::relay_ref
 agent/messages.rs: field struct Undo::message_id
-agent/messages.rs: field struct UnsubscribeEvents::relay_actor_id
-agent/messages.rs: field struct UnsubscribeEvents::relay_dht_name
-agent/messages.rs: field struct VerifyAttachment::relay_actor_id
-agent/messages.rs: field struct VerifyAttachment::relay_dht_name
 agent/messages.rs: fn impl DiscardQueuedInput::new
 agent/messages.rs: fn impl Prompt::new
 agent/messages.rs: fn impl SubmitSessionInput::new
@@ -509,7 +497,6 @@ agent/messages.rs: struct EventStreamChunk
 agent/messages.rs: struct EventStreamPage
 agent/messages.rs: struct ExtMethod
 agent/messages.rs: struct ExtNotification
-agent/messages.rs: struct ForSession
 agent/messages.rs: struct GetEventStream
 agent/messages.rs: struct GetEventStreamChunk
 agent/messages.rs: struct GetEventStreamSince
@@ -548,11 +535,8 @@ agent/messages.rs: struct SetToolPolicy
 agent/messages.rs: struct Shutdown
 agent/messages.rs: struct ShutdownForDelete
 agent/messages.rs: struct SubmitSessionInput
-agent/messages.rs: struct SubscribeEvents
 agent/messages.rs: struct ToolInventoryReply
 agent/messages.rs: struct Undo
-agent/messages.rs: struct UnsubscribeEvents
-agent/messages.rs: struct VerifyAttachment
 agent/messages.rs: type GetSessionControlReply
 agent/messages.rs: type SetModeReply
 agent/messages.rs: type SetReasoningEffortReply
@@ -595,7 +579,6 @@ agent/objective.rs: struct TaskCommitment
 agent/objective.rs: type ObjectiveRevision
 agent/session_actor.rs: fn impl SessionActor::new
 agent/session_actor.rs: fn impl SessionActor::with_control_state
-agent/session_actor.rs: fn impl SessionActor::with_mesh
 agent/session_actor.rs: fn impl SessionActor::with_reasoning_effort
 agent/session_actor.rs: fn seed_loopback_peer_run
 agent/session_actor.rs: struct SessionActor
@@ -642,7 +625,6 @@ agent/session_registry.rs: field struct RemoteAttachmentSnapshot::session_ref
 agent/session_registry.rs: field struct RemoteAttachmentSnapshot::unverified
 agent/session_registry.rs: field struct SessionMaterialization::actor_ref
 agent/session_registry.rs: field struct SessionMaterialization::runtime
-agent/session_registry.rs: field struct SessionMaterializationOptions::attach_mesh_handle
 agent/session_registry.rs: field struct SessionRegistry::config
 agent/session_registry.rs: fn all_session_modes
 agent/session_registry.rs: fn config_options
@@ -664,7 +646,6 @@ agent/session_registry.rs: fn impl SessionRegistry::set_mesh
 agent/session_registry.rs: fn mode_state
 agent/session_registry.rs: struct RemoteAttachmentSnapshot
 agent/session_registry.rs: struct SessionMaterialization
-agent/session_registry.rs: struct SessionMaterializationOptions
 agent/session_registry.rs: struct SessionRegistry
 agent/snapshots.rs: enum SnapshotState
 agent/snapshots.rs: fn snapshot_metadata

@@ -445,16 +445,17 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
             std::collections::HashMap::new(),
             crate::agent::core::McpToolState::empty(),
         ),
-    )
-    .with_mesh(Some(mesh.clone()));
+    );
+    host.handle.config.provider.set_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
     local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session.public_id);
     mesh.register_actor(
-        crate::agent::remote::test_helpers::fixtures::serve_session(
+        crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
             mesh,
             &local_ref,
             &session.public_id,
+            Some(host.handle.config.event_sink.fanout().clone()),
         ),
         dht_name.clone(),
     )
@@ -525,13 +526,18 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
             std::collections::HashMap::new(),
             crate::agent::core::McpToolState::empty(),
         ),
-    )
-    .with_mesh(Some(mesh.clone()));
+    );
+    f.handle.config.provider.set_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
     local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session_id);
     mesh.register_actor(
-        crate::agent::remote::test_helpers::fixtures::serve_session(mesh, &local_ref, &session_id),
+        crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
+            mesh,
+            &local_ref,
+            &session_id,
+            Some(f.handle.config.event_sink.fanout().clone()),
+        ),
         dht_name.clone(),
     )
     .await;

@@ -151,7 +151,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn rejected(message: String, data: serde_json::Value) -> AgentError {
-    AgentError::RecipeRejected { message, data }
+    AgentError::ModelSelectionRejected { message, data }
 }
 
 impl RecipeDownloads {
@@ -588,7 +588,8 @@ mod tests {
         let scripted = Scripted::new(&r.f);
         let calls = scripted.calls.clone();
         let downloads = RecipeDownloads::new(Arc::new(scripted), plenty());
-        let AgentError::RecipeRejected { data, .. } = downloads.start(&r.ctx, &recipe).unwrap_err()
+        let AgentError::ModelSelectionRejected { data, .. } =
+            downloads.start(&r.ctx, &recipe).unwrap_err()
         else {
             panic!("expected a rejection");
         };
@@ -656,7 +657,8 @@ mod tests {
         scripted.gate = Some(Arc::new(Notify::new()));
         let downloads = RecipeDownloads::new(Arc::new(scripted), plenty());
         downloads.start(&r.ctx, &a).unwrap();
-        let AgentError::RecipeRejected { data, .. } = downloads.start(&r.ctx, &b).unwrap_err()
+        let AgentError::ModelSelectionRejected { data, .. } =
+            downloads.start(&r.ctx, &b).unwrap_err()
         else {
             panic!("expected a rejection");
         };
@@ -676,7 +678,8 @@ mod tests {
         let scripted = Scripted::new(&r.f);
         let calls = scripted.calls.clone();
         let downloads = RecipeDownloads::new(Arc::new(scripted), Arc::new(|_| Some(4_000_000_000)));
-        let AgentError::RecipeRejected { data, .. } = downloads.start(&r.ctx, &recipe).unwrap_err()
+        let AgentError::ModelSelectionRejected { data, .. } =
+            downloads.start(&r.ctx, &recipe).unwrap_err()
         else {
             panic!("expected a rejection");
         };

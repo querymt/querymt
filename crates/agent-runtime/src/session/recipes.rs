@@ -219,7 +219,7 @@ impl SelectError {
                 json!({"error": "provider_unavailable", "artifact": artifact}),
             ),
         };
-        AgentError::RecipeRejected { message, data }
+        AgentError::ModelSelectionRejected { message, data }
     }
 }
 
@@ -1371,7 +1371,7 @@ pub(crate) mod select_tests {
 
     fn rejection(error: AgentError) -> Value {
         match error {
-            AgentError::RecipeRejected { data, .. } => data,
+            AgentError::ModelSelectionRejected { data, .. } => data,
             other => panic!("expected a recipe rejection, got {other:?}"),
         }
     }
@@ -1571,7 +1571,7 @@ pub(crate) mod select_tests {
             .register_static_as("mrs", Arc::new(Typed::new("mistralrs", OPEN_SCHEMA)));
         ready(&f, "qwen4-q4", "");
         let before = f.bound().await.effective_model;
-        let AgentError::RecipeRejected { message, data } =
+        let AgentError::ModelSelectionRejected { message, data } =
             f.select("mrs/recipe:qwen4-q4", None).await.unwrap_err()
         else {
             panic!("expected a recipe rejection")

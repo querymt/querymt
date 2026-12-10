@@ -287,6 +287,7 @@ pub mod fixtures {
     fn fixture_gateway(
         actor: &ActorRef<crate::agent::session_actor::SessionActor>,
         session_id: &str,
+        events: Option<std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>>,
     ) -> (
         ActorRef<crate::agent::remote::session_gateway::SessionGateway>,
         crate::agent::local_session::WeakLocalSession,
@@ -296,9 +297,27 @@ pub mod fixtures {
             .iter()
             .find(|(id, gateway, _)| *id == actor.id() && gateway.is_alive())
         {
+            // The fanout is fixed when the gateway is made: a fixture that asks
+            // for events after the session was served without them would get a
+            // gateway that refuses every subscription.
+            assert!(
+                events.is_none()
+                    || session
+                        .upgrade()
+                        .is_some_and(|session| session.events().is_some()),
+                "session {session_id} was first served without an event fanout; \
+                 serve it with its events first"
+            );
             return (gateway.clone(), session.clone());
         }
-        let session = crate::agent::local_session::LocalSession::new(session_id, actor.clone());
+        let session = match events {
+            Some(events) => crate::agent::local_session::LocalSession::with_events(
+                session_id,
+                actor.clone(),
+                events,
+            ),
+            None => crate::agent::local_session::LocalSession::new(session_id, actor.clone()),
+        };
         let weak = session.downgrade();
         let gateway = crate::agent::remote::session_gateway::SessionGateway::spawn_unrouted(&weak);
         gateways.push((actor.id(), gateway.clone(), weak.clone()));
@@ -314,11 +333,23 @@ pub mod fixtures {
         actor: &ActorRef<crate::agent::session_actor::SessionActor>,
         session_id: &str,
     ) -> ActorRef<crate::agent::remote::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id);
+        serve_session_with_events(mesh, actor, session_id, None)
+    }
+
+    /// [`serve_session`] for a session whose events a peer can subscribe to:
+    /// `events` is the fanout the session's actor publishes on (its config's
+    /// event sink). It takes effect when the gateway is made.
+    pub fn serve_session_with_events(
+        mesh: &MeshHandle,
+        actor: &ActorRef<crate::agent::session_actor::SessionActor>,
+        session_id: &str,
+        events: Option<std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>>,
+    ) -> ActorRef<crate::agent::remote::session_gateway::SessionGateway> {
+        let (gateway, session) = fixture_gateway(actor, session_id, events);
         // A fixture may have registered only some routes (the history or the
         // file proxy): the full set is known by a route only it registers.
         let mode = <crate::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteMessage<
-            crate::agent::messages::GetMode,
+            crate::agent::remote::wire::GetMode,
         >>::REMOTE_ID;
         if !mesh
             .inbound_router()
@@ -329,12 +360,34 @@ pub mod fixtures {
             crate::agent::remote::session_gateway::register_session_routes(
                 mesh,
                 crate::agent::remote::session_gateway::SessionScope {
-                    gateway: gateway.id(),
+                    gateway: &gateway,
                     session: &session,
                 },
             );
         }
         gateway
+    }
+
+    /// A reference to the session of `actor` as a peer holds it: served through
+    /// a gateway on the test mesh, whose events are published on `events`.
+    pub async fn remote_session_over_test_mesh(
+        actor: &ActorRef<crate::agent::session_actor::SessionActor>,
+        session_id: &str,
+        events: std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>,
+    ) -> crate::agent::remote::actor_ref::SessionActorRef {
+        let mesh = get_test_mesh().await;
+        let actor_ref = serve_session_with_events(mesh, actor, session_id, Some(events))
+            .into_remote_ref()
+            .await;
+        crate::agent::remote::actor_ref::SessionActorRef::Remote(
+            crate::agent::remote::actor_ref::RemoteSession {
+                actor_ref,
+                peer_label: "test".to_string(),
+                remote_node_id: None,
+                mesh: Some(std::sync::Arc::new(mesh.clone())),
+                session_id: session_id.to_string(),
+            },
+        )
     }
 
     /// The id of the gateway that serves `actor`, which a request addresses.
@@ -390,11 +443,11 @@ pub mod fixtures {
         actor: &ActorRef<crate::agent::session_actor::SessionActor>,
         session_id: &str,
     ) -> ActorRef<crate::agent::remote::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id);
+        let (gateway, session) = fixture_gateway(actor, session_id, None);
         crate::agent::remote::session_gateway::register_session_history(
             router,
             crate::agent::remote::session_gateway::SessionScope {
-                gateway: gateway.id(),
+                gateway: &gateway,
                 session: &session,
             },
         );
@@ -409,12 +462,12 @@ pub mod fixtures {
         actor: &ActorRef<crate::agent::session_actor::SessionActor>,
         session_id: &str,
     ) -> ActorRef<crate::agent::remote::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id);
+        let (gateway, session) = fixture_gateway(actor, session_id, None);
         crate::agent::remote::session_gateway::register_session_turns(
             router,
             store,
             crate::agent::remote::session_gateway::SessionScope {
-                gateway: gateway.id(),
+                gateway: &gateway,
                 session: &session,
             },
         );
@@ -428,11 +481,11 @@ pub mod fixtures {
         actor: &ActorRef<crate::agent::session_actor::SessionActor>,
         session_id: &str,
     ) -> ActorRef<crate::agent::remote::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id);
+        let (gateway, session) = fixture_gateway(actor, session_id, None);
         crate::agent::remote::session_gateway::register_file_proxy(
             router,
             crate::agent::remote::session_gateway::SessionScope {
-                gateway: gateway.id(),
+                gateway: &gateway,
                 session: &session,
             },
         );

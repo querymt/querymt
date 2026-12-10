@@ -591,36 +591,6 @@ async fn test_local_ref_get_llm_config() {
 }
 
 #[tokio::test]
-async fn test_local_ref_subscribe_unsubscribe_events() {
-    let (config, _td) = test_agent_config().await;
-    let session_ref = spawn_test_session(config, "test-events-1").await;
-
-    // Subscribe with a dummy relay_actor_id. Subscribing by DHT relay name
-    // requires a bootstrapped mesh to resolve the relay actor, so a bare
-    // mesh-less local session must fail typed — mirroring
-    // session_actor::test_subscribe_unsubscribe_events_no_panic. Success-path
-    // coverage lives in the mesh tests.
-    #[cfg(feature = "remote")]
-    {
-        let err = session_ref
-            .subscribe_events(42, "event_relay::test-events-1::local".to_string())
-            .await
-            .expect_err("subscribe_events without a mesh must fail");
-        assert!(err.message.contains("mesh not bootstrapped"));
-    }
-    #[cfg(not(feature = "remote"))]
-    session_ref
-        .subscribe_events(42, "event_relay::test-events-1::local".to_string())
-        .await
-        .expect("subscribe_events");
-    // Unsubscribe
-    session_ref
-        .unsubscribe_events(42, "event_relay::test-events-1::local".to_string())
-        .await
-        .expect("unsubscribe_events");
-}
-
-#[tokio::test]
 async fn test_local_ref_get_history() {
     let (config, _td) = test_agent_config().await;
     let session_ref = spawn_test_session(config, "test-history-1").await;
@@ -1214,18 +1184,16 @@ mod node_manager_tests {
         message: &M,
     ) -> kameo::remote::messaging::SwarmRequest
     where
-        crate::agent::remote::session_gateway::SessionGateway: kameo::remote::RemoteMessage<M>,
-        M: serde::Serialize,
+        M: crate::agent::remote::wire::ToWire,
+        M::Wire: serde::Serialize,
+        crate::agent::remote::session_gateway::SessionGateway:
+            kameo::remote::RemoteMessage<M::Wire>,
     {
         kameo::remote::messaging::SwarmRequest::Ask {
             actor_id,
             actor_remote_id: <crate::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteActor>::REMOTE_ID.into(),
-            message_remote_id: <crate::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
-            payload: rmp_serde::to_vec_named(&crate::agent::messages::ForSession {
-                session_id: session_id.to_string(),
-                message,
-            })
-            .unwrap(),
+            message_remote_id: <crate::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteMessage<M::Wire>>::REMOTE_ID.into(),
+            payload: rmp_serde::to_vec_named(&message.to_wire(session_id)).unwrap(),
             mailbox_timeout: None,
             reply_timeout: None,
             immediate: false,
@@ -1396,18 +1364,9 @@ mod node_manager_tests {
             Err(SharingRejection::Denied)
         ));
         set_grant(PeerGrant::Full);
-        let mut prompt = Prompt::new(crate::acp::protocol::PromptRequest::new(id.clone(), vec![]));
-        let legacy_payload = rmp_serde::to_vec_named(&prompt).unwrap();
-        prompt.authority = crate::agent::session_actor::PeerTurn::test_authority(
-            store.1.lock().grant.clone(),
-            store.clone(),
-        );
-        assert_eq!(rmp_serde::to_vec_named(&prompt).unwrap(), legacy_payload);
-        let decoded: Prompt = rmp_serde::from_slice(&legacy_payload).unwrap();
-        assert!(matches!(
-            decoded.authority,
-            crate::agent::session_actor::TurnAuthority::Local
-        ));
+        // The wire prompt has no authority field: the owner builds the authority
+        // from the authenticated peer, so no payload can carry one.
+        let prompt = Prompt::new(crate::acp::protocol::PromptRequest::new(id.clone(), vec![]));
         let response = ingress
             .handle_v1(
                 peer,
@@ -2032,7 +1991,7 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn paged_history_request_from_another_node() {
-        use crate::agent::messages::{ForSession, GetEventStream, GetEventStreamSince};
+        use crate::agent::remote::wire::GetMode as Wire;
         use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
         use querymt_remote::mesh_ingress::MeshIngress;
 
@@ -2047,25 +2006,12 @@ mod node_manager_tests {
             reply_timeout: None,
             immediate: false,
         };
-        let since = request(
-            "querymt::GetEventStreamSince",
-            rmp_serde::to_vec_named(&ForSession {
-                session_id: TEST_SESSION.to_string(),
-                message: GetEventStreamSince {
-                    after_source_seq: None,
-                    limit: 10,
-                },
-            })
-            .unwrap(),
-        );
-        let whole = request(
-            "querymt::GetEventStream",
-            rmp_serde::to_vec_named(&ForSession {
-                session_id: TEST_SESSION.to_string(),
-                message: GetEventStream,
-            })
-            .unwrap(),
-        );
+        // The paged history messages of the older builds are not served:
+        // neither under their old ids nor under an id of the session wire.
+        let session_id = TEST_SESSION.to_string();
+        let payload = rmp_serde::to_vec_named(&Wire { session_id }).unwrap();
+        let since = request("querymt::session::GetEventStreamSince", payload.clone());
+        let whole = request("querymt::session::GetEventStream", payload);
         for removed in [since, whole] {
             // The owner answers "unknown message" and returns no events.
             assert!(
@@ -2082,9 +2028,13 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn session_request_without_a_session_id() {
-        use crate::agent::messages::SetMode;
         use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
         use querymt_remote::mesh_ingress::MeshIngress;
+
+        #[derive(serde::Serialize)]
+        struct BareSetMode {
+            mode: AgentMode,
+        }
 
         let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
@@ -2094,8 +2044,8 @@ mod node_manager_tests {
         let legacy = || SwarmRequest::Ask {
             actor_id: crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
             actor_remote_id: "querymt::SessionActor".into(),
-            message_remote_id: "querymt::SetMode".into(),
-            payload: rmp_serde::to_vec_named(&SetMode {
+            message_remote_id: "querymt::session::SetMode".into(),
+            payload: rmp_serde::to_vec_named(&BareSetMode {
                 mode: AgentMode::Plan,
             })
             .unwrap(),
@@ -2385,241 +2335,889 @@ mod node_manager_tests {
         fixture.session.kill();
     }
 
-    #[tokio::test]
-    async fn v1_subscription_survives_quota_edits_but_not_revocation() {
-        use crate::agent::messages::{
-            EventStreamChunk, GetEventStreamChunk, SubscribeEvents, UnsubscribeEvents,
-        };
+    /// The event subscription, unsubscription and attachment check, which the
+    /// session's gateway serves (design D8, G4, G9) without the session's mailbox.
+    mod session_gateway {
+        use super::*;
+        use crate::agent::messages::{AttachmentStatus, GetMode};
         use crate::agent::remote::EventRelayActor;
-        use crate::agent::remote::event_relay::RelayLagged;
         use crate::agent::remote::remote_actor_impl::register_session_relay;
+        use crate::agent::remote::session_gateway::SessionGateway;
+        use crate::agent::remote::test_helpers::fixtures::{gateway_id, serve_session_with_events};
+        use crate::agent::remote::wire::{Subscribe, Unsubscribe, VerifyAttachment};
+        use crate::agent::session_actor::SessionActor;
         use crate::error::AgentError;
-        use kameo::remote::messaging::SwarmResponse;
+        use kameo::message::{Context, Message};
+        use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
+        use querymt_agent_core::events::AgentEventKind;
         use querymt_remote::NodeId;
-        use querymt_remote::mesh_ingress::{MeshIngress, SharingRejection};
+        use querymt_remote::mesh_ingress::MeshIngress;
+        use querymt_remote::mesh_ingress::SharingRejection;
         use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 
-        let (config, dir) = test_agent_config().await;
-        let owner_mesh = bootstrap_guarded_lan(&dir).await;
-        let ingress = owner_mesh.inbound_router();
-        let store = owner_mesh.quota_store();
-        // Kameo exports fixture actors with the single process-local peer ID.
-        let peer = *owner_mesh.peer_id();
-        let key = PeerGrantKey {
-            host: NodeId::from_peer_id(*owner_mesh.peer_id()),
-            peer: NodeId::from_peer_id(peer),
-        };
-        let grant = PeerGrant::Custom {
-            sessions: true,
-            filesystem: false,
-            shell: false,
-            providers: vec![],
-        };
-        let initial = store.grant(&key).await.unwrap();
-        let allowed = store
-            .replace_grant(&key, initial.revision, grant.clone())
-            .await
-            .unwrap();
-        let (SessionActorRef::Local(session), id) =
-            spawn_test_session_with_id(config.clone(), "revision-bound-relay").await
-        else {
-            panic!("expected local fixture");
-        };
-        crate::agent::remote::test_helpers::fixtures::serve_session(&owner_mesh, &session, &id);
-        let (viewer, _viewer_dir) = test_agent_config().await;
-        let relay = EventRelayActor::spawn(
-            EventRelayActor::new(
-                viewer.event_sink.clone(),
-                id.clone(),
-                "test relay".into(),
-                Some(peer.to_string()),
-                None,
-            )
-            .with_gap_source(SessionActorRef::Local(session.clone())),
-        );
-        register_session_relay(ingress, &relay, peer, &id);
-        let relay_ref = relay.into_remote_ref().await;
-        let relay_actor_id = relay_ref.id().sequence_id();
-        let relay_name = "revision-bound-relay";
-        let subscribe = || {
-            session_ask_for(
-                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
-                &id,
-                &SubscribeEvents {
-                    relay_actor_id,
-                    relay_ref: Some(relay_ref.clone()),
-                    relay_dht_name: Some(relay_name.into()),
-                    after_source_seq: None,
-                },
-            )
-        };
-        let unsubscribe = |name: &str| {
-            session_ask_for(
-                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
-                &id,
-                &UnsubscribeEvents {
+        /// Keeps the session's actor busy until it is released: what a request
+        /// that takes a long time does to the mailbox.
+        struct Hold(Arc<tokio::sync::Notify>);
+
+        impl Message<Hold> for SessionActor {
+            type Reply = ();
+
+            async fn handle(&mut self, msg: Hold, _ctx: &mut Context<Self, Self::Reply>) {
+                msg.0.notified().await;
+            }
+        }
+
+        /// An owner node with a served session and a peer (this process) that
+        /// holds a relay for it.
+        struct Owner {
+            config: Arc<AgentConfig>,
+            viewer: Arc<AgentConfig>,
+            mesh: querymt_remote::MeshHandle,
+            peer: libp2p::PeerId,
+            session: ActorRef<SessionActor>,
+            id: String,
+            relay: ActorRef<EventRelayActor>,
+            relay_ref: kameo::actor::RemoteActorRef<EventRelayActor>,
+            _dirs: (TempDir, TempDir),
+        }
+
+        impl Owner {
+            async fn start(id: &str, grant: PeerGrant) -> Self {
+                let (config, dir) = test_agent_config().await;
+                let (viewer, viewer_dir) = test_agent_config().await;
+                let mesh = bootstrap_guarded_lan(&dir).await;
+                // Kameo exports fixture actors with the single process-local peer ID.
+                let peer = *mesh.peer_id();
+                let key = PeerGrantKey {
+                    host: NodeId::from_peer_id(peer),
+                    peer: NodeId::from_peer_id(peer),
+                };
+                let store = mesh.quota_store();
+                let initial = store.grant(&key).await.unwrap();
+                store
+                    .replace_grant(&key, initial.revision, grant)
+                    .await
+                    .unwrap();
+                let (SessionActorRef::Local(session), id) =
+                    spawn_test_session_with_id(config.clone(), id).await
+                else {
+                    panic!("expected local fixture");
+                };
+                serve_session_with_events(
+                    &mesh,
+                    &session,
+                    &id,
+                    Some(config.event_sink.fanout().clone()),
+                );
+                let relay = EventRelayActor::spawn(
+                    EventRelayActor::new(
+                        viewer.event_sink.clone(),
+                        id.clone(),
+                        "test relay".into(),
+                        Some(peer.to_string()),
+                        None,
+                    )
+                    .with_gap_source(SessionActorRef::Local(session.clone())),
+                );
+                register_session_relay(mesh.inbound_router(), &relay, peer, &id);
+                let relay_ref = relay.clone().into_remote_ref().await;
+                Self {
+                    config,
+                    viewer,
+                    mesh,
+                    peer,
+                    session,
+                    id,
+                    relay,
+                    relay_ref,
+                    _dirs: (dir, viewer_dir),
+                }
+            }
+
+            fn request<M>(&self, message: &M) -> SwarmRequest
+            where
+                M: crate::agent::remote::wire::ToWire,
+                M::Wire: serde::Serialize,
+                SessionGateway: kameo::remote::RemoteMessage<M::Wire>,
+            {
+                session_ask_for(gateway_id(&self.session), &self.id, message)
+            }
+
+            fn relay_actor_id(&self) -> u64 {
+                self.relay.id().sequence_id()
+            }
+
+            fn subscribe(&self, name: &str) -> SwarmRequest {
+                self.request(&Subscribe {
+                    session_id: self.id.clone(),
+                    relay_actor_id: self.relay_actor_id(),
+                    relay_ref: self.relay_ref.clone(),
+                    relay_dht_name: name.into(),
+                })
+            }
+
+            fn unsubscribe(&self, relay_actor_id: u64, name: &str) -> SwarmRequest {
+                self.request(&Unsubscribe {
+                    session_id: self.id.clone(),
                     relay_actor_id,
                     relay_dht_name: name.into(),
-                },
+                })
+            }
+
+            async fn send(&self, request: SwarmRequest) -> Result<SwarmResponse, SharingRejection> {
+                self.mesh
+                    .inbound_router()
+                    .handle_v1(self.peer, request)
+                    .await
+            }
+
+            async fn acknowledged(&self, request: SwarmRequest) {
+                let response = self.send(request).await;
+                assert!(
+                    matches!(response, Ok(SwarmResponse::Ask(Ok(_)))),
+                    "{response:?}"
+                );
+            }
+
+            async fn refused_with(&self, request: SwarmRequest) -> AgentError {
+                let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) =
+                    self.send(request).await
+                else {
+                    panic!("expected a handler error");
+                };
+                rmp_serde::from_slice(&bytes).unwrap()
+            }
+
+            async fn attachment(&self, relay_actor_id: u64, name: &str) -> bool {
+                let request = self.request(&VerifyAttachment {
+                    session_id: self.id.clone(),
+                    relay_actor_id,
+                    relay_dht_name: name.into(),
+                });
+                let Ok(SwarmResponse::Ask(Ok(bytes))) = self.send(request).await else {
+                    panic!("attachment check was not answered");
+                };
+                rmp_serde::from_slice::<AttachmentStatus>(&bytes)
+                    .unwrap()
+                    .subscribed
+            }
+
+            /// Occupies the session's mailbox until the returned handle is notified.
+            async fn hold_the_session(&self) -> Arc<tokio::sync::Notify> {
+                let release = Arc::new(tokio::sync::Notify::new());
+                self.session.tell(Hold(release.clone())).await.unwrap();
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(200), self.session.ask(GetMode))
+                        .await
+                        .is_err(),
+                    "the session's mailbox must be busy"
+                );
+                release
+            }
+
+            async fn emit(&self, content: &str) {
+                self.config
+                    .emit_event_persisted(
+                        &self.id,
+                        AgentEventKind::PromptReceived {
+                            slash_command: None,
+                            content: content.into(),
+                            message_id: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+
+            async fn shut_down(self) {
+                self.relay.kill();
+                self.session.kill();
+                self.mesh.shutdown().await;
+            }
+        }
+
+        fn sessions_grant() -> PeerGrant {
+            PeerGrant::Custom {
+                sessions: true,
+                filesystem: false,
+                shell: false,
+                providers: vec![],
+            }
+        }
+
+        #[tokio::test]
+        async fn older_attaching_agent_newer_owner() {
+            let owner = Owner::start("older-attaching-agent", PeerGrant::Full).await;
+            // The prompt as a build from before this change sends it: the old
+            // message id, with a payload of that build's form.
+            let prompt = crate::agent::messages::Prompt::new(
+                crate::acp::protocol::PromptRequest::new(owner.id.clone(), vec!["hello".into()]),
+            );
+            // That build's envelope: `ForSession { session_id, message: Prompt { req } }`.
+            #[derive(serde::Serialize)]
+            struct OldPrompt<'a> {
+                req: &'a crate::acp::protocol::PromptRequest,
+            }
+            #[derive(serde::Serialize)]
+            struct ForSession<'a> {
+                session_id: &'a str,
+                message: OldPrompt<'a>,
+            }
+            let mut request = owner.request(&prompt);
+            let SwarmRequest::Ask {
+                message_remote_id,
+                payload,
+                ..
+            } = &mut request
+            else {
+                unreachable!()
+            };
+            *message_remote_id = "querymt::Prompt".into();
+            *payload = rmp_serde::to_vec_named(&ForSession {
+                session_id: &owner.id,
+                message: OldPrompt { req: &prompt.req },
+            })
+            .unwrap();
+            assert!(matches!(
+                owner.send(request).await,
+                Ok(SwarmResponse::Ask(Err(
+                    RemoteSendError::UnknownMessage { .. }
+                )))
+            ));
+            // No run was started and no prompt was recorded.
+            let status = owner
+                .session
+                .ask(crate::agent::messages::GetRuntimeStatus)
+                .await
+                .unwrap();
+            assert!(status.active_run_id.is_none());
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn subscription_while_the_session_is_busy() {
+            let owner = Owner::start("busy-subscription", sessions_grant()).await;
+            let release = owner.hold_the_session().await;
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                owner.acknowledged(owner.subscribe("relay/busy")),
             )
-        };
-        let replay = || {
-            session_ask_for(
-                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
-                &id,
-                &GetEventStreamChunk {
-                    after_source_seq: None,
-                    before_source_seq: None,
-                    tail: false,
-                    max_events: 10,
-                    max_bytes: crate::agent::messages::MAX_EVENT_STREAM_CHUNK_BYTES,
-                },
-            )
-        };
-        let fanout = config.event_sink.fanout();
-        // A local observer of the session, which the peer's revocation must not
-        // stop. It is counted in the baseline, so retirement leaves it in place.
-        let mut local = fanout.subscribe();
-        let baseline = fanout.subscriber_count();
-        let wait_for_retirement = || async {
-            tokio::time::timeout(Duration::from_secs(3), async {
-                while fanout.subscriber_count() != baseline {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+            .await
+            .expect("the subscription must not wait for the busy session");
+            release.notify_one();
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn event_produced_right_after_the_acknowledgement() {
+            let owner = Owner::start("event-after-ack", sessions_grant()).await;
+            let mut viewer = owner.viewer.event_sink.fanout().subscribe();
+            owner.acknowledged(owner.subscribe("relay/after-ack")).await;
+            owner.emit("right after the acknowledgement").await;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let event = viewer.recv().await.unwrap();
+                    if matches!(
+                        event.kind(),
+                        AgentEventKind::PromptReceived { content, .. }
+                            if content == "right after the acknowledgement"
+                    ) {
+                        break;
+                    }
                 }
             })
             .await
-            .expect("forwarder did not release its subscription");
-        };
+            .expect("the event must reach the subscriber");
+            owner.shut_down().await;
+        }
 
-        assert!(matches!(
-            ingress.handle_v1(peer, subscribe()).await,
-            Ok(SwarmResponse::Ask(Ok(_)))
-        ));
-        assert!(matches!(
-            ingress.handle_v1(peer, unsubscribe("other-name")).await,
-            Ok(SwarmResponse::Ask(Ok(_)))
-        ));
-        assert_eq!(fanout.subscriber_count(), baseline + 1);
-        assert!(matches!(
-            ingress.handle_v1(peer, unsubscribe(relay_name)).await,
-            Ok(SwarmResponse::Ask(Ok(_)))
-        ));
-        wait_for_retirement().await;
-
-        assert!(matches!(
-            ingress.handle_v1(peer, subscribe()).await,
-            Ok(SwarmResponse::Ask(Ok(_)))
-        ));
-        use querymt_remote::peer_access::quota::{QuotaEdit, QuotaLimit, QuotaScope, QuotaWindow};
-        let revision = store
-            .edit_quota(
-                &key,
-                allowed.revision,
-                &QuotaScope {
-                    provider_id: "mock".into(),
-                    model_id: None,
-                },
-                QuotaEdit::Reconfigure(QuotaLimit::Finite {
-                    tokens: 20,
-                    window: QuotaWindow::Manual,
-                }),
-                time::OffsetDateTime::now_utc().unix_timestamp(),
+        #[tokio::test]
+        async fn attachment_check_while_the_session_is_busy() {
+            let owner = Owner::start("busy-attachment-check", sessions_grant()).await;
+            owner
+                .acknowledged(owner.subscribe("relay/busy-check"))
+                .await;
+            let release = owner.hold_the_session().await;
+            let live = tokio::time::timeout(
+                Duration::from_secs(1),
+                owner.attachment(owner.relay_actor_id(), "relay/busy-check"),
             )
             .await
-            .unwrap();
-        // This fixture uses a process-local relay identity; measure the host's
-        // held subscription rather than requiring the LAN transport to dial itself.
-        assert!(
-            tokio::time::timeout(Duration::from_millis(350), wait_for_retirement())
-                .await
-                .is_err()
-        );
-        assert_eq!(fanout.subscriber_count(), baseline + 1);
-        let revoked = store
-            .replace_grant(&key, revision, PeerGrant::None)
-            .await
-            .unwrap();
-        assert!(matches!(
-            ingress.handle_v1(peer, replay()).await,
-            Err(SharingRejection::Denied)
-        ));
-        store
-            .replace_grant(&key, revoked.revision, grant)
-            .await
-            .unwrap();
-        wait_for_retirement().await;
+            .expect("the check must not wait for the busy session");
+            assert!(live);
+            release.notify_one();
+            owner.shut_down().await;
+        }
 
-        config
-            .emit_event_persisted(&id, AgentEventKind::SessionCreated)
-            .await
-            .unwrap();
-        let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, replay()).await else {
-            panic!("a fresh history request must use the current grant");
-        };
-        let page: EventStreamChunk = rmp_serde::from_slice(&bytes).unwrap();
-        let [event] = page.events.as_slice() else {
-            panic!("expected the durable event written after regrant");
-        };
-        assert_eq!(event.session_id, id);
-        assert!(matches!(event.kind, AgentEventKind::SessionCreated));
-        // The local observer outlived the peer's revocation and still receives.
-        tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                let envelope = local.recv().await.expect("local observer stays subscribed");
-                if let querymt_agent_core::events::EventEnvelope::Durable(event) = &*envelope
-                    && event.session_id == id
-                    && matches!(event.kind, AgentEventKind::SessionCreated)
-                {
-                    break;
+        #[tokio::test]
+        async fn subscriber_without_session_access() {
+            let owner = Owner::start("no-session-access", PeerGrant::None).await;
+            let fanout = owner.config.event_sink.fanout();
+            let baseline = fanout.subscriber_count();
+            assert!(matches!(
+                owner.send(owner.subscribe("relay/denied")).await,
+                Err(SharingRejection::Denied)
+            ));
+            assert_eq!(
+                fanout.subscriber_count(),
+                baseline,
+                "no delivery is installed"
+            );
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn same_relay_subscribes_twice() {
+            let owner = Owner::start("same-relay-twice", sessions_grant()).await;
+            let mut viewer = owner.viewer.event_sink.fanout().subscribe();
+            owner.acknowledged(owner.subscribe("relay/twice")).await;
+            const EVENTS: usize = 40;
+            let producer = {
+                let (config, id) = (owner.config.clone(), owner.id.clone());
+                tokio::spawn(async move {
+                    for n in 0..EVENTS {
+                        config
+                            .emit_event_persisted(
+                                &id,
+                                AgentEventKind::PromptReceived {
+                                    slash_command: None,
+                                    content: format!("event-{n}"),
+                                    message_id: None,
+                                },
+                            )
+                            .await
+                            .unwrap();
+                        tokio::task::yield_now().await;
+                    }
+                })
+            };
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            owner.acknowledged(owner.subscribe("relay/twice")).await;
+            producer.await.unwrap();
+            let mut seen = std::collections::BTreeSet::new();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while seen.len() < EVENTS {
+                    let event = viewer.recv().await.unwrap();
+                    if let AgentEventKind::PromptReceived { content, .. } = event.kind()
+                        && let Some(n) = content.strip_prefix("event-")
+                    {
+                        seen.insert(n.parse::<usize>().unwrap());
+                    }
                 }
-            }
-        })
-        .await
-        .expect("the local observer did not receive the event after the revocation");
+            })
+            .await
+            .unwrap_or_else(|_| panic!("events lost across the replacement: {seen:?}"));
+            assert_eq!(seen.len(), EVENTS);
+            owner.shut_down().await;
+        }
 
-        // A lag notice is an owner-to-viewer callback, not a session-grant RPC.
-        // The relay still requires both the attached owner and the attached session.
-        let lag = |session_id: &str| {
-            node_ask::<EventRelayActor, _>(
-                relay.id(),
-                &RelayLagged {
-                    session_id: session_id.into(),
-                    skipped: 1,
-                },
-            )
-        };
-        for (sender, session_id) in [(libp2p::PeerId::random(), id.as_str()), (peer, "other")] {
-            let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(error)))) =
-                ingress.handle_v1(sender, lag(session_id)).await
-            else {
-                panic!("lag notice did not match the attachment");
+        #[tokio::test]
+        async fn unsubscribe_by_name_and_reference() {
+            let owner = Owner::start("unsubscribe-by-name", sessions_grant()).await;
+            let (id, name) = (owner.relay_actor_id(), "relay/by-name");
+            owner.acknowledged(owner.subscribe(name)).await;
+            owner
+                .acknowledged(owner.unsubscribe(id, "other-name"))
+                .await;
+            owner.acknowledged(owner.unsubscribe(id + 1, name)).await;
+            assert!(
+                owner.attachment(id, name).await,
+                "neither name nor id matched"
+            );
+            owner.acknowledged(owner.unsubscribe(id, name)).await;
+            assert!(!owner.attachment(id, name).await);
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn unsubscribe_disambiguates_relay_sequence_ids_by_peer_scoped_name() {
+            use crate::agent::remote::event_forwarder::EventForwarder;
+            let owner = Owner::start("unsubscribe-disambiguates", sessions_grant()).await;
+            let egress = owner.mesh.sharing_egress();
+            let handle = || {
+                EventForwarder::start(
+                    owner.config.event_sink.fanout().clone(),
+                    owner.relay_ref.clone(),
+                    "test".into(),
+                    owner.id.clone(),
+                    egress.clone(),
+                )
+            };
+            let peer = || {
+                libp2p::identity::Keypair::generate_ed25519()
+                    .public()
+                    .to_peer_id()
+            };
+            let (a, b) = (
+                kameo::actor::ActorId::new_with_peer_id(42, peer()),
+                kameo::actor::ActorId::new_with_peer_id(42, peer()),
+            );
+            let mut gateway = SessionGateway::for_test(&owner.session);
+            gateway.insert_forwarder(a, "relay/peer-a", handle());
+            assert!(
+                !gateway.remove_forwarder(b, "relay/peer-a"),
+                "another peer's sequence ID cannot unsubscribe A"
+            );
+            gateway.insert_forwarder(b, "relay/peer-b", handle());
+            assert!(!gateway.remove_forwarder(a, "relay/peer-b"));
+            assert!(
+                gateway.remove_forwarder(b, "relay/peer-b"),
+                "matching B forwarder"
+            );
+            assert!(gateway.has_forwarder(a));
+            assert!(!gateway.has_forwarder(b));
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn event_subscriptions_require_a_name_even_with_direct_capability() {
+            let owner = Owner::start("subscription-needs-a-name", sessions_grant()).await;
+            let fanout = owner.config.event_sink.fanout();
+            let baseline = fanout.subscriber_count();
+            for name in [String::new(), "  ".into()] {
+                let error = owner.refused_with(owner.subscribe(&name)).await;
+                assert!(
+                    error
+                        .to_string()
+                        .contains("requires a non-empty relay_dht_name"),
+                    "{error}"
+                );
+            }
+            assert_eq!(fanout.subscriber_count(), baseline);
+            owner.acknowledged(owner.subscribe("relay/viewer")).await;
+            owner
+                .acknowledged(owner.unsubscribe(owner.relay_actor_id(), "relay/viewer"))
+                .await;
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn subscription_with_a_relay_reference() {
+            let owner = Owner::start("subscription-with-a-reference", sessions_grant()).await;
+            let fanout = owner.config.event_sink.fanout();
+            let baseline = fanout.subscriber_count();
+            owner
+                .acknowledged(owner.subscribe("relay/with-reference"))
+                .await;
+            assert_eq!(
+                fanout.subscriber_count(),
+                baseline + 1,
+                "live delivery is installed"
+            );
+            assert!(
+                owner
+                    .attachment(owner.relay_actor_id(), "relay/with-reference")
+                    .await
+            );
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn subscription_with_a_name_only() {
+            // What a build from before this change sent: a relay name, no reference.
+            #[derive(serde::Serialize)]
+            struct NameOnly<'a> {
+                session_id: &'a str,
+                relay_actor_id: u64,
+                relay_dht_name: &'a str,
+            }
+            let owner = Owner::start("subscription-with-a-name-only", sessions_grant()).await;
+            let fanout = owner.config.event_sink.fanout();
+            let baseline = fanout.subscriber_count();
+            let mut request = owner.subscribe("relay/name-only");
+            let SwarmRequest::Ask { payload, .. } = &mut request else {
+                unreachable!()
+            };
+            *payload = rmp_serde::to_vec_named(&NameOnly {
+                session_id: &owner.id,
+                relay_actor_id: owner.relay_actor_id(),
+                relay_dht_name: "relay/name-only",
+            })
+            .unwrap();
+            assert!(matches!(
+                owner.send(request).await,
+                Ok(SwarmResponse::Ask(Err(_)))
+            ));
+            assert_eq!(
+                fanout.subscriber_count(),
+                baseline,
+                "no delivery is installed"
+            );
+            assert!(
+                !owner
+                    .attachment(owner.relay_actor_id(), "relay/name-only")
+                    .await
+            );
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn relay_reference_of_another_peer() {
+            let owner = Owner::start("relay-of-another-peer", sessions_grant()).await;
+            let fanout = owner.config.event_sink.fanout();
+            let baseline = fanout.subscriber_count();
+            // A different peer, with its own session grant, names this node's relay.
+            let other = libp2p::identity::Keypair::generate_ed25519()
+                .public()
+                .to_peer_id();
+            let key = PeerGrantKey {
+                host: NodeId::from_peer_id(owner.peer),
+                peer: NodeId::from_peer_id(other),
+            };
+            let store = owner.mesh.quota_store();
+            let initial = store.grant(&key).await.unwrap();
+            store
+                .replace_grant(&key, initial.revision, sessions_grant())
+                .await
+                .unwrap();
+            let response = owner
+                .mesh
+                .inbound_router()
+                .handle_v1(other, owner.subscribe("relay/of-another-peer"))
+                .await;
+            let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) = response else {
+                panic!("expected a handler error: {response:?}");
             };
             assert!(matches!(
-                rmp_serde::from_slice::<AgentError>(&error).unwrap(),
+                rmp_serde::from_slice::<AgentError>(&bytes).unwrap(),
                 AgentError::MeshAccessDenied
             ));
+            assert_eq!(
+                fanout.subscriber_count(),
+                baseline,
+                "no delivery is installed"
+            );
+            owner.shut_down().await;
         }
-        let mut events = viewer.event_sink.fanout().subscribe();
-        assert!(matches!(
-            ingress.handle_v1(peer, lag(&id)).await,
-            Ok(SwarmResponse::Ask(Ok(_)))
-        ));
-        let recovered = tokio::time::timeout(Duration::from_secs(3), events.recv())
-            .await
-            .expect("lag notice should recover a durable tail without another live event")
-            .unwrap();
-        assert_eq!(recovered.session_id(), id);
-        assert!(matches!(recovered.kind(), AgentEventKind::SessionCreated));
-        assert_eq!(
-            viewer
-                .event_sink
-                .journal()
-                .latest_source_seq(&id, &peer.to_string())
+
+        #[tokio::test]
+        async fn only_observer_link_failures_are_isolated() {
+            let owner = Owner::start("observer-link-failures", sessions_grant()).await;
+            owner.acknowledged(owner.subscribe("relay/observer")).await;
+            // The gateway is not linked with the session, and a forwarder is
+            // linked with nothing: the relay's death ends neither.
+            owner.relay.kill();
+            owner.relay.wait_for_shutdown().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            owner
+                .session
+                .ask(crate::agent::messages::SetReasoningEffort {
+                    effort: Some(querymt::chat::ReasoningEffort::High),
+                })
                 .await
-                .unwrap(),
-            Some(event.seq)
-        );
-        owner_mesh.shutdown().await;
+                .expect("observer death must not stop the session");
+            assert_eq!(
+                owner
+                    .session
+                    .ask(crate::agent::messages::GetReasoningEffort)
+                    .await
+                    .unwrap(),
+                Some(querymt::chat::ReasoningEffort::High)
+            );
+            // Unrelated linked actors retain Kameo's failure propagation behavior.
+            let unrelated = EventRelayActor::spawn(EventRelayActor::new(
+                owner.config.event_sink.clone(),
+                owner.id.clone(),
+                "unrelated".into(),
+                None,
+                None,
+            ));
+            unrelated.link(&owner.session).await;
+            unrelated.kill();
+            let stopped = tokio::time::timeout(
+                Duration::from_secs(2),
+                owner.session.wait_for_shutdown_result(),
+            )
+            .await
+            .expect("unrelated actor failures still propagate")
+            .unwrap();
+            assert!(matches!(
+                stopped,
+                kameo::error::ActorStopReason::LinkDied { .. }
+            ));
+            owner.mesh.shutdown().await;
+        }
+
+        #[tokio::test]
+        async fn test_subscribe_unsubscribe_events_no_panic() {
+            let owner = Owner::start("subscribe-unsubscribe-no-panic", sessions_grant()).await;
+            // Nothing was subscribed: the unsubscription is a no-op and the
+            // relay is not reported as attached.
+            owner
+                .acknowledged(owner.unsubscribe(42, "event_relay::test::peer-X"))
+                .await;
+            assert!(!owner.attachment(42, "event_relay::test::peer-X").await);
+            owner.shut_down().await;
+        }
+
+        #[tokio::test]
+        async fn test_local_ref_subscribe_unsubscribe_events() {
+            get_test_mesh().await;
+            let (config, _td) = test_agent_config().await;
+            let session_ref = spawn_test_session(config.clone(), "test-events-1").await;
+            // A local session has no relay subscription: its events are on this
+            // node's fanout already. The gateway of the owner serves peers.
+            let relay = EventRelayActor::spawn(EventRelayActor::new(
+                config.event_sink.clone(),
+                "test-events-1".into(),
+                "viewer".into(),
+                None,
+                None,
+            ));
+            let relay_ref = relay.clone().into_remote_ref().await;
+            session_ref
+                .subscribe_events_direct(42, relay_ref, "event_relay::test-events-1::local".into())
+                .await
+                .expect_err("a local session is not subscribed through a relay");
+            session_ref
+                .unsubscribe_events(42, "event_relay::test-events-1::local".to_string())
+                .await
+                .expect("unsubscribe_events");
+            relay.kill();
+        }
+
+        #[tokio::test]
+        async fn v1_subscription_survives_quota_edits_but_not_revocation() {
+            use crate::agent::messages::{EventStreamChunk, GetEventStreamChunk};
+            use crate::agent::remote::EventRelayActor;
+            use crate::agent::remote::event_relay::RelayLagged;
+            use crate::agent::remote::remote_actor_impl::register_session_relay;
+            use crate::error::AgentError;
+            use kameo::remote::messaging::SwarmResponse;
+            use querymt_remote::NodeId;
+            use querymt_remote::mesh_ingress::{MeshIngress, SharingRejection};
+            use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
+
+            let (config, dir) = test_agent_config().await;
+            let owner_mesh = bootstrap_guarded_lan(&dir).await;
+            let ingress = owner_mesh.inbound_router();
+            let store = owner_mesh.quota_store();
+            // Kameo exports fixture actors with the single process-local peer ID.
+            let peer = *owner_mesh.peer_id();
+            let key = PeerGrantKey {
+                host: NodeId::from_peer_id(*owner_mesh.peer_id()),
+                peer: NodeId::from_peer_id(peer),
+            };
+            let grant = PeerGrant::Custom {
+                sessions: true,
+                filesystem: false,
+                shell: false,
+                providers: vec![],
+            };
+            let initial = store.grant(&key).await.unwrap();
+            let allowed = store
+                .replace_grant(&key, initial.revision, grant.clone())
+                .await
+                .unwrap();
+            let (SessionActorRef::Local(session), id) =
+                spawn_test_session_with_id(config.clone(), "revision-bound-relay").await
+            else {
+                panic!("expected local fixture");
+            };
+            crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
+                &owner_mesh,
+                &session,
+                &id,
+                Some(config.event_sink.fanout().clone()),
+            );
+            let (viewer, _viewer_dir) = test_agent_config().await;
+            let relay = EventRelayActor::spawn(
+                EventRelayActor::new(
+                    viewer.event_sink.clone(),
+                    id.clone(),
+                    "test relay".into(),
+                    Some(peer.to_string()),
+                    None,
+                )
+                .with_gap_source(SessionActorRef::Local(session.clone())),
+            );
+            register_session_relay(ingress, &relay, peer, &id);
+            let relay_ref = relay.into_remote_ref().await;
+            let relay_actor_id = relay_ref.id().sequence_id();
+            let relay_name = "revision-bound-relay";
+            let subscribe = || {
+                session_ask_for(
+                    crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                    &id,
+                    &Subscribe {
+                        session_id: id.clone(),
+                        relay_actor_id,
+                        relay_ref: relay_ref.clone(),
+                        relay_dht_name: relay_name.into(),
+                    },
+                )
+            };
+            let unsubscribe = |name: &str| {
+                session_ask_for(
+                    crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                    &id,
+                    &Unsubscribe {
+                        session_id: id.clone(),
+                        relay_actor_id,
+                        relay_dht_name: name.into(),
+                    },
+                )
+            };
+            let replay = || {
+                session_ask_for(
+                    crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                    &id,
+                    &GetEventStreamChunk {
+                        after_source_seq: None,
+                        before_source_seq: None,
+                        tail: false,
+                        max_events: 10,
+                        max_bytes: crate::agent::messages::MAX_EVENT_STREAM_CHUNK_BYTES,
+                    },
+                )
+            };
+            let fanout = config.event_sink.fanout();
+            // A local observer of the session, which the peer's revocation must not
+            // stop. It is counted in the baseline, so retirement leaves it in place.
+            let mut local = fanout.subscribe();
+            let baseline = fanout.subscriber_count();
+            let wait_for_retirement = || async {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    while fanout.subscriber_count() != baseline {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("forwarder did not release its subscription");
+            };
+
+            assert!(matches!(
+                ingress.handle_v1(peer, subscribe()).await,
+                Ok(SwarmResponse::Ask(Ok(_)))
+            ));
+            assert!(matches!(
+                ingress.handle_v1(peer, unsubscribe("other-name")).await,
+                Ok(SwarmResponse::Ask(Ok(_)))
+            ));
+            assert_eq!(fanout.subscriber_count(), baseline + 1);
+            assert!(matches!(
+                ingress.handle_v1(peer, unsubscribe(relay_name)).await,
+                Ok(SwarmResponse::Ask(Ok(_)))
+            ));
+            wait_for_retirement().await;
+
+            assert!(matches!(
+                ingress.handle_v1(peer, subscribe()).await,
+                Ok(SwarmResponse::Ask(Ok(_)))
+            ));
+            use querymt_remote::peer_access::quota::{
+                QuotaEdit, QuotaLimit, QuotaScope, QuotaWindow,
+            };
+            let revision = store
+                .edit_quota(
+                    &key,
+                    allowed.revision,
+                    &QuotaScope {
+                        provider_id: "mock".into(),
+                        model_id: None,
+                    },
+                    QuotaEdit::Reconfigure(QuotaLimit::Finite {
+                        tokens: 20,
+                        window: QuotaWindow::Manual,
+                    }),
+                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                )
+                .await
+                .unwrap();
+            // This fixture uses a process-local relay identity; measure the host's
+            // held subscription rather than requiring the LAN transport to dial itself.
+            assert!(
+                tokio::time::timeout(Duration::from_millis(350), wait_for_retirement())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(fanout.subscriber_count(), baseline + 1);
+            let revoked = store
+                .replace_grant(&key, revision, PeerGrant::None)
+                .await
+                .unwrap();
+            assert!(matches!(
+                ingress.handle_v1(peer, replay()).await,
+                Err(SharingRejection::Denied)
+            ));
+            store
+                .replace_grant(&key, revoked.revision, grant)
+                .await
+                .unwrap();
+            wait_for_retirement().await;
+
+            config
+                .emit_event_persisted(&id, AgentEventKind::SessionCreated)
+                .await
+                .unwrap();
+            let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, replay()).await else {
+                panic!("a fresh history request must use the current grant");
+            };
+            let page: EventStreamChunk = rmp_serde::from_slice(&bytes).unwrap();
+            let [event] = page.events.as_slice() else {
+                panic!("expected the durable event written after regrant");
+            };
+            assert_eq!(event.session_id, id);
+            assert!(matches!(event.kind, AgentEventKind::SessionCreated));
+            // The local observer outlived the peer's revocation and still receives.
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let envelope = local.recv().await.expect("local observer stays subscribed");
+                    if let querymt_agent_core::events::EventEnvelope::Durable(event) = &*envelope
+                        && event.session_id == id
+                        && matches!(event.kind, AgentEventKind::SessionCreated)
+                    {
+                        break;
+                    }
+                }
+            })
+            .await
+            .expect("the local observer did not receive the event after the revocation");
+
+            // A lag notice is an owner-to-viewer callback, not a session-grant RPC.
+            // The relay still requires both the attached owner and the attached session.
+            let lag = |session_id: &str| {
+                node_ask::<EventRelayActor, _>(
+                    relay.id(),
+                    &RelayLagged {
+                        session_id: session_id.into(),
+                        skipped: 1,
+                    },
+                )
+            };
+            for (sender, session_id) in [(libp2p::PeerId::random(), id.as_str()), (peer, "other")] {
+                let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(error)))) =
+                    ingress.handle_v1(sender, lag(session_id)).await
+                else {
+                    panic!("lag notice did not match the attachment");
+                };
+                assert!(matches!(
+                    rmp_serde::from_slice::<AgentError>(&error).unwrap(),
+                    AgentError::MeshAccessDenied
+                ));
+            }
+            let mut events = viewer.event_sink.fanout().subscribe();
+            assert!(matches!(
+                ingress.handle_v1(peer, lag(&id)).await,
+                Ok(SwarmResponse::Ask(Ok(_)))
+            ));
+            let recovered = tokio::time::timeout(Duration::from_secs(3), events.recv())
+                .await
+                .expect("lag notice should recover a durable tail without another live event")
+                .unwrap();
+            assert_eq!(recovered.session_id(), id);
+            assert!(matches!(recovered.kind(), AgentEventKind::SessionCreated));
+            assert_eq!(
+                viewer
+                    .event_sink
+                    .journal()
+                    .latest_source_seq(&id, &peer.to_string())
+                    .await
+                    .unwrap(),
+                Some(event.seq)
+            );
+            owner_mesh.shutdown().await;
+        }
     }
 
     #[tokio::test]
@@ -2941,38 +3539,38 @@ mod node_manager_tests {
             ("querymt::SetRemoteDelegateModel", Full),
         ]);
         let expected_session = BTreeMap::from([
-            ("querymt::GetHistory", Sessions),
-            ("querymt::GetUserPrompts", Sessions),
-            ("querymt::GetEventStreamChunk", Sessions),
-            ("querymt::SessionDeliveryBarrier", Sessions),
-            ("querymt::GetSessionControl", Sessions),
-            ("querymt::GetMode", Sessions),
-            ("querymt::GetSessionLimits", Sessions),
+            ("querymt::session::GetHistory", Sessions),
+            ("querymt::session::GetUserPrompts", Sessions),
+            ("querymt::session::GetEventStreamChunk", Sessions),
+            ("querymt::session::SessionDeliveryBarrier", Sessions),
+            ("querymt::session::GetSessionControl", Sessions),
+            ("querymt::session::GetMode", Sessions),
+            ("querymt::session::GetSessionLimits", Sessions),
             // Provider parameters are stripped below a full grant.
-            ("querymt::GetLlmConfig", Sessions),
-            ("querymt::GetReasoningEffort", Sessions),
-            ("querymt::SetMode", Full),
-            ("querymt::SetReasoningEffort", Full),
+            ("querymt::session::GetLlmConfig", Sessions),
+            ("querymt::session::GetReasoningEffort", Sessions),
+            ("querymt::session::SetMode", Full),
+            ("querymt::session::SetReasoningEffort", Full),
             // Below full access, only a model on the caller's own node.
-            ("querymt::SetSessionModel", Sessions),
-            ("querymt::SetLlmConfig", Full),
-            ("querymt::SetPlanningContext", Full),
-            ("querymt::Undo", Full),
-            ("querymt::Redo", Full),
-            ("querymt::GetFileIndex", Filesystem),
-            ("querymt::ReadRemoteFile", Filesystem),
-            ("querymt::SubscribeEvents", Sessions),
-            ("querymt::UnsubscribeEvents", Sessions),
-            ("querymt::VerifyAttachment", Sessions),
+            ("querymt::session::SetSessionModel", Sessions),
+            ("querymt::session::SetLlmConfig", Full),
+            ("querymt::session::SetPlanningContext", Full),
+            ("querymt::session::Undo", Full),
+            ("querymt::session::Redo", Full),
+            ("querymt::session::GetFileIndex", Filesystem),
+            ("querymt::session::ReadRemoteFile", Filesystem),
+            ("querymt::session::Subscribe", Sessions),
+            ("querymt::session::Unsubscribe", Sessions),
+            ("querymt::session::VerifyAttachment", Sessions),
             // Turns carry the peer into the actor, which checks it per turn.
-            ("querymt::Prompt", Sessions),
-            ("querymt::SubmitSessionInput", Sessions),
-            ("querymt::DiscardQueuedInput", Sessions),
-            ("querymt::GetRuntimeStatus", Sessions),
-            ("querymt::Cancel", Sessions),
-            ("querymt::ListPendingInteractions", Sessions),
-            ("querymt::ClaimInteractionDelivery", Sessions),
-            ("querymt::ResolveInteraction", Sessions),
+            ("querymt::session::Prompt", Sessions),
+            ("querymt::session::SubmitInput", Sessions),
+            ("querymt::session::DiscardQueuedInput", Sessions),
+            ("querymt::session::GetRuntimeStatus", Sessions),
+            ("querymt::session::Cancel", Sessions),
+            ("querymt::session::ListPendingInteractions", Sessions),
+            ("querymt::session::ClaimInteractionDelivery", Sessions),
+            ("querymt::session::ResolveInteraction", Sessions),
         ]);
 
         let (config, dir) = test_agent_config().await;

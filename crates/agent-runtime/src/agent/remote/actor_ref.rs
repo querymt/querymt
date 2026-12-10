@@ -15,6 +15,8 @@ use crate::agent::remote::remote_actor_impl::WireError;
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
 #[cfg(feature = "remote")]
 use crate::agent::remote::session_gateway::SessionGateway;
+#[cfg(feature = "remote")]
+use crate::agent::remote::wire::{self, ToWire, WireMessage};
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_control::{
     SessionControlState, SessionControlTransition, SessionModelSelection,
@@ -73,13 +75,13 @@ impl RemoteSession {
         self.remote_node_id.as_deref().unwrap_or(&self.peer_label)
     }
 
-    /// Ask the session actor on the owner's node.
+    /// Ask the session on the owner's node.
     ///
-    /// Over the sharing protocol the message travels as
-    /// [`messages::ForSession`], so the owner can refuse a reference that now
-    /// belongs to another session. Without a mesh handle (a bare reference in
-    /// tests) the ask fails as unavailable. A mismatch of the message id, or an
-    /// owner that does not speak the sharing protocol, means the owner runs an
+    /// The message travels as its wire message (`wire::*`), which names the
+    /// session, so the owner can refuse a reference that now belongs to another
+    /// session. Without a mesh handle (a bare reference in tests) the ask fails
+    /// as unavailable. A message id the owner does not know, or an owner that
+    /// does not speak the sharing protocol, means the owner runs an
     /// incompatible build.
     ///
     /// # Errors
@@ -92,10 +94,10 @@ impl RemoteSession {
         timeouts: CallTimeouts,
     ) -> Result<<<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok, T>
     where
+        M: ToWire,
+        M::Wire: serde::Serialize + Send + Sync + 'static,
         SessionActor: kameo::message::Message<M>,
-        SessionGateway:
-            kameo::remote::RemoteMessage<M> + kameo::remote::RemoteMessage<messages::ForSession<M>>,
-        M: serde::Serialize + Send + Sync + 'static,
+        SessionGateway: kameo::remote::RemoteMessage<M::Wire>,
         <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok:
             serde::de::DeserializeOwned,
         <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
@@ -103,25 +105,86 @@ impl RemoteSession {
         WireOf<M>: serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
         T: RemoteCallError,
     {
+        self.ask_wire::<M::Wire, _, WireOf<M>, T>(message.to_wire(&self.session_id), timeouts)
+            .await
+    }
+
+    /// [`Self::ask`] for a wire message built by the caller (it carries more
+    /// than the kernel message does, as a prompt's model pass).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::ask`].
+    pub(crate) async fn ask_as<W, T>(
+        &self,
+        message: W,
+        timeouts: CallTimeouts,
+    ) -> Result<
+        <<SessionActor as kameo::message::Message<W::Local>>::Reply as kameo::reply::Reply>::Ok,
+        T,
+    >
+    where
+        W: WireMessage + serde::Serialize + Send + Sync + 'static,
+        SessionActor: kameo::message::Message<W::Local>,
+        SessionGateway: kameo::remote::RemoteMessage<W>,
+        <<SessionActor as kameo::message::Message<W::Local>>::Reply as kameo::reply::Reply>::Ok:
+            serde::de::DeserializeOwned,
+        <<SessionActor as kameo::message::Message<W::Local>>::Reply as kameo::reply::Reply>::Error:
+            serde::de::DeserializeOwned + WireError,
+        WireOf<W::Local>:
+            serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
+        T: RemoteCallError,
+    {
+        self.ask_wire::<W, _, WireOf<W::Local>, T>(message, timeouts)
+            .await
+    }
+
+    /// Ask the gateway of the session for a message the gateway itself handles
+    /// (the subscription messages), which the session actor has no handler for.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::ask`].
+    pub(crate) async fn ask_gateway<W, R, T>(
+        &self,
+        message: W,
+        timeouts: CallTimeouts,
+    ) -> Result<R, T>
+    where
+        SessionGateway: kameo::remote::RemoteMessage<W>,
+        W: serde::Serialize + Send + Sync + 'static,
+        R: serde::de::DeserializeOwned,
+        AgentError: Into<T>,
+        T: RemoteCallError,
+    {
+        self.ask_wire::<W, R, AgentError, T>(message, timeouts)
+            .await
+    }
+
+    async fn ask_wire<W, R, E, T>(&self, message: W, timeouts: CallTimeouts) -> Result<R, T>
+    where
+        SessionGateway: kameo::remote::RemoteMessage<W>,
+        W: serde::Serialize + Send + Sync + 'static,
+        R: serde::de::DeserializeOwned,
+        E: serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
+        T: RemoteCallError,
+    {
         use querymt_remote::mesh_ingress::SharingCallError;
         use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError, ask};
 
-        let message_id = <SessionGateway as kameo::remote::RemoteMessage<M>>::REMOTE_ID;
-        let result: Result<_, RemoteAskFailure<WireOf<M>>> = match self.mesh.as_deref() {
-            Some(mesh) => ask::<SessionGateway, messages::ForSession<M>, _, _>(
+        let message_id = <SessionGateway as kameo::remote::RemoteMessage<W>>::REMOTE_ID;
+        let result: Result<R, RemoteAskFailure<E>> = match self.mesh.as_deref() {
+            Some(mesh) => ask::<SessionGateway, W, _, _>(
                 mesh,
                 &self.actor_ref,
-                &messages::ForSession {
-                    session_id: self.session_id.clone(),
-                    message,
-                },
+                &message,
                 timeouts.mailbox,
                 timeouts.reply,
             )
             .await
             .map_err(RemoteAskFailure::from),
             // A bare reference has no transport to send on.
-            None => Err(RemoteAskFailure::from(SharingAskError::<WireOf<M>>::from(
+            None => Err(RemoteAskFailure::from(SharingAskError::<E>::from(
                 SharingCallError::Unavailable,
             ))),
         };
@@ -365,10 +428,15 @@ impl SessionActorRef {
             Self::Remote(remote) => {
                 // Reply loss stays ambiguous (`delivery=unknown`); a prompt must
                 // never be auto-replayed after such a failure.
-                let mut message = messages::Prompt::new(req);
-                message.pass = pass;
                 remote
-                    .ask(message, Self::PROMPT)
+                    .ask_as(
+                        wire::Prompt {
+                            session_id: remote.session_id.clone(),
+                            req,
+                            pass,
+                        },
+                        Self::PROMPT,
+                    )
                     .await
                     .inspect_err(|error: &AgentError| {
                         let timed_out = error.transport_failure().is_some_and(|failure| {
@@ -449,19 +517,24 @@ impl SessionActorRef {
     ) -> Result<messages::SubmitInputResult, AgentError> {
         #[cfg(feature = "remote")]
         let pass = self.pass_for_owner_turn(&input.session_id).await;
-        #[cfg_attr(not(feature = "remote"), allow(unused_mut))]
-        let mut message = messages::SubmitSessionInput::new(input);
-        #[cfg(feature = "remote")]
-        {
-            message.pass = pass;
-        }
         match self {
             Self::Local(actor_ref) => actor_ref
-                .ask(message)
+                .ask(messages::SubmitSessionInput::new(input))
                 .await
                 .map_err(Self::map_local_agent_send_error),
             #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::CONTROL).await,
+            Self::Remote(remote) => {
+                remote
+                    .ask_as(
+                        wire::SubmitInput {
+                            session_id: remote.session_id.clone(),
+                            input,
+                            pass,
+                        },
+                        Self::CONTROL,
+                    )
+                    .await
+            }
         }
     }
 
@@ -470,8 +543,9 @@ impl SessionActorRef {
     async fn ask_interaction<M, R>(&self, message: M) -> Result<R, AgentError>
     where
         SessionActor: kameo::message::Message<M, Reply = Result<R, AgentError>>,
-        SessionGateway: kameo::remote::RemoteMessage<M>,
-        M: serde::Serialize + Send + Sync + 'static,
+        M: ToWire,
+        M::Wire: serde::Serialize + Send + Sync + 'static,
+        SessionGateway: kameo::remote::RemoteMessage<M::Wire>,
         R: serde::de::DeserializeOwned + Send + 'static,
     {
         match self {
@@ -1124,17 +1198,17 @@ impl SessionActorRef {
         }
     }
 
-    /// Subscribe to events from this session (for remote event relay).
+    /// Subscribe a relay of this node to the live events of this session, with
+    /// a direct reference to the relay (the owner's gateway installs the
+    /// delivery). Only a session on another node is subscribed this way: a
+    /// local session's events are already on this node's fanout.
     ///
-    /// Registers an event forwarder on the session that sends events to the
-    /// specified relay actor (identified by its ActorId as u64).
-    ///
-    /// `relay_dht_name` is the peer-scoped DHT name under which the relay
-    /// actor is registered, so the remote `SessionActor` can look up the
-    /// correct per-peer relay.
+    /// `relay_dht_name` is the peer-scoped name of the relay, which with the
+    /// relay's actor id identifies the subscription.
+    #[cfg(feature = "remote")]
     #[tracing::instrument(
         name = "remote.session_ref.subscribe_events",
-        skip(self),
+        skip(self, relay_ref),
         fields(
             is_remote = self.is_remote(),
             peer_label = %self.node_label(),
@@ -1142,50 +1216,26 @@ impl SessionActorRef {
             relay_dht_name = %relay_dht_name,
         )
     )]
-    pub async fn subscribe_events(
-        &self,
-        relay_actor_id: u64,
-        relay_dht_name: String,
-    ) -> Result<(), AcpError> {
-        self.subscribe_events_message(messages::SubscribeEvents {
-            relay_actor_id,
-            #[cfg(feature = "remote")]
-            relay_ref: None,
-            relay_dht_name: Some(relay_dht_name),
-            after_source_seq: None,
-        })
-        .await
-    }
-
-    #[cfg(feature = "remote")]
     pub async fn subscribe_events_direct(
         &self,
         relay_actor_id: u64,
         relay_ref: kameo::actor::RemoteActorRef<crate::agent::remote::EventRelayActor>,
         relay_dht_name: String,
     ) -> Result<(), AcpError> {
-        self.subscribe_events_message(messages::SubscribeEvents {
-            relay_actor_id,
-            relay_ref: Some(relay_ref),
-            relay_dht_name: Some(relay_dht_name),
-            after_source_seq: None,
-        })
-        .await
-    }
-
-    async fn subscribe_events_message(
-        &self,
-        message: messages::SubscribeEvents,
-    ) -> Result<(), AcpError> {
         match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(|e| AcpError::from(AgentError::RemoteActor(e.to_string()))),
-
-            #[cfg(feature = "remote")]
+            Self::Local(_) => Err(AcpError::from(AgentError::RemoteActor(
+                "a local session is not subscribed through an event relay".to_string(),
+            ))),
             Self::Remote(remote) => remote
-                .ask::<_, AgentError>(message, Self::CONTROL)
+                .ask_gateway::<_, (), AgentError>(
+                    wire::Subscribe {
+                        session_id: remote.session_id.clone(),
+                        relay_actor_id,
+                        relay_ref,
+                        relay_dht_name,
+                    },
+                    Self::CONTROL,
+                )
                 .await
                 .map_err(AcpError::from),
         }
@@ -1213,48 +1263,57 @@ impl SessionActorRef {
         Ok(())
     }
 
-    /// Unsubscribe from events (remove event forwarder).
+    /// Unsubscribe from events (remove event forwarder). A local session has
+    /// no relay subscription, so there is nothing to remove.
     pub async fn unsubscribe_events(
         &self,
         relay_actor_id: u64,
         relay_dht_name: String,
     ) -> Result<(), AcpError> {
-        let message = messages::UnsubscribeEvents {
-            relay_actor_id,
-            relay_dht_name,
-        };
         match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(|e| AcpError::from(AgentError::RemoteActor(e.to_string()))),
+            Self::Local(_) => {
+                let _ = (relay_actor_id, relay_dht_name);
+                Ok(())
+            }
 
             #[cfg(feature = "remote")]
             Self::Remote(remote) => remote
-                .ask::<_, AgentError>(message, Self::CONTROL)
+                .ask_gateway::<_, (), AgentError>(
+                    wire::Unsubscribe {
+                        session_id: remote.session_id.clone(),
+                        relay_actor_id,
+                        relay_dht_name,
+                    },
+                    Self::CONTROL,
+                )
                 .await
                 .map_err(AcpError::from),
         }
     }
 
     /// Ask the owner whether the relay `(relay_actor_id, relay_dht_name)` of
-    /// this node is still subscribed to the session's events.
+    /// this node is still subscribed to the session's events. A local session
+    /// has no relay subscription: it answers "not subscribed".
     #[cfg(feature = "remote")]
     pub async fn verify_attachment(
         &self,
         relay_actor_id: u64,
         relay_dht_name: String,
     ) -> Result<messages::AttachmentStatus, AgentError> {
-        let message = messages::VerifyAttachment {
-            relay_actor_id,
-            relay_dht_name,
-        };
         match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-            Self::Remote(remote) => remote.ask(message, Self::CONTROL).await,
+            Self::Local(_) => Ok(messages::AttachmentStatus { subscribed: false }),
+            Self::Remote(remote) => {
+                remote
+                    .ask_gateway(
+                        wire::VerifyAttachment {
+                            session_id: remote.session_id.clone(),
+                            relay_actor_id,
+                            relay_dht_name,
+                        },
+                        Self::CONTROL,
+                    )
+                    .await
+            }
         }
     }
 

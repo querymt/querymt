@@ -13,7 +13,7 @@ use super::*;
 
 fn rejection(error: AgentError) -> (String, serde_json::Value) {
     match error {
-        AgentError::RecipeRejected { message, data } => (message, data),
+        AgentError::ModelSelectionRejected { message, data } => (message, data),
         other => panic!("expected a recipe rejection, got {other:?}"),
     }
 }

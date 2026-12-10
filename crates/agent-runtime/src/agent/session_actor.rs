@@ -263,23 +263,6 @@ pub struct SessionActor {
     run_tasks: Vec<tokio::task::JoinHandle<()>>,
     queued_prompts: VecDeque<QueuedPrompt>,
     submit_receipts: VecDeque<SubmitInputReceipt>,
-
-    // ── Mesh (remote sessions only) ──────────────────────────────
-    /// Present when this actor was spawned on a mesh node via
-    /// `RemoteNodeManager`. Used by `SubscribeEvents` to look up the
-    /// remote `EventRelayActor` in the Kademlia DHT.
-    #[cfg(feature = "remote")]
-    pub(crate) mesh: Option<crate::agent::remote::MeshHandle>,
-
-    // Tracks owned EventForwarder tasks by relay actor so replacement, unsubscribe,
-    // and SessionActor teardown cancel the corresponding background task.
-    pub(crate) relay_forwarder_handles: HashMap<
-        kameo::actor::ActorId,
-        (
-            Option<String>,
-            crate::agent::remote::event_forwarder::EventForwarderHandle,
-        ),
-    >,
 }
 
 impl Actor for SessionActor {
@@ -305,10 +288,6 @@ impl Actor for SessionActor {
     ) -> Result<std::ops::ControlFlow<kameo::error::ActorStopReason>, Self::Error> {
         use kameo::error::ActorStopReason;
         use std::ops::ControlFlow;
-        // An event subscriber observes the session; it does not own its lifetime.
-        if self.relay_forwarder_handles.remove(&id).is_some() {
-            return Ok(ControlFlow::Continue(()));
-        }
         Ok(match reason {
             ActorStopReason::Normal | ActorStopReason::SupervisorRestart => {
                 ControlFlow::Continue(())
@@ -351,12 +330,7 @@ impl Actor for SessionActor {
         // released receiver is refused.
         #[cfg(feature = "remote")]
         {
-            let mesh = self
-                .config
-                .provider
-                .mesh_handle()
-                .or_else(|| self.mesh.clone().map(Arc::new));
-            if let Some(mesh) = mesh {
+            if let Some(mesh) = self.config.provider.mesh_handle() {
                 querymt_remote::release_session_stream_receivers(&mesh, &self.session_id).await;
             }
         }
@@ -823,9 +797,6 @@ impl SessionActor {
             run_tasks: Vec::new(),
             queued_prompts: VecDeque::new(),
             submit_receipts: VecDeque::new(),
-            #[cfg(feature = "remote")]
-            mesh: None,
-            relay_forwarder_handles: HashMap::new(),
         }
     }
 
@@ -905,31 +876,13 @@ impl SessionActor {
         self
     }
 
-    /// Attach a [`MeshHandle`] to this actor (builder pattern, for remote sessions).
-    ///
-    /// Called by `RemoteNodeManager` after `new()` so the `SubscribeEvents`
-    /// handler can reach the Kademlia DHT without querying global state.
-    #[cfg(feature = "remote")]
-    pub fn with_mesh(mut self, mesh: Option<crate::agent::remote::MeshHandle>) -> Self {
-        self.mesh = mesh;
+    /// Puts `mesh` on the runtime's provider, as the handle does with its mesh.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) fn with_mesh(self, mesh: Option<crate::agent::remote::MeshHandle>) -> Self {
+        if mesh.is_some() {
+            self.config.provider.set_mesh(mesh);
+        }
         self
-    }
-
-    fn remove_relay_forwarder(
-        &mut self,
-        sequence_id: u64,
-        relay_dht_name: &str,
-    ) -> Option<crate::agent::remote::event_forwarder::EventForwarderHandle> {
-        let relay_id = self
-            .relay_forwarder_handles
-            .iter()
-            .find(|(id, (name, _))| {
-                id.sequence_id() == sequence_id && name.as_deref() == Some(relay_dht_name)
-            })
-            .map(|(id, _)| *id)?;
-        self.relay_forwarder_handles
-            .remove(&relay_id)
-            .map(|(_, handle)| handle)
     }
 
     /// Return the original receipt for a repeated `client_input_id`, if it is
@@ -1882,8 +1835,9 @@ impl SessionActor {
         #[cfg(feature = "remote")]
         let is_local = is_local
             || self
-                .mesh
-                .as_ref()
+                .config
+                .provider
+                .mesh_handle()
                 .is_some_and(|mesh| mesh.peer_id().to_string() == node);
         is_local
     }
@@ -2891,281 +2845,6 @@ impl Message<crate::agent::messages::GetEventStreamChunk> for SessionActor {
     }
 }
 
-/// Subscribe a remote event relay to this session's events.
-///
-/// New peers hand off a direct relay capability. The DHT name remains a
-/// compatibility fallback for legacy senders. Success acknowledges that the
-/// forwarder has been installed, never merely that the request was received.
-impl Message<crate::agent::messages::SubscribeEvents> for SessionActor {
-    type Reply = Result<(), AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: crate::agent::messages::SubscribeEvents,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        #[cfg(feature = "remote")]
-        {
-            self.install_event_subscription(msg, None).await
-        }
-
-        #[cfg(not(feature = "remote"))]
-        {
-            let _ = msg;
-            Ok(())
-        }
-    }
-}
-
-#[cfg(feature = "remote")]
-pub(crate) struct SubscribePeerEvents {
-    pub(crate) message: SubscribeEvents,
-    pub(crate) subscriber: crate::agent::remote::event_forwarder::PeerSubscription,
-}
-
-#[cfg(feature = "remote")]
-impl Message<SubscribePeerEvents> for SessionActor {
-    type Reply = Result<(), AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: SubscribePeerEvents,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.install_event_subscription(msg.message, Some(msg.subscriber))
-            .await
-    }
-}
-
-#[cfg(feature = "remote")]
-pub(crate) struct UnsubscribePeerEvents {
-    pub(crate) message: UnsubscribeEvents,
-    pub(crate) peer: libp2p::PeerId,
-}
-
-#[cfg(feature = "remote")]
-impl Message<UnsubscribePeerEvents> for SessionActor {
-    type Reply = Result<(), AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: UnsubscribePeerEvents,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let id = kameo::actor::ActorId::new_with_peer_id(msg.message.relay_actor_id, msg.peer);
-        if self
-            .relay_forwarder_handles
-            .get(&id)
-            .is_some_and(|(name, _)| name.as_deref() == Some(msg.message.relay_dht_name.as_str()))
-        {
-            self.relay_forwarder_handles.remove(&id);
-        }
-        Ok(())
-    }
-}
-
-/// [`crate::agent::messages::VerifyAttachment`] with the authenticated sender.
-#[cfg(feature = "remote")]
-pub(crate) struct VerifyPeerAttachment {
-    pub(crate) message: crate::agent::messages::VerifyAttachment,
-    pub(crate) peer: libp2p::PeerId,
-}
-
-#[cfg(feature = "remote")]
-impl Message<VerifyPeerAttachment> for SessionActor {
-    type Reply = Result<crate::agent::messages::AttachmentStatus, AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: VerifyPeerAttachment,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let id = kameo::actor::ActorId::new_with_peer_id(msg.message.relay_actor_id, msg.peer);
-        // A forwarder that ended (grant lost, relay gone, a handler error from
-        // the relay) stays in the map until replaced or unsubscribed, so both
-        // checks are needed.
-        let subscribed = self
-            .relay_forwarder_handles
-            .get(&id)
-            .is_some_and(|(name, handle)| {
-                name.as_deref() == Some(msg.message.relay_dht_name.as_str())
-                    && !handle.is_finished()
-            });
-        Ok(crate::agent::messages::AttachmentStatus { subscribed })
-    }
-}
-
-/// Local form of `VerifyAttachment` (no authenticated sender): matches the
-/// relay by sequence id and name. The mesh route uses [`VerifyPeerAttachment`].
-#[cfg(feature = "remote")]
-impl Message<crate::agent::messages::VerifyAttachment> for SessionActor {
-    type Reply = Result<crate::agent::messages::AttachmentStatus, AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: crate::agent::messages::VerifyAttachment,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let subscribed = self
-            .relay_forwarder_handles
-            .iter()
-            .any(|(id, (name, handle))| {
-                id.sequence_id() == msg.relay_actor_id
-                    && name.as_deref() == Some(msg.relay_dht_name.as_str())
-                    && !handle.is_finished()
-            });
-        Ok(crate::agent::messages::AttachmentStatus { subscribed })
-    }
-}
-
-#[cfg(feature = "remote")]
-impl SessionActor {
-    async fn install_event_subscription(
-        &mut self,
-        msg: SubscribeEvents,
-        mut subscriber: Option<crate::agent::remote::event_forwarder::PeerSubscription>,
-    ) -> Result<(), AgentError> {
-        use crate::agent::remote::event_forwarder::EventForwarder;
-        use crate::agent::remote::event_relay::EventRelayActor;
-
-        // Unsubscribe identifies a relay by sequence ID and peer-scoped name.
-        let relay_name = msg
-            .relay_dht_name
-            .as_deref()
-            .filter(|name| !name.trim().is_empty())
-            .ok_or_else(|| {
-                AgentError::RemoteActor(
-                    "SubscribeEvents requires a non-empty relay_dht_name for unsubscribe identity"
-                        .to_string(),
-                )
-            })?;
-        let relay_source = if msg.relay_ref.is_some() {
-            "direct"
-        } else {
-            "dht"
-        };
-        let relay_ref = if let Some(relay_ref) = msg.relay_ref {
-            relay_ref
-        } else {
-            let mesh: &querymt_remote::MeshEgress = subscriber
-                .as_ref()
-                .map(|subscriber| &subscriber.egress)
-                .or(self.mesh.as_deref())
-                .ok_or(AgentError::MeshNotBootstrapped)?;
-            mesh.lookup_actor::<EventRelayActor>(relay_name.to_string())
-                .await
-                .map_err(|error| AgentError::SwarmLookupFailed {
-                    key: relay_name.to_string(),
-                    reason: error.to_string(),
-                })?
-                .ok_or_else(|| {
-                    AgentError::RemoteActor(format!("event relay '{relay_name}' is not available"))
-                })?
-        };
-
-        let relay_id = relay_ref.id();
-        if let Some(subscriber) = &mut subscriber
-            && (relay_id.sequence_id() != msg.relay_actor_id
-                || relay_id.peer_id() != Some(subscriber.origin.key().peer.as_peer_id())
-                || !subscriber.is_current().await)
-        {
-            return Err(AgentError::MeshAccessDenied);
-        }
-        if let Some((_, prev_handle)) = self.relay_forwarder_handles.remove(&relay_id) {
-            prev_handle.abort();
-            log::debug!(
-                "Session {}: SubscribeEvents relay_actor_id={} - aborted previous forwarder",
-                self.session_id,
-                msg.relay_actor_id
-            );
-        }
-
-        let fanout = self.config.event_sink.fanout().clone();
-        let guarded = subscriber.is_some();
-        let egress = subscriber
-            .as_ref()
-            .map(|subscriber| subscriber.egress.clone())
-            .or_else(|| self.mesh.as_ref().map(|mesh| mesh.sharing_egress()))
-            .ok_or(AgentError::MeshNotBootstrapped)?;
-        let handle = if guarded {
-            EventForwarder::start_with_policy(
-                fanout,
-                relay_ref,
-                format!("session:{}", self.session_id),
-                self.session_id.clone(),
-                egress,
-                subscriber,
-            )
-        } else {
-            EventForwarder::start(
-                fanout,
-                relay_ref,
-                format!("session:{}", self.session_id),
-                self.session_id.clone(),
-                egress,
-            )
-        };
-        self.relay_forwarder_handles
-            .insert(relay_id, (msg.relay_dht_name, handle));
-
-        // Re-emit readiness if indexing completed before the live path existed.
-        if !guarded
-            && let Some(workspace) = self.runtime.workspace_handle.get()
-            && let Some(index) = workspace.file_index()
-            && let Err(e) = self
-                .config
-                .emit_event_persisted(
-                    &self.session_id,
-                    querymt_agent_core::events::AgentEventKind::WorkspaceIndexReady {
-                        workspace_root: index.root.display().to_string(),
-                    },
-                )
-                .await
-        {
-            warn!(
-                "Session {}: failed to emit WorkspaceIndexReady catch-up after SubscribeEvents: {}",
-                self.session_id, e
-            );
-        }
-
-        log::debug!(
-            "Session {}: SubscribeEvents installed EventForwarder via {} (relay_actor_id={})",
-            self.session_id,
-            relay_source,
-            msg.relay_actor_id,
-        );
-        Ok(())
-    }
-}
-
-/// Unsubscribe a previously registered event relay.
-///
-/// Aborts the `EventForwarder` background task for `relay_actor_id`.
-/// Without a swarm, this is a no-op (nothing was registered).
-impl Message<crate::agent::messages::UnsubscribeEvents> for SessionActor {
-    type Reply = Result<(), AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: crate::agent::messages::UnsubscribeEvents,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        if let Some(handle) = self.remove_relay_forwarder(msg.relay_actor_id, &msg.relay_dht_name) {
-            handle.abort();
-            info!(
-                "Session {}: UnsubscribeEvents relay_actor_id={} — forwarder task aborted",
-                self.session_id, msg.relay_actor_id
-            );
-        } else {
-            info!(
-                "Session {}: UnsubscribeEvents relay_actor_id={} had no registered forwarder",
-                self.session_id, msg.relay_actor_id
-            );
-        }
-        Ok(())
-    }
-}
-
 /// Set planning context on a delegate session.
 ///
 /// Appends the parent session's planning summary to this session's
@@ -3837,7 +3516,7 @@ impl Message<ScheduledPrompt> for SessionActor {
         let authority = match TurnAuthority::from_stored_origin(
             msg.origin.clone(),
             #[cfg(feature = "remote")]
-            current_mesh.as_deref().or(self.mesh.as_ref()),
+            current_mesh.as_deref(),
         )
         .await
         {
@@ -6569,186 +6248,6 @@ mod tests {
         f.execution_permit.close();
     }
 
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn unsubscribe_disambiguates_relay_sequence_ids_by_peer_scoped_name() {
-        use crate::agent::remote::{event_forwarder::EventForwarder, event_relay::EventRelayActor};
-        crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let fixture = ActorFixture::new().await;
-        let runtime = SessionRuntime::new(
-            None,
-            HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
-        );
-        let mut actor = SessionActor::new(fixture.config.clone(), "test-session".into(), runtime);
-        let relay = EventRelayActor::spawn(EventRelayActor::new(
-            fixture.config.event_sink.clone(),
-            "test-session".into(),
-            "viewer".into(),
-            None,
-            None,
-        ));
-        let relay_ref = relay.clone().into_remote_ref().await;
-        let egress = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
-            .await
-            .sharing_egress();
-        let handle = || {
-            EventForwarder::start(
-                fixture.config.event_sink.fanout().clone(),
-                relay_ref.clone(),
-                "test".into(),
-                "test-session".into(),
-                egress.clone(),
-            )
-        };
-        let a = kameo::actor::ActorId::new_with_peer_id(
-            42,
-            libp2p::identity::Keypair::generate_ed25519()
-                .public()
-                .to_peer_id(),
-        );
-        let b = kameo::actor::ActorId::new_with_peer_id(
-            42,
-            libp2p::identity::Keypair::generate_ed25519()
-                .public()
-                .to_peer_id(),
-        );
-        actor
-            .relay_forwarder_handles
-            .insert(a, (Some("relay/peer-a".into()), handle()));
-        assert!(
-            actor.remove_relay_forwarder(42, "relay/peer-b").is_none(),
-            "another peer's sequence ID cannot unsubscribe A"
-        );
-        actor
-            .relay_forwarder_handles
-            .insert(b, (Some("relay/peer-b".into()), handle()));
-        actor
-            .remove_relay_forwarder(42, "relay/peer-b")
-            .expect("matching B forwarder")
-            .abort();
-        assert!(actor.relay_forwarder_handles.contains_key(&a));
-        assert!(!actor.relay_forwarder_handles.contains_key(&b));
-        relay.kill();
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn event_subscriptions_require_a_name_even_with_direct_capability() {
-        use crate::agent::remote::event_relay::EventRelayActor;
-        crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let fixture = ActorFixture::new().await;
-        let relay = EventRelayActor::spawn(EventRelayActor::new(
-            fixture.config.event_sink.clone(),
-            "test-session".into(),
-            "viewer".into(),
-            None,
-            None,
-        ));
-        let relay_ref = relay.clone().into_remote_ref().await;
-        for direct in [false, true] {
-            for name in [None, Some(String::new()), Some("  ".into())] {
-                let error = fixture
-                    .actor_ref
-                    .ask(crate::agent::messages::SubscribeEvents {
-                        relay_actor_id: relay.id().sequence_id(),
-                        relay_ref: direct.then(|| relay_ref.clone()),
-                        relay_dht_name: name,
-                        after_source_seq: None,
-                    })
-                    .await
-                    .expect_err("unremovable subscription rejected");
-                assert!(
-                    error
-                        .to_string()
-                        .contains("requires a non-empty relay_dht_name")
-                );
-            }
-        }
-        fixture
-            .actor_ref
-            .ask(crate::agent::messages::SubscribeEvents {
-                relay_actor_id: relay.id().sequence_id(),
-                relay_ref: Some(relay_ref),
-                relay_dht_name: Some("relay/viewer".into()),
-                after_source_seq: None,
-            })
-            .await
-            .expect("named direct subscription");
-        fixture
-            .actor_ref
-            .ask(crate::agent::messages::UnsubscribeEvents {
-                relay_actor_id: relay.id().sequence_id(),
-                relay_dht_name: "relay/viewer".into(),
-            })
-            .await
-            .expect("named unsubscribe");
-        relay.kill();
-        fixture.actor_ref.kill();
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn only_observer_link_failures_are_isolated() {
-        use crate::agent::remote::event_relay::EventRelayActor;
-        crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let fixture = ActorFixture::new().await;
-        let relay = EventRelayActor::spawn(EventRelayActor::new(
-            fixture.config.event_sink.clone(),
-            "test-session".into(),
-            "viewer".into(),
-            None,
-            None,
-        ));
-        fixture
-            .actor_ref
-            .ask(SubscribeEvents {
-                relay_actor_id: relay.id().sequence_id(),
-                relay_ref: Some(relay.clone().into_remote_ref().await),
-                relay_dht_name: Some("relay/observer".into()),
-                after_source_seq: None,
-            })
-            .await
-            .unwrap();
-        relay.link(&fixture.actor_ref).await;
-        relay.kill();
-        relay.wait_for_shutdown().await;
-        // Drain the link notification before asking the owner to change its state.
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        fixture
-            .actor_ref
-            .ask(SetReasoningEffort {
-                effort: Some(ReasoningEffort::High),
-            })
-            .await
-            .expect("observer death must not stop the session");
-        assert_eq!(
-            fixture.actor_ref.ask(GetReasoningEffort).await.unwrap(),
-            Some(ReasoningEffort::High)
-        );
-        // Unrelated linked actors retain Kameo's failure propagation behavior.
-        let unrelated = EventRelayActor::spawn(EventRelayActor::new(
-            fixture.config.event_sink.clone(),
-            "test-session".into(),
-            "unrelated".into(),
-            None,
-            None,
-        ));
-        unrelated.link(&fixture.actor_ref).await;
-        unrelated.kill();
-        let stopped = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            fixture.actor_ref.wait_for_shutdown_result(),
-        )
-        .await
-        .expect("unrelated actor failures still propagate")
-        .unwrap();
-        assert!(matches!(
-            stopped,
-            kameo::error::ActorStopReason::LinkDied { .. }
-        ));
-    }
-
     // ── Cursor-based event stream paging (plan §16) ──────────────────────────
 
     #[tokio::test]
@@ -8153,7 +7652,7 @@ mod tests {
             .expect("tell SetDeniedTools");
         // A remote payload with a malformed selector cannot be decoded, so no
         // message reaches the actor.
-        assert!(serde_json::from_str::<SetDeniedTools>(r#"{"tools":["github."]}"#).is_err());
+        assert!(serde_json::from_str::<crate::config::ToolSpec>(r#""github.""#).is_err());
         let ProbedToolConfig(config) = f.actor_ref.ask(ProbeToolConfig).await.expect("probe");
         assert!(!config.allows(ToolRef::builtin("shell")));
         assert!(config.allows(ToolRef::builtin("read_tool")));
@@ -8572,38 +8071,6 @@ mod tests {
             })
             .await
             .expect("ask ExtNotification");
-    }
-
-    #[tokio::test]
-    async fn test_subscribe_unsubscribe_events_no_panic() {
-        let f = ActorFixture::new().await;
-        let result = f
-            .actor_ref
-            .ask(crate::agent::messages::SubscribeEvents {
-                relay_actor_id: 42,
-                #[cfg(feature = "remote")]
-                relay_ref: None,
-                relay_dht_name: Some("event_relay::test::peer-X".to_string()),
-                after_source_seq: None,
-            })
-            .await;
-        #[cfg(feature = "remote")]
-        assert!(matches!(
-            result,
-            Err(kameo::error::SendError::HandlerError(
-                AgentError::MeshNotBootstrapped
-            ))
-        ));
-        #[cfg(not(feature = "remote"))]
-        result.expect("ask SubscribeEvents");
-
-        f.actor_ref
-            .ask(crate::agent::messages::UnsubscribeEvents {
-                relay_actor_id: 42,
-                relay_dht_name: "event_relay::test::peer-X".to_string(),
-            })
-            .await
-            .expect("ask UnsubscribeEvents");
     }
 
     #[tokio::test]

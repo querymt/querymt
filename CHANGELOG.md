@@ -13,6 +13,24 @@
 
 ### Changed
 
+- **BREAKING (mesh wire): session messages have new ids; all nodes of a mesh
+  must run a build with the same session messages.** Every message a node
+  sends to a session on another node is now a wire message with the id
+  `querymt::session::<Name>` (was `querymt::<Name>`; `SubmitSessionInput` is
+  `SubmitInput`, `SubscribeEvents`/`UnsubscribeEvents` are
+  `Subscribe`/`Unsubscribe`) that names its session. An event subscription
+  must carry a direct reference to the subscriber's relay: the name-only form
+  and `after_source_seq` are gone. A node answers a message of the other form
+  with "unknown message" and runs nothing; the attaching node reports the
+  incompatible-build error `RemoteNodeUpgradeRequired` (ACP code `-32603`,
+  `data.category = "remote_upgrade_required"`, `data.node` the node to
+  upgrade), does not retry it and keeps its attachment. The wire error of
+  session replies renames `AgentError::RecipeRejected` to
+  `AgentError::ModelSelectionRejected`, with the same ACP mapping. Upgrade all
+  nodes together. The kernel's session messages (`agent::messages`) no longer
+  implement `Serialize`/`Deserialize` and lose `ForSession`, the `pass` fields
+  and `SubscribeEvents`/`UnsubscribeEvents`/`VerifyAttachment`;
+  `SessionActorRef::subscribe_events` (by relay name) is removed.
 - **BREAKING (shutdown order and waiting): the scheduler stops before
   delegation, and shutdown waits for it.** `LocalAgentHandle::shutdown` stops
   the installed extensions first, in the reverse of their start order, and the

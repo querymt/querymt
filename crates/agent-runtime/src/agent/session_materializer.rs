@@ -29,9 +29,7 @@ use crate::agent::session_actor::SessionActor;
 use crate::agent::session_mcp::{
     ConnectedMcpPeer, SessionMaterializationKind, SessionMcpAttachmentContext,
 };
-use crate::agent::session_registry::{
-    SessionMaterialization, SessionMaterializationOptions, SessionRegistry,
-};
+use crate::agent::session_registry::{SessionMaterialization, SessionRegistry};
 use crate::worktree::{WorkspaceBinding, WorkspaceService};
 use kameo::actor::{ActorRef, Spawn};
 use querymt_agent_core::events::AgentEventKind;
@@ -101,6 +99,8 @@ pub struct PreparedSession {
     pub mcp_servers: Vec<McpServer>,
     /// Working directory (for config event)
     pub cwd: Option<PathBuf>,
+    /// The fanout the session's events are published on.
+    pub(crate) events: Arc<querymt_agent_services::event_fanout::EventFanout>,
     /// Keeps the per-session single-flight guard alive until the caller finishes
     /// registration/finalization.
     _single_flight_guard: Option<SessionSingleFlightGuard>,
@@ -831,9 +831,6 @@ impl SessionMaterializer {
                     cwd.clone(),
                     &resolved,
                     parent_session_id.is_some(),
-                    &SessionMaterializationOptions {
-                        attach_mesh_handle: true,
-                    },
                     workspace
                         .as_ref()
                         .map(|binding| binding.mutation_gate.clone())
@@ -897,6 +894,7 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd,
+            events: self.config.event_sink.fanout().clone(),
             _single_flight_guard: None,
         })
     }
@@ -1101,9 +1099,6 @@ impl SessionMaterializer {
                 cwd.clone(),
                 &resolved,
                 false,
-                &SessionMaterializationOptions {
-                    attach_mesh_handle: true,
-                },
                 workspace
                     .as_ref()
                     .map(|binding| binding.mutation_gate.clone()),
@@ -1123,6 +1118,7 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd,
+            events: self.config.event_sink.fanout().clone(),
             _single_flight_guard: Some(single_flight_guard),
         };
 
@@ -1216,9 +1212,6 @@ impl SessionMaterializer {
                 cwd.clone(),
                 &resolved,
                 false,
-                &SessionMaterializationOptions {
-                    attach_mesh_handle: true,
-                },
                 workspace
                     .as_ref()
                     .map(|binding| binding.mutation_gate.clone()),
@@ -1238,6 +1231,7 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd: cwd.clone(),
+            events: self.config.event_sink.fanout().clone(),
             _single_flight_guard: Some(single_flight_guard),
         };
 
@@ -1938,7 +1932,6 @@ impl SessionMaterializer {
         cwd: Option<PathBuf>,
         servers: &ResolvedSessionMcpInputs,
         initialize_fork: bool,
-        _options: &SessionMaterializationOptions,
         mutation_gate: Option<Arc<crate::worktree::gate::CheckoutMutationGate>>,
     ) -> Result<SessionMaterialization, Error> {
         // No run of this process can exist yet, so a free lease with an
@@ -2174,19 +2167,6 @@ impl SessionMaterializer {
             // Freshly created runtime, so this cannot already be initialized.
             let _ = runtime.mutation_gate.set(gate);
         }
-        #[cfg(feature = "remote")]
-        let mut actor = SessionActor::new(self.config.clone(), session_id.clone(), runtime.clone())
-            .with_reasoning_effort(reasoning_effort)
-            .with_mesh(if _options.attach_mesh_handle {
-                // The mesh of the runtime's provider: the handle sets it with the mesh.
-                self.config
-                    .provider
-                    .mesh_handle()
-                    .map(|mesh| mesh.as_ref().clone())
-            } else {
-                None
-            });
-        #[cfg(not(feature = "remote"))]
         let mut actor = SessionActor::new(self.config.clone(), session_id.clone(), runtime.clone())
             .with_reasoning_effort(reasoning_effort);
         if let Some(control_state) = control_state {

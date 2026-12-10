@@ -46,7 +46,7 @@ pub(crate) struct IdParams {
 }
 
 fn rejected(message: impl Into<String>, data: Value) -> Error {
-    Error::from(AgentError::RecipeRejected {
+    Error::from(AgentError::ModelSelectionRejected {
         message: message.into(),
         data,
     })

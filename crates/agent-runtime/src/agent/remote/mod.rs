@@ -66,6 +66,9 @@ pub(crate) mod session_exports;
 #[cfg(feature = "remote")]
 pub mod session_gateway;
 
+#[cfg(feature = "remote")]
+pub mod wire;
+
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod tests;
