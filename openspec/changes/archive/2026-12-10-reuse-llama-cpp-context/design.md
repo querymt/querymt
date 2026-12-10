@@ -139,7 +139,7 @@ The fork gains `MtpSpeculative::state` and `set_state` over `common_speculative_
 Live findings (user's manual runs, tasks 6.1, 6.2 and 7.4):
 
 - `begin` can start a second request on the same `MtpSpeculative`: the fork test `state_round_trips_and_begin_restarts` passed with an MTP model. The primary form of D11 holds and the take-back fallback is not needed.
-- What `common_speculative_get_state` returns for MTP was not recorded on its own, so task 6.1 stays open on that point. In the live speculative conversation the pair's checkpoints were taken, so the draft and the speculative state can be saved; target, draft and speculative state together came to 171,145,512 bytes per checkpoint (three checkpoints, at 465, 977 and 999 tokens).
+- What `common_speculative_get_state` returns for MTP (task 6.1, fork revision `090e7e15`): it returns `true` with one row of the MTP head's carried hidden state (`pending_h` of the sequence), `n_embd` floats, and `set_state` ignores data of any other length. On `Swift-1.5-Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf` (`qwen35`, `embedding_length = 5120`, `nextn_predict_layers = 1`) the fork test `state_round_trips_and_begin_restarts` printed `speculative state: Some(20480) bytes` (5120 × 4), and it and `prompt_batch_processed` passed. The speculative state is therefore always present for MTP and is a negligible part of a checkpoint. In the live speculative conversation the pair's checkpoints were taken, so the draft and the speculative state can be saved; target, draft and speculative state together came to 171,145,512 bytes per checkpoint (three checkpoints, at 465, 977 and 999 tokens).
 
 ### D12. Options are named after the server's flags
 

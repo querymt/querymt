@@ -52,14 +52,20 @@ Groups 1 to 5 are step 1 (requests without speculative decoding) and are complet
 - [x] 5.3 Add ignored live tests (in `src/live_tests.rs`, because they read the checkpoints from the worker's slot) that run only with `QMT_RUN_LIVE_LLAMA_REUSE=1` and a local GGUF in `QMT_LLAMA_REUSE_MODEL` (a `qwen35` model, so checkpoints are used): a two-request conversation, a repeat with `cache_prompt = false`, and a greedy comparison of the first 64 tokens with and without the cache that prints the size of one checkpoint. Covers `reuse / Next step of a conversation`, `reuse / Hybrid model continues a conversation`, `reuse / Prompt cache turned off` and `reuse / Usage of a request that reused` on a real context; verify with `--run-ignored only -E 'test(/live_reuse/)'` and record the output, the checkpoint size and any difference between the two greedy runs in the pull request.
   - Live result (user's manual run): `live_reuse_two_request_conversation`, `live_reuse_prompt_cache_turned_off` and `live_reuse_greedy_reply_matches_without_the_cache` passed on `Qwen3.5-0.8B-Q5_K_M` and on `Qwen3.5-9B-Q5_K_M`.
   - **Missing recording:** the user did not capture the checkpoint size or the greedy-comparison line for these text-path runs, so the recording this task requires of them is incomplete. The user may rerun the tests to capture both. See DEV-11 and the first Open Question in `design.md`.
-- [ ] 5.4 Check a three-step agent turn by hand with `qmtcode` on the `mimo9b-single-vision` recipe; verify with the `llm_request_end` query on the session database that steps 2 and 3 report `cache_read > 0`, and record the seconds per step in the pull request.
+- [x] 5.4 Check a three-step agent turn by hand with `qmtcode` on the `mimo9b-single-vision` recipe; verify with the `llm_request_end` query on the session database that steps 2 and 3 report `cache_read > 0`, and record the seconds per step in the pull request.
+  - Live result (2026-12-10, commit `024f47381`, debug `libqmt_llama_cpp.dylib`, Apple silicon with 48 GB, isolated `qmtcode --acp-ws` driven by `qmacp`): the turn read `a.txt`, read `b.txt`, wrote `c.txt` and ended with `endTurn`. `llm_request_end` per step (`input_tokens` / `cache_read` / output, seconds from `llm_request_start` to `llm_request_end`):
+    - Step 1: 6455 / 0 / 74, 27 s (includes loading the model and projector).
+    - Step 2: 97 / 6451 / 138, 7 s.
+    - Step 3: 149 / 6544 / 76, 4 s.
+    - Step 4 (final reply): 291 / 6689 / 1, 1 s.
 - [x] 5.5 Add the "Unreleased" entry to `CHANGELOG.md` with both **BREAKING** notes (usage fields, memory held between requests) and the limits of step 1 (no speculative decoding, no media); verify the entry names `cache_prompt` and `ctx_checkpoints`.
 - [x] 5.6 Run the package checks in order: `cargo check -p qmt-llama-cpp --no-default-features --features native`, the full nextest command without a filter, `cargo fmt -p qmt-llama-cpp -- --check`, `cargo clippy -p qmt-llama-cpp --all-targets --no-default-features --features native -- -D warnings`; verify all four pass.
 
 ## 6. Fork additions for step 2 (`llama-cpp-rs`)
 
-- [ ] 6.1 On the `qwen38-27b-swift15-iq3s-mtp` model, check that `MtpSpeculative::begin` starts a second request on the same object and what `common_speculative_get_state` returns for MTP; verify by recording both findings in `design.md` D11, and update D11 if the fallback it names is needed.
-  - Partly confirmed, left unticked: the second `begin` on the same `MtpSpeculative` works (it is part of the passing test of 6.2), so D11's primary form holds and the take-back fallback is not needed. What `common_speculative_get_state` returns for MTP was not recorded on its own. See D11 and DEV-9.
+- [x] 6.1 On the `qwen38-27b-swift15-iq3s-mtp` model, check that `MtpSpeculative::begin` starts a second request on the same object and what `common_speculative_get_state` returns for MTP; verify by recording both findings in `design.md` D11, and update D11 if the fallback it names is needed.
+  - The second `begin` on the same `MtpSpeculative` works (it is part of the passing test of 6.2), so D11's primary form holds and the take-back fallback is not needed.
+  - Live result (2026-12-10, fork `feat/load-options` at `090e7e15`, the revision in `Cargo.lock`; `cargo test -p llama-cpp-2 --no-default-features --features common,metal --lib -- --ignored --nocapture` with `LLAMA_TEST_MTP_MODEL` set to `Swift-1.5-Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf`): `state_round_trips_and_begin_restarts` and `prompt_batch_processed` passed; the test printed `speculative state: Some(20480) bytes`. For MTP, `common_speculative_get_state` always returns one row of the head's carried hidden state, `n_embd` floats (5120 × 4 bytes on this model). See D11 and DEV-9.
 - [x] 6.2 Add `MtpSpeculative::state` and `set_state` over `common_speculative_get_state` and `common_speculative_set_state` (and the way to take the contexts back out, only if 6.1 calls for it); verify `cargo check -p llama-cpp-2 --features common` and the fork's ignored MTP test with `LLAMA_TEST_MTP_MODEL`.
   - Live result (user's manual run): the fork test `state_round_trips_and_begin_restarts` passed with an MTP model.
 - [x] 6.3 Move the `llama-cpp-2` revision in `Cargo.lock`; verify `cargo check -p qmt-llama-cpp --no-default-features --features native`.
@@ -76,7 +82,13 @@ Groups 1 to 5 are step 1 (requests without speculative decoding) and are complet
     - The kept pair held 1035 tokens.
     - Three pair checkpoints, at 465, 977 and 999 tokens, each 171,145,512 bytes (target, draft and speculative state together).
     - The greedy comparison reported identical replies, but over only 4 characters. That is a weak comparison.
-- [ ] 7.5 Check a three-step agent turn by hand with `qmtcode` on the `qwen38-27b-swift15-iq3s-mtp` recipe; verify with the session database query that steps 2 and 3 report `cache_read > 0`, and record the seconds per step next to the 129 s, 115 s and 147 s measured before the change.
+- [x] 7.5 Check a three-step agent turn by hand with `qmtcode` on the `qwen38-27b-swift15-iq3s-mtp` recipe; verify with the session database query that steps 2 and 3 report `cache_read > 0`, and record the seconds per step next to the 129 s, 115 s and 147 s measured before the change.
+  - Live result (same setup as 5.4, freshly started server, base recipe with MTP speculative decoding): the same three-step turn ended with `endTurn`. Per step (`input_tokens` / `cache_read` / output, seconds; before the change in brackets):
+    - Step 1: 6673 / 0 / 26, 98 s [129 s]. Includes loading (llama.cpp reports 51.5 s for the target and 6.9 s for the draft).
+    - Step 2: 275 / 6669 / 26, 10 s [115 s].
+    - Step 3: 189 / 6940 / 57, 14 s [147 s].
+    - Step 4 (final reply): 263 / 7125 / 2, 11 s.
+  - The draft acceptance rate was not recorded.
 - [x] 7.6 Update the `CHANGELOG.md` entry and `docs/docs/core/available-providers.md` to say speculative decoding reuses too, then run the four package checks of 5.6; verify they pass and the docs build of 2.2 passes.
 
 ## 8. Integration
