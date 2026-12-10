@@ -130,6 +130,10 @@ const PLUGIN_API_ANNOTATION: &str = "mt.query.plugin.api";
 /// Annotation that names the feature tag (`metal`, `cuda`, ...) of a published native artifact.
 const PLUGIN_FEATURE_ANNOTATION: &str = "mt.query.plugin.feature";
 
+/// Annotation that names the experimental variant (`moecache`, ...) of a published native
+/// artifact. Its tags start with `<variant>-`; regular builds do not have the annotation.
+const PLUGIN_VARIANT_ANNOTATION: &str = "mt.query.plugin.variant";
+
 /// A native artifact that declares another native plugin ABI than the host's, or none.
 ///
 /// The host raises it before it downloads the library layer, so a plugin it cannot call is
@@ -210,13 +214,23 @@ fn declared_abi_text(abi: Option<&str>) -> String {
 
 /// The release tag of `host_version` for an artifact with `feature`:
 /// `<registry>/<repository>:<X.Y.Z>-<feature>`, or `<registry>/<repository>:<X.Y.Z>` without a
-/// feature. `X.Y.Z` is `host_version` without pre-release and build parts.
-fn release_tag(reference: &Reference, feature: Option<&str>, host_version: &str) -> String {
+/// feature. `X.Y.Z` is `host_version` without pre-release and build parts. An artifact of an
+/// experimental `variant` keeps to its variant: `<variant>-<X.Y.Z>-<feature>`.
+fn release_tag(
+    reference: &Reference,
+    feature: Option<&str>,
+    variant: Option<&str>,
+    host_version: &str,
+) -> String {
     let version = host_version
         .split(['-', '+'])
         .next()
         .unwrap_or(host_version);
     let repository = format!("{}/{}", reference.registry(), reference.repository());
+    let version = match variant.filter(|variant| !variant.is_empty()) {
+        Some(variant) => format!("{variant}-{version}"),
+        None => version.to_owned(),
+    };
     match feature.filter(|feature| !feature.is_empty()) {
         Some(feature) => format!("{repository}:{version}-{feature}"),
         None => format!("{repository}:{version}"),
@@ -236,11 +250,14 @@ fn check_abi(
     let feature = annotations
         .get(PLUGIN_FEATURE_ANNOTATION)
         .map(String::as_str);
+    let variant = annotations
+        .get(PLUGIN_VARIANT_ANNOTATION)
+        .map(String::as_str);
     Err(AbiMismatch::Registry {
         reference: reference.whole(),
         artifact_abi: declared.map(str::to_owned),
         host_abi,
-        release_tag: release_tag(reference, feature, host_version),
+        release_tag: release_tag(reference, feature, variant, host_version),
     })
 }
 
@@ -2287,6 +2304,37 @@ B1jWUwVphCeKZF4rxpWioIOV2xqiOQGtE0D26WZ0pJsrCR75mQ8g276Y+A==
             "{message}"
         );
         assert!(!metadata_path.exists());
+    }
+
+    #[test]
+    fn variant_artifact_points_to_its_own_release_tag() {
+        let tag_of = |reference: &str, variant: Option<&str>| {
+            let reference = Reference::try_from(reference).unwrap();
+            let mut annotations = native_annotations(Some("4"), Some("metal"));
+            if let Some(variant) = variant {
+                annotations.insert(PLUGIN_VARIANT_ANNOTATION.to_string(), variant.to_string());
+            }
+            match check_abi(&reference, &annotations, 3, "0.6.0").unwrap_err() {
+                AbiMismatch::Registry { release_tag, .. } => release_tag,
+                other => panic!("unexpected error {other:?}"),
+            }
+        };
+        assert_eq!(
+            tag_of(
+                "ghcr.io/querymt/llama-cpp:moecache-latest-metal",
+                Some("moecache")
+            ),
+            "ghcr.io/querymt/llama-cpp:moecache-0.6.0-metal"
+        );
+        // No variant annotation, or an empty one: the regular release tag.
+        assert_eq!(
+            tag_of("ghcr.io/querymt/llama-cpp:stable-metal", None),
+            "ghcr.io/querymt/llama-cpp:0.6.0-metal"
+        );
+        assert_eq!(
+            tag_of("ghcr.io/querymt/llama-cpp:stable-metal", Some("")),
+            "ghcr.io/querymt/llama-cpp:0.6.0-metal"
+        );
     }
 
     #[test]

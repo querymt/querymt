@@ -15,6 +15,8 @@ pub enum Kind {
     Float,
     /// Non-negative integer.
     UInt,
+    /// Non-negative integer, or the string `"auto"`.
+    UIntOrAuto,
     /// Integer.
     Int,
     Bool,
@@ -32,6 +34,7 @@ impl Kind {
         match self {
             Kind::Float => "a number".to_string(),
             Kind::UInt => "a non-negative integer".to_string(),
+            Kind::UIntOrAuto => "a non-negative integer or \"auto\"".to_string(),
             Kind::Int => "an integer".to_string(),
             Kind::Bool => "true or false".to_string(),
             Kind::Str => "a string".to_string(),
@@ -45,6 +48,7 @@ impl Kind {
         match self {
             Kind::Float => value.is_number(),
             Kind::UInt => value.is_u64(),
+            Kind::UIntOrAuto => value.is_u64() || value.as_str() == Some("auto"),
             Kind::Int => value.is_i64() || value.is_u64(),
             Kind::Bool => value.is_boolean(),
             Kind::Str => value.is_string(),
@@ -99,7 +103,7 @@ pub const LOAD_KEYS: &[(&str, Kind)] = &[
     ),
     ("lazy_mode", Kind::Enum(&["on", "auto", "off"])),
     ("override_tensor", Kind::StrList),
-    ("moe_cache_mib", Kind::UInt),
+    ("moe_cache_mib", Kind::UIntOrAuto),
     ("moe_cache_cpu_share", Kind::Float),
     ("mmproj_use_gpu", Kind::Bool),
     ("speculative", Kind::Speculative),
@@ -242,6 +246,23 @@ mod tests {
         assert_eq!(recipe.config.len(), 4);
         assert_eq!(recipe.config["top_k"], 20);
         assert_eq!(recipe.config["presence_penalty"], 1.5);
+    }
+
+    #[test]
+    fn moe_cache_mib_takes_a_size_or_auto() {
+        let recipe = recipe_with_config("[config]\nmoe_cache_mib = 4096\n").unwrap();
+        assert_eq!(recipe.config["moe_cache_mib"], 4096);
+        let recipe = recipe_with_config("[config]\nmoe_cache_mib = \"auto\"\n").unwrap();
+        assert_eq!(recipe.config["moe_cache_mib"], "auto");
+        for bad in ["\"large\"", "-1", "1.5", "true"] {
+            let err = recipe_with_config(&format!("[config]\nmoe_cache_mib = {bad}\n"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("moe_cache_mib") && err.contains("auto"),
+                "{bad}: {err}"
+            );
+        }
     }
 
     #[test]

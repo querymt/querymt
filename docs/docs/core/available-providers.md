@@ -499,7 +499,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 | `lazy_mode` | string | On-demand reading of tensors the model marks, such as per-layer token embeddings (`--lazy-mode`): `"on"` \| `"auto"` (default when unset) \| `"off"`. `"on"` needs a memory-mapped load (`load_mode` unset, `"auto"`, `"mmap"` or `"mmap+mlock"`). Changing it reloads the model |
 | `override_tensor` | string[] | Place tensors in a buffer type (`-ot`): `["<tensor name regex>=<buffer type>"]`, for example `["per_layer_token_embd=CPU"]`. Default: none. Applied in order, the first match wins. Changing it reloads the model |
 | `shards` | string[] | Extra GGUF files loaded with `model`, in order (`--shard` / `--ple`; `ple` is accepted as an alias, not together with `shards`). Local paths or Hugging Face files `hf:<owner>/<repo>:<path>` of any extension. Default: none. With shards only the first part of a split `model` is fetched and loaded. Changing it reloads the model |
-| `moe_cache_mib` | integer | GPU cache in MiB for MoE experts kept in host memory (`--moe-cache-mib`). Default: unset = disabled. Target model only; experimental in llama.cpp |
+| `moe_cache_mib` | integer or `"auto"` | GPU cache in MiB for MoE experts kept in host memory (`--moe-cache-mib`). `"auto"` lets the fit size it from the free device memory (`--moe-cache-mib auto`; needs the [`moecache` build](#moe-cache-auto-experimental-build)). Default: unset = disabled. Target model only; experimental in llama.cpp |
 | `moe_cache_cpu_share` | float | Share, `0.0` to `1.0`, of MoE cache misses computed on the CPU instead of uploaded (`--moe-cache-cpu-share`). Default: unset = llama.cpp's default. Experimental in llama.cpp |
 | `cpu_moe` | bool | Keep all MoE expert weights in host memory (`-cmoe` / `--cpu-moe`), the layout the MoE cache serves. Default: unset = off. Not together with `n_cpu_moe`. Changing it reloads the model. See [Load options](#load-options) |
 | `n_cpu_moe` | integer | Keep the MoE experts of the first N layers in host memory (`-ncmoe` / `--n-cpu-moe`). Default: unset = none. Not together with `cpu_moe = true`. Changing it reloads the model |
@@ -557,13 +557,38 @@ cpu_moe = true
 moe_cache_mib = 3000
 ```
 
+##### `moe_cache_mib = "auto"` (experimental build)
+
+llama.cpp's `--moe-cache-mib auto` is not in a llama.cpp release yet ([ggml-org/llama.cpp#34056](https://github.com/ggml-org/llama.cpp/pull/34056)). It is in an experimental build of this provider that is published next to the regular one in the same OCI repository, with every tag starting with `moecache-`:
+
+```toml
+[[providers]]
+name = "llama_cpp"
+path = "oci://ghcr.io/querymt/llama-cpp:moecache-latest-metal"
+
+  [providers.config]
+  model = "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
+  moe_cache_mib = "auto"
+```
+
+Use `moecache-latest-<feature>` for the newest build of the experimental branch or `moecache-stable-<feature>` for the last `moecache-vX.Y.Z` release; `<feature>` is `metal`, `cuda12.9`, `vulkan`, `rocm7.2` or `default`, as for the regular builds. The regular build does not know `"auto"` and rejects the configuration with an error naming `moe_cache_mib`.
+
+`"auto"` is resolved by the fit, when the model loads:
+
+- On a discrete GPU that cannot hold the whole model, the fit keeps every expert in host memory and gives the cache the largest size that fits the free memory, after the model's other weights, the contexts, the multimodal projector and an MTP draft context.
+- With `cpu_moe`, `n_cpu_moe` or `override_tensor` set, the fit keeps that placement and sizes the cache to the memory left.
+- When no cache can be used (llama.cpp's fit only sizes one for discrete GPUs, so integrated GPUs and unified-memory machines such as Apple Silicon usually get none; also when no room is left for one, with `no_host`, or for a model without experts), the fit places the model as usual and no cache is made. The provider logs the size it chose at `info`.
+- It needs the fit. With `fit = false`, or when the fit is skipped (`n_gpu_layers`, a placement option or a `speculative.model` sidecar is set) or finds no allocation, no cache is made and the provider logs a warning naming the reason.
+
+The chosen size is part of the loaded model: it applies to every generation context on the target model and not to speculative draft contexts. Changing between `"auto"`, a size and unset reloads a fitted model.
+
 | Key | llama.cpp flag | Values |
 |---|---|---|
 | `load_mode` | `--load-mode` | `auto`, `none`, `mmap`, `mlock`, `mmap+mlock`, `dio` |
 | `lazy_mode` | `--lazy-mode` | `on`, `auto`, `off` |
 | `override_tensor` | `-ot` | `"<pattern>=<buffer type>"` entries |
 | `shards` (`ple`) | `--shard` / `--ple` | local path or `hf:<owner>/<repo>:<path>` |
-| `moe_cache_mib` | `--moe-cache-mib` | unsigned integer (MiB) |
+| `moe_cache_mib` | `--moe-cache-mib` | unsigned integer (MiB), or `"auto"` |
 | `moe_cache_cpu_share` | `--moe-cache-cpu-share` | `0.0` to `1.0` |
 | `cpu_moe` | `-cmoe` / `--cpu-moe` | `true`, `false` |
 | `n_cpu_moe` | `-ncmoe` / `--n-cpu-moe` | unsigned integer (layers) |
@@ -574,7 +599,7 @@ All of them default to unset, which keeps llama.cpp's defaults. An unknown value
 - **`lazy_mode = "on"`** reads the rows of marked tensors from disk on demand, which needs the file memory-mapped. With `load_mode` set to `none`, `mlock` or `dio` the configuration is rejected before anything is downloaded.
 - **`override_tensor`** entries are split at the last `=`. The pattern is a regular expression (`std::regex`, ECMAScript syntax) searched in tensor names; the buffer type is a name the devices offer (for example `CPU`). An entry without `=`, an invalid pattern or an unknown buffer type is rejected before the model loads, with an error naming `override_tensor[<i>]` (and listing the available buffer types). llama.cpp warns that CPU overrides with mmap can be slower; engram-style lazy tensors need mmap.
 - **`shards`** entries are files, never quantization tags: `<owner>/<repo>:<path>` names the file `<path>` whatever its extension. A repository without `:<path>` and a local path that does not exist are rejected before `model` is downloaded. With a non-empty `shards` the model is loaded from the **first part** of `model` followed by exactly the listed shards, in order. A later split part is not fetched and not loaded unless listed, so list every file you want. When llama.cpp rejects the set (the files are not one consistent model) the error names `model` and `shards`. Setting both `shards` and `ple` is rejected.
-- **`moe_cache_mib`** and **`moe_cache_cpu_share`** apply to every generation context on the target model, not to speculative draft contexts (bundled MTP or sidecar) or the multimodal projector. They only help when the experts stay in host memory: set `cpu_moe` (or `n_cpu_moe`), place them with `override_tensor`, or let the fit move them. Both are experimental in llama.cpp. When `moe_cache_mib` is set but the cache cannot do anything (the model has no experts, there is no GPU, or every layer is offloaded and nothing is placed on the CPU) the provider logs a warning when the model loads, because llama.cpp's own message is hidden while `log` is `off`.
+- **`moe_cache_mib`** and **`moe_cache_cpu_share`** apply to every generation context on the target model, not to speculative draft contexts (bundled MTP or sidecar) or the multimodal projector. They only help when the experts stay in host memory: set `cpu_moe` (or `n_cpu_moe`), place them with `override_tensor`, or let the fit move them. Both are experimental in llama.cpp. With `moe_cache_mib = "auto"` the fit picks the size (see [`moe_cache_mib = "auto"`](#moe-cache-auto-experimental-build)). When `moe_cache_mib` is set to a size but the cache cannot do anything (the model has no experts, there is no GPU, or every layer is offloaded and nothing is placed on the CPU) the provider logs a warning when the model loads, because llama.cpp's own message is hidden while `log` is `off`.
 - **`cpu_moe`** and **`n_cpu_moe`** are shortcuts for `override_tensor` entries that put the expert tensors in the CPU buffer type (llama.cpp's `-cmoe` and `-ncmoe`): `cpu_moe = true` covers every layer, `n_cpu_moe = N` the first N layers (`0` is the same as unset). They are added after the `override_tensor` entries, so an explicit entry for the same tensors wins. Setting both `cpu_moe = true` and `n_cpu_moe` is rejected. As with any tensor override, a fit keeps them and only picks the context size; it does not move other layers. llama.cpp allows 4096 overrides in total.
 - **`no_host`** bypasses the host (pinned) buffer type and the MoE cache's automatic registration of memory-mapped experts, so weights that stay in host memory are not pinned for GPU transfer (see "Pinned memory" in the llama.cpp MoE cache notes): uploads to the GPU are then slower. It does not cancel explicit locking: with `load_mode = "mlock"` or `"mmap+mlock"`, host memory is still locked in RAM. Without `no_host`, `load_mode` values `none`, `mlock` and `dio` place the host experts in pinned memory.
 - **Models larger than RAM.** With the MoE cache on, llama.cpp streams experts that do not fit in memory straight from the GGUF file with direct I/O (8 threads, pinned buffers), once the memory-mapped host experts exceed 1.2 times the available memory (free RAM, or the container limit if lower). There is no provider option for this. It is Linux and Windows only (macOS reads through mmap), wants a fast local NVMe disk, and falls back to mmap with a warning if a direct read fails. Experts pinned by `load_mode = "none"`, `"mlock"` or `"dio"` never go through it. Set `LLAMA_MOE_CACHE_DIRECT_IO=1` or `0` in the environment to force it on or off. The cache must hold at least the experts one batch selects in one layer, or llama.cpp stops with `the MoE cache is too small for the experts selected in layer N`; give it more MiB.

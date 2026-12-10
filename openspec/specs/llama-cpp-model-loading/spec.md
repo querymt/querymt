@@ -123,7 +123,7 @@ With a non-empty `shards`, the provider SHALL load the model from the first part
 - **THEN** all split parts of the model are fetched and loaded, as without the option
 
 ### Requirement: MoE expert cache options
-The provider SHALL accept `moe_cache_mib` (unsigned integer, MiB, default unset = `0` = disabled), as in llama.cpp's `--moe-cache-mib`. It is a GPU cache for MoE expert weights kept in host memory, split among devices like the layers. It SHALL also accept `moe_cache_cpu_share` (float in 0.0–1.0, default llama.cpp's). A negative or non-integer `moe_cache_mib`, or a share outside 0.0–1.0, SHALL be rejected.
+The provider SHALL accept `moe_cache_mib` (unsigned integer, MiB, default unset = `0` = disabled), as in llama.cpp's `--moe-cache-mib`. It is a GPU cache for MoE expert weights kept in host memory, split among devices like the layers. It SHALL also accept the string `"auto"` for `moe_cache_mib`, as in `--moe-cache-mib auto`: the memory fit then sizes the cache from the free device memory. It SHALL also accept `moe_cache_cpu_share` (float in 0.0–1.0, default llama.cpp's). A negative or non-integer `moe_cache_mib`, any string other than `"auto"`, or a share outside 0.0–1.0, SHALL be rejected, with an error naming `moe_cache_mib`.
 
 #### Scenario: MoE cache unset is disabled
 - **WHEN** a llama_cpp provider config has no `moe_cache_mib` key
@@ -132,6 +132,22 @@ The provider SHALL accept `moe_cache_mib` (unsigned integer, MiB, default unset 
 #### Scenario: MoE cache size is applied in bytes
 - **WHEN** `moe_cache_mib = 4096` is configured
 - **THEN** every generation context on the target model is created with a 4,294,967,296-byte MoE expert cache
+
+#### Scenario: Auto MoE cache is sized by the fit
+- **WHEN** `moe_cache_mib = "auto"` is configured and the memory fit runs
+- **THEN** the fit measures the contexts without a cache and picks the cache size, and every generation context on the target model is created with that size, rounded down to whole MiB; the model is loaded with the placement the fit chose
+
+#### Scenario: Auto MoE cache without a fit makes no cache
+- **WHEN** `moe_cache_mib = "auto"` is configured and no fit runs (`fit = false`, or it is skipped, or it finds no allocation)
+- **THEN** generation contexts are created with no MoE expert cache and the provider logs a warning naming the reason
+
+#### Scenario: Auto MoE cache with nothing to cache
+- **WHEN** `moe_cache_mib = "auto"` is configured and the fit finds no use for a cache (no discrete GPU, no room left, no experts)
+- **THEN** generation contexts are created with no MoE expert cache and the model loads as it would without the option
+
+#### Scenario: Auto MoE cache is part of the model identity
+- **WHEN** a fitted model was loaded with `moe_cache_mib = "auto"` and a provider is configured with a size or without the option
+- **THEN** the model is loaded again
 
 #### Scenario: MoE cache CPU share out of range rejected
 - **WHEN** `moe_cache_cpu_share = 1.5` is configured

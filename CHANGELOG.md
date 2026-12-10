@@ -4,6 +4,16 @@
 
 ### Added
 
+- **llama.cpp: `moe_cache_mib = "auto"` (experimental build).** The memory fit can size
+  the MoE expert cache itself, as in llama.cpp's `--moe-cache-mib auto`
+  ([ggml-org/llama.cpp#34056](https://github.com/ggml-org/llama.cpp/pull/34056), not in a
+  release yet). It is only in a separate build of the provider, published to the same
+  `ghcr.io/querymt/llama-cpp` repository with every tag starting with `moecache-`, for
+  example `moecache-latest-metal` (branch `experimental/llama-cpp-moe-cache-auto`; a
+  `moecache-vX.Y.Z` tag makes `moecache-stable-*`). The option accepts a size in MiB or
+  `"auto"`, also in recipes. When the host rejects a plugin of that build for its ABI, the
+  hint names the `moecache-` release tag.
+
 - **Unsloth recipes.** The built-in catalog has 26 recipes generated from
   Unsloth's guides for Qwen4 35B A3B, Qwen3.8 27B, Qwen3.8 Flash Next,
   Inkling 2 Mini, GLM-5.3-Flash and DeepSeek-V4-Flash-0731: one recipe for each

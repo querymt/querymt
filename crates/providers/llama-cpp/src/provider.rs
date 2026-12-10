@@ -1,7 +1,7 @@
 use crate::backend::{install_abort_callback, llama_backend};
 use crate::config::{
     CpuExperts, DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode,
-    SpeculativeConfig, parse_override_tensor,
+    MoeCacheMib, SpeculativeConfig, parse_override_tensor,
 };
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
@@ -179,6 +179,9 @@ pub(crate) struct TargetParams {
     pub params: std::pin::Pin<Box<LlamaModelParams>>,
     /// The context size a fit chose when `n_ctx` is not configured.
     pub fitted_n_ctx: Option<u32>,
+    /// The MoE cache size in MiB a fit chose when `moe_cache_mib = "auto"`; `0` when it found no
+    /// use for a cache.
+    pub fitted_moe_cache_mib: Option<u32>,
     /// Whether a fit ran and set `params`: not when none was configured, it was skipped, or it
     /// found no allocation.
     pub fit_applied: bool,
@@ -193,6 +196,7 @@ impl TargetParams {
         Self {
             params,
             fitted_n_ctx: None,
+            fitted_moe_cache_mib: None,
             fit_applied: false,
             fit_failed: false,
         }
@@ -277,6 +281,8 @@ pub(crate) struct CachedModel {
     pub loras: Arc<LoraSet>,
     /// Context size chosen by the fit when `n_ctx` was not configured.
     pub fitted_n_ctx: Option<u32>,
+    /// MoE cache size in MiB chosen by the fit for `moe_cache_mib = "auto"`.
+    pub fitted_moe_cache_mib: Option<u32>,
     /// Present when the model was fitted; see [`GenerationGate`].
     pub generation_gate: Option<GenerationGate>,
     /// Owns the kept context of this model; see [`ModelWorker`].
@@ -526,15 +532,23 @@ fn settle_fit(
 
     match fitted {
         Ok(result) => {
+            let fitted_moe_cache_mib = settings
+                .context
+                .moe_cache_auto()
+                .then(|| mib_of_bytes(result.moe_cache_size));
             log::info!(
-                "Fitted model to device memory: n_gpu_layers={}, n_ctx={}, tensor overrides={}",
+                "Fitted model to device memory: n_gpu_layers={}, n_ctx={}, tensor overrides={}{}",
                 params.n_gpu_layers(),
                 result.n_ctx,
                 params.tensor_buft_override_patterns().len(),
+                fitted_moe_cache_mib
+                    .map(|mib| format!(", moe_cache_mib={mib}"))
+                    .unwrap_or_default(),
             );
             Ok(TargetParams {
                 params,
                 fitted_n_ctx: settings.context.n_ctx.is_none().then_some(result.n_ctx),
+                fitted_moe_cache_mib,
                 fit_applied: true,
                 fit_failed: false,
             })
@@ -605,12 +619,13 @@ fn fit_target_params(
         }
     });
     // 4 is GGML_LOG_LEVEL_ERROR: fit output below it goes to llama.cpp's debug log.
-    let fitted = params.as_mut().fit_params(
+    let fitted = params.as_mut().fit_params_with_options(
         &paths,
         extra,
         &mut cparams,
         &mut margins,
         settings.n_ctx_min,
+        settings.context.moe_cache_auto(),
         4,
     );
     settle_fit(
@@ -639,6 +654,42 @@ fn fit_target_params(
     )?)))
 }
 
+/// Why a load that ends without a fit result had none, when the configuration says: the fit was
+/// off, skipped, or not built in. `None` means it ran and found no allocation. `cfg` is the
+/// configuration of the load.
+fn fit_not_run_reason(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Option<String> {
+    if cfg.fit == Some(false) {
+        Some("fit = false".to_owned())
+    } else if let Some(why) = fit_skip_reason(cfg, placement) {
+        Some(format!("the fit was skipped because {why}"))
+    } else if !cfg!(feature = "common") {
+        // A configured `fit = true` has no skip reason (it is reported where
+        // the fit would run), but this build still cannot fit.
+        Some("the fit was skipped because this build has no `common` feature".to_owned())
+    } else {
+        None
+    }
+}
+
+/// The warning for `moe_cache_mib = "auto"` when no fit ran to size the cache, so no cache is
+/// made, or `None` when it is not configured or the fit ran.
+fn moe_cache_auto_warning(
+    cfg: &LlamaCppConfig,
+    placement: &ResolvedPlacement,
+    fit_applied: bool,
+) -> Option<String> {
+    if cfg.moe_cache_mib != Some(MoeCacheMib::Auto) || fit_applied {
+        return None;
+    }
+    let reason = fit_not_run_reason(cfg, placement)
+        .unwrap_or_else(|| "the fit found no allocation that fits free device memory".to_owned());
+    Some(format!(
+        "moe_cache_mib = \"auto\" has no effect for {}: the cache is sized by the fit, and {reason}. \
+         No MoE cache is used; set a size in MiB to use one without the fit.",
+        cfg.model
+    ))
+}
+
 /// The warning for a load that ends with no context size, or `None` when
 /// `cfg.n_ctx` is set. `cfg` is the configuration after the fit, so an unset
 /// `n_ctx` means the fit was off, skipped or picked nothing.
@@ -649,17 +700,9 @@ fn missing_context_size_warning(
     if cfg.n_ctx.is_some() {
         return None;
     }
-    let reason = if cfg.fit == Some(false) {
-        "fit = false".to_owned()
-    } else if let Some(why) = fit_skip_reason(cfg, placement) {
-        format!("the fit was skipped because {why}")
-    } else if !cfg!(feature = "common") {
-        // A configured `fit = true` has no skip reason (it is reported where
-        // the fit would run), but this build still cannot fit.
-        "the fit was skipped because this build has no `common` feature".to_owned()
-    } else {
+    let reason = fit_not_run_reason(cfg, placement).unwrap_or_else(|| {
         "the fit picked no context size (no allocation fits free device memory)".to_owned()
-    };
+    });
     Some(format!(
         "No context size is set for {}: {reason}. The provider reports no context window. \
          Each request sizes its context to the prompt plus `max_tokens`, up to the \
@@ -678,6 +721,22 @@ fn chat_capabilities(n_ctx: Option<u32>) -> ChatCapabilities {
         Some(window) => caps.with_context_window(window),
         None => caps,
     }
+}
+
+/// The whole MiB of a size in bytes, rounded down so the cache never exceeds what the fit
+/// measured. Saturates at `u32::MAX`.
+#[cfg(feature = "common")]
+fn mib_of_bytes(bytes: usize) -> u32 {
+    u32::try_from(bytes >> 20).unwrap_or(u32::MAX)
+}
+
+/// `cfg` with the MoE cache size a fit chose for `moe_cache_mib = "auto"`. `"auto"` becomes no
+/// cache when no fit chose one (`None`), and a size that is configured is left alone.
+fn with_fitted_moe_cache(mut cfg: LlamaCppConfig, fitted_mib: Option<u32>) -> LlamaCppConfig {
+    if cfg.moe_cache_mib == Some(MoeCacheMib::Auto) {
+        cfg.moe_cache_mib = Some(MoeCacheMib::Mib(fitted_mib.unwrap_or(0)));
+    }
+    cfg
 }
 
 /// `cfg` with the context size a fit chose, unless one is configured.
@@ -731,6 +790,8 @@ struct LoadedModels {
     loras: Arc<LoraSet>,
     /// Context size the fit chose when `n_ctx` was not configured.
     fitted_n_ctx: Option<u32>,
+    /// MoE cache size in MiB the fit chose for `moe_cache_mib = "auto"`.
+    fitted_moe_cache_mib: Option<u32>,
     /// Whether a fit ran and set the target's params; see [`TargetParams::fit_applied`].
     fit_applied: bool,
     /// What the target was loaded with, for the MoE cache check.
@@ -786,7 +847,12 @@ impl MoeCacheFacts {
 /// the experts are already in device memory. Any override or partial offload may leave experts
 /// on the host, so those cases stay quiet.
 fn moe_cache_unused_warning(cfg: &LlamaCppConfig, facts: &MoeCacheFacts) -> Option<String> {
-    let mib = cfg.moe_cache_mib.filter(|mib| *mib > 0)?;
+    // `"auto"` is resolved to the fit's size before this runs, and a fit only picks a cache
+    // that has work to do.
+    let mib = cfg
+        .moe_cache_mib
+        .and_then(MoeCacheMib::fixed_mib)
+        .filter(|mib| *mib > 0)?;
     let reason = if facts.is_moe == Some(false) {
         "the model has no experts"
     } else if !facts.has_gpu {
@@ -854,6 +920,7 @@ fn load_models(
     let TargetParams {
         params,
         fitted_n_ctx,
+        fitted_moe_cache_mib,
         fit_applied,
         fit_failed,
     } = key.target_params()?;
@@ -891,6 +958,7 @@ fn load_models(
         mtp_model,
         loras,
         fitted_n_ctx,
+        fitted_moe_cache_mib,
         fit_applied,
         target_offload,
     })
@@ -1250,7 +1318,10 @@ impl LlamaCppProvider {
         {
             return Ok(Self {
                 model: Arc::clone(&cached.model),
-                cfg: with_fitted_n_ctx(cfg, cached.fitted_n_ctx),
+                cfg: with_fitted_moe_cache(
+                    with_fitted_n_ctx(cfg, cached.fitted_n_ctx),
+                    cached.fitted_moe_cache_mib,
+                ),
                 multimodal: cached.multimodal.as_ref().map(Arc::clone),
                 mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
                 loras: Arc::clone(&cached.loras),
@@ -1282,10 +1353,20 @@ impl LlamaCppProvider {
             mtp_model,
             loras,
             fitted_n_ctx,
+            fitted_moe_cache_mib,
             fit_applied,
             target_offload,
         } = load_models(&backend, &key)?;
-        let cfg = with_fitted_n_ctx(cfg, fitted_n_ctx);
+        if let Some(warning) = moe_cache_auto_warning(&cfg, &key.placement, fit_applied) {
+            log::warn!("{warning}");
+        } else if cfg.moe_cache_mib == Some(MoeCacheMib::Auto) {
+            log::info!(
+                "moe_cache_mib = auto: the fit chose a MoE cache of {} MiB for {}",
+                fitted_moe_cache_mib.unwrap_or(0),
+                cfg.model
+            );
+        }
+        let cfg = with_fitted_moe_cache(with_fitted_n_ctx(cfg, fitted_n_ctx), fitted_moe_cache_mib);
         if let Some(warning) =
             moe_cache_unused_warning(&cfg, &MoeCacheFacts::of(&model, target_offload))
         {
@@ -1322,6 +1403,7 @@ impl LlamaCppProvider {
             mtp_model: mtp_model.as_ref().map(Arc::clone),
             loras: Arc::clone(&loras),
             fitted_n_ctx,
+            fitted_moe_cache_mib,
             generation_gate: generation_gate.clone(),
             worker: Arc::clone(&worker),
         });
@@ -1750,11 +1832,12 @@ mod tests {
     use super::{
         GenerationGate, LoadOptions, ModelCacheKey, MoeCacheFacts, Offload, TargetOffload,
         bundled_mtp_requested, cache_key, chat_capabilities, fit_settings, hold_generation,
-        missing_context_size_warning, moe_cache_unused_warning, offload, sidecar_model_params,
-        target_model_params, with_fitted_n_ctx,
+        missing_context_size_warning, moe_cache_auto_warning, moe_cache_unused_warning, offload,
+        sidecar_model_params, target_model_params, with_fitted_moe_cache, with_fitted_n_ctx,
     };
     use crate::config::{
-        LlamaCppConfig, LoraAdapterConfig, LoraScale, SpeculativeConfig, SpeculativeType,
+        LlamaCppConfig, LoraAdapterConfig, LoraScale, MoeCacheMib, SpeculativeConfig,
+        SpeculativeType,
     };
     use crate::placement::ResolvedPlacement;
     use std::num::NonZeroU64;
@@ -2555,9 +2638,112 @@ mod tests {
         }
     }
 
+    fn auto_cache_config() -> LlamaCppConfig {
+        let mut cfg = base_config();
+        cfg.moe_cache_mib = Some(MoeCacheMib::Auto);
+        cfg
+    }
+
+    #[test]
+    fn fitted_moe_cache_resolves_auto_only() {
+        let size = |cfg: LlamaCppConfig, fitted| with_fitted_moe_cache(cfg, fitted).moe_cache_mib;
+        assert_eq!(
+            size(auto_cache_config(), Some(6144)),
+            Some(MoeCacheMib::Mib(6144))
+        );
+        // No fit result: `"auto"` means no cache, never a left-over `Auto` that contexts ignore.
+        assert_eq!(size(auto_cache_config(), None), Some(MoeCacheMib::Mib(0)));
+        // A configured size or none at all is left as it is.
+        assert_eq!(
+            size(cached(Some(4096)), Some(1)),
+            Some(MoeCacheMib::Mib(4096))
+        );
+        assert_eq!(size(cached(None), Some(1)), None);
+    }
+
+    #[test]
+    fn auto_moe_cache_without_a_fit_is_reported() {
+        let placement = ResolvedPlacement::default();
+        let say = |cfg: &LlamaCppConfig, fit_applied| {
+            moe_cache_auto_warning(cfg, &placement, fit_applied)
+        };
+        assert!(say(&auto_cache_config(), true).is_none(), "the fit ran");
+        assert!(say(&cached(Some(4096)), false).is_none(), "not auto");
+        assert!(say(&base_config(), false).is_none(), "not configured");
+
+        let mut cfg = auto_cache_config();
+        cfg.fit = Some(false);
+        let warning = say(&cfg, false).unwrap();
+        assert!(
+            warning.contains("moe_cache_mib") && warning.contains("auto"),
+            "{warning}"
+        );
+        assert!(warning.contains("fit = false"), "{warning}");
+
+        let mut cfg = auto_cache_config();
+        cfg.n_gpu_layers = Some(10);
+        let warning = say(&cfg, false).unwrap();
+        assert!(warning.contains("n_gpu_layers is set"), "{warning}");
+    }
+
+    #[test]
+    fn auto_moe_cache_is_part_of_the_cache_key_of_a_fit() {
+        let key = |mib: Option<MoeCacheMib>| {
+            key_with(
+                |c| {
+                    c.fit = Some(true);
+                    c.moe_cache_mib = mib;
+                },
+                &[],
+            )
+        };
+        assert_ne!(key(None), key(Some(MoeCacheMib::Auto)));
+        assert_ne!(
+            key(Some(MoeCacheMib::Mib(4096))),
+            key(Some(MoeCacheMib::Auto))
+        );
+        assert_eq!(key(Some(MoeCacheMib::Auto)), key(Some(MoeCacheMib::Auto)));
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn fit_reports_the_moe_cache_it_chose_for_auto() {
+        use llama_cpp_2::model::params::FitResult;
+        let load = LoadOptions::default();
+        let settle = |cfg: &LlamaCppConfig, moe_cache_size: usize| {
+            let settings = fit_settings(cfg, &ResolvedPlacement::default()).unwrap();
+            let unfitted = || Ok(Box::pin(params_with(&load).unwrap()));
+            super::settle_fit(
+                Ok(FitResult {
+                    n_ctx: 8192,
+                    moe_cache_size,
+                }),
+                Box::pin(params_with(&load).unwrap()),
+                &unfitted,
+                &settings,
+                &load,
+                Path::new("/cache/m.gguf"),
+                &[],
+            )
+            .unwrap()
+        };
+        let mut auto = auto_cache_config();
+        auto.fit = Some(true);
+        // Rounded down to whole MiB.
+        let size = (6144usize << 20) + 12_345;
+        assert_eq!(settle(&auto, size).fitted_moe_cache_mib, Some(6144));
+        // The fit found no use for a cache: `Some(0)`, not "no fit".
+        assert_eq!(settle(&auto, 0).fitted_moe_cache_mib, Some(0));
+        // A configured size is not the fit's to report.
+        let mut fixed = cached(Some(2048));
+        fixed.fit = Some(true);
+        assert_eq!(settle(&fixed, 2048 << 20).fitted_moe_cache_mib, None);
+        assert_eq!(settle(&fit_config(), 0).fitted_moe_cache_mib, None);
+    }
+
     fn cached(mib: Option<u32>) -> LlamaCppConfig {
         let mut cfg = base_config();
-        cfg.moe_cache_mib = mib;
+        cfg.moe_cache_mib = mib.map(MoeCacheMib::Mib);
         cfg
     }
 
@@ -2999,7 +3185,7 @@ mod tests {
         use llama_cpp_2::context::params::LlamaContextType;
         let mut cfg = fit_config();
         cfg.speculative = speculative(None);
-        cfg.moe_cache_mib = Some(2048);
+        cfg.moe_cache_mib = Some(MoeCacheMib::Mib(2048));
         let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
         let cparams = settings.context.fit_params().unwrap();
         assert_eq!(cparams.moe_cache_size(), 2048 << 20);
@@ -3082,7 +3268,10 @@ mod tests {
         let params = Box::pin(params_with(&load).unwrap());
         let unfitted = || Ok(Box::pin(params_with(&load).unwrap()));
         let target = super::settle_fit(
-            Ok(FitResult { n_ctx: 24_576 }),
+            Ok(FitResult {
+                n_ctx: 24_576,
+                moe_cache_size: 0,
+            }),
             params,
             &unfitted,
             &settings,
@@ -3370,5 +3559,41 @@ mod live_tests {
             "{:?}",
             params.tensor_buft_override_patterns()
         );
+    }
+
+    /// `moe_cache_mib = "auto"` through a real fit: the fit reports a size (0 when it finds no
+    /// use for a cache, as for a dense model or a machine without a discrete GPU) and the
+    /// configuration ends up with that size, never with a left-over `Auto`.
+    #[cfg(feature = "common")]
+    #[test]
+    #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LOAD=1 and QMT_LLAMA_TEST_MODEL"]
+    fn fit_with_auto_moe_cache_reports_a_size_live() {
+        let Some(model) = live_file("QMT_LLAMA_TEST_MODEL") else {
+            return;
+        };
+        let cfg = LlamaCppConfig {
+            model,
+            fit: None,
+            moe_cache_mib: Some(MoeCacheMib::Auto),
+            ..LlamaCppConfig::default()
+        };
+        let _backend = llama_backend().expect("backend");
+        let key = cache_key(
+            &cfg,
+            Path::new(&cfg.model),
+            None,
+            &[],
+            &[],
+            ResolvedPlacement::default(),
+        );
+        assert!(key.is_fitted(), "the config is fitted");
+        let target = key.target_params().expect("the fit runs");
+        assert!(target.fit_applied, "the fit ran");
+        let size = target
+            .fitted_moe_cache_mib
+            .expect("the fit reports a size for \"auto\"");
+        eprintln!("auto MoE cache chosen by the fit: {size} MiB");
+        let cfg = with_fitted_moe_cache(cfg, Some(size));
+        assert_eq!(cfg.moe_cache_mib, Some(MoeCacheMib::Mib(size)));
     }
 }

@@ -323,6 +323,18 @@ pub struct LlamaCppConfig {
     /// disables it. Applies to the target model's contexts only. Experimental
     /// upstream.
     ///
+    /// `"auto"` lets the fit size the cache from the device memory left after the
+    /// model and its contexts (llama.cpp's `--moe-cache-mib auto`). On a discrete
+    /// GPU that cannot hold the whole model the fit keeps every expert in host
+    /// memory and gives the cache the largest size that fits; with `cpu_moe`,
+    /// `n_cpu_moe` or `override_tensor` it keeps that placement and sizes the
+    /// cache to what is left. When the cache cannot be used (no discrete GPU,
+    /// nothing left for it, `no_host`) the fit places the model as usual and no
+    /// cache is made. `"auto"` needs the fit: with `fit = false`, or when the
+    /// fit is skipped (see `fit`) or finds no allocation, the cache is off and
+    /// the provider logs a warning. Requires a llama.cpp with `--moe-cache-mib
+    /// auto` (not yet in llama.cpp releases).
+    ///
     /// Also turns on llama.cpp's disk tier: when the memory-mapped host
     /// experts exceed 1.2x the available memory, missing experts are read from
     /// the GGUF file with direct I/O (Linux and Windows; there is no option
@@ -331,7 +343,7 @@ pub struct LlamaCppConfig {
     /// context is created (during the load when `fit` runs, since the fit
     /// creates one; otherwise when the first context is). A batch whose distinct
     /// experts in a layer exceed the cache bypasses the cache for that layer.
-    pub moe_cache_mib: Option<u32>,
+    pub moe_cache_mib: Option<MoeCacheMib>,
     /// Share, 0.0 to 1.0, of MoE cache misses computed on the CPU instead of
     /// uploaded (llama.cpp `--moe-cache-cpu-share`). Unset keeps llama.cpp's
     /// default. Experimental upstream.
@@ -810,6 +822,70 @@ impl LlamaCppConfig {
     }
 }
 
+/// The `moe_cache_mib` setting: a size in MiB, or `"auto"` to let the fit choose it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoeCacheMib {
+    /// Sized by the fit from the free device memory (`--moe-cache-mib auto`).
+    Auto,
+    /// A fixed size in MiB; `0` disables the cache.
+    Mib(u32),
+}
+
+impl MoeCacheMib {
+    /// The fixed size in MiB, or `None` for [`MoeCacheMib::Auto`].
+    #[must_use]
+    pub const fn fixed_mib(self) -> Option<u32> {
+        match self {
+            Self::Auto => None,
+            Self::Mib(mib) => Some(mib),
+        }
+    }
+}
+
+impl Serialize for MoeCacheMib {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Auto => serializer.serialize_str("auto"),
+            Self::Mib(mib) => serializer.serialize_u32(*mib),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MoeCacheMib {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let invalid = |value: &dyn std::fmt::Display| {
+            serde::de::Error::custom(format!(
+                "invalid moe_cache_mib `{value}`: expected a non-negative integer (MiB) or \"auto\""
+            ))
+        };
+        match Value::deserialize(deserializer)? {
+            Value::Number(number) => number
+                .as_u64()
+                .and_then(|mib| u32::try_from(mib).ok())
+                .map(Self::Mib)
+                .ok_or_else(|| invalid(&number)),
+            Value::String(text) if text.trim() == "auto" => Ok(Self::Auto),
+            other => Err(invalid(&other)),
+        }
+    }
+}
+
+impl JsonSchema for MoeCacheMib {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "MoeCacheMib".into()
+    }
+
+    fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "oneOf": [
+                { "type": "integer", "minimum": 0 },
+                { "const": "auto" }
+            ],
+            "description": "A size in MiB, or \"auto\" to let the fit choose it."
+        })
+    }
+}
+
 /// How a model is distributed across devices. See [`LlamaCppConfig::split_mode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -965,7 +1041,7 @@ pub enum FlashAttentionPolicy {
 mod tests {
     use super::{
         CpuExperts, FFN_EXPS_REGEX, GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale,
-        SpeculativeConfig, SpeculativeType,
+        MoeCacheMib, SpeculativeConfig, SpeculativeType,
     };
 
     fn parse_json(lora: &str) -> Result<LlamaCppConfig, serde_json::Error> {
@@ -1134,7 +1210,7 @@ moe_cache_mib = 4096
             cfg.shards,
             ["hf:unsloth/Qwen4-35B-A3B-GGUF:engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"]
         );
-        assert_eq!(cfg.moe_cache_mib, Some(4096));
+        assert_eq!(cfg.moe_cache_mib, Some(MoeCacheMib::Mib(4096)));
         let speculative = cfg.speculative.as_ref().unwrap();
         assert_eq!(speculative.kind, SpeculativeType::Mtp);
         assert_eq!(speculative.n_max, Some(2));
@@ -1162,7 +1238,7 @@ moe_cache_mib = 3000
     fn documented_moe_cache_example_parses() {
         let cfg: LlamaCppConfig = toml::from_str(DOCUMENTED_MOE_CACHE_EXAMPLE).unwrap();
         assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::All);
-        assert_eq!(cfg.moe_cache_mib, Some(3000));
+        assert_eq!(cfg.moe_cache_mib, Some(MoeCacheMib::Mib(3000)));
         cfg.validate_load_options().unwrap();
 
         let docs = include_str!("../../../../docs/docs/core/available-providers.md");
@@ -1354,11 +1430,51 @@ moe_cache_mib = 3000
         assert_eq!(cfg.moe_cache_mib, None);
         assert_eq!(cfg.moe_cache_cpu_share, None);
         let cfg = parse(r#""moe_cache_mib": 4096, "moe_cache_cpu_share": 0.5"#).unwrap();
-        assert_eq!(cfg.moe_cache_mib, Some(4096));
+        assert_eq!(cfg.moe_cache_mib, Some(MoeCacheMib::Mib(4096)));
         assert_eq!(cfg.moe_cache_cpu_share, Some(0.5));
         // Negative and non-integer sizes are not accepted.
         assert!(parse(r#""moe_cache_mib": -1"#).is_err());
         assert!(parse(r#""moe_cache_mib": 1.5"#).is_err());
+    }
+
+    #[test]
+    fn moe_cache_mib_accepts_auto() {
+        let cfg = parse(r#""moe_cache_mib": "auto""#).unwrap();
+        assert_eq!(cfg.moe_cache_mib, Some(MoeCacheMib::Auto));
+        assert_eq!(MoeCacheMib::Auto.fixed_mib(), None);
+        assert_eq!(MoeCacheMib::Mib(7).fixed_mib(), Some(7));
+        // The value round-trips through serialization.
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["moe_cache_mib"], "auto");
+        let cfg = parse(r#""moe_cache_mib": 512"#).unwrap();
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["moe_cache_mib"], 512);
+    }
+
+    #[test]
+    fn moe_cache_mib_rejects_other_values_naming_the_option() {
+        for bad in [
+            r#""moe_cache_mib": "yes""#,
+            r#""moe_cache_mib": "Auto""#,
+            r#""moe_cache_mib": "4096""#,
+            r#""moe_cache_mib": true"#,
+            r#""moe_cache_mib": -1"#,
+            r#""moe_cache_mib": 1.5"#,
+            r#""moe_cache_mib": 4294967296"#,
+        ] {
+            let err = parse(bad).unwrap_err().to_string();
+            assert!(
+                err.contains("moe_cache_mib") && err.contains("auto"),
+                "{bad}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn moe_cache_mib_schema_lists_the_integer_and_auto() {
+        let schema = serde_json::to_value(schemars::schema_for!(LlamaCppConfig)).unwrap();
+        let text = schema.to_string();
+        assert!(text.contains("MoeCacheMib"), "{text}");
+        assert!(text.contains(r#""const":"auto""#), "{text}");
     }
 
     #[test]
@@ -1618,6 +1734,7 @@ mod recipe_tests {
         match kind {
             Kind::Float => json!(0.5),
             Kind::UInt => json!(1),
+            Kind::UIntOrAuto => json!("auto"),
             Kind::Int => json!(1),
             Kind::Bool => json!(true),
             Kind::Str => json!("q8_0"),

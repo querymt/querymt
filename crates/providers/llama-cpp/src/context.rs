@@ -1,6 +1,6 @@
 use crate::config::{
     FlashAttentionPolicy, LLAMA_FLASH_ATTN_TYPE_AUTO, LLAMA_FLASH_ATTN_TYPE_DISABLED,
-    LLAMA_FLASH_ATTN_TYPE_ENABLED, LlamaCppConfig,
+    LLAMA_FLASH_ATTN_TYPE_ENABLED, LlamaCppConfig, MoeCacheMib,
 };
 use crate::memory::{
     MemoryEstimate, kv_cache_bytes_per_element, parse_kv_cache_type, query_gpu_memory,
@@ -38,8 +38,12 @@ pub(crate) struct ContextSettings {
     kv_cache_type_k: Option<String>,
     kv_cache_type_v: Option<String>,
     swa_full: Option<bool>,
-    /// GPU cache for MoE experts kept in host memory, in MiB. Target contexts only.
+    /// GPU cache for MoE experts kept in host memory, in MiB. Target contexts only. `None` for
+    /// no cache, and for `"auto"` until the fit has chosen a size (see `moe_cache_auto`).
     moe_cache_mib: Option<u32>,
+    /// `moe_cache_mib = "auto"`: the fit sizes the cache. Contexts get no cache until the
+    /// configuration carries the chosen size, so the fit measures them without one, as it needs.
+    moe_cache_auto: bool,
     /// Share of MoE cache misses computed on the CPU, as `f32` bits: a validated finite
     /// number, and bits keep this struct `Eq` for the cache key.
     moe_cache_cpu_share_bits: Option<u32>,
@@ -55,9 +59,16 @@ impl ContextSettings {
             kv_cache_type_k: cfg.kv_cache_type_k.clone(),
             kv_cache_type_v: cfg.kv_cache_type_v.clone(),
             swa_full: cfg.swa_full,
-            moe_cache_mib: cfg.moe_cache_mib,
+            moe_cache_mib: cfg.moe_cache_mib.and_then(MoeCacheMib::fixed_mib),
+            moe_cache_auto: cfg.moe_cache_mib == Some(MoeCacheMib::Auto),
             moe_cache_cpu_share_bits: cfg.moe_cache_cpu_share.map(f32::to_bits),
         }
+    }
+
+    /// Whether the fit is to size the MoE cache (`moe_cache_mib = "auto"`).
+    #[cfg_attr(not(feature = "common"), allow(dead_code))]
+    pub(crate) fn moe_cache_auto(&self) -> bool {
+        self.moe_cache_auto
     }
 
     /// The MoE cache size in bytes; `0` (disabled) when unset.
@@ -482,7 +493,7 @@ mod tests {
         cfg.kv_cache_type_k = Some("q8_0".into());
         cfg.kv_cache_type_v = Some("q4_0".into());
         cfg.swa_full = Some(true);
-        cfg.moe_cache_mib = Some(4096);
+        cfg.moe_cache_mib = Some(MoeCacheMib::Mib(4096));
         cfg.moe_cache_cpu_share = Some(0.5);
         cfg
     }
@@ -501,7 +512,7 @@ mod tests {
     #[test]
     fn moe_cache_size_is_applied_in_bytes() {
         let mut cfg = cfg();
-        cfg.moe_cache_mib = Some(4096);
+        cfg.moe_cache_mib = Some(MoeCacheMib::Mib(4096));
         cfg.moe_cache_cpu_share = Some(0.25);
         let params = ContextSettings::from_config(&cfg)
             .apply(LlamaContextParams::default())
@@ -514,9 +525,28 @@ mod tests {
     }
 
     #[test]
+    fn auto_moe_cache_leaves_the_cache_to_the_fit() {
+        let mut cfg = cfg();
+        cfg.moe_cache_mib = Some(MoeCacheMib::Auto);
+        let settings = ContextSettings::from_config(&cfg);
+        assert!(settings.moe_cache_auto());
+        // No size yet: neither the fit's context nor a generation context carries a cache, which
+        // is what the fit requires to size one.
+        assert_eq!(settings.fit_params().unwrap().moe_cache_size(), 0);
+        let params = settings.apply(LlamaContextParams::default()).unwrap();
+        assert_eq!(params.moe_cache_size(), 0);
+        // With the size the fit chose in the config the contexts get it.
+        cfg.moe_cache_mib = Some(MoeCacheMib::Mib(6144));
+        let settings = ContextSettings::from_config(&cfg);
+        assert!(!settings.moe_cache_auto());
+        let params = settings.apply(LlamaContextParams::default()).unwrap();
+        assert_eq!(params.moe_cache_size(), 6144 << 20);
+    }
+
+    #[test]
     fn mtp_draft_context_has_no_moe_cache() {
         let mut cfg = cfg();
-        cfg.moe_cache_mib = Some(2048);
+        cfg.moe_cache_mib = Some(MoeCacheMib::Mib(2048));
         let settings = ContextSettings::from_config(&cfg);
         let target = settings.apply(LlamaContextParams::default()).unwrap();
         assert_eq!(target.moe_cache_size(), 2048 << 20);
@@ -572,7 +602,7 @@ mod tests {
     fn every_context_setting_distinguishes_the_settings() {
         // These are part of the model cache key: a change must reload the model.
         let base = ContextSettings::from_config(&tuned_cfg());
-        let changed: [fn(&mut LlamaCppConfig); 9] = [
+        let changed: [fn(&mut LlamaCppConfig); 10] = [
             |c| c.n_ctx = Some(8192),
             |c| c.n_batch = Some(512),
             |c| c.n_ubatch = Some(128),
@@ -580,7 +610,8 @@ mod tests {
             |c| c.kv_cache_type_k = Some("f16".into()),
             |c| c.kv_cache_type_v = Some("f16".into()),
             |c| c.swa_full = Some(false),
-            |c| c.moe_cache_mib = Some(2048),
+            |c| c.moe_cache_mib = Some(MoeCacheMib::Mib(2048)),
+            |c| c.moe_cache_mib = Some(MoeCacheMib::Auto),
             |c| c.moe_cache_cpu_share = Some(0.25),
         ];
         for (i, edit) in changed.into_iter().enumerate() {
