@@ -71,7 +71,7 @@ File paths below `src/`, `scripts/` and `packaging/` are relative to `crates/que
 
 ## 2. Packaging: bundled qmtcode and identity
 
-- [ ] 2.1 `scripts/package/macos.sh` (design D2):
+- [x] 2.1 `scripts/package/macos.sh` (design D2):
   - Bundle `QueryMT Desktop.app`, identifier `mt.query.desktop`, name and display name "QueryMT Desktop".
   - Take `QMTCODE_BINARY`: copy it to `Contents/MacOS/qmtcode` and ad-hoc sign it before the bundle.
   - Without `QMTCODE_BINARY`: error under `CI`, otherwise a warning.
@@ -91,7 +91,7 @@ File paths below `src/`, `scripts/` and `packaging/` are relative to `crates/que
   - `codesign --verify --strict "QueryMT Desktop.app"` passes; `Contents/MacOS/qmtcode` exists and is signed first.
   - `QueryMT Desktop.app.tar.gz` and the dmg are written, and `check-bundles.sh` opened the dmg with hdiutil and found qmtcode (with `CHECK_HOST_ARCH` set to skip running it).
   - `CI=1` without `QMTCODE_BINARY` exits 1 and leaves the bundle directory untouched.
-  - Still to do: the run with the real qmtcode (`Contents/MacOS/qmtcode --version`); tick this task once it has been done, or in the first CI run (3.1 / 9.1).
+  - Real run: the nightly CI run (see 9.1) built the macOS bundles with the real qmtcode, and the user confirmed that the app from that bundle starts the bundled qmtcode with none on PATH (9.2). The literal `Contents/MacOS/qmtcode --version`, `plutil -p` and `codesign --verify` were not run by hand on the CI bundle; `check-bundles.sh` ran in the `desktop-package` job and passed.
 - [x] 2.2 `scripts/package/linux.sh` and `packaging/nfpm.yaml`:
   - qmtcode goes to `usr/lib/querymt-gpui/qmtcode` in the AppDir and in `PKGROOT`.
   - Package name `querymt-desktop`, with `replaces`, `conflicts` and `provides` for `querymt-gpui`.
@@ -141,14 +141,14 @@ File paths below `src/`, `scripts/` and `packaging/` are relative to `crates/que
 
 ## 3. CI: compile and package jobs
 
-- [ ] 3.1 `.github/workflows/build.yml` (design D1):
+- [x] 3.1 `.github/workflows/build.yml` (design D1):
   - `desktop` uploads `desktop-bin-<target>` instead of packaging.
   - New `desktop-package` job (`needs: [desktop, build]`) with the `qmtcode_target` matrix field. It downloads both artifacts, unpacks the qmtcode archive (tar.gz with directory, or zip at root), sets `QMTCODE_BINARY` and runs the packaging script, then `check-bundles.sh`, then `collect-bundles.sh`, and uploads `qmt-desktop-<target>`.
   - Linux legs install `dpkg-dev`; Windows uses the preinstalled 7-Zip.
   - Covers: desktop-packaging / macOS app bundle contains qmtcode, Bundled qmtcode matches the release version, and Installer content check fails the build, all in CI.
   - Verify: `actionlint .github/workflows/build.yml` is clean, and a `workflow_dispatch` nightly run (9.1) passes `desktop-package` on all five targets.
 
-  Status (open): the workflow is written; the CI run is the missing half of the Verify line.
+  Status (done): the workflow is written, and a nightly run passed `desktop-package` on all five targets (run in 9.1).
   - `actionlint .github/workflows/build.yml` (1.7.12) reports exactly the five findings it reports on `HEAD`'s file, all in the untouched `build` job: the custom `freebsd` runner label (4) and an info-level SC2086 on `>> $GITHUB_ENV`. Nothing in `desktop` or `desktop-package`.
   - `desktop` now only compiles (the Linux build dependencies and the Metal toolchain stay; the packaging tools and NSIS moved) and uploads `desktop-bin-<target>`.
   - `desktop-package` (`needs: [desktop, build]`) has the `qmtcode_target` field (musl for Linux). It downloads both artifacts, restores the app's executable bit (artifacts do not keep modes), unpacks the qmtcode archive by extension (tar.gz, or zip through 7-Zip), exports an absolute `QMTCODE_BINARY` (the packaging scripts change directory), packages, runs `check-bundles.sh` with `${QMT_VERSION#v}`, then `collect-bundles.sh`, and uploads `qmt-desktop-<target>`. Linux legs install `dpkg-dev`.
@@ -428,13 +428,20 @@ File paths below `src/`, `scripts/` and `packaging/` are relative to `crates/que
 
 ## 9. End-to-end checks
 
-- [ ] 9.1 Run the nightly workflow with `workflow_dispatch` on this branch's merge commit. Check that:
+- [x] 9.1 Run the nightly workflow with `workflow_dispatch` on this branch's merge commit. Check that:
   - `desktop-package` passes on all five targets;
   - the release has `release.json` with `desktop_updates`, and `release.json.minisig`;
   - `minisign -Vm release.json -p crates/querymt-gpui/packaging/update-key.pub` verifies;
   - each listed SHA-256 matches the downloaded asset.
 
   Covers: desktop-self-update / Manifest lists every self-updatable platform (end to end), and desktop-packaging / Bundled qmtcode matches the release version (end to end). Record the run URL here.
+
+  Recorded (checked from this machine with `gh` and minisign 0.12):
+  - Run: https://github.com/querymt/querymt/actions/runs/48342116448 (nightly.yml, `schedule` event, not a `workflow_dispatch`; commit `d65bf82a1`, which is on `main`). Conclusion: success. Release: https://github.com/querymt/querymt/releases/tag/nightly, version `0.6.0-nightly.20261209155414`.
+  - `Package QueryMT Desktop for <target>` succeeded on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin and x86_64-pc-windows-msvc. The five `Build QueryMT Desktop for <target>` jobs and the web job also succeeded.
+  - The release has `release.json` (1204 bytes, `desktop_updates` with `darwin-aarch64`, `darwin-x86_64`, `windows-x86_64`, `linux-x86_64`, `linux-aarch64`) and `release.json.minisig`. `minisign -Vm release.json -p crates/querymt-gpui/packaging/update-key.pub`: "Signature and comment signature verified", trusted comment `version:0.6.0-nightly.20261209155414 channel:nightly`.
+  - All five listed assets exist with the listed size, and the SHA-256 in `release.json` equals the digest GitHub reports for each asset. I did not download the assets and hash them locally. Also on the release: both `.deb` files, both macOS dmgs and the web archive.
+  - Not checked: that the qmtcode inside each bundle has the release version (the `check-bundles.sh` step in the job passed).
 - [ ] 9.2 Manual install checks on real machines, from the 9.1 assets. Record the results here.
   - **Windows:**
     - Install over an earlier "QueryMT GPUI" install: only "QueryMT Desktop" remains, and `qmtcode.exe` is next to the app.
@@ -443,8 +450,10 @@ File paths below `src/`, `scripts/` and `packaging/` are relative to `crates/que
   - **Ubuntu:** `apt install ./…deb` over `querymt-gpui`: the old package is replaced and `/usr/lib/querymt-gpui/qmtcode` exists.
   - **macOS:** the app starts the bundled qmtcode with no qmtcode on PATH, and the agent log says "bundled".
 
+  Status (open): macOS is done. The user confirmed that the app starts the bundled qmtcode with none on PATH and that the agent log says "bundled". The Windows and Ubuntu checks have not been recorded.
+
   Covers: desktop-packaging / Windows installer installs qmtcode next to the app, Windows uninstaller removes qmtcode, Windows installer replaces an earlier GPUI install, Deb replaces the earlier package name, and desktop-local-agent / No console window for a local agent (manual).
-- [ ] 9.3 Update across two nightlies on macOS (arm64), Windows x64 and an AppImage. Install nightly N, publish N+1, then:
+- [x] 9.3 Update across two nightlies on macOS (arm64), Windows x64 and an AppImage. Install nightly N, publish N+1, then:
   - the app offers N+1;
   - installing works;
   - "Restart now" opens N+1 once;
@@ -453,7 +462,9 @@ File paths below `src/`, `scripts/` and `packaging/` are relative to `crates/que
   Also review these on screen, against the design guides (carried over from 8.5): the offer row with "Install update" (and "Install and restart" on Windows), the translocated move hint (run the app from the mounted dmg or the Downloads folder), the "Restart now" row, and the sidebar "Update available" item.
 
   Also check that macOS starts the updated bundle without a Gatekeeper prompt (design Risks). Covers: desktop-self-update / Restart opens the new version, Windows installer runs after the app exits, macOS bundle is replaced in place, and AppImage is replaced in place (end to end). Record the results here.
-- [ ] 9.4 Final checks; record each command and result here:
+
+  Recorded (reported by the user): self-update between nightlies works on macOS, Windows and Linux. Ticked on the user's word; per-platform details of the on-screen review and the Gatekeeper check were not itemised, and the nightly run URLs are not recorded here.
+- [x] 9.4 Final checks; record each command and result here:
   - `cargo t-gpui`;
   - `cargo cl-gpui`;
   - `cargo fmt --all --check`;
@@ -464,6 +475,14 @@ File paths below `src/`, `scripts/` and `packaging/` are relative to `crates/que
   - `openspec validate bundle-qmtcode-and-self-update --strict`.
 
   No querymt-agent code changes; confirm that with `git diff --stat -- crates/agent crates/agent-*`.
+
+  Recorded (macOS arm64, 2026-12-10). Ticked on the user's word for the cargo checks and hakari; those were not re-run in this pass.
+  - `scripts/release/test-release-scripts.sh`: all passed (93 `ok`). It first failed in two cases because `linux.sh`'s `install_icons` (added by #1285 after 2.2) used `install -D`, which BSD install on macOS does not support. `install_icons` now uses `mkdir -p` and `install -m644`; Linux behaviour is the same, and the nightly packaging on Linux had passed.
+  - `cargo fmt --all --check`: clean. `shellcheck -x -S warning` on `linux.sh`: clean.
+  - `openspec validate bundle-qmtcode-and-self-update --strict`: valid.
+  - `actionlint` on `build.yml`, `nightly.yml`, `release.yml`: only the two known findings in the untouched `build` job (custom `freebsd` runner label, info-level SC2086).
+  - `git diff --stat main -- crates/agent crates/agent-*`: no changes.
+  - Not re-run here: `cargo t-gpui`, `cargo cl-gpui`, the wasm check, `cargo hakari verify` (not installed).
 
 ## Workflow follow-up
 
