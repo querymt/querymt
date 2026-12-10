@@ -1,10 +1,11 @@
 use crate::chat_format::ParsedDelta;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::LlamaCppConfig;
-use crate::generation::decode_token_piece;
+use crate::generation::{decode_token_piece, release_after_failure};
 use crate::lora::Models;
 use crate::multimodal::MediaInputs;
 use crate::response::GenerationTermination;
+use crate::text_context::TargetSlot;
 use crate::tools::generation::parse_tool_response;
 use crate::tools::prefill::prefill_for_tool_generation;
 use crate::tools::sampler::{SamplingParams, build_structured_sampler, build_tool_sampler};
@@ -16,14 +17,41 @@ use std::collections::HashSet;
 
 /// Generate text with streaming and grammar-constrained sampling for tool calls.
 /// Returns usage, termination, and whether tool calls were made.
-pub(crate) fn generate_streaming_with_tools(
-    models: Models<'_>,
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_streaming_with_tools<'m>(
+    models: Models<'m>,
     cfg: &LlamaCppConfig,
     result: &ChatTemplateResult,
     max_tokens: u32,
     temperature: Option<f32>,
     tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
     media: MediaInputs<'_>,
+    mut slot: Option<&mut TargetSlot<'m>>,
+) -> Result<(Usage, GenerationTermination, bool), LLMError> {
+    let outcome = generate_streaming_with_tools_inner(
+        models,
+        cfg,
+        result,
+        max_tokens,
+        temperature,
+        tx,
+        media,
+        slot.as_deref_mut(),
+    );
+    release_after_failure(slot, &outcome);
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_streaming_with_tools_inner<'m>(
+    models: Models<'m>,
+    cfg: &LlamaCppConfig,
+    result: &ChatTemplateResult,
+    max_tokens: u32,
+    temperature: Option<f32>,
+    tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
+    media: MediaInputs<'_>,
+    slot: Option<&mut TargetSlot<'m>>,
 ) -> Result<(Usage, GenerationTermination, bool), LLMError> {
     let model = models.target;
     let MediaInputs {
@@ -60,6 +88,8 @@ pub(crate) fn generate_streaming_with_tools(
             max_tokens,
             temperature,
             Some(sampler),
+            slot,
+            &|| tx.is_closed(),
             |token| {
                 if tx.is_closed() {
                     return Ok(Some(GenerationTermination::ConsumerClosed));
@@ -90,7 +120,7 @@ pub(crate) fn generate_streaming_with_tools(
                 Usage {
                     input_tokens: stats.input_tokens,
                     output_tokens: mtp_output,
-                    cache_read: 0,
+                    cache_read: stats.cache_read,
                     cache_write: 0,
                     reasoning_tokens: mtp_reasoning,
                     cache_write_tiers: None,
@@ -126,7 +156,7 @@ pub(crate) fn generate_streaming_with_tools(
             Usage {
                 input_tokens: stats.input_tokens,
                 output_tokens: mtp_output,
-                cache_read: 0,
+                cache_read: stats.cache_read,
                 cache_write: 0,
                 reasoning_tokens: mtp_reasoning,
                 cache_write_tiers: None,
@@ -135,7 +165,30 @@ pub(crate) fn generate_streaming_with_tools(
             has_calls,
         ));
     }
-    let mut state = prefill_for_tool_generation(models, cfg, &result.prompt, max_tokens, media)?;
+    // The consumer is checked before each prompt batch.
+    let mut state = prefill_for_tool_generation(
+        models,
+        cfg,
+        &result.prompt,
+        max_tokens,
+        media,
+        slot,
+        &|| tx.is_closed(),
+    )?;
+    if state.cancelled {
+        return Ok((
+            Usage {
+                input_tokens: state.input_tokens,
+                output_tokens: 0,
+                cache_read: state.cache_read,
+                cache_write: 0,
+                reasoning_tokens: 0,
+                cache_write_tiers: None,
+            },
+            GenerationTermination::ConsumerClosed,
+            false,
+        ));
+    }
 
     log::debug!(
         "Streaming generation with tools: input_tokens={}, max_tokens={}, has_multimodal={}",
@@ -149,7 +202,7 @@ pub(crate) fn generate_streaming_with_tools(
             Usage {
                 input_tokens: state.input_tokens,
                 output_tokens: 0,
-                cache_read: 0,
+                cache_read: state.cache_read,
                 cache_write: 0,
                 reasoning_tokens: 0,
                 cache_write_tiers: None,
@@ -193,6 +246,7 @@ pub(crate) fn generate_streaming_with_tools(
         max_tokens,
     );
 
+    let kept = state.holder.kept();
     while state.n_cur < state.n_len_total {
         if tx.is_closed() {
             let (output_tokens, reasoning_tokens) = reasoning.split(output_tokens);
@@ -200,7 +254,7 @@ pub(crate) fn generate_streaming_with_tools(
                 Usage {
                     input_tokens: state.input_tokens,
                     output_tokens,
-                    cache_read: 0,
+                    cache_read: state.cache_read,
                     cache_write: 0,
                     reasoning_tokens,
                     cache_write_tiers: None,
@@ -210,7 +264,7 @@ pub(crate) fn generate_streaming_with_tools(
             ));
         }
 
-        let token = sampler.sample(&state.ctx, batch.n_tokens() - 1);
+        let token = sampler.sample(&kept.ctx, batch.n_tokens() - 1);
         if model.vocab().is_eog(token) {
             termination = GenerationTermination::Eog;
             break;
@@ -237,7 +291,7 @@ pub(crate) fn generate_streaming_with_tools(
                     Usage {
                         input_tokens: state.input_tokens,
                         output_tokens,
-                        cache_read: 0,
+                        cache_read: state.cache_read,
                         cache_write: 0,
                         reasoning_tokens,
                         cache_write_tiers: None,
@@ -261,21 +315,23 @@ pub(crate) fn generate_streaming_with_tools(
         output_tokens += 1;
         reasoning.observe(&chunk);
 
-        state
-            .ctx
+        kept.ctx
             .decode(&mut batch)
             .map_err(crate::context::decode_error)?;
+        // The token is part of the context now.
+        kept.tokens.push(token);
 
         if let Some(forced) = thinking_budget.as_mut().and_then(|b| b.observe(&chunk))
             && let Some(added) = crate::generation::force_text(
                 model,
-                &mut state.ctx,
+                &mut kept.ctx,
                 &mut batch,
                 state.n_batch,
                 &mut sampler,
                 forced,
                 &mut state.n_cur,
                 state.n_len_total,
+                &mut kept.tokens,
             )?
         {
             generated_text.push_str(forced);
@@ -308,7 +364,7 @@ pub(crate) fn generate_streaming_with_tools(
                 Usage {
                     input_tokens: state.input_tokens,
                     output_tokens,
-                    cache_read: 0,
+                    cache_read: state.cache_read,
                     cache_write: 0,
                     reasoning_tokens,
                     cache_write_tiers: None,
@@ -325,7 +381,7 @@ pub(crate) fn generate_streaming_with_tools(
             Usage {
                 input_tokens: state.input_tokens,
                 output_tokens,
-                cache_read: 0,
+                cache_read: state.cache_read,
                 cache_write: 0,
                 reasoning_tokens,
                 cache_write_tiers: None,
@@ -361,7 +417,7 @@ pub(crate) fn generate_streaming_with_tools(
         Usage {
             input_tokens: state.input_tokens,
             output_tokens,
-            cache_read: 0,
+            cache_read: state.cache_read,
             cache_write: 0,
             reasoning_tokens,
             cache_write_tiers: None,

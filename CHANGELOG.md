@@ -13,6 +13,34 @@
 
 ### Changed
 
+- **The llama.cpp provider reuses its context between requests.** One context
+  per loaded model is kept, with the tokens it holds, and a request processes
+  only the part of its prompt that the context does not hold, as llama.cpp's
+  server does. Recurrent, hybrid (`qwen35`) and sliding-window models resume
+  from checkpoints. New provider options `cache_prompt` (default `true`) and
+  `ctx_checkpoints` (default `32`, `0` keeps none). A streaming text request
+  whose consumer has gone stops between prompt batches. Speculative decoding
+  (`speculative`) reuses too: the target and the draft context are kept
+  together, checkpointed and restored together, and draft tokens the target
+  rejected are not kept. Requests with images or audio, or with
+  `backend_sampling = true`, are processed whole, as before.
+
+- **BREAKING: llama.cpp usage fields.** `Usage.cache_read` is the number of
+  prompt tokens reused from the kept context and `input_tokens` the rest of
+  the prompt, the tokens processed. A `max_tokens = 0` request on a path that
+  skips prompt processing (plain text, and speculative decoding) only counts
+  the prompt, so `input_tokens` is all of it and `cache_read` is `0`. Requests
+  with tools, and non-streaming structured output, without speculative
+  decoding process the prompt even then, so on a warm context they report
+  `cache_read` apart from `input_tokens`. For llama.cpp the prompt size is
+  `input_tokens + cache_read`; for providers that report cache writes it is
+  `input_tokens + cache_read + cache_write`. Consumers that read
+  `input_tokens` of a llama.cpp response as the prompt size must add
+  `cache_read`.
+- **BREAKING: llama.cpp memory between requests.** The context now stays
+  allocated while its model stays loaded, where it was freed after each
+  request. Set `cache_prompt = false` to restore the old behavior.
+
 - **Long `shell` output keeps its end.** Output over the tool output limits now
   keeps the exit status and the last lines of stdout and stderr, instead of the
   first 50 KB of the JSON result. The complete output is saved as plain text.

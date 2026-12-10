@@ -2,7 +2,11 @@ use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
 use crate::context::ContextSettings;
 use crate::lora::{Models, new_target_context};
+use crate::pair::{Pair, SpecPair, finish_run};
 use crate::response::GenerationTermination;
+use crate::reuse::{Kept, PrepareError, PrepareOpts, Prepared, prepare};
+use crate::slot::ContextKey;
+use crate::text_context::{PairKept, TargetSlot, caps_of, next_task_id};
 use crate::tools::sampler::{ConstrainedSampler, SamplingParams, build_standard_sampler};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -17,7 +21,10 @@ const SEQ_ID: i32 = 0;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct MtpRunStats {
+    /// Prompt tokens decoded.
     pub input_tokens: u32,
+    /// Prompt tokens the kept pair already held.
+    pub cache_read: u32,
     pub output_tokens: u32,
     pub rounds: u32,
     pub drafted: u32,
@@ -76,13 +83,16 @@ fn validate_models(target: &LlamaModel, draft: &LlamaModel) -> Result<(), LLMErr
 ///
 /// The callback returns `false` to stop generation, for example after a stop
 /// sequence or when a stream receiver has disconnected.
-pub(crate) fn run_mtp(
-    models: Models<'_>,
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_mtp<'m>(
+    models: Models<'m>,
     cfg: &LlamaCppConfig,
     prompt: &str,
     max_tokens: u32,
     temperature: Option<f32>,
     sampler: Option<ConstrainedSampler>,
+    slot: Option<&mut TargetSlot<'m>>,
+    cancelled: &dyn Fn() -> bool,
     mut on_token: impl FnMut(LlamaToken) -> Result<Option<GenerationTermination>, LLMError>,
 ) -> Result<MtpRunStats, LLMError> {
     let speculative_cfg = cfg
@@ -140,36 +150,97 @@ pub(crate) fn run_mtp(
         draft_params = draft_params.with_n_threads_batch(n);
     }
 
-    let backend = llama_backend()?;
-    let target_ctx =
-        new_target_context(models, &backend, target_params, None, &cfg.lora).map_err(|err| {
-            err.into_llm_error(|e| {
-                LLMError::ProviderError(format!("Failed to create MTP target context: {e}"))
-            })
-        })?;
-    // The draft context intentionally gets no LoRA adapter: the draft head was
-    // not trained with it, and the target verifies every draft token.
-    let draft_ctx = draft_model
-        .new_context(&backend, draft_params)
-        .map_err(|e| LLMError::ProviderError(format!("Failed to create MTP draft context: {e}")))?;
-    let mut spec = MtpSpeculative::new(target_ctx, draft_ctx, spec_params)
-        .map_err(|e| LLMError::ProviderError(format!("Failed to initialize MTP: {e}")))?;
+    // Creates the pair. Run only when no kept pair can be reused, and after the kept
+    // one is released, so two pairs are never alive.
+    let create = || -> Result<(PairKept<'m>, u32), LLMError> {
+        let backend = llama_backend()?;
+        let target_ctx =
+            new_target_context(models, &backend, target_params.clone(), None, &cfg.lora).map_err(
+                |err| {
+                    err.into_llm_error(|e| {
+                        LLMError::ProviderError(format!("Failed to create MTP target context: {e}"))
+                    })
+                },
+            )?;
+        // The draft context intentionally gets no LoRA adapter: the draft head was
+        // not trained with it, and the target verifies every draft token.
+        let draft_ctx = draft_model
+            .new_context(&backend, draft_params.clone())
+            .map_err(|e| {
+                LLMError::ProviderError(format!("Failed to create MTP draft context: {e}"))
+            })?;
+        let mut spec = MtpSpeculative::new(target_ctx, draft_ctx, spec_params)
+            .map_err(|e| LLMError::ProviderError(format!("Failed to initialize MTP: {e}")))?;
+        let caps = caps_of(models, cfg, spec.target_context_mut());
+        let (n_ctx, n_batch, n_ubatch) = {
+            let ctx = spec.target_context();
+            (ctx.n_ctx(), ctx.n_batch(), ctx.n_ubatch())
+        };
+        Ok((
+            Kept::new(
+                Pair(SpecPair::new(spec)),
+                caps,
+                n_batch as usize,
+                n_ubatch as usize,
+            ),
+            n_ctx,
+        ))
+    };
 
-    let mut batch = LlamaBatch::new(n_batch as usize, 1);
-    for chunk_start in (0..tokens.len()).step_by(n_batch as usize) {
-        batch.clear();
-        let end = (chunk_start + n_batch as usize).min(tokens.len());
-        for (position, token) in tokens.iter().enumerate().take(end).skip(chunk_start) {
-            batch
-                .add(*token, position as i32, &[SEQ_ID], true)
-                .map_err(|e| LLMError::ProviderError(e.to_string()))?;
+    // Prepare the pair for the prompt: the kept pair of the model reuses what it shares
+    // with the prompt; without a slot the request's own pair processes all of it.
+    let task_id = next_task_id();
+    let mut own: Option<PairKept<'m>> = None;
+    let prepare_error =
+        |e: PrepareError| LLMError::ProviderError(format!("MTP prompt decode failed: {}", e.0));
+    let (prepared, kept): (Prepared, &mut PairKept<'m>) = match slot.map(TargetSlot::pair) {
+        Some(slot) => {
+            let key = ContextKey::from_config(cfg);
+            let (kept, is_new) = slot.acquire(&key, Some(needed), create)?;
+            log::debug!(
+                "kept MTP pair {}: {} tokens held",
+                if is_new { "created" } else { "reused" },
+                kept.tokens.len()
+            );
+            let opts = PrepareOpts {
+                ctx_checkpoints: cfg.ctx_checkpoint_limit() as usize,
+                task_id,
+                cancelled,
+            };
+            // A failed prepare releases the kept pair.
+            let prepared = slot.prepare(&tokens, &opts).map_err(prepare_error)?;
+            let kept = slot
+                .kept_mut()
+                .expect("the slot holds the pair just prepared");
+            (prepared, kept)
         }
-        spec.target_context_mut()
-            .decode(&mut batch)
-            .map_err(|e| LLMError::ProviderError(format!("MTP prompt decode failed: {e}")))?;
-        spec.process(&batch)
-            .map_err(|e| LLMError::ProviderError(format!("MTP prompt sync failed: {e}")))?;
+        None => {
+            let kept = own.insert(create()?.0);
+            let opts = PrepareOpts {
+                ctx_checkpoints: 0,
+                task_id,
+                cancelled,
+            };
+            let prepared = prepare(kept, &tokens, &opts).map_err(prepare_error)?;
+            (prepared, kept)
+        }
+    };
+    stats.input_tokens = prepared.processed as u32;
+    stats.cache_read = prepared.reused as u32;
+    if prepared.cancelled {
+        // The consumer went away while the prompt was processed; what was processed
+        // stays in the kept pair.
+        stats.termination = GenerationTermination::ConsumerClosed;
+        return Ok(stats);
     }
+    if cancelled() {
+        // The consumer went away after the prompt was processed: nothing is sampled,
+        // and the kept pair holds the prompt.
+        stats.termination = GenerationTermination::ConsumerClosed;
+        finish_run(kept);
+        return Ok(stats);
+    }
+    let spec = &mut kept.ctx.0.spec;
     spec.begin(&tokens)
         .map_err(|e| LLMError::ProviderError(format!("MTP begin failed: {e}")))?;
 
@@ -179,11 +250,20 @@ pub(crate) fn run_mtp(
             &SamplingParams::from_config(cfg, temperature),
         ))
     });
-    let mut committed_prefix = tokens;
-    let mut pending_position = committed_prefix.len() as i32;
-    let mut pending = sampler.sample(spec.target_context(), batch.n_tokens() - 1);
+    // `kept.tokens` is the committed prefix: the prompt, then each token the target
+    // accepted. Rejected drafts never enter it.
+    let mut pending_position = kept.tokens.len() as i32;
+    let mut batch = LlamaBatch::new(n_batch as usize, 1);
+    // Index -1 is the last output: the logits of the last prompt token.
+    let mut pending = sampler.sample(spec.target_context(), -1);
 
     'generate: while stats.output_tokens < max_tokens {
+        // Checked at every round, whether or not the callback had anything to send:
+        // no draft is made for a consumer that is gone. The committed prefix stays.
+        if cancelled() {
+            stats.termination = GenerationTermination::ConsumerClosed;
+            break;
+        }
         if model.vocab().is_eog(pending) {
             stats.termination = GenerationTermination::Eog;
             break;
@@ -194,11 +274,29 @@ pub(crate) fn run_mtp(
             break;
         }
         if stats.output_tokens >= max_tokens {
+            // The last token was delivered: both contexts process it, with no draft
+            // after it, so the kept pair holds the whole reply. It joins the kept
+            // tokens only once both have.
+            batch.clear();
+            batch
+                .add(pending, pending_position, &[SEQ_ID], true)
+                .map_err(|e| LLMError::ProviderError(e.to_string()))?;
+            spec.target_context_mut().decode(&mut batch).map_err(|e| {
+                LLMError::ProviderError(format!(
+                    "MTP final decode failed at position {pending_position}: {e}"
+                ))
+            })?;
+            spec.process(&batch).map_err(|e| {
+                LLMError::ProviderError(format!(
+                    "MTP final sync failed at position {pending_position}: {e}"
+                ))
+            })?;
+            kept.tokens.push(pending);
             break;
         }
 
         let drafts = spec
-            .draft(pending_position, pending, &committed_prefix)
+            .draft(pending_position, pending, &kept.tokens)
             .map_err(|e| {
                 LLMError::ProviderError(format!(
                     "MTP draft failed at position {pending_position}: {e}"
@@ -268,10 +366,10 @@ pub(crate) fn run_mtp(
         let committed_end = pending_position + 1 + accepted as i32;
         clear_from(spec.target_context_mut(), committed_end, "target")?;
         clear_from(spec.draft_context_mut(), committed_end, "draft")?;
-        committed_prefix.push(pending);
+        kept.tokens.push(pending);
 
         for token in drafts.iter().take(accepted) {
-            committed_prefix.push(*token);
+            kept.tokens.push(*token);
             if model.vocab().is_eog(*token) {
                 stats.termination = GenerationTermination::Eog;
                 break 'generate;
@@ -293,8 +391,9 @@ pub(crate) fn run_mtp(
     }
 
     log::debug!(
-        "MTP complete: input={}, output={}, rounds={}, drafted={}, accepted={}",
+        "MTP complete: input={}, cache_read={}, output={}, rounds={}, drafted={}, accepted={}",
         stats.input_tokens,
+        stats.cache_read,
         stats.output_tokens,
         stats.rounds,
         stats.drafted,
@@ -302,12 +401,15 @@ pub(crate) fn run_mtp(
     );
     log::info!(
         "llama.cpp MTP target timings:\n{}",
-        spec.target_context_mut().timings()
+        kept.ctx.0.spec.target_context_mut().timings()
     );
     log::info!(
         "llama.cpp MTP draft timings:\n{}",
-        spec.draft_context_mut().timings()
+        kept.ctx.0.spec.draft_context_mut().timings()
     );
+    // Both contexts end at the last committed position, and the kept tokens are the
+    // committed ones.
+    finish_run(kept);
     Ok(stats)
 }
 

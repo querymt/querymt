@@ -1,18 +1,25 @@
 use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
-use crate::context::{ContextSettings, estimate_context_memory};
+use crate::context::ContextSettings;
+use crate::generation::{
+    acquire_text_context, check_media_chunks, context_creation_error, tokenize_media,
+};
 use crate::lora::{Models, new_target_context};
 use crate::multimodal::MediaInputs;
-use llama_cpp_2::context::LlamaContext;
+use crate::text_context::{Holder, TargetSlot};
 use llama_cpp_2::context::params::LlamaContextParams;
-use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::mtmd::{MtmdBitmap, MtmdInputChunkType, MtmdInputText};
 use querymt::error::LLMError;
 use std::num::NonZeroU32;
 
-pub(crate) struct ToolPrefillState<'a> {
-    pub(crate) ctx: LlamaContext<'a>,
+pub(crate) struct ToolPrefillState<'a, 'm> {
+    /// The context that holds the prompt: the kept one, or one of the request's own.
+    pub(crate) holder: Holder<'a, 'm>,
+    /// Prompt tokens processed (`input_tokens` of the usage).
     pub(crate) input_tokens: u32,
+    /// Prompt tokens the context already held (`cache_read` of the usage).
+    pub(crate) cache_read: u32,
+    /// The consumer went away before the prompt was done.
+    pub(crate) cancelled: bool,
     pub(crate) n_cur: i32,
     pub(crate) n_len_total: i32,
     pub(crate) n_batch: usize,
@@ -22,13 +29,20 @@ pub(crate) struct ToolPrefillState<'a> {
 ///
 /// This helper centralizes prompt prefill so both sync and streaming tool paths
 /// share identical context sizing and multimodal behavior.
-pub(crate) fn prefill_for_tool_generation<'a>(
-    models: Models<'a>,
+///
+/// The text branch prepares the kept context of the model when there is a `slot`
+/// (see [`acquire_text_context`]). The multimodal branch processes the whole prompt in
+/// a context of its own, after the kept one is released. `cancelled` is checked before
+/// each prompt batch of the text branch.
+pub(crate) fn prefill_for_tool_generation<'a, 'm>(
+    models: Models<'m>,
     cfg: &LlamaCppConfig,
     prompt: &str,
     max_tokens: u32,
     media: MediaInputs<'_>,
-) -> Result<ToolPrefillState<'a>, LLMError> {
+    slot: Option<&'a mut TargetSlot<'m>>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ToolPrefillState<'a, 'm>, LLMError> {
     let model = models.target;
     let MediaInputs {
         ctx: mm_ctx,
@@ -45,17 +59,12 @@ pub(crate) fn prefill_for_tool_generation<'a>(
     let backend = llama_backend()?;
 
     if let Some(mm_ctx) = mm_ctx.filter(|_| !bitmaps.is_empty()) {
-        // Multimodal path: tokenize first so n_ctx autosizing is based on true input size.
-        let input_text = MtmdInputText {
-            text: prompt.to_string(),
-            add_special: cfg.add_bos.unwrap_or(true),
-            parse_special: true,
-        };
-        let bitmap_refs: Vec<&MtmdBitmap> = bitmaps.iter().collect();
+        // Requests with media are processed whole in a context of their own. The prompt
+        // is tokenized and checked first (so n_ctx autosizing is based on the true input
+        // size, and a refused request leaves the kept context alone); the kept context
+        // is released right before the new one is created, so two are never alive.
         let mut mm_ctx = mm_ctx.lock()?;
-        let chunks = mm_ctx
-            .tokenize(input_text, &bitmap_refs)
-            .map_err(|e| LLMError::ProviderError(format!("MTMD tokenization failed: {}", e)))?;
+        let chunks = tokenize_media(&mm_ctx, prompt, cfg, bitmaps)?;
 
         let (input_tokens, n_len_total, n_ctx) = prefill_bounds(
             chunks.total_tokens(),
@@ -67,6 +76,7 @@ pub(crate) fn prefill_for_tool_generation<'a>(
         let settings = ContextSettings::from_config(cfg);
         let n_batch = settings.n_batch(n_ctx.get());
         let n_ubatch = settings.n_ubatch(n_batch, true);
+        check_media_chunks(&chunks, n_ubatch as usize)?;
 
         let mut ctx_params = LlamaContextParams::default();
         ctx_params = ctx_params.with_n_ctx(Some(n_ctx));
@@ -80,46 +90,25 @@ pub(crate) fn prefill_for_tool_generation<'a>(
         }
         ctx_params = settings.apply(ctx_params)?;
 
+        if let Some(slot) = slot {
+            slot.release();
+        }
         let mut ctx =
             new_target_context(models, &backend, ctx_params, None, &cfg.lora).map_err(|err| {
-                err.into_llm_error(|e| {
-                    let est = estimate_context_memory(model, cfg, n_ctx.get());
-                    LLMError::ProviderError(format!(
-                        "Failed to create context (n_ctx={}): {}. {}\n\
-                         Try reducing n_ctx or using KV cache quantization.",
-                        n_ctx.get(),
-                        e,
-                        est.summary()
-                    ))
-                })
+                err.into_llm_error(|e| context_creation_error(model, cfg, n_ctx.get(), e))
             })?;
 
         check_context_fit(n_len_total.cast_unsigned(), ctx.n_ctx())?;
-
-        // Vision models decode media chunks non-causally, which requires each media
-        // chunk to fit in a single physical micro-batch.
-        let n_ubatch = settings.n_ubatch(n_batch, true) as usize;
-        for i in 0..chunks.len() {
-            if let Some(chunk) = chunks.get(i)
-                && chunk.chunk_type() != MtmdInputChunkType::Text
-            {
-                let media_tokens = chunk.n_tokens();
-                if media_tokens > n_ubatch {
-                    return Err(LLMError::InvalidRequest(format!(
-                        "Image produces {media_tokens} tokens but n_ubatch is {n_ubatch}. \
-                         Increase n_batch/n_ubatch or use a lower-resolution image."
-                    )));
-                }
-            }
-        }
 
         let n_past = chunks
             .eval_chunks(&mut mm_ctx, &mut ctx, 0, 0, n_batch as i32, true)
             .map_err(|e| LLMError::ProviderError(format!("MTMD evaluation failed: {}", e)))?;
 
         return Ok(ToolPrefillState {
-            ctx,
+            holder: Holder::own(ctx),
             input_tokens,
+            cache_read: 0,
+            cancelled: false,
             n_cur: n_past,
             n_len_total,
             n_batch: n_batch as usize,
@@ -136,7 +125,7 @@ pub(crate) fn prefill_for_tool_generation<'a>(
         ));
     }
 
-    let (input_tokens, n_len_total, n_ctx) =
+    let (_, n_len_total, n_ctx) =
         prefill_bounds(tokens.len(), max_tokens, cfg.n_ctx, model.n_ctx_train())?;
 
     let settings = ContextSettings::from_config(cfg);
@@ -155,57 +144,31 @@ pub(crate) fn prefill_for_tool_generation<'a>(
     }
     ctx_params = settings.apply(ctx_params)?;
 
-    let mut ctx =
-        new_target_context(models, &backend, ctx_params, None, &cfg.lora).map_err(|err| {
-            err.into_llm_error(|e| {
-                let est = estimate_context_memory(model, cfg, n_ctx.get());
-                LLMError::ProviderError(format!(
-                    "Failed to create context (n_ctx={}): {}. {}\n\
-                     Try reducing n_ctx or using KV cache quantization.",
-                    n_ctx.get(),
-                    e,
-                    est.summary()
-                ))
-            })
-        })?;
-
-    check_context_fit(n_len_total.cast_unsigned(), ctx.n_ctx())?;
-
-    let mut batch = LlamaBatch::new(n_batch as usize, 1);
-    let last_index = tokens.len().saturating_sub(1);
-    for chunk_start in (0..tokens.len()).step_by(n_batch as usize) {
-        batch.clear();
-        let chunk_end = (chunk_start + n_batch as usize).min(tokens.len());
-        for (i, &token) in tokens.iter().enumerate().take(chunk_end).skip(chunk_start) {
-            let is_last = i == last_index;
-            batch
-                .add(token, i as i32, &[0], is_last)
-                .map_err(|e| LLMError::ProviderError(e.to_string()))?;
-        }
-        ctx.decode(&mut batch).map_err(|e| {
-            let est = estimate_context_memory(model, cfg, n_ctx.get());
-            LLMError::ProviderError(format!(
-                "Failed to decode prompt batch (chunk {}/{}, n_ctx={}): {}. {}",
-                chunk_start / n_batch as usize + 1,
-                tokens.len().div_ceil(n_batch as usize),
-                n_ctx.get(),
-                e,
-                est.summary()
-            ))
-        })?;
-    }
+    let text = acquire_text_context(
+        models,
+        cfg,
+        &backend,
+        ctx_params,
+        n_ctx.get(),
+        &tokens,
+        max_tokens,
+        slot,
+        cancelled,
+    )?;
 
     Ok(ToolPrefillState {
-        ctx,
-        input_tokens,
+        input_tokens: u32::try_from(text.prepared.processed).unwrap_or(u32::MAX),
+        cache_read: u32::try_from(text.prepared.reused).unwrap_or(u32::MAX),
+        cancelled: text.prepared.cancelled,
+        holder: text.holder,
         n_cur: tokens.len() as i32,
         n_len_total,
-        n_batch: n_batch as usize,
+        n_batch: text.n_batch,
     })
 }
 
 // Both tokenizers feed this check before allocating a native context.
-fn prefill_bounds(
+pub(crate) fn prefill_bounds(
     input: usize,
     output: u32,
     configured_ctx: Option<u32>,
