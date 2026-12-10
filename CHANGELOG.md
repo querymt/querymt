@@ -30,8 +30,8 @@
   the prompt, the tokens processed. A `max_tokens = 0` request on a path that
   skips prompt processing (plain text, and speculative decoding) only counts
   the prompt, so `input_tokens` is all of it and `cache_read` is `0`. Requests
-  with tools without speculative decoding, and non-streaming structured
-  output, process the prompt even then, so on a warm context they report
+  with tools, and non-streaming structured output, without speculative
+  decoding process the prompt even then, so on a warm context they report
   `cache_read` apart from `input_tokens`. For llama.cpp the prompt size is
   `input_tokens + cache_read`; for providers that report cache writes it is
   `input_tokens + cache_read + cache_write`. Consumers that read

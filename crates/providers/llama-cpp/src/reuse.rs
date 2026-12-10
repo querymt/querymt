@@ -345,10 +345,11 @@ pub(crate) fn prepare<C: ContextOps>(
         });
     }
 
-    // A kept context reused under a lower `ctx_checkpoints` keeps no more than the
-    // current limit. The live state is untouched, so a shared prefix is still reused.
-    if kept.checkpoints.len() > opts.ctx_checkpoints {
-        evict_checkpoints(kept, opts.ctx_checkpoints, opts.task_id);
+    // A kept context reused under `ctx_checkpoints = 0` keeps none, and restores none.
+    // The live state is untouched, so a shared prefix is still reused. A positive
+    // lower limit is applied once the checkpoints the prompt cannot use are gone.
+    if opts.ctx_checkpoints == 0 {
+        kept.checkpoints.clear();
     }
 
     let n_tokens = prompt.len();
@@ -408,6 +409,12 @@ pub(crate) fn prepare<C: ContextOps>(
     // does not share.
     kept.checkpoints
         .retain(|c| !(c.pos_max > pos_next || c.n_tokens > n_prefix));
+
+    // A kept context reused under a lower `ctx_checkpoints` keeps no more than the
+    // current limit, evicted from what the prompt can still use.
+    if kept.checkpoints.len() > opts.ctx_checkpoints {
+        evict_checkpoints(kept, opts.ctx_checkpoints, opts.task_id);
+    }
 
     // At least one token must be evaluated, to have the logits of the prompt end.
     if n_past == n_tokens && n_past > 0 {
@@ -1065,6 +1072,27 @@ mod tests {
         let at: Vec<usize> = kept.checkpoints.iter().map(|c| c.n_tokens).collect();
         assert!(at.len() <= 2, "{at:?}");
         assert!(!at.contains(&1_000), "the oldest goes first: {at:?}");
+    }
+
+    /// A lower limit is applied after the checkpoints past the shared prefix are gone,
+    /// so it does not evict the checkpoint the prompt can restore.
+    #[test]
+    fn a_lower_checkpoint_limit_keeps_the_checkpoint_the_prompt_uses() {
+        let mut kept = hybrid();
+        kept.ctx.tokens = toks(0..40_000);
+        kept.tokens = kept.ctx.tokens.clone();
+        for n in [1_000, 10_000, 20_000, 30_000] {
+            kept.checkpoints.push(checkpoint_at(n, 1));
+        }
+        // Shares 15_000 tokens: only the checkpoints at 1_000 and 10_000 are usable,
+        // and evicting the oldest two first would leave neither.
+        let done = run(&mut kept, &toks(0..15_000), 2, 2);
+        assert!(kept.ctx.calls().contains(&Call::Restore));
+        assert_eq!(
+            done.reused, 10_000,
+            "restored from the checkpoint at 10_000"
+        );
+        assert!(kept.checkpoints.len() <= 2, "{:?}", kept.checkpoints.len());
     }
 
     /// A consumer that is gone before preparation starts leaves the kept context as

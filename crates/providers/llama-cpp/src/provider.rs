@@ -1220,7 +1220,7 @@ impl LlamaCppProvider {
         drop(guard);
 
         // Checked before the cached model's context is released: a request for a model
-        // that cannot be loaded leaves the cached one as it is.
+        // path that does not exist leaves the cached one as it is.
         let model_path = key.model_path.as_path();
         if !model_path.exists() {
             return Err(LLMError::InvalidRequest(format!(
@@ -1229,8 +1229,9 @@ impl LlamaCppProvider {
             )));
         }
         // Another model replaces the cached one: free its kept context now, so it does not
-        // hold device memory while the new model is fitted and loaded. A request still
-        // running on it keeps its context until it ends.
+        // hold device memory while the new model is fitted and loaded. If loading then
+        // fails, the cached model stays but its context is gone and is rebuilt on its next
+        // request. A request still running on it keeps its context until it ends.
         if let Some(worker) = replaced_worker.and_then(|w| w.peek()) {
             release_replaced_context(worker);
         }
