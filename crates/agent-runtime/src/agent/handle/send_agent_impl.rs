@@ -153,6 +153,14 @@ impl SendAgent for LocalAgentHandle {
         self.handle_ext_method(req).await
     }
 
+    fn ext_method_scope(
+        &self,
+        method: &str,
+        params: &serde_json::value::RawValue,
+    ) -> Option<crate::extension::MethodScope> {
+        self.extension_method_scope(method, params)
+    }
+
     #[tracing::instrument(name = "acp.ext_notification", skip_all)]
     async fn ext_notification(&self, notif: ExtNotification) -> Result<(), Error> {
         self.handle_ext_notification(notif).await

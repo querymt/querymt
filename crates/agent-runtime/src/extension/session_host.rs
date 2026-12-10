@@ -30,8 +30,9 @@ impl HostedSession {
 /// Says which runtime owns a session (design D3). A list port: the first host
 /// that claims the session answers.
 ///
-/// One connection serves sessions of several runtimes. The router hands a
-/// session-scoped call to the owning runtime.
+/// One connection serves sessions of several runtimes. A method call is
+/// served by the connection's runtime; a handler that is about a session asks
+/// this list for the runtime that owns it (design D4).
 ///
 /// **After its provider stopped**, a host still answers: `resolve` and
 /// `resolve_loaded` with the answer it gives for a session it does not know,

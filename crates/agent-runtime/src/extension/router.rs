@@ -20,11 +20,20 @@ use std::sync::{Arc, OnceLock};
 pub trait Method: 'static {
     /// The method name on the wire.
     const NAME: &'static str;
-    /// The parameters. The router parses them once and answers
-    /// invalid-params itself when they do not fit.
+    /// The parameters. The router parses them once and, when they do not
+    /// fit, answers with [`Method::invalid_params`] without calling the
+    /// handler.
     type Params: DeserializeOwned + Send + 'static;
     /// The reply.
     type Reply: Serialize;
+
+    /// The answer to parameters that do not parse. The default is the
+    /// router's: invalid-params with `{"error": <message>}` as data. A method
+    /// whose answer has another shape on the wire states it here.
+    #[must_use]
+    fn invalid_params(error: serde_json::Error) -> Error {
+        Error::invalid_params().data(serde_json::json!({ "error": error.to_string() }))
+    }
 }
 
 /// An extension notification: a name and the type of its payload.
@@ -49,8 +58,9 @@ impl<'a> CallCx<'a> {
         Self { runtime, extras }
     }
 
-    /// The runtime that serves the call. For a session-scoped call that is
-    /// the runtime that owns the session.
+    /// The runtime that serves the call: the one the caller is connected to.
+    /// For a session-scoped call it need not own the session; the handler
+    /// finds the owner through the `SessionHost` list port.
     #[must_use]
     pub fn runtime(&self) -> &'a LocalAgentHandle {
         self.runtime
@@ -118,9 +128,7 @@ where
     F: for<'a> MethodHandler<'a, E, M::Params, M::Reply>,
 {
     fn parse(&self, raw: &RawValue) -> Result<Box<dyn Any + Send>, Error> {
-        let params: M::Params = serde_json::from_str(raw.get()).map_err(|error| {
-            Error::invalid_params().data(serde_json::json!({ "error": error.to_string() }))
-        })?;
+        let params: M::Params = serde_json::from_str(raw.get()).map_err(M::invalid_params)?;
         Ok(Box::new(params))
     }
 
@@ -182,16 +190,19 @@ impl<M: Method> MethodRegistration<'_, M> {
     }
 
     /// The method is about the session whose id `session_of` reads from the
-    /// parameters. The call is served by the runtime that owns the session.
+    /// parameters. The scope is what the transport reads (which session, and
+    /// whether to attach it first); the call is still served by the
+    /// connection's runtime, and the handler finds the owner of the session
+    /// through the `SessionHost` list port. An empty id names no session: the
+    /// call then has no scope.
     pub fn session_scoped(
         mut self,
         session_of: impl Fn(&M::Params) -> &str + Send + Sync + 'static,
     ) -> Self {
         if let Some(entry) = self.entry.as_deref_mut() {
             entry.session_of = Some(Box::new(move |params| {
-                params
-                    .downcast_ref::<M::Params>()
-                    .map(|params| session_of(params).to_owned())
+                let id = session_of(params.downcast_ref::<M::Params>()?);
+                (!id.is_empty()).then(|| id.to_owned())
             }));
         }
         self
@@ -351,8 +362,9 @@ impl AgentRuntimeBuilder {
     }
 }
 
-/// Serves `name` on `runtime`, handing a session-scoped call to the runtime
-/// that owns the session.
+/// Serves `name` on `runtime`, the connection's runtime. A session-scoped
+/// call is served here too (design D4): its handler finds the runtime that
+/// owns the session through the `SessionHost` list port.
 pub(super) async fn dispatch(
     runtime: &LocalAgentHandle,
     name: &str,
@@ -364,38 +376,10 @@ pub(super) async fn dispatch(
         return Err(Error::method_not_found());
     };
     let parsed = entry.call.parse(params)?;
-    if let Some(session_id) = entry.session_of.as_ref().and_then(|of| of(&*parsed)) {
-        for host in runtime.ports().session_hosts() {
-            let Some(hosted) = host.resolve(&session_id).await? else {
-                continue;
-            };
-            if !std::ptr::eq(Arc::as_ptr(&hosted.runtime), runtime) {
-                return serve_on_owner(&hosted.runtime, name, params, extras).await;
-            }
-            break;
-        }
-    }
     entry
         .call
         .invoke(CallCx::new(runtime, extras), parsed)
         .await
-}
-
-/// The owning runtime serves the call from its own table, without asking its
-/// hosts again.
-fn serve_on_owner<'a>(
-    owner: &'a LocalAgentHandle,
-    name: &'a str,
-    params: &'a RawValue,
-    extras: &'a TypeMap,
-) -> BoxFuture<'a, Result<Value, Error>> {
-    Box::pin(async move {
-        let Some(entry) = owner.extension_router().methods.get(name) else {
-            return Err(Error::method_not_found());
-        };
-        let parsed = entry.call.parse(params)?;
-        entry.call.invoke(CallCx::new(owner, extras), parsed).await
-    })
 }
 
 #[cfg(test)]
@@ -419,6 +403,19 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct WhoamiParams {
         session_id: String,
+    }
+
+    /// A method whose invalid-params answer has a shape of its own, as some of
+    /// today's handlers have (`{"message": …}`).
+    struct OwnAnswer;
+    impl Method for OwnAnswer {
+        const NAME: &'static str = "test/ownAnswer";
+        type Params = WhoamiParams;
+        type Reply = serde_json::Value;
+
+        fn invalid_params(error: serde_json::Error) -> Error {
+            Error::invalid_params().data(serde_json::json!({ "message": error.to_string() }))
+        }
     }
 
     struct Hidden;
@@ -459,11 +456,30 @@ mod tests {
             params: WhoamiParams,
         ) -> Result<serde_json::Value, Error> {
             self.calls.fetch_add(1, Ordering::SeqCst);
+            // The handler finds the owner of the session itself, through the
+            // `SessionHost` list of the runtime that serves the call.
+            let mut owner = None;
+            for host in cx.runtime().ports().session_hosts() {
+                if let Some(hosted) = host.resolve(&params.session_id).await? {
+                    owner = Some(!std::ptr::eq(Arc::as_ptr(&hosted.runtime), cx.runtime()));
+                    break;
+                }
+            }
             Ok(serde_json::json!({
                 "served_by": self.label,
                 "session": params.session_id,
                 "attached_by": cx.extras().get::<String>(),
+                "owned_by_another_runtime": owner,
             }))
+        }
+
+        async fn own_answer(
+            &self,
+            _cx: CallCx<'_>,
+            _params: WhoamiParams,
+        ) -> Result<serde_json::Value, Error> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
         }
 
         async fn hidden(
@@ -485,6 +501,7 @@ mod tests {
             b.method::<Whoami, _, _>(&self, Self::whoami)
                 .session_scoped(|params| &params.session_id)
                 .attach_first();
+            b.method::<OwnAnswer, _, _>(&self, Self::own_answer);
             b.method::<Hidden, _, _>(&self, Self::hidden)
                 .when(|_| false);
             let _ = b.notification::<Changed>();
@@ -582,7 +599,39 @@ mod tests {
             .expect_err("the parameters do not fit");
 
         assert_eq!(error.code, Error::invalid_params().code);
-        assert!(error.data.is_some(), "the error says what did not fit");
+        let data = error.data.expect("the error says what did not fit");
+        assert!(data["error"].is_string(), "the router's shape: {data}");
+        assert_eq!(extension.calls.load(Ordering::SeqCst), 0, "no handler ran");
+    }
+
+    #[tokio::test]
+    async fn method_states_its_own_invalid_params_answer() {
+        let fixture = TestAgent::new().await;
+        let extension = Arc::new(Named::new("a", "A"));
+        let mut builder = AgentRuntimeBuilder::new();
+        builder.extension(extension.clone()).unwrap();
+        fixture
+            .handle
+            .install_extensions(builder.build().unwrap())
+            .unwrap();
+
+        let error = fixture
+            .handle
+            .call_extension_method(
+                "test/ownAnswer",
+                &raw(&serde_json::json!({ "session_id": 7 })),
+                &TypeMap::new(),
+            )
+            .await
+            .expect_err("the parameters do not fit");
+
+        assert_eq!(error.code, Error::invalid_params().code);
+        let data = error.data.expect("the method's own answer has data");
+        assert!(data["message"].is_string(), "the method's shape: {data}");
+        assert!(
+            data.get("error").is_none(),
+            "not the router's shape: {data}"
+        );
         assert_eq!(extension.calls.load(Ordering::SeqCst), 0, "no handler ran");
     }
 
@@ -623,7 +672,10 @@ mod tests {
             .install_extensions(compose(Named::new("a", "A")))
             .unwrap();
 
-        assert_eq!(fixture.handle.listed_extension_methods(), ["test/whoami"]);
+        assert_eq!(
+            fixture.handle.listed_extension_methods(),
+            ["test/whoami", "test/ownAnswer"]
+        );
         assert_eq!(
             fixture.handle.listed_extension_notifications(),
             ["test/changed"]
@@ -656,12 +708,17 @@ mod tests {
         }
     }
 
-    async fn two_runtimes() -> (TestAgent, TestAgent, Arc<Named>) {
+    /// The connection's runtime and its extension, and the extension of the
+    /// runtime that owns `owned-session`.
+    async fn two_runtimes() -> (TestAgent, TestAgent, Arc<Named>, Arc<Named>) {
         let connection = TestAgent::new().await;
         let owner = TestAgent::new().await;
+        let owners_extension = Arc::new(Named::new("a", "owner"));
+        let mut builder = AgentRuntimeBuilder::new();
+        builder.extension(owners_extension.clone()).unwrap();
         owner
             .handle
-            .install_extensions(compose(Named::new("a", "owner")))
+            .install_extensions(builder.build().unwrap())
             .unwrap();
         let mut host = Named::new("a", "connection");
         host.host = Some(Arc::new(Claims {
@@ -675,12 +732,12 @@ mod tests {
             .handle
             .install_extensions(builder.build().unwrap())
             .unwrap();
-        (connection, owner, host)
+        (connection, owner, host, owners_extension)
     }
 
     #[tokio::test]
-    async fn session_scoped_call_is_served_by_the_owning_runtime() {
-        let (connection, _owner, host) = two_runtimes().await;
+    async fn session_scoped_call_is_served_by_the_connection_runtime() {
+        let (connection, _owner, host, owners_extension) = two_runtimes().await;
         let mut extras = TypeMap::new();
         extras.insert("connection-7".to_string());
 
@@ -694,15 +751,20 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(reply["served_by"], "owner");
+        assert_eq!(reply["served_by"], "connection");
         assert_eq!(
-            reply["attached_by"], "connection-7",
-            "the per-call state travels along"
+            reply["owned_by_another_runtime"], true,
+            "the handler found the owner through the SessionHost list"
         );
         assert_eq!(
-            host.calls.load(Ordering::SeqCst),
+            reply["attached_by"], "connection-7",
+            "the per-call state reaches the handler"
+        );
+        assert_eq!(host.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            owners_extension.calls.load(Ordering::SeqCst),
             0,
-            "the connection's handler did not run"
+            "the call is not handed to the owning runtime"
         );
 
         // The transport asks where the session is and whether to attach it.
@@ -719,7 +781,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_nobody_claims_is_served_by_the_connection_runtime() {
-        let (connection, _owner, host) = two_runtimes().await;
+        let (connection, _owner, host, owners_extension) = two_runtimes().await;
 
         let reply = connection
             .handle
@@ -732,6 +794,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(reply["served_by"], "connection");
+        assert!(
+            reply["owned_by_another_runtime"].is_null(),
+            "no host claims it"
+        );
         assert_eq!(host.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(owners_extension.calls.load(Ordering::SeqCst), 0);
     }
 }

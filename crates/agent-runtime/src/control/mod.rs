@@ -1,4 +1,6 @@
 pub mod capabilities;
+#[cfg(test)]
+mod capabilities_baseline_tests;
 pub mod delegate_models;
 pub use querymt_agent_services::control::delegation_notifications;
 #[cfg(test)]

@@ -1097,35 +1097,6 @@ pub(crate) fn normalize_querymt_ext_request(
     req
 }
 
-fn attach_before_querymt_ext_method(method: &str) -> bool {
-    matches!(
-        normalize_querymt_ext_method(method),
-        "querymt/session/steer" | "querymt/session/queue" | "querymt/session/discardQueuedInput"
-    )
-}
-
-fn querymt_session_id_from_request(method: &str, params: &serde_json::Value) -> Option<String> {
-    match normalize_querymt_ext_method(method) {
-        "querymt/session/delegateModels"
-        | "querymt/session/setDelegateModel"
-        | "querymt/session/steer"
-        | "querymt/session/queue"
-        | "querymt/session/discardQueuedInput"
-        | "querymt/session/runtimeState"
-        | "querymt/session/tools" => params
-            .get("session_id")
-            .or_else(|| params.get("sessionId"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
-        "querymt/remote/attachSession" => {
-            serde_json::from_value::<AttachRemoteSessionRequest>(params.clone())
-                .ok()
-                .map(|req| req.session_id)
-        }
-        _ => None,
-    }
-}
-
 /// The session a remote attach request left attached to this connection, if any.
 ///
 /// `attachSession` names it in the request; `createSession` names it in the
@@ -1137,7 +1108,11 @@ pub(crate) fn remote_attached_session_id(
     response: &serde_json::Value,
 ) -> Option<String> {
     match normalize_querymt_ext_method(method) {
-        "querymt/remote/attachSession" => querymt_session_id_from_request(method, params),
+        "querymt/remote/attachSession" => {
+            serde_json::from_value::<AttachRemoteSessionRequest>(params.clone())
+                .ok()
+                .map(|req| req.session_id)
+        }
         "querymt/remote/createSession"
             if response
                 .get("attached")
@@ -4501,14 +4476,17 @@ fn rpc_querymt_ext_method<'a, S: SendAgent>(
 ) -> futures_util::future::BoxFuture<'a, Result<serde_json::Value, Error>> {
     Box::pin(async move {
         let ext_method = normalize_querymt_ext_method(method);
-        let session_id_for_owner = querymt_session_id_from_request(ext_method, params);
         let raw_params = serde_json::value::RawValue::from_string(
             serde_json::to_string(params).unwrap_or_else(|_| "null".to_string()),
         )
         .unwrap_or_else(|_| serde_json::value::RawValue::from_string("null".to_string()).unwrap());
+        // Where the session is and whether it is attached first: the method's
+        // registration says (design D4).
+        let scope = agent.ext_method_scope(ext_method, &raw_params);
+        let session_id_for_owner = scope.as_ref().map(|scope| scope.session_id.clone());
         let ext_req =
             crate::acp::protocol::ExtRequest::new(ext_method, std::sync::Arc::from(raw_params));
-        let attached_before_request = attach_before_querymt_ext_method(ext_method);
+        let attached_before_request = scope.as_ref().is_some_and(|scope| scope.attach_first);
         let _ownership_request_guard = if attached_before_request {
             if let Some(session_id) = session_id_for_owner.as_deref() {
                 Some(
@@ -4954,8 +4932,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn delegate_assignment_ext_requests_register_session_ownership() {
+    /// The session scope of an extension method now comes from the router
+    /// (task 3.1), not from a list in this file.
+    #[tokio::test]
+    async fn delegate_assignment_ext_requests_register_session_ownership() {
+        let agent = crate::test_utils::TestAgent::new().await;
+        let scope = |method: &str, params: serde_json::Value| {
+            let raw = serde_json::value::RawValue::from_string(params.to_string()).unwrap();
+            agent
+                .handle
+                .extension_method_scope(normalize_querymt_ext_method(method), &raw)
+        };
         for method in [
             "querymt/session/delegateModels",
             "_querymt/session/setDelegateModel",
@@ -4966,17 +4953,38 @@ mod tests {
             "querymt/session/tools",
         ] {
             assert_eq!(
-                querymt_session_id_from_request(
-                    method,
-                    &serde_json::json!({"sessionId": "parent"})
-                ),
-                Some("parent".into())
+                scope(method, serde_json::json!({"sessionId": "parent"}))
+                    .map(|scope| scope.session_id),
+                Some("parent".into()),
+                "{method}"
             );
         }
-        assert_eq!(
-            querymt_session_id_from_request("querymt/capabilities", &serde_json::json!({})),
-            None
-        );
+        assert_eq!(scope("querymt/capabilities", serde_json::json!({})), None);
+        // The transport attaches the session before a steer, a queue and a
+        // discard, and after the other calls.
+        for (method, attach_first) in [
+            ("querymt/session/steer", true),
+            ("querymt/session/queue", true),
+            ("querymt/session/discardQueuedInput", true),
+            ("querymt/session/runtimeState", false),
+            ("querymt/session/tools", false),
+            ("querymt/session/setDelegateModel", false),
+            ("querymt/session/delegateModels", false),
+        ] {
+            assert_eq!(
+                scope(method, serde_json::json!({"session_id": "s"}))
+                    .map(|scope| scope.attach_first),
+                Some(attach_first),
+                "{method}"
+            );
+        }
+        // Without a session id there is no scope, so nothing is attached
+        // before the handler answers the missing parameter.
+        for params in [serde_json::json!({}), serde_json::json!({"session_id": ""})] {
+            for method in ["querymt/session/steer", "querymt/session/tools"] {
+                assert!(scope(method, params.clone()).is_none(), "{method} {params}");
+            }
+        }
     }
 
     #[test]
@@ -6019,6 +6027,44 @@ mod tests {
         assert_eq!(select.current_value.0.as_ref(), "auto");
     }
 
+    /// The session scope the doubles answer: the methods the transport
+    /// treated as session-scoped before the router (task 3.1).
+    fn double_scope(
+        method: &str,
+        params: &serde_json::value::RawValue,
+    ) -> Option<crate::extension::MethodScope> {
+        let params: serde_json::Value = serde_json::from_str(params.get()).ok()?;
+        let attach_first = matches!(
+            method,
+            "querymt/session/steer"
+                | "querymt/session/queue"
+                | "querymt/session/discardQueuedInput"
+        );
+        matches!(
+            method,
+            "querymt/session/steer"
+                | "querymt/session/queue"
+                | "querymt/session/discardQueuedInput"
+                | "querymt/session/runtimeState"
+                | "querymt/session/tools"
+                | "querymt/session/delegateModels"
+                | "querymt/session/setDelegateModel"
+                | "querymt/remote/attachSession"
+        )
+        .then(|| {
+            let session_id = params
+                .get("session_id")
+                .or_else(|| params.get("sessionId"))?
+                .as_str()?
+                .to_owned();
+            Some(crate::extension::MethodScope {
+                session_id,
+                attach_first,
+            })
+        })
+        .flatten()
+    }
+
     struct CancelTestAgent {
         cancelled_session: Arc<Mutex<Option<String>>>,
         prompt_started: Option<Arc<Notify>>,
@@ -6072,6 +6118,13 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SendAgent for CancelTestAgent {
+        fn ext_method_scope(
+            &self,
+            method: &str,
+            params: &serde_json::value::RawValue,
+        ) -> Option<crate::extension::MethodScope> {
+            double_scope(method, params)
+        }
         async fn initialize(
             &self,
             _: crate::acp::protocol::InitializeRequest,
@@ -7590,6 +7643,13 @@ mod tests {
 
         #[async_trait::async_trait]
         impl SendAgent for Dummy {
+            fn ext_method_scope(
+                &self,
+                method: &str,
+                params: &serde_json::value::RawValue,
+            ) -> Option<crate::extension::MethodScope> {
+                double_scope(method, params)
+            }
             async fn initialize(
                 &self,
                 _: crate::acp::protocol::InitializeRequest,

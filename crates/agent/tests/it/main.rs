@@ -1,6 +1,7 @@
 //! Facade integration tests, merged into one test binary (`it`) so that the
 //! build compiles and links a single target instead of one per file.
 
+mod config_baseline;
 mod dotagents_manifest_preview_test;
 mod dotagents_runtime_e2e_test;
 mod hybrid_id_scheme_test;

@@ -989,6 +989,7 @@ extension/router.rs: fn impl  MethodRegistration<'_, M>::when
 extension/router.rs: fn impl  Notifier<N>::send
 extension/router.rs: fn impl AgentRuntimeBuilder::method
 extension/router.rs: fn impl AgentRuntimeBuilder::notification
+extension/router.rs: fn trait Method::invalid_params
 extension/router.rs: fn trait MethodHandler::call
 extension/router.rs: struct CallCx
 extension/router.rs: struct MethodRegistration
@@ -1252,6 +1253,7 @@ send_agent.rs: fn trait SendAgent::cancel
 send_agent.rs: fn trait SendAgent::close_session
 send_agent.rs: fn trait SendAgent::delete_session
 send_agent.rs: fn trait SendAgent::ext_method
+send_agent.rs: fn trait SendAgent::ext_method_scope
 send_agent.rs: fn trait SendAgent::ext_notification
 send_agent.rs: fn trait SendAgent::fork_session
 send_agent.rs: fn trait SendAgent::initialize

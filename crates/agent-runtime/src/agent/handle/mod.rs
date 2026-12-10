@@ -8,6 +8,7 @@ pub(crate) mod delegation_hold;
 pub(crate) mod ext;
 pub(crate) mod ext_auth;
 pub(crate) mod ext_mesh;
+pub(crate) mod ext_methods;
 pub(crate) mod ext_models;
 pub(crate) mod ext_plugins;
 pub(crate) mod ext_profiles;

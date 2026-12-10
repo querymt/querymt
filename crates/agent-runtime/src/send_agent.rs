@@ -143,6 +143,17 @@ pub trait SendAgent: Send + Sync + Any {
     /// Provides a mechanism for protocol extensions beyond the core ACP specification.
     async fn ext_method(&self, req: ExtRequest) -> Result<ExtResponse, Error>;
 
+    /// Where the session of an extension method call is, and whether the
+    /// transport attaches it first, for a method registered as session-scoped
+    /// (design D4). An agent without a method router has no scope.
+    fn ext_method_scope(
+        &self,
+        _method: &str,
+        _params: &serde_json::value::RawValue,
+    ) -> Option<crate::extension::MethodScope> {
+        None
+    }
+
     /// Handle extension notifications.
     ///
     /// Receives extension notifications that don't require a response.

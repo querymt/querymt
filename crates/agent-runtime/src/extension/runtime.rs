@@ -11,18 +11,17 @@ use querymt_agent_core::stage::{Stage, StageError};
 use querymt_agent_core::type_map::TypeMap;
 use serde_json::Value;
 use serde_json::value::RawValue;
-use std::sync::{Arc, LazyLock};
-
-/// What a runtime without extensions answers.
-static NONE: LazyLock<InstalledExtensions> = LazyLock::new(|| {
-    super::AgentRuntimeBuilder::new()
-        .build()
-        .expect("a composition of no extension builds")
-});
+use std::sync::Arc;
 
 impl LocalAgentHandle {
     fn installed(&self) -> &InstalledExtensions {
-        self.extensions.get().unwrap_or(&NONE)
+        // A runtime nobody installed extensions on has the in-place
+        // composition (design D14), installed on first use.
+        self.extensions.get_or_init(|| {
+            let installed = Self::default_extensions(&self.profiles, &self.registry, &self.config);
+            installed.router.connect_clients(self.client_notifier());
+            installed
+        })
     }
 
     pub(super) fn extension_router(&self) -> &Router {
@@ -40,8 +39,8 @@ impl LocalAgentHandle {
         &self.installed().ports
     }
 
-    /// Installs the extensions of a composition. Done once, before any
-    /// session exists.
+    /// Installs a whole composition, in place of the in-place default one
+    /// (built-in methods included). Done once, before any session exists.
     ///
     /// # Errors
     ///
@@ -60,8 +59,8 @@ impl LocalAgentHandle {
     ///
     /// `ExtensionError::Start`, naming the extension that failed.
     pub async fn start_extensions(self: &Arc<Self>) -> Result<(), ExtensionError> {
-        // Without installed extensions there is nothing to start; the shared
-        // empty composition keeps no lifecycle state of any one runtime.
+        // Without installed extensions there is nothing to start: the
+        // in-place composition installed on first use has no lifecycle.
         match self.extensions.get() {
             Some(installed) => installed.start(&Arc::downgrade(self)).await,
             None => Ok(()),
@@ -115,8 +114,10 @@ impl LocalAgentHandle {
     ///
     /// A name nobody registered is answered with method-not-found
     /// (`-32601`). A call to a registered method always reaches its handler,
-    /// listed or not. A session-scoped call is handed to the runtime that
-    /// owns the session. `extras` is what the caller attaches to the call.
+    /// listed or not. Every call, a session-scoped one included, is served
+    /// by this runtime; a handler finds the owner of a session through the
+    /// `SessionHost` list port. `extras` is what the caller attaches to the
+    /// call.
     ///
     /// # Errors
     ///

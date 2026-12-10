@@ -1,6 +1,6 @@
 {
-  "_comment": "Allowance for scripts/check-agent-kernel.py (design D15). Only ever lowered, except where a task of the change adds kernel code on purpose and records it in deviations.md. Values measured on 2026-12-10 at 063141420 (40901 lines; worktree 154), raised by the extension API of group 2 (43382 lines after the review fixes in extension/ and agent/local_session.rs; worktree 156: two `use` paths of the lower package, see deviations.md DEV-4) (kernel file list of design D1, production lines = lines before a file's first `#[cfg(test)] mod`). The word counts are a progress meter until task 10.2.",
-  "production_lines": 43382,
+  "_comment": "Allowance for scripts/check-agent-kernel.py (design D15). Only ever lowered, except where a task of the change adds kernel code on purpose and records it in deviations.md. Values measured on 2026-12-10 at 063141420 (40901 lines; worktree 154), raised by the extension API of group 2 (43382 lines after the review fixes, 43420 with the router adoption of task 3.1 in extension/ and agent/local_session.rs, lowered to 43388 when DEV-12 removed the router's hand-over and `on_connection_runtime`; worktree 156: two `use` paths of the lower package, see deviations.md DEV-4) (kernel file list of design D1, production lines = lines before a file's first `#[cfg(test)] mod`). The word counts are a progress meter until task 10.2.",
+  "production_lines": 43388,
   "words": {
     "mesh": 384,
     "peer": 424,
