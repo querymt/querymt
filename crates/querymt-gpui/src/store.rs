@@ -718,6 +718,9 @@ pub enum RequestKind {
         /// Command / path preview of the tool call (may be empty).
         summary: String,
         options: Vec<PermOption>,
+        /// An `accept_delegation_result` call: what it would merge. Its card
+        /// shows that instead of `summary`.
+        accept: Option<Box<crate::session::accept::AcceptAsk>>,
     },
     /// `fields` is empty for URL-mode requests and for forms that use field
     /// types this app cannot display (`unsupported`).
@@ -815,15 +818,27 @@ impl PendingRequest {
             primary,
         };
         match &self.kind {
-            RequestKind::Permission { options, .. } => {
+            RequestKind::Permission {
+                options, accept, ..
+            } => {
                 let primary = options
                     .iter()
                     .position(|o| o.kind == "allow_once")
                     .or_else(|| options.iter().position(|o| o.kind.starts_with("allow")));
+                // An acceptance's buttons say what they do; "Allow for this
+                // session" lets every later merge of the session run unasked.
+                fn label(accept: bool, o: &PermOption) -> &str {
+                    match (accept, o.kind.as_str()) {
+                        (true, "allow_once") => "Accept",
+                        (true, "allow_always") => "Accept all in this session",
+                        (true, "reject_once" | "reject_always") => "Reject",
+                        _ => o.name.as_str(),
+                    }
+                }
                 options
                     .iter()
                     .enumerate()
-                    .map(|(ix, o)| action(&o.id, &o.name, Some(ix) == primary))
+                    .map(|(ix, o)| action(&o.id, label(accept.is_some(), o), Some(ix) == primary))
                     .collect()
             }
             RequestKind::Elicitation {
@@ -986,10 +1001,21 @@ fn parse_request(
             .unwrap_or("Permission request")
             .to_string();
         let tool_kind = str_at(tool, "kind").unwrap_or_default().to_string();
-        let detail = if tool_kind.is_empty() {
-            format!("{title} needs approval before the agent can continue.")
+        let accept = crate::session::accept::AcceptAsk::of(tool, meta).map(Box::new);
+        let (title, detail) = if accept.is_some() {
+            (
+                "Accept result".to_owned(),
+                "Merging a delegate's result into the session's branch needs approval before \
+                 the agent can continue."
+                    .to_owned(),
+            )
+        } else if tool_kind.is_empty() {
+            let detail = format!("{title} needs approval before the agent can continue.");
+            (title, detail)
         } else {
-            format!("{title} ({tool_kind}) needs approval before the agent can continue.")
+            let detail =
+                format!("{title} ({tool_kind}) needs approval before the agent can continue.");
+            (title, detail)
         };
         let options = params
             .get("options")
@@ -1008,7 +1034,11 @@ fn parse_request(
             .filter(|id| !id.is_empty())
             .map(|tc| format!("tc:{}:{tc}", session_id.as_deref().unwrap_or_default()));
         (
-            RequestKind::Permission { summary, options },
+            RequestKind::Permission {
+                summary,
+                options,
+                accept,
+            },
             title,
             detail,
             meta_str("interaction_id").map(str::to_owned),
@@ -7413,6 +7443,52 @@ mod tests {
         assert!(r.detail.contains("(execute)"));
         let primary: Vec<_> = r.actions().into_iter().map(|a| a.primary).collect();
         assert_eq!(primary, [false, true]);
+    }
+
+    // Accepting a delegate's result: titled by what it does, with what it
+    // would merge, and buttons that say so (same option ids).
+    #[test]
+    fn an_acceptance_asks_to_accept_its_result() {
+        let params = json!({
+            "sessionId": "s", "toolCall": { "toolCallId": "t1",
+                "title": "Run accept_delegation_result", "kind": "edit",
+                "rawInput": { "delegation_id": "d1", "result_commit": "4f1c9e2" } },
+            "options": [
+                { "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" },
+                { "optionId": "allow_session", "name": "Allow for this session",
+                  "kind": "allow_always" },
+                { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+            ],
+            "_meta": { "querymt": { "interaction_id": "i9", "acceptReview": {
+                "resultCommit": "4f1c9e27d0",
+                "changedPaths": [{ "path": "src/cache.rs", "kind": "added" }] } } }
+        });
+        let r = parse_request("a", json!(3), "session/request_permission", &params).unwrap();
+        assert_eq!(r.title, "Accept result");
+        let RequestKind::Permission {
+            accept: Some(ask), ..
+        } = &r.kind
+        else {
+            panic!("an acceptance");
+        };
+        assert_eq!(ask.changed.len(), 1);
+        let actions: Vec<_> = r
+            .actions()
+            .into_iter()
+            .map(|a| (a.id, a.label, a.primary))
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                ("allow_once".into(), "Accept".into(), true),
+                (
+                    "allow_session".into(),
+                    "Accept all in this session".into(),
+                    false
+                ),
+                ("reject".into(), "Reject".into(), false),
+            ]
+        );
     }
 
     #[test]

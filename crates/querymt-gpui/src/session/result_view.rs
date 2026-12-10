@@ -9,6 +9,7 @@
 
 use serde_json::Value;
 
+use super::accept::{self, AcceptView};
 use super::ansi::StyledText;
 use super::fit::{self, Fitted};
 use super::patch::{self, TurnPatch};
@@ -34,6 +35,8 @@ pub enum ResultView {
     Paths(PathsView),
     /// The structural outline of a file (the `index` tool).
     Outline(OutlineView),
+    /// The outcome of `accept_delegation_result`, read from its text.
+    Accept(AcceptView),
 }
 
 impl Default for ResultView {
@@ -252,6 +255,11 @@ impl ResultView {
         // like; so does a shell call (kind `execute`) without the envelope:
         // the shell card shows text (design D2).
         if !failed && !shell && parse {
+            if lower == accept::TOOL
+                && let Some(view) = AcceptView::parse(text)
+            {
+                return ResultView::Accept(view);
+            }
             if (trimmed.starts_with('{') || trimmed.starts_with('['))
                 && let Some(json) = json_view(trimmed)
             {

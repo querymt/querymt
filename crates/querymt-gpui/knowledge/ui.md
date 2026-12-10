@@ -110,6 +110,15 @@ Two panes showing the same session share the `OpenSession` and nothing else.
   (`window.viewport_size()`: the column holds its content's height, so a relative max height
   would have nothing to resolve to) and scrolls from its top, so a long elicitation form
   keeps its question inside the window.
+- A permission request for `accept_delegation_result` (`RequestKind::Permission::accept`,
+  `session::accept::AcceptAsk`) is titled "Accept result" and shows, instead of the arguments'
+  JSON, what it would merge (`accept_body` in `ui/inbox.rs`): the delegation's objective and
+  delegate (from the open session's `SessionView::delegations`; the delegation id when the session
+  is not open or does not know it), the short result commit, and the files from the agent's
+  `_meta.querymt.acceptReview` (eight, then "… N more files"; "The result changes no files." for an
+  empty review). Its buttons keep the agent's option ids and say what they do
+  (`PendingRequest::actions`): "Accept", "Accept all in this session" (every later merge of the
+  session then runs unasked), "Reject".
 - What belongs to the app leaves as a `SessionPaneEvent` (`Leave`, `Fork`, `OpenImage`,
   `ConfirmUndo`, `Worktree`, `DebugEvents`, `Delegates`, `ModelPicker`, `NewSessionIn`,
   `ConnectorSettings`, `OpenInMain`), handled by `QmtApp` or `QuickPanel`. Opening a
@@ -214,7 +223,31 @@ first line (`error_preview`, as `shell_preview` does for a shell call). The foot
 count and size, wrap and "Copy result" (the output exactly as it came). The row of a generic call
 shows that line count where an edit shows `+N -M` (`result_meta`), and its subtitle comes from the
 arguments, never the result (`tool_preview_raw`: the named keys first, then `arg_preview`, the
-first text argument, else up to three numbers and flags as `key: value`). A patch-shaped result
+first text argument, else up to three numbers and flags as `key: value`). An
+`accept_delegation_result` call (ACP kind `edit`, but no file edit: `normalized_tool_name` and
+`concrete_tool_name` keep its name) is "Accept result" with a commit icon. Its row names the
+delegation it merges, joined by id through `RenderCtx::delegations` (`accepted_delegation`, part of
+the row signature): the objective as the subtitle, the delegate as a pill that opens its child
+session (`child_pill`, the delegate row's `link_pill`), the short result commit, then the outcome
+(`AcceptView::row_note`: "N files", "already in …", or in the warning colour "conflict",
+"refused", "nothing to accept", which also turn the status into the warning triangle,
+`needs_attention`). Without a known delegation the subtitle is the short commit. Collapsed, a
+conflict or refusal shows its reason under the row (`accept_preview`). Its card (`accept_card`) has
+no arguments heading: the outcome line (`outcome_icon` instead of a chip: a green commit icon with
+the new commit on its branch and parent; a dim check for "already integrated as"; a warning icon
+and word for a conflict, refusal or nothing to accept), the worktree's archive and removal at its
+end (`follow_up_status`, as a `/worktree merge`), a failed step's reason as a note under it
+(`follow_up_note`), the changed files (or the ones that blocked it) as the merge card lists them,
+eight before "… N more files" (`more_key`), and a footer with the counts by kind and "Copy
+result". An outcome text the parser does not know stays the generic card. Cards list changed files
+as source control panels do (`change_row`): the file icon, the folder dim and the name bright, and
+the change as a letter (`kit::change_mark`: `A` success, `M` running amber, `D` danger), not a chip;
+the approval card's files too. A warning inside a card is a `note`: a small triangle, the headline
+in `p.warn` and the detail muted, on one line until clicked open, with an icon-only copy button
+at its end (on hover, a check while `copied` is `<note key>#copy`; it copies the message as shown
+and does not toggle the note) (its toggle and copy keys name the row, so the row signature sees
+them; `tidy_workspace_error` drops the agent's repeated "workspace <id> was
+archived but not removed:"), not an outlined `Alert`. A patch-shaped result
 (`git diff`) attaches to the header and reuses the edit card's diff view (`calls_with_diffs`,
 `DiffView` in `diff_cards`). Nothing is parsed while rendering: the shape was decided in
 `ToolCall::set_output` and the arguments in `ToolCall::set_input` (see [sessions.md](sessions.md)).
@@ -241,9 +274,11 @@ truncated) in the code face, and at the end a spinner while `Running` or a dange
 `CircleAlert` when `Failed` (nothing when `Done`). The reply is, when the row has a `reply` (a successful `/worktree` reply decoded by
 `WorktreeReply::decode`, or any other JSON reply as `WorktreeReply::Json`), a card from
 `reply_card`: a table of workspaces, status badges with file lists, result/publish/merge commits and
-changed paths with kind chips and `Alert` warnings (an entry names its baseline commit, also without a
-result commit, which reads "no result commit"; a merge's `follow_up` is a row of "archived" / "removed"
-chips with an `Alert` for the step that failed, apart from the warnings), a summary list, or coloured JSON. Otherwise it
+changed paths as status letters and warnings as notes (see Tool cards; an entry names its baseline
+commit, also without a result commit, which reads "no result commit"; a merge's outcome line opens
+with an icon and ends with its `follow_up` as "archived" / "removed" icons and words, a failed step
+in the warning colour with its reason as a note, apart from the warnings), a summary list, or
+coloured JSON. Every expanded key naming the row is part of its signature. Otherwise it
 is a `code_block` under the row (muted, danger when failed), clipped to the density's output lines with a "more" toggle
 keyed by `more_key(item.key)` (part of the row signature), and a hover-only copy button
 that copies the shown (indented) output. While the last row is a running command the

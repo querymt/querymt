@@ -33,6 +33,7 @@ use super::kit::badged_tone;
 use super::kit::{accent_btn, flat_btn};
 use super::session_pane::{Blocked, SessionPane, SessionPaneEvent};
 use super::start::{mode_tone, toolbar_button};
+use crate::session::accept::{self, AcceptArgs, DelegationRef};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
 use crate::session::result_view::ResultView;
@@ -515,6 +516,9 @@ struct RenderCtx {
     reverted_from: Option<usize>,
     /// Agent of the open session; delegated child sessions live on it too.
     agent_id: String,
+    /// The session's delegations by id ([`crate::session::SessionView::delegations`]):
+    /// an acceptance's row names the delegation it merges.
+    delegations: std::sync::Arc<HashMap<String, DelegationRef>>,
     /// Appearance setting: fade streamed reply and reasoning text in.
     stream_fade: bool,
     md: md::Kept,
@@ -589,8 +593,22 @@ impl RenderCtx {
                     .contains(&expansion_key(&item.key))
                     .hash(&mut h);
             }
-            // The output's "more" toggle is keyed off the row's own key.
-            ItemKind::Command { .. } => self.expanded.contains(&more_key(&item.key)).hash(&mut h),
+            // The output's "more" toggle and a reply card's notes are keyed
+            // off the row's own key.
+            ItemKind::Command { .. } => {
+                let mut keys: Vec<&String> = self
+                    .expanded
+                    .iter()
+                    .filter(|k| *k != &item.key && k.contains(item.key.as_str()))
+                    .collect();
+                keys.sort();
+                keys.hash(&mut h);
+                // A note's copy button flashes its check.
+                self.copied
+                    .as_deref()
+                    .filter(|k| *k != item.key && k.contains(item.key.as_str()))
+                    .hash(&mut h);
+            }
             _ => self.expanded.contains(&item.key).hash(&mut h),
         }
         self.hash_turn(ix, item, &mut h);
@@ -611,11 +629,18 @@ impl RenderCtx {
                     .collect();
                 keys.sort();
                 keys.hash(h);
+                // A copy button inside its card flashes its check.
+                self.copied
+                    .as_deref()
+                    .filter(|k| k.contains(call.id.as_str()))
+                    .hash(h);
                 // An edit card's height follows its layout and folds.
                 self.diff_card_h
                     .get(&call.id)
                     .map(|h| f32::from(*h).to_bits())
                     .hash(h);
+                // An acceptance's row names its delegation once it is known.
+                accepted_delegation(call, self).hash(h);
             }
         }
     }
@@ -877,7 +902,9 @@ fn strip_run(value: &str) -> String {
 /// edit whose title names a concrete edit tool (desktop `normalizeToolName`).
 fn normalized_tool_name(call: &ToolCall) -> String {
     let (kind, title) = (strip_run(&call.kind), strip_run(&call.title));
-    if kind == "edit" && EDIT_TOOLS.contains(&title.as_str()) {
+    // An acceptance has kind `edit` but is no file edit: it has a row of its
+    // own.
+    if title == accept::TOOL || (kind == "edit" && EDIT_TOOLS.contains(&title.as_str())) {
         title
     } else if !kind.is_empty() && kind != "other" {
         kind
@@ -889,6 +916,9 @@ fn normalized_tool_name(call: &ToolCall) -> String {
 /// Concrete tool name, deciding which output view to use (desktop `getSessionToolName`).
 fn concrete_tool_name(call: &ToolCall) -> String {
     let (kind, title) = (strip_run(&call.kind), strip_run(&call.title));
+    if title == accept::TOOL {
+        return title;
+    }
     if kind == "execute" || kind == "shell" {
         return kind;
     }
@@ -939,6 +969,7 @@ fn tool_label(call: &ToolCall) -> String {
         "todowrite" => "Update tasks",
         "todoread" => "Read tasks",
         "skill" => "Load skill",
+        accept::TOOL => "Accept result",
         other => return humanize_tool_name(other),
     };
     label.to_string()
@@ -949,6 +980,8 @@ fn tool_icon(call: &ToolCall) -> IconName {
     let n = name.as_str();
     if n == "shell" || n == "execute" {
         IconName::SquareTerminal
+    } else if n == accept::TOOL {
+        IconName::GitCommitHorizontal
     } else if READ_TOOLS.contains(&n) {
         IconName::Eye
     } else if EDIT_TOOLS.contains(&n) {
@@ -1104,6 +1137,10 @@ fn tool_preview_raw(call: &ToolCall) -> String {
             .or_else(|| s("kind"))
             .unwrap_or_default(),
         "skill" => s("name").unwrap_or_default(),
+        // The row shows the delegation's objective when it knows it.
+        accept::TOOL => AcceptArgs::of(args)
+            .map(|a| a.short_commit())
+            .unwrap_or_default(),
         "browse" | "web_fetch" => s("url").unwrap_or_default(),
         // The target is the pill at the end of the row.
         n if is_delegate(n) => s("objective").unwrap_or_default(),
@@ -1605,6 +1642,23 @@ fn has_own_card(call: &ToolCall) -> bool {
             ))
         || (is_skill(call) && !call.failed() && SkillContent::parse(call.output()).is_some())
         || (!call.failed() && DelegateBrief::parse(call).is_some())
+        || matches!(call.view(), ResultView::Accept(_))
+}
+
+/// The delegation an `accept_delegation_result` call names, when the session
+/// knows it (its child session reported it).
+fn accepted_delegation<'a>(call: &ToolCall, rc: &'a RenderCtx) -> Option<&'a DelegationRef> {
+    if strip_run(&call.title) != accept::TOOL {
+        return None;
+    }
+    rc.delegations
+        .get(&AcceptArgs::of(call.input.as_ref()?)?.delegation_id)
+}
+
+/// The call ended without doing what it was asked: it failed, or an
+/// acceptance integrated nothing.
+fn needs_attention(call: &ToolCall) -> bool {
+    call.failed() || matches!(call.view(), ResultView::Accept(view) if view.needs_attention())
 }
 
 /// Frame of a borderless output block inside an attached tool card.
@@ -2007,6 +2061,33 @@ fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement 
             .on_click(|_, _, cx| cx.stop_propagation())
             .into_any_element();
     };
+    link_pill(pill, target, child, rc)
+}
+
+/// A delegate pill that opens `child`, the delegate's session: the delegate
+/// row's linked pill, on another row (an acceptance of its result).
+fn child_pill(selector: String, target: String, child: String, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
+    let pill = h_flex()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .flex_none()
+        .gap_1()
+        .px_2()
+        .py(px(1.))
+        .rounded_full()
+        .bg(p.chip)
+        .font_family(rc.mono.clone())
+        .text_size(rc.mono_px(12.))
+        .text_color(p.muted)
+        .child(kit::icon(IconName::ArrowUpRight, 12., p.muted))
+        .child(target.clone());
+    link_pill(pill, target, child, rc)
+}
+
+/// `pill`, opening the session `child` of the delegate `target` on click.
+fn link_pill(pill: Stateful<Div>, target: String, child: String, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
     let (hover_bg, hover_fg) = (p.card_hover, p.text);
     let tip = format!("Open {target}");
     let (weak, agent) = (rc.weak.clone(), rc.agent_id.clone());
@@ -2066,6 +2147,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
                 return tool_cards::outline_attached(call, outline, rc);
             }
             ResultView::Paths(paths) => return tool_cards::paths_attached(call, paths, rc),
+            ResultView::Accept(view) => return tool_cards::accept_card(call, view, rc),
             _ => {}
         }
     }
@@ -2335,9 +2417,9 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             p.running,
         )
         .into_any_element()
-    } else if call.failed() {
+    } else if needs_attention(call) {
         // Yellow like the desktop's `.session-tool-status-failed` and the
-        // group's failed count.
+        // group's failed count; an acceptance that integrated nothing too.
         kit::icon(IconName::TriangleAlert, 13., p.running).into_any_element()
     } else {
         kit::icon(IconName::Check, 13., p.success).into_any_element()
@@ -2350,6 +2432,7 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     // generic one, under the same header strip.
     let attached = open && expandable;
     let generic = !has_own_card(call);
+    let accepted = accepted_delegation(call, rc);
     // Opening an edit whose arguments a load shortened fetches them, so its
     // diff can be built (desktop `editNeedsFullArguments`).
     let fetch_args = !open
@@ -2425,9 +2508,61 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                 .truncate()
                 .font_family(rc.mono.clone())
                 .text_color(p.dim)
-                .child(compact(&tool_preview(call, &rc.cwd)))
+                .child(compact(&match accepted.and_then(|d| d.objective.clone()) {
+                    // An acceptance names the delegation it merges.
+                    Some(objective) => objective,
+                    None => tool_preview(call, &rc.cwd),
+                }))
                 .into_any_element(),
         })
+        // An acceptance's delegate (the pill opens its session), the result
+        // it merges when the subtitle is the objective, and its outcome.
+        .when_some(
+            accepted.and_then(|d| Some((d, d.agent.clone()?))),
+            |el, (d, agent)| {
+                el.child(child_pill(
+                    format!("accept-pill-{}", call.id),
+                    agent,
+                    d.child_session.clone(),
+                    rc,
+                ))
+            },
+        )
+        .when_some(
+            accepted
+                .filter(|d| d.objective.is_some())
+                .and(call.input.as_ref().and_then(AcceptArgs::of)),
+            |el, args| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(p.dim)
+                        .child(args.short_commit()),
+                )
+            },
+        )
+        .when_some(
+            match call.view() {
+                ResultView::Accept(view) => Some(view),
+                _ => None,
+            },
+            |el, view| {
+                let selector = format!("tool-meta-{}", call.id);
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(if view.needs_attention() {
+                            p.running
+                        } else {
+                            p.dim
+                        })
+                        .debug_selector(move || selector)
+                        .child(view.row_note()),
+                )
+            },
+        )
         .when(adds > 0 || dels > 0, |el| {
             el.child(
                 h_flex()
@@ -2543,11 +2678,13 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     // Collapsed, a failed call shows a line of its error under the row.
     let preview = (!open)
         .then(|| {
-            tool_cards::shell_preview(call, rc).or_else(|| {
-                generic
-                    .then(|| tool_cards::error_preview(call, rc))
-                    .flatten()
-            })
+            tool_cards::shell_preview(call, rc)
+                .or_else(|| tool_cards::accept_preview(call, rc))
+                .or_else(|| {
+                    generic
+                        .then(|| tool_cards::error_preview(call, rc))
+                        .flatten()
+                })
         })
         .flatten();
     v_flex()
@@ -6135,6 +6272,7 @@ impl SessionPane {
             diff_open,
             reverted_from,
             agent_id: view.agent_id.clone(),
+            delegations: view.delegations.clone(),
             stream_fade: store.prefs.stream_fade.unwrap_or(true),
             md: self.transcript.md.clone(),
             references: Some(md::ReferenceLinks {
@@ -7946,6 +8084,7 @@ mod compact_tests {
             diff_open: None,
             reverted_from: None,
             agent_id: "test-agent".into(),
+            delegations: Default::default(),
             stream_fade: false,
             md: Default::default(),
             references: None,
@@ -10374,5 +10513,158 @@ mod tool_card_tests {
             parsed,
             "parsed when it arrived, never again"
         );
+    }
+
+    const INTEGRATED: &str = "Integrated: commit 8c2d41a9e0 was created on branch \
+        `feat/search-cache` (parent 9ab12cd3f1). The repository's pre-commit, \
+        prepare-commit-msg and commit-msg hooks ran natively and could not be bypassed.\n\
+        Changed paths:\n  src/cache.rs (added)\n  src/index.rs (modified)\n\
+        The worktree was removed.";
+
+    /// An acceptance of delegation `d1`, whose child session reported it.
+    fn acceptance(status: &str, output: &str) -> SessionView {
+        let mut view = with_call(
+            "Run accept_delegation_result",
+            "edit",
+            status,
+            json!({ "delegation_id": "d1", "result_commit": "4f1c9e27d0" }),
+            output,
+        );
+        view.apply(
+            &json!({ "sessionUpdate": "subagent_update", "sessionId": "child-1",
+            "title": "coder", "description": "Add a cache to the search index",
+            "state": { "state": "idle" },
+            "_meta": { "querymt": { "delegationId": "d1" } } }),
+        );
+        // The update refreshed the header from the core: keep the turn
+        // running, so its work group shows open.
+        view.phase = "running".into();
+        view
+    }
+
+    // An acceptance is no edit: its own label, and the delegation it merges.
+    #[test]
+    fn an_acceptance_is_named_by_what_it_does() {
+        let view = acceptance("completed", INTEGRATED);
+        let call = view
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                super::ItemKind::Work(entries) => entries.iter().find_map(|e| match e {
+                    super::WorkEntry::Tool(call) => Some(call.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the call");
+        assert_eq!(super::tool_label(&call), "Accept result");
+        assert_eq!(
+            super::normalized_tool_name(&call),
+            "accept_delegation_result"
+        );
+        assert!(super::has_own_card(&call));
+        assert_eq!(super::tool_preview_raw(&call), "4f1c9e2");
+        let delegation = view.delegations.get("d1").expect("the delegation");
+        assert_eq!(delegation.agent.as_deref(), Some("coder"));
+        assert_eq!(delegation.child_session, "child-1");
+    }
+
+    // The row names the delegate (a pill that opens its session) and the
+    // outcome; the card shows the commit, the worktree and the files.
+    #[gpui_kit::test]
+    fn an_accepted_result_opens_as_its_merge(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, acceptance("completed", INTEGRATED));
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("accept-pill-t1").is_some(), "the delegate");
+            assert!(vcx.debug_bounds("tool-meta-t1").is_some(), "the outcome");
+            assert!(vcx.debug_bounds("tool-preview-t1").is_none());
+        }
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-card-t1").is_some());
+        assert!(vcx.debug_bounds("accept-outcome").is_some());
+        assert!(vcx.debug_bounds("worktree-follow-up").is_some());
+        assert!(vcx.debug_bounds("accept-footer").is_some());
+        assert!(vcx.debug_bounds("tool-args").is_none(), "no generic card");
+    }
+
+    // A worktree that could not be removed: its status ends the outcome
+    // line, and why is a one-line note under it that opens on a click.
+    #[gpui_kit::test]
+    fn a_failed_removal_is_a_note_that_opens(cx: &mut gpui_kit::TestAppContext) {
+        let reason = "workspace 01b7 was archived but not removed: workspace 01b7 has \
+                      unpreserved working state: untracked 3 (a.txt, b.txt, c.txt), ignored 1 \
+                      (build.lock); commit, publish, or delete the listed files before removal";
+        let text = INTEGRATED.replace(
+            "The worktree was removed.",
+            &format!(
+                "The worktree was archived but not removed: {reason}. Remove it once the \
+                 cause is fixed."
+            ),
+        );
+        let (handle, pane) = open(cx, acceptance("completed", &text));
+        expand(cx, handle, &pane, "t1");
+        let (outcome, status, closed) = {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            (
+                vcx.debug_bounds("accept-outcome").expect("the outcome"),
+                vcx.debug_bounds("worktree-follow-up")
+                    .expect("the worktree"),
+                vcx.debug_bounds("card-note").expect("the note"),
+            )
+        };
+        assert!(
+            (status.center().y - outcome.center().y).abs() < outcome.size.height,
+            "on the outcome line"
+        );
+        assert!(status.origin.x > outcome.origin.x, "at its end");
+        assert!(closed.origin.y > outcome.origin.y, "the note under it");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // Its copy button (on hover) copies the message as shown and leaves
+        // it as it was.
+        vcx.simulate_mouse_move(closed.center(), None, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        let copy = vcx.debug_bounds("card-note-copy").expect("the copy button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(
+            copied.as_deref(),
+            Some(
+                "Not removed: the worktree has unpreserved working state: untracked 3 (a.txt, \
+                 b.txt, c.txt), ignored 1 (build.lock); commit, publish, or delete the listed \
+                 files before removal"
+            )
+        );
+        let still = vcx.debug_bounds("card-note").expect("the note");
+        assert_eq!(
+            still.size.height, closed.size.height,
+            "copy does not open it"
+        );
+        // The text opens it.
+        vcx.simulate_click(
+            gpui_kit::point(closed.origin.x + gpui_kit::px(40.), closed.center().y),
+            gpui_kit::Modifiers::none(),
+        );
+        let open = vcx.debug_bounds("card-note").expect("the note");
+        assert!(
+            open.size.height > closed.size.height,
+            "opens to its full text"
+        );
+    }
+
+    // An acceptance that integrated nothing says why under its row.
+    #[gpui_kit::test]
+    fn a_refused_acceptance_says_why(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(
+            cx,
+            acceptance(
+                "completed",
+                "ACTION NEEDED: Conflict: the result overlaps edits already on the current \
+                 branch in: src/index.rs. Nothing was changed. Resolve by delegating a new task.",
+            ),
+        );
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-preview-t1").is_some(), "the reason");
     }
 }

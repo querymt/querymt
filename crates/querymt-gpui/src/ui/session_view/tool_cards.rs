@@ -6,11 +6,11 @@
 //! `ToolCall::set_input`, `WorktreeReply::decode`). What is drawn here comes
 //! from `ToolCall::view()` and `ToolCall::args()`.
 
-use gpui_kit::component::alert::Alert;
 use gpui_kit::component::description_list::{DescriptionItem, DescriptionList};
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 
 use super::*;
+use crate::session::accept::{AcceptView, Outcome};
 use crate::session::ansi::{AnsiColor, AnsiStyle, StyledText};
 use crate::session::fit::Fitted;
 use crate::session::result_view::{
@@ -18,7 +18,7 @@ use crate::session::result_view::{
 };
 use crate::session::worktree_reply::{
     ChangedPath, FollowUp, MergeReply, ResultEntry, ResultReply, Status, SummaryValue, Workspace,
-    WorktreeReply, short_sha,
+    WorktreeReply, short_sha, tidy_workspace_error,
 };
 use crate::ui::code::{HighlightedLines, language_for_path, runs_within};
 
@@ -1764,29 +1764,148 @@ fn changed_paths(paths: &[ChangedPath], rc: &RenderCtx) -> Option<Div> {
     if paths.is_empty() {
         return None;
     }
-    let p = &rc.p;
-    Some(v_flex().gap_0p5().children(paths.iter().map(|c| {
-        let tone = match c.kind.as_str() {
-            "added" => p.success,
-            "deleted" | "removed" => p.danger,
-            _ => p.muted,
-        };
-        h_flex()
-            .gap_2()
-            .child(file_row(&c.path, rc).flex_1())
-            .child(kit::tone_chip(c.kind.clone(), tone))
-    })))
+    Some(
+        v_flex()
+            .debug_selector(|| "changed-paths".into())
+            .gap_0p5()
+            .children(paths.iter().map(|c| change_row(c, rc))),
+    )
 }
 
-fn warnings(key: &str, warnings: &[String]) -> Vec<AnyElement> {
+/// A changed file as source control panels list it: its icon, the folder
+/// dim (cut first when the row is narrow) and the name bright, then the
+/// change as a letter in its colour (`A`, `M`, `D`).
+fn change_row(c: &ChangedPath, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let (dir, name) = kit::split_path(&c.path);
+    let (mark, tone) = kit::change_mark(&c.kind, p);
+    h_flex()
+        .gap_1p5()
+        .text_size(rc.mono_px(12.))
+        .font_family(rc.mono.clone())
+        .child(kit::icon(file_icon(&c.path, false), 13., p.dim))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .when(!dir.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.dim)
+                            .child(dir.to_owned()),
+                    )
+                })
+                .child(div().flex_none().text_color(p.text).child(name.to_owned())),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(rc.mono_px(12.))
+                .font_semibold()
+                .text_color(tone)
+                .child(mark),
+        )
+}
+
+fn warnings(key: &str, warnings: &[String], rc: &RenderCtx) -> Vec<AnyElement> {
     warnings
         .iter()
         .enumerate()
-        .map(|(ix, w)| {
-            Alert::warning(SharedString::from(format!("wt-warn-{key}-{ix}")), w.clone())
-                .into_any_element()
-        })
+        .map(|(ix, w)| note(format!("{key}:warn{ix}"), None, w.clone(), rc))
         .collect()
+}
+
+/// A warning inside a card, quiet so the result stays readable: a small
+/// triangle, the headline in the warning colour and the detail dim, on one
+/// line until clicked open (`toggle` in `expanded`; it must name the row, so
+/// the row's signature sees it).
+fn note(toggle: String, head: Option<&str>, detail: String, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
+    let open = rc.expanded.contains(&toggle);
+    let head = head.map(|h| format!("{h} ")).unwrap_or_default();
+    let text = format!("{head}{detail}");
+    let styles = (!head.is_empty()).then(|| {
+        (
+            0..head.len(),
+            HighlightStyle {
+                color: Some(p.warn),
+                ..Default::default()
+            },
+        )
+    });
+    // The copy button flashes a check, keyed off the note (and so the row).
+    let copy_key = format!("{toggle}#copy");
+    let copied = rc.copied.as_deref() == Some(copy_key.as_str());
+    let group = SharedString::from(format!("note-group-{toggle}"));
+    let (weak, copy_weak, copy_text) = (rc.weak.clone(), rc.weak.clone(), text.clone());
+    h_flex()
+        .group(group.clone())
+        .debug_selector(|| "card-note".into())
+        .w_full()
+        .items_start()
+        .gap_1()
+        .text_xs()
+        .text_color(p.muted)
+        .child(
+            h_flex()
+                .id(SharedString::from(format!("note-{toggle}")))
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .gap_1p5()
+                .cursor_pointer()
+                .child(div().flex_none().pt(px(2.)).child(kit::icon(
+                    IconName::TriangleAlert,
+                    12.,
+                    p.warn,
+                )))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!open, |el| el.truncate())
+                        .child(gpui_kit::StyledText::new(text).with_highlights(styles)),
+                )
+                .child(div().flex_none().pt(px(2.)).child(kit::icon(
+                    if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    },
+                    12.,
+                    p.dim,
+                )))
+                .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .when(copied, |el| el.visible())
+                .child(
+                    kit::icon_button(
+                        SharedString::from(format!("note-copy-{copy_key}")),
+                        if copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        if copied { "Copied" } else { "Copy message" },
+                    )
+                    .xsmall()
+                    .debug_selector(|| "card-note-copy".into())
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                        let key = copy_key.clone();
+                        let _ = copy_weak.update(cx, |this, cx| this.flash_copied(key, cx));
+                    }),
+                ),
+        )
+        .into_any_element()
 }
 
 fn entry_card(entry: &ResultEntry, rc: &RenderCtx) -> Div {
@@ -1926,7 +2045,7 @@ fn results_card(key: &str, r: &ResultReply, rc: &RenderCtx) -> AnyElement {
     v_flex()
         .debug_selector(|| "worktree-result".into())
         .gap_2()
-        .children(warnings(key, &r.warnings))
+        .children(warnings(key, &r.warnings, rc))
         .child(mono_text(r.branch.clone(), rc).font_semibold())
         .children(r.results.iter().map(|e| entry_card(e, rc)))
         .into_any_element()
@@ -1934,72 +2053,114 @@ fn results_card(key: &str, r: &ResultReply, rc: &RenderCtx) -> AnyElement {
 
 fn merge_card(key: &str, m: &MergeReply, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
+    let merged = m.outcome == "merged";
+    let outcome = h_flex()
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .gap_2()
+        .text_xs()
+        .child(outcome_icon(
+            if merged {
+                IconName::GitCommitHorizontal
+            } else {
+                IconName::CircleCheck
+            },
+            if merged { p.success } else { p.dim },
+        ))
+        .when(!merged, |el| {
+            el.child(div().text_color(p.dim).child(m.outcome.replace('_', " ")))
+        })
+        .when_some(m.commit.clone(), |el, sha| {
+            el.child(mono_text(short_sha(&sha), rc))
+        })
+        .when_some(m.branch.clone(), |el, b| {
+            el.child(div().text_color(p.dim).child("into"))
+                .child(mono_text(b, rc))
+        })
+        .child(div().text_color(p.dim).child(m.workspace_branch.clone()));
     v_flex()
         .debug_selector(|| "worktree-merge".into())
         .gap_2()
-        .children(warnings(key, &m.warnings))
         .child(
             h_flex()
-                .gap_2()
-                .child(kit::tone_chip(
-                    m.outcome.clone(),
-                    if m.outcome == "merged" {
-                        p.success
-                    } else {
-                        p.muted
-                    },
-                ))
-                .when_some(m.commit.clone(), |el, sha| {
-                    el.child(mono_text(short_sha(&sha), rc))
-                })
-                .when_some(m.branch.clone(), |el, b| {
-                    el.child(div().text_xs().text_color(p.dim).child("into"))
-                        .child(mono_text(b, rc))
-                })
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.dim)
-                        .child(m.workspace_branch.clone()),
-                ),
+                .items_start()
+                .gap_3()
+                .child(outcome)
+                .children(m.follow_up.as_ref().and_then(|f| follow_up_status(f, rc))),
         )
-        .children(m.follow_up.as_ref().map(|f| follow_up_row(key, f, rc)))
+        .children(
+            m.follow_up
+                .as_ref()
+                .and_then(|f| follow_up_note(key, f, rc)),
+        )
+        .children(warnings(key, &m.warnings, rc))
         .child(entry_card(&m.result, rc))
         .children(changed_paths(&m.changed_paths, rc).filter(|_| m.result.changed_paths.is_empty()))
         .into_any_element()
 }
 
-/// What became of the workspace after the merge, apart from the merge's
-/// outcome: archived and removed, each as it went, and why a step failed
-/// (for example removal after the archive).
-fn follow_up_row(key: &str, f: &FollowUp, rc: &RenderCtx) -> Div {
+/// The icon that opens an outcome line, where a chip said it before.
+fn outcome_icon(icon: IconName, tone: Hsla) -> Div {
+    div()
+        .flex_none()
+        .pt(px(1.))
+        .child(kit::icon(icon, 13., tone))
+}
+
+/// What became of the worktree after a merge or an acceptance, at the end
+/// of its outcome line: each step taken as a dim icon and word, a step that
+/// failed in the warning colour. `None` when nothing was done.
+fn follow_up_status(f: &FollowUp, rc: &RenderCtx) -> Option<Div> {
     let p = &rc.p;
-    let step = |done: bool, yes: &'static str, no: &'static str, tone: Hsla| {
-        if done {
-            kit::tone_chip(yes, tone)
-        } else {
-            kit::tone_chip(no, p.muted)
-        }
+    let failed = f.error.is_some();
+    if !f.archived && !f.removed && !failed {
+        return None;
+    }
+    let step = |icon: IconName, word: &'static str, tone: Hsla| {
+        h_flex()
+            .gap_1()
+            .text_color(tone)
+            .child(kit::icon(icon, 12., tone))
+            .child(word)
     };
-    v_flex()
-        .gap_1()
-        .debug_selector(|| "worktree-follow-up".into())
-        .child(
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .child(div().text_color(p.dim).child("Workspace"))
-                .child(step(f.archived, "archived", "not archived", p.success))
-                .child(step(f.removed, "removed", "not removed", p.success)),
-        )
-        .children(f.error.clone().map(|err| {
-            let what = if f.archived && !f.removed {
-                format!("Archived, but removal failed: {err}")
-            } else {
-                err
-            };
-            Alert::warning(SharedString::from(format!("wt-follow-{key}")), what)
-        }))
+    Some(
+        h_flex()
+            .debug_selector(|| "worktree-follow-up".into())
+            .flex_none()
+            .gap_3()
+            .text_xs()
+            .text_color(p.dim)
+            .child("worktree")
+            .when(f.archived, |el| {
+                el.child(step(IconName::Archive, "archived", p.dim))
+            })
+            .when(f.removed, |el| {
+                el.child(step(IconName::Trash, "removed", p.dim))
+            })
+            .when(failed && f.archived && !f.removed, |el| {
+                el.child(step(IconName::TriangleAlert, "not removed", p.warn))
+            })
+            .when(failed && !f.archived, |el| {
+                el.child(step(IconName::TriangleAlert, "kept", p.warn))
+            }),
+    )
+}
+
+/// Why a step after the merge failed, as a [`note`] under the outcome.
+fn follow_up_note(key: &str, f: &FollowUp, rc: &RenderCtx) -> Option<AnyElement> {
+    let err = f.error.as_deref()?;
+    let head = if f.archived && !f.removed {
+        "Not removed:"
+    } else {
+        "Worktree kept:"
+    };
+    Some(note(
+        format!("{key}:follow-up"),
+        Some(head),
+        tidy_workspace_error(err),
+        rc,
+    ))
 }
 
 fn summary_card(rows: &[crate::session::worktree_reply::SummaryRow], rc: &RenderCtx) -> AnyElement {
@@ -2024,6 +2185,184 @@ fn summary_card(rows: &[crate::session::worktree_reply::SummaryRow], rc: &Render
                 .collect(),
         ))
         .into_any_element()
+}
+
+// ------------------------------------------------------------------ accept
+
+/// Files of an acceptance listed before "N more files".
+const ACCEPT_FILES: usize = 8;
+
+/// Expanded card of `accept_delegation_result`: the outcome (the new commit
+/// on its branch, or why nothing was integrated), what became of the
+/// delegate's worktree, the files the commit changed (or the ones that
+/// blocked it), then a footer with their counts and "Copy result". The
+/// arguments are not repeated: the row names the delegation and the result.
+pub(super) fn accept_card(call: &ToolCall, view: &AcceptView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let key = call.id.as_str();
+    let dim = |text: &'static str| div().text_color(p.dim).child(text);
+    let said = |text: &'static str, tone: Hsla| div().text_color(tone).child(text);
+    let head = h_flex()
+        .debug_selector(|| "accept-outcome".into())
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .gap_2()
+        .text_xs();
+    let head = match &view.outcome {
+        Outcome::Integrated {
+            commit,
+            branch,
+            parent,
+        } => head
+            .child(outcome_icon(IconName::GitCommitHorizontal, p.success))
+            .child(mono_text(short_sha(commit), rc))
+            .child(dim("on"))
+            .child(mono_text(branch.clone(), rc))
+            .child(dim("parent"))
+            .child(mono_text(short_sha(parent), rc).text_color(p.muted)),
+        Outcome::AlreadyIntegrated { commit } => head
+            .child(outcome_icon(IconName::CircleCheck, p.dim))
+            .child(dim("already integrated as"))
+            .child(mono_text(short_sha(commit), rc)),
+        Outcome::NoChanges => head
+            .child(outcome_icon(IconName::CircleDashed, p.running))
+            .child(said("Nothing to accept", p.running))
+            .child(dim(
+                "The branch already has this change, or the delegate changed nothing.",
+            )),
+        Outcome::Conflicted { .. } => head
+            .child(outcome_icon(IconName::TriangleAlert, p.running))
+            .child(said("Conflict", p.running))
+            .child(dim(
+                "Earlier integrated work overlaps these files; nothing changed.",
+            )),
+        Outcome::Refused { code, message, .. } => head
+            .child(outcome_icon(IconName::TriangleAlert, p.running))
+            .child(said("Refused", p.running))
+            .child(mono_text(code.clone(), rc).text_color(p.dim))
+            .child(div().min_w_0().text_color(p.text).child(message.clone())),
+    };
+    // The worktree's fate ends the outcome line; a failed step's reason
+    // follows it as a note.
+    let head = h_flex()
+        .w_full()
+        .items_start()
+        .gap_3()
+        .child(head)
+        .children(view.worktree.as_ref().and_then(|f| follow_up_status(f, rc)));
+    let blocked: &[String] = match &view.outcome {
+        Outcome::Conflicted { paths } | Outcome::Refused { paths, .. } => paths,
+        _ => &[],
+    };
+    let cap = line_cap(key, ACCEPT_FILES, rc);
+    let changed = &view.changed[..view.changed.len().min(cap)];
+    let blocked_shown = &blocked[..blocked.len().min(cap)];
+    let total = view.changed.len().max(blocked.len());
+    v_flex()
+        .w_full()
+        .child(
+            v_flex()
+                .debug_selector(|| "accept-card".into())
+                .gap_2()
+                .px_3()
+                .py_2()
+                .child(head)
+                .children(
+                    view.worktree
+                        .as_ref()
+                        .and_then(|f| follow_up_note(key, f, rc)),
+                )
+                .children(changed_paths(changed, rc))
+                .when(!blocked_shown.is_empty(), |el| {
+                    el.child(
+                        v_flex()
+                            .gap_0p5()
+                            .children(blocked_shown.iter().map(|path| file_row(path, rc))),
+                    )
+                })
+                .children(more_files(key, total, ACCEPT_FILES, rc)),
+        )
+        .child(accept_footer(call, view, rc))
+}
+
+/// "… N more files" after a list cut at `max`; "Show fewer files" once it
+/// is all shown.
+fn more_files(key: &str, total: usize, max: usize, rc: &RenderCtx) -> Option<AnyElement> {
+    if total <= max {
+        return None;
+    }
+    let more = more_key(key);
+    let open = rc.expanded.contains(&more);
+    let weak = rc.weak.clone();
+    let hidden = total - max;
+    Some(
+        div()
+            .id(SharedString::from(format!("more-{key}")))
+            .debug_selector(|| "accept-more".into())
+            .cursor_pointer()
+            .text_xs()
+            .text_color(rc.p.dim)
+            .hover(|s| s.underline())
+            .child(if open {
+                "Show fewer files".to_string()
+            } else {
+                format!(
+                    "… {hidden} more {}",
+                    if hidden == 1 { "file" } else { "files" }
+                )
+            })
+            .on_click(move |_, _, cx| toggle_expanded(&weak, more.clone(), cx))
+            .into_any_element(),
+    )
+}
+
+/// The footer of an acceptance: how many files and how they changed, and
+/// "Copy result" (the text as the agent wrote it).
+fn accept_footer(call: &ToolCall, view: &AcceptView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let count = |kind: &str| view.changed.iter().filter(|c| c.kind == kind).count();
+    let n = view.changed.len();
+    let mut parts = vec![format!("{n} {}", if n == 1 { "file" } else { "files" })];
+    for kind in ["added", "modified", "deleted"] {
+        let k = count(kind);
+        if k > 0 {
+            parts.push(format!("{k} {kind}"));
+        }
+    }
+    let copy = call.output().to_owned();
+    h_flex()
+        .debug_selector(|| "accept-footer".into())
+        .w_full()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.dim)
+        .when(n > 0, |el| el.child(parts.join(" · ")))
+        .child(div().flex_1())
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("result-copy-{}", call.id)),
+                IconName::Copy,
+                "Copy result",
+            )
+            .xsmall()
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+            }),
+        )
+}
+
+/// Under the collapsed row of an acceptance that integrated nothing: why
+/// (the overlapping files, the refusal).
+pub(super) fn accept_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
+    let ResultView::Accept(view) = call.view() else {
+        return None;
+    };
+    Some(preview_row(&call.id, view.reason()?, rc))
 }
 
 /// The reply of a command as a card; `output` is its indented text (the

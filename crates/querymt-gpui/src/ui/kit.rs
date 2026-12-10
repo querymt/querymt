@@ -1200,6 +1200,35 @@ pub fn tone_chip(text: impl Into<SharedString>, fg: Hsla) -> Div {
         .child(text.into())
 }
 
+/// A file's change kind (`added`, `modified`, `deleted`, as the agent names
+/// it) as the letter source control panels mark files with, in its colour:
+/// `A` green, `M` amber, `D` red; another kind as its initial, dim.
+pub fn change_mark(kind: &str, p: &Palette) -> (SharedString, Hsla) {
+    match kind {
+        "added" => ("A".into(), p.success),
+        "modified" => ("M".into(), p.running),
+        "deleted" | "removed" => ("D".into(), p.danger),
+        other => (
+            other
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().collect::<String>())
+                .unwrap_or_default()
+                .into(),
+            p.dim,
+        ),
+    }
+}
+
+/// A path cut before its file name: the folder (with its slash, empty at
+/// the root) and the name. Lists show the folder dim and the name bright.
+pub fn split_path(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(at) => (&path[..=at], &path[at + 1..]),
+        None => ("", path),
+    }
+}
+
 /// [`chip`] with a leading icon: neutral metadata (fork, branch, machine).
 pub fn icon_chip(name: IconName, text: impl Into<SharedString>, p: &Palette) -> Div {
     h_flex()

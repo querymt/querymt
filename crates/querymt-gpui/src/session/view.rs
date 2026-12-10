@@ -236,6 +236,38 @@ impl SessionView {
         self.history_before = f.history_before;
         self.undo_stack = f.undo_stack;
         self.pending_inputs = f.pending_inputs;
+        self.refresh_delegations();
+    }
+
+    /// [`SessionView::delegations`] from the core's subagents, replaced only
+    /// when it changed (rows key on it).
+    fn refresh_delegations(&mut self) {
+        let subagents = &self.proj.core.header().subagents;
+        if subagents.is_empty() && self.delegations.is_empty() {
+            return;
+        }
+        let fresh: HashMap<String, super::accept::DelegationRef> = subagents
+            .iter()
+            .filter_map(|s| {
+                let id = s
+                    .meta
+                    .as_ref()?
+                    .get("querymt")?
+                    .get("delegationId")?
+                    .as_str()?;
+                Some((
+                    id.to_owned(),
+                    super::accept::DelegationRef {
+                        agent: s.title.clone().filter(|t| !t.is_empty()),
+                        objective: s.description.clone().filter(|d| !d.is_empty()),
+                        child_session: s.session_id.clone(),
+                    },
+                ))
+            })
+            .collect();
+        if *self.delegations != fresh {
+            self.delegations = std::sync::Arc::new(fresh);
+        }
     }
 
     /// The context shown: the core's measurement, else the last measured
@@ -726,6 +758,7 @@ impl SessionView {
             after_load_notice: None,
             access: self.access.clone(),
             remote_link: self.remote_link.clone(),
+            delegations: self.delegations.clone(),
             queue: Vec::new(),
             hydrating: false,
             flush_scheduled: false,
