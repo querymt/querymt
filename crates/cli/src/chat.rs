@@ -140,6 +140,18 @@ impl CliStreamState {
     }
 }
 
+/// The usage log line. `input_tokens` counts only the prompt tokens a
+/// provider processed; `cache_read` the ones it reused, so the prompt size is
+/// their sum.
+fn format_usage_line(usage: &querymt::Usage) -> String {
+    let prompt = usage.input_tokens.saturating_add(usage.cache_read);
+    let mut line = format!("Tokens usage (in/out): {}/{}", prompt, usage.output_tokens);
+    if usage.cache_read > 0 {
+        line.push_str(&format!(" ({} cached)", usage.cache_read));
+    }
+    line
+}
+
 async fn unified_chat(
     messages: &[ChatMessage],
     provider: &dyn LLMProvider,
@@ -232,11 +244,7 @@ pub async fn handle_any_response(
                 }
 
                 if let Some(usage) = resp.usage.clone() {
-                    log::info!(
-                        "Tokens usage (in/out): {}/{}",
-                        usage.input_tokens,
-                        usage.output_tokens
-                    );
+                    log::info!("{}", format_usage_line(&usage));
                 }
                 (resp, true)
             }
@@ -435,6 +443,30 @@ mod tests {
         ChatMessageItem, ChatMessagePart, ChatOutputItem, ChatOutputStatus, ChatReasoningItem,
         ChatReasoningPart, ChatRole, FinishReason, ReasoningPartKind,
     };
+
+    #[test]
+    fn usage_line_counts_reused_prompt_tokens() {
+        let usage = querymt::Usage {
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_read: 8000,
+            ..Default::default()
+        };
+        assert_eq!(
+            format_usage_line(&usage),
+            "Tokens usage (in/out): 8100/10 (8000 cached)"
+        );
+    }
+
+    #[test]
+    fn usage_line_without_reuse_shows_the_processed_count() {
+        let usage = querymt::Usage {
+            input_tokens: 100,
+            output_tokens: 10,
+            ..Default::default()
+        };
+        assert_eq!(format_usage_line(&usage), "Tokens usage (in/out): 100/10");
+    }
 
     fn message(text: &str) -> ChatOutputItem {
         ChatOutputItem::Message(ChatMessageItem {

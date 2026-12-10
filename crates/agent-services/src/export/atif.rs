@@ -430,10 +430,14 @@ impl ATIFBuilder {
                     "reasons": a.reasons,
                 }})
             });
+            // `querymt::Usage` splits the prompt into processed tokens
+            // (`input_tokens`) and reused ones (`cache_read`). ATIF's
+            // `prompt_tokens` is the whole prompt, and `cached_tokens` the
+            // part of it that was served from a cache.
             let m = AtifMetrics {
-                prompt_tokens: Some(u.input_tokens),
+                prompt_tokens: Some(u.input_tokens.saturating_add(u.cache_read)),
                 completion_tokens: Some(u.output_tokens),
-                cached_tokens: None,
+                cached_tokens: Some(u.cache_read),
                 cost_usd: turn.cost_usd,
                 prompt_token_ids: None,
                 completion_token_ids: None,
@@ -442,6 +446,7 @@ impl ATIFBuilder {
             };
             self.total_prompt_tokens += m.prompt_tokens.unwrap_or(0);
             self.total_completion_tokens += m.completion_tokens.unwrap_or(0);
+            self.total_cached_tokens += m.cached_tokens.unwrap_or(0);
             m
         });
 
@@ -954,6 +959,55 @@ mod tests {
         // Legacy request end: no accounting basis, so no dollar total.
         assert_eq!(metrics.total_cost_usd, None);
         assert_eq!(atif.steps[0].metrics.as_ref().unwrap().cost_usd, None);
+    }
+
+    #[test]
+    fn prompt_tokens_include_cache_read_and_cached_tokens_report_it() {
+        let usage = |input_tokens, cache_read| querymt::Usage {
+            input_tokens,
+            output_tokens: 10,
+            cache_read,
+            ..Default::default()
+        };
+        let request_end = |seq, usage| {
+            ev(
+                seq,
+                AgentEventKind::LlmRequestEnd {
+                    usage: Some(usage),
+                    tool_calls: 0,
+                    finish_reason: None,
+                    cost_usd: None,
+                    cumulative_cost_usd: None,
+                    context_tokens: 0,
+                    metrics: querymt_agent_core::events::ExecutionMetrics { steps: 1, turns: 1 },
+                    accounting: None,
+                    prefix_change: None,
+                    idle_secs: None,
+                },
+            )
+        };
+        let events = vec![
+            ev(1, AgentEventKind::LlmRequestStart { message_count: 1 }),
+            request_end(2, usage(100, 8000)),
+            ev(3, AgentEventKind::LlmRequestStart { message_count: 1 }),
+            request_end(4, usage(50, 0)),
+        ];
+        let json = export(&events);
+
+        let steps = json["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 2);
+        // Processed 100 + reused 8000 = a prompt of 8100, 8000 of it cached.
+        assert_eq!(steps[0]["metrics"]["prompt_tokens"], 8100);
+        assert_eq!(steps[0]["metrics"]["cached_tokens"], 8000);
+        assert_eq!(steps[0]["metrics"]["completion_tokens"], 10);
+        // Nothing reused: the prompt is the processed count.
+        assert_eq!(steps[1]["metrics"]["prompt_tokens"], 50);
+        assert_eq!(steps[1]["metrics"]["cached_tokens"], 0);
+
+        let total = &json["final_metrics"];
+        assert_eq!(total["total_prompt_tokens"], 8150);
+        assert_eq!(total["total_cached_tokens"], 8000);
+        assert_eq!(total["total_completion_tokens"], 20);
     }
 
     // ── Shared-ledger accounting ───────────────────────────────────────────

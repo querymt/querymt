@@ -44,10 +44,7 @@ A kept context is the context, the tokens it holds (prompt and generated), its c
 ```mermaid
 flowchart TD
     A[Tokenize the prompt] --> B[n = tokens shared with the kept tokens]
-    B --> C{n covers the whole prompt?}
-    C -- yes --> D[n = n - 1]
-    C -- no --> E
-    D --> E[Plan reuse: port of get_reuse]
+    B --> E[Plan reuse: port of get_reuse, told whether the prompt has new tokens]
     E --> F{Live state usable?}
     F -- yes --> I
     F -- no --> G{Checkpoint at or before n?}
@@ -55,10 +52,15 @@ flowchart TD
     G -- no --> J[Clear the context, n = 0]
     H --> I[Drop checkpoints that cover unshared tokens]
     J --> I
-    I --> K[Remove positions from n on, cut the kept tokens to n]
+    I --> C{n covers the whole prompt?}
+    C -- yes --> D[n = n - 1]
+    C -- no --> K
+    D --> K[Remove positions from n on, cut the kept tokens to n]
     K --> L[Decode the remaining tokens, taking checkpoints]
     L --> M[Generate, appending each kept token]
 ```
+
+The order is the vendored server's: the plan sees the shared prefix and whether the prompt has new tokens, and the position is reduced by one after it (`[TAG_PROMPT_LOGITS]`). Where the server aborts the process (a removal the memory refuses, a checkpoint that cannot be restored), the provider clears the context, the kept tokens and the checkpoints and processes the whole prompt.
 
 *Alternative: a cheaper rule ("keep the context, drop everything after the common prefix").* It fails on the models in use: a hybrid model's recurrent state cannot be cut back, so the removal is refused and nothing would be reused.
 
@@ -66,7 +68,7 @@ flowchart TD
 
 `plan_reuse(n_prefix, has_new_tokens, n_swa, pos_min, checkpoints)` is a line-for-line port of `server_prompt::get_reuse`, including its sliding-window threshold and the rule that a checkpoint must leave at least one token to process. Checkpoint bookkeeping (create, drop when too close, drop when invalid) is ported the same way from `create_checkpoint` and the loop that erases invalidated checkpoints, with the server's minimum step of 8,192 tokens as a constant.
 
-The steps of D1 run against a trait with the few operations they need (remove a position range, minimum position, save and restore the partial state, decode a batch). `LlamaContext` implements it. A fake implements it for tests: it records calls, holds a token list, and refuses to remove a range when it is set up as "cannot rewind". Scenario tests then run the production preparation code without weights.
+The steps of D1 run against a trait with the few operations they need (remove a position range, minimum position, save and restore the partial state, decode a batch). The saved state is an associated type of the trait: `LlamaContext` uses the fork's opaque `SeqState`, so the provider needs no `unsafe`; the fake uses bytes; the speculative pair of D11 uses a struct of its parts. `LlamaContext` implements it. A fake implements it for tests: it records calls, holds a token list, and refuses to remove a range when it is set up as "cannot rewind". Scenario tests then run the production preparation code without weights.
 
 *Alternative: test only with real models.* Those tests cannot run in CI and would leave the decision logic, where a mistake gives plausible but wrong text, without coverage.
 
@@ -91,6 +93,8 @@ Sampling is unchanged: samplers are built per request from the request's options
 
 When a kept context is created the provider asks, once, whether it can drop the end of a sequence, through a new wrapper of `common_context_can_seq_rm`, and reads the model's sliding-window size through a new wrapper of `llama_model_n_swa`. Checkpoints are taken when the answer is "whole sequences only" or "bounded", or when the window is non-zero and `swa_full` is off. This is the server's `do_checkpoint` condition.
 
+Confirmed live (task 1.2): on a `qwen35` model the fork test `can_seq_rm_reports_the_model_memory_kind` printed `can_seq_rm = WholeSequencesOnly, is_hybrid = true, is_recurrent = false, n_swa = 0`, the expected answer.
+
 *Alternative: infer it from `is_recurrent` and `is_hybrid`.* It would work for today's models but diverges from the server as soon as a new memory type appears.
 
 ### D6. Checkpoints are placed at the prompt tail
@@ -107,7 +111,7 @@ Sampling options, `max_tokens` and `reasoning_effort` are not in the key.
 
 ### D8. A request that cannot reuse releases the kept context first
 
-Requests with media, with `backend_sampling = true`, with `cache_prompt = false`, and (until step 2) with speculative decoding run their existing code on the worker after the kept context is dropped. The fit measures memory for one context (`provider.rs` `GenerationGate`), so creating a second one beside the kept one could exhaust device memory.
+Requests with media, with `backend_sampling = true`, with `cache_prompt = false`, and (until step 2) with speculative decoding run their existing code after the kept context is dropped by a job on the worker. They run on the request's own thread, because their media inputs are borrowed and cannot move into a worker job; on a fitted model the `GenerationGate` they hold keeps any other request from creating a kept context until they end. On an unfitted model whose worker is busy the kept context belongs to the request running there and is left alone (see D3). The fit measures memory for one context (`provider.rs` `GenerationGate`), so creating a second one beside the kept one could exhaust device memory.
 
 ### D9. Usage follows the `Usage` contract
 
@@ -115,7 +119,7 @@ Requests with media, with `backend_sampling = true`, with `cache_prompt = false`
 
 ### D10. The consumer is checked between prompt batches
 
-The preparation path checks `tx.is_closed()` before each prompt batch. The kept tokens are extended after each batch that decoded, so a stopped request leaves a state that matches its tokens. A decode or generation error drops the kept context, because its state is unknown.
+The preparation path checks `tx.is_closed()` before each prompt batch. The kept tokens are extended after each batch that decoded, so a stopped request leaves a state that matches its tokens. A decode or generation error drops the kept context, because its state is unknown. A request refused before it touches the context (`LLMError::InvalidRequest`, such as a prompt that does not fit) leaves it as it is.
 
 With `n_batch = 4096` a batch of a 27B model takes tens of seconds, so this shortens a cancel but does not make it immediate.
 
@@ -123,12 +127,19 @@ With `n_batch = 4096` a batch of a 27B model takes tens of seconds, so this shor
 
 Step 2 keeps the `llama_cpp_2::speculative::MtpSpeculative`, which owns the target and the draft context. The server keeps one speculative object for all requests in the same way.
 
-- A checkpoint holds the target's partial state, the draft's partial state and the speculative state bytes, as the server's `common_prompt_checkpoint` does (`data_tgt`, `data_dft`, `data_spec`).
+- A checkpoint holds the target's partial state, the draft's partial state and the speculative state, as the server's `common_prompt_checkpoint` does (`data_tgt`, `data_dft`, `data_spec`); in the provider it is a struct of the fork's state types (the `ContextOps::State` of the pair, see D2).
 - Restoring sets all three, then removes later positions from both contexts. If the draft cannot be restored, both contexts are cleared and the whole prompt is processed.
 - Prompt batches are decoded with an output at every position and passed to `MtpSpeculative::process`, as `run_mtp` does today, then `begin` is called with the full prompt.
-- At the end of a run both contexts are cut back to the last committed position, with the `clear_from` that `run_mtp` already uses for rejected drafts, and the kept tokens are the committed ones.
+- At the end of a run both contexts are cut back to the last committed position, with the `clear_from` that `run_mtp` already uses for rejected drafts, and the kept tokens are the committed ones. When a context refuses the cut, the kept pair's state is dropped.
+- The worker's slot holds either a target-only kept context or the kept pair, never both (`slot.rs` `ModelSlot`): asking for one releases the other, so a request that switches speculative decoding on or off starts from an empty context. The pair is composed over the context trait of D2 (`pair.rs`), so the preparation steps of D1 run unchanged. When the draft or the speculative state cannot be saved, no checkpoint is taken (never a target-only one).
+- The global backend lock is held while the pair is created, not for the whole run, so a kept pair does not hold it between requests.
 
 The fork gains `MtpSpeculative::state` and `set_state` over `common_speculative_get_state` and `common_speculative_set_state`. The first task of step 2 checks on the 27B recipe what that state holds for MTP and that `begin` can start a second request on the same object. If it cannot, the fork gets a way to take the two contexts back out of an `MtpSpeculative`, and the provider rebuilds the object around the kept contexts for each request; the rest of the design is unchanged.
+
+Live findings (user's manual runs, tasks 6.1, 6.2 and 7.4):
+
+- `begin` can start a second request on the same `MtpSpeculative`: the fork test `state_round_trips_and_begin_restarts` passed with an MTP model. The primary form of D11 holds and the take-back fallback is not needed.
+- What `common_speculative_get_state` returns for MTP was not recorded on its own, so task 6.1 stays open on that point. In the live speculative conversation the pair's checkpoints were taken, so the draft and the speculative state can be saved; target, draft and speculative state together came to 171,145,512 bytes per checkpoint (three checkpoints, at 465, 977 and 999 tokens).
 
 ### D12. Options are named after the server's flags
 
@@ -139,7 +150,8 @@ The fork gains `MtpSpeculative::state` and `set_state` over `common_speculative_
 - **A stale state gives plausible but wrong text.** → The decision logic is a port, covered by scenario tests on the fake (D2); the requirement "The context holds exactly the prompt before generation" is asserted on the fake's token list; live checks compare a greedy run with and without the cache; `cache_prompt = false` is the way out.
 - **Replies are not bit-identical to a full run.** The server's README says logits can differ between batch sizes. → Live checks report differences in the first 64 greedy tokens; they are recorded, and a difference is investigated before the step is called done.
 - **Memory stays allocated between requests.** → It is one context, the amount the fit already budgets; documented with the option that turns it off. An idle release is left out until its need is measured.
-- **Checkpoint size is unknown for these models.** → The first live task records the bytes per checkpoint for both recipe models; `ctx_checkpoints` bounds the count; the total is logged at debug level.
+- **Checkpoint size is unknown for these models.** → The first live task records the bytes per checkpoint for both recipe models; `ctx_checkpoints` bounds the count; the total is logged at debug level. Measured so far for one MTP pair only (see Open Questions).
+- **Checkpoints can add up to gigabytes.** One measured MTP pair checkpoint (target, draft and speculative state) is 171,145,512 bytes, about 171 MB. At the default of `ctx_checkpoints = 32` that is about 5.5 GB (32 x 171,145,512 = 5,476,656,384 bytes, 5.1 GiB). This is measured only for that pair on that model, not for other models or for target-only contexts. The default of 32 may need a lower documented advice; `ctx_checkpoints` bounds the total.
 - **Another request on the same model replaces the kept tokens** (a second session, a delegate, a title request). → It keeps the shared system prompt and tools when they match. More slots are a non-goal until measured.
 - **A template that prints the time changes the prompt start.** → Nothing is reused when it changes. The provider's `strftime_now` is only as fine-grained as the template's format string.
 - **The change depends on a new revision of the `llama-cpp-rs` fork.** → The fork additions are small, land first, and each step names its own.
@@ -152,4 +164,6 @@ No data or config migration. Reuse is on by default after the upgrade. To go bac
 ## Open Questions
 
 - How large is one checkpoint for a `qwen35` model at the recipes' context sizes, and is the default of 32 right for a 48 GB machine? Measured in the live task of step 1; the answer can change the documented advice, not the design.
+  - Status: not answered for the text path. The user's live runs of task 5.3 (`Qwen3.5-0.8B-Q5_K_M` and `Qwen3.5-9B-Q5_K_M`) passed but did not capture the checkpoint size. The user may rerun them to record it. The greedy-comparison line of those runs is also missing.
+  - Measured for one speculative pair (task 7.4, MTP model): 171,145,512 bytes per checkpoint (target, draft and speculative state together). 32 such checkpoints are about 5.5 GB (5,476,656,384 bytes). That is a measurement for that pair on that model only; whether 32 is right for a 48 GB machine, and what advice to document, stays open until the text-path size is known.
 - Is an idle release worth adding? Decided after the memory held between requests has been observed in use.

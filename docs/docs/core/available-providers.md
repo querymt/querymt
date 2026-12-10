@@ -480,6 +480,8 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 | `kv_cache_type_k` | string | KV cache key quantization: `"f16"`, `"q8_0"`, `"q4_0"` |
 | `kv_cache_type_v` | string | KV cache value quantization: `"f16"`, `"q8_0"`, `"q4_0"` |
 | `swa_full` | bool | Keep a full-size KV cache for sliding-window attention layers (default: `false`, as in `llama-cli`). `true` allows reusing older cached prompt prefixes but can run the GPU out of memory on long contexts (`Decode Error -3`) |
+| `cache_prompt` | bool | Keep a context between requests and process only the part of a prompt it does not already hold (`--cache-prompt`, default: `true`). `false` gives every request a context of its own that is freed afterwards. See [Prompt cache](#prompt-cache) |
+| `ctx_checkpoints` | integer | Most checkpoints kept with the kept context (`--ctx-checkpoints`, default: `32`, `0` keeps none). Models whose state cannot be rewound resume from a checkpoint. No effect with `cache_prompt = false` |
 | `fit` | bool | Fit the model to free device memory at load time, like `llama-server` and `llama-cli --fit` (default: on unless set to `false`). Always chooses `n_gpu_layers`, the tensor split and CPU-resident experts. Picks the context size only when `n_ctx` is unset; with `n_ctx` set it places the model so that context fits. Skipped when `n_gpu_layers`, a device placement option or a `speculative.model` sidecar model is set; `speculative` with bundled MTP tensors is fitted, and the fit counts the MTP draft context. The fit measures the model as configured (`shards`, `load_mode`, `lazy_mode`, `override_tensor`, `moe_cache_mib`) and keeps `override_tensor` entries: it may still reduce the context size, and when it would have to move layers it fails with a warning and the model loads with the overrides and llama.cpp's default offload. Loads take longer while the fit measures memory. Set `fit = false` for the previous behaviour (for bundled MTP models too) |
 | `fit_min_ctx` | integer | Smallest context `fit` may choose when `n_ctx` is unset (default: `4096`) |
 | `fit_margin_mib` | integer | Memory in MiB `fit` leaves free on each device (default: `1024`). `fit` sizes the context of text requests; a request with images creates a larger one (`n_ubatch` = `n_batch`), so raise the margin when sending large images. With `n_ctx` unset the fitted size can take all free memory but this margin, measured once at load: set `n_ctx` or raise the margin on a machine that runs other heavy work |
@@ -619,6 +621,27 @@ lora = [{ path = "/models/style-lora.gguf", scale = 0.8 }]
 - The MTP draft model and the multimodal projector do not receive the adapter, so draft acceptance can drop with an adapter; output stays correct because the target verifies every draft token.
 - Activated LoRA (aLoRA) files are applied as plain LoRA, without invocation-token handling.
 - Adapter memory is not counted in the startup memory advisory.
+
+#### Prompt cache
+
+The provider keeps one context per loaded model between requests, together with the tokens it holds, and a request processes only the part of its prompt that the context does not hold. This is what `llama-server` does. Each agent step then pays for its new messages instead of the whole prompt (system prompt and tool definitions included).
+
+```toml
+[providers.config]
+model = "/models/base.gguf"
+cache_prompt = true
+ctx_checkpoints = 16
+```
+
+- Both options are named after the server's flags and have the same defaults: `cache_prompt = true`, `ctx_checkpoints = 32`. A value of another type fails configuration with an error naming the option. They are not recipe options.
+- Models whose state cannot be rewound (recurrent and hybrid models such as the `qwen35` family, and sliding-window models without `swa_full`) take checkpoints of that state while a prompt is processed, and a later request resumes from the newest checkpoint that its prompt shares. Without a usable checkpoint the whole prompt is processed. `ctx_checkpoints` limits how many are kept; each takes memory.
+- Usage reports reused tokens as `cache_read` and processed tokens as `input_tokens`. The prompt size is `input_tokens + cache_read`, as for other providers.
+- **Memory:** the context stays allocated while its model stays loaded, where it used to be freed after each request. It is the one context the memory fit already budgets. Set `cache_prompt = false` to free it after each request. Checkpoints come on top of it: one checkpoint of a speculative target and draft pair measured about 171 MB on one MTP model, so the default of 32 can hold about 5.5 GB for such a model (measured for that pair only; other models differ). Lower `ctx_checkpoints` to bound it.
+- One context is kept per model, shared by every session that uses the model. A request from another conversation reuses what its prompt shares with the kept tokens (for example the system prompt and tools) and replaces the rest. On a model loaded with `fit = false`, a request that arrives while another runs uses a context of its own and does not change the kept one.
+- Requests that carry images or audio, and requests with `backend_sampling = true`, are processed whole, and release the kept context first.
+- Changing the context options (`n_ctx`, batch sizes, threads, `flash_attention`, KV cache types, `swa_full`, an adapter or its `scale`) starts a new kept context.
+- A streaming text request whose consumer has gone stops between prompt batches; what was processed stays reusable. A request with images or audio processes its prompt whole.
+- Speculative decoding (`speculative`) reuses under the same rules. The kept context is then the target and the draft context together: both are checkpointed and restored together (a checkpoint also holds the speculative state), and when the draft state cannot be restored the whole prompt is processed for both. Draft tokens the target rejected are not kept. A request that switches `speculative` on or off, or changes its settings, releases the kept context and processes its whole prompt. Each checkpoint of a speculative model is larger, because it holds the draft state as well; `ctx_checkpoints` bounds the total.
 
 #### Tool-call grammars
 

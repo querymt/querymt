@@ -48,6 +48,8 @@ None. `llama-cpp-model-loading` and `llama-cpp-lora-adapters` keep their require
   - `src/mtp.rs` keeps its contexts in step 2.
 - `llama-cpp-2` (the `querymt/llama-cpp-rs` fork, git dependency of `qmt-llama-cpp`): new safe wrappers for the model's sliding-window size and for the "can part of a sequence be removed" probe in step 1, and for the speculative state in step 2. The dependency revision in `Cargo.lock` moves.
 - Provider wire shape: `Usage.input_tokens` and `Usage.cache_read` of llama.cpp responses change meaning as described above. No change to the Extism plugin contract, ACP payloads, the session database, Python bindings or typeshare types.
-- `querymt-agent-runtime` and `querymt-cli`: no code change expected. Both already read `cache_read`; the last task group checks that context-size displays use `input_tokens + cache_read`.
+- `querymt-agent-runtime`: no code change. Its consumers already read `cache_read` with `input_tokens` (task 5.2 lists them).
+- `querymt-cli` (`src/chat.rs`): the `Tokens usage (in/out)` log line now shows `input_tokens + cache_read` as the input, and the cached count when it is not zero. It read `input_tokens` alone.
+- `querymt-agent-services` (`src/export/atif.rs`): the ATIF export now writes `prompt_tokens = input_tokens + cache_read` and `cached_tokens = cache_read` per step, and `total_cached_tokens` sums them. It read `input_tokens` alone and left `cached_tokens` empty. This changes the numbers of exports of llama.cpp sessions made after this change; exports of other providers change only where they report `cache_read`.
 - `querymt-gpui`: no UI work.
 - Docs: `docs/docs/core/available-providers.md` (the two options, memory note). `CHANGELOG.md`: an "Unreleased" entry with both **BREAKING** notes.

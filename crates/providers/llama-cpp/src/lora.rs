@@ -478,6 +478,7 @@ mod tests {
             ("tools/prefill.rs", include_str!("tools/prefill.rs")),
             ("tools/sampler.rs", include_str!("tools/sampler.rs")),
             ("tools/streaming.rs", include_str!("tools/streaming.rs")),
+            ("text_context.rs", include_str!("text_context.rs")),
         ];
         let count = |file: &str, needle: &str| {
             sources
@@ -492,8 +493,13 @@ mod tests {
             let allowed = usize::from(*name == "mtp.rs");
             assert_eq!(direct, allowed, "{name} creates a context without LoRA");
         }
+        // The text paths no longer create contexts: they go through `acquire_text`
+        // (`text_context.rs`), the one place that creates a text context. What is left
+        // are the requests the prompt cache does not cover: multimodal and
+        // backend-sampling generation.
         assert_eq!(count("generation.rs", "new_target_context("), 2);
-        assert_eq!(count("tools/prefill.rs", "new_target_context("), 2);
+        assert_eq!(count("tools/prefill.rs", "new_target_context("), 1);
+        assert_eq!(count("text_context.rs", "new_target_context("), 1);
         assert_eq!(count("mtp.rs", "new_target_context("), 1);
 
         // Other source files must not create contexts either.
@@ -753,9 +759,18 @@ mod live_tests {
         let provider = LlamaCppProvider::new(config(&fx, Some(1.0))).unwrap();
         let empty = LoraSet::default();
         let last_logits = |models: Models<'_>, cfg: &LlamaCppConfig| {
-            let state = prefill_for_tool_generation(models, cfg, PROMPT, 4, MediaInputs::default())
-                .expect("prefill");
-            state.ctx.get_logits_ith(state.n_cur - 1).to_vec()
+            let mut state = prefill_for_tool_generation(
+                models,
+                cfg,
+                PROMPT,
+                4,
+                MediaInputs::default(),
+                None,
+                &|| false,
+            )
+            .expect("prefill");
+            let n_cur = state.n_cur;
+            state.holder.kept().ctx.get_logits_ith(n_cur - 1).to_vec()
         };
 
         let full = last_logits(provider.models(), &config(&fx, Some(1.0)));

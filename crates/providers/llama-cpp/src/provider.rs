@@ -12,10 +12,13 @@ use crate::memory::MemoryEstimate;
 use crate::multimodal::{MediaInputs, MultimodalContext};
 use crate::placement::{ResolvedPlacement, available_devices};
 use crate::response::LlamaCppChatResponse;
+use crate::slot::bypass_reason;
+use crate::text_context::{ModelEnv, ModelWorker, TargetSlot};
 use crate::tools::{
     apply_template_for_thinking, apply_template_with_tools, generate_streaming_with_tools,
     generate_with_tools, parse_tool_response,
 };
+use crate::worker::TryRunError;
 use async_trait::async_trait;
 use futures::channel::mpsc;
 use llama_cpp_2::model::LlamaModel;
@@ -264,6 +267,8 @@ pub(crate) struct CachedModel {
     pub fitted_n_ctx: Option<u32>,
     /// Present when the model was fitted; see [`GenerationGate`].
     pub generation_gate: Option<GenerationGate>,
+    /// Owns the kept context of this model; see [`ModelWorker`].
+    pub worker: Arc<ModelWorker>,
 }
 
 /// Whether MTP speculative decoding should use tensors bundled in the target GGUF.
@@ -859,10 +864,125 @@ pub(crate) struct LlamaCppProvider {
     pub(crate) loras: Arc<LoraSet>,
     /// Present when the model was fitted; see [`GenerationGate`].
     pub(crate) generation_gate: Option<GenerationGate>,
+    /// Owns the kept context of the model, shared with every provider built on it.
+    pub(crate) worker: Arc<ModelWorker>,
+}
+
+/// The job as the worker runs it: with the kept slot and without media (a request with
+/// media does not use the worker).
+fn on_worker<T, F>(
+    job: F,
+) -> impl for<'e> FnOnce(&mut TargetSlot<'e>, &'e ModelEnv) -> Result<T, LLMError> + Send + 'static
+where
+    T: Send + 'static,
+    F: for<'e, 'x> Fn(
+            Models<'e>,
+            Option<&mut TargetSlot<'e>>,
+            MediaInputs<'x>,
+        ) -> Result<T, LLMError>
+        + Send
+        + 'static,
+{
+    move |slot, env| job(env.models(), Some(slot), MediaInputs::default())
+}
+
+/// Everything a generation needs to run, either on the model's worker with the kept
+/// context or in a context of its own. Cheap to clone; moves into request threads.
+#[derive(Clone)]
+pub(crate) struct Dispatcher {
+    model: Arc<LlamaModel>,
+    mtp_model: Option<Arc<LlamaModel>>,
+    loras: Arc<LoraSet>,
+    gate: Option<GenerationGate>,
+    worker: Arc<ModelWorker>,
+}
+
+impl Dispatcher {
+    fn models(&self) -> Models<'_> {
+        Models {
+            target: &self.model,
+            draft: self.mtp_model.as_ref(),
+            loras: &self.loras,
+        }
+    }
+
+    /// Release the kept context before a request that cannot use it creates its own,
+    /// so the provider never holds two contexts for one request (design D8). On an
+    /// unfitted model whose worker is busy the kept context is left alone.
+    fn release_kept(&self) {
+        let Some(worker) = self.worker.peek() else {
+            return;
+        };
+        if self.gate.is_some() {
+            let _ = worker.run(|slot, _| {
+                slot.release();
+            });
+        } else if let Err(TryRunError::Busy(_) | TryRunError::Gone) = worker.try_run(|slot, _| {
+            slot.release();
+        }) {
+            log::debug!("the kept context is busy, it is left as it is");
+        }
+    }
+
+    /// Run `job`: on the model's worker with the kept context when the request can use
+    /// it, otherwise in a context of its own (after the kept one is released). A request
+    /// that finds the worker busy on an unfitted model runs at once in its own context
+    /// and does not touch the kept one. The caller holds the generation gate.
+    pub(crate) fn dispatch<T: Send + 'static>(
+        &self,
+        cfg: &LlamaCppConfig,
+        media: MediaInputs<'_>,
+        job: impl for<'e, 'x> Fn(
+            Models<'e>,
+            Option<&mut TargetSlot<'e>>,
+            MediaInputs<'x>,
+        ) -> Result<T, LLMError>
+        + Clone
+        + Send
+        + 'static,
+    ) -> Result<T, LLMError> {
+        if let Some(why) = bypass_reason(cfg, !media.bitmaps.is_empty()) {
+            log::debug!("request does not use the kept context: {why:?}");
+            self.release_kept();
+            return job(self.models(), None, media);
+        }
+        let Ok(worker) = self.worker.get() else {
+            return job(self.models(), None, media);
+        };
+        let on_worker_job = job.clone();
+        let wrapped = on_worker(on_worker_job);
+        if self.gate.is_some() {
+            // Fitted: the gate already makes requests wait their turn.
+            worker.run(wrapped).unwrap_or_else(|_| {
+                Err(LLMError::ProviderError(
+                    "the llama.cpp worker stopped".into(),
+                ))
+            })
+        } else {
+            match worker.try_run(wrapped) {
+                Ok(result) => result,
+                Err(TryRunError::Busy(_)) => job(self.models(), None, media),
+                Err(TryRunError::Gone) => Err(LLMError::ProviderError(
+                    "the llama.cpp worker stopped".into(),
+                )),
+            }
+        }
+    }
 }
 
 impl LlamaCppProvider {
+    pub(crate) fn dispatcher(&self) -> Dispatcher {
+        Dispatcher {
+            model: Arc::clone(&self.model),
+            mtp_model: self.mtp_model.clone(),
+            loras: Arc::clone(&self.loras),
+            gate: self.generation_gate.clone(),
+            worker: Arc::clone(&self.worker),
+        }
+    }
+
     /// Borrowed view of the target model, optional draft model and adapters.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn models(&self) -> Models<'_> {
         Models {
             target: &self.model,
@@ -1066,9 +1186,19 @@ impl LlamaCppProvider {
                 mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
                 loras: Arc::clone(&cached.loras),
                 generation_gate: cached.generation_gate.clone(),
+                worker: Arc::clone(&cached.worker),
             });
         }
+        let replaced_worker = guard.as_ref().map(|cached| Arc::clone(&cached.worker));
         drop(guard);
+        // Another model replaces the cached one: free its kept context now, so it does not
+        // hold device memory while the new model is fitted and loaded. A request still
+        // running on it keeps its context.
+        if let Some(worker) = replaced_worker.and_then(|w| w.peek()) {
+            let _ = worker.try_run(|slot, _| {
+                slot.release();
+            });
+        }
 
         let model_path = key.model_path.as_path();
         if !model_path.exists() {
@@ -1103,6 +1233,17 @@ impl LlamaCppProvider {
         // A model configured for a fit is gated even when the fit found nothing: it is loaded
         // with default offload, and concurrent contexts would each claim the free memory.
         let generation_gate = key.is_fitted().then(GenerationGate::default);
+        let worker = {
+            let (model, mtp_model, loras) =
+                (Arc::clone(&model), mtp_model.clone(), Arc::clone(&loras));
+            Arc::new(ModelWorker::new("llama-cpp-kept-context", move || {
+                ModelEnv {
+                    model: Arc::clone(&model),
+                    mtp_model: mtp_model.clone(),
+                    loras: Arc::clone(&loras),
+                }
+            }))
+        };
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(CachedModel {
             key,
@@ -1112,6 +1253,7 @@ impl LlamaCppProvider {
             loras: Arc::clone(&loras),
             fitted_n_ctx,
             generation_gate: generation_gate.clone(),
+            worker: Arc::clone(&worker),
         });
 
         let provider = Self {
@@ -1121,6 +1263,7 @@ impl LlamaCppProvider {
             mtp_model,
             loras,
             generation_gate,
+            worker,
         };
         Self::log_memory_advisory(&provider, fit_applied, &placement);
         Ok(provider)
@@ -1226,14 +1369,20 @@ impl ChatProvider for LlamaCppProvider {
         {
             let template_result =
                 apply_template_with_tools(&self.model, &cfg, messages, tools, media_marker)?;
-            let generated = generate_with_tools(
-                self.models(),
-                &cfg,
-                &template_result,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            let (job_cfg, job_template) = (cfg.clone(), template_result.clone());
+            let generated =
+                self.dispatcher()
+                    .dispatch(&cfg, media_inputs, move |models, slot, media| {
+                        generate_with_tools(
+                            models,
+                            &job_cfg,
+                            &job_template,
+                            max_tokens,
+                            None,
+                            media,
+                            slot,
+                        )
+                    })?;
             let (content, thinking, tool_calls, _) =
                 parse_tool_response(&template_result, &generated.text)?;
             let finish_reason = generated
@@ -1255,14 +1404,20 @@ impl ChatProvider for LlamaCppProvider {
         if cfg.json_schema.is_some() {
             let template_result =
                 apply_template_for_thinking(&self.model, &cfg, messages, media_marker)?;
-            let generated = generate_with_tools(
-                self.models(),
-                &cfg,
-                &template_result,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            let (job_cfg, job_template) = (cfg.clone(), template_result.clone());
+            let generated =
+                self.dispatcher()
+                    .dispatch(&cfg, media_inputs, move |models, slot, media| {
+                        generate_with_tools(
+                            models,
+                            &job_cfg,
+                            &job_template,
+                            max_tokens,
+                            None,
+                            media,
+                            slot,
+                        )
+                    })?;
             let (content, thinking, _tool_calls, _) =
                 parse_tool_response(&template_result, &generated.text)?;
             let finish_reason = generated.termination.finish_reason(false);
@@ -1280,7 +1435,14 @@ impl ChatProvider for LlamaCppProvider {
         let (prompt, used_chat_template) = build_prompt(&self.model, &cfg, messages, media_marker)?;
 
         // Call unified generate() with optional multimodal params
-        let mut generated = generate(self.models(), &cfg, &prompt, max_tokens, None, media_inputs)?;
+        let dispatcher = self.dispatcher();
+        let run = |prompt: String| {
+            let job_cfg = cfg.clone();
+            dispatcher.dispatch(&cfg, media_inputs, move |models, slot, media| {
+                generate(models, &job_cfg, &prompt, max_tokens, None, media, slot)
+            })
+        };
+        let mut generated = run(prompt.clone())?;
         // Retry alternate prompt formats only when the model ended immediately.
         if generated.text.trim().is_empty()
             && generated.termination == crate::response::GenerationTermination::Eog
@@ -1289,27 +1451,13 @@ impl ChatProvider for LlamaCppProvider {
         {
             let (fallback_prompt, _) =
                 build_prompt_with(&self.model, &cfg, messages, false, media_marker)?;
-            generated = generate(
-                self.models(),
-                &cfg,
-                &fallback_prompt,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            generated = run(fallback_prompt)?;
         }
         if generated.text.trim().is_empty()
             && generated.termination == crate::response::GenerationTermination::Eog
         {
             let raw_prompt = build_raw_prompt(&cfg, messages)?;
-            generated = generate(
-                self.models(),
-                &cfg,
-                &raw_prompt,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            generated = run(raw_prompt)?;
         }
         let reasoning_format = crate::common_chat::ReasoningFormat::detect(&prompt);
         let parsed = crate::chat_format::parse_assistant_format_with_state(
@@ -1370,10 +1518,7 @@ impl ChatProvider for LlamaCppProvider {
         {
             let template_result =
                 apply_template_with_tools(&self.model, &cfg, messages, tools, media_marker)?;
-            let cfg = cfg;
-            let model = Arc::clone(&self.model);
-            let mtp_model = self.mtp_model.clone();
-            let loras = Arc::clone(&self.loras);
+            let dispatcher = self.dispatcher();
             let gate = self.generation_gate.clone();
             let multimodal = if bitmaps.is_empty() {
                 None
@@ -1383,20 +1528,25 @@ impl ChatProvider for LlamaCppProvider {
 
             thread::spawn(move || {
                 let _turn = hold_generation(gate.as_deref());
-                match generate_streaming_with_tools(
-                    Models {
-                        target: &model,
-                        draft: mtp_model.as_ref(),
-                        loras: &loras,
-                    },
+                let job_cfg = cfg.clone();
+                let job_tx = tx.clone();
+                match dispatcher.dispatch(
                     &cfg,
-                    &template_result,
-                    max_tokens,
-                    None,
-                    &tx,
                     MediaInputs {
                         ctx: multimodal.as_deref(),
                         bitmaps: &bitmaps,
+                    },
+                    move |models, slot, media| {
+                        generate_streaming_with_tools(
+                            models,
+                            &job_cfg,
+                            &template_result,
+                            max_tokens,
+                            None,
+                            &job_tx,
+                            media,
+                            slot,
+                        )
                     },
                 ) {
                     Ok((usage, termination, has_tool_calls)) => {
@@ -1420,10 +1570,7 @@ impl ChatProvider for LlamaCppProvider {
         // streaming, which would leak <think> tags to the UI.
         let thinking_template =
             apply_template_for_thinking(&self.model, &cfg, messages, media_marker)?;
-        let cfg = cfg;
-        let model = Arc::clone(&self.model);
-        let mtp_model = self.mtp_model.clone();
-        let loras = Arc::clone(&self.loras);
+        let dispatcher = self.dispatcher();
         let gate = self.generation_gate.clone();
         let multimodal = if bitmaps.is_empty() {
             None
@@ -1433,20 +1580,25 @@ impl ChatProvider for LlamaCppProvider {
 
         thread::spawn(move || {
             let _turn = hold_generation(gate.as_deref());
-            match generate_streaming_with_thinking(
-                Models {
-                    target: &model,
-                    draft: mtp_model.as_ref(),
-                    loras: &loras,
-                },
+            let job_cfg = cfg.clone();
+            let job_tx = tx.clone();
+            match dispatcher.dispatch(
                 &cfg,
-                &thinking_template,
-                max_tokens,
-                None,
-                &tx,
                 MediaInputs {
                     ctx: multimodal.as_deref(),
                     bitmaps: &bitmaps,
+                },
+                move |models, slot, media| {
+                    generate_streaming_with_thinking(
+                        models,
+                        &job_cfg,
+                        &thinking_template,
+                        max_tokens,
+                        None,
+                        &job_tx,
+                        media,
+                        slot,
+                    )
                 },
             ) {
                 Ok((usage, termination)) => {
@@ -1480,13 +1632,22 @@ impl CompletionProvider for LlamaCppProvider {
             .unwrap_or(DEFAULT_MAX_TOKENS);
         // Completions are text-only, no multimodal support
         let _turn = hold_generation(self.generation_gate.as_deref());
-        let generated = generate(
-            self.models(),
+        let (job_cfg, prompt, temperature) =
+            (self.cfg.clone(), req.prompt.clone(), req.temperature);
+        let generated = self.dispatcher().dispatch(
             &self.cfg,
-            &req.prompt,
-            max_tokens,
-            req.temperature,
             MediaInputs::default(),
+            move |models, slot, media| {
+                generate(
+                    models,
+                    &job_cfg,
+                    &prompt,
+                    max_tokens,
+                    temperature,
+                    media,
+                    slot,
+                )
+            },
         )?;
         Ok(CompletionResponse {
             text: generated.text,

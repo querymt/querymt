@@ -2,6 +2,7 @@ use querymt::chat::ReasoningEffort;
 use querymt::chat::{GenerationOptions, StructuredOutputFormat};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Default maximum tokens to generate when not specified.
 pub(crate) const DEFAULT_MAX_TOKENS: u32 = 256;
@@ -335,6 +336,78 @@ pub struct LlamaCppConfig {
     /// uploaded (llama.cpp `--moe-cache-cpu-share`). Unset keeps llama.cpp's
     /// default. Experimental upstream.
     pub moe_cache_cpu_share: Option<f32>,
+    /// Keep a context between requests and reuse the part of the prompt it
+    /// already holds (llama.cpp `--cache-prompt`). Defaults to `true`. With
+    /// `false` every request processes its whole prompt in a context of its
+    /// own that is freed when the request ends.
+    ///
+    /// With `true` one context per loaded model stays allocated, together with
+    /// its checkpoints, for as long as the model stays loaded. Requests with
+    /// images or audio, and requests with `backend_sampling = true`, are
+    /// processed whole.
+    #[serde(default, deserialize_with = "deserialize_cache_prompt")]
+    #[schemars(with = "Option<bool>")]
+    pub cache_prompt: Option<bool>,
+    /// Largest number of checkpoints kept with the kept context (llama.cpp
+    /// `--ctx-checkpoints`). Defaults to `32`; `0` keeps none. Models whose
+    /// state cannot be rewound (recurrent, hybrid and sliding-window models)
+    /// resume from a checkpoint; without one they process the whole prompt.
+    /// Each checkpoint takes memory. No effect when `cache_prompt` is `false`.
+    #[serde(default, deserialize_with = "deserialize_ctx_checkpoints")]
+    #[schemars(with = "Option<u32>")]
+    pub ctx_checkpoints: Option<u32>,
+}
+
+/// The default of `cache_prompt`, as in llama.cpp's server.
+pub(crate) const DEFAULT_CACHE_PROMPT: bool = true;
+/// The default of `ctx_checkpoints`, as in llama.cpp's server.
+pub(crate) const DEFAULT_CTX_CHECKPOINTS: u32 = 32;
+
+impl LlamaCppConfig {
+    /// Whether a context is kept between requests.
+    pub(crate) fn cache_prompt_enabled(&self) -> bool {
+        self.cache_prompt.unwrap_or(DEFAULT_CACHE_PROMPT)
+    }
+
+    /// The largest number of checkpoints kept.
+    pub(crate) fn ctx_checkpoint_limit(&self) -> u32 {
+        self.ctx_checkpoints.unwrap_or(DEFAULT_CTX_CHECKPOINTS)
+    }
+}
+
+/// Reads `cache_prompt`, naming the option in the error when it is not a boolean.
+fn deserialize_cache_prompt<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(value)),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "invalid cache_prompt `{other}`: expected a boolean"
+        ))),
+    }
+}
+
+/// Reads `ctx_checkpoints`, naming the option in the error when it is not a
+/// non-negative integer.
+fn deserialize_ctx_checkpoints<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u32>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                serde::de::Error::custom(format!(
+                    "invalid ctx_checkpoints `{number}`: expected a non-negative integer"
+                ))
+            }),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "invalid ctx_checkpoints `{other}`: expected a non-negative integer"
+        ))),
+    }
 }
 
 /// How llama.cpp reads the model file. See [`LlamaCppConfig::load_mode`].
@@ -1429,6 +1502,85 @@ moe_cache_mib = 3000
         assert_eq!(cfg.fit, Some(true));
         assert_eq!(cfg.fit_min_ctx, Some(8192));
         assert_eq!(cfg.fit_margin_mib, Some(2048));
+    }
+
+    fn parse_toml(config: &str) -> Result<LlamaCppConfig, toml::de::Error> {
+        toml::from_str(&format!("model = \"m.gguf\"\n{config}"))
+    }
+
+    /// reuse / Prompt cache value is not a boolean
+    #[test]
+    fn prompt_cache_value_is_not_a_boolean() {
+        let err = parse_toml("cache_prompt = \"yes\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cache_prompt"), "{err}");
+        let err = serde_json::from_str::<LlamaCppConfig>(r#"{"model": "m", "cache_prompt": 1}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cache_prompt"), "{err}");
+        // The default is on.
+        let cfg = parse_toml("").unwrap();
+        assert_eq!(cfg.cache_prompt, None);
+        assert!(cfg.cache_prompt_enabled());
+    }
+
+    /// reuse / Checkpoint limit default
+    #[test]
+    fn checkpoint_limit_default() {
+        let cfg = parse_toml("").unwrap();
+        assert_eq!(cfg.ctx_checkpoints, None);
+        assert_eq!(cfg.ctx_checkpoint_limit(), 32);
+    }
+
+    /// reuse / Checkpoint limit is not a non-negative integer
+    #[test]
+    fn checkpoint_limit_is_not_a_non_negative_integer() {
+        for value in ["-1", "\"many\"", "1.5", "true", "4294967296"] {
+            let err = parse_toml(&format!("ctx_checkpoints = {value}"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("ctx_checkpoints"), "{value}: {err}");
+        }
+        let err =
+            serde_json::from_str::<LlamaCppConfig>(r#"{"model": "m", "ctx_checkpoints": -1}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("ctx_checkpoints"), "{err}");
+    }
+
+    #[test]
+    fn prompt_cache_off_and_zero_checkpoints_parse() {
+        let cfg = parse_toml("cache_prompt = false\nctx_checkpoints = 0").unwrap();
+        assert!(!cfg.cache_prompt_enabled());
+        assert_eq!(cfg.ctx_checkpoint_limit(), 0);
+        let schema = schemars::schema_for!(LlamaCppConfig).to_value();
+        let props = &schema["properties"];
+        assert_eq!(
+            props["cache_prompt"]["type"],
+            serde_json::json!(["boolean", "null"])
+        );
+        assert!(props["ctx_checkpoints"].is_object());
+    }
+
+    /// Keep in sync with the "Prompt cache" section of
+    /// `docs/docs/core/available-providers.md`.
+    const DOCUMENTED_PROMPT_CACHE_EXAMPLE: &str = r#"
+model = "/models/base.gguf"
+cache_prompt = true
+ctx_checkpoints = 16
+"#;
+
+    #[test]
+    fn documented_prompt_cache_example_parses() {
+        let cfg: LlamaCppConfig = toml::from_str(DOCUMENTED_PROMPT_CACHE_EXAMPLE).unwrap();
+        assert!(cfg.cache_prompt_enabled());
+        assert_eq!(cfg.ctx_checkpoint_limit(), 16);
+        let docs = include_str!("../../../../docs/docs/core/available-providers.md");
+        assert!(
+            docs.contains("cache_prompt = true\nctx_checkpoints = 16"),
+            "the docs example drifted from DOCUMENTED_PROMPT_CACHE_EXAMPLE"
+        );
     }
 
     #[test]
