@@ -190,4 +190,6 @@ pub use session_placement::{
 };
 pub use session_tools::SessionTools;
 pub use stage::{Handles, Phase, StageCx};
-pub use turn_principal::{OriginId, TurnPrincipal};
+pub use turn_principal::{
+    InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,
+};

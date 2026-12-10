@@ -119,10 +119,12 @@ mod remote_impl {
     use crate::agent::agent_config::AgentConfig;
     use crate::agent::remote::NodeId;
     use crate::agent::remote::mesh::MeshHandle;
+    use crate::agent::remote::peer_turn::PeerTurn;
     use crate::agent::remote::session_gateway::GatewaySlot;
-    use crate::agent::session_actor::{PeerTurn, SessionActor, TurnAuthority};
+    use crate::agent::session_actor::{SessionActor, TurnAuthority};
     use crate::agent::session_registry::SessionRegistry;
     use crate::error::AgentError;
+    use crate::extension::TurnPrincipal as _;
     use crate::session::domain_schedule::{Schedule, ScheduleExecutionLimits, ScheduleTrigger};
     use futures_util::FutureExt;
     use kameo::Actor;
@@ -972,7 +974,7 @@ mod remote_impl {
                 max_cost_usd,
                 max_runs,
             } = request;
-            origin.check_schedule_mutation().await?;
+            origin.check_mutation().await?;
 
             let store = self.config.provider.history_store();
             let session = store
@@ -1004,7 +1006,7 @@ mod remote_impl {
                 created_at: now,
                 updated_at: now,
             };
-            origin.check_schedule_mutation().await?;
+            origin.check_mutation().await?;
             let task = store
                 .create_task(task)
                 .await
@@ -1383,7 +1385,7 @@ mod remote_impl {
                 return Err(AgentError::MeshAccessDenied);
             }
             if let Some(peer) = peer {
-                peer.check_mutation().await?;
+                peer.check_session_mutation().await?;
             }
             let execution = config.execution_config_snapshot();
             let session_context = match peer.filter(|_| restricted) {
@@ -1629,7 +1631,7 @@ mod remote_impl {
                                 &history,
                             )
                             .map_err(fork_error)?;
-                        peer.check_mutation().await?;
+                        peer.check_session_mutation().await?;
                         store
                             .fork_peer_session(
                                 &msg.source_session_id,
@@ -1651,7 +1653,7 @@ mod remote_impl {
                             fork_request = fork_request.meta(meta);
                         }
                         if let Some(peer) = &peer {
-                            peer.check_mutation().await?;
+                            peer.check_session_mutation().await?;
                         }
                         materializer
                             .prepare_fork_session(fork_request)
@@ -2176,7 +2178,7 @@ mod remote_impl {
             peer: Option<&PeerTurn>,
         ) -> Result<crate::session::lifecycle::SessionLifecycle, AgentError> {
             if let Some(peer) = peer {
-                peer.check_mutation().await?;
+                peer.check_session_mutation().await?;
             }
             crate::agent::handle::session_lifecycle::patch_stored_session_lifecycle(
                 self.config.provider.history_store().as_ref(),
@@ -2403,7 +2405,7 @@ mod remote_impl {
         ) -> Self::Reply {
             let state = self.shared_state.clone();
             ctx.spawn(async move {
-                let authority = TurnAuthority::Peer(msg.authority);
+                let authority = TurnAuthority::External(msg.authority);
                 authority.check().await?;
                 let mut schedules = state
                     .list_schedules(msg.request.session_id.as_deref())
@@ -2661,7 +2663,7 @@ mod remote_impl {
                 // the handler that stops it.
                 Some(peer) => session
                     .shutdown(
-                        crate::agent::session_actor::TurnAuthority::Peer(peer.clone()),
+                        crate::agent::session_actor::TurnAuthority::External(peer.clone()),
                         crate::agent::local_session::CallTimeouts::uniform(SHUTDOWN_TIMEOUT),
                     )
                     .await

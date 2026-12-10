@@ -491,7 +491,7 @@ impl SessionActorRef {
         authority: &crate::agent::session_actor::TurnAuthority,
     ) -> Result<PromptResponse, AcpError> {
         #[cfg(feature = "remote")]
-        if let crate::agent::session_actor::TurnAuthority::Peer(_) = authority {
+        if let crate::agent::session_actor::TurnAuthority::External(_) = authority {
             let Self::Local(actor) = self else {
                 return Err(AcpError::from(AgentError::MeshAccessDenied));
             };

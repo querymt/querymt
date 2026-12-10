@@ -208,7 +208,7 @@ mod remote_paths {
     /// under a peer's authority is refused before it reaches a remote session.
     #[tokio::test]
     async fn a_node_issues_no_pass_for_a_peers_turn() {
-        use crate::agent::session_actor::PeerTurn;
+        use crate::agent::remote::peer_turn::PeerTurn;
         use crate::error::AgentError;
 
         let mesh = get_test_mesh().await;

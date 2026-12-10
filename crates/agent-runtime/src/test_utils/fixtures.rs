@@ -281,8 +281,7 @@ async fn turn_parts_with(
         steering: None,
         phase_reporter: None,
         turn_authority: crate::agent::session_actor::TurnAuthority::Local,
-        restricted_mesh_turn: false,
-        confined_mesh_read: false,
+        policy: crate::extension::TurnPolicy::UNRESTRICTED,
         cycle_accounting,
         tool_set,
     };

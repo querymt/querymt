@@ -437,334 +437,89 @@ struct Completion {
     queued_input_id: Option<String>,
 }
 
+/// Who a turn runs for: the host itself, or a principal of an extension (a
+/// mesh peer, design D6).
 #[derive(Clone, Debug, Default)]
 pub(crate) enum TurnAuthority {
     #[default]
     Local,
-    #[cfg(feature = "remote")]
-    Peer(Arc<PeerTurn>),
-}
-
-#[cfg(feature = "remote")]
-#[async_trait::async_trait]
-impl crate::extension::TurnPrincipal for PeerTurn {
-    fn origin(&self) -> crate::extension::OriginId {
-        crate::extension::OriginId::of(&self.schedule_origin())
-    }
-
-    async fn check_mutation(&self) -> Result<(), AgentError> {
-        self.check_schedule_mutation().await
-    }
-}
-
-#[cfg(feature = "remote")]
-pub(crate) struct PeerTurn {
-    pub(crate) key: querymt_remote::peer_access::PeerGrantKey,
-    pinned: querymt_remote::peer_access::PeerGrant,
-    changes: parking_lot::Mutex<
-        Option<tokio::sync::broadcast::Receiver<querymt_remote::peer_access::PolicyChange>>,
-    >,
-    store: Arc<dyn querymt_remote::peer_access::GrantStore>,
-    /// A model pass the submitter signed for this turn. It is checked against
-    /// the session's binding when the turn starts, and goes only to the model
-    /// node it names.
-    pass: Option<querymt_remote::ModelPass>,
-}
-
-#[cfg(feature = "remote")]
-impl PeerTurn {
-    /// Keep the model pass the submitter attached to this turn or queued input.
-    pub(crate) fn with_pass(mut self, pass: Option<querymt_remote::ModelPass>) -> Self {
-        self.pass = pass;
-        self
-    }
-
-    pub(crate) fn pass(&self) -> Option<&querymt_remote::ModelPass> {
-        self.pass.as_ref()
-    }
-
-    pub(crate) fn from_request(
-        origin: &querymt_remote::mesh_ingress::PeerRequest,
-        store: Arc<dyn querymt_remote::peer_access::GrantStore>,
-    ) -> Result<Self, AgentError> {
-        Ok(Self {
-            key: origin.key().clone(),
-            pinned: origin
-                .grant()
-                .cloned()
-                .ok_or(AgentError::MeshAccessDenied)?,
-            changes: parking_lot::Mutex::new(store.subscribe_changes()),
-            store,
-            pass: None,
-        })
-    }
-
-    pub(crate) async fn grant(&self) -> Result<querymt_remote::peer_access::PeerGrant, AgentError> {
-        self.grant_for(None).await
-    }
-
-    pub(crate) async fn grant_for(
-        &self,
-        binding: Option<(&str, &str)>,
-    ) -> Result<querymt_remote::peer_access::PeerGrant, AgentError> {
-        let state = self
-            .store
-            .grant(&self.key)
-            .await
-            .map_err(|_| AgentError::MeshAccessDenied)?;
-        self.check_grant(&state.grant, binding)?;
-        Ok(self.pinned.clone())
-    }
-
-    /// Whether `node` is the prompting peer's own node. A model there runs on
-    /// the peer's resources, under the grant that node gives this host, so
-    /// this host's model grant and quotas do not govern it.
-    pub(crate) fn is_peer_node(&self, node: Option<&str>) -> bool {
-        node.is_some_and(|node| {
-            querymt_remote::NodeId::parse(node).is_ok_and(|node| node == self.key.peer)
-        })
-    }
-
-    /// The `(provider, model)` this host's grant must allow for a turn on
-    /// `session`: none when the model runs on the peer's own node.
-    pub(crate) fn host_binding<'a>(
-        &self,
-        session: &'a crate::session::provider::SessionHandle,
-    ) -> Option<(&'a str, &'a str)> {
-        // A model on the peer's node, or one the peer lends through a pass, is
-        // governed by that node's grant for the peer, not by this host's model
-        // grant. `SessionHandle::for_mesh_turn` refuses a pass that does not
-        // match the session's binding.
-        if self.is_peer_node(session.provider_node_id()) || self.pass.is_some() {
-            return None;
-        }
-        session
-            .llm_config()
-            .map(|config| (config.provider.as_str(), config.model.as_str()))
-    }
-
-    pub(crate) fn allows_shell(&self) -> bool {
-        self.grant_allows_shell(&self.pinned)
-    }
-
-    fn grant_allows_shell(&self, grant: &querymt_remote::peer_access::PeerGrant) -> bool {
-        grant.allows_shell()
-    }
-
-    fn check_grant(
-        &self,
-        grant: &querymt_remote::peer_access::PeerGrant,
-        binding: Option<(&str, &str)>,
-    ) -> Result<(), AgentError> {
-        use querymt_remote::peer_access::PeerGrant;
-
-        if !grant.allows_sessions()
-            // Even a Custom grant with shell does not authorize a Full turn's other tools.
-            || self.pinned == PeerGrant::Full && *grant != PeerGrant::Full
-            || self.allows_shell() && !self.grant_allows_shell(grant)
-            || self.pinned.allows_filesystem()
-                && !grant.allows_filesystem()
-            || binding.is_some_and(|(provider, model)| {
-                !self.pinned.allows_model(provider, model)
-                    || !grant.allows_model(provider, model)
-            })
-        {
-            return Err(AgentError::MeshAccessDenied);
-        }
-        Ok(())
-    }
-
-    pub(crate) async fn revoked(&self, binding: Option<(&str, &str)>) -> AgentError {
-        let changes = self
-            .changes
-            .lock()
-            .take()
-            .or_else(|| self.store.subscribe_changes());
-        querymt_remote::peer_access::wait_for_policy_loss(
-            self.store.as_ref(),
-            &self.key,
-            changes,
-            |grant| self.check_grant(grant, binding),
-            || AgentError::MeshAccessDenied,
-        )
-        .await
-    }
-
-    /// Check a one-shot mutation at the last boundary before starting its side effect.
-    pub(crate) async fn check_mutation(&self) -> Result<(), AgentError> {
-        self.check_mutation_grants(
-            |grant| self.check_grant(grant, None),
-            |_| AgentError::MeshAccessDenied,
-        )
-        .await
-    }
-
-    pub(crate) async fn check_schedule_mutation(&self) -> Result<(), AgentError> {
-        self.check_mutation_grants(
-            |grant| {
-                if grant.allows_sessions() {
-                    Ok(())
-                } else {
-                    Err(AgentError::MeshAccessDenied)
-                }
-            },
-            |_| AgentError::Internal("mesh access store unavailable".into()),
-        )
-        .await
-    }
-
-    async fn check_mutation_grants(
-        &self,
-        check: impl Fn(&querymt_remote::peer_access::PeerGrant) -> Result<(), AgentError>,
-        store_error: impl FnOnce(querymt_remote::peer_access::GrantStoreError) -> AgentError,
-    ) -> Result<(), AgentError> {
-        use querymt_remote::peer_access::{PolicyChange, PolicyEffect};
-        use tokio::sync::broadcast::error::TryRecvError;
-
-        let state = self.store.grant(&self.key).await.map_err(store_error)?;
-        check(&state.grant)?;
-        if let Some(changes) = self.changes.lock().as_mut() {
-            loop {
-                match changes.try_recv() {
-                    Ok(PolicyChange {
-                        key,
-                        effect: PolicyEffect::Grant(grant),
-                    }) if key == self.key => {
-                        check(&grant)?;
-                    }
-                    Ok(_) => {}
-                    Err(TryRecvError::Empty) => break,
-                    Err(_) => return Err(AgentError::MeshAccessDenied),
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn schedule_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
-        use crate::session::domain_schedule::ScheduleOrigin;
-        ScheduleOrigin::Peer {
-            host: self.key.host.to_string(),
-            peer: self.key.peer.to_string(),
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_peer(
-        key: querymt_remote::peer_access::PeerGrantKey,
-        pinned: querymt_remote::peer_access::PeerGrant,
-        store: Arc<dyn querymt_remote::peer_access::GrantStore>,
-    ) -> Arc<Self> {
-        Self::test_peer_with_pass(key, pinned, store, None)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_peer_with_pass(
-        key: querymt_remote::peer_access::PeerGrantKey,
-        pinned: querymt_remote::peer_access::PeerGrant,
-        store: Arc<dyn querymt_remote::peer_access::GrantStore>,
-        pass: Option<querymt_remote::ModelPass>,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            key,
-            pinned,
-            changes: parking_lot::Mutex::new(store.subscribe_changes()),
-            store,
-            pass,
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_authority(
-        pinned: querymt_remote::peer_access::PeerGrant,
-        store: Arc<dyn querymt_remote::peer_access::GrantStore>,
-    ) -> TurnAuthority {
-        use querymt_remote::{NodeId, peer_access::PeerGrantKey};
-        TurnAuthority::Peer(Arc::new(Self {
-            key: PeerGrantKey {
-                host: NodeId::from_peer_id(libp2p::PeerId::random()),
-                peer: NodeId::from_peer_id(libp2p::PeerId::random()),
-            },
-            pinned,
-            changes: parking_lot::Mutex::new(store.subscribe_changes()),
-            store,
-            pass: None,
-        }))
-    }
-}
-
-#[cfg(feature = "remote")]
-impl std::fmt::Debug for PeerTurn {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PeerTurn")
-            .field("key", &self.key)
-            .finish_non_exhaustive()
-    }
+    /// Only an extension makes a principal: without the mesh, nothing does.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    External(Arc<dyn crate::extension::TurnPrincipal>),
 }
 
 impl TurnAuthority {
     pub(crate) fn stored_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
         match self {
             Self::Local => crate::session::domain_schedule::ScheduleOrigin::Local,
-            #[cfg(feature = "remote")]
-            Self::Peer(peer) => peer.schedule_origin(),
+            Self::External(principal) => principal.origin().stored(),
         }
     }
 
+    /// Whether `origin` is the one this authority acts for, and not the host's.
     #[cfg(feature = "remote")]
     pub(crate) fn owns_schedule(
         &self,
         origin: &crate::session::domain_schedule::ScheduleOrigin,
     ) -> bool {
-        use crate::session::domain_schedule::ScheduleOrigin;
-        match (self, origin) {
-            (Self::Peer(caller), ScheduleOrigin::Peer { host, peer, .. }) => {
-                caller.key.host.to_string() == *host && caller.key.peer.to_string() == *peer
+        match self {
+            Self::Local => false,
+            Self::External(principal) => {
+                crate::extension::OriginId::of(origin) == principal.origin()
             }
-            _ => false,
         }
     }
 
     pub(crate) async fn check(&self) -> Result<(), AgentError> {
         match self {
             Self::Local => Ok(()),
-            #[cfg(feature = "remote")]
-            Self::Peer(peer) => peer.grant().await.map(|_| ()),
+            Self::External(principal) => principal.check(None).await,
+        }
+    }
+
+    /// What the turn loop reads on every step, once.
+    pub(crate) fn policy(&self) -> crate::extension::TurnPolicy {
+        match self {
+            Self::Local => crate::extension::TurnPolicy::UNRESTRICTED,
+            Self::External(principal) => principal.policy(),
+        }
+    }
+
+    pub(crate) fn origin_label(&self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::External(principal) => principal.origin_label(),
         }
     }
 
     fn same_origin(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Local, Self::Local) => true,
-            #[cfg(feature = "remote")]
-            (Self::Peer(a), Self::Peer(b)) => a.key == b.key,
-            #[cfg(feature = "remote")]
+            (Self::External(a), Self::External(b)) => a.origin() == b.origin(),
             _ => false,
         }
     }
 
     /// Checks a one-shot mutation of the session at the last boundary before
-    /// its side effect: a peer's grant is re-read, a local caller needs none.
+    /// its side effect: a principal's grant is re-read, a local caller needs none.
     async fn check_mutation(&self) -> Result<(), AgentError> {
         match self {
             Self::Local => Ok(()),
-            #[cfg(feature = "remote")]
-            Self::Peer(peer) => peer.check_mutation().await,
+            Self::External(principal) => principal.check_session_mutation().await,
         }
     }
 
-    fn can_control(&self, target: &Self) -> bool {
+    pub(crate) fn can_control(&self, target: &Self) -> bool {
         if matches!(self, Self::Local) {
             return true;
         }
         if !self.same_origin(target) {
             return false;
         }
-        #[cfg(feature = "remote")]
-        if let (Self::Peer(caller), Self::Peer(turn)) = (self, target) {
-            return turn.check_grant(&caller.pinned, None).is_ok();
+        match (self, target) {
+            (Self::External(caller), Self::External(turn)) => caller.can_control(turn.reach()),
+            _ => true,
         }
-        true
     }
 }
 
@@ -2328,7 +2083,7 @@ fn interaction_response_error(error: crate::acp::protocol::Error) -> AgentError 
 // Only the authenticated ingress adapter constructs this mailbox message.
 #[cfg(feature = "remote")]
 pub(crate) struct PeerInteraction<M> {
-    pub(crate) peer: Arc<PeerTurn>,
+    pub(crate) principal: Arc<dyn crate::extension::TurnPrincipal>,
     pub(crate) message: M,
 }
 
@@ -2384,40 +2139,10 @@ impl PeerInteractionScope<'_> {
 }
 
 #[cfg(feature = "remote")]
-impl PeerTurn {
-    fn check_interaction_changes(
-        &self,
-        changes: Option<
-            tokio::sync::broadcast::Receiver<querymt_remote::peer_access::PolicyChange>,
-        >,
-    ) -> Result<(), AgentError> {
-        use querymt_remote::peer_access::{PolicyChange, PolicyEffect};
-        use tokio::sync::broadcast::error::TryRecvError;
-
-        let Some(mut changes) = changes else {
-            return Ok(());
-        };
-        loop {
-            match changes.try_recv() {
-                Ok(PolicyChange {
-                    key,
-                    effect: PolicyEffect::Grant(grant),
-                }) if key == self.key => {
-                    self.check_grant(&grant, None)?;
-                }
-                Ok(_) => {}
-                Err(TryRecvError::Empty) => return Ok(()),
-                Err(_) => return Err(AgentError::MeshAccessDenied),
-            }
-        }
-    }
-}
-
-#[cfg(feature = "remote")]
 impl SessionActor {
     async fn lock_peer_interactions(
         &self,
-        peer: Arc<PeerTurn>,
+        principal: Arc<dyn crate::extension::TurnPrincipal>,
     ) -> Result<
         Option<(
             PeerInteractionScope<'_>,
@@ -2425,22 +2150,21 @@ impl SessionActor {
         )>,
         AgentError,
     > {
-        let caller = TurnAuthority::Peer(peer.clone());
-        let caller_changes = peer.store.subscribe_peer_changes(&peer.key);
-        caller.check().await?;
-        let RunSlot::Running(run, authority @ TurnAuthority::Peer(run_peer)) = &self.run else {
+        let caller = TurnAuthority::External(principal.clone());
+        let caller_check = principal.open_interaction().await?;
+        let RunSlot::Running(run, authority @ TurnAuthority::External(run_principal)) = &self.run
+        else {
             return Ok(None);
         };
         if !caller.can_control(authority) {
             return Ok(None);
         }
-        let run_changes = run_peer.store.subscribe_peer_changes(&run_peer.key);
-        authority.check().await?;
+        let run_check = run_principal.open_interaction().await?;
 
         let entries = self.config.pending_elicitations.lock().await;
         // Recheck changes during authorization and lock contention without store I/O.
-        peer.check_interaction_changes(caller_changes)?;
-        run_peer.check_interaction_changes(run_changes)?;
+        caller_check.recheck()?;
+        run_check.recheck()?;
         if run.cancellation.is_cancelled() {
             return Ok(None);
         }
@@ -2448,8 +2172,7 @@ impl SessionActor {
             PeerInteractionScope {
                 session_id: &self.session_id,
                 run_id: run.run_id.to_string(),
-                // ACP verifiers and connection IDs are scoped to the sending peer.
-                prefix: format!("mesh:{}:", peer.key.peer),
+                prefix: principal.interaction_scope().prefix,
             },
             entries,
         )))
@@ -2462,10 +2185,10 @@ impl Message<PeerInteraction<ListPendingInteractions>> for SessionActor {
 
     async fn handle(
         &mut self,
-        PeerInteraction { peer, message }: PeerInteraction<ListPendingInteractions>,
+        PeerInteraction { principal, message }: PeerInteraction<ListPendingInteractions>,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let Some((scope, mut entries)) = self.lock_peer_interactions(peer).await? else {
+        let Some((scope, mut entries)) = self.lock_peer_interactions(principal).await? else {
             return Ok(Vec::new());
         };
         if let Some(verifier) = message.assign_authority.as_deref() {
@@ -2492,7 +2215,7 @@ impl Message<PeerInteraction<ClaimInteractionDelivery>> for SessionActor {
 
     async fn handle(
         &mut self,
-        PeerInteraction { peer, message }: PeerInteraction<ClaimInteractionDelivery>,
+        PeerInteraction { principal, message }: PeerInteraction<ClaimInteractionDelivery>,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         if message.authority.is_none() && message.interaction_id.is_none() {
@@ -2500,7 +2223,7 @@ impl Message<PeerInteraction<ClaimInteractionDelivery>> for SessionActor {
                 detail: "claim requires an interaction id or an authority".to_string(),
             });
         }
-        let Some((scope, mut entries)) = self.lock_peer_interactions(peer).await? else {
+        let Some((scope, mut entries)) = self.lock_peer_interactions(principal).await? else {
             return Ok(Vec::new());
         };
         let verifier = message.authority.as_deref().map(|id| scope.bind(id));
@@ -2527,12 +2250,12 @@ impl Message<PeerInteraction<ResolveInteraction>> for SessionActor {
 
     async fn handle(
         &mut self,
-        PeerInteraction { peer, message }: PeerInteraction<ResolveInteraction>,
+        PeerInteraction { principal, message }: PeerInteraction<ResolveInteraction>,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         use crate::elicitation::ElicitationResolution;
 
-        let Some((scope, mut entries)) = self.lock_peer_interactions(peer).await? else {
+        let Some((scope, mut entries)) = self.lock_peer_interactions(principal).await? else {
             return Ok(ElicitationResolution::NotFound);
         };
         let connection = scope.bind(&message.connection_id);
@@ -2960,8 +2683,7 @@ impl Message<SubmitSessionInput> for SessionActor {
         // Peer idempotency keys are not session-global queue identifiers.
         let input_id = match authority {
             TurnAuthority::Local => input.client_input_id.clone(),
-            #[cfg(feature = "remote")]
-            TurnAuthority::Peer(_) => None,
+            TurnAuthority::External(_) => None,
         }
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
@@ -3288,30 +3010,9 @@ impl TurnAuthority {
         match origin {
             ScheduleOrigin::Local => Ok(TurnAuthority::Local),
             #[cfg(feature = "remote")]
-            ScheduleOrigin::Peer { host, peer } => {
-                use querymt_remote::{NodeId, peer_access::PeerGrantKey};
-
-                let mesh = mesh.ok_or(AgentError::MeshAccessDenied)?;
-                let store = mesh.quota_store().clone();
-                let host = NodeId::parse(&host).map_err(|_| AgentError::MeshAccessDenied)?;
-                if host.as_peer_id() != mesh.peer_id() {
-                    return Err(AgentError::MeshAccessDenied);
-                }
-                let peer = NodeId::parse(&peer).map_err(|_| AgentError::MeshAccessDenied)?;
-                let key = PeerGrantKey { host, peer };
-                let changes = parking_lot::Mutex::new(store.subscribe_changes());
-                let state = store
-                    .grant(&key)
-                    .await
-                    .map_err(|_| AgentError::MeshAccessDenied)?;
-                Ok(TurnAuthority::Peer(Arc::new(PeerTurn {
-                    key,
-                    pinned: state.grant,
-                    changes,
-                    store,
-                    pass: None,
-                })))
-            }
+            ScheduleOrigin::Peer { host, peer } => Ok(TurnAuthority::External(
+                super::remote::peer_turn::stored_principal(&host, &peer, mesh).await?,
+            )),
             #[cfg(not(feature = "remote"))]
             ScheduleOrigin::Peer { .. } => Err(AgentError::MeshAccessDenied),
         }
@@ -3742,34 +3443,33 @@ async fn execute_authorized_prompt_unboxed(
     authority: &TurnAuthority,
 ) -> Result<PromptRun, AgentError> {
     authority.check().await?;
-    #[cfg(feature = "remote")]
-    if let TurnAuthority::Peer(peer) = authority {
+    if let TurnAuthority::External(principal) = authority {
         let session = exec
             .config
             .provider
             .with_session(&exec.session_id)
             .await
             .map_err(|error| AgentError::Internal(error.to_string()))?;
-        let binding = peer
+        let binding = principal
             .host_binding(&session)
             .map(|(provider, model)| (provider.to_string(), model.to_string()));
         let binding = binding
             .as_ref()
             .map(|(provider, model)| (provider.as_str(), model.as_str()));
-        peer.grant_for(binding).await?;
+        principal.check(binding).await?;
         let cancel = exec.cancel_token.clone();
         let run = execute_prompt_with_span(exec, authority, Some(session));
         tokio::pin!(run);
         return tokio::select! {
             biased;
-            error = peer.revoked(binding) => {
+            error = principal.revoked(binding) => {
                 // Let the normal cancellation path finish accounting and cleanup.
                 cancel.cancel();
                 let _ = run.await;
                 Err(error)
             }
             result = &mut run => {
-                peer.grant_for(binding).await?;
+                principal.check(binding).await?;
                 result
             }
         };
@@ -3935,10 +3635,9 @@ async fn execute_prompt_inner_unboxed(
     let history_store = config.provider.history_store();
     let scheduled_task =
         validate_execution_task(&*history_store, &execution_origin, &session_id).await?;
-    #[cfg(feature = "remote")]
-    let peer_grant = match authority {
+    let principal = match authority {
         TurnAuthority::Local => None,
-        TurnAuthority::Peer(peer) => {
+        TurnAuthority::External(principal) => {
             if cancel_token.is_cancelled() {
                 return Ok(PromptRun::finished(PromptResponse::new(
                     StopReason::Cancelled,
@@ -3946,22 +3645,13 @@ async fn execute_prompt_inner_unboxed(
             }
             let binding = pinned_session
                 .as_ref()
-                .and_then(|session| peer.host_binding(session));
-            Some((peer, peer.grant_for(binding).await?))
+                .and_then(|session| principal.host_binding(session));
+            principal.check(binding).await?;
+            Some(principal)
         }
     };
-    #[cfg(feature = "remote")]
-    let restricted = peer_grant
-        .as_ref()
-        .is_some_and(|(_, grant)| *grant != querymt_remote::peer_access::PeerGrant::Full);
-    #[cfg(not(feature = "remote"))]
-    let restricted = false;
-    #[cfg(feature = "remote")]
-    let filesystem = peer_grant
-        .as_ref()
-        .is_some_and(|(_, grant)| grant.allows_filesystem());
-    #[cfg(not(feature = "remote"))]
-    let filesystem = false;
+    let policy = authority.policy();
+    let restricted = policy.restricted;
     // Unclassified owner hooks can implement mandatory admission rules, so do
     // not silently bypass them for a restricted turn.
     if restricted
@@ -4007,9 +3697,8 @@ async fn execute_prompt_inner_unboxed(
             .map_err(|e| AgentError::Internal(e.to_string()))?,
     };
 
-    #[cfg(feature = "remote")]
-    let session_handle = if let Some((peer, grant)) = peer_grant {
-        session_handle.for_mesh_turn(peer, &grant, config.fallback_context_tokens())?
+    let session_handle = if let Some(principal) = principal {
+        Arc::clone(principal).admit_session(session_handle, config.fallback_context_tokens())?
     } else {
         session_handle
     };
@@ -4063,10 +3752,7 @@ async fn execute_prompt_inner_unboxed(
         session_handle: session_handle.clone(),
         model,
         turn_authority: authority.clone(),
-        restricted_mesh_turn: restricted,
-        confined_mesh_read: restricted
-            && filesystem
-            && cfg!(all(feature = "remote", target_os = "linux")),
+        policy,
         cancellation_token: cancel_token.clone(),
         tool_config: tool_config.clone(),
         knowledge_store: config.knowledge_store(),
@@ -4760,6 +4446,8 @@ pub(crate) async fn ensure_pre_turn_snapshot_ready(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "remote")]
+    use crate::agent::remote::peer_turn::PeerTurn;
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -7758,13 +7446,13 @@ mod tests {
         let run_id = querymt_agent_core::model::TurnId::new();
         actor.run = RunSlot::Running(
             ActiveRun::new(run_id, 1, CancellationToken::new()),
-            TurnAuthority::Peer(peer.clone()),
+            TurnAuthority::External(peer.clone()),
         );
         let actor_ref = SessionActor::spawn(actor);
         let ask = tokio::spawn(async move {
             actor_ref
                 .ask(PeerInteraction {
-                    peer,
+                    principal: peer,
                     message: ListPendingInteractions {
                         assign_authority: Some("verifier".into()),
                     },
@@ -8873,7 +8561,7 @@ mod tests {
 
         let stopped = f
             .local_session()
-            .shutdown(TurnAuthority::Peer(peer), TIMEOUTS)
+            .shutdown(TurnAuthority::External(peer), TIMEOUTS)
             .await;
         assert!(matches!(
             stopped,
@@ -8889,10 +8577,10 @@ mod tests {
     async fn peer_shutdown_stops_the_peers_own_run() {
         let dir = tempfile::tempdir().unwrap();
         let (_grants, _, _, peer) = sessions_peer(&dir).await;
-        let f = SelectionFixture::build(running(TurnAuthority::Peer(peer.clone()))).await;
+        let f = SelectionFixture::build(running(TurnAuthority::External(peer.clone()))).await;
 
         f.local_session()
-            .shutdown(TurnAuthority::Peer(peer), TIMEOUTS)
+            .shutdown(TurnAuthority::External(peer), TIMEOUTS)
             .await
             .expect("stop");
         tokio::time::timeout(
@@ -8916,7 +8604,7 @@ mod tests {
 
         let stopped = f
             .local_session()
-            .shutdown(TurnAuthority::Peer(peer), TIMEOUTS)
+            .shutdown(TurnAuthority::External(peer), TIMEOUTS)
             .await;
         assert!(matches!(
             stopped,

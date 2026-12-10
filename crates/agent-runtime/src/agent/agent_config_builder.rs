@@ -71,6 +71,9 @@ pub struct AgentConfigBuilder {
     slash_commands_config: Option<crate::config::SlashCommandsConfig>,
     hooks: Hooks,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
+    /// Whether a workspace service is configured, shared with the tools that
+    /// offer another definition on a restricted turn when one is.
+    workspace_present: Arc<std::sync::atomic::AtomicBool>,
     repository_knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
     repository_delivery_override: crate::config::RepositoryKnowledgeDeliveryOverride,
     repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
@@ -137,6 +140,7 @@ impl AgentConfigBuilder {
             slash_commands_config: None,
             hooks: Hooks::disabled(),
             workspace_service: None,
+            workspace_present: Arc::default(),
             repository_knowledge: None,
             repository_delivery_override: Default::default(),
             repository_retrieval_usable: Arc::default(),
@@ -192,6 +196,7 @@ impl AgentConfigBuilder {
             slash_commands_config: None,
             hooks: Hooks::disabled(),
             workspace_service: None,
+            workspace_present: Arc::default(),
             repository_knowledge: None,
             repository_delivery_override: Default::default(),
             repository_retrieval_usable: Arc::default(),
@@ -524,7 +529,14 @@ impl AgentConfigBuilder {
         service: Arc<crate::worktree::WorkspaceService>,
     ) -> Self {
         self.workspace_service = Some(service);
+        self.workspace_present
+            .store(true, std::sync::atomic::Ordering::Release);
         self
+    }
+
+    /// A flag that reads true once [`Self::with_workspace_service`] is called.
+    pub(crate) fn workspace_present(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.workspace_present.clone()
     }
 
     /// Bind portable repository knowledge. Pass the registry only when the

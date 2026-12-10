@@ -1,9 +1,11 @@
 //! What the kernel gives [`Tool::after_call`](crate::tools::Tool::after_call).
 
+use super::after_call_error::AfterCallError;
 use crate::session::runtime::RuntimeContext;
 use querymt_agent_core::agent_mode::AgentMode;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::stage::StageRaiser;
+use querymt_agent_core::{OriginId, TurnPolicy};
 use std::path::Path;
 
 /// The turn a finished tool call belongs to, as the runtime lets a tool see it.
@@ -31,6 +33,21 @@ pub trait AfterCallCx: Send {
     fn model(&self) -> &str;
     /// The permission mode of the session.
     fn permission_mode(&self) -> AgentMode;
+
+    /// The rules of the turn: whether it is restricted, and how it reads files.
+    fn policy(&self) -> TurnPolicy;
+    /// Whether the turn's requester may use the tool called `name`.
+    fn allows_tool(&self, name: &str) -> bool;
+    /// The origin the turn acts for, as a stored record would carry it.
+    fn origin(&self) -> OriginId;
+    /// Checks that the turn's requester still holds the authority the turn
+    /// started with.
+    ///
+    /// # Errors
+    ///
+    /// [`AfterCallError::Refused`] with the reason when it does not, and
+    /// [`AfterCallError::Other`] when that cannot be decided now.
+    async fn require_authority(&mut self) -> Result<(), AfterCallError>;
 
     /// The result the call produced, as it would be stored.
     fn result(&self) -> &[querymt::chat::ToolResultPart];

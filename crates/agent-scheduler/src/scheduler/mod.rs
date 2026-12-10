@@ -2431,6 +2431,7 @@ mod unit_tests {
 
     /// What a peer's grant is doing: revoked for good, or its policy cannot
     /// be read now.
+    #[derive(Debug)]
     struct ScheduleGrants {
         revoked: AtomicBool,
         unavailable: AtomicBool,
@@ -2444,6 +2445,7 @@ mod unit_tests {
 
     /// A requester that is not local, as the scheduler sees it: an origin
     /// and a check that may fail (the mesh's `PeerTurn` is one).
+    #[derive(Debug)]
     struct TestPeer {
         origin: querymt_agent_runtime::session::domain_schedule::ScheduleOrigin,
         grants: Arc<ScheduleGrants>,
@@ -2469,6 +2471,103 @@ mod unit_tests {
     impl TurnPrincipal for TestPeer {
         fn origin(&self) -> querymt_agent_runtime::extension::OriginId {
             querymt_agent_runtime::extension::OriginId::of(&self.origin)
+        }
+
+        fn origin_label(&self) -> &'static str {
+            "test-peer"
+        }
+
+        async fn check(
+            &self,
+            _binding: Option<(&str, &str)>,
+        ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+            self.check_mutation().await
+        }
+
+        async fn check_session_mutation(
+            &self,
+        ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+            self.check_mutation().await
+        }
+
+        async fn revoked(
+            &self,
+            _binding: Option<(&str, &str)>,
+        ) -> querymt_agent_runtime::error::AgentError {
+            std::future::pending().await
+        }
+
+        fn policy(&self) -> querymt_agent_runtime::extension::TurnPolicy {
+            querymt_agent_runtime::extension::TurnPolicy::UNRESTRICTED
+        }
+
+        fn allows_tool(&self, _name: &str) -> bool {
+            true
+        }
+
+        fn host_binding<'a>(
+            &self,
+            _session: &'a querymt_agent_runtime::session::provider::SessionHandle,
+        ) -> Option<(&'a str, &'a str)> {
+            None
+        }
+
+        fn admit_session(
+            self: Arc<Self>,
+            _session: querymt_agent_runtime::session::provider::SessionHandle,
+            _context_fallback: Option<usize>,
+        ) -> Result<
+            querymt_agent_runtime::session::provider::SessionHandle,
+            querymt_agent_runtime::error::AgentError,
+        > {
+            unreachable!("a scheduler test peer runs no turn")
+        }
+
+        fn routes_off_host(&self, _node: Option<&str>) -> bool {
+            false
+        }
+
+        fn request_for<'a>(
+            &self,
+            request: querymt_agent_runtime::session::provider::ProviderRequest<'a>,
+        ) -> querymt_agent_runtime::session::provider::ProviderRequest<'a> {
+            request
+        }
+
+        fn wrap_provider(
+            &self,
+            built: querymt_agent_runtime::session::provider::ProviderSnapshot,
+            _binding: (&str, &str),
+            _context_fallback: Option<usize>,
+            _host: &querymt_agent_runtime::session::provider::SessionProvider,
+        ) -> Result<
+            querymt_agent_runtime::session::provider::ProviderSnapshot,
+            querymt_agent_runtime::session::SessionError,
+        > {
+            Ok(built)
+        }
+
+        fn interaction_scope(&self) -> querymt_agent_runtime::extension::InteractionScope {
+            querymt_agent_runtime::extension::InteractionScope {
+                prefix: "test:".into(),
+            }
+        }
+
+        async fn open_interaction(
+            &self,
+        ) -> Result<
+            Box<dyn querymt_agent_runtime::extension::InteractionCheck>,
+            querymt_agent_runtime::error::AgentError,
+        > {
+            unreachable!("a scheduler test peer has no interactions")
+        }
+
+        fn reach(&self) -> querymt_agent_runtime::extension::PrincipalReach {
+            querymt_agent_runtime::extension::PrincipalReach::default()
+        }
+
+        fn can_control(&self, _turn: querymt_agent_runtime::extension::PrincipalReach) -> bool {
+            true
         }
 
         async fn check_mutation(&self) -> Result<(), querymt_agent_runtime::error::AgentError> {

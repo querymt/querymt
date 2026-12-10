@@ -116,7 +116,7 @@ pub fn provider_backend_from_config(
 /// Wraps a single pinned host binding, never the shared provider cache.
 pub(crate) fn hosted_provider(
     inner: Arc<dyn LLMProvider>,
-    peer: &crate::agent::session_actor::PeerTurn,
+    peer: &super::peer_turn::PeerTurn,
     store: Arc<dyn QuotaStore>,
     binding: (String, String),
     quota_inputs: ProviderQuotaInputs,
@@ -135,7 +135,7 @@ pub fn provider_host_from_config(config: Arc<AgentConfig>) -> ProviderHostActor 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::session_actor::PeerTurn;
+    use crate::agent::remote::peer_turn::PeerTurn;
     use futures_util::StreamExt;
     use querymt::chat::{ChatOutput, ChatProvider, ChatStream, FinishReason, StreamChunk};
     use querymt::error::LLMError;

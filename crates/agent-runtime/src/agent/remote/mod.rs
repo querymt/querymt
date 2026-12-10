@@ -49,6 +49,8 @@ pub mod cached_transport;
 pub(crate) mod provider_catalog_backend;
 
 #[cfg(feature = "remote")]
+pub(crate) mod peer_turn;
+#[cfg(feature = "remote")]
 pub(crate) mod provider_host_backend;
 
 #[cfg(feature = "remote")]

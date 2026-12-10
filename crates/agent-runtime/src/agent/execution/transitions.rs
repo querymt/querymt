@@ -197,13 +197,13 @@ pub(super) async fn transition_before_llm_call(
             Some(&env.tool_config),
             env.tool_set(),
         );
-        tools.retain(|tool| env.allows_workflow_tool(&tool.function.name));
+        tools.retain(|tool| env.allows_tool(&tool.function.name));
         announce_skill_problems(config, env, &tools, &collect_span);
-        if env.restricted_mesh_turn() {
+        if env.policy().restricted {
             tools = tools
                 .into_iter()
                 .filter_map(|tool| {
-                    super::tool_calls::restricted_mesh_tool(config, env, &tool.function.name)
+                    super::tool_calls::restricted_tool(env, &tool.function.name)
                         .map(|(_, definition)| definition)
                 })
                 .collect();
@@ -308,7 +308,7 @@ pub(super) async fn transition_before_llm_call(
     env.require_turn_authority()
         .await
         .map_err(anyhow::Error::from)?;
-    let hook_result = if env.restricted_mesh_turn() {
+    let hook_result = if env.policy().restricted {
         crate::hooks::ContextHookResult {
             estimated_tokens: crate::session::pruning::estimate_chat_tokens(&messages),
             messages: Some(messages),
@@ -1050,7 +1050,7 @@ pub(super) async fn transition_call_llm(
     // uniform and item-aware data survives without flattening.
     // Tool changes can offer tools even with an empty baseline. Mesh calls
     // keep the streaming path available even when no tools are offered.
-    let mesh_streaming = env.restricted_mesh_turn() || session_handle.uses_explicit_mesh_provider();
+    let mesh_streaming = env.policy().restricted || session_handle.uses_explicit_mesh_provider();
     let call_tools = (!mesh_streaming || !tools.is_empty()).then_some(tools.as_ref());
     let output: ChatOutput = if tools.is_empty()
         && request.offered_tools.is_empty()

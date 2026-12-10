@@ -142,9 +142,10 @@ pub async fn build_root(
         .with_roster(roster.clone())
         .with_delegation_wait_policy(delegation.settings.wait_policy.clone());
     if enabled {
-        builder
-            .tool_registry_mut()
-            .add(Arc::new(DelegateTool::new(roster.clone())));
+        let workspace = builder.workspace_present();
+        builder.tool_registry_mut().add(Arc::new(
+            DelegateTool::new(roster.clone()).with_workspace_flag(workspace),
+        ));
     }
 
     #[cfg(feature = "remote")]

@@ -14,13 +14,28 @@ use serde_json::{Value, json};
 /// against the same roster. Only `build_root` registers it.
 pub struct DelegateTool {
     roster: std::sync::Arc<crate::delegation::roster::AgentRoster>,
+    /// True when the runtime has a workspace service: a restricted turn then
+    /// does not offer `delegate`.
+    workspace_present: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl DelegateTool {
     pub const NAME: &'static str = "delegate";
 
     pub(crate) fn new(roster: std::sync::Arc<crate::delegation::roster::AgentRoster>) -> Self {
-        Self { roster }
+        Self {
+            roster,
+            workspace_present: None,
+        }
+    }
+
+    /// Tell the tool where to read whether a workspace service exists.
+    pub(crate) fn with_workspace_flag(
+        mut self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.workspace_present = Some(flag);
+        self
     }
 
     /// The member list appended to the tool description, in ID order.
@@ -51,6 +66,41 @@ impl ToolTrait for DelegateTool {
     fn is_read_only(&self) -> bool {
         // Touches session or knowledge state, never the workspace files.
         true
+    }
+
+    /// A restricted turn delegates only to members on this host that run
+    /// without isolation, and opens no workspace. `None` when a workspace
+    /// service exists or no such member is left.
+    fn restricted_definition(&self, _cx: &dyn crate::tools::RestrictedCx) -> Option<Tool> {
+        if self
+            .workspace_present
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return None;
+        }
+        let ids: Vec<_> = self
+            .roster
+            .snapshot()
+            .iter()
+            .filter(|member| {
+                member.location() == crate::delegation::roster::MemberLocation::Local
+                    && member.info().isolation != crate::worktree::DelegationIsolation::Isolated
+            })
+            .map(|member| member.id().to_string())
+            .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        let mut definition = self.definition();
+        definition.function.description =
+            "Delegate a model task to another agent on this host without opening a workspace."
+                .into();
+        definition.function.parameters["properties"]["target_agent_id"]["enum"] =
+            serde_json::json!(ids);
+        definition.function.parameters["properties"]["isolation"] =
+            serde_json::json!({"type": "string", "enum": ["shared"]});
+        Some(definition)
     }
 
     fn definition(&self) -> Tool {

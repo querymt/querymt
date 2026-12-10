@@ -75,7 +75,6 @@ pub struct SessionBridgeRoute {
 }
 
 impl AgentConfig {
-    #[cfg(feature = "remote")]
     pub(crate) fn fallback_context_tokens(&self) -> Option<usize> {
         self.middleware_drivers
             .iter()

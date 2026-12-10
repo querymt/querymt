@@ -74,6 +74,17 @@ impl ToolTrait for ReadTool {
         }
     }
 
+    /// A restricted turn reads only under the session's workspace, so the
+    /// `root` argument is not offered.
+    fn restricted_definition(&self, _cx: &dyn crate::tools::RestrictedCx) -> Option<Tool> {
+        let mut definition = self.definition();
+        definition.function.description = "Read a visible regular file under this session's workspace. Use a relative path and optional offset and limit.".into();
+        if let Some(properties) = definition.function.parameters["properties"].as_object_mut() {
+            properties.remove("root");
+        }
+        Some(definition)
+    }
+
     fn required_capabilities(&self) -> &'static [CapabilityRequirement] {
         &[CapabilityRequirement::Filesystem]
     }

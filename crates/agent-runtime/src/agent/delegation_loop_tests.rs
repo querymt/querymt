@@ -24,7 +24,8 @@ use tokio::sync::{Mutex, Notify};
 #[cfg(feature = "remote")]
 #[tokio::test]
 async fn custom_delegate_runs_on_host_under_its_stored_authority() {
-    use crate::agent::session_actor::{PeerTurn, TurnAuthority};
+    use crate::agent::remote::peer_turn::PeerTurn;
+    use crate::agent::session_actor::TurnAuthority;
     use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
     use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig, NodeId};
     use std::time::Duration;
@@ -84,7 +85,7 @@ async fn custom_delegate_runs_on_host_under_its_stored_authority() {
         )
         .await
         .unwrap();
-    let authority = TurnAuthority::Peer(PeerTurn::test_peer(key, granted.grant, store.clone()));
+    let authority = TurnAuthority::External(PeerTurn::test_peer(key, granted.grant, store.clone()));
     let parent = &harness.env.session_id;
     let delegation = harness
         .turn

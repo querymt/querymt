@@ -138,7 +138,7 @@ flowchart BT
 | `querymt-agent-acp` | `crates/agent-acp` | `acp/` without the files and constants the kernel row names, `control/elicitation_recovery.rs` | about 22k |
 | `querymt-agent` (existing) | `crates/agent` | gains `api/` (except `api/mesh/`), `profile_host.rs`, `agent/handle/{ext_profiles,ext_plugins}.rs`, `plugin_update.rs`, `knowledge/`, `agent/repository_delivery.rs`, cross-feature tests | about 9k added |
 
-Five sets of definitions move below the kernel, because packages that may not depend on each other share them:
+Six sets of definitions move below the kernel, because packages that may not depend on each other share them:
 
 | Definitions | From | To |
 |---|---|---|
@@ -147,6 +147,7 @@ Five sets of definitions move below the kernel, because packages that may not de
 | the request and result types of the five delegation stages, with `UpdatedDelegation` | `hooks/engine.rs` | `querymt-agent-services`, next to `control::delegation_notifications` (D6) |
 | `AfterCallCx`, `WaitTicket`, `Waiter`, `WaitSet` | new (D6) | `querymt-agent-services`, next to `Tool`, which gets the method that uses them |
 | `MemberBuildSpec` | `delegation/member.rs` | `querymt-agent-config` (D3) |
+| `OriginId`, `TurnPolicy` | `extension/turn_principal.rs` (task 3.9) | `querymt-agent-core` (`turn_policy.rs`), re-exported from the kernel's `extension`, because `AfterCallCx` in `querymt-agent-services` names them (D6, task 5.1, deviations.md DEV-39) |
 
 `control/notifications.rs` is split by owner in task 9.2: what kernel files call stays in the kernel, the rest goes to the package of its feature.
 
@@ -174,7 +175,7 @@ An extension is a value built by the composition root from its configuration sec
 | Shape | What it is | Used for |
 |---|---|---|
 | Call | a name with exactly one handler | extension methods and notifications (D4) |
-| Port | a kernel trait that the kernel, or a feature, asks at run time. A single port has at most one provider; a list port has its providers in contribution order | single: `SessionPlacement`, `ModelSelection` (D6), `EndpointResolver` (D9), `ScheduleControl` (D14). Lists: `SessionTools`, `ModelSource` (D6), `MemberInstaller`, `SessionHost` (D3), `SessionObserver` (D8) |
+| Port | a kernel trait that the kernel, or a feature, asks at run time. A single port has at most one provider; a list port has its providers in contribution order | single: `SessionPlacement`, `ModelSelection`, `ProviderRoute` (D6), `EndpointResolver` (D9), `ScheduleControl` (D14). Lists: `SessionTools`, `ModelSource` (D6), `MemberInstaller`, `SessionHost` (D3), `SessionObserver` (D8) |
 | Stage | a typed event raised at a fixed point. Its handlers run in two phases, decide then enrich, and each sees the outcome so far | the hook stages and repository knowledge delivery (D6) |
 | Existing | `Tool` and `MiddlewareFactory`, registered as today. `Tool` gains two methods with defaults (D6) | tools, what a tool sets off after its call, and turn middleware |
 
@@ -223,7 +224,7 @@ The signatures above were compiled in phase 2 (tasks 2.1 to 2.5, `crates/agent-r
 - **Builder.** `AgentRuntimeBuilder::extension(Arc<dyn Extension>) -> Result<&mut Self, InstallError>` installs one extension and reports a clash found during its `install`; `build() -> Result<InstalledExtensions, InstallError>` checks `require` and the lifecycle order; the runtime takes the result once with `install_extensions`, then `start_extensions(self: &Arc<Self>)`, and `shutdown` calls `stop_extensions` first. `stop_deadline` and `shutdown_cap` are set on the builder. `InstallError` also has `DuplicateExtension`, `AlreadyInstalled` and `Failed`. After an `extension()` call failed, part of that extension's contributions may be registered, so `build()` refuses with `Failed` naming it.
 - **Methods.** `b.method::<M, E, F>(&ext, handler)` takes the extension `Arc` explicitly (the sketch left it implicit); `Method::Params` is also `'static`; `Method::invalid_params(serde_json::Error) -> Error` has a default that gives the router's answer (D4, deviations.md DEV-11); the handler bound is the trait `MethodHandler<'a, E, P, R>`, implemented for every `async fn(&E, CallCx<'_>, P) -> Result<R, Error>` whose future is `Send`. A duplicate is reported by `extension()` (or `build()`), not by the chained call. The runtime serves a call with `call_extension_method(name, &RawValue, &TypeMap)`, lists with `listed_extension_methods()` and `listed_extension_notifications()`, and tells a transport where the session is with `extension_method_scope`. A notification listed only in some states is registered with `b.notification_when::<N>(pred)`; the report contribution is `b.report(|parts: &mut ReportParts, rt| …)` (`extension/report.rs`), and the runtime reads the contributions with `extension_report()` (task 3.4, deviations.md DEV-17).
 - **Lifecycle.** `After::Extension(id)` of an extension that is not composed adds no constraint, like an unprovided port. Stop tasks are spawned and, at the deadline, the join handle is dropped (the task runs on). The stop sequence itself runs in a task of its own, and start progress is kept in the lifecycle state, so a dropped `start` or `shutdown` future leaves no started extension unasked and starts none twice. Warnings are `tracing::warn!`.
-- **Ports.** `SessionPlacement` answers `Result<Option<Placement>, Error>` (`None`: the session lives where it was asked for; the refusal is the ACP `Error`), `plan_fork` returns an opaque `ForkPlan`, and `release(&Placement, &Error)` takes the placement back. `ModelSelection::select(&ModelSelectionRequest) -> SelectionAnswer` and `owns(&str)`. `ModelSource::models() -> Vec<SourcedModel>`. `SessionTools::{bind, offered}` take `&LocalSession`. `MemberInstaller::install_member` takes the member specification as an opaque `&(dyn Any + Send + Sync)` until `MemberBuildSpec` moves to `querymt-agent-config` (task 7.8). `SessionHost` is as sketched, with `HostedSession { runtime, profile_id, agent_id }`. `ScheduleControl` (task 3.10, deviations.md DEV-21) has `available()` (starts the scheduler when none runs), `list(session)`, `add(origin, schedule)` and `apply(origin: Option<Arc<dyn TurnPrincipal>>, ScheduleAction, id)`, with `pause`, `resume`, `trigger` and `delete` as default methods over `apply`; `None` is a change without a principal (the node manager's messages that are not peer requests), checked as before; `ScheduleAction` is a kernel type.
+- **Ports.** `SessionPlacement` answers `Result<Option<Placement>, Error>` (`None`: the session lives where it was asked for; the refusal is the ACP `Error`), `plan_fork` returns an opaque `ForkPlan`, and `release(&Placement, &Error)` takes the placement back. `ModelSelection::select(&ModelSelectionRequest) -> SelectionAnswer` and `owns(&str)`. `ModelSource::models() -> Vec<SourcedModel>` (the narrow form; the wide form the remote listing needs is settled in task 6.1, D6). `ProviderRoute` (task 5.2, deviations.md DEV-41) is not compiled yet; its shape is in D6. `SessionTools::{bind, offered}` take `&LocalSession`. `MemberInstaller::install_member` takes the member specification as an opaque `&(dyn Any + Send + Sync)` until `MemberBuildSpec` moves to `querymt-agent-config` (task 7.8). `SessionHost` is as sketched, with `HostedSession { runtime, profile_id, agent_id }`. `ScheduleControl` (task 3.10, deviations.md DEV-21) has `available()` (starts the scheduler when none runs), `list(session)`, `add(origin, schedule)` and `apply(origin: Option<Arc<dyn TurnPrincipal>>, ScheduleAction, id)`, with `pause`, `resume`, `trigger` and `delete` as default methods over `apply`; `None` is a change without a principal (the node manager's messages that are not peer requests), checked as before; `ScheduleAction` is a kernel type.
 - **Extensions the root adds before task 7.9.** Until the root builds the runtime with `AgentRuntimeBuilder` (task 7.9), the kernel builds the handle (`delegation::build_root`), so the root passes `ExtensionFactory` values (`RootParts::extensions`, `LocalAgentHandle::from_config_with`), which the kernel calls with an `ExtensionEnv` (the runtime's configuration, session registry and optional `EndpointResolver`) and installs after the in-place extensions (task 3.11, deviations.md DEV-22). Each runtime built this way gets its own extension values, as D3 asks of profile runtimes. The factory of the scheduler gives the root the typed `Arc<Schedules>` of the runtime it built (`SchedulesCell`), so no code looks up an extension through the runtime and `ScheduleControl` has no `as_any` (deviations.md DEV-22 (1), user decision (a)); code that holds only a handle reaches the scheduler through the `ScheduleControl` port. The root starts the extensions with `start_extensions`, and the scheduler is started by `Schedules::start` and stopped by `Schedules::stop` (D14), which `LocalAgentHandle::shutdown` calls first.
 - **`LocalSession`** did not exist in the code (D3 and D7 speak of `LocalSession::runtime()`); phase 2 adds it in `agent/local_session.rs` over `ActorRef<SessionActor>`: `call(message, CallTimeouts)` returns `LocalCallError { NotRunning, NotDelivered, OutcomeUnknown(UnknownOutcome), Handler(E) }`, and `ext` / `ext_or_insert_with` keep `Arc<T>` values in a `TypeMap` that lives as long as the session's handle. `LocalSession::runtime()` is not part of it yet.
 - **`AfterCallCx`, `RestrictedCx`.** `AfterCallCx` has the ids, `cwd`, `model`, `permission_mode`, the result and the stored arguments (readable and writable), `records()`, `emit` and `raiser`; the turn's `TurnPolicy`, `allows_tool`, origin and `require_authority()` come with `TurnPrincipal` (tasks 3.9 and 5.1). `RestrictedCx` has `session_id` and `cwd`.
@@ -258,7 +259,8 @@ What each hard-wired place becomes:
 | `agent/handle/session_control.rs` `session_host`, `bound_session_handle`, `member_hosting_session`, `owned_session_ref` and the other uses of the profile host in kernel-list files | `SessionHost` list (D3) |
 | `agent/remote/node_manager.rs` `get_or_start_scheduler`, `start_scheduler`, its scheduler slot and its `PeerScheduleMutation` code | `ScheduleControl` (D14, task 3.10) |
 | `session/provider.rs` use of `agent/remote/provider_host_backend.rs` `hosted_provider` | `TurnPrincipal::wrap_provider` (D6) |
-| the `cfg(feature = "remote")` function in `model_inventory.rs` | `ModelSource` list (D6) |
+| the mesh half of `session/provider.rs`: the mesh handle and fallback flag of `SessionProvider`, the build of a provider pinned to another node (`MeshChatProvider`), the mesh fallback after a local miss, the remote contract and quota inputs of `ProviderSnapshot` | `ProviderRoute` (D6, task 5.2) and mesh extension state |
+| the `cfg(feature = "remote")` functions in `model_inventory.rs` (the remote listing) | `ModelSource` list (D6), in the wide form task 6.1 designs |
 | the recipe branches of `agent/session_actor.rs` `apply_model_selection`, `SessionActor::apply_recipe_selection`, the `recipes` slot of `session/provider.rs` `SessionProvider`, the `recipe:` test in `session/recipes.rs` `reported_model_id` | `ModelSelection` (D6) |
 | `delegation/member.rs` `build_local_member` and `inherit_runtime` | `MemberInstaller` list (D3) |
 
@@ -426,7 +428,7 @@ The struct is renamed `KernelContext` when the last feature field leaves, so the
 
 ### D6. Seams in the turn loop
 
-The kernel names no feature in a turn. What features need from a turn is one principal trait, a set of stages, two methods on `Tool` and four ports (D2).
+The kernel names no feature in a turn. What features need from a turn is one principal trait, a set of stages, two methods on `Tool` and five ports (D2).
 
 #### `TurnPrincipal`: who asked for this turn
 
@@ -438,8 +440,18 @@ The kernel names no feature in a turn. What features need from a turn is one pri
 | `check(binding)`, `check_mutation()` | `PeerTurn::grant_for`, `PeerTurn::check_mutation`, the peer branch of `agent/execution/turn.rs` `TurnEnv::require_turn_authority` |
 | `revoked(binding)` (a future that ends the turn) | `PeerTurn::revoked` |
 | `policy() -> TurnPolicy` (restricted turn, confined read), `allows_tool(name)` | `TurnEnv::restricted_mesh_turn`, `TurnEnv::allows_workflow_tool`, which names `shell` and the two routing tools today |
-| `wrap_provider(built)` | `session/provider.rs` `SessionHandle::for_mesh_turn`, `mesh_turn_denied`, `routes_to_peer_node` and the use of `agent/remote/provider_host_backend.rs` `hosted_provider`. The wrap is per turn and keyed on the peer, so it belongs to the principal and needs no port |
+| `wrap_provider(built)` | `session/provider.rs` `SessionHandle::for_mesh_turn`, `mesh_turn_denied`, `routes_to_peer_node` and the use of `agent/remote/provider_host_backend.rs` `hosted_provider`. The wrap is per turn and keyed on the peer, so it belongs to the principal. Building a provider on another node is not the principal's: it is the `ProviderRoute` port below |
 | `interaction_scope()` | `agent/session_actor.rs` `PeerInteractionScope` |
+
+As compiled in task 5.1 (deviations.md DEV-39), where the code is the contract:
+
+- `check_mutation()` is a schedule's change (what `PeerTurn::check_schedule_mutation` was) and `check_session_mutation()` a one-shot change of a session (what `PeerTurn::check_mutation` was).
+- `wrap_provider(built)` is four calls, because the turn loop asks them at four places: `admit_session(self: Arc<Self>, session, context_fallback)` (the old `for_mesh_turn`/`mesh_turn_denied`; it hands the principal to the `SessionHandle`), `routes_off_host(node)` (`routes_to_peer_node`), `request_for(request)` (adds what the principal carries to the provider request, the model pass) and `wrap_provider(built, binding, context_fallback, host)` (the use of `hosted_provider`, on the built `ProviderSnapshot`, which is public with private fields and `map_provider`). Task 5.2 removes the `host: &SessionProvider` argument (deviations.md DEV-41): the mesh principal holds the mesh state it read through `host.mesh_handle()`, so the call is `wrap_provider(built, binding, context_fallback)`. `host_binding(session)` gives the binding the host's own access must allow.
+- The interaction check is `open_interaction() -> Box<dyn InteractionCheck>`, whose `recheck` is the check after the interaction lock; `interaction_scope()` returns an `InteractionScope { prefix }`.
+- Two principals of one origin are compared by value: `reach() -> PrincipalReach`, an opaque bit set whose bits the principal defines, and `can_control(turn: PrincipalReach)`, asked by the kernel only after `origin()` matched. No principal has `as_any`.
+- `TurnPrincipal` requires `Debug`.
+- `AfterCallCx::require_authority` is `async fn require_authority(&mut self) -> Result<(), AfterCallError>` (`&mut self`, so the context stays `Send` without `Sync`).
+- When the mesh leaves the kernel (group 6), `SessionHandle::with_principal`, which `admit_session` calls and which is crate-private today, must become reachable from the mesh package, or `admit_session` must return what the kernel attaches; task 6.1 records the cut.
 
 #### Stages: the hook points
 
@@ -534,6 +546,8 @@ fn restricted_definition(&self, cx: &dyn RestrictedCx) -> Option<querymt::chat::
 
 On a restricted turn the kernel offers a built-in tool when the session's tool configuration allows it, the principal allows its name (`TurnPrincipal::allows_tool`) and the tool returns a definition. `shell` returns its normal definition and `read_tool` its confined one. `delegate` returns the rewritten one, or `None` when a workspace service exists or no local member without isolation is left; that logic moves to the delegation package with the tool. The rule that an MCP or provider tool of the same name is never substituted stays in the kernel: only built-in tools are asked.
 
+The confined read itself stays in the kernel (it uses `agent/file_proxy.rs`). On a restricted turn the kernel serves a call of an offered built-in tool that is read-only and requires the filesystem capability with the confined read, and never with the tool's own `call` (task 5.1, deviations.md DEV-40). Of the tools the mesh principal allows on a restricted turn (`shell`, `read_tool`, `delegate`), that is `read_tool` only, as before. `DelegateTool` learns whether a workspace service exists from a flag that `AgentConfigBuilder::with_workspace_service` sets; with the delegation package the tool gets it as a constructor argument.
+
 #### `SessionTools` (list): tools bound to one session
 
 `bind(session)` returns the tools a provider adds for that session; it replaces the skill branch of `build_tool_set`. `offered(tools, cx)` is called with the tools a request offers; it replaces `announce_skill_problems`. The order is contribution order (D2). The roster listing needs no port: it is part of the `delegate` tool's own definition. Nothing contributes prompt text, so there is no prompt port.
@@ -585,9 +599,23 @@ A binding is the reported model id and the parameters. The kernel adds the syste
 
 `AgentError::RecipeRejected` is renamed `AgentError::ModelSelectionRejected`. It keeps its mapping to an invalid-params error with `data.error` and `data.message`; the error values (`recipe_not_downloaded`, `recipe_local_only` and the others) are produced in the providers package. `AgentError` is the wire error of mesh session replies (Context), so the variant is renamed in the commit that redefines the session wire messages (D8 G2), not with this seam.
 
+#### `ProviderRoute` (single): a provider that runs on another node
+
+Added by deviations.md DEV-41 (user decision (a)); task 5.2 compiles it. The kernel builds a session's provider in `session/provider.rs`; when the binding names another node, or the local build misses and mesh fallback is on, the provider runs on a peer, which only the mesh can reach. The mesh provides the port; with no provider every node is this one and nothing falls back.
+
+| Member | Replaces in `session/provider.rs` |
+|---|---|
+| `is_local_node(node: Option<&str>) -> bool` | the node test of `build_provider_snapshot_with_route` (`explicitly_local`) and of `SessionActor::is_local_node` |
+| `async build_on_node(&ProviderRequest) -> Option<SessionResult<ProviderSnapshot>>` | the pinned-node route (`MeshChatProvider::from_node_id`); `None` when the request's node is this one |
+| `async fallback(&ProviderRequest, local_error) -> Option<SessionResult<ProviderSnapshot>>` | the mesh fallback after a local miss; the port owns the fallback flag (`allow_mesh_fallback`, `set_mesh_fallback`, `with_mesh_fallback`) |
+
+The fields and setters `mesh`, `with_mesh`, `set_mesh`, `mesh_handle` and the fallback flag of `SessionProvider` become mesh extension state. `ProviderSnapshot::{remote, from_remote_contract, contract_info, quota_inputs}`, `system_tokens` and `ProviderQuotaInputs` move to the mesh's provider type, which reaches the snapshot through `map_provider`. `create_peer_session` was listed for the port in the decision; its callers are all mesh files (`agent/remote/node_manager.rs`, `agent/handle/remote_connect.rs`), so the kernel does not ask it: task 5.2 makes it an ungated kernel method of `SessionProvider` that the mesh calls (or, if its argument stays a mesh type, a member of the port that the mesh implements over the kernel's store), whichever leaves 0 gated sites; the task records which. The names of the members may follow the code, as for the other ports (D2).
+
 #### `ModelSource` (list): the models a session can be offered
 
-The trait is in the kernel because the mesh and the providers package may not depend on each other (D1). The providers package asks the list when it builds the model list, and the mesh contributes the models of its peers. It replaces the `cfg(feature = "remote")` function in `model_inventory.rs` and the mesh handle that `ModelInventory` holds.
+The trait is in the kernel because the mesh and the providers package may not depend on each other (D1). The providers package asks the list when it builds the model list, and the mesh contributes the models of its peers. It replaces the `cfg(feature = "remote")` functions in `model_inventory.rs` and the mesh handle that `ModelInventory` holds.
+
+The narrow form compiled in phase 2, `models() -> Vec<SourcedModel>`, carries no availability. The remote listing of `model_inventory.rs` keeps a per-peer catalog cache with scopes, an epoch, timeouts, the availability of each node and an incomplete flag, and the `querymt/models` reply reports `stale`, `remote_timeout_count`, `remote_node_count` and `remote_node_availability` from it (`agent/handle/ext_models.rs`). The wide form of the port (per-source availability and completeness, and the refresh and epoch contract) is settled in task 6.1, when the mesh is extracted (deviations.md DEV-41, user decision (b)); until then the remote listing stays in `model_inventory.rs`, and the providers package (task 8.7) cannot be extracted before it. The `querymt/models` meta stays identical.
 
 ### D7. `SessionActor` handles session work only
 

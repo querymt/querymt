@@ -94,6 +94,20 @@ impl AfterCallCx for WatchedCx {
     fn permission_mode(&self) -> AgentMode {
         AgentMode::default()
     }
+    fn policy(&self) -> querymt_agent_core::TurnPolicy {
+        querymt_agent_core::TurnPolicy::UNRESTRICTED
+    }
+    fn allows_tool(&self, _name: &str) -> bool {
+        true
+    }
+    fn origin(&self) -> querymt_agent_core::OriginId {
+        querymt_agent_core::OriginId::of(
+            &querymt_agent_core::session::domain_schedule::ScheduleOrigin::Local,
+        )
+    }
+    async fn require_authority(&mut self) -> Result<(), super::after_call_error::AfterCallError> {
+        Ok(())
+    }
     fn result(&self) -> &[querymt::chat::ToolResultPart] {
         &[]
     }

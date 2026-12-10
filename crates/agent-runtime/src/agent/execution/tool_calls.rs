@@ -254,7 +254,7 @@ async fn prepare_tool_call_inner(
         }
     };
 
-    if !env.allows_workflow_tool(&call.function.name) {
+    if !env.allows_tool(&call.function.name) {
         Span::current().set_attribute("querymt.tool.execution", "blocked");
         genai::error("mesh_access_denied");
         return Ok(reject(
@@ -266,8 +266,8 @@ async fn prepare_tool_call_inner(
         ));
     }
     let name = &call.function.name;
-    let (tool, target, schema) = if env.restricted_mesh_turn() {
-        let Some((builtin, definition)) = restricted_mesh_tool(config, env, name) else {
+    let (tool, target, schema) = if env.policy().restricted {
+        let Some((builtin, definition)) = restricted_tool(env, name) else {
             return Ok(reject(
                 args,
                 Vec::new(),
@@ -581,7 +581,7 @@ async fn execute_prepared_inner(
     let mut result_blocks = raw_result_blocks;
     let mut is_error = is_error;
     // Preserve the result of an already executed tool, but do not start another hook after revocation.
-    let post_hook = if !env.restricted_mesh_turn() && env.require_turn_authority().await.is_ok() {
+    let post_hook = if !env.policy().restricted && env.require_turn_authority().await.is_ok() {
         config
             .hooks
             .run_post_tool_use(PostToolUseRequest {
@@ -707,7 +707,7 @@ async fn execute_prepared_inner(
     // truncation. Purely additive context; the result blocks and error flag
     // above are never touched. Contributions already present (for example from
     // a command-hook wrapper) are not delivered again.
-    if !env.restricted_mesh_turn() {
+    if !env.policy().restricted {
         let enrichment = crate::agent::repository_delivery::index_contexts(
             config,
             env,
@@ -1051,6 +1051,21 @@ impl ToolTarget {
         }
     }
 
+    /// Whether this is a built-in that only reads files of the workspace. On
+    /// a restricted turn such a call is served by the confined read and never
+    /// by the tool's own `call`.
+    fn reads_workspace_files(&self) -> bool {
+        match self {
+            Self::Builtin(tool) => {
+                tool.is_read_only()
+                    && tool
+                        .required_capabilities()
+                        .contains(&querymt_agent_services::tools::CapabilityRequirement::Filesystem)
+            }
+            Self::Mcp(_) | Self::Provider => false,
+        }
+    }
+
     fn source(&self) -> ToolSource {
         match self {
             Self::Builtin(_) => ToolSource::Builtin,
@@ -1157,7 +1172,7 @@ async fn dispatch(
     let tool = target.tool_ref(&call.function.name);
 
     // Per-session config so that runtime SetAllowedTools / SetDeniedTools apply.
-    if !env.allows_workflow_tool(&call.function.name) || !env.tool_config.allows(tool) {
+    if !env.allows_tool(&call.function.name) || !env.tool_config.allows(tool) {
         let text = format!("Error: tool '{}' is not allowed", call.function.name);
         return Ok((
             ToolOutcome::error_text(text, ToolSource::Blocked, Execution::PolicyBlocked),
@@ -1185,7 +1200,7 @@ async fn dispatch(
     }
 
     env.require_turn_authority().await?;
-    if env.restricted_mesh_turn() && call.function.name == "read_tool" {
+    if env.policy().restricted && target.reads_workspace_files() {
         return Ok((dispatch_confined_read(env, args).await, SnapshotState::None));
     }
     let snapshot = if target.is_read_only() {
@@ -1240,10 +1255,11 @@ fn begin_snapshot(config: &AgentConfig, env: &TurnEnv, call: &MiddlewareToolCall
     })
 }
 
-/// Resolve the host tool to offer and execute on a restricted turn. Never
-/// substitute an MCP or provider tool with the same name.
-pub(super) fn restricted_mesh_tool(
-    config: &AgentConfig,
+/// Resolve the host tool to offer and execute on a restricted turn: a
+/// built-in the session's tool configuration allows and that offers a
+/// definition for a restricted turn. Never substitute an MCP or provider tool
+/// with the same name.
+pub(super) fn restricted_tool(
     env: &TurnEnv,
     name: &str,
 ) -> Option<(Arc<dyn Tool>, querymt::chat::Tool)> {
@@ -1254,51 +1270,18 @@ pub(super) fn restricted_mesh_tool(
     if !env.tool_config.allows(ToolRef::builtin(name)) {
         return None;
     }
-    match name {
-        "shell" => {
-            let definition = builtin.definition();
-            Some((builtin, definition))
-        }
-        "read_tool" => Some((
-            Arc::new(crate::tools::builtins::ReadTool::new()),
-            confined_read_definition(),
-        )),
-        "delegate" if config.workspace_service().is_none() => {
-            let roster = config.roster()?.clone();
-            let snapshot = roster.snapshot();
-            let ids: Vec<_> = snapshot
-                .iter()
-                .filter(|member| {
-                    member.location() == crate::delegation::roster::MemberLocation::Local
-                        && member.info().isolation != crate::worktree::DelegationIsolation::Isolated
-                })
-                .map(|member| member.id().to_string())
-                .collect();
-            if ids.is_empty() {
-                return None;
-            }
-            let tool = crate::agent::builtin_tools::DelegateTool::new(roster);
-            let mut definition = tool.definition();
-            definition.function.description =
-                "Delegate a model task to another agent on this host without opening a workspace."
-                    .into();
-            definition.function.parameters["properties"]["target_agent_id"]["enum"] =
-                serde_json::json!(ids);
-            definition.function.parameters["properties"]["isolation"] =
-                serde_json::json!({"type": "string", "enum": ["shared"]});
-            Some((Arc::new(tool), definition))
-        }
-        _ => None,
-    }
+    let definition = builtin.restricted_definition(env)?;
+    Some((builtin, definition))
 }
 
-fn confined_read_definition() -> querymt::chat::Tool {
-    let mut definition = crate::tools::builtins::ReadTool::new().definition();
-    definition.function.description = "Read a visible regular file under this session's workspace. Use a relative path and optional offset and limit.".into();
-    if let Some(properties) = definition.function.parameters["properties"].as_object_mut() {
-        properties.remove("root");
+impl querymt_agent_services::tools::RestrictedCx for TurnEnv {
+    fn session_id(&self) -> &str {
+        &self.session_id
     }
-    definition
+
+    fn cwd(&self) -> Option<&std::path::Path> {
+        TurnEnv::cwd(self)
+    }
 }
 
 #[cfg(feature = "remote")]
@@ -2025,7 +2008,7 @@ pub(super) async fn record_tool_side_effects(
     }
 
     if tool_name == "delegate" {
-        if !env.allows_workflow_tool(tool_name) {
+        if !env.allows_tool(tool_name) {
             return Err(crate::error::AgentError::MeshAccessDenied.into());
         }
         let args: serde_json::Value =
@@ -2068,7 +2051,7 @@ pub(super) async fn record_tool_side_effects(
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .map(str::to_owned);
-        if handoff_from.is_some() && env.restricted_mesh_turn() {
+        if handoff_from.is_some() && env.policy().restricted {
             result.content = vec![querymt::chat::ToolResultPart::Text {
                 text: "Delegation blocked: handoff_from is not available in a restricted mesh turn, which always runs delegates in the shared checkout.".to_string(),
             }];
@@ -2123,7 +2106,7 @@ pub(super) async fn record_tool_side_effects(
         let mut context_val = updated_context.or(context_val);
         let constraints = updated_constraints.or(constraints);
         let expected_output = updated_expected_output.or(expected_output);
-        let requested_isolation = if env.restricted_mesh_turn() {
+        let requested_isolation = if env.policy().restricted {
             crate::worktree::DelegationIsolation::Shared
         } else if handoff_from.is_some() {
             // A handoff always continues an isolated worktree, whatever a hook
@@ -2338,7 +2321,7 @@ pub(super) async fn store_all_tool_results(
     // persisting the combined tool_result message so hook-driven rewrites are
     // visible to the model in the stored transcript.
     let batch_id = Uuid::new_v4().to_string();
-    if !env.restricted_mesh_turn() {
+    if !env.policy().restricted {
         crate::agent::repository_delivery::restore_state(config, env, turn).await;
     }
     let mut adjusted_results = Vec::with_capacity(ordered_results.len());
@@ -2351,7 +2334,7 @@ pub(super) async fn store_all_tool_results(
         // Native repository cards draw from the turn's shared budget in
         // stable tool-call order (not completion order). Cards that do not
         // fit are dropped whole, so they are never recorded as delivered.
-        if !env.restricted_mesh_turn() {
+        if !env.policy().restricted {
             let contexts = std::mem::take(&mut result.hook_contexts);
             result.hook_contexts =
                 crate::agent::repository_delivery::allocate(config, turn, contexts);
@@ -3956,8 +3939,10 @@ mod prepared_call_tests {
         std::fs::write(workspace.path().join(".secret"), "must not read").unwrap();
         let (exec, turn) = fx.agent.turn().await;
         let mut exec = exec.tools_from(&config);
-        exec.restricted_mesh_turn = true;
-        exec.confined_mesh_read = true;
+        let store = Arc::new(Store::default());
+        store.set(custom(false));
+        exec.turn_authority = PeerTurn::test_authority(custom(false), store.clone());
+        exec.policy = exec.turn_authority.policy();
         exec.runtime = crate::agent::core::SessionRuntime::new(
             Some(workspace.path().canonicalize().unwrap()),
             std::collections::HashMap::new(),
@@ -3985,12 +3970,24 @@ mod prepared_call_tests {
                 .unwrap();
             assert!(result.is_error, "unexpected success for {tool}: {args}");
         }
-        exec.confined_mesh_read = false;
+        // A grant without the filesystem confines nothing: no read is offered.
+        let no_files = PeerGrant::Custom {
+            sessions: true,
+            filesystem: false,
+            shell: false,
+            providers: vec![ProviderGrant {
+                provider_id: "mock".into(),
+                models: ModelSelection::All,
+            }],
+        };
+        exec.turn_authority = PeerTurn::test_authority(no_files, store.clone());
+        exec.policy = exec.turn_authority.policy();
         let result = execute_tool_call(&config, &call, &exec, &turn)
             .await
             .unwrap();
         assert!(result.is_error);
-        exec.confined_mesh_read = true;
+        exec.turn_authority = PeerTurn::test_authority(custom(false), store.clone());
+        exec.policy = exec.turn_authority.policy();
         exec.tool_config.policy = crate::agent::core::ToolPolicy::ProviderOnly;
         let result = execute_tool_call(&config, &call, &exec, &turn)
             .await
@@ -3999,7 +3996,7 @@ mod prepared_call_tests {
     }
 
     #[cfg(feature = "remote")]
-    use crate::{agent::session_actor::PeerTurn, error::AgentError};
+    use crate::{agent::remote::peer_turn::PeerTurn, error::AgentError};
     #[cfg(feature = "remote")]
     use querymt_remote::{
         NodeId,
@@ -4077,8 +4074,8 @@ mod prepared_call_tests {
             .turn_in(fx.agent._tempdir.path().to_path_buf())
             .await;
         let mut exec = exec.tools_from(&config);
-        exec.restricted_mesh_turn = true;
         exec.turn_authority = PeerTurn::test_authority(custom(false), store.clone());
+        exec.policy = exec.turn_authority.policy();
         let call = mock_tool_call(
             "shell",
             "shell",
@@ -4106,6 +4103,7 @@ mod prepared_call_tests {
         }
 
         exec.turn_authority = PeerTurn::test_authority(custom(true), store.clone());
+        exec.policy = exec.turn_authority.policy();
 
         // The grant permits the builtin, but cannot override the host's tool policy.
         exec.tool_config.deny = ["shell".parse().unwrap()].into_iter().collect();

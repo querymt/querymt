@@ -97,8 +97,8 @@ pub(crate) struct TurnEnv {
     /// `SetAllowedTools`, `SetDeniedTools` and `SetToolPolicy` are honoured.
     pub tool_config: ToolConfig,
     pub(crate) turn_authority: TurnAuthority,
-    pub(crate) restricted_mesh_turn: bool,
-    pub(crate) confined_mesh_read: bool,
+    /// The rules of the turn, computed once when it starts.
+    pub(crate) policy: crate::extension::TurnPolicy,
     /// Optional knowledge store, propagated into tool contexts.
     pub knowledge_store: Option<Arc<dyn KnowledgeStore>>,
     /// Lazy per-checkout repository knowledge; `None` unless host-enabled.
@@ -123,39 +123,31 @@ pub(crate) struct TurnEnv {
 
 impl TurnEnv {
     pub(crate) async fn require_turn_authority(&self) -> Result<(), AgentError> {
-        #[cfg(feature = "remote")]
-        if let TurnAuthority::Peer(peer) = &self.turn_authority {
-            let binding = self
-                .llm_config()
-                .map(|config| (config.provider.as_str(), config.model.as_str()));
-            return peer.grant_for(binding).await.map(|_| ());
+        match &self.turn_authority {
+            TurnAuthority::Local => Ok(()),
+            TurnAuthority::External(principal) => {
+                let binding = self
+                    .llm_config()
+                    .map(|config| (config.provider.as_str(), config.model.as_str()));
+                principal.check(binding).await
+            }
         }
-        self.turn_authority.check().await
     }
 
     pub(crate) fn turn_authority(&self) -> &TurnAuthority {
         &self.turn_authority
     }
 
-    pub(crate) fn restricted_mesh_turn(&self) -> bool {
-        self.restricted_mesh_turn
+    pub(crate) fn policy(&self) -> crate::extension::TurnPolicy {
+        self.policy
     }
 
-    pub(crate) fn allows_workflow_tool(&self, name: &str) -> bool {
-        if self.restricted_mesh_turn() {
-            return match name {
-                "delegate" => true,
-                "read_tool" => self.confined_mesh_read,
-                #[cfg(feature = "remote")]
-                "shell" => {
-                    matches!(&self.turn_authority, TurnAuthority::Peer(peer) if peer.allows_shell())
-                }
-                _ => false,
-            };
+    /// Whether the turn's requester may use the tool called `name`.
+    pub(crate) fn allows_tool(&self, name: &str) -> bool {
+        match &self.turn_authority {
+            TurnAuthority::Local => true,
+            TurnAuthority::External(principal) => principal.allows_tool(name),
         }
-        // These routes can outlive the turn and do not preserve its origin.
-        matches!(self.turn_authority, TurnAuthority::Local)
-            || !matches!(name, "route_delegation_to_peer" | "use_remote_provider")
     }
 
     /// The run's tool lookup: the session-bound `skill` tool (when the agent

@@ -920,7 +920,7 @@ extension/mod.rs: use session_observer::SessionObserver
 extension/mod.rs: use session_placement::{
 extension/mod.rs: use session_tools::SessionTools
 extension/mod.rs: use stage::{Handles, Phase, StageCx}
-extension/mod.rs: use turn_principal::{OriginId, TurnPrincipal}
+extension/mod.rs: use turn_principal::{
 extension/model_selection.rs: enum SelectionAnswer
 extension/model_selection.rs: field struct ModelBinding::model_id
 extension/model_selection.rs: field struct ModelBinding::params
@@ -1075,11 +1075,32 @@ extension/stage.rs: fn trait Handles::handle
 extension/stage.rs: fn trait Handles::phase
 extension/stage.rs: struct StageCx
 extension/stage.rs: trait Handles
-extension/turn_principal.rs: fn impl OriginId::of
+extension/turn_principal.rs: field struct InteractionScope::prefix
+extension/turn_principal.rs: fn impl PrincipalReach::covers
+extension/turn_principal.rs: fn impl PrincipalReach::from_bits
+extension/turn_principal.rs: fn trait InteractionCheck::recheck
+extension/turn_principal.rs: fn trait TurnPrincipal::admit_session
+extension/turn_principal.rs: fn trait TurnPrincipal::allows_tool
+extension/turn_principal.rs: fn trait TurnPrincipal::can_control
+extension/turn_principal.rs: fn trait TurnPrincipal::check
 extension/turn_principal.rs: fn trait TurnPrincipal::check_mutation
+extension/turn_principal.rs: fn trait TurnPrincipal::check_session_mutation
+extension/turn_principal.rs: fn trait TurnPrincipal::host_binding
+extension/turn_principal.rs: fn trait TurnPrincipal::interaction_scope
+extension/turn_principal.rs: fn trait TurnPrincipal::open_interaction
 extension/turn_principal.rs: fn trait TurnPrincipal::origin
-extension/turn_principal.rs: struct OriginId
+extension/turn_principal.rs: fn trait TurnPrincipal::origin_label
+extension/turn_principal.rs: fn trait TurnPrincipal::policy
+extension/turn_principal.rs: fn trait TurnPrincipal::reach
+extension/turn_principal.rs: fn trait TurnPrincipal::request_for
+extension/turn_principal.rs: fn trait TurnPrincipal::revoked
+extension/turn_principal.rs: fn trait TurnPrincipal::routes_off_host
+extension/turn_principal.rs: fn trait TurnPrincipal::wrap_provider
+extension/turn_principal.rs: struct InteractionScope
+extension/turn_principal.rs: struct PrincipalReach
+extension/turn_principal.rs: trait InteractionCheck
 extension/turn_principal.rs: trait TurnPrincipal
+extension/turn_principal.rs: use querymt_agent_core::{OriginId, TurnPolicy}
 middleware/assembly.rs: fn build_from_entries
 middleware/driver.rs: enum PreparedCallVerdict
 middleware/driver.rs: field struct PreparedBatch::calls
@@ -1365,6 +1386,7 @@ session/provider.rs: fn impl  ProviderRequest<'a>::with_model_pass
 session/provider.rs: fn impl  ProviderRequest<'a>::with_params
 session/provider.rs: fn impl  ProviderRequest<'a>::with_provider_node_id
 session/provider.rs: fn impl  ProviderRequest<'a>::with_session_id
+session/provider.rs: fn impl ProviderSnapshot::map_provider
 session/provider.rs: fn impl SessionHandle::billing_basis
 session/provider.rs: fn impl SessionHandle::billing_basis_for_model
 session/provider.rs: fn impl SessionHandle::call_tool
@@ -1404,6 +1426,7 @@ session/provider.rs: fn impl SessionProvider::with_mesh_fallback
 session/provider.rs: fn impl SessionProvider::with_provider_resolver
 session/provider.rs: fn impl SessionProvider::with_session
 session/provider.rs: struct ProviderRequest
+session/provider.rs: struct ProviderSnapshot
 session/provider.rs: struct SessionHandle
 session/provider.rs: struct SessionProvider
 session/provider_config.rs: field ResolvedProviderConfig::builder_config

@@ -267,7 +267,6 @@ pub trait Middleware: Send + Sync {
     }
 
     /// Configured context size for models with no published window, if this driver provides one.
-    #[cfg(feature = "remote")]
     fn fallback_context_tokens(&self) -> Option<usize> {
         None
     }

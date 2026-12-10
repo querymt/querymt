@@ -4160,7 +4160,7 @@ mod node_manager_tests {
     /// authorizes and meters it, whatever the host grants for its own models.
     #[tokio::test]
     async fn peer_turn_runs_its_own_model_on_its_node_and_refuses_third_nodes() {
-        use crate::agent::session_actor::{PeerTurn, TurnAuthority};
+        use crate::agent::session_actor::TurnAuthority;
         use crate::error::AgentError;
         use crate::session::domain_schedule::ScheduleOrigin;
         use querymt_remote::NodeId;
@@ -4190,7 +4190,7 @@ mod node_manager_tests {
                     .replace_grant(&key, current.revision, grant)
                     .await
                     .unwrap();
-                let TurnAuthority::Peer(peer) = TurnAuthority::from_stored_origin(
+                let TurnAuthority::External(peer) = TurnAuthority::from_stored_origin(
                     ScheduleOrigin::Peer {
                         host: key.host.to_string(),
                         peer: key.peer.to_string(),
@@ -4204,7 +4204,7 @@ mod node_manager_tests {
                 peer
             }
         };
-        let prepare = |node: Option<String>, peer: Arc<PeerTurn>| {
+        let prepare = |node: Option<String>, peer: Arc<dyn crate::extension::TurnPrincipal>| {
             let history = history.clone();
             let config = config.clone();
             let sid = sid.clone();
@@ -4214,13 +4214,11 @@ mod node_manager_tests {
                     .await
                     .unwrap();
                 let session = config.provider.with_session(&sid).await.unwrap();
-                let binding = peer
-                    .host_binding(&session)
+                let binding = crate::extension::TurnPrincipal::host_binding(&*peer, &session)
                     .map(|(provider, model)| (provider.to_string(), model.to_string()));
-                let grant = peer
-                    .grant_for(binding.as_ref().map(|(p, m)| (p.as_str(), m.as_str())))
+                peer.check(binding.as_ref().map(|(p, m)| (p.as_str(), m.as_str())))
                     .await?;
-                session.for_mesh_turn(&peer, &grant, None)
+                peer.admit_session(session, None)
             }
         };
 
@@ -4393,7 +4391,7 @@ mod node_manager_tests {
             &self,
             pass: Option<querymt_remote::ModelPass>,
         ) -> Result<crate::session::provider::SessionHandle, crate::error::AgentError> {
-            use crate::agent::session_actor::PeerTurn;
+            use crate::agent::remote::peer_turn::PeerTurn;
 
             let store = self.mesh.quota_store();
             let peer = PeerTurn::test_peer_with_pass(
@@ -4403,13 +4401,11 @@ mod node_manager_tests {
                 pass,
             );
             let session = self.config.provider.with_session(&self.sid).await.unwrap();
-            let binding = peer
-                .host_binding(&session)
+            let binding = crate::extension::TurnPrincipal::host_binding(&*peer, &session)
                 .map(|(provider, model)| (provider.to_string(), model.to_string()));
-            let grant = peer
-                .grant_for(binding.as_ref().map(|(p, m)| (p.as_str(), m.as_str())))
+            peer.grant_for(binding.as_ref().map(|(p, m)| (p.as_str(), m.as_str())))
                 .await?;
-            session.for_mesh_turn(&peer, &grant, None)
+            crate::extension::TurnPrincipal::admit_session(peer, session, None)
         }
     }
 
@@ -4665,7 +4661,16 @@ mod node_manager_tests {
         ));
 
         // A scheduled turn carries no pass.
-        let TurnAuthority::Peer(peer) = TurnAuthority::from_stored_origin(
+        // `from_stored_origin` makes its principal with `PeerTurn::from_stored`.
+        let stored = crate::agent::remote::peer_turn::PeerTurn::from_stored(
+            &fixture.key.host.to_string(),
+            &fixture.key.peer.to_string(),
+            Some(&fixture.mesh),
+        )
+        .await
+        .unwrap();
+        assert!(stored.pass().is_none());
+        let TurnAuthority::External(peer) = TurnAuthority::from_stored_origin(
             ScheduleOrigin::Peer {
                 host: fixture.key.host.to_string(),
                 peer: fixture.key.peer.to_string(),
@@ -4676,16 +4681,15 @@ mod node_manager_tests {
         .unwrap() else {
             panic!("expected a peer turn");
         };
-        assert!(peer.pass().is_none());
         let session = fixture
             .config
             .provider
             .with_session(&fixture.sid)
             .await
             .unwrap();
-        let grant = peer.grant_for(None).await.unwrap();
+        peer.check(None).await.unwrap();
         assert!(matches!(
-            session.for_mesh_turn(&peer, &grant, None),
+            peer.clone().admit_session(session, None),
             Err(AgentError::MeshAccessDenied)
         ));
         fixture.mesh.shutdown().await;

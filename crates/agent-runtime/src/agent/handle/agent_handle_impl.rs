@@ -29,7 +29,6 @@ impl LocalAgentHandle {
         Ok((session_id, session_ref))
     }
 
-    #[cfg(feature = "remote")]
     pub(crate) fn supports_confined_delegation(&self) -> bool {
         self.profiles().is_none()
             && self.config.auth_methods.is_empty()
@@ -185,7 +184,8 @@ impl LocalAgentHandle {
 #[cfg(all(test, feature = "remote"))]
 mod tests {
     use super::*;
-    use crate::agent::session_actor::{PeerTurn, TurnAuthority};
+    use crate::agent::remote::peer_turn::PeerTurn;
+    use crate::agent::session_actor::TurnAuthority;
     use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent};
     use querymt_remote::{
         NodeId,
@@ -259,7 +259,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let authority = TurnAuthority::Peer(PeerTurn::test_peer(
+        let authority = TurnAuthority::External(PeerTurn::test_peer(
             key.clone(),
             initial.grant,
             store.clone(),

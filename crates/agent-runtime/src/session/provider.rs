@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 
 // Keep accepting the documented node selector on existing requests and rows.
 #[cfg(feature = "remote")]
-const LOCAL_PROVIDER_NODE: &str = "local";
+pub(crate) const LOCAL_PROVIDER_NODE: &str = "local";
 
 /// Cached provider entry: `(config_id, provider_node_id, allow_mesh_fallback, provider)`.
 ///
@@ -1170,7 +1170,8 @@ pub(crate) struct CompactionModel {
     pub(crate) basis: BillingBasis,
 }
 
-pub(crate) struct ProviderSnapshot {
+/// A provider built for a session, with what was resolved alongside it.
+pub struct ProviderSnapshot {
     pub(crate) provider: Arc<dyn LLMProvider>,
     #[cfg(feature = "remote")]
     system_tokens: usize,
@@ -1218,6 +1219,15 @@ impl ProviderQuotaInputs {
 }
 
 impl ProviderSnapshot {
+    /// The same snapshot over the provider `wrap` makes of this one.
+    pub fn map_provider(
+        mut self,
+        wrap: impl FnOnce(Arc<dyn LLMProvider>) -> Arc<dyn LLMProvider>,
+    ) -> Self {
+        self.provider = wrap(self.provider);
+        self
+    }
+
     #[cfg(feature = "remote")]
     pub(crate) fn quota_inputs(&self, context_fallback: Option<usize>) -> ProviderQuotaInputs {
         let capabilities = self.provider.capabilities();
@@ -1298,8 +1308,9 @@ pub struct SessionHandle {
     /// turn instead of once per clone (the state machine clones the handle on
     /// every step). A failed init is not cached, so retries still rebuild.
     cached_llm_provider: Arc<tokio::sync::OnceCell<ProviderSnapshot>>,
-    #[cfg(feature = "remote")]
-    mesh_turn: Option<(Arc<crate::agent::session_actor::PeerTurn>, Option<usize>)>,
+    /// Who asked for this turn, when it is not the host's own, and the
+    /// context window to fall back on when the model reports none.
+    principal: Option<(Arc<dyn crate::extension::TurnPrincipal>, Option<usize>)>,
 }
 
 impl Clone for SessionHandle {
@@ -1311,8 +1322,7 @@ impl Clone for SessionHandle {
             provider_node_id: self.provider_node_id.clone(),
             execution_config: self.execution_config.clone(),
             cached_llm_provider: Arc::clone(&self.cached_llm_provider),
-            #[cfg(feature = "remote")]
-            mesh_turn: self.mesh_turn.clone(),
+            principal: self.principal.clone(),
         }
     }
 }
@@ -1354,84 +1364,21 @@ impl SessionHandle {
             provider_node_id,
             execution_config,
             cached_llm_provider: Arc::new(tokio::sync::OnceCell::new()),
-            #[cfg(feature = "remote")]
-            mesh_turn: None,
+            principal: None,
         })
     }
 
+    /// The handle for a turn `principal` asked for. Never reuses a provider
+    /// built outside this turn's route and metering.
     #[cfg(feature = "remote")]
-    pub(crate) fn for_mesh_turn(
+    pub(crate) fn with_principal(
         mut self,
-        peer: &Arc<crate::agent::session_actor::PeerTurn>,
-        grant: &querymt_remote::peer_access::PeerGrant,
+        principal: Arc<dyn crate::extension::TurnPrincipal>,
         context_fallback: Option<usize>,
-    ) -> Result<Self, crate::error::AgentError> {
-        let Some(config) = self.llm_config.as_ref() else {
-            return Err(self.mesh_turn_denied(peer, "the session has no model"));
-        };
-        let node = self.provider_node_id.as_deref();
-        let host = peer.key.host.to_string();
-        let third_node = node.is_some_and(|node| {
-            node != LOCAL_PROVIDER_NODE && node != host && !peer.is_peer_node(Some(node))
-        });
-        // A pass lends the submitter's own access on a third node for this one
-        // session and binding. It must name exactly what this turn runs, so a
-        // pass that matches anything else refuses the turn: it never falls
-        // back to this host's access.
-        if let Some(pass) = peer.pass() {
-            let expect = querymt_remote::ModelPassExpectation {
-                issuer: Some(&peer.key.peer.to_string()),
-                audience: Some(&host),
-                model_node: node,
-                provider: Some(&config.provider),
-                model: Some(&config.model),
-                session_id: Some(&self.session.public_id),
-            };
-            if !third_node || pass.verify_now(&expect).is_err() {
-                return Err(self.mesh_turn_denied(peer, "the model pass does not match this turn"));
-            }
-        }
-        // A model on the prompting peer's own node runs under the grant that
-        // node gives this host, not under this host's model grant.
-        if !peer.is_peer_node(node) {
-            if third_node {
-                // Below Full access, a third node's model needs the submitter's
-                // pass. Full access may use this host's own access there.
-                if peer.pass().is_none() && *grant != querymt_remote::peer_access::PeerGrant::Full {
-                    return Err(self.mesh_turn_denied(
-                        peer,
-                        "a third node's model needs a model pass or Full access",
-                    ));
-                }
-            } else if !grant.allows_model(&config.provider, &config.model) {
-                return Err(self.mesh_turn_denied(peer, "the grant does not include the model"));
-            }
-        }
-        // Never reuse a provider built outside this turn's route and metering.
+    ) -> Self {
         self.cached_llm_provider = Arc::new(tokio::sync::OnceCell::new());
-        self.mesh_turn = Some((peer.clone(), context_fallback));
-        Ok(self)
-    }
-
-    #[cfg(feature = "remote")]
-    fn mesh_turn_denied(
-        &self,
-        peer: &crate::agent::session_actor::PeerTurn,
-        reason: &'static str,
-    ) -> crate::error::AgentError {
-        let (provider, model) = self.llm_config.as_ref().map_or(("", ""), |config| {
-            (config.provider.as_str(), config.model.as_str())
-        });
-        tracing::warn!(
-            peer = %peer.key.peer,
-            session_id = %self.session.public_id,
-            provider,
-            model,
-            provider_node = self.provider_node_id.as_deref().unwrap_or(""),
-            reason,
-            "mesh turn denied"
-        );
-        crate::error::AgentError::MeshAccessDenied
+        self.principal = Some((principal, context_fallback));
+        self
     }
 
     /// The mesh node the session's model is pinned to, if any.
@@ -1439,17 +1386,13 @@ impl SessionHandle {
         self.provider_node_id.as_deref()
     }
 
-    /// Whether this peer turn's model runs on another node: the prompting
-    /// peer's own node, or a third node under the peer's pass or Full access.
-    /// That node authorizes and meters the calls, so the host does neither.
-    #[cfg(feature = "remote")]
+    /// Whether this principal's turn runs its model on another node: the
+    /// prompting peer's own node, or a third node under the peer's pass or
+    /// Full access. That node authorizes and meters the calls, so the host
+    /// does neither.
     fn routes_to_peer_node(&self) -> bool {
-        // `for_mesh_turn` admits only the combinations that may leave this host:
-        // the peer's own node, or a third node under a pass or Full access.
-        self.mesh_turn.as_ref().is_some_and(|(peer, _)| {
-            self.provider_node_id.as_deref().is_some_and(|node| {
-                node != LOCAL_PROVIDER_NODE && node != peer.key.host.to_string()
-            })
+        self.principal.as_ref().is_some_and(|(principal, _)| {
+            principal.routes_off_host(self.provider_node_id.as_deref())
         })
     }
 
@@ -1461,7 +1404,7 @@ impl SessionHandle {
     pub(crate) fn uses_explicit_mesh_provider(&self) -> bool {
         #[cfg(feature = "remote")]
         {
-            if self.mesh_turn.is_some() {
+            if self.principal.is_some() {
                 return self.routes_to_peer_node();
             }
             self.provider_node_id.as_deref().is_some_and(|node| {
@@ -1544,20 +1487,16 @@ impl SessionHandle {
                     .with_params(config.params.as_ref())
                     .with_session_id(&self.session.public_id);
                 #[cfg(feature = "remote")]
-                let request = request
-                    .with_provider_node_id(self.provider_node_id.as_deref())
-                    // Only this peer's own turn carries its pass, and only to the node it names.
-                    .with_model_pass(
-                        self.mesh_turn
-                            .as_ref()
-                            .and_then(|(peer, _)| peer.pass().cloned()),
-                    );
+                let request = request.with_provider_node_id(self.provider_node_id.as_deref());
+                let request = match &self.principal {
+                    Some((principal, _)) => principal.request_for(request),
+                    None => request,
+                };
                 // A hosted turn runs on this node's providers under the peer's
                 // grant and quotas. A turn on the peer's own model is routed
                 // back to that node, which authorizes and meters it there.
-                #[cfg(feature = "remote")]
                 let hosted = self
-                    .mesh_turn
+                    .principal
                     .as_ref()
                     .filter(|_| !self.routes_to_peer_node());
                 // Only the cold build is traced: the cached path is a pointer
@@ -1580,29 +1519,13 @@ impl SessionHandle {
                     span,
                 )
                 .await?;
-                #[cfg(feature = "remote")]
-                if let Some((peer, context_fallback)) = hosted {
-                    let mesh = self.provider.mesh_handle().ok_or_else(|| {
-                        SessionError::InvalidOperation("mesh access store unavailable".into())
-                    })?;
-                    if mesh.peer_id() != peer.key.host.as_peer_id() {
-                        return Err(SessionError::InvalidOperation(
-                            "mesh access store unavailable".into(),
-                        ));
-                    }
-                    let store = mesh.quota_store().clone();
-                    let mut built = built;
-                    let quota_inputs = built.quota_inputs(*context_fallback);
-                    built.provider = Arc::new(
-                        crate::agent::remote::provider_host_backend::hosted_provider(
-                            built.provider,
-                            peer,
-                            store,
-                            (config.provider.clone(), config.model.clone()),
-                            quota_inputs,
-                        ),
+                if let Some((principal, context_fallback)) = hosted {
+                    return principal.wrap_provider(
+                        built,
+                        (&config.provider, &config.model),
+                        *context_fallback,
+                        &self.provider,
                     );
-                    return Ok(built);
                 }
                 Ok(built)
             })
@@ -1647,8 +1570,7 @@ impl SessionHandle {
         let policy = Some(policy);
         // Hosted turns compact through their pinned, metered binding, not
         // through the owner's alternate compaction route.
-        #[cfg(feature = "remote")]
-        let policy = policy.filter(|_| self.mesh_turn.is_none());
+        let policy = policy.filter(|_| self.principal.is_none());
         if let Some(policy) = policy {
             policy.validate().map_err(SessionError::InvalidOperation)?;
         }

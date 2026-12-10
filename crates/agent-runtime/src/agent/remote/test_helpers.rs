@@ -17,12 +17,12 @@
 pub(crate) async fn seed_peer_run(
     session: &crate::agent::local_session::LocalSession,
     run_id: querymt_agent_core::model::TurnId,
-    peer: std::sync::Arc<crate::agent::session_actor::PeerTurn>,
+    peer: std::sync::Arc<crate::agent::remote::peer_turn::PeerTurn>,
 ) {
     session
         .seed_run(
             run_id,
-            crate::agent::session_actor::TurnAuthority::Peer(peer),
+            crate::agent::session_actor::TurnAuthority::External(peer),
         )
         .await;
 }
@@ -37,7 +37,7 @@ pub async fn seed_loopback_peer_run(
     actor: &kameo::actor::ActorRef<crate::agent::session_actor::SessionActor>,
     mesh: &querymt_remote::MeshHandle,
 ) -> String {
-    use crate::agent::session_actor::PeerTurn;
+    use crate::agent::remote::peer_turn::PeerTurn;
     use querymt_remote::{NodeId, peer_access::PeerGrantKey};
     let me = NodeId::from_peer_id(*mesh.peer_id());
     let store: std::sync::Arc<dyn querymt_remote::peer_access::GrantStore> =

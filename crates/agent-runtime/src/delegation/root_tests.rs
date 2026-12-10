@@ -954,7 +954,7 @@ mod remote_members {
             let mesh = get_test_mesh().await;
             let node = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
             let store: std::sync::Arc<dyn GrantStore> = mesh.quota_store().clone();
-            let root_peer = crate::agent::session_actor::PeerTurn::test_peer(
+            let root_peer = crate::agent::remote::peer_turn::PeerTurn::test_peer(
                 PeerGrantKey {
                     host: node.clone(),
                     peer: node,

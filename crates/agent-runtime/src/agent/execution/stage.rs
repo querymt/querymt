@@ -298,7 +298,7 @@ impl Run<'_> {
         // Everything from here to request dispatch is agent overhead, not model time.
         let step_started = std::time::Instant::now();
         env.report_phase(RunPhase::Model);
-        if !env.restricted_mesh_turn() {
+        if !env.policy().restricted {
             wait::reconcile_suspended_delegations(config, env, turn, &mut self.events).await?;
         }
         apply_pending_steering(config, env, turn, SteeringBoundary::NextRequest, false).await?;
@@ -477,7 +477,7 @@ impl Run<'_> {
         // ending now would drop them. Wait for them instead; the wait reports
         // each outcome (also one that ended meanwhile, from the journal) and
         // suspends them again on a new steer.
-        if !env.restricted_mesh_turn() && !turn.suspended_delegations.is_empty() {
+        if !env.policy().restricted && !turn.suspended_delegations.is_empty() {
             let correlation_ids: Vec<String> = std::mem::take(&mut turn.suspended_delegations)
                 .into_iter()
                 .collect();
@@ -576,7 +576,7 @@ impl Run<'_> {
             );
         }
 
-        if !env.restricted_mesh_turn()
+        if !env.policy().restricted
             && config.execution_policy.pruning.enabled
             && let Err(e) = maintenance::run_pruning(config, env).await
         {
@@ -600,7 +600,7 @@ impl Run<'_> {
         info!("Run stopped: {} ({:?})", message, stop_type);
 
         if stop_type == StopType::ContextThreshold
-            && !env.restricted_mesh_turn()
+            && !env.policy().restricted
             && config.execution_policy.compaction.auto
         {
             turn.budgets.mark_automatic_compaction()?;

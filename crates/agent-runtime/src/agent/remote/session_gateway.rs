@@ -25,13 +25,14 @@ use crate::agent::local_session::{LocalCallError, LocalSession, WeakLocalSession
 use crate::agent::messages;
 use crate::agent::remote::event_forwarder::PeerSubscription;
 use crate::agent::remote::event_forwarder::{EventForwarder, EventForwarderHandle};
+use crate::agent::remote::peer_turn::PeerTurn;
 use crate::agent::remote::remote_actor_impl::{
     CONTROL, FAST_INDEX, FAST_READ, READ, ReplyWire, TURN, WireError, ask_local, ask_session,
     wire_failure,
 };
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
 use crate::agent::remote::wire::{self, PlainWire, WireMessage};
-use crate::agent::session_actor::{PeerInteraction, PeerTurn, SessionActor, TurnAuthority};
+use crate::agent::session_actor::{PeerInteraction, SessionActor, TurnAuthority};
 use crate::error::AgentError;
 use kameo::actor::{ActorId, ActorRef, Spawn, WeakActorRef};
 use kameo::message::{Context, Message};
@@ -559,9 +560,9 @@ fn register_session_interactions(
             InboundAccess::Sessions,
             CONTROL,
             move |origin, wire: W| {
-                let peer = Arc::new(PeerTurn::from_request(&origin, store.clone())?);
+                let principal = Arc::new(PeerTurn::from_request(&origin, store.clone())?);
                 Ok(PeerInteraction {
-                    peer,
+                    principal,
                     message: wire.into_local(),
                 })
             },
@@ -583,7 +584,7 @@ pub(crate) fn register_session_turns(
 ) {
     // The authority of a turn is the authenticated peer's, never the payload's.
     let authority = |origin: &PeerRequest, store: &Arc<dyn GrantStore>, pass| {
-        Ok::<_, AgentError>(TurnAuthority::Peer(Arc::new(
+        Ok::<_, AgentError>(TurnAuthority::External(Arc::new(
             PeerTurn::from_request(origin, store.clone())?.with_pass(pass),
         )))
     };

@@ -1331,8 +1331,7 @@ async fn execute_delegation_unboxed(
             "delegation authority unavailable: {error}"
         ))),
         Some(Ok((authority, restricted))) => {
-            #[cfg(feature = "remote")]
-            if matches!(authority, TurnAuthority::Peer(_)) {
+            if matches!(authority, TurnAuthority::External(_)) {
                 // These optional operations cannot inherit the caller's model
                 // or process authority.
                 ctx.routing_snapshot = None;
@@ -1341,9 +1340,8 @@ async fn execute_delegation_unboxed(
             }
             // A peer whose access is revoked cancels the delegation it asked for.
             let revoked = async {
-                #[cfg(feature = "remote")]
-                if let TurnAuthority::Peer(peer) = &authority {
-                    let _ = peer.revoked(None).await;
+                if let TurnAuthority::External(principal) = &authority {
+                    let _ = principal.revoked(None).await;
                     return;
                 }
                 std::future::pending::<()>().await
@@ -1381,8 +1379,6 @@ async fn admit_delegation(
     target: &MemberAgent,
     delegation: &Delegation,
 ) -> anyhow::Result<(TurnAuthority, bool)> {
-    #[cfg(not(feature = "remote"))]
-    let _ = target;
     async {
         let origin = ctx.store.delegation_origin(&delegation.public_id).await?;
         #[cfg(feature = "remote")]
@@ -1393,26 +1389,16 @@ async fn admit_delegation(
             mesh.as_ref(),
         )
         .await?;
-        tracing::Span::current().record(
-            "authority",
-            match &authority {
-                TurnAuthority::Local => "local",
-                #[cfg(feature = "remote")]
-                TurnAuthority::Peer(_) => "peer",
-            },
-        );
-        #[cfg(not(feature = "remote"))]
-        let restricted = false;
-        #[cfg(feature = "remote")]
-        let restricted = if let TurnAuthority::Peer(peer) = &authority {
+        tracing::Span::current().record("authority", authority.origin_label());
+        let restricted = if let TurnAuthority::External(principal) = &authority {
             let member = target
                 .as_local()
                 .ok_or(crate::error::AgentError::MeshAccessDenied)?;
-            let grant = peer.grant().await?;
+            principal.check(None).await?;
             if member.config.hooks.is_enabled() || ctx.hooks.is_enabled() {
                 return Err(crate::error::AgentError::MeshAccessDenied.into());
             }
-            let restricted = grant != querymt_remote::peer_access::PeerGrant::Full;
+            let restricted = principal.policy().restricted;
             if restricted
                 && (ctx.workspace_service.is_some()
                     || delegation.isolation != crate::worktree::DelegationIsolation::Shared
