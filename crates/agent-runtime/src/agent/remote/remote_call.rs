@@ -13,25 +13,10 @@ use kameo::remote::{RemoteActor, RemoteMessage};
 use kameo::reply::Reply;
 use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError, ask};
 use querymt_remote::{MeshHandle, RemoteTransportFailure, RemoteTransportFailureKind};
-use std::time::Duration;
 
-/// Mailbox and reply bounds of one remote ask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CallTimeouts {
-    pub(crate) mailbox: Duration,
-    pub(crate) reply: Duration,
-}
-
-impl CallTimeouts {
-    /// The same bound for mailbox and reply.
-    pub(crate) const fn uniform(timeout: Duration) -> Self {
-        Self::new(timeout, timeout)
-    }
-
-    pub(crate) const fn new(mailbox: Duration, reply: Duration) -> Self {
-        Self { mailbox, reply }
-    }
-}
+/// Mailbox and reply bounds of one ask: the kernel's own type, so that a
+/// remote ask and a local call (`LocalSession::call`) are bounded the same way.
+pub(crate) use crate::agent::local_session::CallTimeouts;
 
 /// An error type that can report a failed remote ask.
 pub(crate) trait RemoteCallError: Sized {

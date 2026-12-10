@@ -1,0 +1,127 @@
+//! Which items of the `querymt/capabilities` report belong to an extension
+//! that has left the kernel (tasks 3.14 and 3.15, design D4).
+//!
+//! `openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities`
+//! holds the report of the whole runtime as it was before the split. The
+//! kernel's golden test composes only the kernel's own extensions, so it
+//! compares what the kernel registers: [`without_extracted`] takes the items
+//! of every extracted package out of the baseline. The package's own items
+//! are checked against the same baseline files by a test over the full
+//! composition (`crates/agent/tests/it/capabilities_golden.rs`) with
+//! [`Extracted::owned`], which reads exactly the slice the table names. There
+//! is one table, so an extraction adds one row here and nothing else.
+//!
+//! Test-only: compiled for the kernel's tests and the `test-support` feature.
+#![allow(missing_docs, unreachable_pub)]
+
+use serde_json::{Map, Value};
+
+/// What one extracted package adds to the report.
+pub struct Extracted {
+    /// The package, for messages.
+    pub package: &'static str,
+    /// Methods whose name starts with one of these belong to the package.
+    pub method_prefixes: &'static [&'static str],
+    /// Notifications whose name starts with one of these belong to the package.
+    pub notification_prefixes: &'static [&'static str],
+    /// Keys of `features` the package sets.
+    pub flags: &'static [&'static str],
+}
+
+/// One row per package that has left the kernel; task 3.11 added the scheduler.
+/// Step (d) of every extraction (group 8, tasks 6.x and 9.x) adds its row.
+pub const EXTRACTED: &[Extracted] = &[Extracted {
+    package: "querymt-agent-scheduler",
+    method_prefixes: &["querymt/schedules/"],
+    notification_prefixes: &["querymt/schedules/"],
+    flags: &["schedules", "remote_schedules"],
+}];
+
+fn owns(prefixes: &[&str], name: &Value) -> bool {
+    name.as_str()
+        .is_some_and(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+}
+
+impl Extracted {
+    /// The package's slice of a report: its methods and notifications (sorted,
+    /// the report lists in registration order) and the values of its flags.
+    pub fn owned(&self, report: &Value) -> Value {
+        let slice = |list: &str, prefixes: &[&str]| {
+            let mut names: Vec<Value> = report[list]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|n| owns(prefixes, n))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+            Value::Array(names)
+        };
+        let flags: Map<String, Value> = self
+            .flags
+            .iter()
+            .map(|flag| ((*flag).to_owned(), report["features"][*flag].clone()))
+            .collect();
+        serde_json::json!({
+            "methods": slice("methods", self.method_prefixes),
+            "notifications": slice("notifications", self.notification_prefixes),
+            "features": flags,
+        })
+    }
+}
+
+/// The baseline as the kernel alone reports it: the items of every extracted
+/// package are removed and its flags are `false`.
+pub fn without_extracted(baseline: &mut Value) {
+    for extracted in EXTRACTED {
+        for (list, prefixes) in [
+            ("methods", extracted.method_prefixes),
+            ("notifications", extracted.notification_prefixes),
+        ] {
+            if let Some(items) = baseline.get_mut(list).and_then(Value::as_array_mut) {
+                items.retain(|item| !owns(prefixes, item));
+            }
+        }
+        if let Some(features) = baseline.get_mut("features").and_then(Value::as_object_mut) {
+            for flag in extracted.flags {
+                features.insert((*flag).to_owned(), false.into());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_and_kernel_parts_partition_a_report() {
+        let report = serde_json::json!({
+            "methods": ["querymt/schedules/list", "querymt/models", "querymt/schedules/create"],
+            "notifications": ["querymt/schedules/changed", "querymt/models/changed"],
+            "features": {"schedules": true, "remote_schedules": false, "mesh": true},
+        });
+        let owned = EXTRACTED[0].owned(&report);
+        assert_eq!(
+            owned["methods"],
+            serde_json::json!(["querymt/schedules/create", "querymt/schedules/list"])
+        );
+        assert_eq!(
+            owned["notifications"],
+            serde_json::json!(["querymt/schedules/changed"])
+        );
+        assert_eq!(owned["features"]["schedules"], true);
+        let mut kernel = report.clone();
+        without_extracted(&mut kernel);
+        assert_eq!(kernel["methods"], serde_json::json!(["querymt/models"]));
+        assert_eq!(
+            kernel["notifications"],
+            serde_json::json!(["querymt/models/changed"])
+        );
+        assert_eq!(kernel["features"]["schedules"], false);
+        assert_eq!(kernel["features"]["mesh"], true);
+    }
+}

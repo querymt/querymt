@@ -554,27 +554,11 @@ async fn listed_method_is_served() {
 /// listed (with a workspace service), `querymt/updatePlugins` (with the
 /// plugin loaders), and, in build "c", the `querymt/mesh/` notifications that
 /// a build without the mesh feature does not list (task 3.6).
-/// The scheduler is not part of the kernel's composition (task 3.11): what it
-/// contributes, the `querymt/schedules/*` methods and notification and its two
-/// flags, leaves the baseline this test compares the kernel's report with. The
-/// scheduler package's extension is checked with the whole composition in
-/// `crates/agent` (`capabilities_list_the_scheduler`).
-fn drop_scheduler_items(baseline: &mut serde_json::Value) {
-    for list in ["methods", "notifications"] {
-        if let Some(items) = baseline.get_mut(list).and_then(|v| v.as_array_mut()) {
-            items.retain(|item| {
-                !item
-                    .as_str()
-                    .is_some_and(|name| name.starts_with("querymt/schedules/"))
-            });
-        }
-    }
-    if let Some(features) = baseline.get_mut("features").and_then(|v| v.as_object_mut()) {
-        features.insert("schedules".into(), false.into());
-        features.insert("remote_schedules".into(), false.into());
-    }
-}
-
+///
+/// The kernel's composition holds no extracted package: the items of each row
+/// of `capabilities_ownership::EXTRACTED` (today the scheduler) are taken out of
+/// the baseline, and the full composition checks them against the same files in
+/// `crates/agent/tests/it/capabilities_golden.rs` (task 3.15).
 async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
     use std::collections::BTreeSet;
     let state = State::ALL
@@ -601,7 +585,7 @@ async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
         serde_json::from_str(&std::fs::read_to_string(&path).expect("baseline file"))
             .expect("baseline json");
     let label = format!("{build}-{state_name}");
-    drop_scheduler_items(&mut baseline);
+    super::capabilities_ownership::without_extracted(&mut baseline);
 
     let mut accepted_methods: BTreeSet<String> = BTreeSet::new();
     if state.workspace {

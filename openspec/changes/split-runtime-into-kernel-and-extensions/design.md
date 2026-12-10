@@ -395,6 +395,8 @@ A registration stores a boxed handler and, with it, what is spread over three pl
 
 A golden test (task 3.5) records the report for the builds and states listed in task 1.4 and fails on any difference other than those the spec names. `listed_method_is_served` (task 3.4) asserts that the handler of each listed method was reached. An error code other than `-32601` is not enough: the router answers invalid-params before any handler runs, so that check would pass for a handler that is never called.
 
+**Golden tests per package (task 3.15).** The baseline files are the report of the whole runtime. The kernel's golden test composes only the kernel's own extensions and compares what the kernel registers: `control/capabilities_ownership.rs` (`test-support`) holds one table, `EXTRACTED`, with a row per extracted package (its method and notification prefixes and its `features` flags), and `without_extracted` takes those items out of the baseline before the comparison. The full composition (`crates/agent/tests/it/capabilities_golden.rs`, and `lan_mesh_capabilities` for the mesh case) checks each package's own slice, `Extracted::owned`, of the composed report against the same baseline files, in every state of the build. An extraction adds one row to the table (step (d) of group 8) and no test and no new baseline file; a row that claims too much makes the kernel test fail on the items it lost, one that claims too little makes it fail on the items it gained.
+
 ### D5. `KernelContext` replaces `AgentConfig`
 
 `AgentConfig` keeps the fields the turn loop reads on every turn and loses the rest:

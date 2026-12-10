@@ -24,6 +24,7 @@
 //! reports a stopped actor as a typed transport failure.
 
 use crate::agent::file_proxy::FileProxyError;
+use crate::agent::local_session::{LocalCallError, UnknownOutcome, ask_with_timeouts};
 use crate::agent::messages;
 use crate::agent::remote::event_forwarder::PeerSubscription;
 use crate::agent::remote::event_relay::{EventRelayActor, RelayLagged, RelayedEvent};
@@ -35,7 +36,6 @@ use crate::agent::session_actor::{
 use crate::agent::undo::UndoError;
 use crate::error::AgentError;
 use kameo::actor::{ActorRef, WeakActorRef};
-use kameo::error::SendError;
 use kameo::message::Message;
 use kameo::remote::{RemoteActor, RemoteMessage};
 use kameo::reply::Reply;
@@ -113,23 +113,23 @@ where
             "actor stopped",
         ))
     })?;
-    let (kind, delivery, detail) = match actor
-        .ask(message)
-        .mailbox_timeout(timeouts.mailbox)
-        .reply_timeout(timeouts.reply)
-        .send()
-        .await
-    {
+    // The call and its error mapping are `LocalSession`'s (task 4.1); this only
+    // names each case as the transport failure the caller decodes.
+    let (kind, delivery, detail) = match ask_with_timeouts(&actor, message, timeouts).await {
         Ok(reply) => return Ok(reply),
-        Err(SendError::HandlerError(error)) => return Err(error.into()),
-        Err(SendError::ActorNotRunning(_) | SendError::ActorRestarting(_)) => {
+        Err(LocalCallError::Handler(error)) => return Err(error.into()),
+        Err(LocalCallError::NotRunning) => {
             (Kind::ActorUnavailable, NotDelivered, "actor not running")
         }
-        Err(SendError::ActorStopped) => (Kind::ActorUnavailable, Unknown, "actor stopped"),
-        Err(SendError::MailboxFull(_) | SendError::Timeout(Some(_))) => {
+        Err(LocalCallError::OutcomeUnknown(UnknownOutcome::ActorStopped)) => {
+            (Kind::ActorUnavailable, Unknown, "actor stopped")
+        }
+        Err(LocalCallError::NotDelivered) => {
             (Kind::MailboxFull, NotDelivered, "actor mailbox full")
         }
-        Err(SendError::Timeout(None)) => (Kind::ReplyTimeout, Unknown, "actor reply timed out"),
+        Err(LocalCallError::OutcomeUnknown(UnknownOutcome::ReplyTimeout)) => {
+            (Kind::ReplyTimeout, Unknown, "actor reply timed out")
+        }
     };
     Err(ReplyWire::<A, W>::transport(RemoteTransportFailure::new(
         kind, delivery, detail,

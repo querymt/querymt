@@ -11,6 +11,11 @@ Fails when
   * the public items of the kernel files differ from the committed list
     scripts/agent-kernel-public-api.txt (regenerate it with --write-api, so a
     change to the kernel's surface is a visible diff in review);
+  * a kernel-list file names a file, a public type or a distinctive public
+    function of a package that has left the kernel (the reference scan; today
+    querymt-agent-scheduler), or a feature package names such an item of
+    another feature package that the allowance file does not list as an edge
+    (--verbose prints every reference with file and line);
   * until task 10.2 removes this count: a progress word (mesh, peer, ...)
     occurs more often outside comments in the kernel files than the allowance
     says.
@@ -103,6 +108,37 @@ FEATURE_PACKAGES = [
     "querymt-agent-acp",
 ]
 
+# Where each extracted feature package used to live in the kernel crate: the
+# module paths and file names that no kernel file may name any more. Task (a)
+# of every extraction (group 8, tasks 6.1 and 9.2) adds its entry; a feature
+# package that exists in crates/ and has no entry fails the check.
+# Public types and distinctive functions of a package are read from its sources.
+MOVED_FILES = {
+    "querymt-agent-scheduler": [
+        r"\bcrate::scheduler\b",
+        r"\bcontrol::schedules\b",
+        r"\bext_schedules\b",
+        r"\bhandle::scheduler\b",
+        r"agent/handle/scheduler\.rs",
+        r"control/schedules\.rs",
+    ],
+}
+# Public type names of a moved package that are too generic to mean the package
+# (a kernel type of the same name is skipped automatically; add the rest here
+# with the reason).
+GENERIC_TYPES = {
+    "querymt-agent-scheduler": {
+        # message names of the scheduler's actor; other actors use them too
+        "Shutdown", "Reconcile", "GetMetrics", "ProcessEvent", "SetSelfRef",
+    },
+}
+# A public function of a moved package is a "distinctive" reference when its
+# name contains one of these words (case-insensitive); `new`, `get`, `start`
+# and the like would match every file.
+DISTINCTIVE_FN_WORDS = {
+    "querymt-agent-scheduler": ["schedul"],
+}
+
 # Progress words (design D15), counted case-insensitively as substrings.
 WORDS = ["mesh", "peer", "delegat", "worktree", "skill", "schedul", "dotagent", "hook", "recipe"]
 
@@ -173,6 +209,70 @@ def strip_comments(lines):
             else:
                 result.append(line[i])
                 i += 1
+        out.append("".join(result))
+    return out
+
+
+CHAR_LITERAL = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}|.)|[^\\'\n])'")
+RAW_STRING_START = re.compile(r'b?r(#*)"')
+
+
+def strip_comments_outside_strings(lines):
+    """The lines without `//` and `/* */` comments, reading string and char
+    literals (raw strings included) so that `"target/**"` or `"https://..."`
+    is not taken for a comment. Line numbers are kept. Used by the reference
+    scan; the word count keeps `strip_comments` so its allowance is unchanged."""
+    out = []
+    depth = 0  # nested block comments
+    raw_end = None  # closing delimiter of the raw string being read
+    in_str = False
+    for line in lines:
+        result, i, n = [], 0, len(line)
+        while i < n:
+            if depth:
+                if line.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif line.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+            elif raw_end is not None:
+                if line.startswith(raw_end, i):
+                    result.append(raw_end)
+                    i += len(raw_end)
+                    raw_end = None
+                else:
+                    result.append(line[i])
+                    i += 1
+            elif in_str:
+                if line[i] == "\\":
+                    result.append(line[i : i + 2])
+                    i += 2
+                else:
+                    if line[i] == '"':
+                        in_str = False
+                    result.append(line[i])
+                    i += 1
+            elif line.startswith("//", i):
+                break
+            elif line.startswith("/*", i):
+                depth, i = 1, i + 2
+            else:
+                prev = line[i - 1] if i else " "
+                raw = None if (prev.isalnum() or prev == "_") else RAW_STRING_START.match(line, i)
+                char = CHAR_LITERAL.match(line, i) if line[i] == "'" else None
+                if raw:
+                    raw_end = '"' + raw.group(1)
+                    result.append(raw.group(0))
+                    i = raw.end()
+                elif char:
+                    result.append(char.group(0))
+                    i = char.end()
+                else:
+                    if line[i] == '"':
+                        in_str = True
+                    result.append(line[i])
+                    i += 1
         out.append("".join(result))
     return out
 
@@ -301,6 +401,127 @@ def check_edges(root: Path, allowance):
     return errors
 
 
+TYPE_DEF = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|type|union)\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+)
+PUB_TYPE_DEF = re.compile(
+    r"^\s*pub\s+(?:struct|enum|trait|type|union)\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+)
+FN_DEF = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)")
+PUB_FN_DEF = re.compile(r"^\s*pub\s+(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)")
+
+
+def package_dirs(root: Path):
+    """name -> directory of every package under crates/."""
+    out = {}
+    for manifest in sorted((root / "crates").glob("*/Cargo.toml")):
+        name = package_name(manifest)
+        if name:
+            out[name] = manifest.parent
+    return out
+
+
+def source_files(directory: Path):
+    return [(path.relative_to(directory).as_posix(), path) for path in sorted(directory.rglob("*.rs"))]
+
+
+def code_lines(path: Path):
+    """The lines of a file without comments (test code included)."""
+    return strip_comments_outside_strings(path.read_text(encoding="utf-8").split("\n"))
+
+
+def defined_names(files, pattern):
+    names = set()
+    for _, path in files:
+        for line in code_lines(path):
+            match = pattern.match(line)
+            if match:
+                names.add(match.group("name"))
+    return names
+
+
+def moved_package_items(root: Path, name: str, directory: Path, kernel_defs):
+    """(type names, function names) that name a package that left the kernel."""
+    files = source_files(directory / "src")
+    types = defined_names(files, PUB_TYPE_DEF)
+    types -= GENERIC_TYPES.get(name, set())
+    types -= kernel_defs["types"]  # a kernel type of the same name is not a reference
+    words = [w.lower() for w in DISTINCTIVE_FN_WORDS.get(name, [])]
+    fns = {
+        fn
+        for fn in defined_names(files, PUB_FN_DEF)
+        if any(w in fn.lower() for w in words)
+    }
+    fns -= kernel_defs["fns"]
+    return types, fns
+
+
+def scan_lines(lines, patterns, types, fns, crate_ident):
+    """Yield (line number, what, text) for every reference in comment-free lines."""
+    word = lambda names: re.compile(r"\b(?:%s)\b" % "|".join(sorted(map(re.escape, names)))) if names else None
+    type_re = word(types)
+    # A function is named by a call or a path (`.name(`, `::name`), so the word
+    # in a string literal or a identifier of another shape is not a reference.
+    fn_re = (
+        re.compile(r"(?:\.|::)\s*(?:%s)\b" % "|".join(sorted(map(re.escape, fns)))) if fns else None
+    )
+    crate_re = re.compile(r"\b%s\b" % re.escape(crate_ident))
+    file_res = [re.compile(p) for p in patterns]
+    for number, line in enumerate(lines, 1):
+        if crate_re.search(line):
+            yield number, f"the package path `{crate_ident}`", line
+        for regex in file_res:
+            hit = regex.search(line)
+            if hit:
+                yield number, f"the moved file or module `{hit.group(0)}`", line
+        if type_re:
+            hit = type_re.search(line)
+            if hit:
+                yield number, f"the public type `{hit.group(0)}`", line
+        if fn_re:
+            hit = fn_re.search(line)
+            if hit:
+                yield number, f"the public function `{hit.group(0).lstrip('.: ')}`", line
+
+
+def reference_scan(root: Path, allowance):
+    """Design D15: names of a package that has left the kernel, in kernel files
+    and in other feature packages. Returns (errors, every reference found)."""
+    errors, found = [], []
+    dirs = package_dirs(root)
+    extracted = [name for name in FEATURE_PACKAGES if name in dirs]
+    for name in extracted:
+        if name not in MOVED_FILES:
+            errors.append(
+                f"{name} is a package but has no entry in MOVED_FILES of scripts/check-agent-kernel.py "
+                f"(add the module paths and files it took out of the kernel)"
+            )
+    kernel = kernel_files(root)
+    kernel_defs = {"types": defined_names(kernel, TYPE_DEF), "fns": defined_names(kernel, FN_DEF)}
+    allowed = allowance.get("allowed_edges", {})
+    for name in extracted:
+        crate_ident = name.replace("-", "_")
+        types, fns = moved_package_items(root, name, dirs[name], kernel_defs)
+        patterns = MOVED_FILES.get(name, [])
+        # (1) kernel-list files, test code included
+        for rel, path in kernel:
+            for number, what, text in scan_lines(code_lines(path), patterns, types, fns, crate_ident):
+                where = f"{KERNEL_SRC}/{rel}:{number}"
+                found.append(f"{where}: names {what}: {text.strip()}")
+                errors.append(f"kernel file {where} names {what} of {name}")
+        # (2) other feature packages, unless the edge is allowed
+        for other in extracted:
+            if other == name or name in allowed.get(other, []):
+                continue
+            other_dir = dirs[other]
+            for rel, path in source_files(other_dir / "src"):
+                for number, what, text in scan_lines(code_lines(path), patterns, types, fns, crate_ident):
+                    where = f"{other_dir.relative_to(root).as_posix()}/src/{rel}:{number}"
+                    found.append(f"{where}: names {what}: {text.strip()}")
+                    errors.append(f"{other} ({where}) names {what} of {name}, which design D1 does not allow")
+    return errors, found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=SCRIPTS.parent)
@@ -334,6 +555,11 @@ def main():
         elif count > limit:
             errors.append(f"word `{word}`: {count} occurrences exceed the allowance {limit}")
     errors.extend(check_edges(root, allowance))
+    scan_errors, scan_found = reference_scan(root, allowance)
+    errors.extend(scan_errors)
+    if args.verbose:
+        for reference in scan_found:
+            print(f"reference: {reference}", file=sys.stderr)
 
     committed = api_file.read_text(encoding="utf-8").splitlines() if api_file.exists() else []
     if committed != api:

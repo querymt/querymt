@@ -121,6 +121,8 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
     // kernel's golden test leaves them out since task 3.11.
     assert_eq!(result["features"]["schedules"], true);
     assert_eq!(result["features"]["remote_schedules"], true);
+    // Every item of an extracted package equals baseline `b` (task 3.15).
+    crate::capabilities_golden::assert_extracted_items_equal_baseline(&result, "b");
     assert_eq!(result["mesh_access_version"], 1);
     let request = |method, params| {
         ExtRequest::new(
