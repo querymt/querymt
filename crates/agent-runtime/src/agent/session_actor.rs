@@ -496,6 +496,18 @@ pub(crate) enum TurnAuthority {
 }
 
 #[cfg(feature = "remote")]
+#[async_trait::async_trait]
+impl crate::extension::TurnPrincipal for PeerTurn {
+    fn origin(&self) -> crate::extension::OriginId {
+        crate::extension::OriginId::of(&self.schedule_origin())
+    }
+
+    async fn check_mutation(&self) -> Result<(), AgentError> {
+        self.check_schedule_mutation().await
+    }
+}
+
+#[cfg(feature = "remote")]
 pub(crate) struct PeerTurn {
     pub(crate) key: querymt_remote::peer_access::PeerGrantKey,
     pinned: querymt_remote::peer_access::PeerGrant,

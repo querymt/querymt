@@ -259,6 +259,9 @@ pub(super) struct Router {
     notification_when: HashMap<&'static str, Availability>,
     reports: Vec<ReportContribution>,
     clients: Arc<OnceLock<ClientNotifier>>,
+    /// Handler calls by method name (tests only: `listed_method_is_served`).
+    #[cfg(test)]
+    pub(super) reached: std::sync::Mutex<HashMap<String, usize>>,
 }
 
 type ReportContribution = Box<dyn Fn(&mut ReportParts, &LocalAgentHandle) + Send + Sync>;
@@ -429,6 +432,11 @@ pub(super) async fn dispatch(
         return Err(Error::method_not_found());
     };
     let parsed = entry.call.parse(params)?;
+    #[cfg(test)]
+    {
+        let mut reached = router.reached.lock().unwrap();
+        *reached.entry(name.into()).or_default() += 1;
+    }
     entry
         .call
         .invoke(CallCx::new(runtime, extras), parsed)

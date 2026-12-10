@@ -144,6 +144,7 @@
 
 mod builder;
 mod contract;
+mod endpoint_resolver;
 mod error;
 mod ids;
 mod installed;
@@ -159,9 +160,11 @@ mod session_host;
 mod session_placement;
 mod session_tools;
 mod stage;
+mod turn_principal;
 
 pub use builder::AgentRuntimeBuilder;
 pub use contract::{After, Extension, WeakAgentRuntime};
+pub use endpoint_resolver::EndpointResolver;
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;
@@ -181,3 +184,4 @@ pub use session_placement::{
 };
 pub use session_tools::SessionTools;
 pub use stage::{Handles, Phase, StageCx};
+pub use turn_principal::{OriginId, TurnPrincipal};

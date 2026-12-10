@@ -47,6 +47,8 @@ pub enum PortId {
     MemberInstaller,
     /// Which runtime owns a session (list).
     SessionHost,
+    /// Where sessions and models that are not local can be reached (single).
+    EndpointResolver,
 }
 
 impl PortId {
@@ -60,6 +62,7 @@ impl PortId {
             Self::ModelSource => "model source",
             Self::MemberInstaller => "member installer",
             Self::SessionHost => "session host",
+            Self::EndpointResolver => "endpoint resolver",
         }
     }
 }

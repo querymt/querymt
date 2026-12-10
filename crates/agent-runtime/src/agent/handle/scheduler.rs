@@ -363,6 +363,7 @@ impl Schedules {
             h.registry.clone(),
             h.config.clone(),
             crate::scheduler::SchedulerConfig::default(),
+            h.ports().endpoint_resolver().cloned(),
         )
         .await;
 

@@ -17,10 +17,13 @@ pub mod wake;
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::messages::ScheduledPrompt;
 use crate::agent::session_registry::SessionRegistry;
+use crate::extension::{EndpointResolver, TurnPrincipal};
 use crate::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
 use crate::session::error::SessionResult;
 use crate::session::repository::ScheduleRepository;
 use crate::session::store::SessionStore;
+use futures_util::StreamExt;
+use futures_util::stream::BoxStream;
 use kameo::Actor;
 use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
@@ -217,7 +220,7 @@ impl SchedulerHandle {
     #[cfg(feature = "remote")]
     pub(crate) async fn peer_mutation(
         &self,
-        peer: Arc<crate::agent::session_actor::PeerTurn>,
+        peer: Arc<dyn TurnPrincipal>,
         mutation: PeerScheduleMutation,
     ) -> Result<(), kameo::error::SendError<(), crate::error::AgentError>> {
         self.actor_ref
@@ -292,14 +295,15 @@ pub struct SchedulerActor {
 
     // Runtime state (rebuilt from schedule_store on startup)
     deadline_queue: DeadlineQueue,
-    #[cfg(feature = "remote")]
     waiting_for_policy: HashSet<String>,
     event_counters: HashMap<String, EventAccumulator>,
     active_cycles: HashMap<String, ActiveCycle>,
     /// Schedules marked for deletion while running. Cleaned up after terminal event.
     pending_deletes: HashSet<String>,
-    #[cfg(feature = "remote")]
-    pending_peer_deletes: HashMap<String, Arc<crate::agent::session_actor::PeerTurn>>,
+    pending_peer_deletes: HashMap<String, Arc<dyn TurnPrincipal>>,
+    /// Whether a mesh is active and when that changes; none in a runtime
+    /// without a mesh.
+    endpoints: Option<Arc<dyn EndpointResolver>>,
     /// Set of `(schedule_public_id, turn_id)` pairs that have already been processed.
     /// Prevents double-application of completion/failure from duplicate events.
     processed_terminals: HashSet<(String, Option<String>)>,
@@ -539,7 +543,7 @@ pub(crate) enum PeerScheduleMutation {
 
 #[cfg(feature = "remote")]
 struct ApplyPeerScheduleMutation {
-    peer: Arc<crate::agent::session_actor::PeerTurn>,
+    peer: Arc<dyn TurnPrincipal>,
     mutation: PeerScheduleMutation,
 }
 
@@ -552,17 +556,16 @@ impl Message<ApplyPeerScheduleMutation> for SchedulerActor {
         msg: ApplyPeerScheduleMutation,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        use crate::agent::session_actor::TurnAuthority;
         use crate::error::AgentError;
 
         let storage_error =
             |error: crate::session::error::SessionError| AgentError::Internal(error.to_string());
         match msg.mutation {
             PeerScheduleMutation::Add(schedule) => {
-                if schedule.config.origin != msg.peer.schedule_origin() {
+                if crate::extension::OriginId::of(&schedule.config.origin) != msg.peer.origin() {
                     return Err(AgentError::MeshAccessDenied);
                 }
-                msg.peer.check_schedule_mutation().await?;
+                msg.peer.check_mutation().await?;
                 self.handle_add_schedule(*schedule)
                     .await
                     .map_err(storage_error)?;
@@ -574,10 +577,10 @@ impl Message<ApplyPeerScheduleMutation> for SchedulerActor {
                     .await
                     .map_err(storage_error)?
                     .ok_or(AgentError::MeshAccessDenied)?;
-                if !TurnAuthority::Peer(msg.peer.clone()).owns_schedule(&schedule.config.origin) {
+                if crate::extension::OriginId::of(&schedule.config.origin) != msg.peer.origin() {
                     return Err(AgentError::MeshAccessDenied);
                 }
-                msg.peer.check_schedule_mutation().await?;
+                msg.peer.check_mutation().await?;
                 match action {
                     ScheduleAction::Pause => self
                         .handle_pause_schedule(&id)
@@ -677,6 +680,7 @@ impl SchedulerActor {
         session_registry: Arc<Mutex<SessionRegistry>>,
         config: Arc<AgentConfig>,
         scheduler_config: SchedulerConfig,
+        endpoints: Option<Arc<dyn EndpointResolver>>,
     ) -> Self {
         let owner_id = uuid::Uuid::now_v7().to_string();
         Self {
@@ -687,13 +691,12 @@ impl SchedulerActor {
             scheduler_config,
             owner_id,
             deadline_queue: DeadlineQueue::new(),
-            #[cfg(feature = "remote")]
             waiting_for_policy: HashSet::new(),
             event_counters: HashMap::new(),
             active_cycles: HashMap::new(),
             pending_deletes: HashSet::new(),
-            #[cfg(feature = "remote")]
             pending_peer_deletes: HashMap::new(),
+            endpoints,
             processed_terminals: HashSet::new(),
             self_ref: None,
             timer_scheduler: None,
@@ -713,6 +716,7 @@ impl SchedulerActor {
         session_registry: Arc<Mutex<SessionRegistry>>,
         config: Arc<AgentConfig>,
         scheduler_config: SchedulerConfig,
+        endpoints: Option<Arc<dyn EndpointResolver>>,
     ) -> Option<SchedulerHandle> {
         let mut actor = Self::new(
             schedule_store,
@@ -720,6 +724,7 @@ impl SchedulerActor {
             session_registry,
             config,
             scheduler_config,
+            endpoints,
         );
 
         // Try to acquire lease and initialize (before spawning the actor).
@@ -742,6 +747,7 @@ impl SchedulerActor {
         let sched_config = actor.scheduler_config.clone();
         let owner_id = actor.owner_id.clone();
         let shutdown_token = actor.shutdown_token.clone();
+        let mesh_changes = actor.endpoints.as_ref().map(|e| e.mesh_changes());
 
         // Apply the common control-plane timeout to local asks by default.
         let prepared = Self::prepare().reply_timeout(SchedulerHandle::CONTROL_TIMEOUT);
@@ -764,6 +770,7 @@ impl SchedulerActor {
             &sched_config,
             &owner_id,
             &shutdown_token,
+            mesh_changes,
         );
 
         info!("SchedulerActor: started successfully");
@@ -815,6 +822,7 @@ impl SchedulerActor {
         scheduler_config: &SchedulerConfig,
         owner_id: &str,
         shutdown_token: &CancellationToken,
+        mesh_changes: Option<BoxStream<'static, bool>>,
     ) {
         Self::start_lease_renewal_loop(
             actor_ref,
@@ -824,13 +832,7 @@ impl SchedulerActor {
             shutdown_token,
         );
         Self::start_event_subscription_loop(actor_ref, agent_config, shutdown_token);
-        Self::start_reconciliation_loop(
-            actor_ref,
-            scheduler_config,
-            shutdown_token,
-            #[cfg(feature = "remote")]
-            agent_config.provider.mesh.subscribe(),
-        );
+        Self::start_reconciliation_loop(actor_ref, scheduler_config, shutdown_token, mesh_changes);
         // Deadline wakes are handled by `reschedule_wake()` inside the actor
         // (triggered via the SetSelfRef message after spawn).
     }
@@ -939,10 +941,11 @@ impl SchedulerActor {
         actor_ref: &ActorRef<Self>,
         scheduler_config: &SchedulerConfig,
         shutdown_token: &CancellationToken,
-        #[cfg(feature = "remote")] mut mesh: tokio::sync::watch::Receiver<
-            Option<Arc<querymt_remote::MeshHandle>>,
-        >,
+        mesh: Option<BoxStream<'static, bool>>,
     ) {
+        // Fused: the stream may end (`EndpointResolver::mesh_changes`), and the
+        // loop polls it again on every iteration.
+        let mut mesh = mesh.map(StreamExt::fuse);
         let interval_secs = scheduler_config.reconcile_interval_secs;
         let actor = actor_ref.clone();
         let token = shutdown_token.clone();
@@ -954,8 +957,9 @@ impl SchedulerActor {
             loop {
                 tokio::select! {
                     _ = async {
-                        #[cfg(feature = "remote")]
-                        if mesh.changed().await.is_ok() {
+                        if let Some(changes) = mesh.as_mut()
+                            && changes.next().await.is_some()
+                        {
                             return;
                         }
                         std::future::pending::<()>().await;
@@ -1117,7 +1121,6 @@ impl SchedulerActor {
         let schedule = match self.schedule_store.get_schedule(schedule_public_id).await {
             Ok(Some(schedule)) => schedule,
             Ok(None) => {
-                #[cfg(feature = "remote")]
                 self.waiting_for_policy.remove(schedule_public_id);
                 return;
             }
@@ -1130,7 +1133,6 @@ impl SchedulerActor {
             .await;
     }
 
-    #[cfg(feature = "remote")]
     async fn retry_policy_deferred(&mut self) {
         let deferred: Vec<_> = self.waiting_for_policy.iter().cloned().collect();
         for id in deferred {
@@ -1143,20 +1145,18 @@ impl SchedulerActor {
             return;
         }
 
-        #[cfg(feature = "remote")]
         if schedule.state != ScheduleState::Armed {
             self.waiting_for_policy.remove(schedule_public_id);
         }
 
         // Leave a due peer schedule armed until the host's policy store is ready.
         // No cycle or timeout exists while it waits for reconciliation.
-        #[cfg(feature = "remote")]
         if schedule.state == ScheduleState::Armed
             && matches!(
                 schedule.config.origin,
                 crate::session::domain_schedule::ScheduleOrigin::Peer { .. }
             )
-            && !self.config.provider.mesh_handle().is_some()
+            && self.endpoints.as_ref().is_some_and(|e| !e.mesh_active())
         {
             self.waiting_for_policy
                 .insert(schedule_public_id.to_owned());
@@ -1183,7 +1183,6 @@ impl SchedulerActor {
             }
         };
 
-        #[cfg(feature = "remote")]
         self.waiting_for_policy.remove(schedule_public_id);
 
         if !cas_ok {
@@ -1642,7 +1641,6 @@ impl SchedulerActor {
     }
 
     fn has_pending_delete(&self, id: &str) -> bool {
-        #[cfg(feature = "remote")]
         if self.pending_peer_deletes.contains_key(id) {
             return true;
         }
@@ -1650,15 +1648,12 @@ impl SchedulerActor {
     }
 
     fn update_pending_delete_metrics(&mut self) {
-        let count = self.pending_deletes.len();
-        #[cfg(feature = "remote")]
-        let count = count
-            + self
-                .pending_peer_deletes
-                .keys()
-                .filter(|id| !self.pending_deletes.contains(*id))
-                .count();
-        self.metrics.pending_deletes = count as u64;
+        let peer_only = self
+            .pending_peer_deletes
+            .keys()
+            .filter(|id| !self.pending_deletes.contains(*id))
+            .count();
+        self.metrics.pending_deletes = (self.pending_deletes.len() + peer_only) as u64;
     }
 
     async fn apply_pending_delete(&mut self, id: &str) {
@@ -1666,28 +1661,21 @@ impl SchedulerActor {
             return;
         }
         if !self.pending_deletes.contains(id) {
-            #[cfg(feature = "remote")]
-            {
-                let Some(peer) = self.pending_peer_deletes.get(id) else {
+            let Some(peer) = self.pending_peer_deletes.get(id) else {
+                return;
+            };
+            match peer.check_mutation().await {
+                Ok(()) => {}
+                Err(crate::error::AgentError::MeshAccessDenied) => {
+                    self.pending_peer_deletes.remove(id);
+                    self.update_pending_delete_metrics();
                     return;
-                };
-                match peer.check_schedule_mutation().await {
-                    Ok(()) => {}
-                    Err(crate::error::AgentError::MeshAccessDenied) => {
-                        self.pending_peer_deletes.remove(id);
-                        self.update_pending_delete_metrics();
-                        return;
-                    }
-                    Err(error) => {
-                        warn!(
-                            "SchedulerActor: deferred delete authorization failed for {id}: {error}"
-                        );
-                        return;
-                    }
+                }
+                Err(error) => {
+                    warn!("SchedulerActor: deferred delete authorization failed for {id}: {error}");
+                    return;
                 }
             }
-            #[cfg(not(feature = "remote"))]
-            return;
         }
         if let Err(error) = self.delete_schedule(id).await {
             // The schedule may have already disappeared (e.g. its session was deleted).
@@ -1701,7 +1689,6 @@ impl SchedulerActor {
 
     fn clear_pending_delete(&mut self, id: &str) {
         self.pending_deletes.remove(id);
-        #[cfg(feature = "remote")]
         self.pending_peer_deletes.remove(id);
         self.update_pending_delete_metrics();
     }
@@ -1713,7 +1700,6 @@ impl SchedulerActor {
 
         // Remove from in-memory queues after the durable mutation.
         self.clear_pending_delete(schedule_public_id);
-        #[cfg(feature = "remote")]
         self.waiting_for_policy.remove(schedule_public_id);
         self.deadline_queue.remove(schedule_public_id);
         self.event_counters.remove(schedule_public_id);
@@ -1758,7 +1744,6 @@ impl SchedulerActor {
         }
 
         // Remove from in-memory queues
-        #[cfg(feature = "remote")]
         self.waiting_for_policy.remove(schedule_public_id);
         self.deadline_queue.remove(schedule_public_id);
         if let Some(acc) = self.event_counters.get_mut(schedule_public_id) {
@@ -2001,18 +1986,17 @@ impl SchedulerActor {
             }
         }
 
-        let pending = self.pending_deletes.clone();
-        #[cfg(feature = "remote")]
-        let pending = pending
-            .into_iter()
-            .chain(self.pending_peer_deletes.keys().cloned())
+        let pending = self
+            .pending_deletes
+            .iter()
+            .chain(self.pending_peer_deletes.keys())
+            .cloned()
             .collect::<HashSet<_>>();
         for id in pending {
             self.apply_pending_delete(&id).await;
         }
 
-        #[cfg(feature = "remote")]
-        if self.config.provider.mesh_handle().is_some() {
+        if self.endpoints.as_ref().is_some_and(|e| e.mesh_active()) {
             self.retry_policy_deferred().await;
         }
 
@@ -2115,6 +2099,21 @@ fn event_kind_name(kind: &AgentEventKind) -> String {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    /// The mesh as a runtime with one gives it (none in a build without it).
+    fn test_endpoints(config: &Arc<AgentConfig>) -> Option<Arc<dyn EndpointResolver>> {
+        #[cfg(feature = "remote")]
+        {
+            Some(Arc::new(
+                crate::agent::remote::endpoints::MeshEndpoints::new(config.provider.mesh.clone()),
+            ))
+        }
+        #[cfg(not(feature = "remote"))]
+        {
+            let _ = config;
+            None
+        }
+    }
 
     #[test]
     fn scheduler_config_defaults() {
@@ -2240,8 +2239,9 @@ mod unit_tests {
             schedule_store,
             session_store,
             registry,
-            config,
+            config.clone(),
             SchedulerConfig::default(),
+            test_endpoints(&config),
         );
 
         // Token should start uncancelled
@@ -2397,8 +2397,9 @@ mod unit_tests {
             schedule_store.clone(),
             session_store,
             registry,
-            config,
+            config.clone(),
             SchedulerConfig::default(),
+            test_endpoints(&config),
         );
         (actor, schedule_store, db)
     }

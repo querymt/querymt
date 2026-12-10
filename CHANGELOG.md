@@ -13,6 +13,26 @@
 
 ### Changed
 
+- **BREAKING (ACP, `querymt/capabilities`): the report is built from the
+  registered features.** `methods` now also lists the eight
+  `querymt/worktree/{create,list,status,result,publish,remove,recover,archive}`
+  methods in a runtime that manages worktrees, and `querymt/updatePlugins` in a
+  build with the plugin loaders; both were served and not listed. `methods` and
+  `notifications` come in registration order, not the old fixed order. A
+  build without the mesh feature lists no `querymt/mesh/*` notification.
+- **BREAKING (ACP): `querymt/chat` and `querymt/tokenCount` are removed.** They
+  only answered "not implemented" and now answer method-not-found (`-32601`).
+- **BREAKING (ACP, builds without a feature): the methods of an absent feature
+  answer method-not-found (`-32601`).** In a build without the mesh feature,
+  `querymt/mesh/status` and `querymt/mesh/nodes` no longer answer a result, and
+  `querymt/mesh/{join,inspectInvite,leave,revokeInvite}` and
+  `querymt/remote/{sessions,createSession,attachSession,dismissSession}` no
+  longer answer invalid-params for bad parameters.
+- **BREAKING (extension methods called without a client connection): the two
+  elicitation-recovery methods answer the recovery-denied error.**
+  `querymt/elicitation/listPendingSessions` and
+  `querymt/elicitation/attachSession`, called through the Rust API, answer the
+  error a connection without recovery support gets, not method-not-found.
 - **Long `shell` output keeps its end.** Output over the tool output limits now
   keeps the exit status and the last lines of stdout and stderr, instead of the
   first 50 KB of the JSON result. The complete output is saved as plain text.

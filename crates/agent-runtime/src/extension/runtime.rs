@@ -115,6 +115,13 @@ impl LocalAgentHandle {
         self.extension_router().report_parts(self)
     }
 
+    /// How often the handler of `name` was called (tests only).
+    #[cfg(test)]
+    pub(crate) fn extension_handler_calls(&self, name: &str) -> usize {
+        let reached = self.extension_router().reached.lock().unwrap();
+        reached.get(name).copied().unwrap_or(0)
+    }
+
     /// Where the session of a call to `name` with `params` is and whether
     /// the session is attached first, for a session-scoped method.
     #[must_use]

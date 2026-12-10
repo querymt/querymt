@@ -3472,6 +3472,9 @@ mod node_manager_tests {
             handle.registry.clone(),
             config.clone(),
             SchedulerConfig::default(),
+            Some(Arc::new(
+                crate::agent::remote::endpoints::MeshEndpoints::new(config.provider.mesh.clone()),
+            )),
         )
         .await
         .unwrap();

@@ -897,6 +897,11 @@ mod remote_impl {
                 self.registry.clone(),
                 self.config.clone(),
                 crate::scheduler::SchedulerConfig::default(),
+                Some(Arc::new(
+                    crate::agent::remote::endpoints::MeshEndpoints::new(
+                        self.config.provider.mesh.clone(),
+                    ),
+                )),
             )
             .await;
 

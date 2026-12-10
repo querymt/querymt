@@ -1,3 +1,4 @@
+use super::endpoint_resolver::EndpointResolver;
 use super::error::InstallError;
 use super::ids::{ExtensionId, PortId};
 use super::member_installer::MemberInstaller;
@@ -23,6 +24,7 @@ pub struct Ports {
     model_sources: Vec<Arc<dyn ModelSource>>,
     member_installers: Vec<Arc<dyn MemberInstaller>>,
     session_hosts: Vec<Arc<dyn SessionHost>>,
+    endpoint_resolver: Option<Arc<dyn EndpointResolver>>,
 }
 
 impl Ports {
@@ -62,6 +64,12 @@ impl Ports {
         &self.session_hosts
     }
 
+    /// The provider of where non-local sessions and models are, if there is one.
+    #[must_use]
+    pub fn endpoint_resolver(&self) -> Option<&Arc<dyn EndpointResolver>> {
+        self.endpoint_resolver.as_ref()
+    }
+
     /// Whether some extension provides `port`.
     #[must_use]
     pub fn provides(&self, port: PortId) -> bool {
@@ -72,6 +80,7 @@ impl Ports {
             PortId::ModelSource => !self.model_sources.is_empty(),
             PortId::MemberInstaller => !self.member_installers.is_empty(),
             PortId::SessionHost => !self.session_hosts.is_empty(),
+            PortId::EndpointResolver => self.endpoint_resolver.is_some(),
         }
     }
 }
@@ -121,6 +130,21 @@ impl PortsMut<'_> {
     ) -> Result<(), InstallError> {
         self.claim_single(PortId::SessionPlacement)?;
         self.ports.session_placement = Some(provider);
+        Ok(())
+    }
+
+    /// Provides where non-local sessions and models are.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicatePort`, naming both extensions, when another extension
+    /// already provides it.
+    pub fn endpoint_resolver(
+        &mut self,
+        provider: Arc<dyn EndpointResolver>,
+    ) -> Result<(), InstallError> {
+        self.claim_single(PortId::EndpointResolver)?;
+        self.ports.endpoint_resolver = Some(provider);
         Ok(())
     }
 

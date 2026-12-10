@@ -905,6 +905,9 @@ extension/contract.rs: fn trait Extension::start
 extension/contract.rs: fn trait Extension::stop
 extension/contract.rs: trait Extension
 extension/contract.rs: type WeakAgentRuntime
+extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_active
+extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_changes
+extension/endpoint_resolver.rs: trait EndpointResolver
 extension/error.rs: enum ExtensionError
 extension/error.rs: enum InstallError
 extension/error.rs: fn impl ExtensionError::from_source
@@ -923,6 +926,7 @@ extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
+extension/mod.rs: use endpoint_resolver::EndpointResolver
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
@@ -936,6 +940,7 @@ extension/mod.rs: use session_host::{HostedSession, SessionHost}
 extension/mod.rs: use session_placement::{
 extension/mod.rs: use session_tools::SessionTools
 extension/mod.rs: use stage::{Handles, Phase, StageCx}
+extension/mod.rs: use turn_principal::{OriginId, TurnPrincipal}
 extension/model_selection.rs: enum SelectionAnswer
 extension/model_selection.rs: field struct ModelBinding::model_id
 extension/model_selection.rs: field struct ModelBinding::params
@@ -963,6 +968,7 @@ extension/model_source.rs: fn impl SourcedModel::local
 extension/model_source.rs: fn trait ModelSource::models
 extension/model_source.rs: struct SourcedModel
 extension/model_source.rs: trait ModelSource
+extension/ports.rs: fn impl Ports::endpoint_resolver
 extension/ports.rs: fn impl Ports::member_installers
 extension/ports.rs: fn impl Ports::model_selection
 extension/ports.rs: fn impl Ports::model_sources
@@ -970,6 +976,7 @@ extension/ports.rs: fn impl Ports::provides
 extension/ports.rs: fn impl Ports::session_hosts
 extension/ports.rs: fn impl Ports::session_placement
 extension/ports.rs: fn impl Ports::session_tools
+extension/ports.rs: fn impl PortsMut<'_>::endpoint_resolver
 extension/ports.rs: fn impl PortsMut<'_>::member_installer
 extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
@@ -1071,6 +1078,11 @@ extension/stage.rs: fn trait Handles::handle
 extension/stage.rs: fn trait Handles::phase
 extension/stage.rs: struct StageCx
 extension/stage.rs: trait Handles
+extension/turn_principal.rs: fn impl OriginId::of
+extension/turn_principal.rs: fn trait TurnPrincipal::check_mutation
+extension/turn_principal.rs: fn trait TurnPrincipal::origin
+extension/turn_principal.rs: struct OriginId
+extension/turn_principal.rs: trait TurnPrincipal
 middleware/assembly.rs: fn build_from_entries
 middleware/driver.rs: enum PreparedCallVerdict
 middleware/driver.rs: field struct PreparedBatch::calls
