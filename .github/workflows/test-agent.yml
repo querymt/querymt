@@ -117,7 +117,19 @@ jobs:
           F_AGENT_READ: ${{ steps.filter.outputs.agent_read }}
           F_CORPUS: ${{ steps.filter.outputs.corpus }}
           F_DOCS: ${{ steps.filter.outputs.docs }}
+        # `-eo pipefail`: a failing script is not masked by `tee`.
+        shell: bash
         run: bash scripts/ci-agent-affected.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The kernel boundary (design D15 of split-runtime-into-kernel-and-extensions):
+      # line budget, package edges, the committed list of the kernel's public items
+      # and, until the change ends, the per-word progress counts. Plain Python, no
+      # build, so it runs on every change and not only for the packages affected.
+      - name: Check the agent kernel boundary
+        # `shell: bash` runs with `-eo pipefail`, so a failing check is not
+        # masked by `tee` (the default shell has no pipefail).
+        shell: bash
+        run: python3 scripts/check-agent-kernel.py | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One clippy run over every affected package with the same package and feature
   # selection as the test job. A single job (instead of one per layer group) pays

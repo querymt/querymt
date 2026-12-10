@@ -1,0 +1,737 @@
+use super::builder::AgentRuntimeBuilder;
+use super::ids::ExtensionId;
+use crate::acp::protocol::Error;
+use crate::agent::LocalAgentHandle;
+use crate::agent::handle::core::ClientNotifier;
+use futures_util::future::BoxFuture;
+use querymt_agent_core::type_map::TypeMap;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use serde_json::value::RawValue;
+use std::any::Any;
+use std::collections::HashMap;
+use std::future::Future;
+use std::marker::PhantomData;
+use std::sync::{Arc, OnceLock};
+
+/// An extension method: a name written once, with the types of its
+/// parameters and its reply.
+pub trait Method: 'static {
+    /// The method name on the wire.
+    const NAME: &'static str;
+    /// The parameters. The router parses them once and answers
+    /// invalid-params itself when they do not fit.
+    type Params: DeserializeOwned + Send + 'static;
+    /// The reply.
+    type Reply: Serialize;
+}
+
+/// An extension notification: a name and the type of its payload.
+pub trait Notification: 'static {
+    /// The notification name on the wire.
+    const NAME: &'static str;
+    /// The payload.
+    type Payload: Serialize;
+}
+
+/// What a method handler is given besides its parameters: the runtime the
+/// call is served by and the state the caller (a transport) attached to this
+/// call.
+#[derive(Clone, Copy)]
+pub struct CallCx<'a> {
+    runtime: &'a LocalAgentHandle,
+    extras: &'a TypeMap,
+}
+
+impl<'a> CallCx<'a> {
+    pub(super) fn new(runtime: &'a LocalAgentHandle, extras: &'a TypeMap) -> Self {
+        Self { runtime, extras }
+    }
+
+    /// The runtime that serves the call. For a session-scoped call that is
+    /// the runtime that owns the session.
+    #[must_use]
+    pub fn runtime(&self) -> &'a LocalAgentHandle {
+        self.runtime
+    }
+
+    /// The state the caller attached to this call, such as the id of the
+    /// client connection. Empty for a call through the Rust API.
+    #[must_use]
+    pub fn extras(&self) -> &'a TypeMap {
+        self.extras
+    }
+}
+
+/// An `async fn(&E, CallCx<'_>, Params) -> Result<Reply, Error>` whose
+/// future is `Send`.
+///
+/// Implemented for every function and closure of that shape; it exists so
+/// that the lifetime of the borrow of the extension and of the call context
+/// can be named in the bound of [`AgentRuntimeBuilder::method`].
+pub trait MethodHandler<'a, E: 'a, P: 'a, R>: Send + Sync + 'static {
+    /// The future the handler returns.
+    type Future: Future<Output = Result<R, Error>> + Send + 'a;
+
+    /// Calls the handler.
+    fn call(&self, extension: &'a E, cx: CallCx<'a>, params: P) -> Self::Future;
+}
+
+impl<'a, E, P, R, F, Fut> MethodHandler<'a, E, P, R> for F
+where
+    E: 'a,
+    P: 'a,
+    F: Fn(&'a E, CallCx<'a>, P) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<R, Error>> + Send + 'a,
+{
+    type Future = Fut;
+
+    fn call(&self, extension: &'a E, cx: CallCx<'a>, params: P) -> Fut {
+        self(extension, cx, params)
+    }
+}
+
+type Availability = Arc<dyn Fn(&LocalAgentHandle) -> bool + Send + Sync>;
+type SessionOf = Box<dyn Fn(&(dyn Any + Send)) -> Option<String> + Send + Sync>;
+
+/// A registered handler with its parameter type erased.
+trait ErasedMethod: Send + Sync {
+    fn parse(&self, raw: &RawValue) -> Result<Box<dyn Any + Send>, Error>;
+    fn invoke<'a>(
+        &'a self,
+        cx: CallCx<'a>,
+        parsed: Box<dyn Any + Send>,
+    ) -> BoxFuture<'a, Result<Value, Error>>;
+}
+
+struct Typed<M, E, F> {
+    extension: Arc<E>,
+    handler: F,
+    method: PhantomData<fn() -> M>,
+}
+
+impl<M, E, F> ErasedMethod for Typed<M, E, F>
+where
+    M: Method,
+    E: Send + Sync + 'static,
+    F: for<'a> MethodHandler<'a, E, M::Params, M::Reply>,
+{
+    fn parse(&self, raw: &RawValue) -> Result<Box<dyn Any + Send>, Error> {
+        let params: M::Params = serde_json::from_str(raw.get()).map_err(|error| {
+            Error::invalid_params().data(serde_json::json!({ "error": error.to_string() }))
+        })?;
+        Ok(Box::new(params))
+    }
+
+    fn invoke<'a>(
+        &'a self,
+        cx: CallCx<'a>,
+        parsed: Box<dyn Any + Send>,
+    ) -> BoxFuture<'a, Result<Value, Error>> {
+        Box::pin(async move {
+            let params = *parsed.downcast::<M::Params>().map_err(|_| {
+                Error::internal_error()
+                    .data(serde_json::json!({ "error": "parameters of another method" }))
+            })?;
+            let reply = self.handler.call(&self.extension, cx, params).await?;
+            serde_json::to_value(reply).map_err(|error| {
+                Error::internal_error().data(serde_json::json!({ "error": error.to_string() }))
+            })
+        })
+    }
+}
+
+pub(super) struct MethodEntry {
+    owner: ExtensionId,
+    when: Option<Availability>,
+    session_of: Option<SessionOf>,
+    attach_first: bool,
+    call: Box<dyn ErasedMethod>,
+}
+
+/// Where the session of a session-scoped call is and whether the session is
+/// attached before the call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MethodScope {
+    /// The session the call is about.
+    pub session_id: String,
+    /// Whether the transport attaches the session before the call.
+    pub attach_first: bool,
+}
+
+/// What a registration may add to a method: when it is available, whether it
+/// is about a session and whether the session is attached first.
+pub struct MethodRegistration<'a, M: Method> {
+    entry: Option<&'a mut MethodEntry>,
+    method: PhantomData<fn() -> M>,
+}
+
+impl<M: Method> MethodRegistration<'_, M> {
+    /// The method is listed as available only while `available` is true. A
+    /// call to it is served either way, with the method's own answer.
+    pub fn when(
+        mut self,
+        available: impl Fn(&LocalAgentHandle) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        if let Some(entry) = self.entry.as_deref_mut() {
+            entry.when = Some(Arc::new(available));
+        }
+        self
+    }
+
+    /// The method is about the session whose id `session_of` reads from the
+    /// parameters. The call is served by the runtime that owns the session.
+    pub fn session_scoped(
+        mut self,
+        session_of: impl Fn(&M::Params) -> &str + Send + Sync + 'static,
+    ) -> Self {
+        if let Some(entry) = self.entry.as_deref_mut() {
+            entry.session_of = Some(Box::new(move |params| {
+                params
+                    .downcast_ref::<M::Params>()
+                    .map(|params| session_of(params).to_owned())
+            }));
+        }
+        self
+    }
+
+    /// The transport attaches the session before it makes the call.
+    pub fn attach_first(mut self) -> Self {
+        if let Some(entry) = self.entry.as_deref_mut() {
+            entry.attach_first = true;
+        }
+        self
+    }
+}
+
+/// Sends a registered notification to every client.
+pub struct Notifier<N: Notification> {
+    slot: Arc<OnceLock<ClientNotifier>>,
+    notification: PhantomData<fn() -> N>,
+}
+
+impl<N: Notification> Clone for Notifier<N> {
+    fn clone(&self) -> Self {
+        Self {
+            slot: self.slot.clone(),
+            notification: PhantomData,
+        }
+    }
+}
+
+impl<N: Notification> Notifier<N> {
+    /// Sends `payload` to every client. Until the runtime has installed its
+    /// extensions there is no client to send to and the notification is
+    /// dropped. Failures are logged: the change being announced already
+    /// happened.
+    pub async fn send(&self, payload: &N::Payload) {
+        match self.slot.get() {
+            Some(clients) => clients.notify(N::NAME, payload).await,
+            None => tracing::debug!(
+                "notification `{}` dropped: the runtime has no clients yet",
+                N::NAME
+            ),
+        }
+    }
+}
+
+/// The methods and notifications of a runtime.
+#[derive(Default)]
+pub(super) struct Router {
+    methods: HashMap<&'static str, MethodEntry>,
+    method_order: Vec<&'static str>,
+    notifications: HashMap<&'static str, ExtensionId>,
+    notification_order: Vec<&'static str>,
+    clients: Arc<OnceLock<ClientNotifier>>,
+}
+
+impl Router {
+    pub(super) fn connect_clients(&self, clients: ClientNotifier) {
+        let _ = self.clients.set(clients);
+    }
+
+    pub(super) fn listed_methods(&self, runtime: &LocalAgentHandle) -> Vec<&'static str> {
+        self.method_order
+            .iter()
+            .copied()
+            .filter(|name| {
+                self.methods[name]
+                    .when
+                    .as_ref()
+                    .is_none_or(|available| available(runtime))
+            })
+            .collect()
+    }
+
+    pub(super) fn listed_notifications(&self) -> Vec<&'static str> {
+        self.notification_order.clone()
+    }
+
+    pub(super) fn scope(&self, name: &str, raw: &RawValue) -> Option<MethodScope> {
+        let entry = self.methods.get(name)?;
+        let session_of = entry.session_of.as_ref()?;
+        let parsed = entry.call.parse(raw).ok()?;
+        Some(MethodScope {
+            session_id: session_of(&*parsed)?,
+            attach_first: entry.attach_first,
+        })
+    }
+}
+
+impl AgentRuntimeBuilder {
+    /// Registers the extension method `M`, served by `handler` of `extension`.
+    ///
+    /// A second registration of the same name fails the build with
+    /// `InstallError::DuplicateMethod`, naming both extensions.
+    pub fn method<M, E, F>(&mut self, extension: &Arc<E>, handler: F) -> MethodRegistration<'_, M>
+    where
+        M: Method,
+        E: Send + Sync + 'static,
+        F: for<'a> MethodHandler<'a, E, M::Params, M::Reply>,
+    {
+        let owner = self.installing();
+        if let Some(first) = self.router.methods.get(M::NAME) {
+            let first = first.owner.clone();
+            self.defer(super::error::InstallError::DuplicateMethod {
+                name: M::NAME,
+                first,
+                second: owner,
+            });
+            return MethodRegistration {
+                entry: None,
+                method: PhantomData,
+            };
+        }
+        self.router.method_order.push(M::NAME);
+        let entry = self
+            .router
+            .methods
+            .entry(M::NAME)
+            .or_insert_with(|| MethodEntry {
+                owner,
+                when: None,
+                session_of: None,
+                attach_first: false,
+                call: Box::new(Typed::<M, E, F> {
+                    extension: extension.clone(),
+                    handler,
+                    method: PhantomData,
+                }),
+            });
+        MethodRegistration {
+            entry: Some(entry),
+            method: PhantomData,
+        }
+    }
+
+    /// Registers the extension notification `N` and returns what sends it.
+    /// Only a registered notification can be sent.
+    ///
+    /// A second registration of the same name fails the build with
+    /// `InstallError::DuplicateNotification`, naming both extensions.
+    pub fn notification<N: Notification>(&mut self) -> Notifier<N> {
+        let owner = self.installing();
+        if let Some(first) = self.router.notifications.get(N::NAME) {
+            let first = first.clone();
+            self.defer(super::error::InstallError::DuplicateNotification {
+                name: N::NAME,
+                first,
+                second: owner,
+            });
+        } else {
+            self.router.notification_order.push(N::NAME);
+            self.router.notifications.insert(N::NAME, owner);
+        }
+        Notifier {
+            slot: self.router.clients.clone(),
+            notification: PhantomData,
+        }
+    }
+}
+
+/// Serves `name` on `runtime`, handing a session-scoped call to the runtime
+/// that owns the session.
+pub(super) async fn dispatch(
+    runtime: &LocalAgentHandle,
+    name: &str,
+    params: &RawValue,
+    extras: &TypeMap,
+) -> Result<Value, Error> {
+    let router = runtime.extension_router();
+    let Some(entry) = router.methods.get(name) else {
+        return Err(Error::method_not_found());
+    };
+    let parsed = entry.call.parse(params)?;
+    if let Some(session_id) = entry.session_of.as_ref().and_then(|of| of(&*parsed)) {
+        for host in runtime.ports().session_hosts() {
+            let Some(hosted) = host.resolve(&session_id).await? else {
+                continue;
+            };
+            if !std::ptr::eq(Arc::as_ptr(&hosted.runtime), runtime) {
+                return serve_on_owner(&hosted.runtime, name, params, extras).await;
+            }
+            break;
+        }
+    }
+    entry
+        .call
+        .invoke(CallCx::new(runtime, extras), parsed)
+        .await
+}
+
+/// The owning runtime serves the call from its own table, without asking its
+/// hosts again.
+fn serve_on_owner<'a>(
+    owner: &'a LocalAgentHandle,
+    name: &'a str,
+    params: &'a RawValue,
+    extras: &'a TypeMap,
+) -> BoxFuture<'a, Result<Value, Error>> {
+    Box::pin(async move {
+        let Some(entry) = owner.extension_router().methods.get(name) else {
+            return Err(Error::method_not_found());
+        };
+        let parsed = entry.call.parse(params)?;
+        entry.call.invoke(CallCx::new(owner, extras), parsed).await
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension::{
+        AgentRuntimeBuilder, Extension, HostedSession, InstallError, InstalledExtensions,
+        SessionHost,
+    };
+    use crate::test_utils::TestAgent;
+    use async_trait::async_trait;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Whoami;
+    impl Method for Whoami {
+        const NAME: &'static str = "test/whoami";
+        type Params = WhoamiParams;
+        type Reply = serde_json::Value;
+    }
+
+    #[derive(serde::Deserialize)]
+    struct WhoamiParams {
+        session_id: String,
+    }
+
+    struct Hidden;
+    impl Method for Hidden {
+        const NAME: &'static str = "test/hidden";
+        type Params = serde_json::Value;
+        type Reply = &'static str;
+    }
+
+    struct Changed;
+    impl Notification for Changed {
+        const NAME: &'static str = "test/changed";
+        type Payload = u8;
+    }
+
+    /// Serves `test/whoami` as the extension called `label`, and `test/hidden`
+    /// while it is switched off.
+    struct Named {
+        id: &'static str,
+        label: &'static str,
+        host: Option<Arc<dyn SessionHost>>,
+        calls: AtomicUsize,
+    }
+
+    impl Named {
+        fn new(id: &'static str, label: &'static str) -> Self {
+            Self {
+                id,
+                label,
+                host: None,
+                calls: AtomicUsize::new(0),
+            }
+        }
+
+        async fn whoami(
+            &self,
+            cx: CallCx<'_>,
+            params: WhoamiParams,
+        ) -> Result<serde_json::Value, Error> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::json!({
+                "served_by": self.label,
+                "session": params.session_id,
+                "attached_by": cx.extras().get::<String>(),
+            }))
+        }
+
+        async fn hidden(
+            &self,
+            _cx: CallCx<'_>,
+            _params: serde_json::Value,
+        ) -> Result<&'static str, Error> {
+            Ok("still served")
+        }
+    }
+
+    #[async_trait]
+    impl Extension for Named {
+        fn id(&self) -> crate::extension::ExtensionId {
+            crate::extension::ExtensionId::new(self.id)
+        }
+
+        fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+            b.method::<Whoami, _, _>(&self, Self::whoami)
+                .session_scoped(|params| &params.session_id)
+                .attach_first();
+            b.method::<Hidden, _, _>(&self, Self::hidden)
+                .when(|_| false);
+            let _ = b.notification::<Changed>();
+            if let Some(host) = &self.host {
+                b.ports().session_host(host.clone());
+            }
+            Ok(())
+        }
+    }
+
+    fn compose(extension: Named) -> InstalledExtensions {
+        let mut builder = AgentRuntimeBuilder::new();
+        builder.extension(Arc::new(extension)).unwrap();
+        builder.build().unwrap()
+    }
+
+    fn raw(value: &serde_json::Value) -> Box<RawValue> {
+        serde_json::value::to_raw_value(value).unwrap()
+    }
+
+    #[test]
+    fn duplicate_method_registration() {
+        let mut builder = AgentRuntimeBuilder::new();
+        builder
+            .extension(Arc::new(Named::new("schedules", "a")))
+            .unwrap();
+
+        let error = builder
+            .extension(Arc::new(Named::new("plugins", "b")))
+            .err()
+            .expect("the second registration is refused");
+
+        assert!(matches!(error, InstallError::DuplicateMethod { .. }));
+        let message = error.to_string();
+        assert!(message.contains("test/whoami"), "{message}");
+        assert!(
+            message.contains("`schedules`") && message.contains("`plugins`"),
+            "{message}"
+        );
+    }
+
+    /// Registers only a notification.
+    struct Announces(&'static str);
+
+    #[async_trait]
+    impl Extension for Announces {
+        fn id(&self) -> crate::extension::ExtensionId {
+            crate::extension::ExtensionId::new(self.0)
+        }
+
+        fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+            let _ = b.notification::<Changed>();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn duplicate_notification_registration() {
+        let mut builder = AgentRuntimeBuilder::new();
+        builder.extension(Arc::new(Announces("one"))).unwrap();
+
+        let error = builder
+            .extension(Arc::new(Announces("two")))
+            .err()
+            .expect("the second registration is refused");
+
+        assert!(matches!(error, InstallError::DuplicateNotification { .. }));
+        let message = error.to_string();
+        assert!(message.contains("test/changed"), "{message}");
+        assert!(
+            message.contains("`one`") && message.contains("`two`"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn router_answers_invalid_params_itself() {
+        let fixture = TestAgent::new().await;
+        let extension = Arc::new(Named::new("a", "A"));
+        let mut builder = AgentRuntimeBuilder::new();
+        builder.extension(extension.clone()).unwrap();
+        fixture
+            .handle
+            .install_extensions(builder.build().unwrap())
+            .unwrap();
+
+        let error = fixture
+            .handle
+            .call_extension_method(
+                "test/whoami",
+                &raw(&serde_json::json!({ "session_id": 7 })),
+                &TypeMap::new(),
+            )
+            .await
+            .expect_err("the parameters do not fit");
+
+        assert_eq!(error.code, Error::invalid_params().code);
+        assert!(error.data.is_some(), "the error says what did not fit");
+        assert_eq!(extension.calls.load(Ordering::SeqCst), 0, "no handler ran");
+    }
+
+    #[tokio::test]
+    async fn unregistered_name_is_not_found() {
+        let fixture = TestAgent::new().await;
+        fixture
+            .handle
+            .install_extensions(compose(Named::new("a", "A")))
+            .unwrap();
+
+        let error = fixture
+            .handle
+            .call_extension_method(
+                "test/doesNotExist",
+                &raw(&serde_json::json!({})),
+                &TypeMap::new(),
+            )
+            .await
+            .expect_err("nobody registered the name");
+        assert_eq!(error.code, Error::method_not_found().code);
+
+        // A runtime without extensions answers the same.
+        let bare = TestAgent::new().await;
+        let error = bare
+            .handle
+            .call_extension_method("test/whoami", &raw(&serde_json::json!({})), &TypeMap::new())
+            .await
+            .expect_err("nothing is installed");
+        assert_eq!(error.code, Error::method_not_found().code);
+    }
+
+    #[tokio::test]
+    async fn unavailable_method_is_served_and_not_listed() {
+        let fixture = TestAgent::new().await;
+        fixture
+            .handle
+            .install_extensions(compose(Named::new("a", "A")))
+            .unwrap();
+
+        assert_eq!(fixture.handle.listed_extension_methods(), ["test/whoami"]);
+        assert_eq!(
+            fixture.handle.listed_extension_notifications(),
+            ["test/changed"]
+        );
+        let reply = fixture
+            .handle
+            .call_extension_method(
+                "test/hidden",
+                &raw(&serde_json::json!(null)),
+                &TypeMap::new(),
+            )
+            .await
+            .expect("a registered method is served whatever its availability");
+        assert_eq!(reply, "still served");
+    }
+
+    /// Claims the session `owned` for the runtime `owner`.
+    struct Claims {
+        owned: &'static str,
+        owner: Arc<crate::agent::LocalAgentHandle>,
+    }
+
+    #[async_trait]
+    impl SessionHost for Claims {
+        async fn resolve(&self, session_id: &str) -> Result<Option<HostedSession>, Error> {
+            Ok((session_id == self.owned).then(|| HostedSession::new(self.owner.clone())))
+        }
+        async fn resolve_loaded(&self, session_id: &str) -> Option<HostedSession> {
+            (session_id == self.owned).then(|| HostedSession::new(self.owner.clone()))
+        }
+    }
+
+    async fn two_runtimes() -> (TestAgent, TestAgent, Arc<Named>) {
+        let connection = TestAgent::new().await;
+        let owner = TestAgent::new().await;
+        owner
+            .handle
+            .install_extensions(compose(Named::new("a", "owner")))
+            .unwrap();
+        let mut host = Named::new("a", "connection");
+        host.host = Some(Arc::new(Claims {
+            owned: "owned-session",
+            owner: owner.handle.clone(),
+        }));
+        let host = Arc::new(host);
+        let mut builder = AgentRuntimeBuilder::new();
+        builder.extension(host.clone()).unwrap();
+        connection
+            .handle
+            .install_extensions(builder.build().unwrap())
+            .unwrap();
+        (connection, owner, host)
+    }
+
+    #[tokio::test]
+    async fn session_scoped_call_is_served_by_the_owning_runtime() {
+        let (connection, _owner, host) = two_runtimes().await;
+        let mut extras = TypeMap::new();
+        extras.insert("connection-7".to_string());
+
+        let reply = connection
+            .handle
+            .call_extension_method(
+                "test/whoami",
+                &raw(&serde_json::json!({ "session_id": "owned-session" })),
+                &extras,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(reply["served_by"], "owner");
+        assert_eq!(
+            reply["attached_by"], "connection-7",
+            "the per-call state travels along"
+        );
+        assert_eq!(
+            host.calls.load(Ordering::SeqCst),
+            0,
+            "the connection's handler did not run"
+        );
+
+        // The transport asks where the session is and whether to attach it.
+        let scope = connection
+            .handle
+            .extension_method_scope(
+                "test/whoami",
+                &raw(&serde_json::json!({ "session_id": "owned-session" })),
+            )
+            .expect("a session-scoped method");
+        assert_eq!(scope.session_id, "owned-session");
+        assert!(scope.attach_first);
+    }
+
+    #[tokio::test]
+    async fn session_nobody_claims_is_served_by_the_connection_runtime() {
+        let (connection, _owner, host) = two_runtimes().await;
+
+        let reply = connection
+            .handle
+            .call_extension_method(
+                "test/whoami",
+                &raw(&serde_json::json!({ "session_id": "somebody-elses" })),
+                &TypeMap::new(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(reply["served_by"], "connection");
+        assert_eq!(host.calls.load(Ordering::SeqCst), 1);
+    }
+}

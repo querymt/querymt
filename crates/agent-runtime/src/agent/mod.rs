@@ -25,6 +25,7 @@ pub mod execution;
 pub mod file_proxy;
 pub mod handle;
 pub(crate) mod load_telemetry;
+pub mod local_session;
 pub mod mcp;
 pub(crate) mod mcp_server_change;
 pub mod mcp_server_set;

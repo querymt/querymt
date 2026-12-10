@@ -1,3 +1,5 @@
+mod after_call_cx;
+mod after_call_error;
 pub mod args;
 pub mod builtins;
 pub mod context;
@@ -5,15 +7,23 @@ pub mod context_impl;
 pub mod path;
 pub mod read_scope;
 pub mod registry;
+mod restricted_cx;
 mod tool;
 mod tool_context;
+#[cfg(test)]
+mod tool_default_tests;
 pub mod tool_set;
 #[doc(hidden)]
 pub mod trace;
 #[cfg(any(test, feature = "test-support"))]
 pub mod trace_support;
 pub mod validation;
+mod wait_set;
+mod wait_ticket;
+mod waiter;
 
+pub use after_call_cx::AfterCallCx;
+pub use after_call_error::AfterCallError;
 pub use builtins::{
     BrowseTool, CompleteTaskTool, CreateTaskTool, DeleteFileTool, GetFunctionTool, GetSymbolTool,
     KnowledgeConsolidateTool, KnowledgeIngestTool, KnowledgeListTool, KnowledgeQueryTool,
@@ -33,4 +43,8 @@ pub use path::{
 };
 pub use read_scope::{ReadFilter, ReadScope};
 pub use registry::ToolRegistry;
+pub use restricted_cx::RestrictedCx;
 pub use tool_set::ToolSet;
+pub use wait_set::{WaitReport, WaitSet};
+pub use wait_ticket::WaitTicket;
+pub use waiter::Waiter;

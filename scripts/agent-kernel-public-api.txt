@@ -1,0 +1,1402 @@
+acp/client_bridge.rs: enum ClientBridgeMessage
+acp/client_bridge.rs: fn impl ClientBridgeConnectionState::deactivate
+acp/client_bridge.rs: fn impl ClientBridgeConnectionState::is_active
+acp/client_bridge.rs: fn impl ClientBridgeConnectionState::lock_attachment
+acp/client_bridge.rs: fn impl ClientBridgeSender::connection_id
+acp/client_bridge.rs: fn impl ClientBridgeSender::connection_state
+acp/client_bridge.rs: fn impl ClientBridgeSender::elicit
+acp/client_bridge.rs: fn impl ClientBridgeSender::flush
+acp/client_bridge.rs: fn impl ClientBridgeSender::for_connection
+acp/client_bridge.rs: fn impl ClientBridgeSender::new
+acp/client_bridge.rs: fn impl ClientBridgeSender::notify
+acp/client_bridge.rs: fn impl ClientBridgeSender::notify_ext
+acp/client_bridge.rs: fn impl ClientBridgeSender::request_permission
+acp/client_bridge.rs: fn impl ClientBridgeSender::workspace_query
+acp/client_bridge.rs: struct ClientBridgeConnectionState
+acp/client_bridge.rs: struct ClientBridgeSender
+acp/cwd.rs: fn acp_cwd_to_optional
+acp/cwd.rs: fn is_no_cwd_path
+acp/cwd.rs: fn no_cwd_path
+acp/trace_context.rs: fn extract_acp_trace_context
+acp/trace_context.rs: fn extract_acp_trace_context_from_meta
+agent/agent_config.rs: field struct AgentConfig::auth_methods
+agent/agent_config.rs: field struct AgentConfig::compaction
+agent/agent_config.rs: field struct AgentConfig::default_mode
+agent/agent_config.rs: field struct AgentConfig::default_reasoning_effort
+agent/agent_config.rs: field struct AgentConfig::delegate_model_overrides
+agent/agent_config.rs: field struct AgentConfig::delegation_wait_policy
+agent/agent_config.rs: field struct AgentConfig::event_sink
+agent/agent_config.rs: field struct AgentConfig::execution_policy
+agent/agent_config.rs: field struct AgentConfig::execution_timeout_secs
+agent/agent_config.rs: field struct AgentConfig::hooks
+agent/agent_config.rs: field struct AgentConfig::knowledge_store
+agent/agent_config.rs: field struct AgentConfig::max_prompt_bytes
+agent/agent_config.rs: field struct AgentConfig::max_steps
+agent/agent_config.rs: field struct AgentConfig::mcp_servers
+agent/agent_config.rs: field struct AgentConfig::middleware_drivers
+agent/agent_config.rs: field struct AgentConfig::pending_elicitations
+agent/agent_config.rs: field struct AgentConfig::permissions
+agent/agent_config.rs: field struct AgentConfig::provider
+agent/agent_config.rs: field struct AgentConfig::repository_delivery
+agent/agent_config.rs: field struct AgentConfig::repository_knowledge
+agent/agent_config.rs: field struct AgentConfig::roster
+agent/agent_config.rs: field struct AgentConfig::schedule_repository
+agent/agent_config.rs: field struct AgentConfig::session_bridges
+agent/agent_config.rs: field struct AgentConfig::session_mcp_attachment_source
+agent/agent_config.rs: field struct AgentConfig::shared_oauth_servers
+agent/agent_config.rs: field struct AgentConfig::skill_catalog
+agent/agent_config.rs: field struct AgentConfig::slash_command_registry
+agent/agent_config.rs: field struct AgentConfig::slash_commands_config
+agent/agent_config.rs: field struct AgentConfig::snapshot_backend
+agent/agent_config.rs: field struct AgentConfig::snapshot_gc_config
+agent/agent_config.rs: field struct AgentConfig::snapshot_policy
+agent/agent_config.rs: field struct AgentConfig::storage
+agent/agent_config.rs: field struct AgentConfig::todo_store
+agent/agent_config.rs: field struct AgentConfig::tool_config
+agent/agent_config.rs: field struct AgentConfig::tool_registry
+agent/agent_config.rs: field struct AgentConfig::workspace_manager_actor
+agent/agent_config.rs: field struct AgentConfig::workspace_service
+agent/agent_config.rs: field struct OfferedTool::source
+agent/agent_config.rs: field struct OfferedTool::tool
+agent/agent_config.rs: field struct SessionBridgeRoute::bridge
+agent/agent_config.rs: field struct ToolInventory::left_out
+agent/agent_config.rs: field struct ToolInventory::offered
+agent/agent_config.rs: fn impl AgentConfig::budget_cap_usd
+agent/agent_config.rs: fn impl AgentConfig::budget_pricing
+agent/agent_config.rs: fn impl AgentConfig::build_delegation_meta
+agent/agent_config.rs: fn impl AgentConfig::collect_tools
+agent/agent_config.rs: fn impl AgentConfig::create_driver
+agent/agent_config.rs: fn impl AgentConfig::emit_ephemeral_event
+agent/agent_config.rs: fn impl AgentConfig::emit_event
+agent/agent_config.rs: fn impl AgentConfig::emit_event_persisted
+agent/agent_config.rs: fn impl AgentConfig::emit_event_persisted_announced
+agent/agent_config.rs: fn impl AgentConfig::execution_config_snapshot
+agent/agent_config.rs: fn impl AgentConfig::get_llm_config
+agent/agent_config.rs: fn impl AgentConfig::get_session
+agent/agent_config.rs: fn impl AgentConfig::get_session_limits
+agent/agent_config.rs: fn impl AgentConfig::invalidate_provider_cache
+agent/agent_config.rs: fn impl AgentConfig::is_tool_allowed
+agent/agent_config.rs: fn impl AgentConfig::knowledge_store
+agent/agent_config.rs: fn impl AgentConfig::pending_elicitations
+agent/agent_config.rs: fn impl AgentConfig::prepare_snapshot
+agent/agent_config.rs: fn impl AgentConfig::provider
+agent/agent_config.rs: fn impl AgentConfig::remove_run_lease_file
+agent/agent_config.rs: fn impl AgentConfig::repository_delivery
+agent/agent_config.rs: fn impl AgentConfig::repository_knowledge
+agent/agent_config.rs: fn impl AgentConfig::roster
+agent/agent_config.rs: fn impl AgentConfig::shutdown
+agent/agent_config.rs: fn impl AgentConfig::subscribe_events
+agent/agent_config.rs: fn impl AgentConfig::tool_config_snapshot
+agent/agent_config.rs: fn impl AgentConfig::tool_inventory
+agent/agent_config.rs: fn impl AgentConfig::tool_registry_arc
+agent/agent_config.rs: fn impl AgentConfig::with_middleware
+agent/agent_config.rs: fn impl AgentConfig::workspace_manager_actor
+agent/agent_config.rs: fn impl AgentConfig::workspace_service
+agent/agent_config.rs: struct AgentConfig
+agent/agent_config.rs: struct OfferedTool
+agent/agent_config.rs: struct SessionBridgeRoute
+agent/agent_config.rs: struct ToolInventory
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::build
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::compaction_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::default_mode_value
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::event_fanout
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::event_journal
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::extend_tool_registry
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::from_provider
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::middleware_snapshot
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::new
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::provider
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::push_middleware
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::storage
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::tool_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::tool_registry_mut
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::tool_registry_snapshot
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_agent_id
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_agent_mode
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_agent_mode_middleware
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_allowed_tools
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_auth_methods
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_client_state
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_enabled
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_management
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_delegate_model_overrides
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_delegation_wait_policy
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_denied_tools
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_event_fanout
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_policy
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_timeout_secs
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_hooks
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_knowledge_store
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_limits
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_max_prompt_bytes
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_max_steps
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_mcp_servers
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_middleware
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_middlewares
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_permissions
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_pruning_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_rate_limit_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_delivery_override
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_knowledge
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_retrieval_marker
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_schedule_repository
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_session_mcp_attachment_source
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_shared_oauth_servers
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_skill_catalog
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_slash_command_registry
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_slash_commands_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_snapshot_backend
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_snapshot_from_execution
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_snapshot_gc_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_snapshot_policy
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_strict_mcp_tools
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_template_vars
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_output_config
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_policy
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_registry
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_workspace_service
+agent/agent_config_builder.rs: struct AgentConfigBuilder
+agent/builtin_tools/mod.rs: fn all_builtin_tools
+agent/builtin_tools/mod.rs: fn builtin_tool_names
+agent/builtin_tools/mod.rs: mod delegate
+agent/builtin_tools/mod.rs: mod route_delegation_to_peer
+agent/builtin_tools/mod.rs: mod use_remote_provider
+agent/builtin_tools/mod.rs: use delegate::DelegateTool
+agent/builtin_tools/mod.rs: use route_delegation_to_peer::RouteDelegationToPeerTool
+agent/builtin_tools/mod.rs: use use_remote_provider::UseRemoteProviderTool
+agent/core.rs: enum ListChange
+agent/core.rs: enum PublishOutcome
+agent/core.rs: enum SnapshotPolicy
+agent/core.rs: enum ToolPolicy
+agent/core.rs: field struct ClientState::authenticated
+agent/core.rs: field struct ClientState::client_capabilities
+agent/core.rs: field struct ClientState::client_info
+agent/core.rs: field struct ClientState::protocol_version
+agent/core.rs: field struct CommitOutcome::superseded
+agent/core.rs: field struct McpToolSnapshot::server_order
+agent/core.rs: field struct McpToolSnapshot::servers
+agent/core.rs: field struct McpToolSnapshot::skill_servers
+agent/core.rs: field struct McpToolSnapshot::skills
+agent/core.rs: field struct McpToolSnapshot::tools
+agent/core.rs: field struct ServerCommit::order
+agent/core.rs: field struct ServerCommit::publish
+agent/core.rs: field struct ServerCommit::remove
+agent/core.rs: field struct ServerCommit::skipped
+agent/core.rs: field struct ServerPublication::oauth
+agent/core.rs: field struct ServerPublication::server
+agent/core.rs: field struct ServerPublication::skill_peer
+agent/core.rs: field struct ServerPublication::skills
+agent/core.rs: field struct ServerPublication::tools
+agent/core.rs: field struct ServerTools::name
+agent/core.rs: field struct ServerTools::tools
+agent/core.rs: field struct SessionRuntime::announced_skill_problems
+agent/core.rs: field struct SessionRuntime::cwd
+agent/core.rs: field struct SessionRuntime::execution_permit
+agent/core.rs: field struct SessionRuntime::last_snapshot_tree
+agent/core.rs: field struct SessionRuntime::managed_checkout
+agent/core.rs: field struct SessionRuntime::mcp_servers
+agent/core.rs: field struct SessionRuntime::mcp_tool_state
+agent/core.rs: field struct SessionRuntime::mutation_gate
+agent/core.rs: field struct SessionRuntime::session_grants
+agent/core.rs: field struct SessionRuntime::skill_grants
+agent/core.rs: field struct SessionRuntime::slash_project_root
+agent/core.rs: field struct SessionRuntime::slash_registry
+agent/core.rs: field struct SessionRuntime::tool_validator_cache
+agent/core.rs: field struct SessionRuntime::workspace_handle
+agent/core.rs: field struct ToolConfig::allow
+agent/core.rs: field struct ToolConfig::attached
+agent/core.rs: field struct ToolConfig::deny
+agent/core.rs: field struct ToolConfig::policy
+agent/core.rs: field struct ToolConfig::strict_mcp
+agent/core.rs: field struct TurnSnapshot::snapshot_id
+agent/core.rs: field struct TurnSnapshot::turn_id
+agent/core.rs: fn impl McpToolSnapshot::server_tools
+agent/core.rs: fn impl McpToolState::begin_connect
+agent/core.rs: fn impl McpToolState::classify_list_change
+agent/core.rs: fn impl McpToolState::clear_skipped_server
+agent/core.rs: fn impl McpToolState::commit_servers
+agent/core.rs: fn impl McpToolState::empty
+agent/core.rs: fn impl McpToolState::is_oauth_server
+agent/core.rs: fn impl McpToolState::load
+agent/core.rs: fn impl McpToolState::mark_oauth_server
+agent/core.rs: fn impl McpToolState::new
+agent/core.rs: fn impl McpToolState::publish_server
+agent/core.rs: fn impl McpToolState::rcu
+agent/core.rs: fn impl McpToolState::register_skill_server
+agent/core.rs: fn impl McpToolState::register_skill_server_if_current
+agent/core.rs: fn impl McpToolState::remove_server
+agent/core.rs: fn impl McpToolState::replace_server
+agent/core.rs: fn impl McpToolState::replace_server_if_current
+agent/core.rs: fn impl McpToolState::set_server_order
+agent/core.rs: fn impl McpToolState::set_skipped_server
+agent/core.rs: fn impl McpToolState::set_skipped_servers
+agent/core.rs: fn impl McpToolState::skill_server
+agent/core.rs: fn impl McpToolState::skipped_servers
+agent/core.rs: fn impl McpToolState::store
+agent/core.rs: fn impl PendingConnection::accept_stale
+agent/core.rs: fn impl PendingConnection::clear_stale
+agent/core.rs: fn impl PendingConnection::generation
+agent/core.rs: fn impl PendingConnection::is_stale
+agent/core.rs: fn impl SessionRuntime::accounting
+agent/core.rs: fn impl SessionRuntime::effective_slash_registry
+agent/core.rs: fn impl SessionRuntime::new
+agent/core.rs: fn impl ToolConfig::allows
+agent/core.rs: struct ClientState
+agent/core.rs: struct CommitOutcome
+agent/core.rs: struct McpToolSnapshot
+agent/core.rs: struct McpToolState
+agent/core.rs: struct PendingConnection
+agent/core.rs: struct ServerCommit
+agent/core.rs: struct ServerPublication
+agent/core.rs: struct ServerTools
+agent/core.rs: struct SessionRuntime
+agent/core.rs: struct ToolConfig
+agent/core.rs: struct TurnSnapshot
+agent/core.rs: use crate::control::notifications::SkippedMcpServer
+agent/core.rs: use querymt_agent_core::agent_mode::AgentMode
+agent/execution/maintenance.rs: field CompactionLifecycle::main_model_error
+agent/execution/maintenance.rs: field CompactionLifecycle::slash_command
+agent/execution/maintenance.rs: field SummarizedHistory::compaction_id
+agent/execution/maintenance.rs: field SummarizedHistory::result
+agent/execution/maintenance.rs: field SummaryContext::active_task
+agent/execution/maintenance.rs: field SummaryContext::cancel
+agent/execution/maintenance.rs: field SummaryContext::cwd
+agent/execution/maintenance.rs: field SummaryContext::cycle
+agent/execution/maintenance.rs: field SummaryContext::instructions
+agent/execution/maintenance.rs: field SummaryContext::lifecycle
+agent/execution/maintenance.rs: field SummaryContext::permission_mode
+agent/execution/maintenance.rs: field SummaryContext::prompt_limit
+agent/execution/maintenance.rs: field SummaryContext::session
+agent/execution/maintenance.rs: field SummaryContext::session_id
+agent/execution/maintenance.rs: field SummaryContext::tool_changes
+agent/execution/maintenance.rs: field SummaryContext::trigger
+agent/execution/maintenance.rs: field SummaryContext::turn
+agent/execution/maintenance.rs: field SummaryContext::turn_id
+agent/execution/mod.rs: enum CycleOutcome
+agent/execution/mod.rs: use turn::ExecutionOrigin
+agent/execution/prefix.rs: field PrefixAttribution::change
+agent/execution/prefix.rs: field PrefixAttribution::idle_secs
+agent/execution/tool_calls.rs: field PreparedCall::approval
+agent/execution/tool_calls.rs: field PreparedCall::args
+agent/execution/tool_calls.rs: field PreparedCall::arguments_json
+agent/execution/tool_calls.rs: field PreparedCall::disposition
+agent/execution/tool_calls.rs: field PreparedCall::hook_contexts
+agent/execution/tool_calls.rs: field PreparedCall::repairs
+agent/execution/tool_calls.rs: field PreparedCall::span
+agent/execution/tool_calls.rs: field PreparedCall::target
+agent/execution/turn.rs: enum ExecutionOrigin
+agent/execution/turn.rs: field Turn::budget_warnings
+agent/execution/turn.rs: field Turn::changed_paths
+agent/execution/turn.rs: field Turn::delivery_budget
+agent/execution/turn.rs: field Turn::history
+agent/execution/turn.rs: field Turn::last_applied
+agent/execution/turn.rs: field Turn::pending_notices
+agent/execution/turn.rs: field Turn::request_overrides
+agent/execution/turn.rs: field Turn::run_end_wait
+agent/execution/turn.rs: field Turn::run_objective
+agent/execution/turn.rs: field Turn::snapshot
+agent/execution/turn.rs: field Turn::state
+agent/execution/turn.rs: field Turn::stats
+agent/execution/turn.rs: field Turn::suspended_delegations
+agent/execution/turn.rs: field Turn::suspended_recovery
+agent/execution/turn.rs: field TurnEnv::cancellation_token
+agent/execution/turn.rs: field TurnEnv::cycle_accounting
+agent/execution/turn.rs: field TurnEnv::event_sink
+agent/execution/turn.rs: field TurnEnv::knowledge_store
+agent/execution/turn.rs: field TurnEnv::model
+agent/execution/turn.rs: field TurnEnv::phase_reporter
+agent/execution/turn.rs: field TurnEnv::repository_knowledge
+agent/execution/turn.rs: field TurnEnv::runtime
+agent/execution/turn.rs: field TurnEnv::session_handle
+agent/execution/turn.rs: field TurnEnv::session_id
+agent/execution/turn.rs: field TurnEnv::steering
+agent/execution/turn.rs: field TurnEnv::tool_config
+agent/execution/turn.rs: field TurnEnv::tool_set
+agent/execution/turn.rs: field TurnEnv::turn_id
+agent/execution/turn.rs: field TurnEnv::turn_mode
+agent/execution/turn.rs: field TurnEnv::workspace_query_bridge
+agent/execution/wave_plan.rs: field CallInfo::access
+agent/execution/wave_plan.rs: field CallInfo::class
+agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_delegation_session
+agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_handoff_delegation_session
+agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_isolated_delegation_session
+agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::event_fanout
+agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::set_session_lifecycle
+agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::supports_local_workspaces
+agent/handle/core.rs: fn impl LocalAgentHandle::broadcast_ext_notification
+agent/handle/core.rs: fn impl LocalAgentHandle::clear_scheduler_handle
+agent/handle/core.rs: fn impl LocalAgentHandle::clear_session_bridge
+agent/handle/core.rs: fn impl LocalAgentHandle::delegation_orchestrator
+agent/handle/core.rs: fn impl LocalAgentHandle::emit_event
+agent/handle/core.rs: fn impl LocalAgentHandle::from_config
+agent/handle/core.rs: fn impl LocalAgentHandle::is_shutdown
+agent/handle/core.rs: fn impl LocalAgentHandle::load_session
+agent/handle/core.rs: fn impl LocalAgentHandle::local_members
+agent/handle/core.rs: fn impl LocalAgentHandle::new_session
+agent/handle/core.rs: fn impl LocalAgentHandle::pending_elicitations
+agent/handle/core.rs: fn impl LocalAgentHandle::profiles
+agent/handle/core.rs: fn impl LocalAgentHandle::registry_lock
+agent/handle/core.rs: fn impl LocalAgentHandle::reload_slash_commands
+agent/handle/core.rs: fn impl LocalAgentHandle::scheduler
+agent/handle/core.rs: fn impl LocalAgentHandle::session_profile_config_options
+agent/handle/core.rs: fn impl LocalAgentHandle::set_bridge
+agent/handle/core.rs: fn impl LocalAgentHandle::set_profiles
+agent/handle/core.rs: fn impl LocalAgentHandle::set_session_bridge
+agent/handle/core.rs: fn impl LocalAgentHandle::shutdown
+agent/handle/core.rs: fn impl LocalAgentHandle::slash_command_catalog
+agent/handle/core.rs: fn impl LocalAgentHandle::start_scheduler
+agent/handle/core.rs: fn impl LocalAgentHandle::subscribe_events
+agent/handle/core.rs: fn impl LocalAgentHandle::subscribe_ext_notifications
+agent/handle/core.rs: fn impl LocalAgentHandle::tool_registry
+agent/handle/core.rs: fn impl LocalAgentHandle::workspace_manager_actor
+agent/handle/runtime_observation.rs: field struct ProbePause::entered
+agent/handle/runtime_observation.rs: field struct ProbePause::release
+agent/handle/runtime_observation.rs: fn impl LocalAgentHandle::observe_session_runtimes
+agent/handle/runtime_observation.rs: fn pause_next_probe
+agent/handle/runtime_observation.rs: struct ProbePause
+agent/handle/send_agent_config.rs: fn impl LocalAgentHandle::set_session_title
+agent/handle/send_agent_lifecycle.rs: fn impl LocalAgentHandle::clear_delegate_model_overrides
+agent/handle/session_config.rs: fn impl LocalAgentHandle::build_delegation_meta
+agent/handle/session_config.rs: fn impl LocalAgentHandle::create_driver
+agent/handle/session_config.rs: fn impl LocalAgentHandle::get_llm_config
+agent/handle/session_config.rs: fn impl LocalAgentHandle::get_session_limits
+agent/handle/session_config.rs: fn impl LocalAgentHandle::get_session_llm_config
+agent/handle/session_config.rs: fn impl LocalAgentHandle::redo
+agent/handle/session_config.rs: fn impl LocalAgentHandle::session_reasoning_effort
+agent/handle/session_config.rs: fn impl LocalAgentHandle::set_llm_config
+agent/handle/session_config.rs: fn impl LocalAgentHandle::set_provider
+agent/handle/session_config.rs: fn impl LocalAgentHandle::undo
+agent/handle/session_control.rs: fn impl LocalAgentHandle::local_session_ref
+agent/handle/session_control.rs: fn impl LocalAgentHandle::session_is_busy
+agent/handle/session_control.rs: fn impl LocalAgentHandle::stop_session
+agent/handle/session_control.rs: fn impl LocalAgentHandle::stop_session_in_runtime
+agent/handle/session_control.rs: fn impl LocalAgentHandle::terminate_for_delete
+agent/handle/session_control.rs: fn impl LocalAgentHandle::unload_session_if_idle
+agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::get_session_lifecycle_unloaded
+agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::patch_session_lifecycle_unloaded
+agent/local_session.rs: enum LocalCallError
+agent/local_session.rs: enum UnknownOutcome
+agent/local_session.rs: field struct CallTimeouts::mailbox
+agent/local_session.rs: field struct CallTimeouts::reply
+agent/local_session.rs: fn ask_with_timeouts
+agent/local_session.rs: fn impl CallTimeouts::new
+agent/local_session.rs: fn impl CallTimeouts::uniform
+agent/local_session.rs: fn impl LocalSession::actor
+agent/local_session.rs: fn impl LocalSession::call
+agent/local_session.rs: fn impl LocalSession::ext
+agent/local_session.rs: fn impl LocalSession::ext_or_insert_with
+agent/local_session.rs: fn impl LocalSession::is_alive
+agent/local_session.rs: fn impl LocalSession::new
+agent/local_session.rs: fn impl LocalSession::session_id
+agent/local_session.rs: struct CallTimeouts
+agent/local_session.rs: struct LocalSession
+agent/mcp.rs: fn agent_implementation
+agent/mcp.rs: fn get_mcp_server_headers
+agent/mcp.rs: fn get_mcp_server_name
+agent/mcp.rs: fn get_mcp_server_url
+agent/mcp.rs: fn headers_to_map
+agent/mcp.rs: fn impl McpConnectContext::with_secret_backend
+agent/mcp.rs: fn impl SharedOAuthServers::load
+agent/mcp.rs: fn impl SharedOAuthServers::set
+agent/mcp.rs: fn mcp_server_requires_network
+agent/mcp.rs: fn validate_mcp_server
+agent/mcp.rs: struct SharedOAuthServers
+agent/mcp_server_change.rs: field ServerChangePlan::connect
+agent/mcp_server_change.rs: field ServerChangePlan::remove
+agent/mcp_server_set.rs: fn client_names
+agent/mcp_server_set.rs: fn effective_servers
+agent/mcp_server_set.rs: fn impl McpServerSet::base
+agent/mcp_server_set.rs: fn impl McpServerSet::client
+agent/mcp_server_set.rs: fn impl McpServerSet::client_names
+agent/mcp_server_set.rs: fn impl McpServerSet::connection_names
+agent/mcp_server_set.rs: fn impl McpServerSet::effective
+agent/mcp_server_set.rs: fn impl McpServerSet::insert_connection
+agent/mcp_server_set.rs: fn impl McpServerSet::is_closed
+agent/mcp_server_set.rs: fn impl McpServerSet::new
+agent/mcp_server_set.rs: fn impl McpServerSet::peer
+agent/mcp_server_set.rs: fn impl McpServerSet::set_client
+agent/mcp_server_set.rs: fn impl McpServerSet::set_sources
+agent/mcp_server_set.rs: fn impl McpServerSet::take_connection
+agent/mcp_server_set.rs: struct McpServerSet
+agent/mcp_server_set.rs: type McpConnection
+agent/messages.rs: const Cancel
+agent/messages.rs: const GetRuntimeStatus
+agent/messages.rs: enum DiscardQueuedInputResult
+agent/messages.rs: field PromptFinished::disposition
+agent/messages.rs: field PromptFinished::generation
+agent/messages.rs: field PromptFinished::run_id
+agent/messages.rs: field RunPhaseChanged::generation
+agent/messages.rs: field RunPhaseChanged::phase
+agent/messages.rs: field RunPhaseChanged::run_id
+agent/messages.rs: field struct AttachmentStatus::subscribed
+agent/messages.rs: field struct ClaimInteractionDelivery::authority
+agent/messages.rs: field struct ClaimInteractionDelivery::connection_id
+agent/messages.rs: field struct ClaimInteractionDelivery::interaction_id
+agent/messages.rs: field struct DiscardQueuedInput::input_id
+agent/messages.rs: field struct EventStreamChunk::events
+agent/messages.rs: field struct EventStreamChunk::has_more
+agent/messages.rs: field struct EventStreamChunk::history_epoch
+agent/messages.rs: field struct EventStreamChunk::latest_source_seq
+agent/messages.rs: field struct EventStreamPage::events
+agent/messages.rs: field struct EventStreamPage::latest_source_seq
+agent/messages.rs: field struct ExtMethod::req
+agent/messages.rs: field struct ExtNotification::notif
+agent/messages.rs: field struct ForSession::message
+agent/messages.rs: field struct ForSession::session_id
+agent/messages.rs: field struct GetEventStreamChunk::after_source_seq
+agent/messages.rs: field struct GetEventStreamChunk::before_source_seq
+agent/messages.rs: field struct GetEventStreamChunk::max_bytes
+agent/messages.rs: field struct GetEventStreamChunk::max_events
+agent/messages.rs: field struct GetEventStreamChunk::tail
+agent/messages.rs: field struct GetEventStreamSince::after_source_seq
+agent/messages.rs: field struct GetEventStreamSince::limit
+agent/messages.rs: field struct GetUserPrompts::message_ids
+agent/messages.rs: field struct ListPendingInteractions::assign_authority
+agent/messages.rs: field struct Prompt::pass
+agent/messages.rs: field struct Prompt::req
+agent/messages.rs: field struct ReadRemoteFile::limit
+agent/messages.rs: field struct ReadRemoteFile::offset
+agent/messages.rs: field struct ReadRemoteFile::path
+agent/messages.rs: field struct ResolveInteraction::connection_id
+agent/messages.rs: field struct ResolveInteraction::delivery_generation
+agent/messages.rs: field struct ResolveInteraction::interaction_id
+agent/messages.rs: field struct ResolveInteraction::response
+agent/messages.rs: field struct ScheduledPrompt::execution_limits
+agent/messages.rs: field struct ScheduledPrompt::origin
+agent/messages.rs: field struct ScheduledPrompt::prompt_text
+agent/messages.rs: field struct ScheduledPrompt::schedule_public_id
+agent/messages.rs: field struct ScheduledPrompt::task_public_id
+agent/messages.rs: field struct ScheduledPrompt::turn_id
+agent/messages.rs: field struct SessionDeliveryObservation::runtime
+agent/messages.rs: field struct SessionDeliveryObservation::tip
+agent/messages.rs: field struct SetAllowedTools::tools
+agent/messages.rs: field struct SetDeniedTools::tools
+agent/messages.rs: field struct SetLlmConfig::config
+agent/messages.rs: field struct SetLlmConfig::provider_node_id
+agent/messages.rs: field struct SetMode::mode
+agent/messages.rs: field struct SetPlanningContext::summary
+agent/messages.rs: field struct SetProvider::model
+agent/messages.rs: field struct SetProvider::provider
+agent/messages.rs: field struct SetReasoningEffort::effort
+agent/messages.rs: field struct SetSessionModel::selection
+agent/messages.rs: field struct SetToolPolicy::policy
+agent/messages.rs: field struct SubmitSessionInput::input
+agent/messages.rs: field struct SubmitSessionInput::pass
+agent/messages.rs: field struct SubscribeEvents::after_source_seq
+agent/messages.rs: field struct SubscribeEvents::relay_actor_id
+agent/messages.rs: field struct SubscribeEvents::relay_dht_name
+agent/messages.rs: field struct SubscribeEvents::relay_ref
+agent/messages.rs: field struct Undo::message_id
+agent/messages.rs: field struct UnsubscribeEvents::relay_actor_id
+agent/messages.rs: field struct UnsubscribeEvents::relay_dht_name
+agent/messages.rs: field struct VerifyAttachment::relay_actor_id
+agent/messages.rs: field struct VerifyAttachment::relay_dht_name
+agent/messages.rs: fn impl DiscardQueuedInput::new
+agent/messages.rs: fn impl Prompt::new
+agent/messages.rs: fn impl SubmitSessionInput::new
+agent/messages.rs: struct AttachmentStatus
+agent/messages.rs: struct Cancel
+agent/messages.rs: struct ClaimInteractionDelivery
+agent/messages.rs: struct ClearAllowedTools
+agent/messages.rs: struct ClearDeniedTools
+agent/messages.rs: struct DiscardQueuedInput
+agent/messages.rs: struct EventStreamChunk
+agent/messages.rs: struct EventStreamPage
+agent/messages.rs: struct ExtMethod
+agent/messages.rs: struct ExtNotification
+agent/messages.rs: struct ForSession
+agent/messages.rs: struct GetEventStream
+agent/messages.rs: struct GetEventStreamChunk
+agent/messages.rs: struct GetEventStreamSince
+agent/messages.rs: struct GetFileIndex
+agent/messages.rs: struct GetHistory
+agent/messages.rs: struct GetLlmConfig
+agent/messages.rs: struct GetMode
+agent/messages.rs: struct GetReasoningEffort
+agent/messages.rs: struct GetRuntime
+agent/messages.rs: struct GetRuntimeStatus
+agent/messages.rs: struct GetSessionControl
+agent/messages.rs: struct GetSessionLimits
+agent/messages.rs: struct GetSessionSlashRegistry
+agent/messages.rs: struct GetToolInventory
+agent/messages.rs: struct GetUserPrompts
+agent/messages.rs: struct ListPendingInteractions
+agent/messages.rs: struct Prompt
+agent/messages.rs: struct ReadRemoteFile
+agent/messages.rs: struct Redo
+agent/messages.rs: struct ReloadSlashCommands
+agent/messages.rs: struct ResolveInteraction
+agent/messages.rs: struct RunTasks
+agent/messages.rs: struct ScheduledPrompt
+agent/messages.rs: struct SessionDeliveryBarrier
+agent/messages.rs: struct SessionDeliveryObservation
+agent/messages.rs: struct SessionRuntimeReply
+agent/messages.rs: struct SetAllowedTools
+agent/messages.rs: struct SetDeniedTools
+agent/messages.rs: struct SetLlmConfig
+agent/messages.rs: struct SetMode
+agent/messages.rs: struct SetPlanningContext
+agent/messages.rs: struct SetProvider
+agent/messages.rs: struct SetReasoningEffort
+agent/messages.rs: struct SetSessionModel
+agent/messages.rs: struct SetToolPolicy
+agent/messages.rs: struct Shutdown
+agent/messages.rs: struct ShutdownForDelete
+agent/messages.rs: struct SubmitSessionInput
+agent/messages.rs: struct SubscribeEvents
+agent/messages.rs: struct ToolInventoryReply
+agent/messages.rs: struct Undo
+agent/messages.rs: struct UnsubscribeEvents
+agent/messages.rs: struct VerifyAttachment
+agent/messages.rs: type GetSessionControlReply
+agent/messages.rs: type SetModeReply
+agent/messages.rs: type SetReasoningEffortReply
+agent/messages.rs: type SetSessionModelReply
+agent/messages.rs: use crate::agent::turn_control::{InputDelivery, SubmitInput, SubmitInputResult}
+agent/messages.rs: use querymt_agent_core::runtime_status::{
+agent/objective.rs: const PROGRESS_REVIEW_NOTICE
+agent/objective.rs: enum CompletionDisposition
+agent/objective.rs: enum ObjectiveSource
+agent/objective.rs: field struct ObjectiveAmendment::directive
+agent/objective.rs: field struct ObjectiveAmendment::revision
+agent/objective.rs: field struct ObjectiveDirective::accepted_at_ms
+agent/objective.rs: field struct ObjectiveDirective::application_boundary
+agent/objective.rs: field struct ObjectiveDirective::source
+agent/objective.rs: field struct ObjectiveDirective::source_ref
+agent/objective.rs: field struct ObjectiveDirective::text
+agent/objective.rs: field struct RunObjective::amendments
+agent/objective.rs: field struct RunObjective::completion_disposition
+agent/objective.rs: field struct RunObjective::current_task
+agent/objective.rs: field struct RunObjective::execution_origin
+agent/objective.rs: field struct RunObjective::historical_intent
+agent/objective.rs: field struct RunObjective::revision
+agent/objective.rs: field struct RunObjective::run_id
+agent/objective.rs: field struct RunObjective::run_instruction
+agent/objective.rs: field struct TaskCommitment::acceptance_criteria
+agent/objective.rs: field struct TaskCommitment::expected_deliverable
+agent/objective.rs: field struct TaskCommitment::public_id
+agent/objective.rs: field struct TaskCommitment::revision
+agent/objective.rs: field struct TaskCommitment::status
+agent/objective.rs: fn impl ObjectiveSource::is_user_originated
+agent/objective.rs: fn impl RunObjective::amend
+agent/objective.rs: fn impl RunObjective::new
+agent/objective.rs: fn impl RunObjective::render
+agent/objective.rs: fn impl RunObjective::set_task
+agent/objective.rs: fn progress_review_due
+agent/objective.rs: struct ObjectiveAmendment
+agent/objective.rs: struct ObjectiveDirective
+agent/objective.rs: struct RunObjective
+agent/objective.rs: struct TaskCommitment
+agent/objective.rs: type ObjectiveRevision
+agent/session_actor.rs: fn impl SessionActor::new
+agent/session_actor.rs: fn impl SessionActor::with_control_state
+agent/session_actor.rs: fn impl SessionActor::with_mesh
+agent/session_actor.rs: fn impl SessionActor::with_reasoning_effort
+agent/session_actor.rs: fn seed_loopback_peer_run
+agent/session_actor.rs: struct SessionActor
+agent/session_materializer.rs: enum PreparedSessionResult
+agent/session_materializer.rs: field struct PreparedSession::actor_ref
+agent/session_materializer.rs: field struct PreparedSession::cwd
+agent/session_materializer.rs: field struct PreparedSession::mcp_servers
+agent/session_materializer.rs: field struct PreparedSession::register_in_dht
+agent/session_materializer.rs: field struct PreparedSession::runtime
+agent/session_materializer.rs: field struct PreparedSession::session_id
+agent/session_materializer.rs: fn impl SessionMaterializer::clear_mesh
+agent/session_materializer.rs: fn impl SessionMaterializer::ensure_writable
+agent/session_materializer.rs: fn impl SessionMaterializer::finalize_session
+agent/session_materializer.rs: fn impl SessionMaterializer::mesh
+agent/session_materializer.rs: fn impl SessionMaterializer::new
+agent/session_materializer.rs: fn impl SessionMaterializer::prepare_fork_session
+agent/session_materializer.rs: fn impl SessionMaterializer::prepare_load_session
+agent/session_materializer.rs: fn impl SessionMaterializer::prepare_new_session
+agent/session_materializer.rs: fn impl SessionMaterializer::prepare_resume_session
+agent/session_materializer.rs: fn impl SessionMaterializer::recover_pending_fork
+agent/session_materializer.rs: fn impl SessionMaterializer::set_mesh
+agent/session_materializer.rs: struct PreparedSession
+agent/session_materializer.rs: struct SessionMaterializer
+agent/session_materializer.rs: struct SessionSingleFlightGuard
+agent/session_mcp.rs: enum SessionMaterializationKind
+agent/session_mcp.rs: enum SessionMcpAttachment
+agent/session_mcp.rs: field struct ConnectedMcpPeer::peer
+agent/session_mcp.rs: field struct ConnectedMcpPeer::server_name
+agent/session_mcp.rs: field struct SessionMcpAttachmentContext::cwd
+agent/session_mcp.rs: field struct SessionMcpAttachmentContext::kind
+agent/session_mcp.rs: field struct SessionMcpAttachmentContext::session_id
+agent/session_mcp.rs: fn split_attachments
+agent/session_mcp.rs: fn trait SessionMcpAttachmentSource::attachments
+agent/session_mcp.rs: fn trait SessionMcpAttachmentSource::is_statically_empty
+agent/session_mcp.rs: fn trait SessionMcpAttachmentSource::validate_workspace_roots
+agent/session_mcp.rs: struct ConnectedMcpPeer
+agent/session_mcp.rs: struct NoopSessionMcpAttachmentSource
+agent/session_mcp.rs: struct SessionMcpAttachmentContext
+agent/session_mcp.rs: trait SessionMcpAttachmentSource
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::attachment_id
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::matched_scope
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::node_id
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::outages
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::peer_label
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::relay_dht_name
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::remote_actor_id
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::session_ref
+agent/session_registry.rs: field struct RemoteAttachmentSnapshot::unverified
+agent/session_registry.rs: field struct SessionMaterialization::actor_ref
+agent/session_registry.rs: field struct SessionMaterialization::runtime
+agent/session_registry.rs: field struct SessionMaterializationOptions::attach_mesh_handle
+agent/session_registry.rs: field struct SessionMaterializationOptions::register_in_dht
+agent/session_registry.rs: field struct SessionRegistry::config
+agent/session_registry.rs: fn all_session_modes
+agent/session_registry.rs: fn config_options
+agent/session_registry.rs: fn config_options_with_profiles
+agent/session_registry.rs: fn impl SessionRegistry::get
+agent/session_registry.rs: fn impl SessionRegistry::insert
+agent/session_registry.rs: fn impl SessionRegistry::is_empty
+agent/session_registry.rs: fn impl SessionRegistry::len
+agent/session_registry.rs: fn impl SessionRegistry::list_sessions
+agent/session_registry.rs: fn impl SessionRegistry::local_actor_ref
+agent/session_registry.rs: fn impl SessionRegistry::new
+agent/session_registry.rs: fn impl SessionRegistry::register_prepared_session
+agent/session_registry.rs: fn impl SessionRegistry::remote_attachment
+agent/session_registry.rs: fn impl SessionRegistry::remote_attachment_id
+agent/session_registry.rs: fn impl SessionRegistry::remote_sessions
+agent/session_registry.rs: fn impl SessionRegistry::remove
+agent/session_registry.rs: fn impl SessionRegistry::session_ids
+agent/session_registry.rs: fn impl SessionRegistry::set_mesh
+agent/session_registry.rs: fn mode_state
+agent/session_registry.rs: struct RemoteAttachmentSnapshot
+agent/session_registry.rs: struct SessionMaterialization
+agent/session_registry.rs: struct SessionMaterializationOptions
+agent/session_registry.rs: struct SessionRegistry
+agent/snapshots.rs: enum SnapshotState
+agent/snapshots.rs: fn snapshot_metadata
+agent/tools.rs: fn infer_restricted_tool_policy
+agent/turn_control.rs: const MAX_STEERING_BYTES
+agent/turn_control.rs: const MAX_STEERING_INPUT_BYTES
+agent/turn_control.rs: const MAX_STEERING_MESSAGES
+agent/turn_control.rs: enum InputDelivery
+agent/turn_control.rs: enum RunPhase
+agent/turn_control.rs: enum SubmitInputResult
+agent/turn_control.rs: enum TurnControlError
+agent/turn_control.rs: field struct ActiveRun::cancellation
+agent/turn_control.rs: field struct ActiveRun::generation
+agent/turn_control.rs: field struct ActiveRun::phase
+agent/turn_control.rs: field struct ActiveRun::run_id
+agent/turn_control.rs: field struct ActiveRun::started_at_ms
+agent/turn_control.rs: field struct ActiveRun::steering
+agent/turn_control.rs: field struct RunSignal::phase
+agent/turn_control.rs: field struct RunSignal::revision
+agent/turn_control.rs: field struct SteeringInput::accepted_at_ms
+agent/turn_control.rs: field struct SteeringInput::blocks
+agent/turn_control.rs: field struct SteeringInput::client_input_id
+agent/turn_control.rs: field struct SteeringInput::input_id
+agent/turn_control.rs: field struct SubmitInput::client_input_id
+agent/turn_control.rs: field struct SubmitInput::delivery
+agent/turn_control.rs: field struct SubmitInput::expected_run_id
+agent/turn_control.rs: field struct SubmitInput::prompt
+agent/turn_control.rs: field struct SubmitInput::session_id
+agent/turn_control.rs: fn impl ActiveRun::new
+agent/turn_control.rs: fn impl RunSignal::starting
+agent/turn_control.rs: fn impl SteeringInbox::begin_closing_and_drain
+agent/turn_control.rs: fn impl SteeringInbox::discard
+agent/turn_control.rs: fn impl SteeringInbox::drain
+agent/turn_control.rs: fn impl SteeringInbox::new
+agent/turn_control.rs: fn impl SteeringInbox::notified
+agent/turn_control.rs: fn impl SteeringInbox::pending_count
+agent/turn_control.rs: fn impl SteeringInbox::push
+agent/turn_control.rs: fn impl TurnControlError::kind
+agent/turn_control.rs: fn now_ms
+agent/turn_control.rs: struct ActiveRun
+agent/turn_control.rs: struct RunSignal
+agent/turn_control.rs: struct SteeringInbox
+agent/turn_control.rs: struct SteeringInput
+agent/turn_control.rs: struct SubmitInput
+agent/undo.rs: enum UndoError
+agent/undo.rs: field struct RedoResult::restored
+agent/undo.rs: field struct UndoResult::message_id
+agent/undo.rs: field struct UndoResult::reverted_files
+agent/undo.rs: fn impl UndoError::from_transport_failure
+agent/undo.rs: struct RedoResult
+agent/undo.rs: struct UndoResult
+agent/utils.rs: fn approximate_token_count
+agent/utils.rs: fn extract_locations
+agent/utils.rs: fn latest_assistant_message
+agent/utils.rs: fn render_prompt_for_llm
+agent/utils.rs: fn u32_from_usize
+agent/utils.rs: use querymt_agent_core::prompt_text::{
+agent/utils.rs: use querymt_agent_core::replay::tool_kind_for_tool
+chat_session.rs: fn trait ChatSession::chat
+chat_session.rs: fn trait ChatSession::id
+chat_session.rs: fn trait ChatSession::on_error_boxed
+chat_session.rs: fn trait ChatSession::on_message_boxed
+chat_session.rs: fn trait ChatSession::on_tool_call_boxed
+chat_session.rs: fn trait ChatSession::on_tool_complete_boxed
+chat_session.rs: fn trait ChatSessionExt::on_error
+chat_session.rs: fn trait ChatSessionExt::on_message
+chat_session.rs: fn trait ChatSessionExt::on_tool_call
+chat_session.rs: fn trait ChatSessionExt::on_tool_complete
+chat_session.rs: trait ChatSession
+chat_session.rs: trait ChatSessionExt
+control/notifications.rs: const MCP_AUTH_REQUIRED_VERSION
+control/notifications.rs: const MODELS_CHANGED_REASON_REFRESH_COMPLETED
+control/notifications.rs: field struct McpAuthRequiredNotification::error
+control/notifications.rs: field struct McpAuthRequiredNotification::kind
+control/notifications.rs: field struct McpAuthRequiredNotification::provider_id
+control/notifications.rs: field struct McpAuthRequiredNotification::server_name
+control/notifications.rs: field struct McpAuthRequiredNotification::session_id
+control/notifications.rs: field struct McpAuthRequiredNotification::version
+control/notifications.rs: field struct MeshJoinedNotification::peer_id
+control/notifications.rs: field struct MeshJoinedNotification::transport
+control/notifications.rs: field struct MeshLeftNotification::mesh_id
+control/notifications.rs: field struct MeshLeftNotification::peer_id
+control/notifications.rs: field struct MeshNodesChangedNotification::change
+control/notifications.rs: field struct MeshNodesChangedNotification::peer_id
+control/notifications.rs: field struct MeshPeerExpiredNotification::peer_id
+control/notifications.rs: field struct ModelsChangedNotification::reason
+control/notifications.rs: field struct SchedulesChangedNotification::change
+control/notifications.rs: field struct SchedulesChangedNotification::node_id
+control/notifications.rs: field struct SchedulesChangedNotification::schedule
+control/notifications.rs: field struct SchedulesChangedNotification::schedule_public_id
+control/notifications.rs: field struct SchedulesChangedNotification::session_id
+control/notifications.rs: field struct SessionPlansChangedNotification::plans
+control/notifications.rs: field struct SessionPlansChangedNotification::session_id
+control/notifications.rs: field struct SkippedMcpServer::error
+control/notifications.rs: field struct SkippedMcpServer::kind
+control/notifications.rs: field struct SkippedMcpServer::provider_id
+control/notifications.rs: field struct SkippedMcpServer::server_name
+control/notifications.rs: fn announce_session_plans
+control/notifications.rs: fn impl SkippedMcpServer::auth_required
+control/notifications.rs: fn impl SkippedMcpServer::auth_unavailable
+control/notifications.rs: fn impl SkippedMcpServer::connect_failed
+control/notifications.rs: fn impl SkippedMcpServer::unsupported_remote
+control/notifications.rs: struct McpAuthRequiredNotification
+control/notifications.rs: struct MeshJoinedNotification
+control/notifications.rs: struct MeshLeftNotification
+control/notifications.rs: struct MeshNodesChangedNotification
+control/notifications.rs: struct MeshPeerExpiredNotification
+control/notifications.rs: struct ModelsChangedNotification
+control/notifications.rs: struct SchedulesChangedNotification
+control/notifications.rs: struct SessionPlansChangedNotification
+control/notifications.rs: struct SkippedMcpServer
+control/notifications.rs: use querymt_agent_protocol_types::session::input_state::{
+control/tool_inventory.rs: enum LeftOutReason
+control/tool_inventory.rs: enum ServerOrigin
+control/tool_inventory.rs: enum ServerStatus
+control/tool_inventory.rs: enum ToolSourceKind
+control/tool_inventory.rs: field struct InventoryServer::error
+control/tool_inventory.rs: field struct InventoryServer::name
+control/tool_inventory.rs: field struct InventoryServer::origin
+control/tool_inventory.rs: field struct InventoryServer::skip_kind
+control/tool_inventory.rs: field struct InventoryServer::status
+control/tool_inventory.rs: field struct InventoryServer::tool_count
+control/tool_inventory.rs: field struct InventoryTool::description
+control/tool_inventory.rs: field struct InventoryTool::name
+control/tool_inventory.rs: field struct InventoryTool::source
+control/tool_inventory.rs: field struct LeftOutTool::name
+control/tool_inventory.rs: field struct LeftOutTool::reason
+control/tool_inventory.rs: field struct LeftOutTool::shadowed_by
+control/tool_inventory.rs: field struct LeftOutTool::source
+control/tool_inventory.rs: field struct ToolInventoryResponse::left_out
+control/tool_inventory.rs: field struct ToolInventoryResponse::servers
+control/tool_inventory.rs: field struct ToolInventoryResponse::session_id
+control/tool_inventory.rs: field struct ToolInventoryResponse::tools
+control/tool_inventory.rs: field struct ToolSource::kind
+control/tool_inventory.rs: field struct ToolSource::server
+control/tool_inventory.rs: field struct ToolsChangedNotification::session_id
+control/tool_inventory.rs: fn impl ToolSource::builtin
+control/tool_inventory.rs: fn impl ToolSource::mcp
+control/tool_inventory.rs: fn impl ToolSource::provider
+control/tool_inventory.rs: struct InventoryServer
+control/tool_inventory.rs: struct InventoryTool
+control/tool_inventory.rs: struct LeftOutTool
+control/tool_inventory.rs: struct ToolInventoryResponse
+control/tool_inventory.rs: struct ToolSource
+control/tool_inventory.rs: struct ToolsChangedNotification
+elicitation.rs: enum ElicitationResolution
+elicitation.rs: enum InteractionKind
+elicitation.rs: field struct ClaimedElicitationDelivery::delivery_generation
+elicitation.rs: field struct ClaimedElicitationDelivery::elicitation_id
+elicitation.rs: field struct ClaimedElicitationDelivery::form
+elicitation.rs: field struct ClaimedElicitationDelivery::kind
+elicitation.rs: field struct ClaimedElicitationDelivery::session_id
+elicitation.rs: field struct PendingElicitation::delivery_connection
+elicitation.rs: field struct PendingElicitation::delivery_generation
+elicitation.rs: field struct PendingElicitation::form
+elicitation.rs: field struct PendingElicitation::kind
+elicitation.rs: field struct PendingElicitation::owner_authority
+elicitation.rs: field struct PendingElicitation::run_id
+elicitation.rs: field struct PendingElicitation::sender
+elicitation.rs: field struct PendingElicitation::session_id
+elicitation.rs: field struct PendingElicitation::tool_call_id
+elicitation.rs: field struct PendingElicitationForm::message
+elicitation.rs: field struct PendingElicitationForm::requested_schema
+elicitation.rs: field struct PendingElicitationForm::source
+elicitation.rs: field struct PendingElicitationRegistration::form
+elicitation.rs: field struct PendingElicitationRegistration::owner_authority
+elicitation.rs: field struct PendingElicitationRegistration::run_id
+elicitation.rs: field struct PendingElicitationRegistration::session_id
+elicitation.rs: field struct PendingElicitationRegistration::tool_call_id
+elicitation.rs: field struct PendingElicitationSnapshot::delivery_connection
+elicitation.rs: field struct PendingElicitationSnapshot::delivery_generation
+elicitation.rs: field struct PendingElicitationSnapshot::elicitation_id
+elicitation.rs: field struct PendingElicitationSnapshot::form
+elicitation.rs: field struct PendingElicitationSnapshot::kind
+elicitation.rs: field struct PendingElicitationSnapshot::owner_authority
+elicitation.rs: field struct PendingElicitationSnapshot::run_id
+elicitation.rs: field struct PendingElicitationSnapshot::session_id
+elicitation.rs: field struct PendingElicitationSnapshot::tool_call_id
+elicitation.rs: fn assign_authority_in_map
+elicitation.rs: fn assign_pending_elicitation_authority
+elicitation.rs: fn cancel_claimed_elicitation
+elicitation.rs: fn cancel_pending_elicitations_for_session
+elicitation.rs: fn claim_deliveries_in_map
+elicitation.rs: fn claim_live_elicitation_delivery
+elicitation.rs: fn claim_pending_elicitation_deliveries
+elicitation.rs: fn claimed_deliveries_in_map
+elicitation.rs: fn claimed_elicitation_deliveries
+elicitation.rs: fn has_pending_elicitation_for_agent_session
+elicitation.rs: fn has_pending_elicitation_for_session
+elicitation.rs: fn impl McpClientHandler::new
+elicitation.rs: fn impl McpClientHandler::router
+elicitation.rs: fn impl McpClientHandler::with_generation
+elicitation.rs: fn impl McpClientHandler::with_permissions
+elicitation.rs: fn impl McpClientHandler::with_scrub
+elicitation.rs: fn impl McpClientHandler::with_tasks
+elicitation.rs: fn insert_pending_elicitation
+elicitation.rs: fn pending_sessions_for_authority
+elicitation.rs: fn register_pending_elicitation
+elicitation.rs: fn register_pending_permission
+elicitation.rs: fn remove_pending_elicitations_for_tool
+elicitation.rs: fn resolve_claimed_elicitation
+elicitation.rs: fn resolve_elicitation_from_connection
+elicitation.rs: fn resolve_in_map
+elicitation.rs: fn session_pending_is_permission_only
+elicitation.rs: fn snapshot_pending_elicitations
+elicitation.rs: fn take_pending_elicitation_sender
+elicitation.rs: fn take_pending_elicitation_sender_for_session
+elicitation.rs: fn take_pending_elicitation_sender_for_session_with_profiles
+elicitation.rs: fn undelivered_permission_ids_for_session
+elicitation.rs: struct ClaimedElicitationDelivery
+elicitation.rs: struct McpClientHandler
+elicitation.rs: struct PendingElicitation
+elicitation.rs: struct PendingElicitationForm
+elicitation.rs: struct PendingElicitationRegistration
+elicitation.rs: struct PendingElicitationSnapshot
+elicitation.rs: type PendingElicitationMap
+elicitation.rs: use querymt_agent_core::elicitation::PERMISSION_OPTION_KEY
+elicitation.rs: use querymt_agent_core::elicitation::{ElicitationAction, ElicitationResponse}
+error.rs: enum AgentError
+error.rs: fn impl AgentError::from_transport_failure
+error.rs: fn impl AgentError::transport_failure
+extension/builder.rs: fn impl AgentRuntimeBuilder::build
+extension/builder.rs: fn impl AgentRuntimeBuilder::extension
+extension/builder.rs: fn impl AgentRuntimeBuilder::handler
+extension/builder.rs: fn impl AgentRuntimeBuilder::new
+extension/builder.rs: fn impl AgentRuntimeBuilder::ports
+extension/builder.rs: fn impl AgentRuntimeBuilder::require
+extension/builder.rs: fn impl AgentRuntimeBuilder::shutdown_cap
+extension/builder.rs: fn impl AgentRuntimeBuilder::stop_deadline
+extension/builder.rs: struct AgentRuntimeBuilder
+extension/contract.rs: enum After
+extension/contract.rs: fn trait Extension::after
+extension/contract.rs: fn trait Extension::id
+extension/contract.rs: fn trait Extension::install
+extension/contract.rs: fn trait Extension::start
+extension/contract.rs: fn trait Extension::stop
+extension/contract.rs: trait Extension
+extension/contract.rs: type WeakAgentRuntime
+extension/error.rs: enum ExtensionError
+extension/error.rs: enum InstallError
+extension/error.rs: fn impl ExtensionError::from_source
+extension/error.rs: fn impl ExtensionError::new
+extension/ids.rs: enum PortId
+extension/ids.rs: fn impl ExtensionId::as_str
+extension/ids.rs: fn impl ExtensionId::new
+extension/ids.rs: fn impl PortId::name
+extension/ids.rs: struct ExtensionId
+extension/installed.rs: fn impl InstalledExtensions::ports
+extension/installed.rs: fn impl InstalledExtensions::start
+extension/installed.rs: fn impl InstalledExtensions::start_order
+extension/installed.rs: fn impl InstalledExtensions::stop
+extension/installed.rs: struct InstalledExtensions
+extension/member_installer.rs: fn trait MemberInstaller::install_member
+extension/member_installer.rs: trait MemberInstaller
+extension/mod.rs: use builder::AgentRuntimeBuilder
+extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
+extension/mod.rs: use error::{ExtensionError, InstallError}
+extension/mod.rs: use ids::{ExtensionId, PortId}
+extension/mod.rs: use installed::InstalledExtensions
+extension/mod.rs: use member_installer::MemberInstaller
+extension/mod.rs: use model_selection::{
+extension/mod.rs: use model_source::{ModelSource, SourcedModel}
+extension/mod.rs: use ports::{Ports, PortsMut}
+extension/mod.rs: use router::{
+extension/mod.rs: use session_host::{HostedSession, SessionHost}
+extension/mod.rs: use session_placement::{
+extension/mod.rs: use session_tools::SessionTools
+extension/mod.rs: use stage::{Handles, Phase, StageCx}
+extension/model_selection.rs: enum SelectionAnswer
+extension/model_selection.rs: field struct ModelBinding::model_id
+extension/model_selection.rs: field struct ModelBinding::params
+extension/model_selection.rs: field struct ModelSelectionRequest::is_local_node
+extension/model_selection.rs: field struct ModelSelectionRequest::is_profile_model
+extension/model_selection.rs: field struct ModelSelectionRequest::model
+extension/model_selection.rs: field struct ModelSelectionRequest::plugin_registry
+extension/model_selection.rs: field struct ModelSelectionRequest::provider
+extension/model_selection.rs: field struct ModelSelectionRequest::provider_node_id
+extension/model_selection.rs: field struct ModelSelectionRequest::shortcut_applies
+extension/model_selection.rs: field struct SelectionRejection::error
+extension/model_selection.rs: fn impl ModelBinding::new
+extension/model_selection.rs: fn impl SelectionRejection::new
+extension/model_selection.rs: fn trait ModelSelection::owns
+extension/model_selection.rs: fn trait ModelSelection::select
+extension/model_selection.rs: struct ModelBinding
+extension/model_selection.rs: struct ModelSelectionRequest
+extension/model_selection.rs: struct SelectionRejection
+extension/model_selection.rs: trait ModelSelection
+extension/model_source.rs: field struct SourcedModel::model
+extension/model_source.rs: field struct SourcedModel::node_id
+extension/model_source.rs: field struct SourcedModel::node_label
+extension/model_source.rs: field struct SourcedModel::provider
+extension/model_source.rs: fn impl SourcedModel::local
+extension/model_source.rs: fn trait ModelSource::models
+extension/model_source.rs: struct SourcedModel
+extension/model_source.rs: trait ModelSource
+extension/ports.rs: fn impl Ports::member_installers
+extension/ports.rs: fn impl Ports::model_selection
+extension/ports.rs: fn impl Ports::model_sources
+extension/ports.rs: fn impl Ports::provides
+extension/ports.rs: fn impl Ports::session_hosts
+extension/ports.rs: fn impl Ports::session_placement
+extension/ports.rs: fn impl Ports::session_tools
+extension/ports.rs: fn impl PortsMut<'_>::member_installer
+extension/ports.rs: fn impl PortsMut<'_>::model_selection
+extension/ports.rs: fn impl PortsMut<'_>::model_source
+extension/ports.rs: fn impl PortsMut<'_>::session_host
+extension/ports.rs: fn impl PortsMut<'_>::session_placement
+extension/ports.rs: fn impl PortsMut<'_>::session_tools
+extension/ports.rs: struct Ports
+extension/ports.rs: struct PortsMut
+extension/router.rs: const trait Method::NAME
+extension/router.rs: const trait Notification::NAME
+extension/router.rs: field struct MethodScope::attach_first
+extension/router.rs: field struct MethodScope::session_id
+extension/router.rs: fn impl  CallCx<'a>::extras
+extension/router.rs: fn impl  CallCx<'a>::runtime
+extension/router.rs: fn impl  MethodRegistration<'_, M>::attach_first
+extension/router.rs: fn impl  MethodRegistration<'_, M>::session_scoped
+extension/router.rs: fn impl  MethodRegistration<'_, M>::when
+extension/router.rs: fn impl  Notifier<N>::send
+extension/router.rs: fn impl AgentRuntimeBuilder::method
+extension/router.rs: fn impl AgentRuntimeBuilder::notification
+extension/router.rs: fn trait MethodHandler::call
+extension/router.rs: struct CallCx
+extension/router.rs: struct MethodRegistration
+extension/router.rs: struct MethodScope
+extension/router.rs: struct Notifier
+extension/router.rs: trait Method
+extension/router.rs: trait MethodHandler
+extension/router.rs: trait Notification
+extension/router.rs: type trait Method::Params
+extension/router.rs: type trait Method::Reply
+extension/router.rs: type trait MethodHandler::Future
+extension/router.rs: type trait Notification::Payload
+extension/runtime.rs: fn impl LocalAgentHandle::call_extension_method
+extension/runtime.rs: fn impl LocalAgentHandle::extension_method_scope
+extension/runtime.rs: fn impl LocalAgentHandle::install_extensions
+extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_methods
+extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_notifications
+extension/runtime.rs: fn impl LocalAgentHandle::ports
+extension/runtime.rs: fn impl LocalAgentHandle::raise
+extension/runtime.rs: fn impl LocalAgentHandle::start_extensions
+extension/runtime.rs: fn impl LocalAgentHandle::stop_extensions
+extension/session_host.rs: field struct HostedSession::agent_id
+extension/session_host.rs: field struct HostedSession::profile_id
+extension/session_host.rs: field struct HostedSession::runtime
+extension/session_host.rs: fn impl HostedSession::new
+extension/session_host.rs: fn trait SessionHost::adopt
+extension/session_host.rs: fn trait SessionHost::forget
+extension/session_host.rs: fn trait SessionHost::resolve
+extension/session_host.rs: fn trait SessionHost::resolve_loaded
+extension/session_host.rs: struct HostedSession
+extension/session_host.rs: trait SessionHost
+extension/session_placement.rs: field struct ForkSource::meta
+extension/session_placement.rs: field struct ForkSource::source_cwd
+extension/session_placement.rs: field struct ForkSource::source_session_id
+extension/session_placement.rs: field struct LoadedSession::requested_cwd
+extension/session_placement.rs: field struct LoadedSession::session_id
+extension/session_placement.rs: field struct NewSession::meta
+extension/session_placement.rs: field struct NewSession::requested_cwd
+extension/session_placement.rs: field struct Placement::execution
+extension/session_placement.rs: field struct Placement::gate
+extension/session_placement.rs: field struct Placement::lease
+extension/session_placement.rs: field struct Placement::meta
+extension/session_placement.rs: field struct Placement::provider_state
+extension/session_placement.rs: field struct Placement::working_directory
+extension/session_placement.rs: fn impl ForkPlan::downcast
+extension/session_placement.rs: fn impl ForkPlan::new
+extension/session_placement.rs: fn impl Placement::local
+extension/session_placement.rs: fn new
+extension/session_placement.rs: fn trait SessionPlacement::commit_fork
+extension/session_placement.rs: fn trait SessionPlacement::place_loaded
+extension/session_placement.rs: fn trait SessionPlacement::place_new
+extension/session_placement.rs: fn trait SessionPlacement::plan_fork
+extension/session_placement.rs: fn trait SessionPlacement::release
+extension/session_placement.rs: struct ForkPlan
+extension/session_placement.rs: struct ForkSource
+extension/session_placement.rs: struct LoadedSession
+extension/session_placement.rs: struct NewSession
+extension/session_placement.rs: struct Placement
+extension/session_placement.rs: trait SessionPlacement
+extension/session_tools.rs: fn trait SessionTools::bind
+extension/session_tools.rs: fn trait SessionTools::offered
+extension/session_tools.rs: trait SessionTools
+extension/stage.rs: enum Phase
+extension/stage.rs: fn impl  StageCx<'a>::new
+extension/stage.rs: fn impl  StageCx<'a>::runtime
+extension/stage.rs: fn impl  StageCx<'a>::session
+extension/stage.rs: fn impl  StageCx<'a>::with_session
+extension/stage.rs: fn trait Handles::handle
+extension/stage.rs: fn trait Handles::phase
+extension/stage.rs: struct StageCx
+extension/stage.rs: trait Handles
+middleware/assembly.rs: fn build_from_entries
+middleware/driver.rs: enum PreparedCallVerdict
+middleware/driver.rs: field struct PreparedBatch::calls
+middleware/driver.rs: field struct PreparedBatch::cwd
+middleware/driver.rs: field struct PreparedBatch::session_id
+middleware/driver.rs: field struct PreparedToolCall::access
+middleware/driver.rs: field struct PreparedToolCall::args
+middleware/driver.rs: field struct PreparedToolCall::call
+middleware/driver.rs: fn impl CompositeDriver::begin_turn
+middleware/driver.rs: fn impl CompositeDriver::budget_pricing
+middleware/driver.rs: fn impl CompositeDriver::is_empty
+middleware/driver.rs: fn impl CompositeDriver::len
+middleware/driver.rs: fn impl CompositeDriver::limits
+middleware/driver.rs: fn impl CompositeDriver::new
+middleware/driver.rs: fn impl TurnStack::is_empty
+middleware/driver.rs: struct CompositeDriver
+middleware/driver.rs: struct PreparedBatch
+middleware/driver.rs: struct PreparedToolCall
+middleware/driver.rs: struct TurnStack
+middleware/error.rs: enum MiddlewareError
+middleware/error.rs: type Result
+middleware/factory.rs: fn enabled_flag
+middleware/factory.rs: fn impl MiddlewareRegistry::create
+middleware/factory.rs: fn impl MiddlewareRegistry::get
+middleware/factory.rs: fn impl MiddlewareRegistry::type_names
+middleware/factory.rs: fn trait MiddlewareFactory::create
+middleware/factory.rs: fn trait MiddlewareFactory::type_name
+middleware/factory.rs: static MIDDLEWARE_REGISTRY
+middleware/factory.rs: struct MiddlewareRegistry
+middleware/factory.rs: trait MiddlewareFactory
+middleware/middleware_driver.rs: enum EndVerdict
+middleware/middleware_driver.rs: enum ReplyVerdict
+middleware/middleware_driver.rs: enum StepVerdict
+middleware/middleware_driver.rs: enum StopVerdict
+middleware/middleware_driver.rs: field HookInputs::changed
+middleware/middleware_driver.rs: field HookInputs::history
+middleware/middleware_driver.rs: field HookInputs::last_applied
+middleware/middleware_driver.rs: field HookInputs::mode
+middleware/middleware_driver.rs: field HookInputs::model
+middleware/middleware_driver.rs: field HookInputs::pending_notices
+middleware/middleware_driver.rs: field HookInputs::profile
+middleware/middleware_driver.rs: field HookInputs::provider
+middleware/middleware_driver.rs: field HookInputs::request_overrides
+middleware/middleware_driver.rs: field HookInputs::runtime
+middleware/middleware_driver.rs: field HookInputs::session_id
+middleware/middleware_driver.rs: field HookInputs::stats
+middleware/middleware_driver.rs: field struct Stop::message
+middleware/middleware_driver.rs: field struct Stop::stop_type
+middleware/middleware_driver.rs: field struct TurnInfo::mode
+middleware/middleware_driver.rs: field struct TurnInfo::session_id
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::changed_paths
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::history
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::last_applied
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::last_mode_notice
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::mode
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::model
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::pending_notices
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::profile
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::provider
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::queue_notice
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::request_overrides
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::runtime
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::session_id
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::set_request_overrides
+middleware/middleware_driver.rs: fn impl  HookCx<'a>::stats
+middleware/middleware_driver.rs: fn impl  TurnInfo<'a>::new
+middleware/middleware_driver.rs: fn impl Stop::new
+middleware/middleware_driver.rs: fn trait Middleware::begin_turn
+middleware/middleware_driver.rs: fn trait Middleware::bind_agent
+middleware/middleware_driver.rs: fn trait Middleware::budget_pricing
+middleware/middleware_driver.rs: fn trait Middleware::fallback_context_tokens
+middleware/middleware_driver.rs: fn trait Middleware::limits
+middleware/middleware_driver.rs: fn trait Middleware::name
+middleware/middleware_driver.rs: fn trait Middleware::supports_restricted_mesh
+middleware/middleware_driver.rs: fn trait TurnMiddleware::on_after_llm
+middleware/middleware_driver.rs: fn trait TurnMiddleware::on_prepared_tool_calls
+middleware/middleware_driver.rs: fn trait TurnMiddleware::on_step_start
+middleware/middleware_driver.rs: fn trait TurnMiddleware::on_stopped
+middleware/middleware_driver.rs: fn trait TurnMiddleware::on_turn_end
+middleware/middleware_driver.rs: fn trait TurnMiddleware::on_turn_start
+middleware/middleware_driver.rs: struct HookCx
+middleware/middleware_driver.rs: struct Stop
+middleware/middleware_driver.rs: struct TurnInfo
+middleware/middleware_driver.rs: trait Middleware
+middleware/middleware_driver.rs: trait TurnMiddleware
+middleware/mod.rs: mod dedup_check
+middleware/mod.rs: mod driver
+middleware/mod.rs: mod error
+middleware/mod.rs: mod factory
+middleware/mod.rs: mod output_limit
+middleware/mod.rs: mod state
+middleware/mod.rs: use assembly::build_from_entries
+middleware/mod.rs: use context::{ContextConfig, ContextMiddleware}
+middleware/mod.rs: use dedup_check::{
+middleware/mod.rs: use driver::{
+middleware/mod.rs: use error::{MiddlewareError, Result}
+middleware/mod.rs: use factory::{MIDDLEWARE_REGISTRY, MiddlewareFactory, MiddlewareRegistry, enabled_flag}
+middleware/mod.rs: use limits::{LimitsConfig, LimitsMiddleware}
+middleware/mod.rs: use middleware_driver::{
+middleware/mod.rs: use modes::AgentModeMiddleware
+middleware/mod.rs: use output_limit::{
+middleware/mod.rs: use parallel_edit_guard::{ParallelEditGuard, ParallelEditGuardFactory, ParallelEditMode}
+middleware/mod.rs: use presets::MiddlewarePresets
+middleware/mod.rs: use querymt_agent_services::model_info::{CapabilityError, ModelInfoSource}
+middleware/mod.rs: use state::{
+middleware/state.rs: enum WaitReason
+middleware/state.rs: field struct AgentStats::budget_cost_usd
+middleware/state.rs: field struct AgentStats::cache_read_cost_usd
+middleware/state.rs: field struct AgentStats::cache_read_tokens
+middleware/state.rs: field struct AgentStats::cache_write_cost_usd
+middleware/state.rs: field struct AgentStats::cache_write_tokens
+middleware/state.rs: field struct AgentStats::context_tokens
+middleware/state.rs: field struct AgentStats::input_cost_usd
+middleware/state.rs: field struct AgentStats::output_cost_usd
+middleware/state.rs: field struct AgentStats::reasoning_tokens
+middleware/state.rs: field struct AgentStats::steps
+middleware/state.rs: field struct AgentStats::total_cost_usd
+middleware/state.rs: field struct AgentStats::total_input_tokens
+middleware/state.rs: field struct AgentStats::total_output_tokens
+middleware/state.rs: field struct AgentStats::turns
+middleware/state.rs: field struct LlmResponse::applied
+middleware/state.rs: field struct LlmResponse::content
+middleware/state.rs: field struct LlmResponse::finish_reason
+middleware/state.rs: field struct LlmResponse::message_id
+middleware/state.rs: field struct LlmResponse::output
+middleware/state.rs: field struct LlmResponse::thinking
+middleware/state.rs: field struct LlmResponse::thinking_signature
+middleware/state.rs: field struct LlmResponse::tool_calls
+middleware/state.rs: field struct LlmResponse::usage
+middleware/state.rs: field struct ModelProfile::capabilities
+middleware/state.rs: field struct ModelProfile::caps
+middleware/state.rs: field struct ModelProfile::reasoning_effort
+middleware/state.rs: field struct PendingNotice::content
+middleware/state.rs: field struct PendingNotice::source
+middleware/state.rs: field struct PreparedModelRequest::estimated_tokens
+middleware/state.rs: field struct PreparedModelRequest::messages
+middleware/state.rs: field struct PreparedModelRequest::offered_tools
+middleware/state.rs: field struct PreparedModelRequest::options
+middleware/state.rs: field struct PreparedModelRequest::tools
+middleware/state.rs: field struct ToolCall::function
+middleware/state.rs: field struct ToolCall::id
+middleware/state.rs: field struct ToolCall::invalid_input
+middleware/state.rs: field struct ToolFunction::arguments
+middleware/state.rs: field struct ToolFunction::name
+middleware/state.rs: field struct ToolResult::call_id
+middleware/state.rs: field struct ToolResult::content
+middleware/state.rs: field struct ToolResult::execution_is_error
+middleware/state.rs: field struct ToolResult::hook_contexts
+middleware/state.rs: field struct ToolResult::is_error
+middleware/state.rs: field struct ToolResult::snapshot_part
+middleware/state.rs: field struct ToolResult::tool_arguments
+middleware/state.rs: field struct ToolResult::tool_name
+middleware/state.rs: field struct ToolResult::tool_source
+middleware/state.rs: field struct WaitCondition::correlation_ids
+middleware/state.rs: field struct WaitCondition::reason
+middleware/state.rs: fn apply_usage_to_stats
+middleware/state.rs: fn calculate_context_tokens
+middleware/state.rs: fn impl AgentStats::apply_recorded_costs
+middleware/state.rs: fn impl LlmResponse::has_tool_calls
+middleware/state.rs: fn impl LlmResponse::is_length_cutoff
+middleware/state.rs: fn impl LlmResponse::is_stop
+middleware/state.rs: fn impl LlmResponse::is_thinking_only_length_cutoff
+middleware/state.rs: fn impl LlmResponse::new
+middleware/state.rs: fn impl LlmResponse::with_applied
+middleware/state.rs: fn impl LlmResponse::with_message_id
+middleware/state.rs: fn impl LlmResponse::with_output
+middleware/state.rs: fn impl LlmResponse::with_thinking
+middleware/state.rs: fn impl LlmResponse::with_thinking_signature
+middleware/state.rs: fn impl ModelProfile::context_window
+middleware/state.rs: fn impl ToolResult::new
+middleware/state.rs: fn impl ToolResult::text_content
+middleware/state.rs: fn impl ToolResult::with_execution
+middleware/state.rs: fn impl ToolResult::with_hook_contexts
+middleware/state.rs: fn impl ToolResult::with_snapshot
+middleware/state.rs: fn impl WaitCondition::delegation
+middleware/state.rs: fn impl WaitCondition::merge
+middleware/state.rs: struct AgentStats
+middleware/state.rs: struct LlmResponse
+middleware/state.rs: struct ModelProfile
+middleware/state.rs: struct PendingNotice
+middleware/state.rs: struct PreparedModelRequest
+middleware/state.rs: struct ToolCall
+middleware/state.rs: struct ToolFunction
+middleware/state.rs: struct ToolResult
+middleware/state.rs: struct WaitCondition
+send_agent.rs: fn trait SendAgent::as_any
+send_agent.rs: fn trait SendAgent::authenticate
+send_agent.rs: fn trait SendAgent::available_slash_commands
+send_agent.rs: fn trait SendAgent::cancel
+send_agent.rs: fn trait SendAgent::close_session
+send_agent.rs: fn trait SendAgent::delete_session
+send_agent.rs: fn trait SendAgent::ext_method
+send_agent.rs: fn trait SendAgent::ext_notification
+send_agent.rs: fn trait SendAgent::fork_session
+send_agent.rs: fn trait SendAgent::initialize
+send_agent.rs: fn trait SendAgent::list_sessions
+send_agent.rs: fn trait SendAgent::load_session
+send_agent.rs: fn trait SendAgent::new_session
+send_agent.rs: fn trait SendAgent::prompt
+send_agent.rs: fn trait SendAgent::resume_session
+send_agent.rs: fn trait SendAgent::set_session_config_option
+send_agent.rs: fn trait SendAgent::set_session_mode
+send_agent.rs: fn trait SendAgent::set_session_model
+send_agent.rs: trait SendAgent
+session/backend/db_path.rs: const QMT_SESSIONS_DB_ENV
+session/backend/db_path.rs: fn default_agent_db_path
+session/backend/db_path.rs: fn resolve_agent_db_path
+session/backend/mod.rs: mod db_path
+session/backend/mod.rs: use db_path::*
+session/backend/mod.rs: use querymt_agent_core::session::backend::*
+session/compaction.rs: const COMPACTION_PROMPT
+session/compaction.rs: field struct CompactionDispatch::cancel
+session/compaction.rs: field struct CompactionDispatch::config
+session/compaction.rs: field struct CompactionDispatch::ledger
+session/compaction.rs: field struct CompactionDispatch::provider
+session/compaction.rs: field struct CompactionResult::original_token_count
+session/compaction.rs: field struct CompactionResult::summary
+session/compaction.rs: field struct CompactionResult::summary_token_count
+session/compaction.rs: fn get_last_compaction
+session/compaction.rs: fn has_compaction
+session/compaction.rs: fn impl SessionCompaction::create_compaction_messages
+session/compaction.rs: fn impl SessionCompaction::new
+session/compaction.rs: fn impl SessionCompaction::process
+session/compaction.rs: fn impl SessionCompaction::with_estimator
+session/compaction.rs: struct CompactionDispatch
+session/compaction.rs: struct CompactionResult
+session/compaction.rs: struct SessionCompaction
+session/compaction.rs: use querymt_agent_core::history::{
+session/load_snapshot.rs: fn cursor_from_events
+session/load_snapshot.rs: fn load_session_snapshot
+session/load_snapshot.rs: fn load_session_snapshot_windowed
+session/load_snapshot.rs: use querymt_agent_core::session::prompt_records::UserPromptRecord
+session/load_snapshot.rs: use querymt_agent_core::stream_cursor::{StreamCursor, observe_cursor}
+session/load_snapshot.rs: use querymt_agent_protocol_types::session::load_snapshot::SessionLoadSnapshot
+session/mod.rs: mod backend
+session/mod.rs: mod compaction
+session/mod.rs: mod load_snapshot
+session/mod.rs: mod provider
+session/mod.rs: mod provider_config
+session/mod.rs: mod recipes
+session/mod.rs: mod run_reconcile
+session/mod.rs: use backend::StorageBackend
+session/mod.rs: use compaction::{
+session/mod.rs: use domain_schedule::{
+session/mod.rs: use error::{SessionError, SessionResult}
+session/mod.rs: use load_snapshot::{
+session/mod.rs: use projection::{
+session/mod.rs: use provider::{SessionHandle, SessionProvider}
+session/mod.rs: use pruning::{
+session/mod.rs: use querymt_agent_core::session::{
+session/mod.rs: use querymt_agent_services::session::pruning
+session/mod.rs: use querymt_agent_services::session::run_lease
+session/mod.rs: use querymt_agent_services::session::runtime
+session/mod.rs: use querymt_agent_services::session::task_service
+session/mod.rs: use querymt_agent_services::session::{history_window, remote_sync, turns}
+session/mod.rs: use querymt_agent_sqlite::repo_schedule
+session/mod.rs: use querymt_agent_sqlite::session::{
+session/mod.rs: use querymt_agent_sqlite::session::{schema, sqlite_storage}
+session/mod.rs: use repo_artifact::SqliteArtifactRepository
+session/mod.rs: use repo_decision::SqliteDecisionRepository
+session/mod.rs: use repo_delegation::SqliteDelegationRepository
+session/mod.rs: use repo_intent::SqliteIntentRepository
+session/mod.rs: use repo_progress::SqliteProgressRepository
+session/mod.rs: use repo_schedule::SqliteScheduleRepository
+session/mod.rs: use repo_session::SqliteSessionRepository
+session/mod.rs: use repo_task::SqliteTaskRepository
+session/mod.rs: use repository::ScheduleRepository
+session/mod.rs: use runtime::{RuntimeContext, SessionForkHelper}
+session/mod.rs: use sqlite_storage::SqliteStorage
+session/mod.rs: use task_service::TaskService
+session/provider.rs: enum AuthMethod
+session/provider.rs: field struct ProviderRequest::api_key_override
+session/provider.rs: field struct ProviderRequest::model
+session/provider.rs: field struct ProviderRequest::model_pass
+session/provider.rs: field struct ProviderRequest::params
+session/provider.rs: field struct ProviderRequest::provider_name
+session/provider.rs: field struct ProviderRequest::provider_node_id
+session/provider.rs: field struct ProviderRequest::session_id
+session/provider.rs: fn impl  ProviderRequest<'a>::new
+session/provider.rs: fn impl  ProviderRequest<'a>::with_api_key_override
+session/provider.rs: fn impl  ProviderRequest<'a>::with_model_pass
+session/provider.rs: fn impl  ProviderRequest<'a>::with_params
+session/provider.rs: fn impl  ProviderRequest<'a>::with_provider_node_id
+session/provider.rs: fn impl  ProviderRequest<'a>::with_session_id
+session/provider.rs: fn impl SessionHandle::billing_basis
+session/provider.rs: fn impl SessionHandle::billing_basis_for_model
+session/provider.rs: fn impl SessionHandle::call_tool
+session/provider.rs: fn impl SessionHandle::execution_config
+session/provider.rs: fn impl SessionHandle::get_agent_history
+session/provider.rs: fn impl SessionHandle::get_effective_agent_history
+session/provider.rs: fn impl SessionHandle::get_pricing
+session/provider.rs: fn impl SessionHandle::llm_config
+session/provider.rs: fn impl SessionHandle::new
+session/provider.rs: fn impl SessionHandle::provider
+session/provider.rs: fn impl SessionHandle::session
+session/provider.rs: fn impl SessionProvider::build_provider
+session/provider.rs: fn impl SessionProvider::build_provider_for_session
+session/provider.rs: fn impl SessionProvider::cache_ttl_secs
+session/provider.rs: fn impl SessionProvider::clear_provider_cache
+session/provider.rs: fn impl SessionProvider::create_session
+session/provider.rs: fn impl SessionProvider::create_session_with_isolation_intent
+session/provider.rs: fn impl SessionProvider::get_llm_config
+session/provider.rs: fn impl SessionProvider::get_pricing
+session/provider.rs: fn impl SessionProvider::get_session
+session/provider.rs: fn impl SessionProvider::get_session_pricing
+session/provider.rs: fn impl SessionProvider::history_store
+session/provider.rs: fn impl SessionProvider::initial_config
+session/provider.rs: fn impl SessionProvider::initial_params
+session/provider.rs: fn impl SessionProvider::is_profile_model
+session/provider.rs: fn impl SessionProvider::new
+session/provider.rs: fn impl SessionProvider::plugin_registry
+session/provider.rs: fn impl SessionProvider::recipes
+session/provider.rs: fn impl SessionProvider::selection_params
+session/provider.rs: fn impl SessionProvider::set_cache_ttl_secs
+session/provider.rs: fn impl SessionProvider::set_mesh
+session/provider.rs: fn impl SessionProvider::set_mesh_fallback
+session/provider.rs: fn impl SessionProvider::set_recipes
+session/provider.rs: fn impl SessionProvider::with_agent_id
+session/provider.rs: fn impl SessionProvider::with_mesh
+session/provider.rs: fn impl SessionProvider::with_mesh_fallback
+session/provider.rs: fn impl SessionProvider::with_provider_resolver
+session/provider.rs: fn impl SessionProvider::with_session
+session/provider.rs: struct ProviderRequest
+session/provider.rs: struct SessionHandle
+session/provider.rs: struct SessionProvider
+session/provider_config.rs: field ResolvedProviderConfig::builder_config
+session/provider_config.rs: field ResolvedProviderConfig::generation_settings
+session/provider_config.rs: field ResolvedProviderConfig::output_caps
+session/provider_config.rs: field ResolvedProviderConfig::pruned_config_str
+session/provider_config.rs: field ResolvedProviderConfig::pruned_keys
+session/provider_config.rs: field ResolvedProviderConfig::reasoning_effort
+session/provider_config.rs: field ResolvedProviderConfig::use_oauth_resolver
+session/run_reconcile.rs: field mod tests::Fixture::_dirs
+session/run_reconcile.rs: field mod tests::Fixture::config
+session/run_reconcile.rs: field mod tests::Fixture::lease_root
+session/run_reconcile.rs: field mod tests::Fixture::storage
+session/run_reconcile.rs: fn mod tests::seed
+session/run_reconcile.rs: fn mod tests::started
+session/run_reconcile.rs: fn reconcile_orphaned_run
+session/run_reconcile.rs: mod tests

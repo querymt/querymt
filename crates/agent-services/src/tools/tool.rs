@@ -2,7 +2,11 @@
 //! module do not move its definition (a shifted `dyn` trait span costs about a
 //! minute of rebuild in the crates above).
 
+use super::after_call_cx::AfterCallCx;
+use super::after_call_error::AfterCallError;
 use super::context::*;
+use super::restricted_cx::RestrictedCx;
+use super::wait_ticket::WaitTicket;
 use crate::tools::tool_context::ToolContext;
 use async_trait::async_trait;
 use std::path::Path;
@@ -114,6 +118,23 @@ pub trait Tool: Send + Sync {
         _max_lines: usize,
         _max_bytes: usize,
     ) -> Option<crate::tools::builtins::helpers::ToolTruncation> {
+        None
+    }
+
+    /// What a finished call sets off, run after the call succeeded and its
+    /// batch is ordered, before the result is stored. May rewrite the stored
+    /// result and arguments through `cx` and return a [`WaitTicket`] to make
+    /// the turn wait for something the call started. Default: nothing.
+    async fn after_call(
+        &self,
+        _cx: &mut dyn AfterCallCx,
+    ) -> Result<Option<WaitTicket>, AfterCallError> {
+        Ok(None)
+    }
+
+    /// The definition this tool offers on a restricted turn. `None`: it is
+    /// not offered (the default).
+    fn restricted_definition(&self, _cx: &dyn RestrictedCx) -> Option<querymt::chat::Tool> {
         None
     }
 

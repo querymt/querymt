@@ -212,6 +212,11 @@ pub struct LocalAgentHandle {
     /// worktree operation unloads them or takes their checkout.
     pub(crate) delegation_holds: delegation_hold::DelegationHolds,
 
+    /// The extensions installed on this runtime (design D2): ports, stage
+    /// handlers, the method router and the lifecycle. Empty until
+    /// `install_extensions`.
+    pub(crate) extensions: std::sync::OnceLock<crate::extension::InstalledExtensions>,
+
     /// Guard to ensure `shutdown()` only runs its body once.
     shutdown_done: AtomicBool,
 

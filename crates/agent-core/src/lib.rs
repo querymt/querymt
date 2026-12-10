@@ -22,8 +22,10 @@ pub mod protocol;
 pub mod run_lease_path;
 pub mod session;
 pub mod session_control;
+pub mod stage;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod type_map;
 pub mod worktree;
 
 // Wire types live in `querymt-agent-protocol-types`; the old paths keep resolving.

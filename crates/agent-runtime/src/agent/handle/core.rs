@@ -191,6 +191,7 @@ impl LocalAgentHandle {
             delegation_service: parking_lot::Mutex::new(None),
             admin_cancels: Default::default(),
             delegation_holds: Default::default(),
+            extensions: std::sync::OnceLock::new(),
             shutdown_done: AtomicBool::new(false),
             slash_global_watch: ParkingMutex::new(None),
         }
@@ -1430,6 +1431,9 @@ impl LocalAgentHandle {
             return;
         }
         log::info!("LocalAgentHandle: Requesting shutdown");
+
+        // Installed extensions stop first, in the reverse of their start order.
+        self.stop_extensions().await;
 
         self.stop_delegation_service().await;
         // Members own no members, so this recursion is one level deep.

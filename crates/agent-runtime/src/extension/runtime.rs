@@ -1,0 +1,133 @@
+//! The part of the runtime handle that belongs to the extension contract.
+
+use super::error::{ExtensionError, InstallError};
+use super::installed::InstalledExtensions;
+use super::ports::Ports;
+use super::router::{self, MethodScope, Router};
+use super::stage::{StageCx, StageTable};
+use crate::acp::protocol::Error;
+use crate::agent::LocalAgentHandle;
+use querymt_agent_core::stage::{Stage, StageError};
+use querymt_agent_core::type_map::TypeMap;
+use serde_json::Value;
+use serde_json::value::RawValue;
+use std::sync::{Arc, LazyLock};
+
+/// What a runtime without extensions answers.
+static NONE: LazyLock<InstalledExtensions> = LazyLock::new(|| {
+    super::AgentRuntimeBuilder::new()
+        .build()
+        .expect("a composition of no extension builds")
+});
+
+impl LocalAgentHandle {
+    fn installed(&self) -> &InstalledExtensions {
+        self.extensions.get().unwrap_or(&NONE)
+    }
+
+    pub(super) fn extension_router(&self) -> &Router {
+        &self.installed().router
+    }
+
+    pub(super) fn extension_stages(&self) -> &StageTable {
+        &self.installed().stages
+    }
+
+    /// The ports of the installed extensions. A runtime without extensions
+    /// has no provider for any port.
+    #[must_use]
+    pub fn ports(&self) -> &Ports {
+        &self.installed().ports
+    }
+
+    /// Installs the extensions of a composition. Done once, before any
+    /// session exists.
+    ///
+    /// # Errors
+    ///
+    /// `InstallError::AlreadyInstalled` when the runtime has extensions.
+    pub fn install_extensions(&self, installed: InstalledExtensions) -> Result<(), InstallError> {
+        installed.router.connect_clients(self.client_notifier());
+        self.extensions
+            .set(installed)
+            .map_err(|_| InstallError::AlreadyInstalled)
+    }
+
+    /// Starts the installed extensions in start order. When one fails the
+    /// ones already started are stopped before the error is returned.
+    ///
+    /// # Errors
+    ///
+    /// `ExtensionError::Start`, naming the extension that failed.
+    pub async fn start_extensions(self: &Arc<Self>) -> Result<(), ExtensionError> {
+        // Without installed extensions there is nothing to start; the shared
+        // empty composition keeps no lifecycle state of any one runtime.
+        match self.extensions.get() {
+            Some(installed) => installed.start(&Arc::downgrade(self)).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Stops the started extensions in reverse start order. `shutdown` does
+    /// this first.
+    pub async fn stop_extensions(&self) {
+        if let Some(installed) = self.extensions.get() {
+            installed.stop().await;
+        }
+    }
+
+    /// Raises stage `S` and returns what its handlers decided. With no
+    /// handler the outcome is `S::Outcome::default()`.
+    ///
+    /// # Errors
+    ///
+    /// The error of a `Decide` handler.
+    pub async fn raise<S: Stage>(
+        &self,
+        cx: &StageCx<'_>,
+        stage: S,
+    ) -> Result<S::Outcome, StageError> {
+        self.extension_stages().raise(cx, &stage).await
+    }
+
+    /// The extension methods that are registered and available now, in
+    /// registration order.
+    #[must_use]
+    pub fn listed_extension_methods(&self) -> Vec<&'static str> {
+        self.extension_router().listed_methods(self)
+    }
+
+    /// The extension notifications that are registered, in registration
+    /// order.
+    #[must_use]
+    pub fn listed_extension_notifications(&self) -> Vec<&'static str> {
+        self.extension_router().listed_notifications()
+    }
+
+    /// Where the session of a call to `name` with `params` is and whether
+    /// the session is attached first, for a session-scoped method.
+    #[must_use]
+    pub fn extension_method_scope(&self, name: &str, params: &RawValue) -> Option<MethodScope> {
+        self.extension_router().scope(name, params)
+    }
+
+    /// Serves the extension method `name`.
+    ///
+    /// A name nobody registered is answered with method-not-found
+    /// (`-32601`). A call to a registered method always reaches its handler,
+    /// listed or not. A session-scoped call is handed to the runtime that
+    /// owns the session. `extras` is what the caller attaches to the call.
+    ///
+    /// # Errors
+    ///
+    /// The error of the handler, invalid-params for parameters that do not
+    /// fit the method, or method-not-found.
+    pub async fn call_extension_method(
+        &self,
+        name: &str,
+        params: &RawValue,
+        extras: &TypeMap,
+    ) -> Result<Value, Error> {
+        router::dispatch(self, name, params, extras).await
+    }
+}

@@ -1,0 +1,19 @@
+{
+  "_comment": "Allowance for scripts/check-agent-kernel.py (design D15). Only ever lowered, except where a task of the change adds kernel code on purpose and records it in deviations.md. Values measured on 2026-12-10 at 063141420 (40901 lines; worktree 154), raised by the extension API of group 2 (43382 lines after the review fixes in extension/ and agent/local_session.rs; worktree 156: two `use` paths of the lower package, see deviations.md DEV-4) (kernel file list of design D1, production lines = lines before a file's first `#[cfg(test)] mod`). The word counts are a progress meter until task 10.2.",
+  "production_lines": 43382,
+  "words": {
+    "mesh": 384,
+    "peer": 424,
+    "delegat": 290,
+    "worktree": 156,
+    "skill": 116,
+    "schedul": 147,
+    "dotagent": 0,
+    "hook": 327,
+    "recipe": 52
+  },
+  "allowed_edges": {
+    "querymt-agent-delegation": ["querymt-agent-worktree"],
+    "querymt-agent-dotagents": ["querymt-agent-delegation", "querymt-agent-skills"]
+  }
+}

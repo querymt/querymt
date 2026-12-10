@@ -1,0 +1,165 @@
+use super::error::InstallError;
+use super::ids::{ExtensionId, PortId};
+use super::member_installer::MemberInstaller;
+use super::model_selection::ModelSelection;
+use super::model_source::ModelSource;
+use super::session_host::SessionHost;
+use super::session_placement::SessionPlacement;
+use super::session_tools::SessionTools;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The ports of a runtime: kernel traits that the kernel, or another
+/// extension, asks at run time.
+///
+/// A single port has at most one provider. A list port has its providers in
+/// contribution order. A port nobody provides reads as `None` or an empty
+/// slice: that is the state "feature not composed".
+#[derive(Default)]
+pub struct Ports {
+    session_placement: Option<Arc<dyn SessionPlacement>>,
+    model_selection: Option<Arc<dyn ModelSelection>>,
+    session_tools: Vec<Arc<dyn SessionTools>>,
+    model_sources: Vec<Arc<dyn ModelSource>>,
+    member_installers: Vec<Arc<dyn MemberInstaller>>,
+    session_hosts: Vec<Arc<dyn SessionHost>>,
+}
+
+impl Ports {
+    /// The provider of where a session lives, if there is one.
+    #[must_use]
+    pub fn session_placement(&self) -> Option<&Arc<dyn SessionPlacement>> {
+        self.session_placement.as_ref()
+    }
+
+    /// The provider of model selection, if there is one.
+    #[must_use]
+    pub fn model_selection(&self) -> Option<&Arc<dyn ModelSelection>> {
+        self.model_selection.as_ref()
+    }
+
+    /// The providers of session tools, in contribution order.
+    #[must_use]
+    pub fn session_tools(&self) -> &[Arc<dyn SessionTools>] {
+        &self.session_tools
+    }
+
+    /// The sources of models, in contribution order.
+    #[must_use]
+    pub fn model_sources(&self) -> &[Arc<dyn ModelSource>] {
+        &self.model_sources
+    }
+
+    /// The member installers, in contribution order.
+    #[must_use]
+    pub fn member_installers(&self) -> &[Arc<dyn MemberInstaller>] {
+        &self.member_installers
+    }
+
+    /// The session hosts, in contribution order.
+    #[must_use]
+    pub fn session_hosts(&self) -> &[Arc<dyn SessionHost>] {
+        &self.session_hosts
+    }
+
+    /// Whether some extension provides `port`.
+    #[must_use]
+    pub fn provides(&self, port: PortId) -> bool {
+        match port {
+            PortId::SessionPlacement => self.session_placement.is_some(),
+            PortId::ModelSelection => self.model_selection.is_some(),
+            PortId::SessionTools => !self.session_tools.is_empty(),
+            PortId::ModelSource => !self.model_sources.is_empty(),
+            PortId::MemberInstaller => !self.member_installers.is_empty(),
+            PortId::SessionHost => !self.session_hosts.is_empty(),
+        }
+    }
+}
+
+/// Registers the ports of the extension that is installing. Returned by
+/// `AgentRuntimeBuilder::ports`.
+pub struct PortsMut<'a> {
+    pub(super) ports: &'a mut Ports,
+    pub(super) single_owners: &'a mut HashMap<PortId, ExtensionId>,
+    pub(super) providers: &'a mut HashMap<PortId, Vec<ExtensionId>>,
+    pub(super) current: ExtensionId,
+}
+
+impl PortsMut<'_> {
+    fn claim_single(&mut self, port: PortId) -> Result<(), InstallError> {
+        if let Some(first) = self.single_owners.get(&port) {
+            return Err(InstallError::DuplicatePort {
+                port,
+                first: first.clone(),
+                second: self.current.clone(),
+            });
+        }
+        self.single_owners.insert(port, self.current.clone());
+        self.providers
+            .entry(port)
+            .or_default()
+            .push(self.current.clone());
+        Ok(())
+    }
+
+    fn append(&mut self, port: PortId) {
+        let providers = self.providers.entry(port).or_default();
+        if !providers.contains(&self.current) {
+            providers.push(self.current.clone());
+        }
+    }
+
+    /// Provides where a session lives.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicatePort`, naming both extensions, when another extension
+    /// already provides it.
+    pub fn session_placement(
+        &mut self,
+        provider: Arc<dyn SessionPlacement>,
+    ) -> Result<(), InstallError> {
+        self.claim_single(PortId::SessionPlacement)?;
+        self.ports.session_placement = Some(provider);
+        Ok(())
+    }
+
+    /// Provides model selection.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicatePort`, naming both extensions, when another extension
+    /// already provides it.
+    pub fn model_selection(
+        &mut self,
+        provider: Arc<dyn ModelSelection>,
+    ) -> Result<(), InstallError> {
+        self.claim_single(PortId::ModelSelection)?;
+        self.ports.model_selection = Some(provider);
+        Ok(())
+    }
+
+    /// Appends a provider of session tools.
+    pub fn session_tools(&mut self, provider: Arc<dyn SessionTools>) {
+        self.append(PortId::SessionTools);
+        self.ports.session_tools.push(provider);
+    }
+
+    /// Appends a source of models.
+    pub fn model_source(&mut self, provider: Arc<dyn ModelSource>) {
+        self.append(PortId::ModelSource);
+        self.ports.model_sources.push(provider);
+    }
+
+    /// Appends a member installer.
+    pub fn member_installer(&mut self, provider: Arc<dyn MemberInstaller>) {
+        self.append(PortId::MemberInstaller);
+        self.ports.member_installers.push(provider);
+    }
+
+    /// Appends a session host.
+    pub fn session_host(&mut self, provider: Arc<dyn SessionHost>) {
+        self.append(PortId::SessionHost);
+        self.ports.session_hosts.push(provider);
+    }
+}

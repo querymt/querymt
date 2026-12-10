@@ -1,0 +1,181 @@
+//! The extension contract: how a feature is composed into the agent runtime.
+//!
+//! An [`Extension`] is a value built by the composition root from its
+//! configuration. It installs its contributions once, before any session
+//! exists, on an [`AgentRuntimeBuilder`]. A contribution has one of four
+//! shapes:
+//!
+//! | Shape | What it is |
+//! |---|---|
+//! | Call | a name with exactly one handler: an extension [`Method`] or [`Notification`] |
+//! | Port | a kernel trait that the kernel or another extension asks at run time; a single port has at most one provider, a list port has its providers in contribution order ([`Ports`]) |
+//! | Stage | a typed event raised at a fixed point; handlers run in two phases, [`Phase::Decide`] then [`Phase::Enrich`] ([`Handles`]) |
+//! | Existing | tools and middleware, registered as before |
+//!
+//! There are two orders, and a change to one cannot change the other. The
+//! *contribution order* is the order in which the composition root installs
+//! the extensions; it decides the order of the providers of a list port and
+//! of the handlers within one phase of a stage. The *lifecycle order* is
+//! computed from what each extension declares in [`Extension::after`]; it
+//! decides when `start` runs, with the contribution order as the tie-break,
+//! and `stop` runs in the reverse.
+//!
+//! # Example
+//!
+//! An extension that serves a method, provides a port and handles a stage:
+//!
+//! ```
+//! use async_trait::async_trait;
+//! use querymt_agent_core::stage::{Stage, StageError, StageOutcome};
+//! use querymt_agent_runtime::acp::protocol::Error;
+//! use querymt_agent_runtime::extension::{
+//!     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, Handles, InstallError, Method,
+//!     ModelSource, Phase, SourcedModel, StageCx,
+//! };
+//! use querymt_agent_runtime::LocalAgentHandle;
+//! use std::sync::Arc;
+//!
+//! // A method: its name, parameters and reply are written once.
+//! struct Ping;
+//! #[derive(serde::Deserialize)]
+//! struct PingParams { word: String }
+//! #[derive(serde::Serialize)]
+//! struct PingReply { echoed: String }
+//! impl Method for Ping {
+//!     const NAME: &'static str = "example/ping";
+//!     type Params = PingParams;
+//!     type Reply = PingReply;
+//! }
+//!
+//! // A stage: the data of a point and what its handlers may decide there.
+//! struct Greeting { name: String }
+//! #[derive(Default)]
+//! struct GreetingOutcome { text: Option<String> }
+//! impl StageOutcome for GreetingOutcome {}
+//! impl Stage for Greeting {
+//!     type Outcome = GreetingOutcome;
+//!     const NAME: &'static str = "example.greeting";
+//! }
+//!
+//! struct Example;
+//!
+//! impl Example {
+//!     // The handler of the method: an `async fn` whose future is `Send`.
+//!     async fn ping(&self, _cx: CallCx<'_>, params: PingParams) -> Result<PingReply, Error> {
+//!         Ok(PingReply { echoed: params.word })
+//!     }
+//! }
+//!
+//! // A port: the models this extension offers.
+//! #[async_trait]
+//! impl ModelSource for Example {
+//!     async fn models(&self) -> Vec<SourcedModel> {
+//!         vec![SourcedModel::local("example", "model-1")]
+//!     }
+//! }
+//!
+//! // A handler of the stage; `Decide` is the default phase.
+//! #[async_trait]
+//! impl Handles<Greeting> for Example {
+//!     fn phase(&self) -> Phase { Phase::Enrich }
+//!     async fn handle(
+//!         &self,
+//!         _cx: &StageCx<'_>,
+//!         stage: &Greeting,
+//!         out: &mut GreetingOutcome,
+//!     ) -> Result<(), StageError> {
+//!         out.text = Some(format!("hello, {}", stage.name));
+//!         Ok(())
+//!     }
+//! }
+//!
+//! #[async_trait]
+//! impl Extension for Example {
+//!     fn id(&self) -> ExtensionId { ExtensionId::new("example") }
+//!
+//!     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+//!         b.method::<Ping, _, _>(&self, Self::ping);
+//!         b.ports().model_source(self.clone());
+//!         b.handler::<Greeting>(self);
+//!         Ok(())
+//!     }
+//! }
+//!
+//! // Compose it. A clash of two extensions, or a missing port, fails here.
+//! let mut builder = AgentRuntimeBuilder::new();
+//! builder.extension(Arc::new(Example))?;
+//! let installed = builder.build()?;
+//! assert_eq!(installed.ports().model_sources().len(), 1);
+//! assert_eq!(installed.start_order(), [ExtensionId::new("example")]);
+//!
+//! // A runtime takes the composition once. Calls then go through it.
+//! async fn serve(runtime: &Arc<LocalAgentHandle>, installed: querymt_agent_runtime::extension::InstalledExtensions)
+//!     -> Result<(), Box<dyn std::error::Error>>
+//! {
+//!     runtime.install_extensions(installed)?;
+//!     runtime.start_extensions().await?;
+//!
+//!     let params = serde_json::value::to_raw_value(&serde_json::json!({ "word": "hi" }))?;
+//!     let reply = runtime
+//!         .call_extension_method("example/ping", &params, &Default::default())
+//!         .await?;
+//!     assert_eq!(reply["echoed"], "hi");
+//!
+//!     let out = runtime
+//!         .raise(&StageCx::new(runtime), Greeting { name: "world".into() })
+//!         .await?;
+//!     assert_eq!(out.text.as_deref(), Some("hello, world"));
+//!
+//!     runtime.shutdown().await; // stops the extensions first
+//!     Ok(())
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Stopping
+//!
+//! Each `stop` has a deadline, 5 s by default, and the whole shutdown has a
+//! cap, 15 s by default; both are set on the builder. An extension still
+//! stopping at its deadline is logged and its `stop` future moves to a
+//! detached task and runs on: it is not dropped. A port keeps answering after
+//! its provider stopped, with the answer of a missing provider for a lookup
+//! and with a refusal for a call, and never waits.
+#![warn(missing_docs, unreachable_pub)]
+
+mod builder;
+mod contract;
+mod error;
+mod ids;
+mod installed;
+mod lifecycle;
+mod member_installer;
+mod model_selection;
+mod model_source;
+mod ports;
+mod router;
+mod runtime;
+mod session_host;
+mod session_placement;
+mod session_tools;
+mod stage;
+
+pub use builder::AgentRuntimeBuilder;
+pub use contract::{After, Extension, WeakAgentRuntime};
+pub use error::{ExtensionError, InstallError};
+pub use ids::{ExtensionId, PortId};
+pub use installed::InstalledExtensions;
+pub use member_installer::MemberInstaller;
+pub use model_selection::{
+    ModelBinding, ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
+};
+pub use model_source::{ModelSource, SourcedModel};
+pub use ports::{Ports, PortsMut};
+pub use router::{
+    CallCx, Method, MethodHandler, MethodRegistration, MethodScope, Notification, Notifier,
+};
+pub use session_host::{HostedSession, SessionHost};
+pub use session_placement::{
+    ForkPlan, ForkSource, LoadedSession, NewSession, Placement, SessionPlacement,
+};
+pub use session_tools::SessionTools;
+pub use stage::{Handles, Phase, StageCx};
