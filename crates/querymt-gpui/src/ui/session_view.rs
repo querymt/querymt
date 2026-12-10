@@ -488,8 +488,6 @@ struct RenderCtx {
     /// to its diff, at most the density's diff block. Part of the row
     /// signature, so a card that changes height is measured again.
     diff_card_h: HashMap<String, Pixels>,
-    /// Trees of the expanded large-JSON results, by tool call id.
-    result_trees: HashMap<String, Entity<gpui_kit::component::tree::TreeState>>,
     /// Workspace of the session: paths inside it are shown relative.
     cwd: String,
     /// Items that close a turn → message id of that turn's user prompt.
@@ -6002,7 +6000,6 @@ impl SessionPane {
         let p = self.palette(cx);
         let find_bar = self.find_bar(&p, cx);
         self.sync_diff_cards(cx);
-        self.sync_result_trees(cx);
         let store = self.store.read(cx);
         let Some(session) = self.session.clone() else {
             return div().into_any_element();
@@ -6078,7 +6075,6 @@ impl SessionPane {
             block_scrolls: self.transcript.block_scrolls.clone(),
             diff_card_h,
             diff_cards: self.diff_cards.clone(),
-            result_trees: self.result_trees.clone(),
             cwd: view.cwd.clone(),
             turn_user: view.turn_users(),
             undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
@@ -7875,7 +7871,6 @@ mod compact_tests {
             block_scrolls: Default::default(),
             diff_cards: Default::default(),
             diff_card_h: Default::default(),
-            result_trees: Default::default(),
             cwd: String::new(),
             turn_user: HashMap::new(),
             undo_ready: false,
@@ -9557,28 +9552,28 @@ mod tool_card_tests {
         .unwrap();
     }
 
-    // desktop-tool-results / Failed MCP call
+    // A failed call of a tool without its own card: the raw parameters, then
+    // the raw error, as text or as the shell's envelope alike.
     #[gpui_kit::test]
-    fn failed_mcp_call(cx: &mut gpui_kit::TestAppContext) {
-        let view = with_call(
-            "mcp_github_get_issue",
-            "other",
-            "failed",
-            json!({"repo": "x"}),
+    fn failed_generic_call_shows_its_raw_error(cx: &mut gpui_kit::TestAppContext) {
+        for output in [
             "rate limited",
-        );
-        let (handle, pane) = open(cx, view);
-        expand(cx, handle, &pane, "t1");
-        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        let error = vcx.debug_bounds("tool-error").expect("the error block");
-        let args = vcx.debug_bounds("tool-args").expect("the arguments");
-        assert!(error.origin.y < args.origin.y, "the error leads");
+            r#"{"exit_code": 1, "stdout": "", "stderr": "rate limited"}"#,
+        ] {
+            let view = with_call("mcp_x_get", "other", "failed", json!({"id": "x"}), output);
+            let (handle, pane) = open(cx, view);
+            expand(cx, handle, &pane, "t1");
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            let args = vcx.debug_bounds("tool-args").expect("the parameters");
+            let error = vcx.debug_bounds("tool-raw-result").expect("the error");
+            assert!(args.origin.y < error.origin.y, "parameters first");
+        }
     }
 
     // A tool other than the shell whose result is the shell's envelope
-    // (`{stdout, stderr, exit_code}`) still shows its output.
+    // (`{stdout, stderr, exit_code}`): the raw envelope, indented.
     #[gpui_kit::test]
-    fn envelope_result_of_another_tool_is_shown(cx: &mut gpui_kit::TestAppContext) {
+    fn envelope_result_of_another_tool_is_raw(cx: &mut gpui_kit::TestAppContext) {
         let view = with_call(
             "mcp_ci_run",
             "other",
@@ -9590,110 +9585,29 @@ mod tool_card_tests {
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("tool-args").is_some());
-        assert!(vcx.debug_bounds("shell-line-stdout").is_some(), "stdout");
-        assert!(vcx.debug_bounds("stderr-gutter").is_some(), "stderr");
-    }
-
-    // desktop-tool-results / Failed calls lead with the error, also when the
-    // error is the shell's envelope.
-    #[gpui_kit::test]
-    fn failed_envelope_result_leads_with_the_error(cx: &mut gpui_kit::TestAppContext) {
-        let view = with_call(
-            "mcp_ci_run",
-            "other",
-            "failed",
-            json!({"job": "test"}),
-            r#"{"exit_code": 1, "stdout": "", "stderr": "rate limited"}"#,
+        assert!(vcx.debug_bounds("tool-raw-result").is_some());
+        assert!(
+            vcx.debug_bounds("shell-line-stdout").is_none(),
+            "not the shell card"
         );
-        let (handle, pane) = open(cx, view);
-        expand(cx, handle, &pane, "t1");
-        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        let error = vcx.debug_bounds("tool-error").expect("the error block");
-        let args = vcx.debug_bounds("tool-args").expect("the arguments");
-        assert!(error.origin.y < args.origin.y, "the error leads");
     }
 
-    // desktop-tool-results / Flat object as labelled values
+    // A JSON result of a tool without its own card: the raw value, indented.
     #[gpui_kit::test]
-    fn flat_object_as_labelled_values(cx: &mut gpui_kit::TestAppContext) {
+    fn generic_json_result_is_raw_pretty_text(cx: &mut gpui_kit::TestAppContext) {
         let view = with_call(
             "mcp_x_status",
             "other",
             "completed",
-            json!({}),
-            r#"{"ok": true, "count": 3, "name": "build"}"#,
+            json!({"job": "build", "retries": 2}),
+            r#"{"ok": true, "count": 3}"#,
         );
         let (handle, pane) = open(cx, view);
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        assert!(vcx.debug_bounds("json-flat").is_some());
-        assert!(
-            vcx.debug_bounds("tool-args").is_none(),
-            "no arguments section"
-        );
-    }
-
-    // desktop-tool-results / Large JSON as a tree
-    #[gpui_kit::test]
-    fn large_json_as_a_tree(cx: &mut gpui_kit::TestAppContext) {
-        let value: Value = (0..50)
-            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        let view = with_call(
-            "mcp_x_dump",
-            "other",
-            "completed",
-            json!({}),
-            &value.to_string(),
-        );
-        let (handle, pane) = open(cx, view);
-        cx.update(|cx| assert!(pane.read(cx).result_trees.is_empty(), "made on expand"));
-        expand(cx, handle, &pane, "t1");
-        {
-            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-            assert!(vcx.debug_bounds("json-tree").is_some());
-        }
-        cx.update(|cx| {
-            let state = pane
-                .read(cx)
-                .result_trees
-                .get("t1")
-                .expect("a tree")
-                .clone();
-            let state = state.read(cx);
-            assert!(state.entry(49).is_some() && state.entry(50).is_none());
-            assert!(state.entry(0).unwrap().is_folder());
-            assert!(!state.entry(0).unwrap().is_expanded());
-        });
-        // A new result for the same call gets a new tree, not the old one.
-        let before = cx.update(|cx| pane.read(cx).result_trees.get("t1").unwrap().entity_id());
-        let bigger: Value = (0..60)
-            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        let session = cx.update(|cx| pane.read(cx).session().cloned().unwrap());
-        session.update(cx, |open, cx| {
-            open.view.apply(&json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
-                "content": [{ "type": "content", "content": { "type": "text", "text": bigger.to_string() } }] }));
-            cx.notify();
-        });
-        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
-            .unwrap();
-        cx.update(|cx| {
-            let state = pane.read(cx).result_trees.get("t1").unwrap().clone();
-            assert_ne!(state.entity_id(), before, "rebuilt from the new result");
-            assert!(state.read(cx).entry(59).is_some());
-        });
-        cx.update_window(handle, |_, window, cx| {
-            pane.update(cx, |pane, cx| {
-                pane.expanded.remove("t1");
-                cx.notify();
-            });
-            window.render_frame(cx);
-        })
-        .unwrap();
-        cx.update(|cx| assert!(pane.read(cx).result_trees.is_empty(), "dropped on collapse"));
+        assert!(vcx.debug_bounds("tool-args").is_some(), "raw parameters");
+        assert!(vcx.debug_bounds("tool-raw-result").is_some(), "raw result");
+        assert!(vcx.debug_bounds("tool-card-t1").is_none(), "not a card");
     }
 
     // desktop-tool-results / Two files with matches and context
@@ -10290,37 +10204,6 @@ mod tool_card_tests {
                 .unwrap_or_else(|| panic!("the call"));
             let labels: Vec<_> = call.args().rows.iter().map(|r| r.label.as_str()).collect();
             assert_eq!(labels, ["Query", "Limit", "Body", "Filter"]);
-        });
-    }
-
-    // desktop-tool-results / Nested JSON is coloured
-    #[gpui_kit::test]
-    fn nested_json_is_coloured(cx: &mut gpui_kit::TestAppContext) {
-        let text = r#"{"user": {"id": 1}, "tags": ["a"]}"#;
-        let view = with_call("mcp_x_get", "other", "completed", json!({}), text);
-        let (handle, pane) = open(cx, view);
-        expand(cx, handle, &pane, "t1");
-        {
-            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-            assert!(vcx.debug_bounds("json-text").is_some());
-        }
-        // The card draws `highlight_code("json", …)`'s colours (through the
-        // shared `HighlightedLines` cache): keys and strings are coloured.
-        cx.update(|cx| {
-            let pretty =
-                serde_json::to_string_pretty(&serde_json::from_str::<Value>(text).unwrap())
-                    .unwrap();
-            let theme = gpui_kit::component::Theme::global(cx)
-                .highlight_theme
-                .clone();
-            let spans = crate::highlight::highlight_code("json", &pretty, theme.as_ref());
-            let key = pretty.find("\"user\"").unwrap();
-            assert!(
-                spans
-                    .iter()
-                    .any(|(r, s)| r.start <= key && key < r.end && s.color.is_some()),
-                "the key has a colour"
-            );
         });
     }
 

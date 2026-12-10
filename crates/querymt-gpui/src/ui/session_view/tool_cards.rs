@@ -8,15 +8,12 @@
 
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::description_list::{DescriptionItem, DescriptionList};
-use gpui_kit::component::list::ListItem;
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
-use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 
 use super::*;
 use crate::session::ansi::{AnsiColor, AnsiStyle, StyledText};
 use crate::session::result_view::{
-    ArgValue, HitKind, JsonShape, JsonView, OutlineView, PathsView, ResultView, SearchView,
-    ShellView, humanize,
+    HitKind, OutlineView, PathsView, ResultView, SearchView, ShellView,
 };
 use crate::session::worktree_reply::{
     ChangedPath, FollowUp, MergeReply, ResultEntry, ResultReply, Status, SummaryValue, Workspace,
@@ -185,26 +182,49 @@ fn mono_text(text: impl Into<SharedString>, rc: &RenderCtx) -> Div {
 /// Expanded content of a tool call without a dedicated card (design D2):
 /// the error first when it failed, the arguments, then the result in the
 /// view its shape got.
+/// Expanded content of a tool call without a card of its own: the raw
+/// parameters (pretty JSON) and the raw result, as before the tool cards.
+/// A JSON result is pretty-printed; any other result is the text as it came.
 pub(super) fn tool_card(call: &ToolCall, rc: &RenderCtx) -> Div {
     let p = &rc.p;
-    let args = args_rows(call, rc);
-    let result = if call.failed() {
-        error_block(call, rc)
-    } else {
-        result_card(call, rc)
+    let input = call
+        .input
+        .as_ref()
+        .map(|v| serde_json::to_string_pretty(v).unwrap_or_default())
+        .unwrap_or_default();
+    let has_input = !input.is_empty() && input != "{}" && input != "null";
+    let output = match call.view() {
+        ResultView::Json(json) => json.pretty.clone(),
+        _ => call.output().to_owned(),
     };
-    let empty = args.is_none() && result.is_none();
-    // The error leads; a result follows the arguments.
-    let (first, last) = if call.failed() {
-        (result, args)
-    } else {
-        (args, result)
-    };
+    let has_output = !output.trim().is_empty();
     v_flex()
         .gap_2()
-        .children(first)
-        .children(last)
-        .when(empty, |el| {
+        .when(has_input, |el| {
+            el.child(
+                raw_section(
+                    SharedString::from(format!("cp-in-{}", call.id)),
+                    "Parameters",
+                    input,
+                    false,
+                    rc,
+                )
+                .debug_selector(|| "tool-args".into()),
+            )
+        })
+        .when(has_output, |el| {
+            el.child(
+                raw_section(
+                    SharedString::from(format!("cp-out-{}", call.id)),
+                    if call.failed() { "Error" } else { "Result" },
+                    output,
+                    call.failed(),
+                    rc,
+                )
+                .debug_selector(|| "tool-raw-result".into()),
+            )
+        })
+        .when(!has_input && !has_output, |el| {
             el.child(div().text_xs().text_color(p.dim).child(if call.running() {
                 "Running…"
             } else {
@@ -213,352 +233,24 @@ pub(super) fn tool_card(call: &ToolCall, rc: &RenderCtx) -> Div {
         })
 }
 
-/// The arguments as labelled values; `None` without any.
-fn args_rows(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
-    let args = call.args();
-    if args.rows.is_empty() {
-        return None;
-    }
-    let rows = args
-        .rows
-        .iter()
-        .map(|row| {
-            let key = format!("{}:arg:{}", call.id, row.label);
-            let value = match &row.value {
-                ArgValue::Inline(text) => mono_text(text.clone(), rc).into_any_element(),
-                ArgValue::Block { text, path } => {
-                    let lang = path.as_deref().and_then(language_for_path);
-                    let (body, more) =
-                        highlighted(&key, text, lang.as_deref(), rc.density.output_lines(), rc);
-                    v_flex()
-                        .child(framed(&rc.p, rc).child(body))
-                        .children(more)
-                        .into_any_element()
-                }
-                ArgValue::Json(text) => {
-                    let (body, more) =
-                        highlighted(&key, text, Some("json"), rc.density.output_lines(), rc);
-                    v_flex()
-                        .child(framed(&rc.p, rc).child(body))
-                        .children(more)
-                        .into_any_element()
-                }
-            };
-            (SharedString::from(row.label.clone()), value)
-        })
-        .collect();
-    // Copy puts the whole input on the clipboard, also what the line limits
-    // of the rows hide.
-    let copy = call
-        .input
-        .as_ref()
-        .and_then(|input| serde_json::to_string_pretty(input).ok())
-        .unwrap_or_default();
-    Some(
-        v_flex()
-            .gap_1()
-            .debug_selector(|| "tool-args".into())
-            .child(
-                h_flex()
-                    .justify_between()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(rc.p.dim)
-                    .child("Parameters")
-                    .child(
-                        kit::icon_button(
-                            SharedString::from(format!("args-copy-{}", call.id)),
-                            IconName::Copy,
-                            "Copy parameters",
-                        )
-                        .xsmall()
-                        .debug_selector(|| "tool-args-copy".into())
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                        }),
-                    ),
-            )
-            .child(labelled(rows))
-            .into_any_element(),
-    )
-}
-
-/// The error of a failed call, in an error block. The error is its text, or
-/// the stdout then stderr of a shell envelope.
-fn error_block(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
-    let (parts, copy): (Vec<&StyledText>, String) = match call.view() {
-        ResultView::Text(text) => (vec![text], text.text.clone()),
-        ResultView::Shell(shell) => (vec![&shell.stdout, &shell.stderr], shell.copy_text()),
-        _ => return None,
-    };
-    let lines: Vec<(&StyledText, usize)> = parts
-        .into_iter()
-        .filter(|text| !text.is_empty())
-        .flat_map(|text| (0..text.line_count()).map(move |ix| (text, ix)))
-        .collect();
-    if lines.is_empty() {
-        return None;
-    }
-    let p = &rc.p;
-    let key = format!("{}:error", call.id);
-    let max = rc.density.output_lines();
-    let cap = line_cap(&key, max, rc);
-    let body = v_flex().w_full().text_color(p.danger).children(
-        lines
-            .iter()
-            .take(cap)
-            .map(|(text, ix)| ansi_line(text, *ix, p)),
-    );
-    Some(
-        titled(
-            SharedString::from(format!("cp-out-{}", call.id)),
-            "Error",
-            copy,
-            v_flex()
-                .child(
-                    framed(p, rc)
-                        .debug_selector(|| "tool-error".into())
-                        .border_color(p.danger.opacity(0.5))
-                        .child(body),
-                )
-                .children(more_lines(&key, lines.len(), max, rc)),
-            p,
-        )
-        .into_any_element(),
-    )
-}
-
-/// The result in the card of its shape.
-fn result_card(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
-    let p = &rc.p;
-    let id = &call.id;
-    let copy_id = SharedString::from(format!("cp-out-{id}"));
-    match call.view() {
-        ResultView::Text(text) => {
-            if text.is_empty() {
-                return None;
-            }
-            let max = rc.density.output_lines();
-            let cap = line_cap(id, max, rc);
-            let body = v_flex()
-                .w_full()
-                .children((0..text.line_count().min(cap)).map(|ix| ansi_line(text, ix, p)));
-            Some(
-                titled(
-                    copy_id,
-                    "Result",
-                    text.text.clone(),
-                    v_flex()
-                        .child(
-                            framed(p, rc)
-                                .debug_selector(|| "tool-text".into())
-                                .child(body),
-                        )
-                        .children(more_lines(id, text.line_count(), max, rc)),
-                    p,
-                )
-                .into_any_element(),
-            )
-        }
-        ResultView::Json(json) => Some(json_card(call, json, copy_id, rc)),
-        // Attached to the row (`attaches_to_header`); kept for completeness.
-        ResultView::Search(search) => Some(search_attached(call, search, rc).into_any_element()),
-        // Attached to the row (`attaches_to_header`); kept for completeness.
-        ResultView::Paths(paths) => Some(paths_attached(call, paths, rc).into_any_element()),
-        // Attached to the row (`attaches_to_header`); kept for completeness.
-        ResultView::Outline(outline) => {
-            Some(outline_attached(call, outline, rc).into_any_element())
-        }
-        // The shell's envelope from a tool that is not the shell (an MCP
-        // tool, or kind `execute` under another name): the shell card's
-        // output, after the arguments.
-        ResultView::Shell(shell) => Some(shell_card(call, shell, rc).into_any_element()),
-        // A patch is attached to the header (`attaches_to_header`).
-        ResultView::Patch(_) => None,
-    }
-}
-
-// -------------------------------------------------------------------- JSON
-
-fn json_card(
-    call: &ToolCall,
-    json: &JsonView,
-    copy_id: SharedString,
+/// `Parameters` / `Result` block: a title with a copy button over the raw
+/// text in a code frame, cut at the density's line limit (copy takes it all).
+fn raw_section(
+    id: impl Into<ElementId>,
+    title: &'static str,
+    text: String,
+    danger: bool,
     rc: &RenderCtx,
-) -> AnyElement {
+) -> Div {
     let p = &rc.p;
-    let body = match &json.shape {
-        JsonShape::Flat(pairs) => div()
-            .debug_selector(|| "json-flat".into())
-            .child(labelled(
-                pairs
-                    .iter()
-                    .map(|(k, v)| {
-                        (
-                            SharedString::from(humanize(k)),
-                            mono_text(v.clone(), rc).into_any_element(),
-                        )
-                    })
-                    .collect(),
-            ))
-            .into_any_element(),
-        JsonShape::Plain => {
-            let (body, more) = highlighted(
-                &call.id,
-                &json.pretty,
-                Some("json"),
-                rc.density.output_lines(),
-                rc,
-            );
-            v_flex()
-                .child(
-                    framed(p, rc)
-                        .debug_selector(|| "json-text".into())
-                        .child(body),
-                )
-                .children(more)
-                .into_any_element()
-        }
-        JsonShape::Tree(_) => {
-            let height = rc.mono_px(rc.density.read_block_h());
-            match rc.result_trees.get(&call.id) {
-                Some(state) => {
-                    let mono = rc.mono.clone();
-                    let size = rc.mono_px(12.);
-                    let text = p.text;
-                    let tree = tree(state, move |ix, entry, _, _, _| {
-                        ListItem::new(ix)
-                            .pl(rems(0.75 * entry.depth() as f32))
-                            .child(
-                                div()
-                                    .font_family(mono.clone())
-                                    .text_size(size)
-                                    .text_color(text)
-                                    .child(entry.item().label.clone()),
-                            )
-                    });
-                    div()
-                        .debug_selector(|| "json-tree".into())
-                        .w_full()
-                        .h(height)
-                        .child(tree)
-                        .into_any_element()
-                }
-                // The tree is made when the card expands; this frame has none.
-                None => div().w_full().h(height).into_any_element(),
-            }
-        }
-    };
-    titled(copy_id, "Result", json.pretty.clone(), body, p).into_any_element()
-}
-
-/// The tree items of a JSON value: top-level entries listed, nested ones
-/// collapsed. A container shows at most [`TREE_CHILDREN`] children.
-pub(super) fn tree_items(value: &serde_json::Value) -> Vec<TreeItem> {
-    use serde_json::Value;
-
-    const TREE_CHILDREN: usize = 1000;
-
-    fn node(id: String, key: &str, value: &Value) -> TreeItem {
-        match value {
-            Value::Object(map) => TreeItem::new(id.clone(), format!("{key} {{{}}}", map.len()))
-                .children(children(
-                    &id,
-                    map.iter().map(|(k, v)| (k.clone(), v)),
-                    map.len(),
-                ))
-                .expanded(false),
-            Value::Array(items) => TreeItem::new(id.clone(), format!("{key} [{}]", items.len()))
-                .children(children(
-                    &id,
-                    items.iter().enumerate().map(|(i, v)| (i.to_string(), v)),
-                    items.len(),
-                ))
-                .expanded(false),
-            leaf => TreeItem::new(
-                id,
-                format!("{key}: {}", crate::session::result_view::scalar_text(leaf)),
-            ),
-        }
-    }
-
-    fn children<'a>(
-        parent: &str,
-        entries: impl Iterator<Item = (String, &'a Value)>,
-        total: usize,
-    ) -> Vec<TreeItem> {
-        let mut out: Vec<TreeItem> = entries
-            .take(TREE_CHILDREN)
-            .map(|(k, v)| node(format!("{parent}/{k}"), &k, v))
-            .collect();
-        if total > TREE_CHILDREN {
-            out.push(TreeItem::new(
-                format!("{parent}/…"),
-                format!("… {} more", total - TREE_CHILDREN),
-            ));
-        }
-        out
-    }
-
-    match value {
-        Value::Object(map) => children("", map.iter().map(|(k, v)| (k.clone(), v)), map.len()),
-        Value::Array(items) => children(
-            "",
-            items.iter().enumerate().map(|(i, v)| (i.to_string(), v)),
-            items.len(),
-        ),
-        _ => Vec::new(),
-    }
-}
-
-impl SessionPane {
-    /// Keep a tree for every expanded call of the open session whose result
-    /// is large JSON, and drop the others: made on expand, dropped on
-    /// collapse or when the session changes (design D7).
-    pub(super) fn sync_result_trees(&mut self, cx: &mut Context<Self>) {
-        let session_key = self
-            .view(cx)
-            .map(|v| format!("{}/{}", v.agent_id, v.session_id))
-            .unwrap_or_default();
-        if self.result_trees_session != session_key {
-            self.result_trees_session = session_key;
-            self.result_trees.clear();
-            self.result_trees_from.clear();
-        }
-        let calls = match (&self.session, self.expanded.is_empty()) {
-            (Some(session), false) => session.read(cx).view.calls_with_trees(&self.expanded),
-            _ => Vec::new(),
-        };
-        // The tree of each expanded call, from the call as it is now: a
-        // changed call is built again with a new `uid`.
-        let sources: Vec<(String, u64, std::sync::Arc<serde_json::Value>)> = calls
-            .iter()
-            .filter_map(|call| match call.view() {
-                ResultView::Json(JsonView {
-                    shape: JsonShape::Tree(value),
-                    ..
-                }) => Some((call.id.clone(), call.uid, std::sync::Arc::clone(value))),
-                _ => None,
-            })
-            .collect();
-        // Drop collapsed calls, and calls rebuilt since.
-        self.result_trees_from.retain(|id, uid| {
-            sources
-                .iter()
-                .any(|(sid, suid, _)| sid == id && suid == uid)
-        });
-        let kept = &self.result_trees_from;
-        self.result_trees.retain(|id, _| kept.contains_key(id));
-        for (id, uid, value) in sources {
-            if self.result_trees.contains_key(&id) {
-                continue;
-            }
-            let items = tree_items(&value);
-            let state = cx.new(|cx| TreeState::new(cx).items(items));
-            self.result_trees.insert(id.clone(), state);
-            self.result_trees_from.insert(id, uid);
-        }
-    }
+    let shown = clipped(&text, rc.density.output_lines());
+    titled(
+        id,
+        title,
+        text,
+        code_block(shown, p, &rc.mono, rc.mono_scale).when(danger, |el| el.text_color(p.danger)),
+        p,
+    )
 }
 
 // ------------------------------------------------------------------ search

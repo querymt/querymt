@@ -219,8 +219,7 @@ projection's turn slices, not by scanning for user rows. `turn_patch(range)` bui
 (`src/session/patch.rs`, shown by the diff viewer in [ui.md](ui.md), "Diffs");
 `turn_signature(range)` is its cheap identity (the `uid`s of the edit calls, a `Vec<u64>`) and
 `calls_with_diffs(ids)` returns the expanded calls drawn as a diff (edits, and calls whose
-result is a patch, such as `git diff`); `calls_with_trees(ids)` returns the expanded calls
-whose result is large JSON shown as a tree. Undo rolls back a whole run to its
+result is a patch, such as `git diff`). Undo rolls back a whole run to its
 first user message id; fork uses the turn's last agent-identified reply (D7).
 
 ## Testing

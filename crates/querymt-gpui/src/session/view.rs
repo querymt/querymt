@@ -950,34 +950,6 @@ impl SessionView {
             .collect()
     }
 
-    /// The expanded calls whose result is large JSON, shown as a tree.
-    pub fn calls_with_trees(&self, ids: &HashSet<String>) -> Vec<std::sync::Arc<ToolCall>> {
-        use super::result_view::{JsonShape, JsonView, ResultView};
-        self.items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                ItemKind::Work(entries) => Some(entries),
-                _ => None,
-            })
-            .flat_map(|entries| entries.iter())
-            .filter_map(|e| match e {
-                WorkEntry::Tool(call)
-                    if ids.contains(&call.id)
-                        && matches!(
-                            call.view(),
-                            ResultView::Json(JsonView {
-                                shape: JsonShape::Tree(_),
-                                ..
-                            })
-                        ) =>
-                {
-                    Some(std::sync::Arc::clone(call))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Identity of what [`Self::turn_patch`] would build for `range`: the
     /// [`ToolCall::uid`] of the turn's edit calls, the identity the
     /// transcript's row signatures use. Cheap; no diff is computed.

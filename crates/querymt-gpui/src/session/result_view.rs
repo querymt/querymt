@@ -7,8 +7,6 @@
 //! the prepared data. Highlight colours are not part of it: the UI derives
 //! them from the text, language and theme.
 
-use std::sync::Arc;
-
 use serde_json::Value;
 
 use super::ansi::StyledText;
@@ -17,9 +15,6 @@ use super::patch::{self, TurnPatch};
 /// Shape detection looks no further than this many bytes; larger results
 /// stay text (shell envelopes excepted: they are cut by the agent).
 pub const MAX_PARSE_BYTES: usize = 1024 * 1024;
-
-/// A JSON result with more indented lines than this is shown as a tree.
-pub const MAX_JSON_LINES: usize = 200;
 
 #[cfg(test)]
 thread_local! {
@@ -84,17 +79,6 @@ impl ShellView {
 pub struct JsonView {
     /// The value, indented.
     pub pretty: String,
-    pub shape: JsonShape,
-}
-
-#[derive(Clone, Debug)]
-pub enum JsonShape {
-    /// An object of scalars: key and value text, in the order sent.
-    Flat(Vec<(String, String)>),
-    /// Highlighted text.
-    Plain,
-    /// More than [`MAX_JSON_LINES`] lines: a collapsible tree of this value.
-    Tree(Arc<Value>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,24 +311,11 @@ fn shell_envelope(value: &Value) -> Option<ShellView> {
 
 fn json_view(trimmed: &str) -> Option<JsonView> {
     let value: Value = serde_json::from_str(trimmed).ok()?;
-    let object = value.as_object();
     if !matches!(value, Value::Object(_) | Value::Array(_)) {
         return None;
     }
     let pretty = serde_json::to_string_pretty(&value).ok()?;
-    let lines = pretty.lines().count();
-    let shape = match object {
-        Some(map) if !map.is_empty() && map.values().all(|v| !v.is_object() && !v.is_array()) => {
-            JsonShape::Flat(
-                map.iter()
-                    .map(|(k, v)| (k.clone(), scalar_text(v)))
-                    .collect(),
-            )
-        }
-        _ if lines > MAX_JSON_LINES => JsonShape::Tree(Arc::new(value)),
-        _ => JsonShape::Plain,
-    };
-    Some(JsonView { pretty, shape })
+    Some(JsonView { pretty })
 }
 
 /// A scalar as shown: strings as they are, the rest as JSON.
@@ -773,41 +744,7 @@ mod tests {
         let ResultView::Json(json) = view("github__get_issue", "other", text) else {
             panic!("not JSON");
         };
-        assert!(matches!(json.shape, JsonShape::Plain));
         assert!(json.pretty.contains("\n  \"title\": \"Crash\""));
-    }
-
-    #[test]
-    fn flat_object_shapes_as_pairs() {
-        let ResultView::Json(json) =
-            view("t", "other", r#"{"ok": true, "count": 3, "name": "build"}"#)
-        else {
-            panic!("not JSON");
-        };
-        let JsonShape::Flat(pairs) = json.shape else {
-            panic!("not flat");
-        };
-        assert_eq!(
-            pairs,
-            vec![
-                ("ok".to_string(), "true".to_string()),
-                ("count".into(), "3".into()),
-                ("name".into(), "build".into())
-            ]
-        );
-    }
-
-    #[test]
-    fn large_json_becomes_a_tree() {
-        let value: Value = (0..50)
-            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        let ResultView::Json(json) = view("t", "other", &value.to_string()) else {
-            panic!("not JSON");
-        };
-        assert!(json.pretty.lines().count() > MAX_JSON_LINES);
-        assert!(matches!(json.shape, JsonShape::Tree(_)));
     }
 
     #[test]
