@@ -46,7 +46,7 @@ async fn mesh_publication_triggers_local_only_model_refresh() {
     let mesh = get_test_mesh().await;
     handle.set_mesh(mesh.clone());
 
-    let refresh = handle.model_inventory.ensure_local_refresh().await;
+    let refresh = handle.model_inventory().ensure_local_refresh().await;
     assert!(refresh.started_new_refresh());
     assert!(refresh.waits_for_completion());
 
@@ -56,7 +56,7 @@ async fn mesh_publication_triggers_local_only_model_refresh() {
         .await
         .expect("local refresh should complete");
 
-    let (_, meta) = handle.model_inventory.get_snapshot().await;
+    let (_, meta) = handle.model_inventory().get_snapshot().await;
     assert!(meta.local_updated_at.is_some());
     assert!(meta.remote_updated_at.is_none());
 }

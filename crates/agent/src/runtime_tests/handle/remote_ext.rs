@@ -508,7 +508,7 @@ async fn register_remote_node(
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
         Some(mesh.clone()),
-        remote.handle.scheduler_handle.clone(),
+        remote.handle.schedules().slot().clone(),
     )
     .with_profiles_slot(remote.handle.profiles.clone())
     .with_node_name(node_name.to_string());

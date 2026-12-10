@@ -183,22 +183,16 @@ pub struct LocalAgentHandle {
     #[cfg(feature = "remote")]
     pub(crate) attachment_watch_started: Arc<std::sync::atomic::AtomicBool>,
 
-    /// Non-blocking model inventory with snapshot-based reads and background refresh.
-    /// This is the canonical public API for model listing and cache management.
-    pub model_inventory: crate::model_inventory::ModelInventory,
-
-    /// The running recipe download, if any (one per agent).
-    pub(crate) recipe_downloads: Arc<crate::agent::recipe_downloads::RecipeDownloads>,
-
-    /// Shared OAuth service for all auth operations across UI and ACP transports.
-    pub oauth_service: crate::auth::service::OAuthService,
+    /// The state of the features that serve extension methods: the model
+    /// inventory (`Models`), the recipe download (`Recipes`), the OAuth
+    /// service (`Auth`) and the scheduler slot (`Schedules`). The extension
+    /// values own it and are installed from here; the handle keeps the
+    /// `Arc`s only so that code that has not moved behind a port yet (the
+    /// mesh, the node manager) can reach it (tasks 3.2, 3.10, 5.3).
+    pub(crate) feature_state: ext_methods::FeatureState,
 
     /// Optional profile runtime manager shared by UI and ACP extension transports.
     pub profiles: ProfileRuntimeSlot,
-
-    /// Handle to the scheduler actor, set after `start_scheduler()` succeeds.
-    /// `None` if scheduling is not enabled or lease was not acquired.
-    pub scheduler_handle: SchedulerHandleSlot,
 
     /// The delegation service this handle owns when it is a runtime's root:
     /// the orchestrator and its listener task. Stopped by `shutdown()`.

@@ -211,7 +211,7 @@ mod session_actor_ref_remote_tests {
                 owner_config.clone(),
                 owner_handle.registry.clone(),
                 Some(mesh.clone()),
-                owner_handle.scheduler_handle.clone(),
+                owner_handle.schedules().slot().clone(),
             )
             .with_node_name("status-owner".to_string()),
         );

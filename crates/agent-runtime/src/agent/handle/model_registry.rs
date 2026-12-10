@@ -7,7 +7,7 @@ impl LocalAgentHandle {
     ///
     /// Delegates to `ModelInventory::invalidate_all`.
     pub async fn invalidate_model_cache(&self) {
-        self.model_inventory.invalidate_all().await;
+        self.model_inventory().invalidate_all().await;
     }
 
     /// Attempt to re-attach a remote session through the shared coordinator.

@@ -480,7 +480,7 @@ mod tests {
             service: f.service.clone(),
             plugins: agent.config.provider.plugin_registry(),
             notifier: agent.handle.client_notifier(),
-            inventory: agent.handle.model_inventory.clone(),
+            inventory: agent.handle.model_inventory().clone(),
         };
         let rx = agent.handle.subscribe_ext_notifications();
         Rig { agent, f, ctx, rx }

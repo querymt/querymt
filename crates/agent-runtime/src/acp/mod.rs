@@ -8,6 +8,7 @@ pub mod client_bridge;
 pub mod cwd;
 #[doc(hidden)]
 pub mod delivery;
+pub(crate) mod extension;
 pub use querymt_agent_core::protocol;
 pub mod shared;
 mod snapshot_view;

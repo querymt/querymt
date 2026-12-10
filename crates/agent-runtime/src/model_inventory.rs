@@ -1692,7 +1692,7 @@ mod tests {
     async fn model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh() {
         use crate::send_agent::SendAgent;
         let handle = crate::LocalAgentHandle::from_config(make_test_config().await);
-        let inventory = &handle.model_inventory;
+        let inventory = handle.model_inventory();
         inventory
             .inner
             .remote_snapshot

@@ -2,17 +2,7 @@ use super::*;
 
 impl LocalAgentHandle {
     pub(super) async fn handle_ext_capabilities(&self) -> Result<ExtResponse, Error> {
-        let mut capabilities = crate::control::capabilities::get_capabilities(self);
-        if self.has_mesh_access_store() {
-            capabilities.mesh_access_version = Some(1);
-            capabilities
-                .methods
-                .extend(super::ext_mesh::ACCESS_METHODS.map(str::to_owned));
-            capabilities
-                .notifications
-                .push(crate::acp::shared::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED.to_owned());
-        }
-        super::utils::ext_json_response(&capabilities)
+        super::utils::ext_json_response(&crate::control::capabilities::get_capabilities(self))
     }
 
     /// Dispatch an extension method through the router of the runtime.

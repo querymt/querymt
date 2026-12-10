@@ -1665,7 +1665,7 @@ mod remote_hosted {
                 owner.config.clone(),
                 owner.handle.registry.clone(),
                 Some(mesh.clone()),
-                owner.handle.scheduler_handle.clone(),
+                owner.handle.schedules().slot().clone(),
             )
             .with_profiles_slot(owner.handle.profiles.clone())
             .with_node_name("owner".to_string()),

@@ -3,6 +3,7 @@
 use super::error::{ExtensionError, InstallError};
 use super::installed::InstalledExtensions;
 use super::ports::Ports;
+use super::report::ReportParts;
 use super::router::{self, MethodScope, Router};
 use super::stage::{StageCx, StageTable};
 use crate::acp::protocol::Error;
@@ -18,7 +19,12 @@ impl LocalAgentHandle {
         // A runtime nobody installed extensions on has the in-place
         // composition (design D14), installed on first use.
         self.extensions.get_or_init(|| {
-            let installed = Self::default_extensions(&self.profiles, &self.registry, &self.config);
+            let installed = Self::default_extensions(
+                &self.profiles,
+                &self.registry,
+                &self.config,
+                &self.feature_state,
+            );
             installed.router.connect_clients(self.client_notifier());
             installed
         })
@@ -96,11 +102,17 @@ impl LocalAgentHandle {
         self.extension_router().listed_methods(self)
     }
 
-    /// The extension notifications that are registered, in registration
-    /// order.
+    /// The extension notifications that are registered and available now,
+    /// in registration order.
     #[must_use]
     pub fn listed_extension_notifications(&self) -> Vec<&'static str> {
-        self.extension_router().listed_notifications()
+        self.extension_router().listed_notifications(self)
+    }
+
+    /// The parts of the capabilities report that the extensions fill.
+    #[must_use]
+    pub fn extension_report(&self) -> ReportParts {
+        self.extension_router().report_parts(self)
     }
 
     /// Where the session of a call to `name` with `params` is and whether

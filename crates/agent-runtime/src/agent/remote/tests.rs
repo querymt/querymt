@@ -3405,7 +3405,9 @@ mod node_manager_tests {
             .unwrap()
             .session_id;
         let id = handle
+            .schedules()
             .create_scheduled_task(
+                &handle,
                 &session_id,
                 "scheduled restart fixture",
                 crate::session::domain_schedule::ScheduleTrigger::Interval { seconds: 3600 },
@@ -3415,7 +3417,7 @@ mod node_manager_tests {
             )
             .await
             .unwrap();
-        let original_scheduler = handle.scheduler_handle.lock().take().unwrap();
+        let original_scheduler = handle.schedules().slot().lock().take().unwrap();
         original_scheduler.shutdown().await;
 
         let store = mesh.quota_store();

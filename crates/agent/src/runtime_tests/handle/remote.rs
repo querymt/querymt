@@ -44,7 +44,7 @@ async fn test_set_mesh_does_not_trigger_background_model_refresh() {
     f.handle.set_mesh(mesh.clone());
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let (_, meta) = f.handle.model_inventory.get_snapshot().await;
+    let (_, meta) = f.handle.model_inventory().get_snapshot().await;
     assert!(
         meta.local_updated_at.is_none(),
         "attaching mesh alone should not eagerly refresh local models"

@@ -109,7 +109,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
     mesh: &crate::agent::remote::MeshHandle,
     node_name: Option<String>,
 ) -> LocalMeshActorRefs {
-    let _ = handle.model_inventory.ensure_local_refresh().await;
+    let _ = handle.model_inventory().ensure_local_refresh().await;
     use crate::agent::remote::RemoteNodeManager;
     use kameo::actor::Spawn;
 
@@ -117,7 +117,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
         handle.config.clone(),
         handle.registry.clone(),
         Some(mesh.clone()),
-        handle.scheduler_handle.clone(),
+        handle.schedules().slot().clone(),
     )
     .with_profiles_slot(handle.profiles.clone());
     let node_manager = match node_name.clone() {
@@ -141,7 +141,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
         );
     let catalog = crate::agent::remote::provider_catalog_backend::AgentProviderCatalogBackend::new(
         handle.config.clone(),
-        handle.model_inventory.clone(),
+        handle.model_inventory().clone(),
         mesh.peer_id().to_string(),
         node_name,
     );

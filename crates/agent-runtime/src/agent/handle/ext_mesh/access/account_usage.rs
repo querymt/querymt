@@ -105,8 +105,8 @@ pub(super) fn register(
     store: Arc<dyn QuotaStore>,
 ) {
     let config = agent.config.clone();
-    let accounts = agent.oauth_service.clone();
-    let inventory = agent.model_inventory.clone();
+    let accounts = agent.oauth_service().clone();
+    let inventory = agent.model_inventory().clone();
     router.register::<RemoteNodeManager, GetProviderAccountUsage, _, _, _, _>(
         actor.id(),
         InboundAccess::PeerAccess,
@@ -194,7 +194,7 @@ mod tests {
         use querymt_remote::peer_access::GrantStore;
         let (config, _fixture, dir) = CatalogFixture::config().await;
         let agent = LocalAgentHandle::from_config(config);
-        let inventory = &agent.model_inventory;
+        let inventory = agent.model_inventory();
         inventory.ensure_local_refresh().await.wait().await;
         let store = querymt_remote::MeshAccessStore::new(
             querymt_remote::MeshStateStore::shared(&dir.path().join("policy.json")).unwrap(),

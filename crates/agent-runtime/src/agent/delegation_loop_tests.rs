@@ -2648,7 +2648,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct(
                 config.clone(),
                 owner.registry.clone(),
                 Some(mesh.clone()),
-                owner.scheduler_handle.clone(),
+                owner.schedules().slot().clone(),
             )
             .with_node_name("verifier-owner".to_string()),
         );

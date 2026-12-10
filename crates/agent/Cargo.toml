@@ -123,6 +123,7 @@ flate2 = { version = "1", optional = true }
 querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 env_logger = "0.11"

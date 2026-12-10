@@ -1434,7 +1434,7 @@ async fn websocket_connections_receive_model_refresh_notifications() {
         test_translator(),
     );
 
-    let refresh = fixture.handle.model_inventory.trigger_refresh().await;
+    let refresh = fixture.handle.model_inventory().trigger_refresh().await;
     refresh.wait().await;
     let wire = timeout(Duration::from_secs(2), wire_rx.recv())
         .await

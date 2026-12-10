@@ -31,7 +31,7 @@ fn legacy_capabilities_fixture_has_no_recovery_contract() {
         "notifications": []
     });
 
-    let capabilities: crate::control::capabilities::CapabilitiesInfo =
+    let capabilities: querymt_agent_protocol_types::capabilities::CapabilitiesInfo =
         serde_json::from_value(legacy).expect("deserialize legacy capabilities");
 
     assert!(!capabilities.features.session_lifecycle);
@@ -42,7 +42,7 @@ fn legacy_capabilities_fixture_has_no_recovery_contract() {
 #[test]
 fn session_lifecycle_feature_deserializes_explicit_values() {
     for expected in [false, true] {
-        let features: crate::control::capabilities::ControlFeatureInfo =
+        let features: querymt_agent_protocol_types::capabilities::ControlFeatureInfo =
             serde_json::from_value(serde_json::json!({
                 "mesh": false,
                 "mesh_invites": false,
@@ -65,7 +65,7 @@ fn session_lifecycle_feature_deserializes_explicit_values() {
 #[test]
 fn session_pins_feature_preserves_explicit_values_and_serializes_them() {
     for expected in [false, true] {
-        let features: crate::control::capabilities::ControlFeatureInfo =
+        let features: querymt_agent_protocol_types::capabilities::ControlFeatureInfo =
             serde_json::from_value(serde_json::json!({
                 "mesh": false,
                 "mesh_invites": false,
@@ -430,7 +430,7 @@ async fn capabilities_advertise_the_account_method() {
 
 #[test]
 fn legacy_capabilities_without_auth_account_deserialize_as_unsupported() {
-    let features: crate::control::capabilities::ControlFeatureInfo =
+    let features: querymt_agent_protocol_types::capabilities::ControlFeatureInfo =
         serde_json::from_value(serde_json::json!({
             "mesh": false, "mesh_invites": false, "remote_sessions": false,
             "schedules": true, "remote_schedules": false, "profiles": false,

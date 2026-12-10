@@ -1,5 +1,6 @@
 use super::builder::AgentRuntimeBuilder;
 use super::ids::ExtensionId;
+use super::report::ReportParts;
 use crate::acp::protocol::Error;
 use crate::agent::LocalAgentHandle;
 use crate::agent::handle::core::ClientNotifier;
@@ -255,8 +256,12 @@ pub(super) struct Router {
     method_order: Vec<&'static str>,
     notifications: HashMap<&'static str, ExtensionId>,
     notification_order: Vec<&'static str>,
+    notification_when: HashMap<&'static str, Availability>,
+    reports: Vec<ReportContribution>,
     clients: Arc<OnceLock<ClientNotifier>>,
 }
+
+type ReportContribution = Box<dyn Fn(&mut ReportParts, &LocalAgentHandle) + Send + Sync>;
 
 impl Router {
     pub(super) fn connect_clients(&self, clients: ClientNotifier) {
@@ -276,8 +281,25 @@ impl Router {
             .collect()
     }
 
-    pub(super) fn listed_notifications(&self) -> Vec<&'static str> {
-        self.notification_order.clone()
+    pub(super) fn listed_notifications(&self, runtime: &LocalAgentHandle) -> Vec<&'static str> {
+        self.notification_order
+            .iter()
+            .copied()
+            .filter(|name| {
+                self.notification_when
+                    .get(name)
+                    .is_none_or(|available| available(runtime))
+            })
+            .collect()
+    }
+
+    /// The parts of the report the extensions fill, in contribution order.
+    pub(super) fn report_parts(&self, runtime: &LocalAgentHandle) -> ReportParts {
+        let mut parts = ReportParts::kernel();
+        for contribution in &self.reports {
+            contribution(&mut parts, runtime);
+        }
+        parts
     }
 
     pub(super) fn scope(&self, name: &str, raw: &RawValue) -> Option<MethodScope> {
@@ -335,6 +357,37 @@ impl AgentRuntimeBuilder {
             entry: Some(entry),
             method: PhantomData,
         }
+    }
+
+    /// Registers the extension notification `N` and returns what sends it,
+    /// listed only while `available` is true. Only a registered notification
+    /// can be sent, and sending does not depend on `available`.
+    ///
+    /// A second registration of the same name fails the build with
+    /// `InstallError::DuplicateNotification`, naming both extensions.
+    pub fn notification_when<N: Notification>(
+        &mut self,
+        available: impl Fn(&LocalAgentHandle) -> bool + Send + Sync + 'static,
+    ) -> Notifier<N> {
+        let notifier = self.notification::<N>();
+        // A duplicate was reported by `notification`; its predicate must not
+        // replace the first registration's.
+        self.router
+            .notification_when
+            .entry(N::NAME)
+            .or_insert_with(|| Arc::new(available));
+        notifier
+    }
+
+    /// Contributes to the `querymt/capabilities` report: `contribute` fills
+    /// the feature flags and the transport description of its extension in
+    /// `parts`, in contribution order. `methods` and `notifications` are not
+    /// part of it: the report lists what the router lists.
+    pub fn report(
+        &mut self,
+        contribute: impl Fn(&mut ReportParts, &LocalAgentHandle) + Send + Sync + 'static,
+    ) {
+        self.router.reports.push(Box::new(contribute));
     }
 
     /// Registers the extension notification `N` and returns what sends it.

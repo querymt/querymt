@@ -55,7 +55,7 @@ impl LocalAgentHandle {
         self.session_materializer.set_mesh(mesh.clone());
 
         // Propagate to the model inventory for remote model enumeration.
-        self.model_inventory.set_mesh(mesh.clone());
+        self.model_inventory().set_mesh(mesh.clone());
         self.ensure_remote_node_cache_invalidation_task(&mesh);
     }
 
@@ -79,7 +79,7 @@ impl LocalAgentHandle {
         }
         self.config.provider.set_mesh(None);
         self.session_materializer.clear_mesh();
-        self.model_inventory.clear_mesh();
+        self.model_inventory().clear_mesh();
     }
 
     /// Enable/disable automatic mesh fallback for unpinned provider resolution.
@@ -566,7 +566,7 @@ impl LocalAgentHandle {
 
         let mut rx = mesh.subscribe_peer_events();
         let cache = Arc::clone(&self.remote_node_cache);
-        let model_inventory = self.model_inventory.clone();
+        let model_inventory = self.model_inventory().clone();
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {

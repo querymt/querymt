@@ -234,34 +234,212 @@ fn write(build: &str, state: &str, report: &serde_json::Value) {
     std::fs::write(&path, text).unwrap();
 }
 
-/// The `when` predicates of the in-place registrations (task 3.1) list what
-/// `get_capabilities` lists, in every state without a mesh. The two
-/// elicitation-recovery methods are served by the transport until task 3.3.
+fn names(report: &serde_json::Value, list: &str) -> Vec<String> {
+    report[list]
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|name| name.as_str().expect("name").to_owned())
+        .collect()
+}
+
+const WORKTREE_METHODS: [&str; 10] = [
+    "create", "list", "status", "result", "publish", "merge", "handoff", "remove", "recover",
+    "archive",
+];
+
+const PROFILE_METHODS: [&str; 3] = [
+    "querymt/profiles",
+    "querymt/session/setDelegateModel",
+    "querymt/session/delegateModels",
+];
+
+/// Covers agent-extensions / Worktree methods are listed.
 #[tokio::test]
-async fn router_lists_what_the_report_lists() {
-    use crate::control::elicitation_recovery::{
-        ELICITATION_RECOVERY_ATTACH_METHOD, ELICITATION_RECOVERY_LIST_PENDING_METHOD,
-    };
-    for (name, state) in State::ALL {
-        let case = Case::new(state).await;
-        let report = case.report().await;
-        let mut reported: Vec<&str> = report["methods"]
-            .as_array()
-            .expect("methods")
+async fn worktree_methods_are_listed() {
+    let case = Case::new(State {
+        workspace: true,
+        profiles: false,
+    })
+    .await;
+    let methods = names(&case.report().await, "methods");
+    for method in WORKTREE_METHODS {
+        let name = format!("querymt/worktree/{method}");
+        assert!(methods.contains(&name), "{name}");
+    }
+}
+
+/// Covers agent-extensions / Runtime without worktree management.
+#[tokio::test]
+async fn runtime_without_worktree_management() {
+    let case = Case::new(State {
+        workspace: false,
+        profiles: false,
+    })
+    .await;
+    let methods = names(&case.report().await, "methods");
+    assert!(methods.iter().all(|m| !m.starts_with("querymt/worktree/")));
+}
+
+/// Covers agent-extensions / Profile methods with profiles or a mesh.
+#[tokio::test]
+async fn profile_methods_with_profiles_or_a_mesh() {
+    let case = Case::new(State {
+        workspace: false,
+        profiles: true,
+    })
+    .await;
+    let report = case.report().await;
+    let methods = names(&report, "methods");
+    for method in PROFILE_METHODS {
+        assert!(methods.iter().any(|m| m == method), "{method}");
+    }
+    assert!(
+        names(&report, "notifications")
             .iter()
-            .map(|method| method.as_str().expect("method name"))
-            .filter(|method| {
-                ![
-                    ELICITATION_RECOVERY_LIST_PENDING_METHOD,
-                    ELICITATION_RECOVERY_ATTACH_METHOD,
-                ]
-                .contains(method)
-            })
-            .collect();
-        let mut listed = case.handle.listed_extension_methods();
-        reported.sort_unstable();
-        listed.sort_unstable();
-        assert_eq!(listed, reported, "{name}");
+            .any(|n| n == "querymt/session/delegateModelsChanged")
+    );
+
+    #[cfg(feature = "remote")]
+    {
+        let case = Case::new(State {
+            workspace: false,
+            profiles: false,
+        })
+        .await;
+        let (case, mesh) = case.with_lan_mesh().await;
+        let report = case.report().await;
+        let methods = names(&report, "methods");
+        for method in PROFILE_METHODS {
+            assert!(methods.iter().any(|m| m == method), "{method} with a mesh");
+        }
+        assert!(
+            names(&report, "notifications")
+                .iter()
+                .any(|n| n == "querymt/session/delegateModelsChanged")
+        );
+        mesh.as_mesh_handle().shutdown().await;
+    }
+}
+
+/// Covers agent-extensions / Profile methods without profiles and without a mesh.
+#[tokio::test]
+async fn profile_methods_without_profiles_and_without_a_mesh() {
+    let case = Case::new(State {
+        workspace: false,
+        profiles: false,
+    })
+    .await;
+    let report = case.report().await;
+    let methods = names(&report, "methods");
+    for method in PROFILE_METHODS {
+        assert!(!methods.iter().any(|m| m == method), "{method}");
+    }
+    assert!(
+        !names(&report, "notifications")
+            .iter()
+            .any(|n| n == "querymt/session/delegateModelsChanged")
+    );
+}
+
+/// Covers agent-extensions / Mesh access methods follow the access store.
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn mesh_access_methods_follow_the_access_store() {
+    const ACCESS: [&str; 6] = [
+        "querymt/mesh/providerAccountUsage",
+        "querymt/mesh/getPeerAccess",
+        "querymt/mesh/setPeerAccess",
+        "querymt/mesh/clearPeerAccess",
+        "querymt/mesh/setPeerQuota",
+        "querymt/mesh/resetPeerQuota",
+    ];
+    let case = Case::new(State {
+        workspace: false,
+        profiles: false,
+    })
+    .await;
+    let report = case.report().await;
+    let methods = names(&report, "methods");
+    assert!(ACCESS.iter().all(|a| !methods.iter().any(|m| m == a)));
+    assert!(
+        !names(&report, "notifications")
+            .iter()
+            .any(|n| n == "querymt/mesh/peerAccessChanged")
+    );
+    assert!(report.get("mesh_access_version").is_none());
+
+    let (case, mesh) = case.with_lan_mesh().await;
+    let report = case.report().await;
+    let methods = names(&report, "methods");
+    assert!(ACCESS.iter().all(|a| methods.iter().any(|m| m == a)));
+    assert!(
+        names(&report, "notifications")
+            .iter()
+            .any(|n| n == "querymt/mesh/peerAccessChanged")
+    );
+    assert_eq!(report["mesh_access_version"], 1);
+    mesh.as_mesh_handle().shutdown().await;
+}
+
+/// Stop-gap until the golden test of task 3.5 (`report_is_otherwise_unchanged`):
+/// since task 3.4 the report is built from the router and the extensions'
+/// `report` contributions, so `router_lists_what_the_report_lists` compares
+/// nothing any more. In the four states without a running mesh of this
+/// build (`a` with the mesh feature, `c` without), every field but the two
+/// lists equals the baseline of task 1.4, and the lists differ, as sets, only
+/// by the differences 3.5 accepts: the eight worktree methods (with a
+/// workspace service) and `querymt/updatePlugins` (with the plugin loaders).
+/// Remove it when 3.5 lands.
+#[tokio::test]
+async fn report_differs_from_the_baseline_only_as_accepted() {
+    use std::collections::BTreeSet;
+    let build = if cfg!(feature = "remote") { "a" } else { "c" };
+    for (state_name, state) in State::ALL {
+        let case = Case::new(state).await;
+        let mut report = case.report().await;
+        let path = baseline_path(build, state_name);
+        let mut baseline: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("baseline file"))
+                .expect("baseline json");
+
+        let mut accepted: BTreeSet<String> = BTreeSet::new();
+        if state.workspace {
+            accepted.extend(
+                WORKTREE_METHODS
+                    .iter()
+                    .filter(|m| !matches!(**m, "handoff" | "merge"))
+                    .map(|m| format!("querymt/worktree/{m}")),
+            );
+        }
+        if cfg!(feature = "plugin-loaders") {
+            accepted.insert("querymt/updatePlugins".to_owned());
+        }
+
+        for list in ["methods", "notifications"] {
+            let now: BTreeSet<String> = names(&report, list).into_iter().collect();
+            let before: BTreeSet<String> = names(&baseline, list).into_iter().collect();
+            let removed: Vec<_> = before.difference(&now).collect();
+            assert!(
+                removed.is_empty(),
+                "{build}-{state_name} {list} lost {removed:?}"
+            );
+            let added: Vec<_> = now
+                .difference(&before)
+                .filter(|name| list == "notifications" || !accepted.contains(*name))
+                .collect();
+            assert!(
+                added.is_empty(),
+                "{build}-{state_name} {list} gained {added:?}"
+            );
+        }
+
+        for value in [&mut report, &mut baseline] {
+            let object = value.as_object_mut().expect("report object");
+            object.remove("methods");
+            object.remove("notifications");
+        }
+        assert_eq!(report, baseline, "{build}-{state_name}");
     }
 }
 

@@ -10,8 +10,8 @@
 //! the text and reads the session id the transport needs.
 //!
 //! The `when` predicates reproduce the conditions of
-//! `control/capabilities.rs` `get_capabilities`. A method that
-//! `get_capabilities` does not list has `when(never)` until task 3.4 lists it.
+//! `control/capabilities.rs` `get_capabilities`, which now lists what the
+//! router lists.
 
 use super::*;
 use crate::extension::{
@@ -69,6 +69,31 @@ impl From<ExtResponse> for RawReply {
     }
 }
 
+/// The state of the extensions that own some: the extension values, shared
+/// with the handle (see `LocalAgentHandle::feature_state`).
+pub(crate) struct FeatureState {
+    pub(crate) schedules: Arc<super::ext_schedules::Schedules>,
+    pub(crate) auth: Arc<super::ext_auth::Auth>,
+    pub(crate) models: Arc<super::ext_models::Models>,
+    pub(crate) recipes: Arc<super::ext_recipes::Recipes>,
+}
+
+impl FeatureState {
+    pub(crate) fn new(
+        model_inventory: crate::model_inventory::ModelInventory,
+        oauth_service: crate::auth::service::OAuthService,
+    ) -> Self {
+        Self {
+            schedules: Arc::new(super::ext_schedules::Schedules::new()),
+            auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
+            models: Arc::new(super::ext_models::Models::new(model_inventory)),
+            recipes: Arc::new(super::ext_recipes::Recipes::new()),
+        }
+    }
+}
+
+pub use super::ext_schedules::Schedules;
+
 /// A [`Method`] type and the function that serves it.
 macro_rules! served {
     ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident| $call:expr) => {
@@ -89,39 +114,35 @@ macro_rules! served {
     };
 }
 
-fn always(_: &LocalAgentHandle) -> bool {
+pub(super) fn always(_: &LocalAgentHandle) -> bool {
     true
 }
 
-fn never(_: &LocalAgentHandle) -> bool {
-    false
-}
-
-fn mesh_build(_: &LocalAgentHandle) -> bool {
+pub(super) fn mesh_build(_: &LocalAgentHandle) -> bool {
     cfg!(feature = "remote")
 }
 
-fn with_profiles(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_profiles(h: &LocalAgentHandle) -> bool {
     h.profiles().is_some()
 }
 
-fn with_profiles_or_mesh(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_profiles_or_mesh(h: &LocalAgentHandle) -> bool {
     h.profiles().is_some() || h.has_mesh_access_store()
 }
 
-fn with_workspace_service(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_workspace_service(h: &LocalAgentHandle) -> bool {
     h.config.workspace_service().is_some()
 }
 
-fn with_session_lifecycle(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_session_lifecycle(h: &LocalAgentHandle) -> bool {
     h.supports_session_lifecycle_contract()
 }
 
-fn with_session_pins(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_session_pins(h: &LocalAgentHandle) -> bool {
     h.config.provider.history_store().supports_session_pins()
 }
 
-fn with_session_naming(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_session_naming(h: &LocalAgentHandle) -> bool {
     h.config.provider.history_store().supports_session_naming()
 }
 
@@ -134,6 +155,71 @@ macro_rules! extension_value {
         }
     };
 }
+
+/// An extension notification type. The payload is open: senders still go
+/// through `notify_all_clients`, and registering the type is what lists it.
+macro_rules! announced {
+    ($ty:ident, $name:expr) => {
+        pub(crate) struct $ty;
+
+        impl crate::extension::Notification for $ty {
+            const NAME: &'static str = $name;
+            type Payload = serde_json::Value;
+        }
+    };
+}
+
+announced!(InputState, crate::acp::shared::QMT_NOTIFICATION_INPUT_STATE);
+announced!(
+    RuntimeChanged,
+    crate::acp::shared::QMT_NOTIFICATION_RUNTIME_CHANGED
+);
+announced!(
+    SessionPlansChanged,
+    crate::acp::shared::QMT_NOTIFICATION_SESSION_PLANS_CHANGED
+);
+announced!(
+    McpAuthRequired,
+    crate::acp::shared::QMT_NOTIFICATION_MCP_AUTH_REQUIRED
+);
+announced!(
+    ToolsChanged,
+    crate::acp::shared::QMT_NOTIFICATION_TOOLS_CHANGED
+);
+announced!(
+    SessionPinsChanged,
+    crate::acp::shared::QMT_NOTIFICATION_SESSION_PINS_CHANGED
+);
+announced!(
+    MeshNodesChanged,
+    crate::acp::shared::QMT_NOTIFICATION_MESH_NODES_CHANGED
+);
+announced!(MeshJoined, crate::acp::shared::QMT_NOTIFICATION_MESH_JOINED);
+announced!(MeshLeft, crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT);
+announced!(
+    MeshPeerExpired,
+    crate::acp::shared::QMT_NOTIFICATION_MESH_PEER_EXPIRED
+);
+announced!(
+    MeshPeerAccessChanged,
+    crate::acp::shared::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED
+);
+announced!(
+    ModelsChanged,
+    crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+);
+announced!(
+    AgentsChanged,
+    crate::acp::shared::QMT_NOTIFICATION_AGENTS_CHANGED
+);
+announced!(
+    DelegationUpdate,
+    crate::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE
+);
+announced!(
+    DelegateModelsChanged,
+    crate::acp::shared::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
+);
 
 // ── core ──────────────────────────────────────────────────────────────────
 
@@ -318,6 +404,22 @@ impl Extension for Sessions {
             .when(with_session_pins);
         b.method::<SessionSetTitle, _, _>(&self, serve_session_set_title)
             .when(with_session_naming);
+        let _ = b.notification::<InputState>();
+        let _ = b.notification::<RuntimeChanged>();
+        let _ = b.notification::<SessionPlansChanged>();
+        let _ = b.notification::<McpAuthRequired>();
+        let _ = b.notification::<ToolsChanged>();
+        let _ = b.notification_when::<SessionPinsChanged>(with_session_pins);
+        b.report(|parts, rt| {
+            let features = &mut parts.features;
+            features.session_lifecycle = rt.supports_session_lifecycle_contract();
+            features.session_pins = with_session_pins(rt);
+            features.session_source_listing = true;
+            features.session_history_window = true;
+            features.session_tool_content = true;
+            features.session_mcp_replace = true;
+            features.steering = true;
+        });
         Ok(())
     }
 }
@@ -403,28 +505,28 @@ impl Extension for Worktree {
     }
 
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        // `get_capabilities` lists only handoff and merge, and only with a
-        // workspace service; the other eight are listed from task 3.4.
+        // The ten worktree methods are listed while the runtime manages
+        // worktrees (it has a workspace service).
         b.method::<WorktreeCreate, _, _>(&self, serve_worktree_create)
-            .when(never);
+            .when(with_workspace_service);
         b.method::<WorktreeHandoff, _, _>(&self, serve_worktree_handoff)
             .when(with_workspace_service);
         b.method::<WorktreeList, _, _>(&self, serve_worktree_list)
-            .when(never);
+            .when(with_workspace_service);
         b.method::<WorktreeStatus, _, _>(&self, serve_worktree_status)
-            .when(never);
+            .when(with_workspace_service);
         b.method::<WorktreeResult, _, _>(&self, serve_worktree_result)
-            .when(never);
+            .when(with_workspace_service);
         b.method::<WorktreePublish, _, _>(&self, serve_worktree_publish)
-            .when(never);
+            .when(with_workspace_service);
         b.method::<WorktreeMerge, _, _>(&self, serve_worktree_merge)
             .when(with_workspace_service);
         b.method::<WorktreeRemove, _, _>(&self, serve_worktree_remove)
-            .when(never);
+            .when(with_workspace_service);
         b.method::<WorktreeRecover, _, _>(&self, serve_worktree_recover)
-            .when(never);
+            .when(with_workspace_service);
         b.method::<WorktreeArchive, _, _>(&self, serve_worktree_archive)
-            .when(never);
+            .when(with_workspace_service);
         Ok(())
     }
 }
@@ -542,6 +644,37 @@ impl Extension for Mesh {
             .when(access);
         b.method::<MeshResetPeerQuota, _, _>(&self, serve_mesh_reset_peer_quota)
             .when(access);
+        let _ = b.notification::<MeshNodesChanged>();
+        let _ = b.notification::<MeshJoined>();
+        let _ = b.notification::<MeshLeft>();
+        let _ = b.notification::<MeshPeerExpired>();
+        let _ = b.notification_when::<MeshPeerAccessChanged>(access);
+        b.report(|parts, rt| {
+            #[cfg(feature = "remote")]
+            {
+                let mesh = rt.mesh();
+                let mesh_enabled = mesh.is_some();
+                if let Some(mesh) = mesh.as_ref() {
+                    parts.agent.kind = "mesh".to_string();
+                    parts.transport.mesh_transport = match mesh.transport_mode() {
+                        crate::agent::remote::MeshTransportMode::Lan => "lan",
+                        crate::agent::remote::MeshTransportMode::Iroh => "iroh",
+                        crate::agent::remote::MeshTransportMode::Composite => "multi",
+                    }
+                    .to_string();
+                    parts.features.mesh_invites =
+                        mesh.invite_store().is_some() && mesh.is_iroh_transport_internal();
+                }
+                parts.transport.mesh = mesh_enabled;
+                parts.features.mesh = mesh_enabled;
+                parts.features.mesh_leave_forget = mesh_enabled;
+                if rt.has_mesh_access_store() {
+                    parts.mesh_access_version = Some(1);
+                }
+            }
+            #[cfg(not(feature = "remote"))]
+            let _ = (parts, rt);
+        });
         Ok(())
     }
 }
@@ -597,291 +730,7 @@ impl Extension for RemoteSessions {
             .session_scoped(|p| p.session_id());
         b.method::<RemoteDismissSession, _, _>(&self, serve_remote_dismiss_session)
             .when(mesh_build);
-        Ok(())
-    }
-}
-
-// ── schedules ─────────────────────────────────────────────────────────────
-
-extension_value!(Schedules, "schedules");
-
-served!(
-    Schedules,
-    SchedulesCreate,
-    "querymt/schedules/create",
-    serve_schedules_create,
-    |h, req| h.handle_ext_schedule_create(req)
-);
-served!(
-    Schedules,
-    SchedulesList,
-    "querymt/schedules/list",
-    serve_schedules_list,
-    |h, req| h.handle_ext_schedule_list(req)
-);
-served!(
-    Schedules,
-    SchedulesGet,
-    "querymt/schedules/get",
-    serve_schedules_get,
-    |h, req| h.handle_ext_schedule_get(req)
-);
-served!(
-    Schedules,
-    SchedulesPause,
-    "querymt/schedules/pause",
-    serve_schedules_pause,
-    |h, req| h.handle_ext_schedule_pause(req)
-);
-served!(
-    Schedules,
-    SchedulesResume,
-    "querymt/schedules/resume",
-    serve_schedules_resume,
-    |h, req| h.handle_ext_schedule_resume(req)
-);
-served!(
-    Schedules,
-    SchedulesTrigger,
-    "querymt/schedules/trigger",
-    serve_schedules_trigger,
-    |h, req| h.handle_ext_schedule_trigger(req)
-);
-served!(
-    Schedules,
-    SchedulesDelete,
-    "querymt/schedules/delete",
-    serve_schedules_delete,
-    |h, req| h.handle_ext_schedule_delete(req)
-);
-
-impl Extension for Schedules {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        b.method::<SchedulesCreate, _, _>(&self, serve_schedules_create)
-            .when(always);
-        b.method::<SchedulesList, _, _>(&self, serve_schedules_list)
-            .when(always);
-        b.method::<SchedulesGet, _, _>(&self, serve_schedules_get)
-            .when(always);
-        b.method::<SchedulesPause, _, _>(&self, serve_schedules_pause)
-            .when(always);
-        b.method::<SchedulesResume, _, _>(&self, serve_schedules_resume)
-            .when(always);
-        b.method::<SchedulesTrigger, _, _>(&self, serve_schedules_trigger)
-            .when(always);
-        b.method::<SchedulesDelete, _, _>(&self, serve_schedules_delete)
-            .when(always);
-        Ok(())
-    }
-}
-
-// ── auth ──────────────────────────────────────────────────────────────────
-
-extension_value!(Auth, "auth");
-
-served!(
-    Auth,
-    AuthStatus,
-    "querymt/auth/status",
-    serve_auth_status,
-    |h, req| h.handle_ext_auth_status(req)
-);
-served!(
-    Auth,
-    AuthStart,
-    "querymt/auth/start",
-    serve_auth_start,
-    |h, req| h.handle_ext_auth_start(req)
-);
-served!(
-    Auth,
-    AuthComplete,
-    "querymt/auth/complete",
-    serve_auth_complete,
-    |h, req| h.handle_ext_auth_complete(req)
-);
-served!(
-    Auth,
-    AuthLogout,
-    "querymt/auth/logout",
-    serve_auth_logout,
-    |h, req| h.handle_ext_auth_logout(req)
-);
-served!(
-    Auth,
-    AuthSetApiToken,
-    "querymt/auth/setApiToken",
-    serve_auth_set_api_token,
-    |h, req| h.handle_ext_auth_set_api_token(req)
-);
-served!(
-    Auth,
-    AuthClearApiToken,
-    "querymt/auth/clearApiToken",
-    serve_auth_clear_api_token,
-    |h, req| h.handle_ext_auth_clear_api_token(req)
-);
-served!(
-    Auth,
-    AuthSetMethod,
-    "querymt/auth/setMethod",
-    serve_auth_set_method,
-    |h, req| h.handle_ext_auth_set_method(req)
-);
-served!(
-    Auth,
-    AuthAccount,
-    "querymt/auth/account",
-    serve_auth_account,
-    |h, req| h.handle_ext_auth_account(req)
-);
-
-impl Extension for Auth {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        b.method::<AuthStatus, _, _>(&self, serve_auth_status)
-            .when(always);
-        b.method::<AuthStart, _, _>(&self, serve_auth_start)
-            .when(always);
-        b.method::<AuthComplete, _, _>(&self, serve_auth_complete)
-            .when(always);
-        b.method::<AuthLogout, _, _>(&self, serve_auth_logout)
-            .when(always);
-        b.method::<AuthSetApiToken, _, _>(&self, serve_auth_set_api_token)
-            .when(always);
-        b.method::<AuthClearApiToken, _, _>(&self, serve_auth_clear_api_token)
-            .when(always);
-        b.method::<AuthSetMethod, _, _>(&self, serve_auth_set_method)
-            .when(always);
-        b.method::<AuthAccount, _, _>(&self, serve_auth_account)
-            .when(always);
-        Ok(())
-    }
-}
-
-// ── models ────────────────────────────────────────────────────────────────
-
-extension_value!(Models, "models");
-
-served!(
-    Models,
-    ModelsList,
-    "querymt/models",
-    serve_models,
-    |h, req| h.handle_ext_models()
-);
-served!(
-    Models,
-    RefreshModels,
-    "querymt/refreshModels",
-    serve_refresh_models,
-    |h, req| h.handle_ext_refresh_models(req)
-);
-served!(
-    Models,
-    ModelInfo,
-    "querymt/modelInfo",
-    serve_model_info,
-    |h, req| h.handle_ext_model_info(req)
-);
-
-impl Extension for Models {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        b.method::<ModelsList, _, _>(&self, serve_models)
-            .when(always);
-        b.method::<RefreshModels, _, _>(&self, serve_refresh_models)
-            .when(always);
-        b.method::<ModelInfo, _, _>(&self, serve_model_info)
-            .when(always);
-        Ok(())
-    }
-}
-
-// ── recipes ───────────────────────────────────────────────────────────────
-
-extension_value!(Recipes, "recipes");
-
-served!(
-    Recipes,
-    RecipesPreview,
-    "querymt/recipes/preview",
-    serve_recipes_preview,
-    |h, req| h.handle_ext_recipes_preview(req)
-);
-served!(
-    Recipes,
-    RecipesAdd,
-    "querymt/recipes/add",
-    serve_recipes_add,
-    |h, req| h.handle_ext_recipes_add(req)
-);
-served!(
-    Recipes,
-    RecipesGet,
-    "querymt/recipes/get",
-    serve_recipes_get,
-    |h, req| h.handle_ext_recipes_get(req)
-);
-served!(
-    Recipes,
-    RecipesTrustProvider,
-    "querymt/recipes/trustProvider",
-    serve_recipes_trust_provider,
-    |h, req| h.handle_ext_recipes_trust_provider(req)
-);
-served!(
-    Recipes,
-    RecipesRemove,
-    "querymt/recipes/remove",
-    serve_recipes_remove,
-    |h, req| h.handle_ext_recipes_remove(req)
-);
-served!(
-    Recipes,
-    RecipesDownload,
-    "querymt/recipes/download",
-    serve_recipes_download,
-    |h, req| h.handle_ext_recipes_download(req)
-);
-served!(
-    Recipes,
-    RecipesCancelDownload,
-    "querymt/recipes/cancelDownload",
-    serve_recipes_cancel_download,
-    |h, req| h.handle_ext_recipes_cancel_download(req)
-);
-
-impl Extension for Recipes {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        b.method::<RecipesPreview, _, _>(&self, serve_recipes_preview)
-            .when(always);
-        b.method::<RecipesAdd, _, _>(&self, serve_recipes_add)
-            .when(always);
-        b.method::<RecipesRemove, _, _>(&self, serve_recipes_remove)
-            .when(always);
-        b.method::<RecipesGet, _, _>(&self, serve_recipes_get)
-            .when(always);
-        b.method::<RecipesTrustProvider, _, _>(&self, serve_recipes_trust_provider)
-            .when(always);
-        b.method::<RecipesDownload, _, _>(&self, serve_recipes_download)
-            .when(always);
-        b.method::<RecipesCancelDownload, _, _>(&self, serve_recipes_cancel_download)
-            .when(always);
+        b.report(|parts, _| parts.features.remote_sessions = cfg!(feature = "remote"));
         Ok(())
     }
 }
@@ -924,6 +773,8 @@ impl Extension for Roster {
             .when(always);
         b.method::<AgentsRemove, _, _>(&self, serve_agents_remove)
             .when(always);
+        let _ = b.notification::<AgentsChanged>();
+        let _ = b.notification::<DelegationUpdate>();
         Ok(())
     }
 }
@@ -997,32 +848,9 @@ impl Extension for Profiles {
             .when(with_profiles_or_mesh)
             .session_scoped(|p| p.session_id());
         // The `SessionHost` of the profile host (design D3).
+        let _ = b.notification_when::<DelegateModelsChanged>(with_profiles_or_mesh);
+        b.report(|parts, rt| parts.features.profiles = rt.profiles().is_some());
         b.ports().session_host(self.session_host.clone());
-        Ok(())
-    }
-}
-
-// ── plugins ───────────────────────────────────────────────────────────────
-
-extension_value!(Plugins, "plugins");
-
-served!(
-    Plugins,
-    UpdatePlugins,
-    "querymt/updatePlugins",
-    serve_update_plugins,
-    |h, req| h.handle_ext_update_plugins()
-);
-
-impl Extension for Plugins {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        // Not listed by `get_capabilities` until task 3.4.
-        b.method::<UpdatePlugins, _, _>(&self, serve_update_plugins)
-            .when(never);
         Ok(())
     }
 }
@@ -1177,6 +1005,7 @@ impl LocalAgentHandle {
         profiles: &ProfileRuntimeSlot,
         registry: &Arc<Mutex<crate::agent::session_registry::SessionRegistry>>,
         config: &Arc<crate::agent::agent_config::AgentConfig>,
+        state: &FeatureState,
     ) -> InstalledExtensions {
         let mut builder = AgentRuntimeBuilder::new();
         let profile_host = Arc::new(ProfileSessionHost {
@@ -1193,16 +1022,17 @@ impl LocalAgentHandle {
             Arc::new(Worktree),
             Arc::new(Mesh),
             Arc::new(RemoteSessions),
-            Arc::new(Schedules),
-            Arc::new(Auth),
-            Arc::new(Models),
-            Arc::new(Recipes),
+            state.schedules.clone(),
+            state.auth.clone(),
+            state.models.clone(),
+            state.recipes.clone(),
             Arc::new(Roster),
             Arc::new(Profiles {
                 session_host: profile_host,
             }),
-            Arc::new(Plugins),
+            Arc::new(super::ext_plugins::Plugins),
             Arc::new(Hosts { member_host }),
+            Arc::new(crate::acp::extension::Acp),
         ];
         for extension in installs {
             builder
@@ -1321,5 +1151,175 @@ mod tests {
         assert!(!materialized, "a stored session has no actor yet");
         let members = &agent.handle.ports().session_hosts()[1];
         assert!(members.resolve(&session_id).await.unwrap().is_none());
+    }
+
+    /// Covers agent-extensions / Plugin update method is listed.
+    #[tokio::test]
+    async fn plugin_update_method_is_listed() {
+        let agent = TestAgent::new().await;
+        let listed = agent.handle.listed_extension_methods();
+        let report = crate::control::capabilities::get_capabilities(&agent.handle);
+        let expected = cfg!(feature = "plugin-loaders");
+        assert_eq!(listed.contains(&"querymt/updatePlugins"), expected);
+        assert_eq!(
+            report.methods.iter().any(|m| m == "querymt/updatePlugins"),
+            expected
+        );
+    }
+
+    /// Covers agent-extensions / Scheduler lease held by another process:
+    /// the runtime starts without a scheduler, and the schedule methods answer
+    /// as they did before the scheduler was an extension.
+    #[tokio::test]
+    async fn scheduler_lease_held_by_another_process() {
+        let agent = TestAgent::new().await;
+        let repo = agent
+            .handle
+            .config
+            .schedule_repository
+            .clone()
+            .expect("the test storage has a schedule repository");
+        assert!(
+            repo.try_acquire_scheduler_lease("another-process", 600)
+                .await
+                .unwrap()
+        );
+
+        assert!(
+            !agent
+                .handle
+                .schedules()
+                .start_scheduler(&agent.handle)
+                .await
+        );
+        assert!(agent.handle.schedules().scheduler().is_none());
+
+        // Listing answers an empty list: no scheduler means no schedules.
+        let listed = call(&agent, "querymt/schedules/list")
+            .await
+            .expect("list answers");
+        assert_eq!(listed["schedules"], serde_json::json!([]));
+        // A schedule cannot be created without a scheduler.
+        let params = RawValue::from_string(
+            serde_json::json!({
+                "session_id": "no-such-session",
+                "prompt": "p",
+                "trigger": {"type": "interval", "seconds": 60},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let error = agent
+            .handle
+            .ext_method(ExtRequest::new(
+                "querymt/schedules/create",
+                Arc::from(params),
+            ))
+            .await
+            .expect_err("no session, no scheduler");
+        assert_ne!(error.code, Error::method_not_found().code);
+    }
+
+    /// The invalid-params answer of every method whose state moved behind its
+    /// extension (task 3.2) is the one its handler gave before: invalid-params
+    /// with `{"error": <serde message>}`, except `querymt/modelInfo`, which
+    /// answers the serialization error, and `querymt/auth/status`, which
+    /// never rejected its parameters.
+    #[tokio::test]
+    async fn moved_methods_keep_their_invalid_params_answer() {
+        let agent = TestAgent::new().await;
+        let send = |method: &'static str, params: &'static str| {
+            let agent = &agent;
+            async move {
+                agent
+                    .handle
+                    .ext_method(ExtRequest::new(
+                        method,
+                        Arc::from(RawValue::from_string(params.into()).unwrap()),
+                    ))
+                    .await
+            }
+        };
+
+        // A number is valid JSON and fits no parameter struct. The message
+        // names the struct, so each keeps the name it had in its handler.
+        for (method, name) in [
+            ("querymt/schedules/create", "CreateScheduleControlRequest"),
+            ("querymt/schedules/list", "ListSchedulesControlRequest"),
+            ("querymt/schedules/get", "GetScheduleControlRequest"),
+            ("querymt/schedules/pause", "ScheduleActionControlRequest"),
+            ("querymt/schedules/resume", "ScheduleActionControlRequest"),
+            ("querymt/schedules/trigger", "ScheduleActionControlRequest"),
+            ("querymt/schedules/delete", "ScheduleActionControlRequest"),
+            ("querymt/auth/start", "StartReq"),
+            ("querymt/auth/complete", "CompleteReq"),
+            ("querymt/auth/logout", "LogoutReq"),
+            ("querymt/auth/setApiToken", "SetApiTokenReq"),
+            ("querymt/auth/clearApiToken", "ClearApiTokenReq"),
+            ("querymt/auth/setMethod", "SetMethodReq"),
+            ("querymt/auth/account", "AccountReq"),
+            ("querymt/refreshModels", "RefreshReq"),
+            ("querymt/recipes/preview", "ReferenceParams"),
+            ("querymt/recipes/add", "AddParams"),
+            ("querymt/recipes/trustProvider", "TrustParams"),
+            ("querymt/recipes/get", "IdParams"),
+            ("querymt/recipes/remove", "IdParams"),
+            ("querymt/recipes/download", "IdParams"),
+            ("querymt/recipes/cancelDownload", "IdParams"),
+        ] {
+            let error = send(method, "5").await.expect_err(method);
+            assert_eq!(error.code, Error::invalid_params().code, "{method}");
+            let data = error.data.as_ref().expect(method);
+            assert_eq!(
+                data["error"],
+                format!("invalid type: integer `5`, expected struct {name} at line 1 column 1"),
+                "{method}"
+            );
+            assert_eq!(data.as_object().unwrap().len(), 1, "{method}: {data}");
+        }
+
+        let error = send("querymt/modelInfo", "5").await.expect_err("modelInfo");
+        let expected = Error::from(crate::error::AgentError::Serialization(
+            "invalid type: integer `5`, expected struct ModelInfoRequest at line 1 column 1".into(),
+        ));
+        assert_eq!(error.code, expected.code);
+        assert_eq!(error.message, expected.message);
+
+        // `status` reads its parameters leniently: any that do not fit mean
+        // "no filter".
+        for params in ["5", "[1]", r#"{"provider": 5}"#, "null", "{}"] {
+            send("querymt/auth/status", params)
+                .await
+                .unwrap_or_else(|error| panic!("status with {params}: {error:?}"));
+        }
+    }
+
+    /// Covers agent-extensions / Recovery method called outside a client
+    /// connection: through the Rust API, without connection state, the two
+    /// methods answer the denial of a connection without recovery support and
+    /// not method-not-found.
+    #[tokio::test]
+    async fn recovery_method_called_outside_a_client_connection() {
+        use crate::control::elicitation_recovery::{
+            ELICITATION_RECOVERY_ATTACH_METHOD, ELICITATION_RECOVERY_DENIED_CODE,
+            ELICITATION_RECOVERY_LIST_PENDING_METHOD, ElicitationRecoveryDenialReason,
+            elicitation_recovery_denied,
+        };
+        let agent = TestAgent::new().await;
+        let denied =
+            elicitation_recovery_denied(ElicitationRecoveryDenialReason::InsecureTransport);
+        for method in [
+            ELICITATION_RECOVERY_LIST_PENDING_METHOD,
+            ELICITATION_RECOVERY_ATTACH_METHOD,
+        ] {
+            let error = call(&agent, method).await.expect_err(method);
+            assert_eq!(
+                i32::from(error.code),
+                ELICITATION_RECOVERY_DENIED_CODE,
+                "{method}"
+            );
+            assert_ne!(error.code, Error::method_not_found().code, "{method}");
+            assert_eq!(error.data, denied.data, "{method}");
+        }
     }
 }

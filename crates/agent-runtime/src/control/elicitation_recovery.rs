@@ -6,12 +6,11 @@ use std::sync::{Arc, Weak};
 use tokio::sync::Mutex;
 use typeshare::typeshare;
 
-pub const ELICITATION_RECOVERY_VERSION: u32 = 1;
-pub const ELICITATION_RECOVERY_AUTHORITY_NOTIFICATION: &str =
-    "querymt/elicitation/recoveryAuthority";
-pub const ELICITATION_RECOVERY_LIST_PENDING_METHOD: &str =
-    "querymt/elicitation/listPendingSessions";
-pub const ELICITATION_RECOVERY_ATTACH_METHOD: &str = "querymt/elicitation/attachSession";
+pub use querymt_agent_protocol_types::capabilities::{
+    ELICITATION_RECOVERY_ATTACH_METHOD, ELICITATION_RECOVERY_AUTHORITY_NOTIFICATION,
+    ELICITATION_RECOVERY_LIST_PENDING_METHOD, ELICITATION_RECOVERY_VERSION,
+    ElicitationRecoveryCapability,
+};
 pub const ELICITATION_RECOVERY_VALIDATION_FAILED_NOTIFICATION: &str =
     "querymt/elicitation/validationFailed";
 pub const ELICITATION_RECOVERY_COMPLETED_NOTIFICATION: &str = "querymt/elicitation/completed";
@@ -474,27 +473,6 @@ fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
         .zip(right)
         .fold(0u8, |difference, (left, right)| difference | (left ^ right))
         == 0
-}
-
-/// Advertised only when the agent has the complete recovery implementation enabled.
-#[typeshare]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ElicitationRecoveryCapability {
-    pub version: u32,
-    pub authority_notification: String,
-    pub list_pending_method: String,
-    pub attach_method: String,
-}
-
-impl Default for ElicitationRecoveryCapability {
-    fn default() -> Self {
-        Self {
-            version: ELICITATION_RECOVERY_VERSION,
-            authority_notification: ELICITATION_RECOVERY_AUTHORITY_NOTIFICATION.to_string(),
-            list_pending_method: ELICITATION_RECOVERY_LIST_PENDING_METHOD.to_string(),
-            attach_method: ELICITATION_RECOVERY_ATTACH_METHOD.to_string(),
-        }
-    }
 }
 
 /// Sent only on the protected connection that originally received the question.

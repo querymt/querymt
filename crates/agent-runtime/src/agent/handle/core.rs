@@ -183,11 +183,8 @@ impl LocalAgentHandle {
             mesh_join_gates: Default::default(),
             #[cfg(feature = "remote")]
             attachment_watch_started: Default::default(),
-            model_inventory,
-            recipe_downloads: Arc::default(),
-            oauth_service,
+            feature_state: super::ext_methods::FeatureState::new(model_inventory, oauth_service),
             profiles,
-            scheduler_handle: Arc::new(parking_lot::Mutex::new(None)),
             delegation_service: parking_lot::Mutex::new(None),
             admin_cancels: Default::default(),
             delegation_holds: Default::default(),
@@ -820,48 +817,23 @@ impl LocalAgentHandle {
         self.config.emit_event(session_id, kind);
     }
 
-    /// Start the scheduler actor if a schedule repository is configured.
-    ///
-    /// This should be called after construction, during agent startup.
-    /// Returns `true` if the scheduler was started (lease acquired).
-    /// Returns `false` if no schedule repository is configured or the lease
-    /// was not acquired (another scheduler is active).
-    pub async fn start_scheduler(&self) -> bool {
-        let schedule_repo = match &self.config.schedule_repository {
-            Some(repo) => repo.clone(),
-            None => {
-                log::debug!(
-                    "LocalAgentHandle: no schedule repository configured, skipping scheduler"
-                );
-                return false;
-            }
-        };
-
-        let handle = crate::scheduler::SchedulerActor::spawn(
-            schedule_repo,
-            self.config.provider.history_store(),
-            self.registry.clone(),
-            self.config.clone(),
-            crate::scheduler::SchedulerConfig::default(),
-        )
-        .await;
-
-        match handle {
-            Some(h) => {
-                *self.scheduler_handle.lock() = Some(h);
-                log::info!("LocalAgentHandle: scheduler started");
-                true
-            }
-            None => {
-                log::info!("LocalAgentHandle: scheduler not started (lease not acquired)");
-                false
-            }
-        }
+    /// The model inventory: non-blocking snapshot reads and background
+    /// refresh. The canonical API for model listing and cache management.
+    /// Its state belongs to the `Models` extension.
+    pub fn model_inventory(&self) -> &crate::model_inventory::ModelInventory {
+        self.feature_state.models.inventory()
     }
 
-    /// Get a reference to the scheduler handle, if the scheduler is running.
-    pub fn scheduler(&self) -> Option<crate::scheduler::SchedulerHandle> {
-        self.scheduler_handle.lock().clone()
+    /// The shared OAuth service for all auth operations across UI and ACP
+    /// transports. Its state belongs to the `Auth` extension.
+    pub fn oauth_service(&self) -> &crate::auth::service::OAuthService {
+        self.feature_state.auth.oauth()
+    }
+
+    /// The scheduler extension: the scheduler actor slot and the schedule
+    /// management API (`start`, `list_schedules`, `trigger_schedule_now`, ...).
+    pub fn schedules(&self) -> &Arc<super::ext_methods::Schedules> {
+        &self.feature_state.schedules
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -921,31 +893,6 @@ impl LocalAgentHandle {
             }
         }
         service.orchestrator.cancel_active_delegations().await;
-    }
-
-    #[doc(hidden)]
-    pub fn clear_scheduler_handle(&self) {
-        *self.scheduler_handle.lock() = None;
-    }
-
-    pub(super) fn scheduler_unavailable_error() -> agent_client_protocol::Error {
-        agent_client_protocol::Error::internal_error().data("Scheduler unavailable".to_string())
-    }
-
-    pub(super) fn is_actor_not_running_error(error_message: &str) -> bool {
-        error_message.contains("actor not running")
-    }
-
-    pub(super) async fn get_or_start_scheduler(&self) -> Option<crate::scheduler::SchedulerHandle> {
-        if let Some(scheduler) = self.scheduler() {
-            return Some(scheduler);
-        }
-
-        if self.start_scheduler().await {
-            return self.scheduler();
-        }
-
-        None
     }
 
     /// Create a new session with already-connected MCP peers.
@@ -1444,10 +1391,7 @@ impl LocalAgentHandle {
         )
         .await;
 
-        if let Some(scheduler) = self.scheduler() {
-            scheduler.request_shutdown();
-        }
-        self.clear_scheduler_handle();
+        self.schedules().request_shutdown();
 
         #[cfg(feature = "remote")]
         self.clear_mesh();
@@ -1543,7 +1487,11 @@ mod notify_all_clients_tests {
         let (tx, mut bridge) = tokio::sync::mpsc::channel(8);
         fixture.handle.set_bridge(ClientBridgeSender::new(tx)).await;
 
-        fixture.handle.model_inventory.refresh_snapshot(true).await;
+        fixture
+            .handle
+            .model_inventory()
+            .refresh_snapshot(true)
+            .await;
 
         let timeout = std::time::Duration::from_secs(5);
         let global = tokio::time::timeout(timeout, broadcast.recv())

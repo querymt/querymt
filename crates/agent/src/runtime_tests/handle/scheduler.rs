@@ -82,7 +82,7 @@ async fn test_querymt_remote_attach_session_missing_persisted_session_surfaces_e
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
         Some(mesh.clone()),
-        remote.handle.scheduler_handle.clone(),
+        remote.handle.schedules().slot().clone(),
     )
     .with_node_name("peer-alpha".to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
@@ -247,13 +247,18 @@ async fn test_querymt_schedule_ext_methods_local() {
 #[tokio::test]
 async fn test_list_schedules_returns_empty_when_scheduler_actor_stops() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.start_scheduler().await);
+    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
 
-    if let Some(scheduler) = f.handle.scheduler() {
+    if let Some(scheduler) = f.handle.schedules().scheduler() {
         scheduler.shutdown().await;
     }
 
-    let schedules = f.handle.list_schedules(None).await.expect("list_schedules");
+    let schedules = f
+        .handle
+        .schedules()
+        .list_schedules(&f.handle, None)
+        .await
+        .expect("list_schedules");
     assert!(schedules.is_empty());
 }
 
@@ -287,15 +292,16 @@ async fn test_querymt_schedule_get_missing_returns_not_found() {
 #[tokio::test]
 async fn test_get_schedule_returns_none_when_scheduler_actor_stops() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.start_scheduler().await);
+    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
 
-    if let Some(scheduler) = f.handle.scheduler() {
+    if let Some(scheduler) = f.handle.schedules().scheduler() {
         scheduler.shutdown().await;
     }
 
     let schedule = f
         .handle
-        .get_schedule("missing-schedule")
+        .schedules()
+        .get_schedule(&f.handle, "missing-schedule")
         .await
         .expect("get_schedule");
     assert!(schedule.is_none());
@@ -304,15 +310,19 @@ async fn test_get_schedule_returns_none_when_scheduler_actor_stops() {
 #[tokio::test]
 async fn test_trigger_schedule_now_recovers_from_stopped_scheduler_actor() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.start_scheduler().await);
+    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
 
-    if let Some(scheduler) = f.handle.scheduler() {
+    if let Some(scheduler) = f.handle.schedules().scheduler() {
         scheduler.shutdown().await;
     }
 
     // Triggering a missing schedule should still succeed at the transport level
     // once the scheduler is recovered.
-    let result = f.handle.trigger_schedule_now("missing-schedule").await;
+    let result = f
+        .handle
+        .schedules()
+        .trigger_schedule_now(&f.handle, "missing-schedule")
+        .await;
     assert!(result.is_ok(), "{result:?}");
 }
 
@@ -327,13 +337,13 @@ async fn test_trigger_schedule_now_recovers_from_stopped_scheduler_actor() {
 #[tokio::test]
 async fn test_shutdown_stops_background_loops_promptly() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.start_scheduler().await);
+    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
 
     // Subscribe to events so we can emit one after shutdown
     let _rx = f.handle.subscribe_events();
 
     // Shut down the scheduler
-    if let Some(scheduler) = f.handle.scheduler() {
+    if let Some(scheduler) = f.handle.schedules().scheduler() {
         scheduler.shutdown().await;
     }
 
@@ -351,7 +361,7 @@ async fn test_shutdown_stops_background_loops_promptly() {
     // We can't directly observe the absence of a log warning in a unit test,
     // but we verify the scheduler actor is truly dead by confirming that
     // metrics() returns the default (the ask fails and returns default).
-    if let Some(scheduler) = f.handle.scheduler() {
+    if let Some(scheduler) = f.handle.schedules().scheduler() {
         let metrics = scheduler.metrics().await;
         // If the actor is stopped, metrics() returns Default via unwrap_or_default.
         // A fresh default has fires_total == 0, which is fine — the point is
@@ -361,9 +371,9 @@ async fn test_shutdown_stops_background_loops_promptly() {
 
     // The real assertion: we can immediately start a new scheduler without
     // the old background loops interfering with lease acquisition.
-    f.handle.clear_scheduler_handle();
+    f.handle.schedules().clear_scheduler_handle();
     assert!(
-        f.handle.start_scheduler().await,
+        f.handle.schedules().start_scheduler(&f.handle).await,
         "new scheduler must acquire lease immediately after shutdown — \
          old background loops must not interfere"
     );
@@ -384,22 +394,22 @@ async fn test_shutdown_releases_lease_for_immediate_reacquisition() {
     // first scheduler's renewal loop would still hold (or contest) the lease.
     for i in 0..3 {
         assert!(
-            f.handle.start_scheduler().await,
+            f.handle.schedules().start_scheduler(&f.handle).await,
             "scheduler start #{} should acquire lease",
             i + 1
         );
 
-        if let Some(scheduler) = f.handle.scheduler() {
+        if let Some(scheduler) = f.handle.schedules().scheduler() {
             scheduler.shutdown().await;
         }
-        f.handle.clear_scheduler_handle();
+        f.handle.schedules().clear_scheduler_handle();
 
         // No sleep between iterations — the old loops must already be dead
     }
 
     // Final start should also work
     assert!(
-        f.handle.start_scheduler().await,
+        f.handle.schedules().start_scheduler(&f.handle).await,
         "final scheduler start should acquire lease after rapid stop/start cycles"
     );
 }

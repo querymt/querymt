@@ -34,7 +34,7 @@ impl DotagentsExecutionTargetResolver for SingleAgentTargetResolver {
         };
         Some(DotagentsExecutionTarget::new(
             profile_id,
-            handle.scheduler().is_some(),
+            handle.schedules().scheduler().is_some(),
         ))
     }
 
@@ -44,7 +44,7 @@ impl DotagentsExecutionTargetResolver for SingleAgentTargetResolver {
         let runtime = profiles.runtime_for_profile(profile_id).await.ok()?;
         Some(DotagentsExecutionTarget::new(
             Some(profile_id.to_string()),
-            runtime.handle().scheduler().is_some(),
+            runtime.handle().schedules().scheduler().is_some(),
         ))
     }
 }
@@ -64,7 +64,8 @@ impl SchedulerStartupTrigger {
 impl DotagentsStartupTrigger for SchedulerStartupTrigger {
     async fn trigger_schedule(&self, schedule_public_id: &str) -> Result<(), String> {
         self.handle
-            .trigger_schedule_now(schedule_public_id)
+            .schedules()
+            .trigger_schedule_now(&self.handle, schedule_public_id)
             .await
             .map_err(|error| error.to_string())
     }

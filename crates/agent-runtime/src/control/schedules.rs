@@ -192,7 +192,9 @@ pub async fn create_schedule(
     }
 
     let schedule_public_id = agent
+        .schedules()
         .create_scheduled_task(
+            agent,
             &request.session_id,
             &request.prompt,
             request.trigger,
@@ -202,7 +204,8 @@ pub async fn create_schedule(
         )
         .await?;
     let schedule = agent
-        .get_schedule(&schedule_public_id)
+        .schedules()
+        .get_schedule(agent, &schedule_public_id)
         .await?
         .ok_or_else(|| {
             Error::internal_error().data(serde_json::json!({
@@ -247,7 +250,8 @@ pub async fn get_schedule(
     }
 
     let schedule = agent
-        .get_schedule(&request.schedule_public_id)
+        .schedules()
+        .get_schedule(agent, &request.schedule_public_id)
         .await?
         .ok_or_else(|| {
             Error::from(crate::error::AgentError::ScheduleNotFound {
@@ -279,7 +283,8 @@ pub async fn list_schedules(
     }
 
     let schedules = agent
-        .list_schedules(request.session_id.as_deref())
+        .schedules()
+        .list_schedules(agent, request.session_id.as_deref())
         .await?
         .into_iter()
         .map(|schedule| schedule_to_info(&schedule, None))
@@ -343,14 +348,30 @@ pub async fn schedule_action(
     }
 
     match action {
-        "pause" => agent.pause_schedule(&request.schedule_public_id).await?,
-        "resume" => agent.resume_schedule(&request.schedule_public_id).await?,
-        "trigger" => {
+        "pause" => {
             agent
-                .trigger_schedule_now(&request.schedule_public_id)
+                .schedules()
+                .pause_schedule(agent, &request.schedule_public_id)
                 .await?
         }
-        "delete" => agent.delete_schedule(&request.schedule_public_id).await?,
+        "resume" => {
+            agent
+                .schedules()
+                .resume_schedule(agent, &request.schedule_public_id)
+                .await?
+        }
+        "trigger" => {
+            agent
+                .schedules()
+                .trigger_schedule_now(agent, &request.schedule_public_id)
+                .await?
+        }
+        "delete" => {
+            agent
+                .schedules()
+                .delete_schedule(agent, &request.schedule_public_id)
+                .await?
+        }
         _ => return Err(Error::method_not_found()),
     }
 

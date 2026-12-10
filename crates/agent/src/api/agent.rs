@@ -1257,7 +1257,7 @@ impl AgentBuilder {
         });
 
         // Start the scheduler actor if the backend supports scheduling.
-        handle.start_scheduler().await;
+        handle.schedules().start_scheduler(&handle).await;
 
         let roster = handle
             .config

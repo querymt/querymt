@@ -357,7 +357,7 @@ async fn test_from_config_does_not_trigger_background_model_refresh() {
 
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let (_, meta) = f.handle.model_inventory.get_snapshot().await;
+    let (_, meta) = f.handle.model_inventory().get_snapshot().await;
     assert!(
         meta.local_updated_at.is_none(),
         "constructing a handle should not eagerly refresh models"
@@ -616,7 +616,7 @@ async fn node_discovery_does_not_trust_a_dht_name_for_another_peer() {
         remote_cfg.handle.config.clone(),
         remote_cfg.handle.registry.clone(),
         Some(mesh.clone()),
-        remote_cfg.handle.scheduler_handle.clone(),
+        remote_cfg.handle.schedules().slot().clone(),
     )
     .with_node_name("peer-alpha".to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);

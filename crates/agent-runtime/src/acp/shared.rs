@@ -4215,56 +4215,68 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     }
                 }
 
-                m if normalize_querymt_ext_method(m)
-                    == crate::control::elicitation_recovery::ELICITATION_RECOVERY_LIST_PENDING_METHOD =>
+                // The two elicitation-recovery methods are served by the ACP
+                // extension through the router; this connection's id and
+                // recovery registry go into the call's `TypeMap`.
+                m if matches!(
+                    normalize_querymt_ext_method(m),
+                    crate::control::elicitation_recovery::ELICITATION_RECOVERY_LIST_PENDING_METHOD
+                        | crate::control::elicitation_recovery::ELICITATION_RECOVERY_ATTACH_METHOD
+                ) =>
                 {
-                    let registry = context.elicitation_recovery.as_ref().ok_or_else(|| {
-                        crate::control::elicitation_recovery::elicitation_recovery_denied(
-                            crate::control::elicitation_recovery::ElicitationRecoveryDenialReason::InsecureTransport,
-                        )
-                    })?;
-                    let request = serde_json::from_value(req.params).map_err(|error| {
-                        Error::invalid_params().data(serde_json::json!({"error": error.to_string()}))
-                    })?;
-                    let local_agent = agent.as_any().downcast_ref::<AgentHandle>().ok_or_else(|| {
-                        Error::internal_error().data("Recovery requires a local agent")
-                    })?;
-                    registry
-                        .list_pending_sessions(conn_id, &request, local_agent)
-                        .await
-                        .and_then(|response| {
-                            serde_json::to_value(response).map_err(Error::into_internal_error)
-                        })
-                }
-
-                m if normalize_querymt_ext_method(m)
-                    == crate::control::elicitation_recovery::ELICITATION_RECOVERY_ATTACH_METHOD =>
-                {
-                    let registry = context.elicitation_recovery.as_ref().ok_or_else(|| {
-                        crate::control::elicitation_recovery::elicitation_recovery_denied(
-                            crate::control::elicitation_recovery::ElicitationRecoveryDenialReason::InsecureTransport,
-                        )
-                    })?;
-                    let request: crate::control::elicitation_recovery::AttachPendingElicitationSessionRequest =
-                        serde_json::from_value(req.params).map_err(|error| {
+                    let name = normalize_querymt_ext_method(m);
+                    let Some(local_agent) = agent.as_any().downcast_ref::<AgentHandle>() else {
+                        // A transport double, answered in the old order: a
+                        // connection without a registry is denied, then the
+                        // parameters are read, then there is no local agent.
+                        if context.elicitation_recovery.is_none() {
+                            return Err(crate::control::elicitation_recovery::elicitation_recovery_denied(
+                                crate::control::elicitation_recovery::ElicitationRecoveryDenialReason::InsecureTransport,
+                            ));
+                        }
+                        let invalid = |error: serde_json::Error| {
                             Error::invalid_params().data(serde_json::json!({"error": error.to_string()}))
-                        })?;
-                    let local_agent = agent.as_any().downcast_ref::<AgentHandle>().ok_or_else(|| {
-                        Error::internal_error().data("Recovery requires a local agent")
-                    })?;
-                    let response = registry
-                        .authorize_attach(conn_id, &request, local_agent)
+                        };
+                        if name == crate::control::elicitation_recovery::ELICITATION_RECOVERY_ATTACH_METHOD {
+                            serde_json::from_value::<crate::control::elicitation_recovery::AttachPendingElicitationSessionRequest>(req.params)
+                                .map_err(invalid)?;
+                        } else {
+                            serde_json::from_value::<crate::control::elicitation_recovery::ListPendingElicitationSessionsRequest>(req.params)
+                                .map_err(invalid)?;
+                        }
+                        return Err(Error::internal_error().data("Recovery requires a local agent"));
+                    };
+                    let mut extras = querymt_agent_core::type_map::TypeMap::new();
+                    if let Some(registry) = context.elicitation_recovery.clone() {
+                        extras.insert(crate::acp::extension::ConnectionId(conn_id.to_string()));
+                        extras.insert(registry);
+                    }
+                    let params = serde_json::value::to_raw_value(&req.params)
+                        .map_err(Error::into_internal_error)?;
+                    let response = local_agent
+                        .call_extension_method(name, &params, &extras)
                         .await?;
-                    attach_rpc_session(
-                        agent,
-                        session_owners,
-                        conn_id,
-                        &context,
-                        &request.session_id,
-                        true,
-                    )
-                    .await?;
-                    serde_json::to_value(response).map_err(Error::into_internal_error)
+                    if name
+                        == crate::control::elicitation_recovery::ELICITATION_RECOVERY_ATTACH_METHOD
+                    {
+                        // The handler authorized the attach, so the parameters
+                        // name the session to attach.
+                        let session_id = req
+                            .params
+                            .get("session_id")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default();
+                        attach_rpc_session(
+                            agent,
+                            session_owners,
+                            conn_id,
+                            &context,
+                            session_id,
+                            true,
+                        )
+                        .await?;
+                    }
+                    Ok(response)
                 }
 
                 // Forward QueryMT extension methods to the agent's ext_method handler.

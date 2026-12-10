@@ -14916,6 +14916,7 @@ dependencies = [
  "querymt",
  "querymt-agent-core",
  "querymt-agent-index",
+ "querymt-agent-protocol-types",
  "querymt-agent-runtime",
  "querymt-agent-services",
  "querymt-agent-sqlite",

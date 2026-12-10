@@ -1,15 +1,6 @@
 use super::utils::ext_json_response;
 use super::*;
 
-pub(super) const ACCESS_METHODS: [&str; 6] = [
-    "querymt/mesh/providerAccountUsage",
-    "querymt/mesh/getPeerAccess",
-    "querymt/mesh/setPeerAccess",
-    "querymt/mesh/clearPeerAccess",
-    "querymt/mesh/setPeerQuota",
-    "querymt/mesh/resetPeerQuota",
-];
-
 impl LocalAgentHandle {
     pub(super) async fn handle_ext_mesh_status(&self) -> Result<ExtResponse, Error> {
         ext_json_response(&crate::control::mesh::status(self).await)
@@ -509,7 +500,7 @@ mod access {
         use querymt_remote::mesh_ingress::{InboundAccess, PeerRequest};
 
         let notifications = handle.ext_notifications.clone();
-        let inventory = handle.model_inventory.clone();
+        let inventory = handle.model_inventory().clone();
         watchers::spawn(&store, actor, &inventory, &notifications, mesh);
         account_usage::register(router, actor, handle, store.clone());
 
@@ -928,7 +919,7 @@ mod access {
         };
         if req.method.as_ref() == "querymt/mesh/getPeerAccess" {
             let mut catalog = Vec::new();
-            for (provider_id, models) in local_catalog(&agent.model_inventory) {
+            for (provider_id, models) in local_catalog(agent.model_inventory()) {
                 catalog.push(MeshShareableProvider {
                     provider_id,
                     models: models
@@ -1043,7 +1034,7 @@ mod access {
                 .await
                 .unwrap();
 
-            let inventory = &handle.model_inventory;
+            let inventory = handle.model_inventory();
             tokio::time::timeout(deadline, inventory.ensure_local_refresh().await.wait())
                 .await
                 .expect("initial local catalog refresh");
@@ -1051,7 +1042,7 @@ mod access {
                 handle.config.clone(),
                 handle.registry.clone(),
                 Some(mesh.clone()),
-                handle.scheduler_handle.clone(),
+                handle.schedules().slot().clone(),
             ));
             let router = mesh.inbound_router();
             register_peer_access_read(router, store, &actor, &handle, mesh);
@@ -1154,7 +1145,7 @@ mod access {
                 handle.config.clone(),
                 handle.registry.clone(),
                 Some(mesh.clone()),
-                handle.scheduler_handle.clone(),
+                handle.schedules().slot().clone(),
             ));
             let router = mesh.inbound_router();
             register_peer_access_read(router, store.clone(), &actor, &handle, mesh);

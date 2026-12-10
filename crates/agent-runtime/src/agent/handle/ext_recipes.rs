@@ -1,4 +1,9 @@
-//! `querymt/recipes/*`: preview, add, get, remove, download and cancel a download.
+//! The recipes extension: `querymt/recipes/*` (preview, add, get, remove,
+//! download and cancel a download) and the state of the running download.
+//!
+//! The recipe service itself stays on `SessionProvider` until task 7.12.
+//! Every method has typed `Params`; malformed parameters answer invalid-params
+//! with `{"error": …}`, the router's default, as the handlers did.
 
 use std::sync::Arc;
 
@@ -7,19 +12,21 @@ use querymt_recipes::reference::{Reference, encode_link, resolve_remote};
 use querymt_recipes::store::{Source, StoreError};
 use serde_json::{Value, json};
 
-use super::utils::ext_json_response;
+use super::ext_methods::always;
+use super::utils::reply_value;
 use super::*;
 use crate::agent::recipe_downloads::DownloadContext;
 use crate::error::AgentError;
+use crate::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
 use crate::session::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
 
 #[derive(serde::Deserialize)]
-struct ReferenceParams {
+pub(crate) struct ReferenceParams {
     reference: String,
 }
 
 #[derive(serde::Deserialize)]
-struct AddParams {
+pub(crate) struct AddParams {
     reference: String,
     digest: String,
     #[serde(default)]
@@ -27,20 +34,15 @@ struct AddParams {
 }
 
 #[derive(serde::Deserialize)]
-struct TrustParams {
+pub(crate) struct TrustParams {
     artifact: String,
     #[serde(default)]
     confirm: bool,
 }
 
 #[derive(serde::Deserialize)]
-struct IdParams {
+pub(crate) struct IdParams {
     id: String,
-}
-
-fn params<T: serde::de::DeserializeOwned>(req: &ExtRequest) -> Result<T, Error> {
-    serde_json::from_str(req.params.get())
-        .map_err(|e| Error::invalid_params().data(json!({"error": e.to_string()})))
 }
 
 fn rejected(message: impl Into<String>, data: Value) -> Error {
@@ -115,284 +117,362 @@ fn recipe_json(recipe: &Recipe) -> Value {
     })
 }
 
-impl LocalAgentHandle {
-    fn recipe_service(&self) -> Result<Arc<RecipeService>, Error> {
-        self.config.provider.recipes().ok_or_else(|| {
-            rejected(
-                "recipes are not available on this agent",
-                json!({"error": "recipes_unavailable"}),
-            )
-        })
-    }
+/// The recipes extension. Owns the running recipe download, if any (one per
+/// agent).
+pub struct Recipes {
+    downloads: Arc<crate::agent::recipe_downloads::RecipeDownloads>,
+}
 
-    fn download_context(&self, service: Arc<RecipeService>) -> DownloadContext {
-        DownloadContext {
-            service,
-            plugins: self.config.provider.plugin_registry(),
-            notifier: self.client_notifier(),
-            inventory: self.model_inventory.clone(),
+impl Recipes {
+    pub(crate) const ID: ExtensionId = ExtensionId::new("recipes");
+
+    pub(crate) fn new() -> Self {
+        Self {
+            downloads: Arc::default(),
         }
     }
+}
 
-    /// The recipe a reference names, and where it comes from.
-    async fn resolve_recipe_reference(
-        &self,
-        service: &RecipeService,
-        reference: &str,
-    ) -> Result<(Recipe, String), Error> {
-        let reference = Reference::parse(reference).map_err(|e| invalid(&e))?;
-        match resolve_remote(service.transport().as_ref(), &reference)
-            .await
-            .map_err(|e| invalid(&e))?
-        {
-            Some(fetched) => Ok((fetched.recipe, fetched.origin)),
-            None => {
-                let Reference::Id(id) = reference else {
-                    unreachable!("only an id is not remote")
-                };
-                let snapshot = service.snapshot();
-                let found = snapshot.set.find(&id).map_err(|e| invalid(&e))?;
-                let origin = match found.source {
-                    Source::Saved => "saved".to_string(),
-                    Source::Catalog(name) => format!("catalog:{name}"),
-                };
-                Ok((found.recipe.clone(), origin))
-            }
+/// `querymt/recipes/downloadProgress`: the state of the running download.
+pub(crate) struct DownloadProgress;
+
+impl crate::extension::Notification for DownloadProgress {
+    const NAME: &'static str = crate::agent::recipe_downloads::DOWNLOAD_PROGRESS_METHOD;
+    type Payload = crate::agent::recipe_downloads::RecipeDownloadProgress;
+}
+
+macro_rules! recipe_method {
+    ($method:ident, $name:literal, $params:ty) => {
+        pub(crate) struct $method;
+
+        impl Method for $method {
+            const NAME: &'static str = $name;
+            type Params = $params;
+            type Reply = Value;
         }
+    };
+}
+
+recipe_method!(RecipesPreview, "querymt/recipes/preview", ReferenceParams);
+recipe_method!(RecipesAdd, "querymt/recipes/add", AddParams);
+recipe_method!(
+    RecipesTrustProvider,
+    "querymt/recipes/trustProvider",
+    TrustParams
+);
+recipe_method!(RecipesGet, "querymt/recipes/get", IdParams);
+recipe_method!(RecipesRemove, "querymt/recipes/remove", IdParams);
+recipe_method!(RecipesDownload, "querymt/recipes/download", IdParams);
+recipe_method!(
+    RecipesCancelDownload,
+    "querymt/recipes/cancelDownload",
+    IdParams
+);
+
+fn recipe_service(h: &LocalAgentHandle) -> Result<Arc<RecipeService>, Error> {
+    h.config.provider.recipes().ok_or_else(|| {
+        rejected(
+            "recipes are not available on this agent",
+            json!({"error": "recipes_unavailable"}),
+        )
+    })
+}
+
+fn download_context(h: &LocalAgentHandle, service: Arc<RecipeService>) -> DownloadContext {
+    DownloadContext {
+        service,
+        plugins: h.config.provider.plugin_registry(),
+        notifier: h.client_notifier(),
+        inventory: h.model_inventory().clone(),
     }
+}
 
-    /// The providers `recipe` runs on, as `targets`, and the `problem` when there are none.
-    fn recipe_targets(&self, service: &RecipeService, recipe: &Recipe) -> (Value, Option<String>) {
-        let registry = self.config.provider.plugin_registry();
-        let providers = service.providers(&registry);
-        let targets = service.targets_of(recipe, &providers);
-        let list: Vec<Value> = targets
-            .iter()
-            .map(|target| {
-                let support =
-                    querymt_recipes::provider::support(recipe, None, target.fact.schema.as_ref());
-                let mut entry = json!({
-                    "provider": target.fact.name,
-                    "model_id": recipe.model_id(&target.fact.name, None),
-                    "support": support.as_str(),
-                });
-                let object = entry.as_object_mut().expect("an object");
-                if let Some(reason) = support.reason() {
-                    object.insert("support_reason".into(), json!(reason));
-                }
-                if let Some(pin) = &target.pin {
-                    object.insert("pin".into(), json!(pin));
-                }
-                entry
-            })
-            .collect();
-        let problem = targets.is_empty().then(|| {
-            format!(
-                "no provider of type `{}` is set up; add a provider whose plugin reports it",
-                recipe.provider.factory
-            )
-        });
-        (Value::Array(list), problem)
-    }
-
-    /// What a preview and a get return about `recipe`.
-    fn recipe_detail(&self, service: &RecipeService, recipe: &Recipe, origin: &str) -> Value {
-        let fit = service.fit_of(recipe);
-        let saved = service.store().get(&recipe.id);
-        let (targets, problem) = self.recipe_targets(service, recipe);
-        let mut out = json!({
-            "recipe": recipe_json(recipe),
-            "digest": recipe.digest,
-            "origin": origin,
-            "fit": fit.as_str(),
-            "state": service.state_text(recipe),
-            "saved": saved.as_ref().is_some_and(|s| s.digest == recipe.digest),
-            "saved_conflict": saved.as_ref().is_some_and(|s| s.digest != recipe.digest),
-            "targets": targets,
-        });
-        let object = out.as_object_mut().expect("an object");
-        if let Some(reason) = fit.reason() {
-            object.insert("fit_reason".into(), json!(reason));
-        }
-        if let Some(bytes) = service.missing_bytes(recipe) {
-            object.insert("missing_bytes".into(), json!(bytes));
-        }
-        if let Some(problem) = problem {
-            object.insert("problem".into(), json!(problem));
-        }
-        out
-    }
-
-    pub(super) async fn handle_ext_recipes_preview(
-        &self,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        let params: ReferenceParams = params(&req)?;
-        let service = self.recipe_service()?;
-        let (recipe, origin) = self
-            .resolve_recipe_reference(&service, &params.reference)
-            .await?;
-        ext_json_response(&self.recipe_detail(&service, &recipe, &origin))
-    }
-
-    pub(super) async fn handle_ext_recipes_add(
-        &self,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        let params: AddParams = params(&req)?;
-        let service = self.recipe_service()?;
-        let (recipe, _origin) = self
-            .resolve_recipe_reference(&service, &params.reference)
-            .await?;
-        if recipe.digest != params.digest {
-            return Err(rejected(
-                "the recipe changed since it was previewed; preview it again",
-                json!({"error": "recipe_changed", "digest": recipe.digest}),
-            ));
-        }
-        match service.store().save(&recipe, params.replace) {
-            Ok(_) => {}
-            Err(StoreError::Exists(id)) => {
-                return Err(rejected(
-                    format!("a different recipe with the id `{id}` is already saved"),
-                    json!({"error": "recipe_exists", "recipe": id}),
-                ));
-            }
-            Err(StoreError::Io(cause)) => {
-                return Err(Error::from(AgentError::Provider(format!(
-                    "could not save the recipe: {cause}"
-                ))));
-            }
-        }
-        service.reload();
-        self.model_inventory.invalidate_local().await;
-        let (targets, problem) = self.recipe_targets(&service, &recipe);
-        let mut out = json!({
-            "id": recipe.id,
-            "targets": targets,
-            "state": service.state_text(&recipe),
-        });
-        if let Some(problem) = problem {
-            out["problem"] = json!(problem);
-        }
-        ext_json_response(&out)
-    }
-
-    pub(super) async fn handle_ext_recipes_trust_provider(
-        &self,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        let params: TrustParams = params(&req)?;
-        let service = self.recipe_service()?;
-        let registry = self.config.provider.plugin_registry();
-        match service
-            .trust_pin(&registry, &params.artifact, params.confirm)
-            .await
-        {
-            TrustOutcome::Trusted(trust) => {
-                self.model_inventory.invalidate_local().await;
-                ext_json_response(&json!({"artifact": params.artifact, "trust": trust.as_str()}))
-            }
-            TrustOutcome::NeedsConfirmation(confirmation) => Err(rejected(
-                confirmation.describe(),
-                confirmation_data(&confirmation),
-            )),
-            TrustOutcome::UnknownArtifact => Err(rejected(
-                format!(
-                    "no saved or catalog recipe pins `{}`; add the recipe first",
-                    params.artifact
-                ),
-                json!({"error": "unknown_artifact", "artifact": params.artifact}),
-            )),
-            TrustOutcome::NotSaved(cause) => Err(Error::from(AgentError::Provider(format!(
-                "could not record the trust: {cause}"
-            )))),
-        }
-    }
-
-    pub(super) async fn handle_ext_recipes_get(
-        &self,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        let params: IdParams = params(&req)?;
-        let service = self.recipe_service()?;
-        let (recipe, origin) = {
+/// The recipe a reference names, and where it comes from.
+async fn resolve_recipe_reference(
+    service: &RecipeService,
+    reference: &str,
+) -> Result<(Recipe, String), Error> {
+    let reference = Reference::parse(reference).map_err(|e| invalid(&e))?;
+    match resolve_remote(service.transport().as_ref(), &reference)
+        .await
+        .map_err(|e| invalid(&e))?
+    {
+        Some(fetched) => Ok((fetched.recipe, fetched.origin)),
+        None => {
+            let Reference::Id(id) = reference else {
+                unreachable!("only an id is not remote")
+            };
             let snapshot = service.snapshot();
-            let found = snapshot.set.find(&params.id).map_err(|_| {
-                Error::from(SelectError::Unknown(params.id.clone()).into_agent_error())
-            })?;
+            let found = snapshot.set.find(&id).map_err(|e| invalid(&e))?;
             let origin = match found.source {
                 Source::Saved => "saved".to_string(),
                 Source::Catalog(name) => format!("catalog:{name}"),
             };
-            (found.recipe.clone(), origin)
-        };
-        let mut out = self.recipe_detail(&service, &recipe, &origin);
-        let object = out.as_object_mut().expect("an object");
-        object.insert("toml".into(), json!(recipe.raw));
-        object.insert("link".into(), json!(encode_link(&recipe.raw)));
-        ext_json_response(&out)
+            Ok((found.recipe.clone(), origin))
+        }
     }
+}
 
-    pub(super) async fn handle_ext_recipes_remove(
-        &self,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        let params: IdParams = params(&req)?;
-        let service = self.recipe_service()?;
-        let removed = service.store().remove(&params.id).map_err(|e| {
-            Error::from(AgentError::Provider(format!(
-                "could not remove the recipe: {e}"
-            )))
-        })?;
-        if !removed {
+/// The providers `recipe` runs on, as `targets`, and the `problem` when there are none.
+fn recipe_targets(
+    h: &LocalAgentHandle,
+    service: &RecipeService,
+    recipe: &Recipe,
+) -> (Value, Option<String>) {
+    let registry = h.config.provider.plugin_registry();
+    let providers = service.providers(&registry);
+    let targets = service.targets_of(recipe, &providers);
+    let list: Vec<Value> = targets
+        .iter()
+        .map(|target| {
+            let support =
+                querymt_recipes::provider::support(recipe, None, target.fact.schema.as_ref());
+            let mut entry = json!({
+                "provider": target.fact.name,
+                "model_id": recipe.model_id(&target.fact.name, None),
+                "support": support.as_str(),
+            });
+            let object = entry.as_object_mut().expect("an object");
+            if let Some(reason) = support.reason() {
+                object.insert("support_reason".into(), json!(reason));
+            }
+            if let Some(pin) = &target.pin {
+                object.insert("pin".into(), json!(pin));
+            }
+            entry
+        })
+        .collect();
+    let problem = targets.is_empty().then(|| {
+        format!(
+            "no provider of type `{}` is set up; add a provider whose plugin reports it",
+            recipe.provider.factory
+        )
+    });
+    (Value::Array(list), problem)
+}
+
+/// What a preview and a get return about `recipe`.
+fn recipe_detail(
+    h: &LocalAgentHandle,
+    service: &RecipeService,
+    recipe: &Recipe,
+    origin: &str,
+) -> Value {
+    let fit = service.fit_of(recipe);
+    let saved = service.store().get(&recipe.id);
+    let (targets, problem) = recipe_targets(h, service, recipe);
+    let mut out = json!({
+        "recipe": recipe_json(recipe),
+        "digest": recipe.digest,
+        "origin": origin,
+        "fit": fit.as_str(),
+        "state": service.state_text(recipe),
+        "saved": saved.as_ref().is_some_and(|s| s.digest == recipe.digest),
+        "saved_conflict": saved.as_ref().is_some_and(|s| s.digest != recipe.digest),
+        "targets": targets,
+    });
+    let object = out.as_object_mut().expect("an object");
+    if let Some(reason) = fit.reason() {
+        object.insert("fit_reason".into(), json!(reason));
+    }
+    if let Some(bytes) = service.missing_bytes(recipe) {
+        object.insert("missing_bytes".into(), json!(bytes));
+    }
+    if let Some(problem) = problem {
+        object.insert("problem".into(), json!(problem));
+    }
+    out
+}
+
+async fn serve_preview(
+    ext: &Recipes,
+    cx: CallCx<'_>,
+    params: ReferenceParams,
+) -> Result<Value, Error> {
+    let _ = ext;
+    let h = cx.runtime();
+    let service = recipe_service(h)?;
+    let (recipe, origin) = resolve_recipe_reference(&service, &params.reference).await?;
+    reply_value(&recipe_detail(h, &service, &recipe, &origin))
+}
+
+async fn serve_add(ext: &Recipes, cx: CallCx<'_>, params: AddParams) -> Result<Value, Error> {
+    let _ = ext;
+    let h = cx.runtime();
+    let service = recipe_service(h)?;
+    let (recipe, _origin) = resolve_recipe_reference(&service, &params.reference).await?;
+    if recipe.digest != params.digest {
+        return Err(rejected(
+            "the recipe changed since it was previewed; preview it again",
+            json!({"error": "recipe_changed", "digest": recipe.digest}),
+        ));
+    }
+    match service.store().save(&recipe, params.replace) {
+        Ok(_) => {}
+        Err(StoreError::Exists(id)) => {
             return Err(rejected(
-                format!(
-                    "`{}` is not a saved recipe; only saved recipes can be removed",
-                    params.id
-                ),
-                json!({"error": "recipe_not_saved", "recipe": params.id}),
+                format!("a different recipe with the id `{id}` is already saved"),
+                json!({"error": "recipe_exists", "recipe": id}),
             ));
         }
-        service.reload();
-        self.model_inventory.invalidate_local().await;
-        ext_json_response(&json!({"id": params.id}))
+        Err(StoreError::Io(cause)) => {
+            return Err(Error::from(AgentError::Provider(format!(
+                "could not save the recipe: {cause}"
+            ))));
+        }
     }
+    service.reload();
+    h.model_inventory().invalidate_local().await;
+    let (targets, problem) = recipe_targets(h, &service, &recipe);
+    let mut out = json!({
+        "id": recipe.id,
+        "targets": targets,
+        "state": service.state_text(&recipe),
+    });
+    if let Some(problem) = problem {
+        out["problem"] = json!(problem);
+    }
+    reply_value(&out)
+}
 
-    pub(super) async fn handle_ext_recipes_download(
-        &self,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        let params: IdParams = params(&req)?;
-        let service = self.recipe_service()?;
-        let recipe = {
-            let snapshot = service.snapshot();
-            snapshot
-                .set
-                .find(&params.id)
-                .map(|found| found.recipe.clone())
-                .map_err(|_| {
-                    Error::from(SelectError::Unknown(params.id.clone()).into_agent_error())
-                })?
+async fn serve_trust_provider(
+    ext: &Recipes,
+    cx: CallCx<'_>,
+    params: TrustParams,
+) -> Result<Value, Error> {
+    let _ = ext;
+    let h = cx.runtime();
+    let service = recipe_service(h)?;
+    let registry = h.config.provider.plugin_registry();
+    match service
+        .trust_pin(&registry, &params.artifact, params.confirm)
+        .await
+    {
+        TrustOutcome::Trusted(trust) => {
+            h.model_inventory().invalidate_local().await;
+            reply_value(&json!({"artifact": params.artifact, "trust": trust.as_str()}))
+        }
+        TrustOutcome::NeedsConfirmation(confirmation) => Err(rejected(
+            confirmation.describe(),
+            confirmation_data(&confirmation),
+        )),
+        TrustOutcome::UnknownArtifact => Err(rejected(
+            format!(
+                "no saved or catalog recipe pins `{}`; add the recipe first",
+                params.artifact
+            ),
+            json!({"error": "unknown_artifact", "artifact": params.artifact}),
+        )),
+        TrustOutcome::NotSaved(cause) => Err(Error::from(AgentError::Provider(format!(
+            "could not record the trust: {cause}"
+        )))),
+    }
+}
+
+async fn serve_get(ext: &Recipes, cx: CallCx<'_>, params: IdParams) -> Result<Value, Error> {
+    let _ = ext;
+    let h = cx.runtime();
+    let service = recipe_service(h)?;
+    let (recipe, origin) = {
+        let snapshot = service.snapshot();
+        let found = snapshot
+            .set
+            .find(&params.id)
+            .map_err(|_| Error::from(SelectError::Unknown(params.id.clone()).into_agent_error()))?;
+        let origin = match found.source {
+            Source::Saved => "saved".to_string(),
+            Source::Catalog(name) => format!("catalog:{name}"),
         };
-        let state = self
-            .recipe_downloads
-            .start(&self.download_context(service), &recipe)
-            .map_err(Error::from)?;
-        ext_json_response(&json!({"id": recipe.id, "state": state.as_str()}))
+        (found.recipe.clone(), origin)
+    };
+    let mut out = recipe_detail(h, &service, &recipe, &origin);
+    let object = out.as_object_mut().expect("an object");
+    object.insert("toml".into(), json!(recipe.raw));
+    object.insert("link".into(), json!(encode_link(&recipe.raw)));
+    reply_value(&out)
+}
+
+async fn serve_remove(ext: &Recipes, cx: CallCx<'_>, params: IdParams) -> Result<Value, Error> {
+    let _ = ext;
+    let h = cx.runtime();
+    let service = recipe_service(h)?;
+    let removed = service.store().remove(&params.id).map_err(|e| {
+        Error::from(AgentError::Provider(format!(
+            "could not remove the recipe: {e}"
+        )))
+    })?;
+    if !removed {
+        return Err(rejected(
+            format!(
+                "`{}` is not a saved recipe; only saved recipes can be removed",
+                params.id
+            ),
+            json!({"error": "recipe_not_saved", "recipe": params.id}),
+        ));
+    }
+    service.reload();
+    h.model_inventory().invalidate_local().await;
+    reply_value(&json!({"id": params.id}))
+}
+
+async fn serve_download(ext: &Recipes, cx: CallCx<'_>, params: IdParams) -> Result<Value, Error> {
+    let _ = ext;
+    let h = cx.runtime();
+    let service = recipe_service(h)?;
+    let recipe = {
+        let snapshot = service.snapshot();
+        snapshot
+            .set
+            .find(&params.id)
+            .map(|found| found.recipe.clone())
+            .map_err(|_| Error::from(SelectError::Unknown(params.id.clone()).into_agent_error()))?
+    };
+    let state = ext
+        .downloads
+        .start(&download_context(h, service), &recipe)
+        .map_err(Error::from)?;
+    reply_value(&json!({"id": recipe.id, "state": state.as_str()}))
+}
+
+async fn serve_cancel_download(
+    ext: &Recipes,
+    cx: CallCx<'_>,
+    params: IdParams,
+) -> Result<Value, Error> {
+    let _ = ext;
+    let h = cx.runtime();
+    let service = recipe_service(h)?;
+    let cancelled = ext
+        .downloads
+        .cancel(&download_context(h, service), &params.id)
+        .await;
+    reply_value(&json!({"id": params.id, "cancelled": cancelled}))
+}
+
+impl Extension for Recipes {
+    fn id(&self) -> ExtensionId {
+        Self::ID
     }
 
-    pub(super) async fn handle_ext_recipes_cancel_download(
-        &self,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        let params: IdParams = params(&req)?;
-        let service = self.recipe_service()?;
-        let cancelled = self
-            .recipe_downloads
-            .cancel(&self.download_context(service), &params.id)
-            .await;
-        ext_json_response(&json!({"id": params.id, "cancelled": cancelled}))
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        // The seven methods and the `querymt/recipes/downloadProgress`
+        // notification are always available, as `get_capabilities` lists them.
+        // The download sends its progress through its own `ClientNotifier`;
+        // the registration is what lists the notification.
+        let _ = b.notification::<DownloadProgress>();
+        b.method::<RecipesPreview, _, _>(&self, serve_preview)
+            .when(always);
+        b.method::<RecipesAdd, _, _>(&self, serve_add).when(always);
+        b.method::<RecipesRemove, _, _>(&self, serve_remove)
+            .when(always);
+        b.method::<RecipesGet, _, _>(&self, serve_get).when(always);
+        b.method::<RecipesTrustProvider, _, _>(&self, serve_trust_provider)
+            .when(always);
+        b.method::<RecipesDownload, _, _>(&self, serve_download)
+            .when(always);
+        b.method::<RecipesCancelDownload, _, _>(&self, serve_cancel_download)
+            .when(always);
+        Ok(())
     }
 }
 

@@ -152,6 +152,7 @@ mod member_installer;
 mod model_selection;
 mod model_source;
 mod ports;
+mod report;
 mod router;
 mod runtime;
 mod session_host;
@@ -170,6 +171,7 @@ pub use model_selection::{
 };
 pub use model_source::{ModelSource, SourcedModel};
 pub use ports::{Ports, PortsMut};
+pub use report::ReportParts;
 pub use router::{
     CallCx, Method, MethodHandler, MethodRegistration, MethodScope, Notification, Notifier,
 };

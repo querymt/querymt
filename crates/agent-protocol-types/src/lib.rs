@@ -7,6 +7,7 @@
 
 pub mod accounting;
 pub mod agent_mode;
+pub mod capabilities;
 pub mod dedup;
 pub mod delegation_update;
 pub mod elicitation;

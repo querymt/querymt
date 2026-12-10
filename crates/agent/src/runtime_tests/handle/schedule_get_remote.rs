@@ -58,7 +58,7 @@ async fn test_querymt_schedule_get_remote_missing_returns_not_found() {
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
         Some(mesh.clone()),
-        remote.handle.scheduler_handle.clone(),
+        remote.handle.schedules().slot().clone(),
     )
     .with_node_name("peer-alpha".to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
