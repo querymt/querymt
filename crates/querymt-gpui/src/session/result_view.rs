@@ -13,6 +13,7 @@ use super::accept::{self, AcceptView};
 use super::ansi::StyledText;
 use super::fit::{self, Fitted};
 use super::patch::{self, TurnPatch};
+use super::question::{self, AnswersView, Question};
 
 /// Shape detection looks no further than this many bytes; larger results
 /// stay text (shell envelopes excepted: they are cut by the agent).
@@ -37,6 +38,8 @@ pub enum ResultView {
     Outline(OutlineView),
     /// The outcome of `accept_delegation_result`, read from its text.
     Accept(AcceptView),
+    /// The answers to the `question` tool, or its decline or cancel.
+    Answers(AnswersView),
 }
 
 impl Default for ResultView {
@@ -250,6 +253,14 @@ impl ResultView {
                 envelope.json = Some(fit::json(&value, fit::RESULT_WIDTH));
             }
             return ResultView::Shell(envelope);
+        }
+        // The questions' answers, and a decline or cancel, which fails the
+        // call but is the user's choice, not an error.
+        if lower == question::TOOL
+            && parse
+            && let Some(view) = AnswersView::parse(text, failed)
+        {
+            return ResultView::Answers(view);
         }
         // A failed call shows its error as text, whatever the text looks
         // like; so does a shell call (kind `execute`) without the envelope:
@@ -694,6 +705,8 @@ pub struct ArgsView {
     /// The input laid out as JSON for [`fit::ARGS_WIDTH`] columns; empty
     /// without arguments.
     pub fitted: Fitted,
+    /// The questions of a `question` call; empty for other input.
+    pub questions: Vec<Question>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -739,7 +752,12 @@ impl ArgsView {
             Some(value) if !rows.is_empty() => fit::json(value, fit::ARGS_WIDTH),
             _ => Fitted::default(),
         };
-        Self { rows, fitted }
+        let questions = input.map(question::questions).unwrap_or_default();
+        Self {
+            rows,
+            fitted,
+            questions,
+        }
     }
 }
 

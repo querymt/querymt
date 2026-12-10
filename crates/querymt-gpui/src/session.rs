@@ -27,6 +27,7 @@ pub(crate) mod open;
 mod overlay;
 pub mod patch;
 mod projection;
+pub(crate) mod question;
 pub(crate) mod result_view;
 mod view;
 #[cfg(test)]

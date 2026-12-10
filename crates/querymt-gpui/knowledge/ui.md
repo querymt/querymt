@@ -211,7 +211,16 @@ type, literal, ignore case, word, context lines, `max N`), and "Copy pattern" (a
 before "Copy result"), glob and `ls`
 path lists, the `index` outline, and the shell, read, fetch, skill and delegate cards (the delegate
 card, `render_delegate_content`, shows the objective and, under a dim "Expected output" label, the
-brief's `expected_output` before "Show details"; the rest of the brief stays behind it). Every other
+brief's `expected_output` before "Show details"; the rest of the brief stays behind it), and the
+`question` card (`is_question`, `question_card`), like the Inbox's submitted card: per question
+its header (upper case, dim), its text, then only the chosen answers as checked radio or checkbox
+rows with their descriptions (`answer_row`; a typed answer quoted and marked "typed"), "Show other
+options (N)" adding the rest dimmed (`<id>:q<ix>:all` in `expanded`), and a footer with the count
+and "Copy result". Its row's subtitle is the answers (`question::row_summary`: `Header: A, B ·
+Header: "typed"`), else the headers. A declined or cancelled question (the agent fails the call)
+is the user's choice, not an error: a dim `CircleOff` status and "declined" / "cancelled" on the
+row instead of the warning triangle, and every option shown unchecked; while it waits the row says
+"waiting for you". Every other
 call (MCP and other generic tools, failed calls without a card that shows errors) gets the generic
 card, `tool_card` (`../src/ui/session_view/tool_cards.rs`), built like the shell card. Its heading
 (`card_heading("›", …)`, as the shell's `$` and search's `/`) is the input laid out as JSON

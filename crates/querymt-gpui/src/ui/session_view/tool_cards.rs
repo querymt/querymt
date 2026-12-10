@@ -13,6 +13,7 @@ use super::*;
 use crate::session::accept::{AcceptView, Outcome};
 use crate::session::ansi::{AnsiColor, AnsiStyle, StyledText};
 use crate::session::fit::Fitted;
+use crate::session::question::{self, AnswersView, Choice};
 use crate::session::result_view::{
     HitKind, OutlineView, PathsView, ResultView, SearchView, ShellView, TextView,
 };
@@ -2342,6 +2343,210 @@ pub(super) fn accept_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyEleme
         return None;
     };
     Some(preview_row(&call.id, view.reason()?, rc))
+}
+
+// ---------------------------------------------------------------- question
+
+/// Expanded card of a `question` call, like the Inbox's submitted card: for
+/// each question its header and text, then only the chosen answers as
+/// checked rows with their descriptions (a typed answer quoted and marked
+/// "typed"); "Show all options" adds the others, dimmed. Declined, cancelled
+/// or still waiting, the questions show without answers and the footer says
+/// so.
+pub(super) fn question_card(call: &ToolCall, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let questions = &call.args().questions;
+    let answers = match call.view() {
+        ResultView::Answers(view) => Some(view),
+        _ => None,
+    };
+    let per = answers.map_or_else(
+        || vec![Vec::new(); questions.len()],
+        |a| a.per_question(questions),
+    );
+    let body = v_flex()
+        .debug_selector(|| "question-card".into())
+        .gap_4()
+        .px_3()
+        .py_2()
+        .children(questions.iter().enumerate().map(|(ix, q)| {
+            let picked = &per[ix];
+            let all_key = format!("{}:q{ix}:all", call.id);
+            let all = rc.expanded.contains(&all_key);
+            let others: Vec<&Choice> = q
+                .options
+                .iter()
+                .filter(|o| !picked.contains(&o.label))
+                .collect();
+            let chosen = picked.iter().map(|answer| {
+                let typed = question::is_typed(q, answer);
+                let description = q
+                    .options
+                    .iter()
+                    .find(|o| &o.label == answer)
+                    .and_then(|o| o.description.clone());
+                answer_row(
+                    q.multiple,
+                    true,
+                    if typed {
+                        format!("\u{201c}{answer}\u{201d}")
+                    } else {
+                        answer.clone()
+                    },
+                    description,
+                    typed,
+                    rc,
+                )
+            });
+            let weak = rc.weak.clone();
+            let toggle = (!picked.is_empty() && !others.is_empty()).then(|| {
+                div()
+                    .id(SharedString::from(format!("q-all-{all_key}")))
+                    .debug_selector(|| "question-all".into())
+                    .pl(px(2.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .hover(|s| s.underline())
+                    .child(if all {
+                        "Hide other options".to_owned()
+                    } else {
+                        format!("Show other options ({})", others.len())
+                    })
+                    .on_click(move |_, _, cx| toggle_expanded(&weak, all_key.clone(), cx))
+            });
+            // Without answers (declined, cancelled, waiting) every option
+            // shows, none checked.
+            let unpicked = (picked.is_empty() || all).then(|| {
+                others
+                    .iter()
+                    .map(|o| {
+                        answer_row(
+                            q.multiple,
+                            false,
+                            o.label.clone(),
+                            o.description.clone(),
+                            false,
+                            rc,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            });
+            v_flex()
+                .gap_1()
+                .debug_selector(move || format!("question-{ix}"))
+                .when(!q.header.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(p.dim)
+                            .child(q.header.to_uppercase()),
+                    )
+                })
+                .child(div().text_sm().text_color(p.text).child(q.text.clone()))
+                .child(
+                    v_flex()
+                        .pt_1()
+                        .gap_0p5()
+                        .children(chosen)
+                        .children(unpicked.into_iter().flatten())
+                        .children(toggle),
+                )
+        }));
+    let n = questions.len();
+    let mut said = format!("{n} {}", if n == 1 { "question" } else { "questions" });
+    match answers {
+        _ if call.running() => said.push_str(" · waiting for your answer"),
+        Some(AnswersView::Declined) => said.push_str(" · declined"),
+        Some(AnswersView::Cancelled) => said.push_str(" · cancelled"),
+        _ => {}
+    }
+    let summary = div()
+        .debug_selector(|| "question-summary".into())
+        .child(said);
+    v_flex()
+        .w_full()
+        .child(body)
+        .child(attached_footer(call, summary, None, rc))
+}
+
+/// One option of an answered question: a radio (single choice) or checkbox,
+/// filled when chosen, the label and its description dim under it. An
+/// option not chosen is dimmed as a whole; a typed answer is marked.
+fn answer_row(
+    multi: bool,
+    chosen: bool,
+    label: String,
+    description: Option<String>,
+    typed: bool,
+    rc: &RenderCtx,
+) -> Div {
+    let p = &rc.p;
+    let tone = if chosen { p.accent } else { p.border_strong };
+    let indicator = div()
+        .flex_none()
+        .mt(px(2.))
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(tone)
+        .map(|el| {
+            if multi {
+                el.rounded(px(4.)).when(chosen, |el| {
+                    el.bg(p.accent)
+                        .child(kit::icon(IconName::Check, 10., white()))
+                })
+            } else {
+                el.rounded_full().when(chosen, |el| {
+                    el.child(div().size(px(6.)).rounded_full().bg(p.accent))
+                })
+            }
+        });
+    h_flex()
+        .debug_selector(move || {
+            if chosen {
+                "question-answer".into()
+            } else {
+                "question-option".into()
+            }
+        })
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_2()
+        .px_1()
+        .py(px(3.))
+        .when(!chosen, |el| el.opacity(0.6))
+        .child(indicator)
+        .child(
+            v_flex()
+                .min_w_0()
+                .gap(px(1.))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(if chosen {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(p.text)
+                                .child(label),
+                        )
+                        .when(typed, |el| {
+                            el.child(div().text_xs().text_color(p.dim).child("typed"))
+                        }),
+                )
+                .when_some(description, |el, d| {
+                    el.child(div().text_xs().text_color(p.dim).child(d))
+                }),
+        )
 }
 
 /// The reply of a command as a card; `output` is its indented text (the

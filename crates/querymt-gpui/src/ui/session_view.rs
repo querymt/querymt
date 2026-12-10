@@ -36,6 +36,7 @@ use super::start::{mode_tone, toolbar_button};
 use crate::session::accept::{self, AcceptArgs, DelegationRef};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
+use crate::session::question::{self, AnswersView};
 use crate::session::result_view::ResultView;
 use crate::session::worktree_reply::WorktreeReply;
 use crate::session::{
@@ -1131,6 +1132,14 @@ fn tool_preview_raw(call: &ToolCall) -> String {
             (Some(pat), Some(path)) => format!("{pat} in {path}"),
             (pat, path) => pat.or(path).unwrap_or_default(),
         },
+        // The answers once given (`Header: A, B · …`), else the headers.
+        "question" if !call.args().questions.is_empty() => question::row_summary(
+            &call.args().questions,
+            match call.view() {
+                ResultView::Answers(answers) => Some(answers),
+                _ => None,
+            },
+        ),
         "question" if count("questions") > 0 => plural(count("questions"), "question"),
         "todowrite" if count("todos") > 0 => plural(count("todos"), "task"),
         "create_task" => s("expected_deliverable")
@@ -1656,6 +1665,24 @@ fn has_own_card(call: &ToolCall) -> bool {
         || (is_skill(call) && !call.failed() && SkillContent::parse(call.output()).is_some())
         || (!call.failed() && DelegateBrief::parse(call).is_some())
         || matches!(call.view(), ResultView::Accept(_))
+        || is_question(call)
+}
+
+/// A `question` call whose questions could be read: it has a card of its
+/// own, also while it waits and when it was declined.
+fn is_question(call: &ToolCall) -> bool {
+    !call.args().questions.is_empty()
+        && (normalized_tool_name(call) == question::TOOL
+            || concrete_tool_name(call) == question::TOOL)
+}
+
+/// A `question` call the user declined or cancelled: their choice, not an
+/// error.
+fn questions_declined(call: &ToolCall) -> bool {
+    matches!(
+        call.view(),
+        ResultView::Answers(AnswersView::Declined | AnswersView::Cancelled)
+    )
 }
 
 /// The delegation an `accept_delegation_result` call names, when the session
@@ -1671,7 +1698,8 @@ fn accepted_delegation<'a>(call: &ToolCall, rc: &'a RenderCtx) -> Option<&'a Del
 /// The call ended without doing what it was asked: it failed, or an
 /// acceptance integrated nothing.
 fn needs_attention(call: &ToolCall) -> bool {
-    call.failed() || matches!(call.view(), ResultView::Accept(view) if view.needs_attention())
+    (call.failed() && !questions_declined(call))
+        || matches!(call.view(), ResultView::Accept(view) if view.needs_attention())
 }
 
 /// Frame of a borderless output block inside an attached tool card.
@@ -2134,6 +2162,9 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     if !has_own_card(call) {
         return tool_cards::tool_card(call, rc);
     }
+    if is_question(call) {
+        return tool_cards::question_card(call, rc);
+    }
     if is_skill(call)
         && !call.failed()
         && let Some(skill) = SkillContent::parse(call.output())
@@ -2447,6 +2478,9 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         // Yellow like the desktop's `.session-tool-status-failed` and the
         // group's failed count; an acceptance that integrated nothing too.
         kit::icon(IconName::TriangleAlert, 13., p.running).into_any_element()
+    } else if questions_declined(call) {
+        // Declined questions: a quiet mark, not a failure.
+        kit::icon(IconName::CircleOff, 13., p.dim).into_any_element()
     } else {
         kit::icon(IconName::Check, 13., p.success).into_any_element()
     };
@@ -2565,6 +2599,28 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                         .font_family(rc.mono.clone())
                         .text_color(p.dim)
                         .child(args.short_commit()),
+                )
+            },
+        )
+        // A question waiting for the user, or how they left it.
+        .when_some(
+            is_question(call)
+                .then(|| match call.view() {
+                    _ if call.running() => Some(("waiting for you", p.running)),
+                    ResultView::Answers(AnswersView::Declined) => Some(("declined", p.dim)),
+                    ResultView::Answers(AnswersView::Cancelled) => Some(("cancelled", p.dim)),
+                    _ => None,
+                })
+                .flatten(),
+            |el, (note, tone)| {
+                let selector = format!("tool-meta-{}", call.id);
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(tone)
+                        .debug_selector(move || selector)
+                        .child(note),
                 )
             },
         )
@@ -3096,9 +3152,11 @@ fn work_header(
         .iter()
         .filter(|e| matches!(e, WorkEntry::Tool(_)))
         .count();
+    // Counted as the rows warn: a refused acceptance does, a declined
+    // question does not.
     let failed = entries
         .iter()
-        .filter(|e| matches!(e, WorkEntry::Tool(c) if c.failed()))
+        .filter(|e| matches!(e, WorkEntry::Tool(c) if needs_attention(c)))
         .count();
     let thoughts = entries.len() - tools;
     let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
@@ -3144,6 +3202,7 @@ fn work_header(
             .when(failed > 0 && !plan.open, |el| {
                 el.child(
                     h_flex()
+                        .debug_selector(|| "work-attention".into())
                         .gap_1()
                         // Yellow like the desktop app (`--status-running`); the
                         // icon says what the count is.
@@ -10722,6 +10781,114 @@ mod tool_card_tests {
         assert!(
             open.size.height > closed.size.height,
             "opens to its full text"
+        );
+    }
+
+    fn asked() -> serde_json::Value {
+        json!({ "questions": [
+            { "header": "Deploy", "question": "Ship to staging first?", "options": [
+                { "label": "Staging", "description": "Run it there for a day." },
+                { "label": "Production", "description": "Go straight to users." },
+                { "label": "Wait", "description": "Hold the release." } ] },
+            { "header": "Notify", "question": "Who should hear about it?", "multiple": true,
+              "options": [ { "label": "Email", "description": "The release list." },
+                           { "label": "Chat", "description": "The team channel." } ] }
+        ]})
+    }
+
+    // A collapsed work group warns about what its rows warn about: a
+    // refused acceptance, not a declined question (both fail the call).
+    #[gpui_kit::test]
+    fn a_collapsed_group_counts_what_its_rows_warn_about(cx: &mut gpui_kit::TestAppContext) {
+        let mut declined = with_call(
+            "question",
+            "other",
+            "failed",
+            asked(),
+            "Error: Provider error: User declined question",
+        );
+        // A finished turn: its work group is collapsed.
+        declined.phase = "idle".into();
+        let (handle, _pane) = open(cx, declined);
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(
+                vcx.debug_bounds("work-attention").is_none(),
+                "a decline is no warning"
+            );
+        }
+        let mut refused = with_call(
+            "Run accept_delegation_result",
+            "edit",
+            "completed",
+            json!({ "delegation_id": "d1", "result_commit": "4f1c9e27d0" }),
+            "ACTION NEEDED: Conflict: the result overlaps edits already on the current \
+             branch in: src/index.rs. Nothing was changed.",
+        );
+        refused.phase = "idle".into();
+        let (handle, _pane) = open(cx, refused);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("work-attention").is_some(),
+            "a refusal warns"
+        );
+    }
+
+    // Answered questions: the row names the answers; the card shows each
+    // question with only its chosen answers, the rest on request.
+    #[gpui_kit::test]
+    fn answered_questions_show_what_was_chosen(cx: &mut gpui_kit::TestAppContext) {
+        let output = json!({ "answers": [
+            { "question": "Ship to staging first?", "answers": ["Staging"] },
+            { "question": "Who should hear about it?", "answers": ["Email", "Chat"] }
+        ]})
+        .to_string();
+        let view = with_call("question", "other", "completed", asked(), &output);
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("question-card").is_some());
+        assert!(vcx.debug_bounds("tool-args").is_none(), "no generic card");
+        assert!(vcx.debug_bounds("question-1").is_some());
+        assert!(
+            vcx.debug_bounds("question-option").is_none(),
+            "only the answers"
+        );
+        let all = vcx.debug_bounds("question-all").expect("Show all options");
+        vcx.simulate_click(all.center(), gpui_kit::Modifiers::none());
+        assert!(
+            vcx.debug_bounds("question-option").is_some(),
+            "the others, dimmed"
+        );
+    }
+
+    // A declined question is the user's choice: no warning, a quiet mark,
+    // and the questions without answers.
+    #[gpui_kit::test]
+    fn declined_questions_are_not_an_error(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "question",
+            "other",
+            "failed",
+            asked(),
+            "Error: Provider error: User declined question",
+        );
+        let (handle, pane) = open(cx, view);
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("tool-meta-t1").is_some(), "says declined");
+            assert!(
+                vcx.debug_bounds("tool-preview-t1").is_none(),
+                "no error line"
+            );
+        }
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("question-card").is_some());
+        assert!(vcx.debug_bounds("question-answer").is_none());
+        assert!(
+            vcx.debug_bounds("question-option").is_some(),
+            "the options asked"
         );
     }
 
