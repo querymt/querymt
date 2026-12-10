@@ -38,13 +38,14 @@ fn session_ask_for<M>(
     message: &M,
 ) -> kameo::remote::messaging::SwarmRequest
 where
-    SessionActor: kameo::remote::RemoteMessage<M>,
+    querymt_agent_runtime::agent::remote::session_gateway::SessionGateway:
+        kameo::remote::RemoteMessage<M>,
     M: serde::Serialize,
 {
     kameo::remote::messaging::SwarmRequest::Ask {
         actor_id,
-        actor_remote_id: <SessionActor as kameo::remote::RemoteActor>::REMOTE_ID.into(),
-        message_remote_id: <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
+        actor_remote_id: <querymt_agent_runtime::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteActor>::REMOTE_ID.into(),
+        message_remote_id: <querymt_agent_runtime::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
         payload: rmp_serde::to_vec_named(&querymt_agent_runtime::agent::messages::ForSession {
             session_id: session_id.to_string(),
             message,
@@ -495,8 +496,8 @@ async fn sessions_off_blocks_an_existing_reference() {
     let ingress = InboundRouter::new(host, store.clone());
     fixtures::register_guarded_discovery(&ingress, store.clone(), &manager);
     fixtures::register_session_history(&ingress, &session, &session_id);
-    fixtures::register_file_proxy(&ingress, &session, &session_id);
-    let actor = session.id();
+    let gateway = fixtures::register_file_proxy(&ingress, &session, &session_id);
+    let actor = gateway.id();
     let history = || {
         session_ask_for(
             actor,

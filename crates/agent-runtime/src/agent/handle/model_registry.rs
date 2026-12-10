@@ -48,7 +48,7 @@ impl LocalAgentHandle {
         node_id: &str,
         handoff: crate::agent::remote::node_manager::SessionHandoff,
     ) -> Result<
-        kameo::actor::RemoteActorRef<crate::agent::session_actor::SessionActor>,
+        kameo::actor::RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>,
         agent_client_protocol::Error,
     > {
         use crate::error::AgentError;

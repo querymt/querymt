@@ -863,10 +863,17 @@ mod event_relay_mesh_tests {
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
         );
-        mesh.register_actor(local_ref.clone(), session_dht.clone())
-            .await;
+        mesh.register_actor(
+            crate::agent::remote::test_helpers::fixtures::serve_session(
+                mesh,
+                &local_ref,
+                &session_id,
+            ),
+            session_dht.clone(),
+        )
+        .await;
         let remote_ref = mesh
-            .lookup_actor::<SessionActor>(&session_dht)
+            .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&session_dht)
             .await
             .expect("DHT lookup")
             .expect("remote session");
@@ -953,10 +960,17 @@ mod event_relay_mesh_tests {
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
         );
-        mesh.register_actor(local_ref.clone(), session_dht.clone())
-            .await;
+        mesh.register_actor(
+            crate::agent::remote::test_helpers::fixtures::serve_session(
+                mesh,
+                &local_ref,
+                &session_id,
+            ),
+            session_dht.clone(),
+        )
+        .await;
         let remote_ref = mesh
-            .lookup_actor::<SessionActor>(&session_dht)
+            .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&session_dht)
             .await
             .expect("DHT lookup")
             .expect("remote session");
@@ -1032,8 +1046,15 @@ mod event_relay_mesh_tests {
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
         );
-        mesh.register_actor(session_ref_local.clone(), session_dht)
-            .await;
+        mesh.register_actor(
+            crate::agent::remote::test_helpers::fixtures::serve_session(
+                mesh,
+                &session_ref_local,
+                &session_id,
+            ),
+            session_dht,
+        )
+        .await;
 
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
@@ -1043,7 +1064,9 @@ mod event_relay_mesh_tests {
             &session_id,
         );
         let remote_session = mesh
-            .lookup_actor::<SessionActor>(&session_dht_lookup)
+            .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(
+                &session_dht_lookup,
+            )
             .await
             .expect("DHT lookup")
             .expect("session not in DHT");

@@ -632,13 +632,15 @@ impl LocalAgentHandle {
     /// the local registry.
     ///
     /// This is the lower-level entry point used when the caller already has a
-    /// `RemoteActorRef<SessionActor>` (e.g., obtained via swarm lookup after
+    /// `RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>` (e.g., obtained via swarm lookup after
     /// Phase 6 bootstrap).
     #[cfg(feature = "remote")]
     pub async fn attach_remote_session(
         &self,
         session_id: String,
-        remote_ref: kameo::actor::RemoteActorRef<crate::agent::session_actor::SessionActor>,
+        remote_ref: kameo::actor::RemoteActorRef<
+            crate::agent::remote::session_gateway::SessionGateway,
+        >,
         peer_label: String,
         preferred_scope: Option<crate::agent::remote::scope::MeshScopeId>,
         remote_node_id: Option<String>,

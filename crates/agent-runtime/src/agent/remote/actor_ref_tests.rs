@@ -55,9 +55,8 @@ mod remote_paths {
         core::{AgentMode, McpToolState, SessionRuntime},
         file_proxy::{FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse},
         messages,
-        remote::{
-            remote_actor_impl::register_file_proxy,
-            test_helpers::fixtures::{AgentConfigFixture, get_test_mesh},
+        remote::test_helpers::fixtures::{
+            AgentConfigFixture, gateway_id, get_test_mesh, register_file_proxy, serve_session,
         },
         session_actor::SessionActor,
     };
@@ -145,9 +144,12 @@ mod remote_paths {
         let workspace = tempfile::tempdir().unwrap();
         let (local, session_id) = workspace_session_with_id(&fixture, &workspace).await;
         let dht_name = format!("test-file-proxy-{}", Uuid::new_v4());
-        mesh.register_actor(local.clone(), &dht_name).await;
+        mesh.register_actor(serve_session(mesh, &local, &session_id), &dht_name)
+            .await;
         let actor = mesh
-            .lookup_actor_with_timeout::<SessionActor>(&dht_name, TIMEOUT)
+            .lookup_actor_with_timeout::<crate::agent::remote::session_gateway::SessionGateway>(
+                &dht_name, TIMEOUT,
+            )
             .await
             .expect("lookup succeeds")
             .expect("session registered");
@@ -217,7 +219,9 @@ mod remote_paths {
             unreachable!()
         };
         let reference = SessionActorRef::Remote(RemoteSession {
-            actor_ref: actor.into_remote_ref().await,
+            actor_ref: serve_session(mesh, actor, SESSION_ID)
+                .into_remote_ref()
+                .await,
             peer_label: "fixture owner".into(),
             remote_node_id: Some(mesh.peer_id().to_string()),
             mesh: Some(Arc::new(mesh.clone())),
@@ -258,7 +262,9 @@ mod remote_paths {
         };
         let node_id = mesh.peer_id().to_string();
         let reference = SessionActorRef::Remote(RemoteSession {
-            actor_ref: actor.into_remote_ref().await,
+            actor_ref: serve_session(mesh, actor, &session_id)
+                .into_remote_ref()
+                .await,
             peer_label: "fixture owner".into(),
             remote_node_id: Some(node_id.clone()),
             mesh: Some(Arc::new(mesh.clone())),
@@ -340,7 +346,7 @@ mod remote_paths {
 
     fn session_ask<M: serde::Serialize>(actor_id: ActorId, message: M) -> SwarmRequest
     where
-        SessionActor: RemoteMessage<M>,
+        crate::agent::remote::session_gateway::SessionGateway: RemoteMessage<M>,
     {
         session_ask_for(actor_id, SESSION_ID, message)
     }
@@ -351,12 +357,12 @@ mod remote_paths {
         message: M,
     ) -> SwarmRequest
     where
-        SessionActor: RemoteMessage<M>,
+        crate::agent::remote::session_gateway::SessionGateway: RemoteMessage<M>,
     {
         SwarmRequest::Ask {
             actor_id,
-            actor_remote_id: <SessionActor as RemoteActor>::REMOTE_ID.into(),
-            message_remote_id: <SessionActor as RemoteMessage<M>>::REMOTE_ID.into(),
+            actor_remote_id: <crate::agent::remote::session_gateway::SessionGateway as RemoteActor>::REMOTE_ID.into(),
+            message_remote_id: <crate::agent::remote::session_gateway::SessionGateway as RemoteMessage<M>>::REMOTE_ID.into(),
             payload: rmp_serde::to_vec_named(&messages::ForSession {
                 session_id: session_id.to_string(),
                 message,
@@ -410,7 +416,10 @@ mod remote_paths {
         let router = InboundRouter::new(host, store);
         register_file_proxy(&router, &actor, SESSION_ID);
         let reply = router
-            .handle_v1(peer, session_ask(actor.id(), messages::GetFileIndex))
+            .handle_v1(
+                peer,
+                session_ask(gateway_id(&actor), messages::GetFileIndex),
+            )
             .await;
         let Ok(SwarmResponse::Ask(Ok(bytes))) = reply else {
             panic!("expected the confined index: {reply:?}")
@@ -464,10 +473,10 @@ mod remote_paths {
             .unwrap();
         let router = InboundRouter::new(host, store.clone());
         register_file_proxy(&router, &actor, SESSION_ID);
-        let index_request = || session_ask(actor.id(), messages::GetFileIndex);
+        let index_request = || session_ask(gateway_id(&actor), messages::GetFileIndex);
         let read_request = |path: &str| {
             session_ask(
-                actor.id(),
+                gateway_id(&actor),
                 messages::ReadRemoteFile {
                     path: path.into(),
                     offset: 1,

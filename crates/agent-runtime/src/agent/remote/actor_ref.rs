@@ -13,6 +13,8 @@ use crate::agent::messages;
 use crate::agent::remote::remote_actor_impl::WireError;
 #[cfg(feature = "remote")]
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
+#[cfg(feature = "remote")]
+use crate::agent::remote::session_gateway::SessionGateway;
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_control::{
     SessionControlState, SessionControlTransition, SessionModelSelection,
@@ -29,7 +31,7 @@ use std::time::Duration;
 /// Location-transparent reference to a `SessionActor`.
 ///
 /// Wraps either a local `ActorRef<SessionActor>` or (with the `remote` feature)
-/// a `RemoteActorRef<SessionActor>`. All public methods have identical signatures
+/// a `RemoteActorRef<SessionGateway>`. All public methods have identical signatures
 /// regardless of variant — the transport is an implementation detail.
 #[derive(Clone, Debug)]
 pub enum SessionActorRef {
@@ -52,7 +54,7 @@ type WireOf<M> = <<<SessionActor as kameo::message::Message<M>>::Reply as kameo:
 #[cfg(feature = "remote")]
 #[derive(Clone, Debug)]
 pub struct RemoteSession {
-    pub actor_ref: kameo::actor::RemoteActorRef<SessionActor>,
+    pub actor_ref: kameo::actor::RemoteActorRef<SessionGateway>,
     /// Human-readable label for the peer, e.g. "dev-gpu". Used in UI display.
     pub peer_label: String,
     /// Stable node id for routing/identity; display should continue using `peer_label`.
@@ -90,9 +92,9 @@ impl RemoteSession {
         timeouts: CallTimeouts,
     ) -> Result<<<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok, T>
     where
-        SessionActor: kameo::message::Message<M>
-            + kameo::remote::RemoteMessage<M>
-            + kameo::remote::RemoteMessage<messages::ForSession<M>>,
+        SessionActor: kameo::message::Message<M>,
+        SessionGateway:
+            kameo::remote::RemoteMessage<M> + kameo::remote::RemoteMessage<messages::ForSession<M>>,
         M: serde::Serialize + Send + Sync + 'static,
         <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok:
             serde::de::DeserializeOwned,
@@ -104,9 +106,9 @@ impl RemoteSession {
         use querymt_remote::mesh_ingress::SharingCallError;
         use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError, ask};
 
-        let message_id = <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID;
+        let message_id = <SessionGateway as kameo::remote::RemoteMessage<M>>::REMOTE_ID;
         let result: Result<_, RemoteAskFailure<WireOf<M>>> = match self.mesh.as_deref() {
-            Some(mesh) => ask::<SessionActor, messages::ForSession<M>, _, _>(
+            Some(mesh) => ask::<SessionGateway, messages::ForSession<M>, _, _>(
                 mesh,
                 &self.actor_ref,
                 &messages::ForSession {
@@ -238,7 +240,7 @@ impl From<ActorRef<SessionActor>> for SessionActorRef {
 impl SessionActorRef {
     /// Create a remote session actor reference.
     pub fn remote(
-        actor_ref: kameo::actor::RemoteActorRef<SessionActor>,
+        actor_ref: kameo::actor::RemoteActorRef<SessionGateway>,
         peer_label: String,
         session_id: String,
     ) -> Self {
@@ -467,8 +469,8 @@ impl SessionActorRef {
     #[cfg(feature = "remote")]
     async fn ask_interaction<M, R>(&self, message: M) -> Result<R, AgentError>
     where
-        SessionActor: kameo::message::Message<M, Reply = Result<R, AgentError>>
-            + kameo::remote::RemoteMessage<M>,
+        SessionActor: kameo::message::Message<M, Reply = Result<R, AgentError>>,
+        SessionGateway: kameo::remote::RemoteMessage<M>,
         M: serde::Serialize + Send + Sync + 'static,
         R: serde::de::DeserializeOwned + Send + 'static,
     {

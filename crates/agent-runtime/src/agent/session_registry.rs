@@ -10,14 +10,16 @@ use crate::acp::protocol::{
 };
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::{AgentMode, SessionRuntime};
+use crate::agent::local_session::LocalSession;
 use crate::agent::remote::SessionActorRef;
 #[cfg(feature = "remote")]
 use crate::agent::remote::event_relay::RemoteSessionDisconnect;
 #[cfg(feature = "remote")]
-use crate::agent::remote::scope::{MeshScopeId, scoped_event_relay, scoped_session};
+use crate::agent::remote::scope::{MeshScopeId, scoped_event_relay};
 use crate::agent::session_actor::SessionActor;
 #[cfg(feature = "remote")]
 use crate::error::AgentError;
+use crate::extension::SessionObserver;
 use crate::profile_host::ProfileMetadata;
 use kameo::actor::ActorRef;
 #[cfg(feature = "remote")]
@@ -211,7 +213,6 @@ pub(crate) async fn live_session(
 /// Controls how a materialized session actor is integrated with remote infra.
 pub struct SessionMaterializationOptions {
     pub attach_mesh_handle: bool,
-    pub register_in_dht: bool,
 }
 
 /// Manages session actors. Lives on the server layer.
@@ -317,122 +318,26 @@ pub(crate) struct RemoteAttachmentPrepareContext {
     pub(crate) disconnect_tx: Option<mpsc::UnboundedSender<RemoteSessionDisconnect>>,
 }
 
-#[cfg(feature = "remote")]
-#[derive(Default)]
-pub(crate) struct SessionExports {
-    mesh: Option<crate::agent::remote::MeshHandle>,
-    actors: HashMap<String, LocalSessionExport>,
-}
+/// The session observers of a runtime, shared between its registry and its
+/// handle: the registry calls them, the handle fills the list when it installs
+/// its extensions (before any session exists).
+#[derive(Clone, Default)]
+pub(crate) struct SessionObservers(Arc<parking_lot::RwLock<Vec<Arc<dyn SessionObserver>>>>);
 
-#[cfg(feature = "remote")]
-struct LocalSessionExport {
-    actor: kameo::actor::WeakActorRef<SessionActor>,
-    routed: bool,
-    scopes: std::collections::HashSet<MeshScopeId>,
-}
-
-#[cfg(feature = "remote")]
-impl LocalSessionExport {
-    fn publish(
-        &mut self,
-        mesh: &crate::agent::remote::MeshHandle,
-        id: &str,
-        scopes: &[MeshScopeId],
-    ) -> Vec<tokio::task::JoinHandle<()>> {
-        let Some(actor) = self.actor.upgrade().filter(|actor| actor.is_alive()) else {
-            return Vec::new();
-        };
-        if !self.routed {
-            crate::agent::remote::remote_actor_impl::register_session_routes(mesh, &actor, id);
-            self.routed = true;
-        }
-        scopes
-            .iter()
-            .filter_map(|scope| {
-                let name = scoped_session(scope, id);
-                // Leaving a scope can remove its callbacks without changing the export runtime.
-                (self.scopes.insert(scope.clone()) || !mesh.has_re_register_fn(&name))
-                    .then(|| mesh.start_register_actor(actor.clone(), name))
-            })
-            .collect()
+impl SessionObservers {
+    pub(crate) fn extend(&self, observers: &[Arc<dyn SessionObserver>]) {
+        self.0.write().extend(observers.iter().cloned());
     }
 
-    fn withdraw(&mut self, mesh: &crate::agent::remote::MeshHandle, id: &str) {
-        if self.routed {
-            mesh.inbound_router().withdraw_actor(self.actor.id());
-        }
-        self.routed = false;
-        for scope in self.scopes.drain() {
-            mesh.deregister_actor(&scoped_session(&scope, id));
-        }
-    }
-}
-
-#[cfg(feature = "remote")]
-impl SessionExports {
-    pub(crate) fn set_mesh(&mut self, mesh: Option<crate::agent::remote::MeshHandle>) {
-        if let Some(old) = &self.mesh
-            && mesh
-                .as_ref()
-                .is_none_or(|new| !old.same_export_runtime(new))
-        {
-            for (id, export) in &mut self.actors {
-                export.withdraw(old, id);
-            }
-        }
-        self.mesh = mesh;
-        if let Some(mesh) = &self.mesh {
-            let scopes = MeshRuntimeHandle::from(mesh.clone()).active_scopes();
-            for (id, export) in &mut self.actors {
-                export.publish(mesh, id, &scopes);
-            }
+    fn registered(&self, session: &LocalSession) {
+        for observer in self.0.read().iter() {
+            observer.session_registered(session);
         }
     }
 
-    pub(crate) fn publish_scope(
-        &mut self,
-        runtime: &MeshRuntimeHandle,
-        scope: &MeshScopeId,
-    ) -> Vec<tokio::task::JoinHandle<()>> {
-        let Some(mesh) = self
-            .mesh
-            .as_ref()
-            .filter(|mesh| mesh.same_export_runtime(runtime.as_mesh_handle()))
-        else {
-            return Vec::new();
-        };
-        self.actors
-            .iter_mut()
-            .flat_map(|(id, export)| export.publish(mesh, id, std::slice::from_ref(scope)))
-            .collect()
-    }
-
-    fn insert(&mut self, id: &str, actor: &ActorRef<SessionActor>) {
-        if self
-            .actors
-            .get(id)
-            .is_some_and(|export| export.actor.id() == actor.id())
-        {
-            return;
-        }
-        self.remove(id);
-        let mut export = LocalSessionExport {
-            actor: actor.downgrade(),
-            routed: false,
-            scopes: Default::default(),
-        };
-        if let Some(mesh) = &self.mesh {
-            let scopes = MeshRuntimeHandle::from(mesh.clone()).active_scopes();
-            export.publish(mesh, id, &scopes);
-        }
-        self.actors.insert(id.to_owned(), export);
-    }
-
-    fn remove(&mut self, id: &str) {
-        if let Some(mut export) = self.actors.remove(id)
-            && let Some(mesh) = &self.mesh
-        {
-            export.withdraw(mesh, id);
+    fn removed(&self, session_id: &str) {
+        for observer in self.0.read().iter() {
+            observer.session_removed(session_id);
         }
     }
 }
@@ -441,13 +346,16 @@ pub struct SessionRegistry {
     pub config: Arc<AgentConfig>,
     sessions: HashMap<String, SessionActorRef>,
     local_actor_refs: HashMap<String, ActorRef<SessionActor>>,
+    /// One `LocalSession` per live local session (design D3, DEV-6): the
+    /// observers get it, and its per-session state lives as long as it does.
+    local_sessions: HashMap<String, LocalSession>,
+    /// Told, under this registry's lock, of every local session registered or
+    /// removed. The callbacks are synchronous and do not call the registry.
+    observers: SessionObservers,
     /// Tracks the per-session relay actor so attach/detach can manage
     /// event forwarding and remote actor links together.
     #[cfg(feature = "remote")]
     relay_actor_ids: HashMap<String, RemoteRelayRegistration>,
-    // Export ownership is synchronous; it never holds a lock over DHT I/O.
-    #[cfg(feature = "remote")]
-    pub(crate) exports: Arc<parking_lot::Mutex<SessionExports>>,
     #[cfg(feature = "remote")]
     remote_disconnect_tx: Option<mpsc::UnboundedSender<RemoteSessionDisconnect>>,
     /// Counts recorded owner connection losses, whether or not an installed
@@ -462,15 +370,20 @@ impl SessionRegistry {
             config,
             sessions: HashMap::new(),
             local_actor_refs: HashMap::new(),
+            local_sessions: HashMap::new(),
+            observers: SessionObservers::default(),
             #[cfg(feature = "remote")]
             relay_actor_ids: HashMap::new(),
-            #[cfg(feature = "remote")]
-            exports: Default::default(),
             #[cfg(feature = "remote")]
             remote_disconnect_tx: None,
             #[cfg(feature = "remote")]
             outage_epoch: 0,
         }
+    }
+
+    /// The list of observers this registry calls.
+    pub(crate) fn observers(&self) -> SessionObservers {
+        self.observers.clone()
     }
 
     /// The number of owner connection losses recorded so far.
@@ -495,15 +408,18 @@ impl SessionRegistry {
         }
     }
 
-    /// Set the mesh handle so that `remove()` and `detach_remote_session()`
-    /// can deregister actors from the re-registration map.
-    ///
-    /// When a mesh handle is provided, all existing **local** sessions in the
-    /// registry are registered in the DHT so that remote peers can discover
-    /// and attach to them.
-    #[cfg(feature = "remote")]
+    /// For a registry that no runtime handle owns (a node manager fixture):
+    /// serves the local sessions of this registry, now and later, on `mesh`, as
+    /// the mesh extension of a handle does. A handle sets its mesh through its
+    /// extension, not through this.
+    #[cfg(all(feature = "remote", any(test, feature = "test-support")))]
     pub fn set_mesh(&mut self, mesh: Option<crate::agent::remote::MeshHandle>) {
-        self.exports.lock().set_mesh(mesh);
+        let exports = Arc::new(crate::agent::remote::session_exports::ExportedSessions::default());
+        exports.lock().set_mesh(mesh);
+        for session in self.local_sessions.values() {
+            exports.session_registered(session);
+        }
+        self.observers.extend(&[exports]);
     }
 
     /// Get a reference to the session actor for routing.
@@ -561,21 +477,35 @@ impl SessionRegistry {
         prepared: &crate::agent::session_materializer::PreparedSession,
     ) -> SessionActorRef {
         let session_ref = SessionActorRef::from(prepared.actor_ref.clone());
-        #[cfg(feature = "remote")]
-        {
-            let mut exports = self.exports.lock();
-            if prepared.register_in_dht {
-                exports.insert(&prepared.session_id, &prepared.actor_ref);
-            } else {
-                exports.remove(&prepared.session_id);
+        // One `LocalSession` per live session: a session registered again with
+        // the same actor keeps its own, another actor replaces it, and the
+        // observers are told of the removal first.
+        let session = match self.local_sessions.get(&prepared.session_id) {
+            Some(existing) if existing.actor().id() == prepared.actor_ref.id() => existing.clone(),
+            existing => {
+                if existing.is_some() {
+                    self.observers.removed(&prepared.session_id);
+                }
+                let session =
+                    LocalSession::new(prepared.session_id.clone(), prepared.actor_ref.clone());
+                self.local_sessions
+                    .insert(prepared.session_id.clone(), session.clone());
+                session
             }
-        }
+        };
+        self.observers.registered(&session);
         self.sessions
             .insert(prepared.session_id.clone(), session_ref.clone());
         self.local_actor_refs
             .insert(prepared.session_id.clone(), prepared.actor_ref.clone());
 
         session_ref
+    }
+
+    /// The `LocalSession` of a local session that is registered.
+    #[cfg(feature = "remote")]
+    pub(crate) fn local_session(&self, session_id: &str) -> Option<&LocalSession> {
+        self.local_sessions.get(session_id)
     }
 
     pub fn local_actor_ref(&self, session_id: &str) -> Option<&ActorRef<SessionActor>> {
@@ -602,8 +532,9 @@ impl SessionRegistry {
     /// Also deregisters the session's re-registration closure from the mesh
     /// (if available) so dead actors don't accumulate (Phase 4 of Bug 1 fix).
     pub fn remove(&mut self, session_id: &str) -> Option<SessionActorRef> {
-        #[cfg(feature = "remote")]
-        self.exports.lock().remove(session_id);
+        if self.local_sessions.remove(session_id).is_some() {
+            self.observers.removed(session_id);
+        }
         self.local_actor_refs.remove(session_id);
         self.sessions.remove(session_id)
     }
@@ -928,7 +859,7 @@ impl Drop for PreparedRemoteAttachment {
 pub(crate) async fn prepare_remote_attachment(
     context: RemoteAttachmentPrepareContext,
     session_id: String,
-    remote_ref: kameo::actor::RemoteActorRef<SessionActor>,
+    remote_ref: kameo::actor::RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>,
     peer_label: String,
     mesh: Option<crate::agent::remote::MeshHandle>,
     preferred_scope: Option<MeshScopeId>,
@@ -1185,6 +1116,7 @@ mod tests {
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::ToolPolicy;
     use crate::agent::session_actor::SessionActor;
+
     use crate::test_utils::{
         MockLlmProvider, MockSessionStore, SharedLlmProvider, TestProviderFactory, mock_llm_config,
         mock_plugin_registry, mock_session,
@@ -1267,84 +1199,6 @@ mod tests {
     }
 
     // ── Unit tests ───────────────────────────────────────────────────────────
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn registry_withdraws_current_names_and_late_finalization_cannot_republish() {
-        let f = RegistryFixture::new().await;
-        let handle = crate::agent::LocalAgentHandle::from_config(f.registry.config.clone());
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let runtime = MeshRuntimeHandle::from(mesh.clone());
-        let prepared = handle
-            .session_materializer
-            .prepare_new_session(crate::acp::protocol::NewSessionRequest::new(
-                std::path::PathBuf::new(),
-            ))
-            .await
-            .unwrap();
-        let id = &prepared.session_id;
-        let name = scoped_session(&MeshScopeId::lan_default(), id);
-        let scope = MeshScopeId::Iroh {
-            mesh_id: "registry-export-fixture".into(),
-        };
-        let extra = scoped_session(&scope, id);
-        handle.set_mesh(mesh.clone());
-        register_prepared_session(&handle.registry, &prepared).await;
-        assert!(mesh.has_re_register_fn(&name));
-        let mut registry = handle.registry.lock().await;
-        registry.exports.lock().publish_scope(&runtime, &scope);
-        assert!(mesh.has_re_register_fn(&extra));
-        handle.clear_mesh(); // Works even while the registry is contended.
-        assert!(!mesh.has_re_register_fn(&name));
-        assert!(!mesh.has_re_register_fn(&extra));
-        handle.set_mesh(mesh.clone());
-        assert!(mesh.has_re_register_fn(&name));
-        assert!(registry.remove_local_if_same_actor(id, prepared.actor_ref.id()));
-        registry.exports.lock().publish_scope(&runtime, &scope);
-        drop(registry);
-        handle
-            .session_materializer
-            .finalize_session(&prepared)
-            .await
-            .unwrap();
-        assert!(!mesh.has_re_register_fn(&name));
-        assert!(!mesh.has_re_register_fn(&extra));
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn registry_republishes_existing_session_after_scope_rejoin() {
-        let f = RegistryFixture::new().await;
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let runtime = MeshRuntimeHandle::from(mesh.clone());
-        let mesh_id = "registry-rejoin-fixture";
-        let scope = MeshScopeId::Iroh {
-            mesh_id: mesh_id.into(),
-        };
-        let state = mesh.mesh_state_store().unwrap();
-        state
-            .write()
-            .upsert_hosted_mesh(mesh_id.into(), None, None)
-            .unwrap();
-
-        let actor = f.spawn_actor();
-        let id = "registry-rejoin-session";
-        let name = scoped_session(&scope, id);
-        let mut exports = f.registry.exports.lock();
-        exports.set_mesh(Some(mesh.clone()));
-        exports.insert(id, &actor);
-        assert!(mesh.has_re_register_fn(&name));
-        assert!(mesh.leave_iroh_scope(mesh_id).unwrap());
-        assert!(!mesh.has_re_register_fn(&name));
-
-        mesh.join_iroh_scope(mesh_id, Vec::new());
-        assert!(mesh.active_scopes().contains(&scope));
-        assert_eq!(exports.publish_scope(&runtime, &scope).len(), 1);
-        assert!(mesh.has_re_register_fn(&name));
-        assert!(exports.publish_scope(&runtime, &scope).is_empty());
-        assert!(mesh.leave_iroh_scope(mesh_id).unwrap());
-        exports.remove(id);
-    }
 
     #[tokio::test]
     async fn stopped_actor_cleanup_does_not_evict_replacement() {
@@ -1624,7 +1478,13 @@ mod tests {
         // Attachments are marked only for a remote session of the lost node.
         // A remote reference needs a bootstrapped swarm.
         crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let remote_ref = fixture.spawn_actor().into_remote_ref().await;
+        let remote_ref = crate::agent::remote::test_helpers::fixtures::serve_session(
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh().await,
+            &fixture.spawn_actor(),
+            "test-session",
+        )
+        .into_remote_ref()
+        .await;
         fixture.registry.sessions.insert(
             "remote-session".to_string(),
             SessionActorRef::Remote(crate::agent::remote::RemoteSession {

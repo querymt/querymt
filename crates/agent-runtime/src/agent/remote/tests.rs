@@ -1214,13 +1214,13 @@ mod node_manager_tests {
         message: &M,
     ) -> kameo::remote::messaging::SwarmRequest
     where
-        SessionActor: kameo::remote::RemoteMessage<M>,
+        crate::agent::remote::session_gateway::SessionGateway: kameo::remote::RemoteMessage<M>,
         M: serde::Serialize,
     {
         kameo::remote::messaging::SwarmRequest::Ask {
             actor_id,
-            actor_remote_id: <SessionActor as kameo::remote::RemoteActor>::REMOTE_ID.into(),
-            message_remote_id: <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
+            actor_remote_id: <crate::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteActor>::REMOTE_ID.into(),
+            message_remote_id: <crate::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
             payload: rmp_serde::to_vec_named(&crate::agent::messages::ForSession {
                 session_id: session_id.to_string(),
                 message,
@@ -1257,7 +1257,6 @@ mod node_manager_tests {
             Cancel, DiscardQueuedInput, DiscardQueuedInputResult, GetRuntimeStatus, InputDelivery,
             Prompt, SubmitInput, SubmitInputResult, SubmitSessionInput,
         };
-        use crate::agent::remote::remote_actor_impl::register_session_turns;
         use crate::error::AgentError;
         use kameo::remote::messaging::SwarmResponse;
         use querymt_agent_core::events::AgentEventKind;
@@ -1330,7 +1329,12 @@ mod node_manager_tests {
             }
         };
         let ingress = InboundRouter::new(host, store.clone());
-        register_session_turns(&ingress, store.clone(), &session, &id);
+        crate::agent::remote::test_helpers::fixtures::register_session_turns(
+            &ingress,
+            store.clone(),
+            &session,
+            &id,
+        );
         let input = |delivery, expected_run_id| {
             SubmitSessionInput::new(SubmitInput {
                 session_id: id.clone(),
@@ -1340,7 +1344,13 @@ mod node_manager_tests {
                 prompt: vec!["inert prompt".into()],
             })
         };
-        let queue = || session_ask_for(session.id(), &id, &input(InputDelivery::Queue, None));
+        let queue = || {
+            session_ask_for(
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                &id,
+                &input(InputDelivery::Queue, None),
+            )
+        };
         let read_receipt = |response| {
             let SwarmResponse::Ask(Ok(bytes)) = response else {
                 panic!("expected successful turn receipt: {response:?}");
@@ -1399,7 +1409,14 @@ mod node_manager_tests {
             crate::agent::session_actor::TurnAuthority::Local
         ));
         let response = ingress
-            .handle_v1(peer, session_ask_for(session.id(), &id, &prompt))
+            .handle_v1(
+                peer,
+                session_ask_for(
+                    crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                    &id,
+                    &prompt,
+                ),
+            )
             .await;
         let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) = response else {
             panic!("expected Prompt to return a typed handler error: {response:?}");
@@ -1418,7 +1435,13 @@ mod node_manager_tests {
         else {
             panic!("owner prompt must start");
         };
-        let status_request = || session_ask_for(session.id(), &id, &GetRuntimeStatus);
+        let status_request = || {
+            session_ask_for(
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                &id,
+                &GetRuntimeStatus,
+            )
+        };
         let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, status_request()).await
         else {
             panic!("peer should be able to observe the owner's active run");
@@ -1431,13 +1454,27 @@ mod node_manager_tests {
         let steer = input(InputDelivery::Steer, Some(owner_run.clone()));
         denied(
             ingress
-                .handle_v1(peer, session_ask_for(session.id(), &id, &steer))
+                .handle_v1(
+                    peer,
+                    session_ask_for(
+                        crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                        &id,
+                        &steer,
+                    ),
+                )
                 .await
                 .unwrap(),
         );
         denied(
             ingress
-                .handle_v1(peer, session_ask_for(session.id(), &id, &Cancel))
+                .handle_v1(
+                    peer,
+                    session_ask_for(
+                        crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                        &id,
+                        &Cancel,
+                    ),
+                )
                 .await
                 .unwrap(),
         );
@@ -1466,7 +1503,14 @@ mod node_manager_tests {
         assert!(matches!(owner_queue, SubmitInputResult::Queued { .. }));
         let discard = DiscardQueuedInput::new("owner-pending".into());
         let result = ingress
-            .handle_v1(peer, session_ask_for(session.id(), &id, &discard))
+            .handle_v1(
+                peer,
+                session_ask_for(
+                    crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                    &id,
+                    &discard,
+                ),
+            )
             .await
             .unwrap();
         let SwarmResponse::Ask(Ok(bytes)) = result else {
@@ -1541,9 +1585,7 @@ mod node_manager_tests {
         else {
             panic!("expected local fixture");
         };
-        crate::agent::remote::remote_actor_impl::register_session_routes(
-            &mesh, &session, session_id,
-        );
+        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, session_id);
         (mesh, session, peer, dir)
     }
 
@@ -1577,7 +1619,14 @@ mod node_manager_tests {
         // The reference of session A now belongs to session B.
         not_delivered_actor_not_running(
             ingress
-                .handle_v1(peer, session_ask_for(session.id(), "session-a", &Cancel))
+                .handle_v1(
+                    peer,
+                    session_ask_for(
+                        crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                        "session-a",
+                        &Cancel,
+                    ),
+                )
                 .await,
         );
         // The refusal runs no handler: the actor saw no message at all.
@@ -1606,7 +1655,7 @@ mod node_manager_tests {
                 .handle_v1(
                     peer,
                     session_ask_for(
-                        session.id(),
+                        crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                         "session-a",
                         &SetMode {
                             mode: AgentMode::Plan,
@@ -1616,6 +1665,337 @@ mod node_manager_tests {
                 .await,
         );
         assert_eq!(local.get_mode().await.unwrap(), before);
+    }
+
+    /// A runtime of its own on a guarded mesh that grants this node itself Full
+    /// access: its sessions are served through gateways, as in production.
+    async fn owner_runtime_on_guarded_mesh() -> (
+        Arc<crate::agent::handle::LocalAgentHandle>,
+        crate::agent::remote::MeshHandle,
+        libp2p::PeerId,
+        tempfile::TempDir,
+    ) {
+        use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
+
+        let (config, dir) = test_agent_config().await;
+        let mesh = bootstrap_guarded_lan(&dir).await;
+        let store = mesh.quota_store();
+        let peer = *mesh.peer_id();
+        let key = PeerGrantKey {
+            host: querymt_remote::NodeId::from_peer_id(peer),
+            peer: querymt_remote::NodeId::from_peer_id(peer),
+        };
+        let initial = store.grant(&key).await.unwrap();
+        store
+            .replace_grant(&key, initial.revision, PeerGrant::Full)
+            .await
+            .unwrap();
+        let handle = Arc::new(crate::agent::handle::LocalAgentHandle::from_config(config));
+        handle.set_mesh(mesh.clone());
+        (handle, mesh, peer, dir)
+    }
+
+    /// A session that is unloaded and loaded again on its owner is served by a
+    /// new gateway; a reference from before the unload is refused as "actor not
+    /// running", not delivered.
+    #[tokio::test]
+    async fn session_loaded_again_on_the_owner() {
+        use crate::agent::messages::GetMode;
+        use crate::agent::session_materializer::PreparedSessionResult;
+        use querymt_remote::mesh_ingress::MeshIngress;
+
+        let (handle, mesh, peer, _dir) = owner_runtime_on_guarded_mesh().await;
+        let prepared = handle
+            .session_materializer
+            .prepare_new_session(crate::acp::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
+            .await
+            .unwrap();
+        let id = prepared.session_id.clone();
+        crate::agent::session_registry::register_prepared_session(&handle.registry, &prepared)
+            .await;
+        handle
+            .session_materializer
+            .finalize_session(&prepared)
+            .await
+            .unwrap();
+        let before = handle
+            .session_gateway_id(&id)
+            .await
+            .expect("the loaded session has a gateway");
+        let ingress = mesh.inbound_router();
+        let response = ingress
+            .handle_v1(peer, session_ask_for(before, &id, &GetMode))
+            .await;
+        assert!(
+            matches!(
+                response,
+                Ok(kameo::remote::messaging::SwarmResponse::Ask(Ok(_)))
+            ),
+            "{response:?}"
+        );
+
+        // Unload.
+        let actor = prepared.actor_ref.clone();
+        drop(prepared);
+        handle
+            .registry
+            .lock()
+            .await
+            .remove_local_if_same_actor(&id, actor.id());
+        actor.kill();
+        actor.wait_for_shutdown().await;
+
+        // Load again.
+        let PreparedSessionResult::Prepared(reloaded) = handle
+            .session_materializer
+            .prepare_resume_session(
+                crate::acp::protocol::ResumeSessionRequest::new(
+                    crate::acp::protocol::SessionId::from(id.clone()),
+                    std::path::PathBuf::new(),
+                ),
+                Some(&handle.registry),
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("the unloaded session is prepared again");
+        };
+        crate::agent::session_registry::register_prepared_session(&handle.registry, &reloaded)
+            .await;
+        handle
+            .session_materializer
+            .finalize_session(&reloaded)
+            .await
+            .unwrap();
+        let after = handle.session_gateway_id(&id).await.expect("a new gateway");
+        assert_ne!(before, after, "the reloaded session has its own gateway");
+
+        // The unload withdrew the old gateway's routes: the router itself
+        // answers that no such actor is running, and nothing was delivered.
+        let stale = ingress
+            .handle_v1(peer, session_ask_for(before, &id, &GetMode))
+            .await;
+        assert!(
+            matches!(
+                stale,
+                Ok(kameo::remote::messaging::SwarmResponse::Ask(Err(
+                    RemoteSendError::ActorNotRunning
+                )))
+            ),
+            "{stale:?}"
+        );
+        let response = ingress
+            .handle_v1(peer, session_ask_for(after, &id, &GetMode))
+            .await;
+        assert!(
+            matches!(
+                response,
+                Ok(kameo::remote::messaging::SwarmResponse::Ask(Ok(_)))
+            ),
+            "{response:?}"
+        );
+    }
+
+    /// When a node's mesh is replaced by another, a reference obtained through
+    /// the first mesh is refused as "actor not running", and the session can be
+    /// looked up in the second.
+    #[tokio::test]
+    async fn mesh_replaced() {
+        use crate::agent::messages::GetMode;
+        use querymt_remote::mesh_ingress::MeshIngress;
+
+        let (handle, first, peer, _dir) = owner_runtime_on_guarded_mesh().await;
+        // The same node with an export runtime of its own: one process runs one swarm.
+        let second = first.with_separate_export_runtime();
+        let second_peer = *second.peer_id();
+
+        let prepared = handle
+            .session_materializer
+            .prepare_new_session(crate::acp::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
+            .await
+            .unwrap();
+        let id = prepared.session_id.clone();
+        crate::agent::session_registry::register_prepared_session(&handle.registry, &prepared)
+            .await;
+        let name = crate::agent::remote::scope::scoped_session(
+            &crate::agent::remote::MeshScopeId::lan_default(),
+            &id,
+        );
+        let old = handle.session_gateway_id(&id).await.expect("a gateway");
+        assert!(first.has_re_register_fn(&name));
+        let response = first
+            .inbound_router()
+            .handle_v1(peer, session_ask_for(old, &id, &GetMode))
+            .await;
+        assert!(
+            matches!(
+                response,
+                Ok(kameo::remote::messaging::SwarmResponse::Ask(Ok(_)))
+            ),
+            "{response:?}"
+        );
+
+        handle.set_mesh(second.clone());
+
+        let stale = first
+            .inbound_router()
+            .handle_v1(peer, session_ask_for(old, &id, &GetMode))
+            .await;
+        assert!(
+            matches!(
+                stale,
+                Ok(kameo::remote::messaging::SwarmResponse::Ask(Err(
+                    RemoteSendError::ActorNotRunning
+                )))
+            ),
+            "{stale:?}"
+        );
+        assert!(!first.has_re_register_fn(&name));
+        assert!(second.has_re_register_fn(&name));
+        let new = handle.session_gateway_id(&id).await.expect("a new gateway");
+        assert_ne!(old, new);
+        let response = second
+            .inbound_router()
+            .handle_v1(second_peer, session_ask_for(new, &id, &GetMode))
+            .await;
+        assert!(
+            matches!(
+                response,
+                Ok(kameo::remote::messaging::SwarmResponse::Ask(Ok(_)))
+            ),
+            "{response:?}"
+        );
+    }
+
+    /// Loads a session on `handle` and serves it, as a session loaded on a node
+    /// that is in a mesh is. Returns the session's actor and its gateway's id.
+    async fn loaded_and_served(
+        handle: &crate::agent::handle::LocalAgentHandle,
+    ) -> (
+        String,
+        kameo::actor::ActorRef<SessionActor>,
+        kameo::actor::ActorId,
+    ) {
+        let prepared = handle
+            .session_materializer
+            .prepare_new_session(crate::acp::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
+            .await
+            .unwrap();
+        crate::agent::session_registry::register_prepared_session(&handle.registry, &prepared)
+            .await;
+        handle
+            .session_materializer
+            .finalize_session(&prepared)
+            .await
+            .unwrap();
+        let id = prepared.session_id.clone();
+        let gateway = handle.session_gateway_id(&id).await.expect("a gateway");
+        (id, prepared.actor_ref.clone(), gateway)
+    }
+
+    /// The answer is "actor not running", not delivered: typed by a route, or
+    /// the router's own once the routes are withdrawn.
+    fn refused_as_not_running(
+        response: Result<
+            kameo::remote::messaging::SwarmResponse,
+            querymt_remote::mesh_ingress::SharingRejection,
+        >,
+    ) {
+        if matches!(
+            response,
+            Ok(kameo::remote::messaging::SwarmResponse::Ask(Err(
+                RemoteSendError::ActorNotRunning
+            )))
+        ) {
+            return;
+        }
+        not_delivered_actor_not_running(response);
+    }
+
+    #[tokio::test]
+    async fn request_after_the_session_was_unloaded() {
+        use crate::agent::messages::GetMode;
+        use querymt_remote::mesh_ingress::MeshIngress;
+
+        let (handle, mesh, peer, _dir) = owner_runtime_on_guarded_mesh().await;
+        let (id, actor, gateway) = loaded_and_served(&handle).await;
+        // The reference the peer obtained while the session was loaded.
+        let ingress = mesh.inbound_router();
+        assert!(matches!(
+            ingress
+                .handle_v1(peer, session_ask_for(gateway, &id, &GetMode))
+                .await,
+            Ok(kameo::remote::messaging::SwarmResponse::Ask(Ok(_)))
+        ));
+
+        handle
+            .registry
+            .lock()
+            .await
+            .remove_local_if_same_actor(&id, actor.id());
+        actor.kill();
+        actor.wait_for_shutdown().await;
+
+        refused_as_not_running(
+            ingress
+                .handle_v1(peer, session_ask_for(gateway, &id, &GetMode))
+                .await,
+        );
+    }
+
+    /// A session that fails is refused by its routes at once, before the
+    /// gateway has seen it stop, and the gateway then withdraws its routes and
+    /// names.
+    #[tokio::test]
+    async fn request_between_the_session_stopping_and_its_routes_being_withdrawn() {
+        use crate::agent::messages::SetMode;
+        use querymt_remote::mesh_ingress::MeshIngress;
+
+        let (handle, mesh, peer, _dir) = owner_runtime_on_guarded_mesh().await;
+        let (id, actor, gateway) = loaded_and_served(&handle).await;
+        let name = crate::agent::remote::scope::scoped_session(
+            &crate::agent::remote::MeshScopeId::lan_default(),
+            &id,
+        );
+        assert!(mesh.has_re_register_fn(&name));
+        let ingress = mesh.inbound_router();
+
+        // The session actor is killed and the request sent before anything
+        // yields to the gateway: the routes are still there.
+        actor.kill();
+        assert!(
+            !ingress.registered_messages(gateway).is_empty(),
+            "the routes have not been withdrawn yet"
+        );
+        let response = ingress
+            .handle_v1(
+                peer,
+                session_ask_for(
+                    gateway,
+                    &id,
+                    &SetMode {
+                        mode: AgentMode::Plan,
+                    },
+                ),
+            )
+            .await;
+        not_delivered_actor_not_running(response);
+
+        // The gateway watches the session: routes and names go.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !ingress.registered_messages(gateway).is_empty() || mesh.has_re_register_fn(&name)
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the gateway withdraws its routes and names");
     }
 
     #[tokio::test]
@@ -1629,7 +2009,7 @@ mod node_manager_tests {
             .handle_v1(
                 peer,
                 session_ask_for(
-                    session.id(),
+                    crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                     "session-b",
                     &SetMode {
                         mode: AgentMode::Plan,
@@ -1659,7 +2039,7 @@ mod node_manager_tests {
         let (mesh, session, peer, _dir) = session_owner_fixture(TEST_SESSION).await;
         let ingress = mesh.inbound_router();
         let request = |message_remote_id: &'static str, payload: Vec<u8>| SwarmRequest::Ask {
-            actor_id: session.id(),
+            actor_id: crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
             actor_remote_id: "querymt::SessionActor".into(),
             message_remote_id: message_remote_id.into(),
             payload,
@@ -1712,7 +2092,7 @@ mod node_manager_tests {
         let before = local.get_mode().await.unwrap();
         // The bare message, without the session id the owner requires.
         let legacy = || SwarmRequest::Ask {
-            actor_id: session.id(),
+            actor_id: crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
             actor_remote_id: "querymt::SessionActor".into(),
             message_remote_id: "querymt::SetMode".into(),
             payload: rmp_serde::to_vec_named(&SetMode {
@@ -1765,9 +2145,9 @@ mod node_manager_tests {
         else {
             panic!("expected local fixture");
         };
-        crate::agent::remote::remote_actor_impl::register_session_routes(&mesh, &session, &id);
+        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
         let holder = SessionActorRef::Remote(crate::agent::remote::actor_ref::RemoteSession {
-            actor_ref: session.clone().into_remote_ref().await,
+            actor_ref: crate::agent::remote::test_helpers::fixtures::gateway_ref(&session).await,
             peer_label: "owner".into(),
             remote_node_id: Some(peer.to_string()),
             mesh: Some(Arc::new(mesh.clone())),
@@ -1840,12 +2220,13 @@ mod node_manager_tests {
             else {
                 panic!("expected local fixture");
             };
-            crate::agent::remote::remote_actor_impl::register_session_routes(&mesh, &session, &id);
+            crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
             let (viewer_config, viewer_dir) = test_agent_config().await;
             let viewer = crate::agent::handle::LocalAgentHandle::from_config(viewer_config);
             let session_ref =
                 SessionActorRef::Remote(crate::agent::remote::actor_ref::RemoteSession {
-                    actor_ref: session.clone().into_remote_ref().await,
+                    actor_ref: crate::agent::remote::test_helpers::fixtures::gateway_ref(&session)
+                        .await,
                     peer_label: "owner".into(),
                     remote_node_id: Some(peer.to_string()),
                     mesh: Some(Arc::new(mesh.clone())),
@@ -2011,9 +2392,7 @@ mod node_manager_tests {
         };
         use crate::agent::remote::EventRelayActor;
         use crate::agent::remote::event_relay::RelayLagged;
-        use crate::agent::remote::remote_actor_impl::{
-            register_session_relay, register_session_routes,
-        };
+        use crate::agent::remote::remote_actor_impl::register_session_relay;
         use crate::error::AgentError;
         use kameo::remote::messaging::SwarmResponse;
         use querymt_remote::NodeId;
@@ -2046,7 +2425,7 @@ mod node_manager_tests {
         else {
             panic!("expected local fixture");
         };
-        register_session_routes(&owner_mesh, &session, &id);
+        crate::agent::remote::test_helpers::fixtures::serve_session(&owner_mesh, &session, &id);
         let (viewer, _viewer_dir) = test_agent_config().await;
         let relay = EventRelayActor::spawn(
             EventRelayActor::new(
@@ -2064,7 +2443,7 @@ mod node_manager_tests {
         let relay_name = "revision-bound-relay";
         let subscribe = || {
             session_ask_for(
-                session.id(),
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                 &id,
                 &SubscribeEvents {
                     relay_actor_id,
@@ -2076,7 +2455,7 @@ mod node_manager_tests {
         };
         let unsubscribe = |name: &str| {
             session_ask_for(
-                session.id(),
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                 &id,
                 &UnsubscribeEvents {
                     relay_actor_id,
@@ -2086,7 +2465,7 @@ mod node_manager_tests {
         };
         let replay = || {
             session_ask_for(
-                session.id(),
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                 &id,
                 &GetEventStreamChunk {
                     after_source_seq: None,
@@ -2532,7 +2911,6 @@ mod node_manager_tests {
     /// has to update this table on purpose.
     #[tokio::test]
     async fn guarded_routes_match_the_pinned_access_table() {
-        use crate::agent::remote::remote_actor_impl::register_session_routes;
         use kameo::remote::RemoteActor;
         use querymt_remote::mesh_ingress::InboundAccess::{Filesystem, Full, Identity, Sessions};
         use std::collections::BTreeMap;
@@ -2607,7 +2985,7 @@ mod node_manager_tests {
         else {
             panic!("expected local fixture");
         };
-        register_session_routes(&mesh, &session, &id);
+        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
 
         for (actor, actor_id, expected) in [
             (
@@ -2616,8 +2994,8 @@ mod node_manager_tests {
                 &expected_node_manager,
             ),
             (
-                <SessionActor as RemoteActor>::REMOTE_ID,
-                session.id(),
+                <crate::agent::remote::session_gateway::SessionGateway as RemoteActor>::REMOTE_ID,
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                 &expected_session,
             ),
         ] {
@@ -2730,7 +3108,7 @@ mod node_manager_tests {
             .unwrap();
         let session = SessionActor::spawn(SessionActor::new(config.clone(), id.clone(), runtime));
         session.wait_for_startup().await;
-        crate::agent::remote::remote_actor_impl::register_session_routes(&mesh, &session, &id);
+        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
         let input = SubmitSessionInput::new(SubmitInput {
             session_id: id.clone(),
             client_input_id: None,
@@ -2740,7 +3118,14 @@ mod node_manager_tests {
         });
         let SubmitInputResult::Started { run_id, .. } = successful_ask(
             router
-                .handle_v1(peer, session_ask_for(session.id(), &id, &input))
+                .handle_v1(
+                    peer,
+                    session_ask_for(
+                        crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
+                        &id,
+                        &input,
+                    ),
+                )
                 .await,
         ) else {
             panic!("expected the peer to start a run");
@@ -2773,7 +3158,7 @@ mod node_manager_tests {
         ));
 
         let list = session_ask_for(
-            session.id(),
+            crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
             &id,
             &ListPendingInteractions {
                 assign_authority: Some("recovery-verifier".into()),
@@ -2787,7 +3172,7 @@ mod node_manager_tests {
             Some("recovery-verifier")
         );
         let claim = session_ask_for(
-            session.id(),
+            crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
             &id,
             &ClaimInteractionDelivery {
                 interaction_id: None,
@@ -2801,7 +3186,7 @@ mod node_manager_tests {
         assert_eq!(deliveries[0].elicitation_id, interaction_id);
         let resolve = || {
             session_ask_for(
-                session.id(),
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                 &id,
                 &ResolveInteraction {
                     interaction_id: interaction_id.clone(),
@@ -2909,10 +3294,20 @@ mod node_manager_tests {
             .get(&created.session_id)
             .unwrap()
             .clone();
-        let crate::agent::SessionActorRef::Local(session) = session else {
-            panic!("expected a local owner actor");
-        };
-        let set_mode = |mode| session_ask_for(session.id(), &created.session_id, &SetMode { mode });
+        assert!(
+            matches!(session, crate::agent::SessionActorRef::Local(_)),
+            "expected a local owner actor"
+        );
+        // The registry exported the session: its gateway is what a peer addresses.
+        let gateway = handle
+            .registry
+            .lock()
+            .await
+            .local_session(&created.session_id)
+            .and_then(|local| local.ext::<crate::agent::remote::session_gateway::GatewaySlot>())
+            .and_then(|slot| slot.get())
+            .expect("the exported session has a gateway");
+        let set_mode = |mode| session_ask_for(gateway.id(), &created.session_id, &SetMode { mode });
         let transition: SessionControlTransition =
             successful_ask(router.handle_v1(peer, set_mode(AgentMode::Plan)).await);
         assert_eq!(transition.current.active_mode, AgentMode::Plan);
@@ -3615,7 +4010,6 @@ mod node_manager_tests {
     /// `SetSessionModel` below full access may pin another node, never this host.
     #[tokio::test]
     async fn selecting_a_host_model_needs_full_access() {
-        use crate::agent::remote::remote_actor_impl::register_session_routes;
         use crate::agent::session_control::SessionModelSelection;
         use crate::error::AgentError;
         use kameo::remote::messaging::SwarmResponse;
@@ -3651,10 +4045,10 @@ mod node_manager_tests {
         else {
             panic!("expected local fixture");
         };
-        register_session_routes(&mesh, &session, &id);
+        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
         let select = |node: Option<String>| {
             session_ask_for(
-                session.id(),
+                crate::agent::remote::test_helpers::fixtures::gateway_id(&session),
                 &id,
                 &crate::agent::messages::SetSessionModel {
                     selection: SessionModelSelection {

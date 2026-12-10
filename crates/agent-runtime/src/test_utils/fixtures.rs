@@ -56,6 +56,14 @@ impl TestAgent {
         }
     }
 
+    /// This agent with a runtime that has no extensions installed, for tests
+    /// that install a composition of their own.
+    #[cfg(test)]
+    pub(crate) fn without_extensions(mut self) -> Self {
+        self.handle = Arc::new(AgentHandle::from_config_uninstalled(self.config.clone()));
+        self
+    }
+
     /// This agent, with runs that use the inert model of
     /// [`inert_turn_parts`] instead of resolving the session's provider: for
     /// tests that use the environment for something other than a model

@@ -277,11 +277,11 @@ impl CachedDynMeshTransport {
         &self,
         name: &str,
     ) -> Result<
-        Option<RemoteActorRef<crate::agent::session_actor::SessionActor>>,
+        Option<RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>>,
         kameo::error::RegistryError,
     > {
         self.cached
-            .lookup_cached::<crate::agent::session_actor::SessionActor>(name)
+            .lookup_cached::<crate::agent::remote::session_gateway::SessionGateway>(name)
             .await
     }
 

@@ -225,7 +225,6 @@ mod remote_session_lifecycle_integration_tests {
         StopRemoteSessionRuntime,
     };
     use crate::agent::remote::test_helpers::fixtures::{TwoNodeFixture, get_test_mesh};
-    use crate::agent::session_actor::SessionActor;
     use querymt::chat::ChatRole;
     use querymt_agent_core::model::{AgentMessage, MessagePart};
     use std::future::Future;
@@ -364,7 +363,7 @@ mod remote_session_lifecycle_integration_tests {
         );
         let session_actor_ref = within_timeout(
             "lookup session in DHT",
-            mesh.lookup_actor::<SessionActor>(&dht_name),
+            mesh.lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name),
         )
         .await
         .expect("DHT lookup for session");
@@ -881,7 +880,7 @@ mod remote_session_lifecycle_integration_tests {
         );
         let remote_ref = within_timeout(
             "lookup session actor",
-            mesh.lookup_actor::<SessionActor>(&dht_name),
+            mesh.lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name),
         )
         .await
         .expect("session lookup")
@@ -950,7 +949,7 @@ mod remote_session_lifecycle_integration_tests {
         );
         let remote_ref = within_timeout(
             "lookup session actor",
-            mesh.lookup_actor::<SessionActor>(&dht_name),
+            mesh.lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name),
         )
         .await
         .expect("lookup")
@@ -1061,7 +1060,7 @@ mod remote_session_lifecycle_integration_tests {
             &resp.session_id,
         );
         let remote_ref = mesh
-            .lookup_actor::<SessionActor>(&dht_name)
+            .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name)
             .await
             .expect("lookup")
             .expect("not found");
@@ -1136,7 +1135,7 @@ mod remote_session_lifecycle_integration_tests {
             &resp.session_id,
         );
         let remote_ref = mesh
-            .lookup_actor::<SessionActor>(&dht_name)
+            .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name)
             .await
             .expect("lookup")
             .expect("not found");

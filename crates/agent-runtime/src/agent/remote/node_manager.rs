@@ -119,6 +119,7 @@ mod remote_impl {
     use crate::agent::agent_config::AgentConfig;
     use crate::agent::remote::NodeId;
     use crate::agent::remote::mesh::MeshHandle;
+    use crate::agent::remote::session_gateway::GatewaySlot;
     use crate::agent::session_actor::{PeerTurn, SessionActor, TurnAuthority};
     use crate::agent::session_registry::SessionRegistry;
     use crate::error::AgentError;
@@ -204,7 +205,8 @@ mod remote_impl {
     pub enum SessionHandoff {
         /// Immediate direct capability for the newly materialized session.
         DirectRemote {
-            session_ref: kameo::actor::RemoteActorRef<SessionActor>,
+            session_ref:
+                kameo::actor::RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>,
         },
         /// No direct capability was available, but the caller can attach via lookup.
         LookupOnly,
@@ -213,7 +215,11 @@ mod remote_impl {
     }
 
     impl SessionHandoff {
-        pub fn direct(session_ref: kameo::actor::RemoteActorRef<SessionActor>) -> Self {
+        pub fn direct(
+            session_ref: kameo::actor::RemoteActorRef<
+                crate::agent::remote::session_gateway::SessionGateway,
+            >,
+        ) -> Self {
             Self::DirectRemote { session_ref }
         }
 
@@ -632,11 +638,6 @@ mod remote_impl {
                 crate::agent::session_materializer::SessionMaterializer::new(config.clone()),
             );
 
-            #[cfg(feature = "remote")]
-            if let Some(ref mesh_handle) = mesh {
-                session_materializer.set_mesh(mesh_handle.clone());
-            }
-
             let shared_state = RemoteNodeManagerState {
                 config,
                 profiles: Arc::new(arc_swap::ArcSwap::from_pointee(None)),
@@ -1019,9 +1020,12 @@ mod remote_impl {
             }
         }
 
-        /// Build a `SessionHandoff` from an already-spawned local actor ref.
+        /// Build a `SessionHandoff` from an already-registered local session:
+        /// the reference handed to the peer is the session's gateway
+        /// (design D8, G1 and G11).
         async fn handoff_for_local_actor(
             &self,
+            registry: &Arc<Mutex<SessionRegistry>>,
             session_id: &str,
             actor_ref: kameo::actor::ActorRef<SessionActor>,
         ) -> SessionHandoff {
@@ -1040,7 +1044,20 @@ mod remote_impl {
                 return SessionHandoff::no_attach_path();
             }
 
-            match std::panic::AssertUnwindSafe(async { actor_ref.into_remote_ref().await })
+            let gateway = registry
+                .lock()
+                .await
+                .local_session(session_id)
+                .and_then(|session| session.ext::<GatewaySlot>())
+                .and_then(|slot| slot.get());
+            let Some(gateway) = gateway else {
+                log::warn!(
+                    "RemoteNodeManager: direct remote export unavailable for existing session {}; returning lookup-only handoff",
+                    session_id
+                );
+                return SessionHandoff::lookup_only();
+            };
+            match std::panic::AssertUnwindSafe(async { gateway.into_remote_ref().await })
                 .catch_unwind()
                 .await
             {
@@ -1092,7 +1109,9 @@ mod remote_impl {
             if let Some(crate::agent::remote::SessionActorRef::Local(existing)) =
                 crate::agent::session_registry::live_session(&registry, &session_id).await
             {
-                return Ok(self.handoff_for_local_actor(&session_id, existing).await);
+                return Ok(self
+                    .handoff_for_local_actor(&registry, &session_id, existing)
+                    .await);
             }
 
             let restricted = match peer {
@@ -1161,7 +1180,7 @@ mod remote_impl {
             }
 
             let handoff = self
-                .handoff_for_local_actor(&session_id, actor_ref.clone())
+                .handoff_for_local_actor(&registry, &session_id, actor_ref.clone())
                 .await;
 
             log::info!(

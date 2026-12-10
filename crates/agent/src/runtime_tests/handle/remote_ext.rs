@@ -502,6 +502,8 @@ async fn register_remote_node(
     remote: &RealStorageHandleFixture,
     node_name: &str,
 ) -> (String, kameo::actor::ActorRef<RemoteNodeManager>) {
+    // The remote node is in the mesh, so its sessions are served through gateways.
+    remote.handle.set_mesh(mesh.clone());
     let peer_id = *mesh.peer_id();
     let node_id = peer_id.to_string();
     let node_manager = RemoteNodeManager::new(
@@ -1524,9 +1526,13 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
     else {
         panic!("direct handoff");
     };
+    // A peer addresses the session through its gateway: one gateway serves
+    // the one actor, whether it came through the mesh or directly.
     assert_eq!(
-        session_ref.id(),
-        restored_actor.id(),
+        Some(session_ref.id()),
+        restored_handle
+            .session_gateway_id(&created.session_id)
+            .await,
         "mesh and direct access must reuse one actor"
     );
     let loaded = restarted

@@ -1658,6 +1658,8 @@ mod remote_hosted {
         let viewer = Rig::new(&[]).await;
         viewer.handle.set_mesh(mesh.clone());
         let owner = Rig::new(&[]).await;
+        // The owner is in the mesh, so its sessions are served through gateways.
+        owner.handle.set_mesh(mesh.clone());
 
         let peer_id = *mesh.peer_id();
         let manager = RemoteNodeManager::spawn(

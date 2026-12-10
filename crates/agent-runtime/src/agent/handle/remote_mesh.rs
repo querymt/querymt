@@ -46,13 +46,14 @@ impl LocalAgentHandle {
     pub(crate) fn set_mesh_local(&self, mesh: crate::agent::remote::MeshHandle) {
         {
             let mut current = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            self.session_exports.lock().set_mesh(Some(mesh.clone()));
+            self.feature_state
+                .mesh
+                .exports()
+                .lock()
+                .set_mesh(Some(mesh.clone()));
             *current = Some(mesh.clone());
         }
         self.config.provider.set_mesh(Some(mesh.clone()));
-
-        // Propagate to the session materializer for mesh-aware session creation
-        self.session_materializer.set_mesh(mesh.clone());
 
         // Propagate to the model inventory for remote model enumeration.
         self.model_inventory().set_mesh(mesh.clone());
@@ -74,12 +75,24 @@ impl LocalAgentHandle {
     fn clear_mesh_local(&self) {
         {
             let mut current = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            self.session_exports.lock().set_mesh(None);
+            self.feature_state.mesh.exports().lock().set_mesh(None);
             *current = None;
         }
         self.config.provider.set_mesh(None);
-        self.session_materializer.clear_mesh();
         self.model_inventory().clear_mesh();
+    }
+
+    /// The actor id of the gateway that serves the local session `session_id`
+    /// on the mesh, which a peer addresses (tests only).
+    #[cfg(all(feature = "remote", any(test, feature = "test-support")))]
+    pub async fn session_gateway_id(&self, session_id: &str) -> Option<kameo::actor::ActorId> {
+        self.registry
+            .lock()
+            .await
+            .local_session(session_id)
+            .and_then(|session| session.ext::<crate::agent::remote::session_gateway::GatewaySlot>())
+            .and_then(|slot| slot.get())
+            .map(|gateway| gateway.id())
     }
 
     /// Enable/disable automatic mesh fallback for unpinned provider resolution.
@@ -158,7 +171,7 @@ impl LocalAgentHandle {
     ) -> anyhow::Result<()> {
         let mesh = runtime.as_mesh_handle().clone();
         let refs = self.local_mesh_refs(&mesh).await;
-        let exports = Arc::clone(&self.session_exports);
+        let exports = Arc::clone(self.feature_state.mesh.exports());
         let gates = self.mesh_join_gates.clone();
         let scope = scope.clone();
         let label = scope.to_string();
@@ -250,7 +263,7 @@ impl LocalAgentHandle {
         );
         self.publish_held_mesh_scopes(None).await?;
         let refs = self.local_mesh_refs(&mesh).await;
-        let exports = Arc::clone(&self.session_exports);
+        let exports = Arc::clone(self.feature_state.mesh.exports());
         let gates = self.mesh_join_gates.clone();
         let task_mesh = mesh.clone();
         let task_mesh_id = mesh_id.clone();
@@ -604,7 +617,7 @@ impl LocalAgentHandle {
 async fn publish_scope(
     mesh: &crate::agent::remote::MeshHandle,
     refs: &crate::agent::remote::LocalMeshActorRefs,
-    exports: &ParkingMutex<crate::agent::session_registry::SessionExports>,
+    exports: &crate::agent::remote::session_exports::ExportedSessions,
     scope: &crate::agent::remote::MeshScopeId,
 ) {
     if !crate::agent::remote::remote_setup::local_mesh_actors_published(mesh, scope) {

@@ -86,25 +86,32 @@ impl LocalAgentHandle {
         extensions: Vec<crate::extension::ExtensionFactory>,
     ) -> Self {
         let handle = Self::new_in_place(config);
-        if !extensions.is_empty() {
-            let env = crate::extension::ExtensionEnv {
-                config: handle.config.clone(),
-                registry: handle.registry.clone(),
-                endpoints: Self::default_endpoints(&handle.config),
-            };
-            let extras = extensions.into_iter().map(|build| build(&env)).collect();
-            let installed = Self::default_extensions(
-                &handle.profiles,
-                &handle.registry,
-                &handle.config,
-                &handle.feature_state,
-                extras,
-            );
-            handle
-                .install_extensions(installed)
-                .expect("a new runtime has no extensions");
-        }
+        // Installed here, before any session is registered, so that every
+        // `SessionObserver` is told of the first one.
+        let env = crate::extension::ExtensionEnv {
+            config: handle.config.clone(),
+            registry: handle.registry.clone(),
+            endpoints: Self::default_endpoints(&handle.config),
+        };
+        let extras = extensions.into_iter().map(|build| build(&env)).collect();
+        let installed = Self::default_extensions(
+            &handle.profiles,
+            &handle.registry,
+            &handle.config,
+            &handle.feature_state,
+            extras,
+        );
         handle
+            .install_extensions(installed)
+            .expect("a new runtime has no extensions");
+        handle
+    }
+
+    /// A runtime with no extensions yet, for the tests that install a
+    /// composition of their own with `install_extensions`.
+    #[cfg(test)]
+    pub(crate) fn from_config_uninstalled(config: Arc<AgentConfig>) -> Self {
+        Self::new_in_place(config)
     }
 
     /// Whether a mesh is active, for a feature that waits for one (a peer's
@@ -135,8 +142,7 @@ impl LocalAgentHandle {
         let registry_inner = SessionRegistry::new(config.clone());
         #[cfg(feature = "remote")]
         registry_inner.set_remote_disconnect_tx(remote_disconnect_tx);
-        #[cfg(feature = "remote")]
-        let session_exports = registry_inner.exports.clone();
+        let session_observers = registry_inner.observers();
         let registry = Arc::new(Mutex::new(registry_inner));
         #[cfg(feature = "remote")]
         {
@@ -205,6 +211,8 @@ impl LocalAgentHandle {
             .default_mode
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        let feature_state =
+            super::ext_methods::FeatureState::new(model_inventory, oauth_service, &config);
         Self {
             config,
             registry,
@@ -216,8 +224,7 @@ impl LocalAgentHandle {
             default_reasoning_effort: ArcSwap::from_pointee(None),
             #[cfg(feature = "remote")]
             mesh: StdMutex::new(None),
-            #[cfg(feature = "remote")]
-            session_exports,
+            session_observers,
             #[cfg(feature = "remote")]
             local_mesh_actor_refs: OnceCell::new(),
             #[cfg(feature = "remote")]
@@ -234,7 +241,7 @@ impl LocalAgentHandle {
             mesh_join_gates: Default::default(),
             #[cfg(feature = "remote")]
             attachment_watch_started: Default::default(),
-            feature_state: super::ext_methods::FeatureState::new(model_inventory, oauth_service),
+            feature_state,
             profiles,
             delegation_service: parking_lot::Mutex::new(None),
             admin_cancels: Default::default(),

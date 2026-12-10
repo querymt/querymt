@@ -75,17 +75,26 @@ pub(crate) struct FeatureState {
     pub(crate) auth: Arc<super::ext_auth::Auth>,
     pub(crate) models: Arc<super::ext_models::Models>,
     pub(crate) recipes: Arc<super::ext_recipes::Recipes>,
+    /// The mesh extension: it keeps the set of local sessions that the
+    /// registry tells it of and publishes them on the mesh.
+    #[cfg(feature = "remote")]
+    pub(crate) mesh: Arc<Mesh>,
 }
 
 impl FeatureState {
     pub(crate) fn new(
         model_inventory: crate::model_inventory::ModelInventory,
         oauth_service: crate::auth::service::OAuthService,
+        config: &crate::agent::agent_config::AgentConfig,
     ) -> Self {
+        #[cfg(not(feature = "remote"))]
+        let _ = config;
         Self {
             auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
             models: Arc::new(super::ext_models::Models::new(model_inventory)),
             recipes: Arc::new(super::ext_recipes::Recipes::new()),
+            #[cfg(feature = "remote")]
+            mesh: Arc::new(Mesh::new(config)),
         }
     }
 }
@@ -528,6 +537,7 @@ impl Extension for Worktree {
 #[cfg(feature = "remote")]
 mod mesh_ext {
     use super::*;
+    use crate::agent::remote::session_exports::ExportedSessions;
 
     announced!(
         MeshNodesChanged,
@@ -550,6 +560,8 @@ mod mesh_ext {
     /// whether a mesh is active.
     pub(crate) struct Mesh {
         endpoints: Arc<crate::agent::remote::endpoints::MeshEndpoints>,
+        /// The local sessions of the runtime and what is published of them.
+        exports: Arc<ExportedSessions>,
     }
 
     impl Mesh {
@@ -559,7 +571,13 @@ mod mesh_ext {
             let mesh = config.provider.mesh.clone();
             Self {
                 endpoints: Arc::new(crate::agent::remote::endpoints::MeshEndpoints::new(mesh)),
+                exports: Arc::default(),
             }
+        }
+
+        /// The sessions this node serves on its mesh.
+        pub(crate) fn exports(&self) -> &Arc<ExportedSessions> {
+            &self.exports
         }
     }
 
@@ -643,6 +661,7 @@ mod mesh_ext {
 
         fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
             b.ports().endpoint_resolver(self.endpoints.clone())?;
+            b.ports().session_observer(self.exports.clone());
             b.method::<MeshStatus, _, _>(&self, serve_mesh_status)
                 .when(always);
             b.method::<MeshJoin, _, _>(&self, serve_mesh_join)
@@ -1051,7 +1070,7 @@ impl LocalAgentHandle {
         // Without the mesh feature the mesh is not part of the composition.
         #[cfg(feature = "remote")]
         installs.extend([
-            Arc::new(Mesh::new(config)) as Arc<dyn Extension>,
+            state.mesh.clone() as Arc<dyn Extension>,
             Arc::new(RemoteSessions),
         ]);
         installs.extend([

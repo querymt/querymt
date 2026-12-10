@@ -55,7 +55,7 @@ struct VerifiedRemoteAttachment {
 
 /// A session actor found on its owner, and how it was found.
 struct LocatedRemoteActor {
-    remote_ref: kameo::actor::RemoteActorRef<crate::agent::session_actor::SessionActor>,
+    remote_ref: kameo::actor::RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>,
     preferred_scope: Option<crate::agent::remote::scope::MeshScopeId>,
     outcome: RemoteConnectOutcome,
 }
@@ -1880,7 +1880,7 @@ impl LocalAgentHandle {
     }
 
     fn remote_actor_matches_node(
-        actor: &kameo::actor::RemoteActorRef<crate::agent::session_actor::SessionActor>,
+        actor: &kameo::actor::RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>,
         node_id: &str,
     ) -> bool {
         actor
@@ -1896,7 +1896,7 @@ impl LocalAgentHandle {
         node_id: &str,
     ) -> Result<
         Option<(
-            kameo::actor::RemoteActorRef<crate::agent::session_actor::SessionActor>,
+            kameo::actor::RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>,
             crate::agent::remote::scope::MeshScopeId,
         )>,
         String,
@@ -1913,7 +1913,7 @@ impl LocalAgentHandle {
         for scope in runtime.active_scopes() {
             let dht_name = crate::agent::remote::scope::scoped_session(&scope, session_id);
             match runtime
-                .lookup_actor::<crate::agent::session_actor::SessionActor>(dht_name)
+                .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(dht_name)
                 .await
             {
                 Ok(Some(found)) => {
@@ -2557,7 +2557,7 @@ mod tests {
                 .unwrap();
         }
         let actor = spawn_on_mesh(&owner.config, &mesh, session_id).await;
-        let remote = actor.clone().into_remote_ref().await;
+        let remote = crate::agent::remote::test_helpers::fixtures::gateway_ref(&actor).await;
         let peer = mesh.peer_id().to_string();
         viewer_storage
             .session_store()
@@ -2621,7 +2621,7 @@ mod tests {
         handle.set_mesh(mesh.clone());
         let session_id = "candidate-validation";
         let actor = spawn_on_mesh(&handle.config, &mesh, session_id).await;
-        let remote = actor.clone().into_remote_ref().await;
+        let remote = crate::agent::remote::test_helpers::fixtures::gateway_ref(&actor).await;
         let peer = mesh.peer_id().to_string();
         let bookmark = test_bookmark(session_id, &peer);
         let slot = Arc::new(std::sync::Mutex::new(None));
@@ -2653,7 +2653,7 @@ mod tests {
         // DHT entries are scope/session keyed: an actor from a different node
         // must be ignored even if it advertises the requested session name.
         mesh.register_actor(
-            actor.clone(),
+            crate::agent::remote::test_helpers::fixtures::gateway_of(&actor),
             crate::agent::remote::scope::scoped_session(
                 &crate::agent::remote::scope::MeshScopeId::lan_default(),
                 session_id,
@@ -2683,7 +2683,7 @@ mod tests {
             .await
             .unwrap();
         let other_actor = spawn_on_mesh(&handle.config, &mesh, session_id).await;
-        let dead = other_actor.clone().into_remote_ref().await;
+        let dead = crate::agent::remote::test_helpers::fixtures::gateway_ref(&other_actor).await;
         other_actor.kill();
         other_actor.wait_for_shutdown().await;
         let mut changed = bookmark.clone();
@@ -2734,7 +2734,7 @@ mod tests {
         handle.set_mesh(mesh.clone());
         let session_id = "commit-cancellation";
         let actor = spawn_on_mesh(&handle.config, &mesh, session_id).await;
-        let remote = actor.clone().into_remote_ref().await;
+        let remote = crate::agent::remote::test_helpers::fixtures::gateway_ref(&actor).await;
         let bookmark = test_bookmark(session_id, &mesh.peer_id().to_string());
         let slot = Arc::new(std::sync::Mutex::new(None));
         let verified = handle
@@ -2808,6 +2808,7 @@ mod tests {
             .with_mesh(Some(mesh.clone())),
         );
         actor.wait_for_startup().await;
+        crate::agent::remote::test_helpers::fixtures::serve_session(mesh, &actor, session_id);
         actor
     }
 
@@ -2818,7 +2819,7 @@ mod tests {
         session_id: &str,
     ) -> VerifiedRemoteAttachment {
         let actor = spawn_on_mesh(&handle.config, mesh, session_id).await;
-        let remote = actor.clone().into_remote_ref().await;
+        let remote = crate::agent::remote::test_helpers::fixtures::gateway_ref(&actor).await;
         let bookmark = test_bookmark(session_id, &mesh.peer_id().to_string());
         let slot = Arc::new(std::sync::Mutex::new(None));
         handle
@@ -3224,8 +3225,11 @@ mod tests {
             .await
             .unwrap();
         let before_restart = spawn_on_mesh(&owner.config, mesh, &session_id).await;
-        mesh.register_actor(before_restart.clone(), published.clone())
-            .await;
+        mesh.register_actor(
+            crate::agent::remote::test_helpers::fixtures::gateway_of(&before_restart),
+            published.clone(),
+        )
+        .await;
         storage
             .session_store()
             .save_remote_session_bookmark(&test_bookmark(&session_id, &node_id))
@@ -3248,8 +3252,11 @@ mod tests {
         before_restart.kill();
         before_restart.wait_for_shutdown().await;
         let after_restart = spawn_on_mesh(&owner.config, mesh, &session_id).await;
-        mesh.register_actor(after_restart.clone(), published.clone())
-            .await;
+        mesh.register_actor(
+            crate::agent::remote::test_helpers::fixtures::gateway_of(&after_restart),
+            published.clone(),
+        )
+        .await;
 
         // The viewer still believes in the old generation (the link death
         // may never be observed across a fast restart).
@@ -3372,7 +3379,11 @@ mod tests {
                 .await
                 .unwrap();
             let actor = spawn_on_mesh(&owner.config, &mesh, &session_id).await;
-            mesh.register_actor(actor.clone(), published.clone()).await;
+            mesh.register_actor(
+                crate::agent::remote::test_helpers::fixtures::gateway_of(&actor),
+                published.clone(),
+            )
+            .await;
             let first = viewer
                 .ensure_remote_session_connected(&session_id, None, RemoteConnectReason::Open)
                 .await
@@ -3406,7 +3417,10 @@ mod tests {
             self.stop_owner_actor().await;
             self.actor = spawn_on_mesh(&self.owner.config, &self.mesh, &self.session_id).await;
             self.mesh
-                .register_actor(self.actor.clone(), self.published.clone())
+                .register_actor(
+                    crate::agent::remote::test_helpers::fixtures::gateway_of(&self.actor),
+                    self.published.clone(),
+                )
                 .await;
         }
 
@@ -4455,6 +4469,203 @@ mod tests {
         );
         watch.abort();
         fixture.clean_up().await;
+    }
+
+    /// An unverified attachment whose session stopped on the owner: the owner
+    /// answers "actor not running" and the attaching agent replaces it.
+    #[tokio::test]
+    async fn attachment_check_after_the_session_stopped() {
+        let mut fixture = RestartingOwner::attached().await;
+        let installed = fixture.installed().await;
+        fixture.mark_unverified().await;
+        let snapshot = fixture.installed().await;
+        assert!(snapshot.unverified);
+
+        // The session stops; the owner has not withdrawn its routes.
+        fixture.stop_owner_actor().await;
+        let error = snapshot
+            .session_ref
+            .verify_attachment(installed.attachment_id, installed.relay_dht_name.clone())
+            .await
+            .unwrap_err();
+        let failure = error.transport_failure().expect("a typed refusal");
+        assert_eq!(
+            failure.kind,
+            querymt_remote::RemoteTransportFailureKind::ActorUnavailable
+        );
+        assert!(failure.proven_not_delivered());
+
+        let keep = fixture
+            .viewer
+            .verify_reused_attachment(
+                &fixture.session_id,
+                &snapshot.session_ref,
+                &snapshot,
+                RemoteConnectReason::Open,
+                tokio::time::Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .expect("the check answers");
+        assert!(!keep, "the attachment is replaced");
+
+        // The full reconnect: the owner serves the session again, and the
+        // attaching agent replaces the attachment it could not verify.
+        fixture.restart_owner().await;
+        let connected = fixture
+            .viewer
+            .ensure_remote_session_connected(&fixture.session_id, None, RemoteConnectReason::Open)
+            .await
+            .unwrap();
+        assert_ne!(connected.outcome, RemoteConnectOutcome::Reused);
+        assert_ne!(connected.attachment_id, installed.attachment_id);
+        assert_eq!(
+            fixture.installed().await.attachment_id,
+            connected.attachment_id
+        );
+        fixture.clean_up().await;
+    }
+
+    /// Loads `session_id` on `owner` as a node does (materialize, register,
+    /// finalize). A node in a mesh serves it through a gateway.
+    async fn load_on_owner(
+        owner: &LocalAgentHandle,
+        session_id: &str,
+    ) -> kameo::actor::ActorRef<SessionActor> {
+        use crate::agent::session_materializer::PreparedSessionResult;
+        let PreparedSessionResult::Prepared(prepared) = owner
+            .session_materializer
+            .prepare_resume_session(
+                crate::acp::protocol::ResumeSessionRequest::new(
+                    crate::acp::protocol::SessionId::from(session_id.to_owned()),
+                    std::path::PathBuf::new(),
+                ),
+                Some(&owner.registry),
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("the session is prepared on its owner");
+        };
+        crate::agent::session_registry::register_prepared_session(&owner.registry, &prepared).await;
+        owner
+            .session_materializer
+            .finalize_session(&prepared)
+            .await
+            .unwrap();
+        prepared.actor_ref.clone()
+    }
+
+    /// Waits until `session_id` is found on the mesh under the gateway
+    /// `gateway`.
+    async fn wait_for_lookup(
+        mesh: &crate::agent::remote::MeshHandle,
+        session_id: &str,
+        node_id: &str,
+        gateway: kameo::actor::ActorId,
+    ) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(Some((found, _))) =
+                    LocalAgentHandle::lookup_remote_session_actor(mesh, session_id, node_id).await
+                    && found.id() == gateway
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the session is published under its gateway");
+    }
+
+    /// Session loaded again on the owner, as the attaching agent sees it: the
+    /// reference from before the unload is refused as "actor not running", not
+    /// delivered, and the attachment is replaced once.
+    #[tokio::test]
+    async fn session_loaded_again_on_the_owner_replaces_the_attachment_once() {
+        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+            .await
+            .clone();
+        let (owner, _owner_storage, _owner_dir) = handle_with_real_storage().await;
+        let (viewer, storage, _viewer_dir) = handle_with_real_storage().await;
+        owner.set_mesh(mesh.clone());
+        viewer.set_mesh(mesh.clone());
+        let node_id = mesh.peer_id().to_string();
+        let session_id = owner
+            .config
+            .provider
+            .history_store()
+            .create_session(Some("owner session".into()), None, None, None)
+            .await
+            .unwrap()
+            .public_id;
+        storage
+            .session_store()
+            .save_remote_session_bookmark(&test_bookmark(&session_id, &node_id))
+            .await
+            .unwrap();
+
+        let actor = load_on_owner(&owner, &session_id).await;
+        let before = owner
+            .session_gateway_id(&session_id)
+            .await
+            .expect("the loaded session has a gateway");
+        wait_for_lookup(&mesh, &session_id, &node_id, before).await;
+        let first = viewer
+            .ensure_remote_session_connected(&session_id, None, RemoteConnectReason::Open)
+            .await
+            .unwrap();
+        first.session_ref.get_mode().await.unwrap();
+
+        // Unload, then load again on the owner.
+        owner
+            .registry
+            .lock()
+            .await
+            .remove_local_if_same_actor(&session_id, actor.id());
+        actor.kill();
+        actor.wait_for_shutdown().await;
+        load_on_owner(&owner, &session_id).await;
+        let after = owner
+            .session_gateway_id(&session_id)
+            .await
+            .expect("the reloaded session has a gateway");
+        assert_ne!(before, after);
+        wait_for_lookup(&mesh, &session_id, &node_id, after).await;
+
+        // The reference from before the unload.
+        let error = first.session_ref.get_mode().await.unwrap_err();
+        let failure = error.transport_failure().expect("a typed refusal");
+        assert_eq!(
+            failure.kind,
+            querymt_remote::RemoteTransportFailureKind::ActorUnavailable
+        );
+        assert!(failure.proven_not_delivered(), "{error:?}");
+
+        // Two callers that saw the failure: the attachment is replaced once.
+        let replaced = viewer
+            .replace_failed_remote_attachment(&session_id, first.attachment_id, None, false, None)
+            .await
+            .unwrap();
+        assert_ne!(replaced.attachment_id, first.attachment_id);
+        replaced.session_ref.get_mode().await.unwrap();
+        let again = viewer
+            .replace_failed_remote_attachment(&session_id, first.attachment_id, None, false, None)
+            .await
+            .unwrap();
+        assert_eq!(again.attachment_id, replaced.attachment_id);
+        assert_eq!(again.outcome, RemoteConnectOutcome::Reused);
+
+        if let Some(attachment) = viewer
+            .registry
+            .lock()
+            .await
+            .take_remote_attachment(&session_id)
+        {
+            crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true)
+                .await;
+        }
+        owner.clear_mesh();
     }
 
     #[tokio::test]

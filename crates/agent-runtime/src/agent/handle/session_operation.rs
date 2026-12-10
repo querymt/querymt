@@ -827,15 +827,17 @@ mod tests {
         };
         let original = make_actor();
         let replacement = make_actor();
-        // Each actor exports its routes to the mesh when it starts; a remote
-        // request sent before then finds no route ("actor not running").
+        // Each actor is served through a gateway with its routes on the mesh.
         original.wait_for_startup().await;
         replacement.wait_for_startup().await;
-        let replacement_remote = replacement.clone().into_remote_ref().await;
+        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &original, &id);
+        crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &replacement, &id);
+        let replacement_remote =
+            crate::agent::remote::test_helpers::fixtures::gateway_ref(&replacement).await;
         handle
             .attach_remote_session(
                 id.clone(),
-                original.into_remote_ref().await,
+                crate::agent::remote::test_helpers::fixtures::gateway_ref(&original).await,
                 "test-peer".into(),
                 None,
                 Some(mesh.peer_id().to_string()),
@@ -859,7 +861,10 @@ mod tests {
                         handle
                             .attach_remote_session(
                                 id,
-                                replacement.into_remote_ref().await,
+                                crate::agent::remote::test_helpers::fixtures::gateway_ref(
+                                    &replacement,
+                                )
+                                .await,
                                 "test-peer".into(),
                                 None,
                                 Some(mesh.peer_id().to_string()),

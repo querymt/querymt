@@ -292,32 +292,8 @@ impl Actor for SessionActor {
 
     async fn on_start(
         args: Self::Args,
-        actor_ref: kameo::actor::ActorRef<Self>,
+        _actor_ref: kameo::actor::ActorRef<Self>,
     ) -> Result<Self, Self::Error> {
-        // Test seam: sessions of a test that spawns an actor on a mesh and
-        // reaches it as a remote reference are served through the router the
-        // way an export would serve them. `spawn` does not wait for this, so a
-        // test sends remote requests only after `wait_for_startup`. An actor
-        // the registry already exported keeps its routes: replacing them would
-        // fail a request in flight as "actor not running".
-        #[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
-        if let Some(mesh) = args
-            .mesh
-            .as_ref()
-            .or_else(|| crate::agent::remote::test_helpers::fixtures::existing_test_mesh())
-            && mesh
-                .inbound_router()
-                .registered_messages(actor_ref.id())
-                .is_empty()
-        {
-            crate::agent::remote::remote_actor_impl::register_session_routes(
-                mesh,
-                &actor_ref,
-                &args.session_id,
-            );
-        }
-        #[cfg(not(all(any(test, feature = "test-support"), feature = "remote")))]
-        let _ = &actor_ref;
         Ok(args)
     }
 

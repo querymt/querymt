@@ -101,8 +101,6 @@ pub struct PreparedSession {
     pub mcp_servers: Vec<McpServer>,
     /// Working directory (for config event)
     pub cwd: Option<PathBuf>,
-    /// Whether to register in DHT (for remote sessions)
-    pub register_in_dht: bool,
     /// Keeps the per-session single-flight guard alive until the caller finishes
     /// registration/finalization.
     _single_flight_guard: Option<SessionSingleFlightGuard>,
@@ -144,9 +142,6 @@ pub struct SessionMaterializer {
     /// Per-session locks preventing concurrent materialization of the same session ID.
     /// Different session IDs proceed independently.
     inflight: Arc<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
-    /// Mesh handle for remote operations (DHT registration, remote actor export).
-    #[cfg(feature = "remote")]
-    mesh: parking_lot::RwLock<Option<crate::agent::remote::MeshHandle>>,
 }
 
 /// Resolved MCP server configs and connected peers after consulting
@@ -174,26 +169,7 @@ impl SessionMaterializer {
         Self {
             config,
             inflight: Arc::new(StdMutex::new(HashMap::new())),
-            #[cfg(feature = "remote")]
-            mesh: parking_lot::RwLock::new(None),
         }
-    }
-
-    /// Set the mesh handle for remote operations.
-    #[cfg(feature = "remote")]
-    pub fn set_mesh(&self, mesh: crate::agent::remote::MeshHandle) {
-        *self.mesh.write() = Some(mesh);
-    }
-
-    #[cfg(feature = "remote")]
-    pub fn clear_mesh(&self) {
-        *self.mesh.write() = None;
-    }
-
-    /// Get the current mesh handle (if any).
-    #[cfg(feature = "remote")]
-    pub fn mesh(&self) -> Option<crate::agent::remote::MeshHandle> {
-        self.mesh.read().clone()
     }
 
     /// Hold the per-session materialization lock for `session_id`.
@@ -857,7 +833,6 @@ impl SessionMaterializer {
                     parent_session_id.is_some(),
                     &SessionMaterializationOptions {
                         attach_mesh_handle: true,
-                        register_in_dht: true,
                     },
                     workspace
                         .as_ref()
@@ -922,7 +897,6 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd,
-            register_in_dht: true,
             _single_flight_guard: None,
         })
     }
@@ -1129,7 +1103,6 @@ impl SessionMaterializer {
                 false,
                 &SessionMaterializationOptions {
                     attach_mesh_handle: true,
-                    register_in_dht: true,
                 },
                 workspace
                     .as_ref()
@@ -1150,7 +1123,6 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd,
-            register_in_dht: true,
             _single_flight_guard: Some(single_flight_guard),
         };
 
@@ -1246,7 +1218,6 @@ impl SessionMaterializer {
                 false,
                 &SessionMaterializationOptions {
                     attach_mesh_handle: true,
-                    register_in_dht: true,
                 },
                 workspace
                     .as_ref()
@@ -1267,7 +1238,6 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd: cwd.clone(),
-            register_in_dht: true,
             _single_flight_guard: Some(single_flight_guard),
         };
 
@@ -2208,8 +2178,11 @@ impl SessionMaterializer {
         let mut actor = SessionActor::new(self.config.clone(), session_id.clone(), runtime.clone())
             .with_reasoning_effort(reasoning_effort)
             .with_mesh(if _options.attach_mesh_handle {
-                // Use the mesh handle from the materializer's shared state
-                self.mesh()
+                // The mesh of the runtime's provider: the handle sets it with the mesh.
+                self.config
+                    .provider
+                    .mesh_handle()
+                    .map(|mesh| mesh.as_ref().clone())
             } else {
                 None
             });

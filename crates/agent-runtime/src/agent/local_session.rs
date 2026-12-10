@@ -147,6 +147,39 @@ pub struct LocalSession {
     state: Arc<SessionState>,
 }
 
+/// A [`LocalSession`] that holds its actor weakly. See
+/// [`LocalSession::downgrade`].
+#[derive(Clone)]
+pub struct WeakLocalSession {
+    actor: kameo::actor::WeakActorRef<SessionActor>,
+    state: Arc<SessionState>,
+}
+
+impl WeakLocalSession {
+    /// The session id.
+    #[must_use]
+    pub fn session_id(&self) -> &str {
+        &self.state.session_id
+    }
+
+    /// Whether `session` is served by the actor this handle holds.
+    #[must_use]
+    pub fn same_actor(&self, session: &LocalSession) -> bool {
+        self.actor.id() == session.actor.id()
+    }
+
+    /// The session, if its actor still exists (it may have stopped: a call
+    /// then answers `NotRunning`).
+    #[must_use]
+    pub fn upgrade(&self) -> Option<LocalSession> {
+        let actor = self.actor.upgrade()?;
+        Some(LocalSession {
+            actor,
+            state: self.state.clone(),
+        })
+    }
+}
+
 impl fmt::Debug for LocalSession {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LocalSession")
@@ -203,6 +236,17 @@ impl LocalSession {
         M: Send + 'static,
     {
         ask_with_timeouts(&self.actor, message, timeouts).await
+    }
+
+    /// A handle that does not keep the session's actor alive. A route that
+    /// outlives a request holds this, so that it does not change when the
+    /// actor stops (deviations.md DEV-27).
+    #[must_use]
+    pub fn downgrade(&self) -> WeakLocalSession {
+        WeakLocalSession {
+            actor: self.actor.downgrade(),
+            state: self.state.clone(),
+        }
     }
 
     /// The session's state of type `T`, if an extension has stored one.

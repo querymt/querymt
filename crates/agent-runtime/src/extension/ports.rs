@@ -6,6 +6,7 @@ use super::model_selection::ModelSelection;
 use super::model_source::ModelSource;
 use super::schedule_control::ScheduleControl;
 use super::session_host::SessionHost;
+use super::session_observer::SessionObserver;
 use super::session_placement::SessionPlacement;
 use super::session_tools::SessionTools;
 use std::collections::HashMap;
@@ -25,6 +26,7 @@ pub struct Ports {
     model_sources: Vec<Arc<dyn ModelSource>>,
     member_installers: Vec<Arc<dyn MemberInstaller>>,
     session_hosts: Vec<Arc<dyn SessionHost>>,
+    session_observers: Vec<Arc<dyn SessionObserver>>,
     endpoint_resolver: Option<Arc<dyn EndpointResolver>>,
     schedule_control: Option<Arc<dyn ScheduleControl>>,
 }
@@ -66,6 +68,12 @@ impl Ports {
         &self.session_hosts
     }
 
+    /// The session observers, in contribution order.
+    #[must_use]
+    pub fn session_observers(&self) -> &[Arc<dyn SessionObserver>] {
+        &self.session_observers
+    }
+
     /// The provider of where non-local sessions and models are, if there is one.
     #[must_use]
     pub fn endpoint_resolver(&self) -> Option<&Arc<dyn EndpointResolver>> {
@@ -89,6 +97,7 @@ impl Ports {
             PortId::ModelSource => !self.model_sources.is_empty(),
             PortId::MemberInstaller => !self.member_installers.is_empty(),
             PortId::SessionHost => !self.session_hosts.is_empty(),
+            PortId::SessionObserver => !self.session_observers.is_empty(),
             PortId::EndpointResolver => self.endpoint_resolver.is_some(),
             PortId::ScheduleControl => self.schedule_control.is_some(),
         }
@@ -210,5 +219,11 @@ impl PortsMut<'_> {
     pub fn session_host(&mut self, provider: Arc<dyn SessionHost>) {
         self.append(PortId::SessionHost);
         self.ports.session_hosts.push(provider);
+    }
+
+    /// Appends a session observer.
+    pub fn session_observer(&mut self, provider: Arc<dyn SessionObserver>) {
+        self.append(PortId::SessionObserver);
+        self.ports.session_observers.push(provider);
     }
 }

@@ -383,13 +383,18 @@ agent/local_session.rs: fn impl CallTimeouts::new
 agent/local_session.rs: fn impl CallTimeouts::uniform
 agent/local_session.rs: fn impl LocalSession::actor
 agent/local_session.rs: fn impl LocalSession::call
+agent/local_session.rs: fn impl LocalSession::downgrade
 agent/local_session.rs: fn impl LocalSession::ext
 agent/local_session.rs: fn impl LocalSession::ext_or_insert_with
 agent/local_session.rs: fn impl LocalSession::is_alive
 agent/local_session.rs: fn impl LocalSession::new
 agent/local_session.rs: fn impl LocalSession::session_id
+agent/local_session.rs: fn impl WeakLocalSession::same_actor
+agent/local_session.rs: fn impl WeakLocalSession::session_id
+agent/local_session.rs: fn impl WeakLocalSession::upgrade
 agent/local_session.rs: struct CallTimeouts
 agent/local_session.rs: struct LocalSession
+agent/local_session.rs: struct WeakLocalSession
 agent/mcp.rs: fn agent_implementation
 agent/mcp.rs: fn get_mcp_server_headers
 agent/mcp.rs: fn get_mcp_server_name
@@ -598,20 +603,16 @@ agent/session_materializer.rs: enum PreparedSessionResult
 agent/session_materializer.rs: field struct PreparedSession::actor_ref
 agent/session_materializer.rs: field struct PreparedSession::cwd
 agent/session_materializer.rs: field struct PreparedSession::mcp_servers
-agent/session_materializer.rs: field struct PreparedSession::register_in_dht
 agent/session_materializer.rs: field struct PreparedSession::runtime
 agent/session_materializer.rs: field struct PreparedSession::session_id
-agent/session_materializer.rs: fn impl SessionMaterializer::clear_mesh
 agent/session_materializer.rs: fn impl SessionMaterializer::ensure_writable
 agent/session_materializer.rs: fn impl SessionMaterializer::finalize_session
-agent/session_materializer.rs: fn impl SessionMaterializer::mesh
 agent/session_materializer.rs: fn impl SessionMaterializer::new
 agent/session_materializer.rs: fn impl SessionMaterializer::prepare_fork_session
 agent/session_materializer.rs: fn impl SessionMaterializer::prepare_load_session
 agent/session_materializer.rs: fn impl SessionMaterializer::prepare_new_session
 agent/session_materializer.rs: fn impl SessionMaterializer::prepare_resume_session
 agent/session_materializer.rs: fn impl SessionMaterializer::recover_pending_fork
-agent/session_materializer.rs: fn impl SessionMaterializer::set_mesh
 agent/session_materializer.rs: struct PreparedSession
 agent/session_materializer.rs: struct SessionMaterializer
 agent/session_materializer.rs: struct SessionSingleFlightGuard
@@ -642,7 +643,6 @@ agent/session_registry.rs: field struct RemoteAttachmentSnapshot::unverified
 agent/session_registry.rs: field struct SessionMaterialization::actor_ref
 agent/session_registry.rs: field struct SessionMaterialization::runtime
 agent/session_registry.rs: field struct SessionMaterializationOptions::attach_mesh_handle
-agent/session_registry.rs: field struct SessionMaterializationOptions::register_in_dht
 agent/session_registry.rs: field struct SessionRegistry::config
 agent/session_registry.rs: fn all_session_modes
 agent/session_registry.rs: fn config_options
@@ -936,6 +936,7 @@ extension/mod.rs: use report::ReportParts
 extension/mod.rs: use router::{
 extension/mod.rs: use schedule_control::{ScheduleAction, ScheduleControl}
 extension/mod.rs: use session_host::{HostedSession, SessionHost}
+extension/mod.rs: use session_observer::SessionObserver
 extension/mod.rs: use session_placement::{
 extension/mod.rs: use session_tools::SessionTools
 extension/mod.rs: use stage::{Handles, Phase, StageCx}
@@ -974,6 +975,7 @@ extension/ports.rs: fn impl Ports::model_sources
 extension/ports.rs: fn impl Ports::provides
 extension/ports.rs: fn impl Ports::schedule_control
 extension/ports.rs: fn impl Ports::session_hosts
+extension/ports.rs: fn impl Ports::session_observers
 extension/ports.rs: fn impl Ports::session_placement
 extension/ports.rs: fn impl Ports::session_tools
 extension/ports.rs: fn impl PortsMut<'_>::endpoint_resolver
@@ -982,6 +984,7 @@ extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
 extension/ports.rs: fn impl PortsMut<'_>::schedule_control
 extension/ports.rs: fn impl PortsMut<'_>::session_host
+extension/ports.rs: fn impl PortsMut<'_>::session_observer
 extension/ports.rs: fn impl PortsMut<'_>::session_placement
 extension/ports.rs: fn impl PortsMut<'_>::session_tools
 extension/ports.rs: struct Ports
@@ -1049,6 +1052,9 @@ extension/session_host.rs: fn trait SessionHost::resolve
 extension/session_host.rs: fn trait SessionHost::resolve_loaded
 extension/session_host.rs: struct HostedSession
 extension/session_host.rs: trait SessionHost
+extension/session_observer.rs: fn trait SessionObserver::session_registered
+extension/session_observer.rs: fn trait SessionObserver::session_removed
+extension/session_observer.rs: trait SessionObserver
 extension/session_placement.rs: field struct ForkSource::meta
 extension/session_placement.rs: field struct ForkSource::source_cwd
 extension/session_placement.rs: field struct ForkSource::source_session_id

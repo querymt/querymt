@@ -47,6 +47,8 @@ pub enum PortId {
     MemberInstaller,
     /// Which runtime owns a session (list).
     SessionHost,
+    /// Is told of each local session that is registered or removed (list).
+    SessionObserver,
     /// Where sessions and models that are not local can be reached (single).
     EndpointResolver,
     /// Changes to schedules for a requester that is not a local client
@@ -65,6 +67,7 @@ impl PortId {
             Self::ModelSource => "model source",
             Self::MemberInstaller => "member installer",
             Self::SessionHost => "session host",
+            Self::SessionObserver => "session observer",
             Self::EndpointResolver => "endpoint resolver",
             Self::ScheduleControl => "schedule control",
         }

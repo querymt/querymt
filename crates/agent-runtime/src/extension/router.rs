@@ -640,7 +640,7 @@ mod tests {
 
     #[tokio::test]
     async fn router_answers_invalid_params_itself() {
-        let fixture = TestAgent::new().await;
+        let fixture = TestAgent::new().await.without_extensions();
         let extension = Arc::new(Named::new("a", "A"));
         let mut builder = AgentRuntimeBuilder::new();
         builder.extension(extension.clone()).unwrap();
@@ -667,7 +667,7 @@ mod tests {
 
     #[tokio::test]
     async fn method_states_its_own_invalid_params_answer() {
-        let fixture = TestAgent::new().await;
+        let fixture = TestAgent::new().await.without_extensions();
         let extension = Arc::new(Named::new("a", "A"));
         let mut builder = AgentRuntimeBuilder::new();
         builder.extension(extension.clone()).unwrap();
@@ -698,7 +698,7 @@ mod tests {
 
     #[tokio::test]
     async fn unregistered_name_is_not_found() {
-        let fixture = TestAgent::new().await;
+        let fixture = TestAgent::new().await.without_extensions();
         fixture
             .handle
             .install_extensions(compose(Named::new("a", "A")))
@@ -727,7 +727,7 @@ mod tests {
 
     #[tokio::test]
     async fn unavailable_method_is_served_and_not_listed() {
-        let fixture = TestAgent::new().await;
+        let fixture = TestAgent::new().await.without_extensions();
         fixture
             .handle
             .install_extensions(compose(Named::new("a", "A")))
@@ -772,8 +772,8 @@ mod tests {
     /// The connection's runtime and its extension, and the extension of the
     /// runtime that owns `owned-session`.
     async fn two_runtimes() -> (TestAgent, TestAgent, Arc<Named>, Arc<Named>) {
-        let connection = TestAgent::new().await;
-        let owner = TestAgent::new().await;
+        let connection = TestAgent::new().await.without_extensions();
+        let owner = TestAgent::new().await.without_extensions();
         let owners_extension = Arc::new(Named::new("a", "owner"));
         let mut builder = AgentRuntimeBuilder::new();
         builder.extension(owners_extension.clone()).unwrap();

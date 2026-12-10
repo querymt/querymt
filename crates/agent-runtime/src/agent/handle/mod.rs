@@ -145,8 +145,10 @@ pub struct LocalAgentHandle {
     #[cfg(feature = "remote")]
     pub mesh: StdMutex<Option<crate::agent::remote::MeshHandle>>,
 
-    #[cfg(feature = "remote")]
-    session_exports: Arc<ParkingMutex<crate::agent::session_registry::SessionExports>>,
+    /// The list the registry calls for each local session it registers or
+    /// removes; filled from the `SessionObserver` port when the extensions
+    /// are installed.
+    pub(crate) session_observers: crate::agent::session_registry::SessionObservers,
 
     /// Keepalive refs for mesh-visible local actors so new scopes can re-register
     /// the existing node manager/provider host without respawning them.

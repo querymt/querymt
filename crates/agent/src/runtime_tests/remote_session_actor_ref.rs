@@ -110,16 +110,22 @@ mod session_actor_ref_remote_tests {
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
         );
-        mesh.register_actor(local_ref.clone(), dht_name.clone())
-            .await;
+        let gateway = crate::agent::remote::test_helpers::fixtures::serve_session(
+            mesh,
+            &local_ref,
+            &session_id,
+        );
+        mesh.register_actor(gateway, dht_name.clone()).await;
 
         // Give DHT a moment to propagate (same-process, should be instant).
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
-        let remote_ref = kameo::actor::RemoteActorRef::<SessionActor>::lookup(&*dht_name)
-            .await
-            .expect("DHT lookup succeeded")
-            .unwrap_or_else(|| panic!("session '{}' not found in DHT", dht_name));
+        let remote_ref = kameo::actor::RemoteActorRef::<
+            crate::agent::remote::session_gateway::SessionGateway,
+        >::lookup(&*dht_name)
+        .await
+        .expect("DHT lookup succeeded")
+        .unwrap_or_else(|| panic!("session '{}' not found in DHT", dht_name));
 
         let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,

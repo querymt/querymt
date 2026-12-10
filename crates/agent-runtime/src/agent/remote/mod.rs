@@ -60,6 +60,12 @@ pub(crate) mod remote_actor_impl;
 #[cfg(feature = "remote")]
 pub(crate) mod remote_call;
 
+#[cfg(feature = "remote")]
+pub(crate) mod session_exports;
+
+#[cfg(feature = "remote")]
+pub mod session_gateway;
+
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod tests;

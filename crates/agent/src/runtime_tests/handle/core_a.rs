@@ -450,10 +450,17 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
     let local_ref = SessionActor::spawn(actor);
     local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session.public_id);
-    mesh.register_actor(local_ref.clone(), dht_name.clone())
-        .await;
+    mesh.register_actor(
+        crate::agent::remote::test_helpers::fixtures::serve_session(
+            mesh,
+            &local_ref,
+            &session.public_id,
+        ),
+        dht_name.clone(),
+    )
+    .await;
     let remote_ref = mesh
-        .lookup_actor::<SessionActor>(&dht_name)
+        .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name)
         .await
         .expect("DHT lookup")
         .expect("remote actor");
@@ -523,11 +530,14 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
     let local_ref = SessionActor::spawn(actor);
     local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session_id);
-    mesh.register_actor(local_ref.clone(), dht_name.clone())
-        .await;
+    mesh.register_actor(
+        crate::agent::remote::test_helpers::fixtures::serve_session(mesh, &local_ref, &session_id),
+        dht_name.clone(),
+    )
+    .await;
 
     let remote_ref = mesh
-        .lookup_actor::<SessionActor>(&dht_name)
+        .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name)
         .await
         .expect("DHT lookup should succeed")
         .expect("remote actor should be available");

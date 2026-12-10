@@ -159,6 +159,7 @@ mod router;
 mod runtime;
 mod schedule_control;
 mod session_host;
+mod session_observer;
 mod session_placement;
 mod session_tools;
 mod stage;
@@ -183,6 +184,7 @@ pub use router::{
 };
 pub use schedule_control::{ScheduleAction, ScheduleControl};
 pub use session_host::{HostedSession, SessionHost};
+pub use session_observer::SessionObserver;
 pub use session_placement::{
     ForkPlan, ForkSource, LoadedSession, NewSession, Placement, SessionPlacement,
 };

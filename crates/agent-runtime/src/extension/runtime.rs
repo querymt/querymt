@@ -27,6 +27,8 @@ impl LocalAgentHandle {
                 Vec::new(),
             );
             installed.router.connect_clients(self.client_notifier());
+            self.session_observers
+                .extend(installed.ports.session_observers());
             installed
         })
     }
@@ -54,9 +56,14 @@ impl LocalAgentHandle {
     /// `InstallError::AlreadyInstalled` when the runtime has extensions.
     pub fn install_extensions(&self, installed: InstalledExtensions) -> Result<(), InstallError> {
         installed.router.connect_clients(self.client_notifier());
+        // The registry calls the observers from now on; the runtime has no
+        // session yet (see `from_config_with`).
+        let observers = installed.ports.session_observers().to_vec();
         self.extensions
             .set(installed)
-            .map_err(|_| InstallError::AlreadyInstalled)
+            .map_err(|_| InstallError::AlreadyInstalled)?;
+        self.session_observers.extend(&observers);
+        Ok(())
     }
 
     /// Starts the installed extensions in start order. When one fails the

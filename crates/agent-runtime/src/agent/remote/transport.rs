@@ -30,7 +30,6 @@ use super::mesh::{MeshHandle, PeerEvent};
 
 use super::event_relay::EventRelayActor;
 use super::node_manager::RemoteNodeManager;
-use crate::agent::session_actor::SessionActor;
 use querymt_remote::ProviderHostActor;
 
 // ── MeshTransport trait ───────────────────────────────────────────────────────
@@ -207,8 +206,13 @@ impl DynMeshTransport {
     pub async fn lookup_session(
         &self,
         name: &str,
-    ) -> Result<Option<RemoteActorRef<SessionActor>>, kameo::error::RegistryError> {
-        self.inner.lookup_actor::<SessionActor>(name).await
+    ) -> Result<
+        Option<RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>>,
+        kameo::error::RegistryError,
+    > {
+        self.inner
+            .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(name)
+            .await
     }
 
     /// Look up a [`SessionActor`] by DHT name **without** retries.
@@ -218,8 +222,13 @@ impl DynMeshTransport {
     pub async fn lookup_session_no_retry(
         &self,
         name: &str,
-    ) -> Result<Option<RemoteActorRef<SessionActor>>, kameo::error::RegistryError> {
-        self.inner.lookup_actor_no_retry::<SessionActor>(name).await
+    ) -> Result<
+        Option<RemoteActorRef<crate::agent::remote::session_gateway::SessionGateway>>,
+        kameo::error::RegistryError,
+    > {
+        self.inner
+            .lookup_actor_no_retry::<crate::agent::remote::session_gateway::SessionGateway>(name)
+            .await
     }
 
     /// Look up an [`EventRelayActor`] by DHT name.
