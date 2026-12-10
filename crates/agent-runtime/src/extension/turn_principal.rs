@@ -138,7 +138,6 @@ pub trait TurnPrincipal: std::fmt::Debug + Send + Sync + 'static {
         built: crate::session::provider::ProviderSnapshot,
         binding: (&str, &str),
         context_fallback: Option<usize>,
-        host: &crate::session::provider::SessionProvider,
     ) -> Result<crate::session::provider::ProviderSnapshot, crate::session::SessionError>;
 
     /// How the principal's interactions with a session are scoped.

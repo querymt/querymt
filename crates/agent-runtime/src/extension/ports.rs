@@ -4,6 +4,7 @@ use super::ids::{ExtensionId, PortId};
 use super::member_installer::MemberInstaller;
 use super::model_selection::ModelSelection;
 use super::model_source::ModelSource;
+use super::provider_route::ProviderRoute;
 use super::schedule_control::ScheduleControl;
 use super::session_host::SessionHost;
 use super::session_observer::SessionObserver;
@@ -28,6 +29,7 @@ pub struct Ports {
     session_hosts: Vec<Arc<dyn SessionHost>>,
     session_observers: Vec<Arc<dyn SessionObserver>>,
     endpoint_resolver: Option<Arc<dyn EndpointResolver>>,
+    provider_route: Option<Arc<dyn ProviderRoute>>,
     schedule_control: Option<Arc<dyn ScheduleControl>>,
 }
 
@@ -80,6 +82,13 @@ impl Ports {
         self.endpoint_resolver.as_ref()
     }
 
+    /// The provider of the route to a provider on another node, if there is
+    /// one.
+    #[must_use]
+    pub fn provider_route(&self) -> Option<&Arc<dyn ProviderRoute>> {
+        self.provider_route.as_ref()
+    }
+
     /// The provider of schedule changes for non-local requesters, if there
     /// is one.
     #[must_use]
@@ -99,6 +108,7 @@ impl Ports {
             PortId::SessionHost => !self.session_hosts.is_empty(),
             PortId::SessionObserver => !self.session_observers.is_empty(),
             PortId::EndpointResolver => self.endpoint_resolver.is_some(),
+            PortId::ProviderRoute => self.provider_route.is_some(),
             PortId::ScheduleControl => self.schedule_control.is_some(),
         }
     }
@@ -164,6 +174,18 @@ impl PortsMut<'_> {
     ) -> Result<(), InstallError> {
         self.claim_single(PortId::EndpointResolver)?;
         self.ports.endpoint_resolver = Some(provider);
+        Ok(())
+    }
+
+    /// Provides the route to a provider on another node.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicatePort`, naming both extensions, when another extension
+    /// already provides it.
+    pub fn provider_route(&mut self, provider: Arc<dyn ProviderRoute>) -> Result<(), InstallError> {
+        self.claim_single(PortId::ProviderRoute)?;
+        self.ports.provider_route = Some(provider);
         Ok(())
     }
 

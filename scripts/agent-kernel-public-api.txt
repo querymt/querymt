@@ -912,6 +912,7 @@ extension/mod.rs: use member_installer::MemberInstaller
 extension/mod.rs: use model_selection::{
 extension/mod.rs: use model_source::{ModelSource, SourcedModel}
 extension/mod.rs: use ports::{Ports, PortsMut}
+extension/mod.rs: use provider_route::ProviderRoute
 extension/mod.rs: use report::ReportParts
 extension/mod.rs: use router::{
 extension/mod.rs: use schedule_control::{ScheduleAction, ScheduleControl}
@@ -952,6 +953,7 @@ extension/ports.rs: fn impl Ports::endpoint_resolver
 extension/ports.rs: fn impl Ports::member_installers
 extension/ports.rs: fn impl Ports::model_selection
 extension/ports.rs: fn impl Ports::model_sources
+extension/ports.rs: fn impl Ports::provider_route
 extension/ports.rs: fn impl Ports::provides
 extension/ports.rs: fn impl Ports::schedule_control
 extension/ports.rs: fn impl Ports::session_hosts
@@ -962,6 +964,7 @@ extension/ports.rs: fn impl PortsMut<'_>::endpoint_resolver
 extension/ports.rs: fn impl PortsMut<'_>::member_installer
 extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
+extension/ports.rs: fn impl PortsMut<'_>::provider_route
 extension/ports.rs: fn impl PortsMut<'_>::schedule_control
 extension/ports.rs: fn impl PortsMut<'_>::session_host
 extension/ports.rs: fn impl PortsMut<'_>::session_observer
@@ -969,6 +972,12 @@ extension/ports.rs: fn impl PortsMut<'_>::session_placement
 extension/ports.rs: fn impl PortsMut<'_>::session_tools
 extension/ports.rs: struct Ports
 extension/ports.rs: struct PortsMut
+extension/provider_route.rs: fn trait ProviderRoute::build_on_node
+extension/provider_route.rs: fn trait ProviderRoute::fallback
+extension/provider_route.rs: fn trait ProviderRoute::fallback_enabled
+extension/provider_route.rs: fn trait ProviderRoute::has_mesh
+extension/provider_route.rs: fn trait ProviderRoute::is_local_node
+extension/provider_route.rs: trait ProviderRoute
 extension/report.rs: field struct ReportParts::agent
 extension/report.rs: field struct ReportParts::elicitation_recovery
 extension/report.rs: field struct ReportParts::features
@@ -1375,16 +1384,16 @@ session/mod.rs: use task_service::TaskService
 session/provider.rs: enum AuthMethod
 session/provider.rs: field struct ProviderRequest::api_key_override
 session/provider.rs: field struct ProviderRequest::model
-session/provider.rs: field struct ProviderRequest::model_pass
 session/provider.rs: field struct ProviderRequest::params
 session/provider.rs: field struct ProviderRequest::provider_name
 session/provider.rs: field struct ProviderRequest::provider_node_id
+session/provider.rs: field struct ProviderRequest::route_extras
 session/provider.rs: field struct ProviderRequest::session_id
 session/provider.rs: fn impl  ProviderRequest<'a>::new
 session/provider.rs: fn impl  ProviderRequest<'a>::with_api_key_override
-session/provider.rs: fn impl  ProviderRequest<'a>::with_model_pass
 session/provider.rs: fn impl  ProviderRequest<'a>::with_params
 session/provider.rs: fn impl  ProviderRequest<'a>::with_provider_node_id
+session/provider.rs: fn impl  ProviderRequest<'a>::with_route_extras
 session/provider.rs: fn impl  ProviderRequest<'a>::with_session_id
 session/provider.rs: fn impl ProviderSnapshot::map_provider
 session/provider.rs: fn impl SessionHandle::billing_basis
@@ -1402,8 +1411,10 @@ session/provider.rs: fn impl SessionProvider::build_provider
 session/provider.rs: fn impl SessionProvider::build_provider_for_session
 session/provider.rs: fn impl SessionProvider::cache_ttl_secs
 session/provider.rs: fn impl SessionProvider::clear_provider_cache
+session/provider.rs: fn impl SessionProvider::create_peer_session
 session/provider.rs: fn impl SessionProvider::create_session
 session/provider.rs: fn impl SessionProvider::create_session_with_isolation_intent
+session/provider.rs: fn impl SessionProvider::extension_state
 session/provider.rs: fn impl SessionProvider::get_llm_config
 session/provider.rs: fn impl SessionProvider::get_pricing
 session/provider.rs: fn impl SessionProvider::get_session
@@ -1414,15 +1425,13 @@ session/provider.rs: fn impl SessionProvider::initial_params
 session/provider.rs: fn impl SessionProvider::is_profile_model
 session/provider.rs: fn impl SessionProvider::new
 session/provider.rs: fn impl SessionProvider::plugin_registry
+session/provider.rs: fn impl SessionProvider::provider_route
 session/provider.rs: fn impl SessionProvider::recipes
 session/provider.rs: fn impl SessionProvider::selection_params
 session/provider.rs: fn impl SessionProvider::set_cache_ttl_secs
-session/provider.rs: fn impl SessionProvider::set_mesh
-session/provider.rs: fn impl SessionProvider::set_mesh_fallback
+session/provider.rs: fn impl SessionProvider::set_provider_route
 session/provider.rs: fn impl SessionProvider::set_recipes
 session/provider.rs: fn impl SessionProvider::with_agent_id
-session/provider.rs: fn impl SessionProvider::with_mesh
-session/provider.rs: fn impl SessionProvider::with_mesh_fallback
 session/provider.rs: fn impl SessionProvider::with_provider_resolver
 session/provider.rs: fn impl SessionProvider::with_session
 session/provider.rs: struct ProviderRequest

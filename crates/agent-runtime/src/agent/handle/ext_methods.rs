@@ -562,16 +562,20 @@ mod mesh_ext {
         endpoints: Arc<crate::agent::remote::endpoints::MeshEndpoints>,
         /// The local sessions of the runtime and what is published of them.
         exports: Arc<ExportedSessions>,
+        /// The route to providers on other nodes, which the provider shares
+        /// with its clones.
+        route: Option<Arc<dyn crate::extension::ProviderRoute>>,
     }
 
     impl Mesh {
         const ID: ExtensionId = ExtensionId::new("mesh");
 
         pub(crate) fn new(config: &crate::agent::agent_config::AgentConfig) -> Self {
-            let mesh = config.provider.mesh.clone();
+            let mesh = config.provider.mesh_state().mesh.clone();
             Self {
                 endpoints: Arc::new(crate::agent::remote::endpoints::MeshEndpoints::new(mesh)),
                 exports: Arc::default(),
+                route: config.provider.provider_route(),
             }
         }
 
@@ -661,6 +665,9 @@ mod mesh_ext {
 
         fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
             b.ports().endpoint_resolver(self.endpoints.clone())?;
+            if let Some(route) = self.route.clone() {
+                b.ports().provider_route(route)?;
+            }
             b.ports().session_observer(self.exports.clone());
             b.method::<MeshStatus, _, _>(&self, serve_mesh_status)
                 .when(always);

@@ -2539,7 +2539,6 @@ mod unit_tests {
             built: querymt_agent_runtime::session::provider::ProviderSnapshot,
             _binding: (&str, &str),
             _context_fallback: Option<usize>,
-            _host: &querymt_agent_runtime::session::provider::SessionProvider,
         ) -> Result<
             querymt_agent_runtime::session::provider::ProviderSnapshot,
             querymt_agent_runtime::session::SessionError,

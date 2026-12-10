@@ -51,6 +51,8 @@ pub enum PortId {
     SessionObserver,
     /// Where sessions and models that are not local can be reached (single).
     EndpointResolver,
+    /// A provider that runs on another node (single).
+    ProviderRoute,
     /// Changes to schedules for a requester that is not a local client
     /// (single).
     ScheduleControl,
@@ -69,6 +71,7 @@ impl PortId {
             Self::SessionHost => "session host",
             Self::SessionObserver => "session observer",
             Self::EndpointResolver => "endpoint resolver",
+            Self::ProviderRoute => "provider route",
             Self::ScheduleControl => "schedule control",
         }
     }

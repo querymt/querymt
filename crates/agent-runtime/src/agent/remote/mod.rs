@@ -46,6 +46,8 @@ pub mod transport;
 pub mod cached_transport;
 
 #[cfg(feature = "remote")]
+pub(crate) mod mesh_provider;
+#[cfg(feature = "remote")]
 pub(crate) mod provider_catalog_backend;
 
 #[cfg(feature = "remote")]

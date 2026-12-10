@@ -6,7 +6,7 @@ use crate::extension::{
     InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,
 };
 use crate::session::SessionError;
-use crate::session::provider::{ProviderRequest, ProviderSnapshot, SessionHandle, SessionProvider};
+use crate::session::provider::{ProviderRequest, ProviderSnapshot, SessionHandle};
 use async_trait::async_trait;
 use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 use std::sync::Arc;
@@ -22,6 +22,10 @@ pub(crate) struct PeerTurn {
     /// the session's binding when the turn starts, and goes only to the model
     /// node it names.
     pass: Option<querymt_remote::ModelPass>,
+    /// The mesh state of the session's provider, kept by `admit_session`;
+    /// `wrap_provider` reads the mesh from it, as it read the provider's mesh
+    /// before.
+    mesh: std::sync::OnceLock<Arc<crate::agent::remote::mesh_provider::MeshState>>,
 }
 
 /// Whether `grant` still carries what a turn pinned at `pinned` needs.
@@ -68,6 +72,7 @@ impl PeerTurn {
             changes: parking_lot::Mutex::new(store.subscribe_changes()),
             store,
             pass: None,
+            mesh: Default::default(),
         })
     }
 
@@ -99,6 +104,7 @@ impl PeerTurn {
             changes,
             store,
             pass: None,
+            mesh: Default::default(),
         })
     }
 
@@ -250,6 +256,7 @@ impl PeerTurn {
             changes: parking_lot::Mutex::new(store.subscribe_changes()),
             store,
             pass,
+            mesh: Default::default(),
         })
     }
 
@@ -268,6 +275,7 @@ impl PeerTurn {
             changes: parking_lot::Mutex::new(store.subscribe_changes()),
             store,
             pass: None,
+            mesh: Default::default(),
         }))
     }
 }
@@ -408,7 +416,7 @@ impl TurnPrincipal for PeerTurn {
         let node = session.provider_node_id();
         let host = self.key.host.to_string();
         let third_node = node.is_some_and(|node| {
-            node != crate::session::provider::LOCAL_PROVIDER_NODE
+            node != crate::agent::remote::mesh_provider::LOCAL_PROVIDER_NODE
                 && node != host
                 && !self.is_peer_node(Some(node))
         });
@@ -445,6 +453,9 @@ impl TurnPrincipal for PeerTurn {
                 return Err(self.denied(&session, "the grant does not include the model"));
             }
         }
+        // The principal holds the mesh state it meters under (one admission
+        // per turn).
+        let _ = self.mesh.set(session.session_provider().mesh_state());
         Ok(session.with_principal(self, context_fallback))
     }
 
@@ -452,14 +463,19 @@ impl TurnPrincipal for PeerTurn {
         // `admit_session` admits only the combinations that may leave this host:
         // the peer's own node, or a third node under a pass or Full access.
         node.is_some_and(|node| {
-            node != crate::session::provider::LOCAL_PROVIDER_NODE
+            node != crate::agent::remote::mesh_provider::LOCAL_PROVIDER_NODE
                 && node != self.key.host.to_string()
         })
     }
 
     fn request_for<'a>(&self, request: ProviderRequest<'a>) -> ProviderRequest<'a> {
         // Only this peer's own turn carries its pass, and only to the node it names.
-        request.with_model_pass(self.pass.clone())
+        let extras = self.pass.clone().map(|pass| {
+            let mut extras = querymt_agent_core::type_map::TypeMap::new();
+            extras.insert(pass);
+            Arc::new(extras)
+        });
+        request.with_route_extras(extras)
     }
 
     fn wrap_provider(
@@ -467,11 +483,14 @@ impl TurnPrincipal for PeerTurn {
         built: ProviderSnapshot,
         binding: (&str, &str),
         context_fallback: Option<usize>,
-        host: &SessionProvider,
     ) -> Result<ProviderSnapshot, SessionError> {
-        let mesh = host.mesh_handle().ok_or_else(|| {
-            SessionError::InvalidOperation("mesh access store unavailable".into())
-        })?;
+        let mesh = self
+            .mesh
+            .get()
+            .and_then(|state| state.handle())
+            .ok_or_else(|| {
+                SessionError::InvalidOperation("mesh access store unavailable".into())
+            })?;
         if mesh.peer_id() != self.key.host.as_peer_id() {
             return Err(SessionError::InvalidOperation(
                 "mesh access store unavailable".into(),

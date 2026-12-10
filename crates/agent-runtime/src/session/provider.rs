@@ -1,5 +1,4 @@
-#[cfg(feature = "remote")]
-use crate::agent::remote::NodeId;
+use crate::extension::ProviderRoute;
 use crate::middleware::ModelProfile;
 use crate::session::error::{SessionError, SessionResult};
 use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
@@ -22,14 +21,8 @@ use querymt_agent_services::model_heuristics::{OutputCaps, apply_system_cache_de
 use querymt_agent_services::model_info::get_model_info;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-#[cfg(feature = "remote")]
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-
-// Keep accepting the documented node selector on existing requests and rows.
-#[cfg(feature = "remote")]
-pub(crate) const LOCAL_PROVIDER_NODE: &str = "local";
 
 /// Cached provider entry: `(config_id, provider_node_id, allow_mesh_fallback, provider)`.
 ///
@@ -93,17 +86,32 @@ pub struct SessionProvider {
     /// User-declared template variables (`[agent.vars]`) of this agent. Empty
     /// unless set at build time via `AgentConfigBuilder::with_template_vars`.
     pub(crate) template_vars: Arc<crate::template::TemplateVars>,
-    /// Optional mesh handle — present when this node participates in a kameo mesh.
-    /// Passed through to `build_provider` to enable `MeshChatProvider`
-    /// routing and mesh-fallback discovery.
-    ///
-    /// A watch lets deferred peer work wake when policy becomes available.
-    #[cfg(feature = "remote")]
-    pub(crate) mesh: tokio::sync::watch::Sender<Option<Arc<crate::agent::remote::MeshHandle>>>,
-    /// Whether to scan the mesh when a provider is missing locally and
-    /// `provider_node_id` is not explicitly set. Defaults to false.
-    #[cfg(feature = "remote")]
-    allow_mesh_fallback: Arc<AtomicBool>,
+    /// The route to providers on other nodes and the state of the extension
+    /// that provides it (the mesh). Shared by clones, like the other runtime
+    /// settings, because the mesh is joined after the provider is shared.
+    route: Arc<RouteSlot>,
+}
+
+/// The [`ProviderRoute`] port of a [`SessionProvider`] and the state its
+/// provider keeps with it.
+///
+/// The provider is built before the runtime exists and its clones are shared
+/// by member runtimes, so the port is kept here rather than looked up in the
+/// runtime's `Ports`. The extension that provides the port installs it with
+/// [`SessionProvider::set_provider_route`] and keeps its state in
+/// [`SessionProvider::extension_state`].
+struct RouteSlot {
+    route: ArcSwap<Option<Arc<dyn ProviderRoute>>>,
+    state: Mutex<querymt_agent_core::type_map::TypeMap>,
+}
+
+impl RouteSlot {
+    fn new() -> Self {
+        Self {
+            route: ArcSwap::from_pointee(None),
+            state: Mutex::default(),
+        }
+    }
 }
 
 /// Run blocking `work` as part of the caller's trace, under `span`.
@@ -154,11 +162,35 @@ impl SessionProvider {
             recipes: Arc::default(),
             agent_id: None,
             template_vars: Arc::default(),
-            #[cfg(feature = "remote")]
-            mesh: tokio::sync::watch::Sender::new(None),
-            #[cfg(feature = "remote")]
-            allow_mesh_fallback: Arc::new(AtomicBool::new(false)),
+            route: Arc::new(RouteSlot::new()),
         }
+    }
+
+    /// Installs the route to providers on other nodes (replacing an earlier
+    /// one). Shared by clones.
+    pub fn set_provider_route(&self, route: Arc<dyn ProviderRoute>) {
+        self.route.route.store(Arc::new(Some(route)));
+    }
+
+    /// The route to providers on other nodes, when an extension provides one.
+    #[must_use]
+    pub fn provider_route(&self) -> Option<Arc<dyn ProviderRoute>> {
+        (**self.route.route.load()).clone()
+    }
+
+    /// The state of type `T` that the provider route's extension keeps with
+    /// this provider and its clones, made by `init` on first use.
+    pub fn extension_state<T: Send + Sync + 'static>(
+        &self,
+        init: impl FnOnce() -> Arc<T>,
+    ) -> Arc<T> {
+        let mut state = self.route.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = state.get::<Arc<T>>() {
+            return Arc::clone(existing);
+        }
+        let created = init();
+        state.insert(Arc::clone(&created));
+        created
     }
 
     /// Sets the lifetime default system cache hints request (seconds, 0 for the
@@ -239,49 +271,6 @@ impl SessionProvider {
         &self.initial_config
     }
 
-    /// Attach a mesh handle at construction time (consuming builder).
-    ///
-    /// Use this when the mesh is available before the `SessionProvider` is
-    /// wrapped in an `Arc`. For late injection (mesh bootstrapped after
-    /// `Arc<SessionProvider>` is shared), use `set_mesh` instead.
-    #[cfg(feature = "remote")]
-    pub fn with_mesh(self, mesh: Option<crate::agent::remote::MeshHandle>) -> Self {
-        self.set_mesh(mesh);
-        self
-    }
-
-    /// Inject or replace the mesh handle after construction.
-    ///
-    /// Called by `AgentHandle::set_mesh` so that sessions created by a
-    /// `RemoteNodeManager` (which holds `Arc<AgentConfig>` with this provider)
-    /// can route LLM calls through the mesh even though the mesh was bootstrapped
-    /// after the config was built.
-    #[cfg(feature = "remote")]
-    pub fn set_mesh(&self, mesh: Option<crate::agent::remote::MeshHandle>) {
-        self.mesh.send_replace(mesh.map(Arc::new));
-    }
-
-    #[cfg(feature = "remote")]
-    pub(crate) fn mesh_handle(&self) -> Option<Arc<crate::agent::remote::MeshHandle>> {
-        self.mesh.borrow().clone()
-    }
-
-    /// Enable/disable automatic mesh fallback when `provider_node_id` is not set.
-    ///
-    /// When disabled (default), `provider_node_id = None` means local-only lookup.
-    /// When enabled, unresolved providers may be discovered on mesh peers.
-    #[cfg(feature = "remote")]
-    pub fn set_mesh_fallback(&self, enabled: bool) {
-        self.allow_mesh_fallback.store(enabled, Ordering::Relaxed);
-    }
-
-    /// Attach mesh fallback policy at construction time (consuming builder).
-    #[cfg(feature = "remote")]
-    pub fn with_mesh_fallback(self, enabled: bool) -> Self {
-        self.allow_mesh_fallback.store(enabled, Ordering::Relaxed);
-        self
-    }
-
     /// Fetch an existing session by ID
     pub async fn get_session(&self, session_id: &str) -> SessionResult<Option<Session>> {
         self.history_store.get_session(session_id).await
@@ -340,8 +329,9 @@ impl SessionProvider {
             .await
     }
 
-    #[cfg(feature = "remote")]
-    pub(crate) async fn create_peer_session(
+    /// Creates a workspace-less session bound to the authenticated peer
+    /// `origin`, configured like any new session. Its callers are the mesh's.
+    pub async fn create_peer_session(
         &self,
         origin: crate::session::domain_schedule::ScheduleOrigin,
         execution_config: &SessionExecutionConfig,
@@ -381,11 +371,8 @@ impl SessionProvider {
             if let Some(ref id) = self.agent_id {
                 builder = builder.agent_id(id.as_str());
             }
-            #[cfg(feature = "remote")]
-            {
-                if self.mesh.borrow().is_some() {
-                    builder = builder.has_mesh(true);
-                }
+            if self.provider_route().is_some_and(|route| route.has_mesh()) {
+                builder = builder.has_mesh(true);
             }
             // Resolve the user-declared vars the prompts reference. Reading
             // files and running commands is async work, so it finishes here,
@@ -486,19 +473,18 @@ impl SessionProvider {
         // provider_node_id lives in the `sessions` table, not `llm_configs`.
         // Read it separately so mesh routing (Case 1) is actually triggered
         // for remote sessions.
-        #[cfg(feature = "remote")]
-        let provider_node_id: Option<String> = self
-            .history_store
-            .get_session_provider_node_id(session_id)
-            .await
-            .unwrap_or(None);
-        #[cfg(not(feature = "remote"))]
-        let provider_node_id: Option<String> = None;
+        // Only a provider route gives a session a node to run on.
+        let route = self.provider_route();
+        let provider_node_id: Option<String> = if route.is_some() {
+            self.history_store
+                .get_session_provider_node_id(session_id)
+                .await
+                .unwrap_or(None)
+        } else {
+            None
+        };
 
-        #[cfg(feature = "remote")]
-        let allow_mesh_fallback = self.allow_mesh_fallback.load(Ordering::Relaxed);
-        #[cfg(not(feature = "remote"))]
-        let allow_mesh_fallback = false;
+        let allow_mesh_fallback = route.as_ref().is_some_and(|route| route.fallback_enabled());
 
         // Check cache first - lock-free fast path for same config + provider_node_id + fallback policy
         {
@@ -540,7 +526,6 @@ impl SessionProvider {
         let req = ProviderRequest::new(&config.provider, &config.model)
             .with_params(config.params.as_ref())
             .with_session_id(session_id);
-        #[cfg(feature = "remote")]
         let req = req.with_provider_node_id(provider_node_id.as_deref());
 
         let provider = self.build_provider(req).await?;
@@ -626,7 +611,7 @@ impl SessionProvider {
         self.build_provider_snapshot_with_route(req, false).await
     }
 
-    #[cfg(feature = "remote")]
+    /// Builds the provider on this node, whatever node the request names.
     pub(crate) async fn build_local_provider_snapshot(
         &self,
         req: ProviderRequest<'_>,
@@ -637,7 +622,7 @@ impl SessionProvider {
     async fn build_provider_snapshot_with_route(
         &self,
         req: ProviderRequest<'_>,
-        _local_only: bool,
+        local_only: bool,
     ) -> SessionResult<ProviderSnapshot> {
         let provider_name = req.provider_name;
         let model = req.model;
@@ -645,20 +630,16 @@ impl SessionProvider {
         let api_key_override = req.api_key_override;
         let session_id = req.session_id;
 
-        #[cfg(feature = "remote")]
-        let explicitly_local = _local_only
-            || req.provider_node_id.is_some_and(|node| {
-                node == LOCAL_PROVIDER_NODE
-                    || self
-                        .mesh
-                        .borrow()
-                        .as_deref()
-                        .is_some_and(|mesh| mesh.peer_id().to_string() == node)
-            });
+        // With no route every node is this one and nothing falls back; with
+        // one, a request that names no node is not explicitly local.
+        let route = self.provider_route();
+        let explicitly_local = local_only
+            || route
+                .as_ref()
+                .is_none_or(|route| route.is_local_node(req.provider_node_id));
         // An owner-local selection can arrive with an explicit node ID from a viewer.
         // Resolve it locally, without falling back to another node on failure.
-        #[cfg(feature = "remote")]
-        if let Some(node_id) = req.provider_node_id
+        if let (Some(route), Some(node_id)) = (&route, req.provider_node_id)
             && !explicitly_local
         {
             if !self.provider_resolver.allows_remote_fallback() {
@@ -667,43 +648,9 @@ impl SessionProvider {
                     provider_name, node_id
                 )));
             }
-            let mesh_guard = self.mesh_handle();
-            let mesh = mesh_guard.as_deref().ok_or_else(|| {
-                SessionError::InvalidOperation(format!(
-                    "provider_node_id='{}' specified but no mesh handle available",
-                    node_id
-                ))
-            })?;
-            let node_id = NodeId::parse(node_id).map_err(SessionError::InvalidOperation)?;
-            log::debug!(
-                "build_provider: routing {}/{} to mesh node '{}'",
-                provider_name,
-                model,
-                node_id
-            );
-            let remote_params = params
-                .cloned()
-                .map(|mut p| {
-                    if let Some(obj) = p.as_object_mut() {
-                        obj.insert(
-                            "_remote_session_id".to_string(),
-                            serde_json::Value::String(session_id.to_string()),
-                        );
-                    }
-                    p
-                })
-                .or_else(|| Some(serde_json::json!({"_remote_session_id": session_id})));
-            return ProviderSnapshot::remote(
-                querymt_remote::MeshChatProvider::from_node_id(
-                    mesh,
-                    &node_id,
-                    provider_name,
-                    model,
-                )
-                .with_params(remote_params)
-                .with_pass(req.model_pass.clone()),
-            )
-            .await;
+            if let Some(built) = route.build_on_node(&req).await {
+                return built;
+            }
         }
 
         // ── Case 2: Try local provider ─────────────────────────────────────────
@@ -713,63 +660,19 @@ impl SessionProvider {
             .await
             .map_err(|error| self.explain_pinned_failure(provider_name, error));
 
-        #[cfg(not(feature = "remote"))]
-        let binding = binding.map_err(SessionError::ProviderError)?;
-
-        // With the remote feature enabled we may optionally fall back to the mesh
-        // (Case 3 below), so we don't error-out immediately.
-        #[cfg(feature = "remote")]
+        // The route may find the provider on another node (Case 3 below), so
+        // we don't error-out immediately.
         let binding = match binding {
             Ok(binding) => binding,
             Err(local_error) => {
                 // ── Case 3: Not available locally → optional mesh fallback ─────
-                let allow_mesh_fallback = self.allow_mesh_fallback.load(Ordering::Relaxed);
-                let mesh_guard = self.mesh_handle();
-                let mesh_handle = mesh_guard.as_deref();
-
                 if !explicitly_local
                     && self.provider_resolver.allows_remote_fallback()
-                    && allow_mesh_fallback
                     && self.withdrawn_pin(provider_name).is_none()
-                    && let Some(mesh) = mesh_handle
+                    && let Some(route) = &route
+                    && let Some(found) = route.fallback(&req, &local_error).await
                 {
-                    log::debug!(
-                        "build_provider: provider '{}' not found locally, searching mesh",
-                        provider_name
-                    );
-                    if let Some(node_id) =
-                        querymt_remote::find_provider_on_mesh(mesh, provider_name, model).await
-                    {
-                        log::info!(
-                            "build_provider: found '{}' on mesh peer '{}', using MeshChatProvider",
-                            provider_name,
-                            node_id
-                        );
-                        let remote_params = params
-                            .cloned()
-                            .map(|mut p| {
-                                if let Some(obj) = p.as_object_mut() {
-                                    obj.insert(
-                                        "_remote_session_id".to_string(),
-                                        serde_json::Value::String(session_id.to_string()),
-                                    );
-                                }
-                                p
-                            })
-                            .or_else(|| {
-                                Some(serde_json::json!({"_remote_session_id": session_id}))
-                            });
-                        return ProviderSnapshot::remote(
-                            querymt_remote::MeshChatProvider::from_node_id(
-                                mesh,
-                                &node_id,
-                                provider_name,
-                                model,
-                            )
-                            .with_params(remote_params),
-                        )
-                        .await;
-                    }
+                    return found;
                 }
                 return Err(SessionError::ProviderError(local_error));
             }
@@ -804,10 +707,9 @@ impl SessionProvider {
                 self.cache_ttl_secs.load(Ordering::Relaxed),
             )
             .await?;
-        #[cfg(feature = "remote")]
-        let system_tokens = querymt_remote::provider_backend::configured_system_tokens(
-            serde_json::from_str(&pruned_config_str).ok().as_ref(),
-        );
+        let system_prompt = serde_json::from_str::<serde_json::Value>(&pruned_config_str)
+            .ok()
+            .and_then(|config| config.get("system").cloned());
         let pruned_keys = resolved_cfg.pruned_keys;
         let _use_oauth_resolver = resolved_cfg.use_oauth_resolver;
 
@@ -869,8 +771,7 @@ impl SessionProvider {
                     settings,
                     output_caps,
                     reasoning_effort,
-                    #[cfg(feature = "remote")]
-                    system_tokens,
+                    system_prompt,
                 });
             }
 
@@ -893,8 +794,7 @@ impl SessionProvider {
                     settings,
                     output_caps,
                     reasoning_effort,
-                    #[cfg(feature = "remote")]
-                    system_tokens,
+                    system_prompt,
                 });
             }
 
@@ -909,8 +809,7 @@ impl SessionProvider {
                 settings,
                 output_caps,
                 reasoning_effort,
-                #[cfg(feature = "remote")]
-                system_tokens,
+                system_prompt,
             });
         }
 
@@ -923,8 +822,7 @@ impl SessionProvider {
             settings,
             output_caps,
             reasoning_effort,
-            #[cfg(feature = "remote")]
-            system_tokens,
+            system_prompt,
         })
     }
 }
@@ -1058,11 +956,8 @@ impl Clone for SessionProvider {
             recipes: Arc::clone(&self.recipes),
             agent_id: self.agent_id.clone(),
             template_vars: Arc::clone(&self.template_vars),
-            // Share the same Arcs/atomics so all clones see runtime updates.
-            #[cfg(feature = "remote")]
-            mesh: self.mesh.clone(),
-            #[cfg(feature = "remote")]
-            allow_mesh_fallback: Arc::clone(&self.allow_mesh_fallback),
+            // Share the same slot so all clones see runtime updates.
+            route: Arc::clone(&self.route),
         }
     }
 }
@@ -1173,49 +1068,15 @@ pub(crate) struct CompactionModel {
 /// A provider built for a session, with what was resolved alongside it.
 pub struct ProviderSnapshot {
     pub(crate) provider: Arc<dyn LLMProvider>,
-    #[cfg(feature = "remote")]
-    system_tokens: usize,
-    settings: crate::agent::utils::genai::GenerationSettings,
+    /// The `system` value of the provider's configuration, when it has one;
+    /// the mesh estimates the quota of a hosted turn from it.
+    #[allow(dead_code)]
+    pub(crate) system_prompt: Option<serde_json::Value>,
+    pub(crate) settings: crate::agent::utils::genai::GenerationSettings,
     /// Output caps resolved with the provider; `None` when unknown.
-    output_caps: Option<OutputCaps>,
+    pub(crate) output_caps: Option<OutputCaps>,
     /// Reasoning effort the provider was configured with, when any.
-    reasoning_effort: Option<querymt::chat::ReasoningEffort>,
-}
-
-#[cfg(feature = "remote")]
-#[derive(Clone, Copy)]
-pub(crate) struct ProviderQuotaInputs {
-    initial_max_tokens: Option<u32>,
-    options: querymt::chat::GenerationOptionSupport,
-    /// The window the built provider reports.
-    context_window: Option<std::num::NonZeroU64>,
-    context_fallback: Option<usize>,
-    system_tokens: usize,
-}
-
-#[cfg(feature = "remote")]
-impl ProviderQuotaInputs {
-    pub(crate) fn estimate(
-        self,
-        provider: &str,
-        model: &str,
-        call: &querymt::chat::ChatCall<'_>,
-    ) -> querymt_remote::peer_access::quota::QuotaEstimate {
-        let output_cap = self
-            .options
-            .retain_supported(call.options)
-            .max_tokens
-            .or(self.initial_max_tokens);
-        querymt_remote::peer_access::quota::QuotaEstimate::for_chat(
-            provider,
-            model,
-            call,
-            output_cap,
-            self.context_window,
-            self.context_fallback,
-            self.system_tokens,
-        )
-    }
+    pub(crate) reasoning_effort: Option<querymt::chat::ReasoningEffort>,
 }
 
 impl ProviderSnapshot {
@@ -1226,57 +1087,6 @@ impl ProviderSnapshot {
     ) -> Self {
         self.provider = wrap(self.provider);
         self
-    }
-
-    #[cfg(feature = "remote")]
-    pub(crate) fn quota_inputs(&self, context_fallback: Option<usize>) -> ProviderQuotaInputs {
-        let capabilities = self.provider.capabilities();
-        ProviderQuotaInputs {
-            initial_max_tokens: self.output_caps.map(|caps| caps.initial),
-            options: capabilities.options,
-            context_window: capabilities.context_window,
-            context_fallback,
-            system_tokens: self.system_tokens,
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    async fn remote(provider: querymt_remote::MeshChatProvider) -> SessionResult<Self> {
-        let info = provider.negotiate_contract().await?;
-        Ok(Self::from_remote_contract(Arc::new(provider), &info))
-    }
-
-    #[cfg(feature = "remote")]
-    fn from_remote_contract(
-        provider: Arc<dyn LLMProvider>,
-        info: &querymt_remote::ProviderContractInfo,
-    ) -> Self {
-        Self {
-            provider,
-            settings: Default::default(),
-            output_caps: info
-                .generation
-                .initial_max_tokens
-                .zip(info.generation.output_ceiling)
-                .map(|(initial, ceiling)| OutputCaps { initial, ceiling }),
-            reasoning_effort: info.generation.reasoning_effort,
-            system_tokens: 0,
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    pub(crate) fn contract_info(&self) -> querymt_remote::ProviderContractInfo {
-        querymt_remote::ProviderContractInfo {
-            item_aware_chat_version: Some(querymt_remote::ITEM_AWARE_CHAT_CONTRACT_VERSION),
-            protocol_version: Some(querymt_remote::provider_protocol::MESH_PROTOCOL_VERSION),
-            capabilities: self.provider.capabilities(),
-            generation: querymt_remote::provider_protocol::ProviderGenerationProfile {
-                initial_max_tokens: self.output_caps.map(|caps| caps.initial),
-                output_ceiling: self.output_caps.map(|caps| caps.ceiling),
-                reasoning_effort: self.reasoning_effort,
-            },
-            charged_peer: None,
-        }
     }
 }
 
@@ -1370,7 +1180,8 @@ impl SessionHandle {
 
     /// The handle for a turn `principal` asked for. Never reuses a provider
     /// built outside this turn's route and metering.
-    #[cfg(feature = "remote")]
+    // Called by the principals of the mesh; no principal exists without it.
+    #[allow(dead_code)]
     pub(crate) fn with_principal(
         mut self,
         principal: Arc<dyn crate::extension::TurnPrincipal>,
@@ -1379,6 +1190,13 @@ impl SessionHandle {
         self.cached_llm_provider = Arc::new(tokio::sync::OnceCell::new());
         self.principal = Some((principal, context_fallback));
         self
+    }
+
+    /// The provider the session's turns build their models with. Read by the
+    /// principals of the mesh.
+    #[allow(dead_code)]
+    pub(crate) fn session_provider(&self) -> &Arc<SessionProvider> {
+        &self.provider
     }
 
     /// The mesh node the session's model is pinned to, if any.
@@ -1402,24 +1220,15 @@ impl SessionHandle {
     }
 
     pub(crate) fn uses_explicit_mesh_provider(&self) -> bool {
-        #[cfg(feature = "remote")]
-        {
-            if self.principal.is_some() {
-                return self.routes_to_peer_node();
-            }
-            self.provider_node_id.as_deref().is_some_and(|node| {
-                node != LOCAL_PROVIDER_NODE
-                    && self
-                        .provider
-                        .mesh_handle()
-                        .as_deref()
-                        .is_none_or(|mesh| mesh.peer_id().to_string() != node)
-            })
+        if self.principal.is_some() {
+            return self.routes_to_peer_node();
         }
-        #[cfg(not(feature = "remote"))]
-        {
-            false
-        }
+        let Some(route) = self.provider.provider_route() else {
+            return false;
+        };
+        self.provider_node_id
+            .as_deref()
+            .is_some_and(|node| !route.is_local_node(Some(node)))
     }
 
     /// A handle for the same session pinned to `model`, for tests that
@@ -1486,7 +1295,6 @@ impl SessionHandle {
                 let request = ProviderRequest::new(&config.provider, &config.model)
                     .with_params(config.params.as_ref())
                     .with_session_id(&self.session.public_id);
-                #[cfg(feature = "remote")]
                 let request = request.with_provider_node_id(self.provider_node_id.as_deref());
                 let request = match &self.principal {
                     Some((principal, _)) => principal.request_for(request),
@@ -1510,7 +1318,6 @@ impl SessionHandle {
                 );
                 let built = tracing::Instrument::instrument(
                     async {
-                        #[cfg(feature = "remote")]
                         if hosted.is_some() {
                             return self.provider.build_local_provider_snapshot(request).await;
                         }
@@ -1524,7 +1331,6 @@ impl SessionHandle {
                         built,
                         (&config.provider, &config.model),
                         *context_fallback,
-                        &self.provider,
                     );
                 }
                 Ok(built)
@@ -1624,7 +1430,6 @@ impl SessionHandle {
         let request = ProviderRequest::new(provider_name, model)
             .with_params(params.as_ref())
             .with_session_id(&self.session.public_id);
-        #[cfg(feature = "remote")]
         let request = request.with_provider_node_id(if target.is_session_provider {
             self.provider_node_id.as_deref()
         } else {
@@ -2085,12 +1890,10 @@ pub struct ProviderRequest<'a> {
     pub session_id: &'a str,
     /// Route the call to a specific mesh node's `ProviderHostActor`.
     /// `None` (default) or `"local"` means local provider resolution.
-    #[cfg(feature = "remote")]
     pub provider_node_id: Option<&'a str>,
-    /// A model pass for the node `provider_node_id` names, sent with every
-    /// request to it. The node must confirm that it charges the pass issuer.
-    #[cfg(feature = "remote")]
-    pub model_pass: Option<querymt_remote::ModelPass>,
+    /// What the turn's principal carries for the provider route (the mesh
+    /// reads a model pass for the node `provider_node_id` names from it).
+    pub route_extras: Option<Arc<querymt_agent_core::type_map::TypeMap>>,
 }
 
 impl<'a> ProviderRequest<'a> {
@@ -2102,10 +1905,8 @@ impl<'a> ProviderRequest<'a> {
             params: None,
             api_key_override: None,
             session_id: "standalone",
-            #[cfg(feature = "remote")]
             provider_node_id: None,
-            #[cfg(feature = "remote")]
-            model_pass: None,
+            route_extras: None,
         }
     }
 
@@ -2124,15 +1925,17 @@ impl<'a> ProviderRequest<'a> {
         self
     }
 
-    #[cfg(feature = "remote")]
     pub fn with_provider_node_id(mut self, provider_node_id: Option<&'a str>) -> Self {
         self.provider_node_id = provider_node_id;
         self
     }
 
-    #[cfg(feature = "remote")]
-    pub fn with_model_pass(mut self, pass: Option<querymt_remote::ModelPass>) -> Self {
-        self.model_pass = pass;
+    /// Sets what the turn's principal carries for the provider route.
+    pub fn with_route_extras(
+        mut self,
+        extras: Option<Arc<querymt_agent_core::type_map::TypeMap>>,
+    ) -> Self {
+        self.route_extras = extras;
         self
     }
 }
@@ -2281,104 +2084,6 @@ pub mod tests {
         assert!(replays(at("https://now")));
         assert!(!replays(at("https://before")));
         assert!(!replays(None));
-    }
-
-    #[cfg(feature = "remote")]
-    fn snapshot_of(provider: MockProvider) -> ProviderSnapshot {
-        ProviderSnapshot {
-            provider: Arc::new(provider),
-            settings: Default::default(),
-            output_caps: None,
-            reasoning_effort: None,
-            #[cfg(feature = "remote")]
-            system_tokens: 0,
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn quota_inputs_read_the_reported_window() {
-        use querymt::chat::{ChatCall, ChatMessage};
-        let messages = [ChatMessage::user().text("a".repeat(24_000)).build()];
-        let call = ChatCall::new(&messages);
-        // The provider name is an alias: only the reported window counts.
-        for provider_name in ["llama_cpp", "my-local-alias"] {
-            let snapshot = snapshot_of(MockProvider::new().with_context_window(8_192));
-            let estimate = snapshot
-                .quota_inputs(None)
-                .estimate(provider_name, "model", &call);
-            assert!(estimate.prompt_tokens > 5_000);
-            assert_eq!(estimate.reserved_tokens, 8_192, "{provider_name}");
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn remote_llama_cpp_window_reaches_the_client() {
-        let host = snapshot_of(MockProvider::new().with_context_window(24_576));
-
-        // The contract crosses the mesh as JSON.
-        let wire = serde_json::to_string(&host.contract_info()).unwrap();
-        let contract: querymt_remote::ProviderContractInfo = serde_json::from_str(&wire).unwrap();
-
-        // The client-side provider reports the negotiated contract's
-        // capabilities, which the run copies onto its profile.
-        let profile = crate::middleware::ModelProfile {
-            capabilities: contract.capabilities,
-            ..Default::default()
-        };
-        assert_eq!(
-            profile.context_window("llama_cpp", "local-model"),
-            std::num::NonZeroU64::new(24_576)
-        );
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn peer_without_the_window_falls_back_to_the_catalog() {
-        // A contract from a peer built before the field existed.
-        let wire = r#"{"capabilities":{"streaming":true}}"#;
-        let contract: querymt_remote::ProviderContractInfo = serde_json::from_str(wire).unwrap();
-        assert_eq!(contract.capabilities.context_window, None);
-
-        // No window on the contract: the catalog's limit is the window.
-        let window = crate::middleware::state::first_known_window(
-            contract.capabilities.context_window,
-            || Some(200_000),
-        );
-        assert_eq!(window, std::num::NonZeroU64::new(200_000));
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn remote_snapshot_preserves_host_resolved_caps_and_effort() {
-        for caps in [
-            OutputCaps {
-                initial: 32_000,
-                ceiling: 128_000,
-            },
-            OutputCaps {
-                initial: 20_000,
-                ceiling: 20_000,
-            },
-        ] {
-            let host = ProviderSnapshot {
-                provider: Arc::new(MockProvider::new()),
-                settings: Default::default(),
-                output_caps: Some(caps),
-                reasoning_effort: Some(querymt::chat::ReasoningEffort::High),
-                system_tokens: 0,
-            };
-            assert_eq!(
-                host.quota_inputs(None).initial_max_tokens,
-                Some(caps.initial)
-            );
-            let contract = host.contract_info();
-            let remote = ProviderSnapshot::from_remote_contract(host.provider.clone(), &contract);
-            assert_eq!(remote.output_caps, Some(caps));
-            assert_eq!(remote.reasoning_effort, host.reasoning_effort);
-            assert_eq!(contract.capabilities, host.provider.capabilities());
-        }
     }
 
     #[tokio::test]
@@ -2542,7 +2247,7 @@ pub mod tests {
 
     impl LLMProvider for MockProvider {}
 
-    struct InvalidConfigFactory;
+    pub(crate) struct InvalidConfigFactory;
 
     impl LLMProviderFactory for InvalidConfigFactory {
         fn name(&self) -> &str {
@@ -2824,6 +2529,74 @@ pub mod tests {
         ));
     }
 
+    /// A route that answers every fallback with a mock provider and counts
+    /// the fallbacks it was asked for.
+    #[derive(Default)]
+    struct FallbackRoute {
+        fallbacks: AtomicU32,
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderRoute for FallbackRoute {
+        fn is_local_node(&self, node: Option<&str>) -> bool {
+            node == Some("local")
+        }
+        fn has_mesh(&self) -> bool {
+            true
+        }
+        fn fallback_enabled(&self) -> bool {
+            true
+        }
+        async fn build_on_node(
+            &self,
+            _request: &ProviderRequest<'_>,
+        ) -> Option<SessionResult<ProviderSnapshot>> {
+            None
+        }
+        async fn fallback(
+            &self,
+            _request: &ProviderRequest<'_>,
+            _local_error: &LLMError,
+        ) -> Option<SessionResult<ProviderSnapshot>> {
+            self.fallbacks.fetch_add(1, Ordering::SeqCst);
+            Some(Ok(ProviderSnapshot {
+                provider: Arc::new(MockProvider::new()),
+                system_prompt: None,
+                settings: Default::default(),
+                output_caps: None,
+                reasoning_effort: None,
+            }))
+        }
+    }
+
+    /// A request that names no node may fall back to the route after the
+    /// local build failed; one that names this node may not.
+    #[tokio::test]
+    async fn unpinned_request_falls_back_through_the_route() {
+        use crate::session::sqlite_storage::SqliteStorage;
+
+        let registry = Arc::new(PluginRegistry::empty());
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let provider = SessionProvider::new(registry, storage, LLMParams::new());
+        let route = Arc::new(FallbackRoute::default());
+        provider.set_provider_route(route.clone());
+
+        let unpinned = provider
+            .build_provider(ProviderRequest::new("absent-provider", "test-model"))
+            .await;
+        assert!(unpinned.is_ok());
+        assert_eq!(route.fallbacks.load(Ordering::SeqCst), 1);
+
+        let local = provider
+            .build_provider(
+                ProviderRequest::new("absent-provider", "test-model")
+                    .with_provider_node_id(Some("local")),
+            )
+            .await;
+        assert!(matches!(local, Err(SessionError::ProviderError(_))));
+        assert_eq!(route.fallbacks.load(Ordering::SeqCst), 1);
+    }
+
     async fn provider_with_profile(profile: LLMParams) -> SessionProvider {
         use crate::session::sqlite_storage::SqliteStorage;
 
@@ -2880,45 +2653,6 @@ pub mod tests {
         let params = provider.selection_params("openai", "M");
 
         assert_eq!(params, LLMParams::new().provider("openai").model("M"));
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn explicit_owner_node_uses_local_factory_not_mesh() {
-        use crate::session::sqlite_storage::SqliteStorage;
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let registry = Arc::new(PluginRegistry::empty());
-        registry.register_static(Arc::new(InvalidConfigFactory));
-        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
-        let provider =
-            SessionProvider::new(registry, storage, LLMParams::new()).with_mesh(Some(mesh.clone()));
-        let local_node = mesh.peer_id().to_string();
-        let result = provider
-            .build_provider(
-                ProviderRequest::new("invalid-config", "test-model")
-                    .with_provider_node_id(Some(&local_node)),
-            )
-            .await;
-        assert!(matches!(
-            result,
-            Err(SessionError::ProviderError(LLMError::InvalidRequest(_)))
-        ));
-        let other_node = libp2p::identity::Keypair::generate_ed25519()
-            .public()
-            .to_peer_id()
-            .to_string();
-        let remote_error = provider
-            .build_provider(
-                ProviderRequest::new("invalid-config", "test-model")
-                    .with_provider_node_id(Some(&other_node)),
-            )
-            .await
-            .err()
-            .expect("an unavailable remote host fails during negotiation");
-        assert!(
-            remote_error.to_string().contains("provider_host::"),
-            "a different node must use mesh negotiation, not the local factory: {remote_error}"
-        );
     }
 
     // ── resolve_api_key_with_preference tests ─────────────────────────────────

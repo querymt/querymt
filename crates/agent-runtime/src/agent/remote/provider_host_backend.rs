@@ -1,5 +1,6 @@
 use crate::agent::agent_config::AgentConfig;
-use crate::session::provider::{ProviderQuotaInputs, ProviderRequest};
+use crate::agent::remote::mesh_provider::ProviderQuotaInputs;
+use crate::session::provider::ProviderRequest;
 use async_trait::async_trait;
 use querymt::LLMProvider;
 use querymt::chat::ChatCall;

@@ -122,7 +122,9 @@ impl LocalAgentHandle {
         #[cfg(feature = "remote")]
         {
             Some(Arc::new(
-                crate::agent::remote::endpoints::MeshEndpoints::new(config.provider.mesh.clone()),
+                crate::agent::remote::endpoints::MeshEndpoints::new(
+                    config.provider.mesh_state().mesh.clone(),
+                ),
             ))
         }
         #[cfg(not(feature = "remote"))]
