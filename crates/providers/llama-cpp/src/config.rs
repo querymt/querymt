@@ -159,7 +159,8 @@ pub struct LlamaCppConfig {
     /// llama.cpp, fitting only changes what is still
     /// unset, so it is skipped (with a log message) when `n_gpu_layers`, a
     /// device placement (`devices`, `tensor_split`, `split_mode`,
-    /// `main_gpu`) or `speculative` decoding is configured.
+    /// `main_gpu`) or a speculative sidecar model (`speculative.model`) is
+    /// configured. Speculative decoding with bundled MTP tensors is fitted.
     ///
     /// The fit measures memory for one context, so a fitted model runs one
     /// generation at a time; concurrent requests on it wait for their turn.

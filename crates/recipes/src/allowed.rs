@@ -71,6 +71,10 @@ pub const SAMPLING_KEYS: &[(&str, Kind)] = &[
     ("enable_thinking", Kind::Bool),
     ("preserve_reasoning", Kind::Bool),
     ("thinking_budget", Kind::UInt),
+    (
+        "reasoning_effort",
+        Kind::Enum(&["low", "medium", "high", "max"]),
+    ),
 ];
 
 /// Context and cache options.
@@ -248,6 +252,13 @@ mod tests {
         assert_eq!(recipe.config.len(), 2);
         assert_eq!(recipe.config["enable_thinking"], false);
         assert_eq!(recipe.config["thinking_budget"], 32768);
+    }
+
+    #[test]
+    fn reasoning_effort_accepted_and_checked() {
+        let recipe = recipe_with_config("[config]\nreasoning_effort = \"high\"\n").unwrap();
+        assert_eq!(recipe.config["reasoning_effort"], "high");
+        assert!(recipe_with_config("[config]\nreasoning_effort = \"extreme\"\n").is_err());
     }
 
     #[test]
