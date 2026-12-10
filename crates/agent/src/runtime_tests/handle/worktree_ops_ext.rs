@@ -434,7 +434,7 @@ async fn worktree_fixture_built(
     }
     let mut config = builder.build();
     tweak(&mut config);
-    let handle = LocalAgentHandle::from_config(Arc::new(config));
+    let handle = crate::local_handle(Arc::new(config));
     WorktreeExtFixture {
         handle,
         service,

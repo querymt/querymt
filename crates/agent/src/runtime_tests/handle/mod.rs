@@ -60,11 +60,14 @@ use kameo::actor::Spawn;
 
 struct HandleFixture {
     handle: LocalAgentHandle,
+    /// The scheduler extension the handle was composed with.
+    schedules: Arc<crate::Schedules>,
     _temp_dir: tempfile::TempDir,
 }
 
 struct RealStorageHandleFixture {
     handle: LocalAgentHandle,
+    schedules: Arc<crate::Schedules>,
     storage: Arc<crate::session::sqlite_storage::SqliteStorage>,
     _temp_dir: tempfile::TempDir,
 }
@@ -110,20 +113,18 @@ impl HandleFixture {
                 .expect("create event store"),
         );
 
-        let mut builder = AgentConfigBuilder::new(
+        let builder = AgentConfigBuilder::new(
             Arc::new(plugin_registry),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly);
 
-        if let Some(repo) = storage.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
-
         let config = Arc::new(builder.build());
+        let (handle, schedules) = crate::local_handle_with_schedules(config);
         Self {
-            handle: LocalAgentHandle::from_config(config),
+            handle,
+            schedules,
             _temp_dir: temp_dir,
         }
     }
@@ -237,21 +238,19 @@ impl HandleFixture {
                 .expect("seed listed session");
         }
 
-        let mut builder = AgentConfigBuilder::new(
+        let builder = AgentConfigBuilder::new(
             Arc::new(plugin_registry),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly);
 
-        if let Some(repo) = storage.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
-
         let config = Arc::new(builder.build());
 
+        let (handle, schedules) = crate::local_handle_with_schedules(config);
         Self {
-            handle: LocalAgentHandle::from_config(config),
+            handle,
+            schedules,
             _temp_dir: temp_dir,
         }
     }
@@ -497,17 +496,15 @@ impl RealStorageHandleFixture {
 
         let mut initial_config = LLMParams::new().provider("mock").model("mock-model");
         initial_config.reasoning_effort = reasoning_effort;
-        let mut builder =
+        let builder =
             AgentConfigBuilder::new(Arc::new(plugin_registry), storage.clone(), initial_config)
                 .with_tool_policy(ToolPolicy::ProviderOnly);
 
-        if let Some(repo) = storage.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
-
         let config = Arc::new(builder.build());
+        let (handle, schedules) = crate::local_handle_with_schedules(config);
         Self {
-            handle: LocalAgentHandle::from_config(config),
+            handle,
+            schedules,
             storage,
             _temp_dir: temp_dir,
         }

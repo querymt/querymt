@@ -12,8 +12,8 @@
 //!   `ResumeSchedule`, `TriggerNow`, `ListSchedules`) are `pub` — sent by
 //!   `SchedulerHandle` on behalf of the API layer.
 
-use crate::session::domain_schedule::Schedule;
 use querymt_agent_core::events::EventEnvelope;
+use querymt_agent_runtime::session::domain_schedule::Schedule;
 
 // ── Internal messages (sent by background loops) ─────────────────────────
 
@@ -109,7 +109,7 @@ pub(crate) struct SetSelfRef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::domain_schedule::*;
+    use querymt_agent_runtime::session::domain_schedule::*;
     use time::OffsetDateTime;
 
     #[test]

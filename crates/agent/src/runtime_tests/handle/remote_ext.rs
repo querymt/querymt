@@ -508,7 +508,7 @@ async fn register_remote_node(
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
         Some(mesh.clone()),
-        remote.handle.schedules().slot().clone(),
+        remote.handle.ports().schedule_control().cloned(),
     )
     .with_profiles_slot(remote.handle.profiles.clone())
     .with_node_name(node_name.to_string());
@@ -1138,7 +1138,7 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
             .await
             .unwrap(),
     );
-    remote.handle = LocalAgentHandle::from_config(Arc::new(
+    (remote.handle, remote.schedules) = crate::local_handle_with_schedules(Arc::new(
         AgentConfigBuilder::new(
             remote.handle.config.provider.plugin_registry(),
             remote.storage.clone(),
@@ -1455,7 +1455,7 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
             .await
             .unwrap(),
     );
-    restarted.handle = LocalAgentHandle::from_config(Arc::new(
+    (restarted.handle, restarted.schedules) = crate::local_handle_with_schedules(Arc::new(
         AgentConfigBuilder::new(
             plugins.clone(),
             restarted.storage.clone(),

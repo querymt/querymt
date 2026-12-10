@@ -514,6 +514,15 @@ impl DelegationOrchestrator {
         self.shutting_down.store(true, Ordering::Release);
     }
 
+    /// Whether `begin_shutdown` was called. A claim already in flight may
+    /// still complete, but the delegation it claimed is not run. For the
+    /// tests of other packages (feature `test-support`).
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+
     #[cfg(test)]
     async fn wait_until_registered(&self, delegation_id: &str) {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {

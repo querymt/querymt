@@ -200,7 +200,7 @@ mod session_actor_ref_remote_tests {
             remote_session_ref_for_config("status-owner", config, "mock-model").await;
         let mesh = get_test_mesh().await;
         fixture.handle.set_mesh(mesh.clone());
-        let owner_handle = crate::agent::LocalAgentHandle::from_config(owner_config.clone());
+        let owner_handle = crate::local_handle(owner_config.clone());
         owner_handle
             .registry
             .lock()
@@ -211,7 +211,7 @@ mod session_actor_ref_remote_tests {
                 owner_config.clone(),
                 owner_handle.registry.clone(),
                 Some(mesh.clone()),
-                owner_handle.schedules().slot().clone(),
+                owner_handle.ports().schedule_control().cloned(),
             )
             .with_node_name("status-owner".to_string()),
         );

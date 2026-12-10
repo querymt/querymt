@@ -157,7 +157,7 @@ A delegate agent SHALL run with its own configured skills, hooks and middleware 
 
 #### Scenario: Second profile
 - **WHEN** a second profile's runtime is created
-- **THEN** it starts its own scheduler, and shutting it down stops only its own features
+- **THEN** it starts its own scheduler extension, which runs a scheduler when it holds its storage's lease (profiles over one storage share the first profile's scheduler, as before this change), and shutting it down stops only its own features
 
 #### Scenario: Session of another profile on one connection
 - **WHEN** a client calls a session method for a session that belongs to a profile other than the active one

@@ -511,7 +511,9 @@ async fn listed_method_is_served() {
     let (case, mesh) = case.with_lan_mesh().await;
 
     let mut listed = case.handle.listed_extension_methods();
-    assert!(listed.len() > 60, "{} methods listed", listed.len());
+    // A floor against an empty router: 55 without the mesh feature since the
+    // seven schedule methods left with the scheduler package (task 3.11).
+    assert!(listed.len() > 50, "{} methods listed", listed.len());
     // Leaving the mesh goes last: the other methods are asked while it is up.
     listed.sort_by_key(|name| *name == "querymt/mesh/leave");
     let empty = querymt_agent_core::type_map::TypeMap::new();
@@ -552,6 +554,27 @@ async fn listed_method_is_served() {
 /// listed (with a workspace service), `querymt/updatePlugins` (with the
 /// plugin loaders), and, in build "c", the `querymt/mesh/` notifications that
 /// a build without the mesh feature does not list (task 3.6).
+/// The scheduler is not part of the kernel's composition (task 3.11): what it
+/// contributes, the `querymt/schedules/*` methods and notification and its two
+/// flags, leaves the baseline this test compares the kernel's report with. The
+/// scheduler package's extension is checked with the whole composition in
+/// `crates/agent` (`capabilities_list_the_scheduler`).
+fn drop_scheduler_items(baseline: &mut serde_json::Value) {
+    for list in ["methods", "notifications"] {
+        if let Some(items) = baseline.get_mut(list).and_then(|v| v.as_array_mut()) {
+            items.retain(|item| {
+                !item
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("querymt/schedules/"))
+            });
+        }
+    }
+    if let Some(features) = baseline.get_mut("features").and_then(|v| v.as_object_mut()) {
+        features.insert("schedules".into(), false.into());
+        features.insert("remote_schedules".into(), false.into());
+    }
+}
+
 async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
     use std::collections::BTreeSet;
     let state = State::ALL
@@ -578,6 +601,7 @@ async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
         serde_json::from_str(&std::fs::read_to_string(&path).expect("baseline file"))
             .expect("baseline json");
     let label = format!("{build}-{state_name}");
+    drop_scheduler_items(&mut baseline);
 
     let mut accepted_methods: BTreeSet<String> = BTreeSet::new();
     if state.workspace {

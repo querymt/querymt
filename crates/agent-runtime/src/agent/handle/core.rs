@@ -75,6 +75,57 @@ impl LocalAgentHandle {
     /// This is the canonical way to create a `LocalAgentHandle` after building
     /// an `AgentConfig` via `AgentConfigBuilder::build()`.
     pub fn from_config(config: Arc<AgentConfig>) -> Self {
+        Self::from_config_with(config, Vec::new())
+    }
+
+    /// Like [`from_config`](Self::from_config), with the extensions that the
+    /// composition root lists, built from the runtime's environment and
+    /// installed after the built-in ones (design D14).
+    pub fn from_config_with(
+        config: Arc<AgentConfig>,
+        extensions: Vec<crate::extension::ExtensionFactory>,
+    ) -> Self {
+        let handle = Self::new_in_place(config);
+        if !extensions.is_empty() {
+            let env = crate::extension::ExtensionEnv {
+                config: handle.config.clone(),
+                registry: handle.registry.clone(),
+                endpoints: Self::default_endpoints(&handle.config),
+            };
+            let extras = extensions.into_iter().map(|build| build(&env)).collect();
+            let installed = Self::default_extensions(
+                &handle.profiles,
+                &handle.registry,
+                &handle.config,
+                &handle.feature_state,
+                extras,
+            );
+            handle
+                .install_extensions(installed)
+                .expect("a new runtime has no extensions");
+        }
+        handle
+    }
+
+    /// Whether a mesh is active, for a feature that waits for one (a peer's
+    /// schedule). A build without the mesh has nothing to ask.
+    fn default_endpoints(
+        config: &Arc<AgentConfig>,
+    ) -> Option<Arc<dyn crate::extension::EndpointResolver>> {
+        #[cfg(feature = "remote")]
+        {
+            Some(Arc::new(
+                crate::agent::remote::endpoints::MeshEndpoints::new(config.provider.mesh.clone()),
+            ))
+        }
+        #[cfg(not(feature = "remote"))]
+        {
+            let _ = config;
+            None
+        }
+    }
+
+    fn new_in_place(config: Arc<AgentConfig>) -> Self {
         #[cfg(feature = "remote")]
         let (remote_disconnect_tx, mut remote_disconnect_rx) =
             tokio::sync::mpsc::unbounded_channel();
@@ -830,12 +881,6 @@ impl LocalAgentHandle {
         self.feature_state.auth.oauth()
     }
 
-    /// The scheduler extension: the scheduler actor slot and the schedule
-    /// management API (`start`, `list_schedules`, `trigger_schedule_now`, ...).
-    pub fn schedules(&self) -> &Arc<super::ext_methods::Schedules> {
-        &self.feature_state.schedules
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn is_shutdown(&self) -> bool {
@@ -1390,8 +1435,6 @@ impl LocalAgentHandle {
                 .map(|member| async move { Box::pin(member.shutdown()).await }),
         )
         .await;
-
-        self.schedules().request_shutdown();
 
         #[cfg(feature = "remote")]
         self.clear_mesh();

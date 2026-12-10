@@ -17,7 +17,6 @@ pub(crate) mod ext_recipes;
 #[cfg(feature = "remote")]
 pub(crate) mod ext_remote;
 pub(crate) mod ext_roster;
-pub(crate) mod ext_schedules;
 pub(crate) mod ext_session_history;
 pub(crate) mod ext_session_ops;
 pub(crate) mod ext_worktree_ops;
@@ -34,7 +33,6 @@ pub(crate) mod roster_changes;
 mod roster_ext_tests;
 #[doc(hidden)]
 pub mod runtime_observation;
-pub(crate) mod scheduler;
 pub(crate) mod send_agent_config;
 pub(crate) mod send_agent_impl;
 pub(crate) mod send_agent_lifecycle;
@@ -237,4 +235,3 @@ impl Drop for DelegationService {
 #[doc(hidden)]
 pub type ProfileRuntime = Arc<dyn ProfileRuntimeHost>;
 pub type ProfileRuntimeSlot = Arc<ArcSwap<Option<ProfileRuntime>>>;
-pub(crate) type SchedulerHandleSlot = Arc<ParkingMutex<Option<crate::scheduler::SchedulerHandle>>>;

@@ -111,7 +111,7 @@ async fn slash_worktree_fixture(
         storage_root.path(),
     ));
     let builder = builder.with_workspace_service(service.clone());
-    let handle = LocalAgentHandle::from_config(Arc::new(builder.build()));
+    let handle = crate::local_handle(Arc::new(builder.build()));
     SlashWorktreeFixture {
         handle,
         service,

@@ -117,6 +117,10 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
     assert_eq!(result["features"]["mesh"], true);
     assert_eq!(result["features"]["mesh_invites"], false);
     assert_eq!(result["features"]["mesh_leave_forget"], true);
+    // The scheduler package reports its flags in the composed runtime; the
+    // kernel's golden test leaves them out since task 3.11.
+    assert_eq!(result["features"]["schedules"], true);
+    assert_eq!(result["features"]["remote_schedules"], true);
     assert_eq!(result["mesh_access_version"], 1);
     let request = |method, params| {
         ExtRequest::new(

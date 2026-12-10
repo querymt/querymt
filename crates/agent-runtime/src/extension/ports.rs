@@ -4,6 +4,7 @@ use super::ids::{ExtensionId, PortId};
 use super::member_installer::MemberInstaller;
 use super::model_selection::ModelSelection;
 use super::model_source::ModelSource;
+use super::schedule_control::ScheduleControl;
 use super::session_host::SessionHost;
 use super::session_placement::SessionPlacement;
 use super::session_tools::SessionTools;
@@ -25,6 +26,7 @@ pub struct Ports {
     member_installers: Vec<Arc<dyn MemberInstaller>>,
     session_hosts: Vec<Arc<dyn SessionHost>>,
     endpoint_resolver: Option<Arc<dyn EndpointResolver>>,
+    schedule_control: Option<Arc<dyn ScheduleControl>>,
 }
 
 impl Ports {
@@ -70,6 +72,13 @@ impl Ports {
         self.endpoint_resolver.as_ref()
     }
 
+    /// The provider of schedule changes for non-local requesters, if there
+    /// is one.
+    #[must_use]
+    pub fn schedule_control(&self) -> Option<&Arc<dyn ScheduleControl>> {
+        self.schedule_control.as_ref()
+    }
+
     /// Whether some extension provides `port`.
     #[must_use]
     pub fn provides(&self, port: PortId) -> bool {
@@ -81,6 +90,7 @@ impl Ports {
             PortId::MemberInstaller => !self.member_installers.is_empty(),
             PortId::SessionHost => !self.session_hosts.is_empty(),
             PortId::EndpointResolver => self.endpoint_resolver.is_some(),
+            PortId::ScheduleControl => self.schedule_control.is_some(),
         }
     }
 }
@@ -145,6 +155,21 @@ impl PortsMut<'_> {
     ) -> Result<(), InstallError> {
         self.claim_single(PortId::EndpointResolver)?;
         self.ports.endpoint_resolver = Some(provider);
+        Ok(())
+    }
+
+    /// Provides schedule changes for non-local requesters.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicatePort`, naming both extensions, when another extension
+    /// already provides it.
+    pub fn schedule_control(
+        &mut self,
+        provider: Arc<dyn ScheduleControl>,
+    ) -> Result<(), InstallError> {
+        self.claim_single(PortId::ScheduleControl)?;
+        self.ports.schedule_control = Some(provider);
         Ok(())
     }
 

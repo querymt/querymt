@@ -2008,15 +2008,12 @@ mod tests {
                 .await
                 .expect("storage"),
         );
-        let mut builder = AgentConfigBuilder::new(
+        let builder = AgentConfigBuilder::new(
             Arc::new(plugin_registry),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly);
-        if let Some(repo) = storage.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
         let config = Arc::new(builder.build());
         (LocalAgentHandle::from_config(config), storage, temp_dir)
     }

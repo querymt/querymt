@@ -863,15 +863,6 @@ pub fn mesh_peer_expired_notification(peer_id: &str) -> serde_json::Value {
     )
 }
 
-pub fn schedules_changed_notification(
-    payload: crate::control::notifications::SchedulesChangedNotification,
-) -> serde_json::Value {
-    ext_notification(
-        QMT_NOTIFICATION_SCHEDULES_CHANGED,
-        serde_json::to_value(payload).expect("serialize schedules changed notification"),
-    )
-}
-
 /// Session notification: MCP server `server_name` needs a login with
 /// `provider_id` (`mcp:<server>`).
 ///
@@ -5521,28 +5512,6 @@ mod tests {
         assert_eq!(
             peer_expired["params"]["peer_id"],
             serde_json::json!("peer-2")
-        );
-
-        let schedules_changed = schedules_changed_notification(
-            crate::control::notifications::SchedulesChangedNotification {
-                node_id: Some("node-a".to_string()),
-                session_id: Some("session-a".to_string()),
-                schedule_public_id: "sched-1".to_string(),
-                change: "created".to_string(),
-                schedule: None,
-            },
-        );
-        assert_eq!(
-            schedules_changed["method"],
-            serde_json::json!(QMT_NOTIFICATION_SCHEDULES_CHANGED)
-        );
-        assert_eq!(
-            schedules_changed["params"]["schedule_public_id"],
-            serde_json::json!("sched-1")
-        );
-        assert_eq!(
-            schedules_changed["params"]["change"],
-            serde_json::json!("created")
         );
     }
 

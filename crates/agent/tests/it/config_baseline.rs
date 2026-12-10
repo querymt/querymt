@@ -14,10 +14,16 @@
 //!     --features oauth,api --run-ignored only -E 'test(/config_baseline::/)'
 //! ```
 
+#[cfg(not(feature = "remote"))]
 use querymt::plugin::host::PluginRegistry;
+#[cfg(not(feature = "remote"))]
 use querymt_agent::api::{Agent, AgentInfra};
-use querymt_agent::config::{Config, ConfigSource, SingleAgentConfig, load_config};
+#[cfg(not(feature = "remote"))]
+use querymt_agent::config::SingleAgentConfig;
+use querymt_agent::config::{Config, ConfigSource, load_config};
+#[cfg(not(feature = "remote"))]
 use querymt_agent::session::sqlite_storage::SqliteStorage;
+#[cfg(not(feature = "remote"))]
 use std::sync::Arc;
 
 const ALL_SECTIONS: &str = r#"

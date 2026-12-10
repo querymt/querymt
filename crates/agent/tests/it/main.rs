@@ -9,4 +9,6 @@ mod hybrid_id_scheme_test;
 mod lan_mesh_capabilities;
 mod model_switching_preserves_system_prompt_test;
 mod repository_knowledge_matrix;
+#[cfg(feature = "remote")]
+mod schedule_mesh;
 mod set_planning_context_preserves_custom_params_test;

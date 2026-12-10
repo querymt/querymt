@@ -1042,7 +1042,7 @@ mod access {
                 handle.config.clone(),
                 handle.registry.clone(),
                 Some(mesh.clone()),
-                handle.schedules().slot().clone(),
+                handle.ports().schedule_control().cloned(),
             ));
             let router = mesh.inbound_router();
             register_peer_access_read(router, store, &actor, &handle, mesh);
@@ -1145,7 +1145,7 @@ mod access {
                 handle.config.clone(),
                 handle.registry.clone(),
                 Some(mesh.clone()),
-                handle.schedules().slot().clone(),
+                handle.ports().schedule_control().cloned(),
             ));
             let router = mesh.inbound_router();
             register_peer_access_read(router, store.clone(), &actor, &handle, mesh);

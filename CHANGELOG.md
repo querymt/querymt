@@ -13,6 +13,31 @@
 
 ### Changed
 
+- **BREAKING (shutdown order and waiting): the scheduler stops before
+  delegation, and shutdown waits for it.** `LocalAgentHandle::shutdown` stops
+  the installed extensions first, in the reverse of their start order, and the
+  scheduler is one of them: no schedule fires into a runtime whose delegates
+  are stopping. Shutdown waits until the scheduler has stopped and released its
+  lease, up to the per-extension deadline (5 s by default) and the cap on the
+  whole shutdown (15 s). Before, the scheduler was asked to stop after
+  delegation and its delegates and shutdown did not wait for it. A schedule
+  request after shutdown (a peer's schedule change, for example) is refused as
+  "scheduler unavailable" and no longer starts a new scheduler. The mesh still
+  stops after delegation.
+- **BREAKING (log targets): the scheduler logs under
+  `querymt_agent_scheduler`.** The scheduler moved to the package
+  `querymt-agent-scheduler`, so its log and tracing targets start with
+  `querymt_agent_scheduler::` and not `querymt_agent_runtime::scheduler`. A bare
+  `querymt_agent=debug` filter still matches them; a filter written against
+  `querymt_agent_runtime::scheduler` or `querymt_agent::scheduler` no longer
+  does. The `querymt-agent` crate keeps the re-export `querymt_agent::scheduler`.
+- **BREAKING (Rust API, `querymt-agent`): the scheduler API is on the
+  `Schedules` extension value.** `LocalAgentHandle::schedules()` and
+  `AgentConfig::schedule_repository` (with `AgentConfigBuilder::with_schedule_repository`)
+  are removed. `AgentBuilder::build` starts the scheduler through the
+  extensions' `start`; `querymt_agent::extensions()` lists the extensions of a
+  build and `querymt_agent::local_handle_with_schedules` gives a handle with its
+  `Schedules`.
 - **BREAKING (ACP, `querymt/capabilities`): the report is built from the
   registered features.** `methods` now also lists the eight
   `querymt/worktree/{create,list,status,result,publish,remove,recover,archive}`

@@ -145,6 +145,7 @@
 mod builder;
 mod contract;
 mod endpoint_resolver;
+mod env;
 mod error;
 mod ids;
 mod installed;
@@ -156,6 +157,7 @@ mod ports;
 mod report;
 mod router;
 mod runtime;
+mod schedule_control;
 mod session_host;
 mod session_placement;
 mod session_tools;
@@ -165,6 +167,7 @@ mod turn_principal;
 pub use builder::AgentRuntimeBuilder;
 pub use contract::{After, Extension, WeakAgentRuntime};
 pub use endpoint_resolver::EndpointResolver;
+pub use env::{ExtensionEnv, ExtensionFactory};
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;
@@ -178,6 +181,7 @@ pub use report::ReportParts;
 pub use router::{
     CallCx, Method, MethodHandler, MethodRegistration, MethodScope, Notification, Notifier,
 };
+pub use schedule_control::{ScheduleAction, ScheduleControl};
 pub use session_host::{HostedSession, SessionHost};
 pub use session_placement::{
     ForkPlan, ForkSource, LoadedSession, NewSession, Placement, SessionPlacement,

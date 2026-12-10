@@ -59,6 +59,8 @@ pub struct RootParts {
     pub skills: Option<SkillsConfig>,
     pub middleware_factories: Vec<MiddlewareFactory>,
     pub middleware_entries: Vec<MiddlewareEntry>,
+    /// The extensions the composition root adds to the root's runtime.
+    pub extensions: Vec<crate::extension::ExtensionFactory>,
     #[cfg(feature = "remote")]
     pub peer_delegates: Vec<PeerRoute>,
     #[cfg(feature = "remote")]
@@ -183,7 +185,10 @@ pub async fn build_root(
     drop(temp_handle);
     let initial = Arc::try_unwrap(initial_config).unwrap_or_else(|arc| (*arc).clone());
     let config = Arc::new(initial.with_middleware(middleware_drivers));
-    let handle = Arc::new(LocalAgentHandle::from_config(config.clone()));
+    let handle = Arc::new(LocalAgentHandle::from_config_with(
+        config.clone(),
+        delegation.extensions,
+    ));
     config.bind_owner_host(&handle);
 
     if enabled {

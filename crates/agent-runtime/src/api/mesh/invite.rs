@@ -309,9 +309,9 @@ mod tests {
         ));
         let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.config.clone(),
-            registry,
+            registry.clone(),
             Some(mesh.clone()),
-            Arc::new(parking_lot::Mutex::new(None)),
+            None,
         ));
         crate::agent::remote::test_helpers::fixtures::route_node_manager(&mesh, &actor);
         let name = format!("selected-store-{}", uuid::Uuid::now_v7());
@@ -387,9 +387,9 @@ mod tests {
         ));
         let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.config.clone(),
-            registry,
+            registry.clone(),
             Some(mesh.clone()),
-            Arc::new(parking_lot::Mutex::new(None)),
+            None,
         ));
         crate::agent::remote::test_helpers::fixtures::route_node_manager(&mesh, &actor);
         let name = format!("refused-{}", uuid::Uuid::now_v7());

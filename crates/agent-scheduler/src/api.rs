@@ -1,5 +1,5 @@
-use super::ext_schedules::Schedules;
-use super::*;
+use crate::ext::Schedules;
+use std::sync::Arc;
 
 impl Schedules {
     // ── Schedule management API (Phase 7) ─────────────────────────────────
@@ -14,19 +14,18 @@ impl Schedules {
     #[allow(clippy::too_many_arguments)]
     pub async fn create_scheduled_task(
         &self,
-        h: &LocalAgentHandle,
         session_public_id: &str,
         prompt: &str,
-        trigger: crate::session::domain_schedule::ScheduleTrigger,
+        trigger: querymt_agent_runtime::session::domain_schedule::ScheduleTrigger,
         max_steps: Option<u32>,
         max_cost_usd: Option<f64>,
         max_runs: Option<u32>,
     ) -> Result<String, agent_client_protocol::Error> {
-        use crate::session::domain::{Task, TaskKind, TaskStatus};
-        use crate::session::domain_schedule::ScheduleExecutionLimits;
+        use querymt_agent_runtime::session::domain::{Task, TaskKind, TaskStatus};
+        use querymt_agent_runtime::session::domain_schedule::ScheduleExecutionLimits;
 
         // Look up session to get the internal row ID required by FK constraints.
-        let store = h.config.provider.history_store();
+        let store = self.config.provider.history_store();
         let session = store
             .get_session(session_public_id)
             .await
@@ -37,7 +36,7 @@ impl Schedules {
             })?;
 
         let scheduler = self
-            .get_or_start(h)
+            .get_or_start()
             .await
             .ok_or_else(Self::scheduler_unavailable_error)?;
 
@@ -64,7 +63,7 @@ impl Schedules {
             .map_err(|e| agent_client_protocol::Error::internal_error().data(e.to_string()))?;
 
         // Build the schedule with valid internal IDs.
-        let mut schedule = crate::session::domain_schedule::Schedule::new(
+        let mut schedule = querymt_agent_runtime::session::domain_schedule::Schedule::new(
             task.public_id.clone(),
             session_public_id.to_string(),
             trigger,
@@ -90,7 +89,7 @@ impl Schedules {
             Err(e) => {
                 let msg = e.to_string();
                 if Self::is_actor_not_running_error(&msg) {
-                    self.clear();
+                    self.clear_stopped(&scheduler);
                 }
 
                 let cleanup_suffix = match store.delete_task(&task.public_id).await {
@@ -112,11 +111,10 @@ impl Schedules {
     /// Trigger a schedule to fire immediately.
     pub async fn trigger_schedule_now(
         &self,
-        h: &LocalAgentHandle,
         schedule_public_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
         let scheduler = self
-            .get_or_start(h)
+            .get_or_start()
             .await
             .ok_or_else(Self::scheduler_unavailable_error)?;
 
@@ -128,9 +126,9 @@ impl Schedules {
                     return Err(agent_client_protocol::Error::internal_error().data(msg));
                 }
 
-                self.clear();
+                self.clear_stopped(&scheduler);
                 let scheduler = self
-                    .get_or_start(h)
+                    .get_or_start()
                     .await
                     .ok_or_else(Self::scheduler_unavailable_error)?;
                 scheduler
@@ -146,11 +144,10 @@ impl Schedules {
     /// Pause a schedule.
     pub async fn pause_schedule(
         &self,
-        h: &LocalAgentHandle,
         schedule_public_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
         let scheduler = self
-            .get_or_start(h)
+            .get_or_start()
             .await
             .ok_or_else(Self::scheduler_unavailable_error)?;
 
@@ -162,9 +159,9 @@ impl Schedules {
                     return Err(agent_client_protocol::Error::internal_error().data(msg));
                 }
 
-                self.clear();
+                self.clear_stopped(&scheduler);
                 let scheduler = self
-                    .get_or_start(h)
+                    .get_or_start()
                     .await
                     .ok_or_else(Self::scheduler_unavailable_error)?;
                 scheduler
@@ -180,11 +177,10 @@ impl Schedules {
     /// Resume a paused schedule.
     pub async fn resume_schedule(
         &self,
-        h: &LocalAgentHandle,
         schedule_public_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
         let scheduler = self
-            .get_or_start(h)
+            .get_or_start()
             .await
             .ok_or_else(Self::scheduler_unavailable_error)?;
 
@@ -196,9 +192,9 @@ impl Schedules {
                     return Err(agent_client_protocol::Error::internal_error().data(msg));
                 }
 
-                self.clear();
+                self.clear_stopped(&scheduler);
                 let scheduler = self
-                    .get_or_start(h)
+                    .get_or_start()
                     .await
                     .ok_or_else(Self::scheduler_unavailable_error)?;
                 scheduler
@@ -214,11 +210,10 @@ impl Schedules {
     /// Delete a schedule.
     pub async fn delete_schedule(
         &self,
-        h: &LocalAgentHandle,
         schedule_public_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
         let scheduler = self
-            .get_or_start(h)
+            .get_or_start()
             .await
             .ok_or_else(Self::scheduler_unavailable_error)?;
 
@@ -230,9 +225,9 @@ impl Schedules {
                     return Err(agent_client_protocol::Error::internal_error().data(msg));
                 }
 
-                self.clear();
+                self.clear_stopped(&scheduler);
                 let scheduler = self
-                    .get_or_start(h)
+                    .get_or_start()
                     .await
                     .ok_or_else(Self::scheduler_unavailable_error)?;
                 scheduler
@@ -252,10 +247,12 @@ impl Schedules {
     /// absent scheduler simply means no schedules exist yet.
     pub async fn list_schedules(
         &self,
-        h: &LocalAgentHandle,
         session_public_id: Option<&str>,
-    ) -> Result<Vec<crate::session::domain_schedule::Schedule>, agent_client_protocol::Error> {
-        let scheduler = match self.get_or_start(h).await {
+    ) -> Result<
+        Vec<querymt_agent_runtime::session::domain_schedule::Schedule>,
+        agent_client_protocol::Error,
+    > {
+        let scheduler = match self.get_or_start().await {
             Some(s) => s,
             None => return Ok(vec![]),
         };
@@ -268,8 +265,8 @@ impl Schedules {
                     return Err(agent_client_protocol::Error::internal_error().data(msg));
                 }
 
-                self.clear();
-                let scheduler = match self.get_or_start(h).await {
+                self.clear_stopped(&scheduler);
+                let scheduler = match self.get_or_start().await {
                     Some(s) => s,
                     None => return Ok(vec![]),
                 };
@@ -295,11 +292,12 @@ impl Schedules {
     /// Returns `None` if the scheduler is not running or the schedule does not exist.
     pub async fn get_schedule(
         &self,
-        h: &LocalAgentHandle,
         schedule_public_id: &str,
-    ) -> Result<Option<crate::session::domain_schedule::Schedule>, agent_client_protocol::Error>
-    {
-        let scheduler = match self.get_or_start(h).await {
+    ) -> Result<
+        Option<querymt_agent_runtime::session::domain_schedule::Schedule>,
+        agent_client_protocol::Error,
+    > {
+        let scheduler = match self.get_or_start().await {
             Some(s) => s,
             None => return Ok(None),
         };
@@ -312,8 +310,8 @@ impl Schedules {
                     return Err(agent_client_protocol::Error::internal_error().data(msg));
                 }
 
-                self.clear();
-                let scheduler = match self.get_or_start(h).await {
+                self.clear_stopped(&scheduler);
+                let scheduler = match self.get_or_start().await {
                     Some(s) => s,
                     None => return Ok(None),
                 };
@@ -346,8 +344,11 @@ impl Schedules {
     /// Returns `true` if the scheduler was started (lease acquired).
     /// Returns `false` if no schedule repository is configured or the lease
     /// was not acquired (another scheduler is active).
-    pub async fn start_scheduler(&self, h: &LocalAgentHandle) -> bool {
-        let schedule_repo = match &h.config.schedule_repository {
+    pub async fn start_scheduler(&self) -> bool {
+        if self.is_stopped() {
+            return false;
+        }
+        let schedule_repo = match &self.repository {
             Some(repo) => repo.clone(),
             None => {
                 log::debug!(
@@ -359,19 +360,31 @@ impl Schedules {
 
         let started = crate::scheduler::SchedulerActor::spawn(
             schedule_repo,
-            h.config.provider.history_store(),
-            h.registry.clone(),
-            h.config.clone(),
+            self.config.provider.history_store(),
+            self.registry.clone(),
+            self.config.clone(),
             crate::scheduler::SchedulerConfig::default(),
-            h.ports().endpoint_resolver().cloned(),
+            self.endpoints.clone(),
         )
         .await;
 
         match started {
             Some(scheduler) => {
-                *self.slot.lock() = Some(scheduler);
-                log::info!("LocalAgentHandle: scheduler started");
-                true
+                {
+                    // Checked under the slot lock: `stop_scheduler` sets the
+                    // flag before it takes the slot, so a start that ends
+                    // after the stop began is shut down here, and one that
+                    // ended before is taken and shut down by the stop.
+                    let mut slot = self.slot.lock();
+                    if !self.is_stopped() {
+                        *slot = Some(scheduler);
+                        drop(slot);
+                        log::info!("LocalAgentHandle: scheduler started");
+                        return true;
+                    }
+                }
+                scheduler.shutdown().await;
+                false
             }
             None => {
                 log::info!("LocalAgentHandle: scheduler not started (lease not acquired)");
@@ -385,13 +398,6 @@ impl Schedules {
         self.slot.lock().clone()
     }
 
-    /// The slot the scheduler handle is kept in, for the code that has not
-    /// moved behind `ScheduleControl` yet (task 3.10). It replaces the public
-    /// handle field `scheduler_handle` (deviations.md DEV-14).
-    pub fn slot(&self) -> &SchedulerHandleSlot {
-        &self.slot
-    }
-
     /// Forgets the running scheduler without asking it to stop (the handle
     /// tests use it to simulate a scheduler that went away).
     pub fn clear_scheduler_handle(&self) {
@@ -402,12 +408,19 @@ impl Schedules {
         *self.slot.lock() = None;
     }
 
-    /// Asks a running scheduler to shut down and forgets it.
-    pub(crate) fn request_shutdown(&self) {
-        if let Some(scheduler) = self.scheduler() {
-            scheduler.request_shutdown();
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Forgets the running scheduler and waits until it has stopped and
+    /// released its lease. No scheduler is started afterwards.
+    pub(crate) async fn stop_scheduler(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let scheduler = self.slot.lock().take();
+        if let Some(scheduler) = scheduler {
+            scheduler.shutdown().await;
         }
-        self.clear();
     }
 
     pub(crate) fn scheduler_unavailable_error() -> agent_client_protocol::Error {
@@ -418,18 +431,184 @@ impl Schedules {
         error_message.contains("actor not running")
     }
 
-    pub(crate) async fn get_or_start(
-        &self,
-        h: &LocalAgentHandle,
-    ) -> Option<crate::scheduler::SchedulerHandle> {
+    /// The running scheduler, started first when none is. First starts are
+    /// serialized, so concurrent requests converge on one result.
+    pub(crate) async fn get_or_start(&self) -> Option<crate::scheduler::SchedulerHandle> {
         if let Some(scheduler) = self.scheduler() {
             return Some(scheduler);
         }
 
-        if self.start_scheduler(h).await {
+        if self.is_stopped() {
+            return None;
+        }
+
+        let _start_guard = self.start_lock.lock().await;
+        if let Some(scheduler) = self.scheduler() {
+            return Some(scheduler);
+        }
+
+        if self.start_scheduler().await {
             return self.scheduler();
         }
 
         None
+    }
+
+    fn clear_stopped(&self, stopped: &crate::scheduler::SchedulerHandle) {
+        let mut slot = self.slot.lock();
+        if slot
+            .as_ref()
+            .is_some_and(|current| current.is_same_actor(stopped))
+        {
+            *slot = None;
+        }
+    }
+}
+
+fn unavailable() -> querymt_agent_runtime::error::AgentError {
+    querymt_agent_runtime::error::AgentError::Internal("scheduler unavailable".to_string())
+}
+
+/// The scheduler extension is the provider of `ScheduleControl` (design D14):
+/// it starts the scheduler on first use, so a peer's schedule change needs
+/// no scheduler of its own.
+#[async_trait::async_trait]
+impl querymt_agent_runtime::extension::ScheduleControl for Schedules {
+    async fn available(&self) -> bool {
+        self.get_or_start().await.is_some()
+    }
+
+    async fn list(
+        &self,
+        session_public_id: Option<&str>,
+    ) -> Result<
+        Vec<querymt_agent_runtime::session::domain_schedule::Schedule>,
+        querymt_agent_runtime::error::AgentError,
+    > {
+        use querymt_agent_runtime::error::AgentError;
+
+        let scheduler = match self.get_or_start().await {
+            Some(s) => s,
+            None => return Ok(vec![]),
+        };
+
+        match scheduler.list_schedules(session_public_id).await {
+            Ok(schedules) => Ok(schedules),
+            Err(e) => {
+                let msg = e.to_string();
+                if !Self::is_actor_not_running_error(&msg) {
+                    return Err(AgentError::Internal(msg));
+                }
+
+                // Forget only the scheduler that failed: another caller may
+                // already have put a new one in the slot.
+                self.clear_stopped(&scheduler);
+                let scheduler = match self.get_or_start().await {
+                    Some(s) => s,
+                    None => return Ok(vec![]),
+                };
+                scheduler
+                    .list_schedules(session_public_id)
+                    .await
+                    .or_else(|retry_err| {
+                        if Self::is_actor_not_running_error(&retry_err.to_string()) {
+                            Ok(vec![])
+                        } else {
+                            Err(retry_err)
+                        }
+                    })
+                    .map_err(|retry_err| AgentError::Internal(retry_err.to_string()))
+            }
+        }
+    }
+
+    async fn add(
+        &self,
+        origin: Arc<dyn querymt_agent_runtime::extension::TurnPrincipal>,
+        schedule: querymt_agent_runtime::session::domain_schedule::Schedule,
+    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+        use crate::scheduler::PeerScheduleMutation;
+
+        let scheduler = self.get_or_start().await.ok_or_else(unavailable)?;
+        match scheduler
+            .peer_mutation(origin, PeerScheduleMutation::Add(Box::new(schedule)))
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if matches!(error, kameo::error::SendError::ActorNotRunning(_)) {
+                    self.clear_stopped(&scheduler);
+                }
+                Err(mutation_error(error))
+            }
+        }
+    }
+
+    async fn apply(
+        &self,
+        origin: Option<Arc<dyn querymt_agent_runtime::extension::TurnPrincipal>>,
+        action: querymt_agent_runtime::extension::ScheduleAction,
+        id: &str,
+    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+        use crate::scheduler::PeerScheduleMutation;
+        use kameo::error::SendError;
+        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_runtime::extension::ScheduleAction;
+
+        if let Some(origin) = origin {
+            let scheduler = self.get_or_start().await.ok_or_else(unavailable)?;
+            match scheduler
+                .peer_mutation(
+                    origin.clone(),
+                    PeerScheduleMutation::Action(action, id.to_owned()),
+                )
+                .await
+            {
+                Err(SendError::ActorNotRunning(_)) => self.clear_stopped(&scheduler),
+                result => return result.map_err(mutation_error),
+            }
+            let scheduler = self.get_or_start().await.ok_or_else(unavailable)?;
+            let result = scheduler
+                .peer_mutation(origin, PeerScheduleMutation::Action(action, id.to_owned()))
+                .await;
+            if matches!(result, Err(SendError::ActorNotRunning(_))) {
+                self.clear_stopped(&scheduler);
+            }
+            return result.map_err(mutation_error);
+        }
+
+        let run = |scheduler: crate::scheduler::SchedulerHandle| async move {
+            match action {
+                ScheduleAction::Pause => scheduler.pause_schedule(id).await,
+                ScheduleAction::Resume => scheduler.resume_schedule(id).await,
+                ScheduleAction::Trigger => scheduler.trigger_now(id).await,
+                ScheduleAction::Delete => scheduler.remove_schedule(id).await,
+            }
+        };
+        let scheduler = self.get_or_start().await.ok_or_else(unavailable)?;
+        match run(scheduler.clone()).await {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let msg = e.to_string();
+                if !Self::is_actor_not_running_error(&msg) {
+                    return Err(AgentError::Internal(msg));
+                }
+
+                self.clear_stopped(&scheduler);
+                let scheduler = self.get_or_start().await.ok_or_else(unavailable)?;
+                run(scheduler)
+                    .await
+                    .map_err(|err| AgentError::Internal(err.to_string()))
+            }
+        }
+    }
+}
+
+fn mutation_error(
+    error: kameo::error::SendError<(), querymt_agent_runtime::error::AgentError>,
+) -> querymt_agent_runtime::error::AgentError {
+    match error {
+        kameo::error::SendError::HandlerError(error) => error,
+        _ => querymt_agent_runtime::error::AgentError::Internal(error.to_string()),
     }
 }

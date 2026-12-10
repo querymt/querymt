@@ -39,7 +39,7 @@ zbus-secret-service = ["querymt-utils/zbus-secret-service"]
 systemd-credentials = ["querymt-utils/systemd-credentials"]
 
 # Enables kameo remote actor support for cross-machine session management.
-remote = ["querymt-agent-runtime/remote", "kameo/remote", "dep:libp2p", "querymt-remote/kameo-mesh", "querymt-remote/qr"]
+remote = ["querymt-agent-runtime/remote", "querymt-agent-scheduler/remote", "kameo/remote", "dep:libp2p", "querymt-remote/kameo-mesh", "querymt-remote/qr"]
 # Collect relay and address-lookup counters in mesh diagnostics.
 remote-metrics = ["remote", "querymt-remote/iroh-metrics"]
 
@@ -53,6 +53,7 @@ querymt-agent-index = { path = "../agent-index" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
 querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-scheduler = { path = "../agent-scheduler" }
 agent-client-protocol.workspace = true
 kameo = "0.22"
 libp2p = { version = "0.56", optional = true, default-features = false }
@@ -121,6 +122,8 @@ flate2 = { version = "1", optional = true }
 
 [dev-dependencies]
 querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
+querymt-agent-scheduler = { path = "../agent-scheduler", features = ["test-support"] }
+rmp-serde = "1.3"
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }

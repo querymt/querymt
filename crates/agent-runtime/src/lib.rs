@@ -30,7 +30,6 @@ pub mod model_registry;
 #[cfg(feature = "plugin-loaders")]
 pub mod plugin_update;
 pub mod profile_host;
-pub mod scheduler;
 pub mod send_agent;
 pub mod session;
 pub mod skills;

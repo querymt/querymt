@@ -1048,11 +1048,9 @@ impl AgentBuilder {
         let repository_retrieval_usable = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         builder = builder.with_repository_retrieval_marker(repository_retrieval_usable.clone());
 
-        // Wire schedule repository and knowledge store from the storage backend.
-        // These are optional — backends that don't support them return None.
-        if let Some(repo) = backend.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
+        // Wire the knowledge store from the storage backend. It is optional:
+        // backends that don't support it return None. The scheduler extension
+        // reads the schedule repository from the same backend.
         if let Some(ks) = backend.knowledge_store() {
             builder = builder.with_knowledge_store(ks);
         }
@@ -1179,6 +1177,7 @@ impl AgentBuilder {
         // Members, the delegate tool, middleware and the delegation service are
         // all assembled by the runtime's one root builder.
         let members = std::mem::take(&mut self.delegates);
+        let (extensions, schedules) = crate::extensions();
         let handle = crate::delegation::build_root(
             builder,
             crate::delegation::RootParts {
@@ -1200,6 +1199,7 @@ impl AgentBuilder {
                 skills: skills_for_members,
                 middleware_factories: std::mem::take(&mut self.middleware_factories),
                 middleware_entries: std::mem::take(&mut self.middleware_entries),
+                extensions,
                 #[cfg(feature = "remote")]
                 peer_delegates: self.peer_delegates.clone(),
                 #[cfg(feature = "remote")]
@@ -1256,8 +1256,12 @@ impl AgentBuilder {
             )
         });
 
-        // Start the scheduler actor if the backend supports scheduling.
-        handle.schedules().start_scheduler(&handle).await;
+        // The extensions start here, the scheduler among them (it starts its
+        // actor when the backend supports scheduling).
+        let schedules = schedules
+            .get()
+            .expect("the root runtime installed the scheduler extension");
+        handle.start_extensions().await?;
 
         let roster = handle
             .config
@@ -1273,6 +1277,7 @@ impl AgentBuilder {
             callbacks: Arc::new(EventCallbacksState::new(None)),
             profiles: None,
             dotagents: dotagents_state.map(Arc::new),
+            schedules,
         };
 
         #[cfg(feature = "remote")]
@@ -1319,6 +1324,9 @@ pub struct Agent {
     /// deliberately *not* performed during `build()`; it runs from
     /// [`Agent::activate_dotagents`] once the runtime topology is complete.
     pub(super) dotagents: Option<Arc<AgentDotagentsState>>,
+    /// The scheduler extension of the root runtime, from its factory.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) schedules: Arc<crate::Schedules>,
 }
 
 /// Protocol state carried by a built agent for post-construction activation.

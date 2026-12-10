@@ -34,7 +34,7 @@ async fn project_commands_fixture(
     slash_config: Option<crate::config::SlashCommandsConfig>,
 ) -> ProjectCommandsFixture {
     let (builder, storage, plugin_dir) = slash_builder(agent_registry, slash_config).await;
-    let handle = Arc::new(LocalAgentHandle::from_config(Arc::new(builder.build())));
+    let handle = Arc::new(crate::local_handle(Arc::new(builder.build())));
     ProjectCommandsFixture {
         handle,
         storage,

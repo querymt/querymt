@@ -153,7 +153,7 @@ async fn bench_agent() -> Bench {
     );
     let store = config.provider.history_store();
     Bench {
-        handle: LocalAgentHandle::from_config(config),
+        handle: querymt_agent::local_handle(config),
         store,
         cwd: tempfile::tempdir().expect("cwd"),
         _registry_dir: registry_dir,

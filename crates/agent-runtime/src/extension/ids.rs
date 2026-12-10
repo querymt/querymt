@@ -49,6 +49,9 @@ pub enum PortId {
     SessionHost,
     /// Where sessions and models that are not local can be reached (single).
     EndpointResolver,
+    /// Changes to schedules for a requester that is not a local client
+    /// (single).
+    ScheduleControl,
 }
 
 impl PortId {
@@ -63,6 +66,7 @@ impl PortId {
             Self::MemberInstaller => "member installer",
             Self::SessionHost => "session host",
             Self::EndpointResolver => "endpoint resolver",
+            Self::ScheduleControl => "schedule control",
         }
     }
 }

@@ -25,9 +25,48 @@ pub use api as simple;
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
     auth, chat_session, config, control, delegation, dotagents, elicitation, error, hooks,
-    mcp_auth, middleware, model_inventory, model_registry, profile_host, scheduler, send_agent,
-    skills, slash_commands, template,
+    mcp_auth, middleware, model_inventory, model_registry, profile_host, send_agent, skills,
+    slash_commands, template,
 };
+pub use querymt_agent_scheduler::scheduler;
+pub use querymt_agent_scheduler::{Schedules, SchedulesCell};
+
+/// The extensions of this build, listed by the composition root (design D14),
+/// and the cell that gives the typed scheduler extension of the runtime
+/// they are installed in. Today the scheduler only.
+pub fn extensions() -> (
+    Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    SchedulesCell,
+) {
+    let (scheduler, schedules) = querymt_agent_scheduler::factory();
+    (vec![scheduler], schedules)
+}
+
+/// A runtime handle composed with this build's extensions. The extensions
+/// are installed and not started; the composition root starts them with
+/// `start_extensions`.
+#[must_use]
+pub fn local_handle(
+    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+) -> querymt_agent_runtime::LocalAgentHandle {
+    local_handle_with_schedules(config).0
+}
+
+/// Like [`local_handle`], with the scheduler extension of the runtime.
+#[must_use]
+pub fn local_handle_with_schedules(
+    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+) -> (
+    querymt_agent_runtime::LocalAgentHandle,
+    std::sync::Arc<Schedules>,
+) {
+    let (extensions, schedules) = extensions();
+    let handle = querymt_agent_runtime::LocalAgentHandle::from_config_with(config, extensions);
+    let schedules = schedules
+        .get()
+        .expect("the handle installed the scheduler extension");
+    (handle, schedules)
+}
 
 pub use querymt_agent_runtime::agent;
 

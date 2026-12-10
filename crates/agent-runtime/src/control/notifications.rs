@@ -38,16 +38,6 @@ pub struct ModelsChangedNotification {
     pub reason: String,
 }
 
-#[typeshare]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SchedulesChangedNotification {
-    pub node_id: Option<String>,
-    pub session_id: Option<String>,
-    pub schedule_public_id: String,
-    pub change: String,
-    pub schedule: Option<crate::control::schedules::ScheduleInfo>,
-}
-
 pub use querymt_agent_protocol_types::session::input_state::{
     SESSION_INPUT_STATE_VERSION, SessionInputDelivery, SessionInputState,
     SessionInputStateNotification,

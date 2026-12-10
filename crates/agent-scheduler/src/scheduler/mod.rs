@@ -14,14 +14,6 @@
 pub mod messages;
 pub mod wake;
 
-use crate::agent::agent_config::AgentConfig;
-use crate::agent::messages::ScheduledPrompt;
-use crate::agent::session_registry::SessionRegistry;
-use crate::extension::{EndpointResolver, TurnPrincipal};
-use crate::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
-use crate::session::error::SessionResult;
-use crate::session::repository::ScheduleRepository;
-use crate::session::store::SessionStore;
 use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
 use kameo::Actor;
@@ -31,6 +23,14 @@ use kameo_actors::scheduler::{Scheduler as TimerScheduler, SetTimeout};
 use log::{debug, info, warn};
 use messages::*;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
+use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::messages::ScheduledPrompt;
+use querymt_agent_runtime::agent::session_registry::SessionRegistry;
+use querymt_agent_runtime::extension::{EndpointResolver, ScheduleAction, TurnPrincipal};
+use querymt_agent_runtime::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
+use querymt_agent_runtime::session::error::SessionResult;
+use querymt_agent_runtime::session::repository::ScheduleRepository;
+use querymt_agent_runtime::session::store::SessionStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -133,16 +133,17 @@ impl SchedulerHandle {
                 envelope: Arc::new(envelope),
             })
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+            .map_err(|e| {
+                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            })?;
         Ok(())
     }
 
     /// Run reconciliation.
     pub async fn reconcile(&self) -> SessionResult<()> {
-        self.actor_ref
-            .tell(Reconcile)
-            .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+        self.actor_ref.tell(Reconcile).await.map_err(|e| {
+            querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+        })?;
         Ok(())
     }
 
@@ -153,7 +154,9 @@ impl SchedulerHandle {
                 schedule_public_id: schedule_public_id.to_string(),
             })
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+            .map_err(|e| {
+                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            })?;
         Ok(())
     }
 
@@ -163,7 +166,9 @@ impl SchedulerHandle {
             .ask(AddSchedule { schedule })
             .send()
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+            .map_err(|e| {
+                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            })?;
         Ok(())
     }
 
@@ -175,7 +180,7 @@ impl SchedulerHandle {
             })
             .send()
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))
+            .map_err(|e| querymt_agent_runtime::session::error::SessionError::Other(e.to_string()))
     }
 
     /// Pause a schedule.
@@ -185,7 +190,9 @@ impl SchedulerHandle {
                 schedule_public_id: schedule_public_id.to_string(),
             })
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+            .map_err(|e| {
+                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            })?;
         Ok(())
     }
 
@@ -196,7 +203,9 @@ impl SchedulerHandle {
                 schedule_public_id: schedule_public_id.to_string(),
             })
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+            .map_err(|e| {
+                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            })?;
         Ok(())
     }
 
@@ -213,16 +222,17 @@ impl SchedulerHandle {
             .mailbox_timeout(Self::CONTROL_TIMEOUT)
             .send()
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+            .map_err(|e| {
+                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            })?;
         Ok(schedules)
     }
 
-    #[cfg(feature = "remote")]
     pub(crate) async fn peer_mutation(
         &self,
         peer: Arc<dyn TurnPrincipal>,
         mutation: PeerScheduleMutation,
-    ) -> Result<(), kameo::error::SendError<(), crate::error::AgentError>> {
+    ) -> Result<(), kameo::error::SendError<(), querymt_agent_runtime::error::AgentError>> {
         self.actor_ref
             .ask(ApplyPeerScheduleMutation { peer, mutation })
             .mailbox_timeout(Self::CONTROL_TIMEOUT)
@@ -230,7 +240,17 @@ impl SchedulerHandle {
             .map_err(|error| error.map_msg(|_| ()))
     }
 
-    #[cfg(feature = "remote")]
+    /// Whether both handles reach the same actor (public with the
+    /// `test-support` feature, for the tests of other packages).
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn is_same_actor(&self, other: &Self) -> bool {
+        self.actor_ref.id() == other.actor_ref.id()
+    }
+
+    /// Whether both handles reach the same actor.
+    #[cfg(not(feature = "test-support"))]
+    #[must_use]
     pub(crate) fn is_same_actor(&self, other: &Self) -> bool {
         self.actor_ref.id() == other.actor_ref.id()
     }
@@ -245,7 +265,9 @@ impl SchedulerHandle {
             .mailbox_timeout(Self::CONTROL_TIMEOUT)
             .send()
             .await
-            .map_err(|e| crate::session::error::SessionError::Other(e.to_string()))?;
+            .map_err(|e| {
+                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            })?;
         Ok(schedule)
     }
 
@@ -431,7 +453,7 @@ impl Message<TriggerNow> for SchedulerActor {
 // ── AddSchedule (control) ────────────────────────────────────────────────
 
 impl Message<AddSchedule> for SchedulerActor {
-    type Reply = Result<(), crate::session::error::SessionError>;
+    type Reply = Result<(), querymt_agent_runtime::session::error::SessionError>;
 
     async fn handle(
         &mut self,
@@ -445,7 +467,7 @@ impl Message<AddSchedule> for SchedulerActor {
 // ── RemoveSchedule (control) ─────────────────────────────────────────────
 
 impl Message<RemoveSchedule> for SchedulerActor {
-    type Reply = Result<(), crate::session::error::SessionError>;
+    type Reply = Result<(), querymt_agent_runtime::session::error::SessionError>;
 
     async fn handle(
         &mut self,
@@ -526,43 +548,34 @@ impl Message<GetSchedule> for SchedulerActor {
     }
 }
 
-#[cfg(feature = "remote")]
-#[derive(Clone, Copy)]
-pub(crate) enum ScheduleAction {
-    Pause,
-    Resume,
-    Trigger,
-    Delete,
-}
-
-#[cfg(feature = "remote")]
 pub(crate) enum PeerScheduleMutation {
     Add(Box<Schedule>),
     Action(ScheduleAction, String),
 }
 
-#[cfg(feature = "remote")]
 struct ApplyPeerScheduleMutation {
     peer: Arc<dyn TurnPrincipal>,
     mutation: PeerScheduleMutation,
 }
 
-#[cfg(feature = "remote")]
 impl Message<ApplyPeerScheduleMutation> for SchedulerActor {
-    type Reply = Result<(), crate::error::AgentError>;
+    type Reply = Result<(), querymt_agent_runtime::error::AgentError>;
 
     async fn handle(
         &mut self,
         msg: ApplyPeerScheduleMutation,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        use crate::error::AgentError;
+        use querymt_agent_runtime::error::AgentError;
 
-        let storage_error =
-            |error: crate::session::error::SessionError| AgentError::Internal(error.to_string());
+        let storage_error = |error: querymt_agent_runtime::session::error::SessionError| {
+            AgentError::Internal(error.to_string())
+        };
         match msg.mutation {
             PeerScheduleMutation::Add(schedule) => {
-                if crate::extension::OriginId::of(&schedule.config.origin) != msg.peer.origin() {
+                if querymt_agent_runtime::extension::OriginId::of(&schedule.config.origin)
+                    != msg.peer.origin()
+                {
                     return Err(AgentError::MeshAccessDenied);
                 }
                 msg.peer.check_mutation().await?;
@@ -577,7 +590,9 @@ impl Message<ApplyPeerScheduleMutation> for SchedulerActor {
                     .await
                     .map_err(storage_error)?
                     .ok_or(AgentError::MeshAccessDenied)?;
-                if crate::extension::OriginId::of(&schedule.config.origin) != msg.peer.origin() {
+                if querymt_agent_runtime::extension::OriginId::of(&schedule.config.origin)
+                    != msg.peer.origin()
+                {
                     return Err(AgentError::MeshAccessDenied);
                 }
                 msg.peer.check_mutation().await?;
@@ -1154,7 +1169,7 @@ impl SchedulerActor {
         if schedule.state == ScheduleState::Armed
             && matches!(
                 schedule.config.origin,
-                crate::session::domain_schedule::ScheduleOrigin::Peer { .. }
+                querymt_agent_runtime::session::domain_schedule::ScheduleOrigin::Peer { .. }
             )
             && self.endpoints.as_ref().is_some_and(|e| !e.mesh_active())
         {
@@ -1666,7 +1681,7 @@ impl SchedulerActor {
             };
             match peer.check_mutation().await {
                 Ok(()) => {}
-                Err(crate::error::AgentError::MeshAccessDenied) => {
+                Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied) => {
                     self.pending_peer_deletes.remove(id);
                     self.update_pending_delete_metrics();
                     return;
@@ -2100,19 +2115,22 @@ fn event_kind_name(kind: &AgentEventKind) -> String {
 mod unit_tests {
     use super::*;
 
-    /// The mesh as a runtime with one gives it (none in a build without it).
-    fn test_endpoints(config: &Arc<AgentConfig>) -> Option<Arc<dyn EndpointResolver>> {
-        #[cfg(feature = "remote")]
-        {
-            Some(Arc::new(
-                crate::agent::remote::endpoints::MeshEndpoints::new(config.provider.mesh.clone()),
-            ))
+    /// A resolver whose mesh is never active, with no change to report. The
+    /// kernel's own resolver is the mesh's; the scheduler does not know it.
+    struct NoMesh;
+
+    impl EndpointResolver for NoMesh {
+        fn mesh_active(&self) -> bool {
+            false
         }
-        #[cfg(not(feature = "remote"))]
-        {
-            let _ = config;
-            None
+
+        fn mesh_changes(&self) -> BoxStream<'static, bool> {
+            futures_util::stream::pending().boxed()
         }
+    }
+
+    fn test_endpoints(_config: &Arc<AgentConfig>) -> Option<Arc<dyn EndpointResolver>> {
+        Some(Arc::new(NoMesh))
     }
 
     #[test]
@@ -2187,29 +2205,30 @@ mod unit_tests {
     /// of lingering until their next failed `tell()` attempt.
     #[tokio::test]
     async fn shutdown_token_is_cancelled_on_abort() {
-        use crate::session::repo_schedule::SqliteScheduleRepository;
-        use crate::session::schema;
-        use crate::test_utils::{
+        use querymt::LLMParams;
+        use querymt_agent_runtime::session::repo_schedule::SqliteScheduleRepository;
+        use querymt_agent_runtime::session::schema;
+        use querymt_agent_runtime::test_utils::{
             MockSessionStore, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
         };
-        use querymt::LLMParams;
 
         // Build a minimal SchedulerActor (not spawned — direct field access)
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         schema::init_schema(&mut conn).unwrap();
         let db = std::sync::Arc::new(parking_lot::Mutex::new(conn));
         let schedule_store = Arc::new(SqliteScheduleRepository::new(db))
-            as Arc<dyn crate::session::repository::ScheduleRepository>;
+            as Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>;
 
         let mut store = MockSessionStore::new();
         store
             .expect_list_sessions()
             .returning(|| Ok(vec![]))
             .times(0..);
-        let session_store: Arc<dyn crate::session::store::SessionStore> = Arc::new(store);
+        let session_store: Arc<dyn querymt_agent_runtime::session::store::SessionStore> =
+            Arc::new(store);
 
         let provider = Arc::new(tokio::sync::Mutex::new(
-            crate::test_utils::MockLlmProvider::new(),
+            querymt_agent_runtime::test_utils::MockLlmProvider::new(),
         ));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -2218,12 +2237,14 @@ mod unit_tests {
         let factory = Arc::new(TestProviderFactory::new(shared));
         let (plugin_registry, _temp_dir) = mock_plugin_registry(factory).unwrap();
         let storage = Arc::new(
-            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                .await
-                .expect("create storage"),
+            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                ":memory:".into(),
+            )
+            .await
+            .expect("create storage"),
         );
         let config = Arc::new(
-            crate::agent::agent_config_builder::AgentConfigBuilder::new(
+            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::new(
                 Arc::new(plugin_registry),
                 storage,
                 LLMParams::new().provider("mock").model("mock-model"),
@@ -2232,7 +2253,7 @@ mod unit_tests {
         );
 
         let registry = Arc::new(tokio::sync::Mutex::new(
-            crate::agent::session_registry::SessionRegistry::new(config.clone()),
+            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(config.clone()),
         ));
 
         let mut actor = SchedulerActor::new(
@@ -2315,13 +2336,13 @@ mod unit_tests {
         Arc<dyn ScheduleRepository>,
         Arc<parking_lot::Mutex<rusqlite::Connection>>,
     ) {
-        use crate::session::domain_schedule::ScheduleConfig;
-        use crate::session::repo_schedule::SqliteScheduleRepository;
-        use crate::session::schema;
-        use crate::test_utils::{
+        use querymt::LLMParams;
+        use querymt_agent_runtime::session::domain_schedule::ScheduleConfig;
+        use querymt_agent_runtime::session::repo_schedule::SqliteScheduleRepository;
+        use querymt_agent_runtime::session::schema;
+        use querymt_agent_runtime::test_utils::{
             MockSessionStore, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
         };
-        use querymt::LLMParams;
 
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         schema::init_schema(&mut conn).unwrap();
@@ -2344,7 +2365,7 @@ mod unit_tests {
         };
         let db = Arc::new(parking_lot::Mutex::new(conn));
         let schedule_store = Arc::new(SqliteScheduleRepository::new(db.clone()))
-            as Arc<dyn crate::session::repository::ScheduleRepository>;
+            as Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>;
         schedule_store
             .create_schedule(Schedule {
                 id: 0,
@@ -2366,10 +2387,10 @@ mod unit_tests {
             .await
             .unwrap();
 
-        let session_store: Arc<dyn crate::session::store::SessionStore> =
+        let session_store: Arc<dyn querymt_agent_runtime::session::store::SessionStore> =
             Arc::new(MockSessionStore::new());
         let provider = Arc::new(tokio::sync::Mutex::new(
-            crate::test_utils::MockLlmProvider::new(),
+            querymt_agent_runtime::test_utils::MockLlmProvider::new(),
         ));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -2378,12 +2399,14 @@ mod unit_tests {
         let factory = Arc::new(TestProviderFactory::new(shared));
         let (plugin_registry, _temp_dir) = mock_plugin_registry(factory).unwrap();
         let storage = Arc::new(
-            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                .await
-                .expect("create storage"),
+            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                ":memory:".into(),
+            )
+            .await
+            .expect("create storage"),
         );
         let config = Arc::new(
-            crate::agent::agent_config_builder::AgentConfigBuilder::new(
+            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::new(
                 Arc::new(plugin_registry),
                 storage,
                 LLMParams::new().provider("mock").model("mock-model"),
@@ -2391,7 +2414,7 @@ mod unit_tests {
             .build(),
         );
         let registry = Arc::new(tokio::sync::Mutex::new(
-            crate::agent::session_registry::SessionRegistry::new(config.clone()),
+            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(config.clone()),
         ));
         let actor = SchedulerActor::new(
             schedule_store.clone(),
@@ -2404,95 +2427,87 @@ mod unit_tests {
         (actor, schedule_store, db)
     }
 
-    #[cfg(feature = "remote")]
-    use querymt_remote::{
-        NodeId,
-        peer_access::{
-            GrantStore, GrantStoreError, PeerGrant, PeerGrantKey, PeerGrantState, PolicyChange,
-            PolicyEffect,
-        },
-    };
-    #[cfg(feature = "remote")]
-    use tokio::sync::broadcast;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-    #[cfg(feature = "remote")]
+    /// What a peer's grant is doing: revoked for good, or its policy cannot
+    /// be read now.
     struct ScheduleGrants {
-        changes: broadcast::Sender<PolicyChange>,
-        unavailable: std::sync::atomic::AtomicBool,
+        revoked: AtomicBool,
+        unavailable: AtomicBool,
     }
 
-    #[cfg(feature = "remote")]
+    impl ScheduleGrants {
+        fn revoke(&self) {
+            self.revoked.store(true, Relaxed);
+        }
+    }
+
+    /// A requester that is not local, as the scheduler sees it: an origin
+    /// and a check that may fail (the mesh's `PeerTurn` is one).
+    struct TestPeer {
+        origin: querymt_agent_runtime::session::domain_schedule::ScheduleOrigin,
+        grants: Arc<ScheduleGrants>,
+    }
+
+    impl TestPeer {
+        fn new(
+            origin: querymt_agent_runtime::session::domain_schedule::ScheduleOrigin,
+        ) -> (Arc<Self>, Arc<ScheduleGrants>) {
+            let grants = Arc::new(ScheduleGrants {
+                revoked: false.into(),
+                unavailable: false.into(),
+            });
+            let peer = Arc::new(Self {
+                origin,
+                grants: grants.clone(),
+            });
+            (peer, grants)
+        }
+    }
+
     #[async_trait::async_trait]
-    impl GrantStore for ScheduleGrants {
-        async fn grant(&self, _: &PeerGrantKey) -> Result<PeerGrantState, GrantStoreError> {
-            if self.unavailable.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err(GrantStoreError::Backend(
-                    std::io::Error::other("test policy outage").into(),
-                ));
+    impl TurnPrincipal for TestPeer {
+        fn origin(&self) -> querymt_agent_runtime::extension::OriginId {
+            querymt_agent_runtime::extension::OriginId::of(&self.origin)
+        }
+
+        async fn check_mutation(&self) -> Result<(), querymt_agent_runtime::error::AgentError> {
+            use querymt_agent_runtime::error::AgentError;
+            if self.grants.unavailable.load(Relaxed) {
+                return Err(AgentError::Internal("test policy outage".into()));
             }
-            Ok(PeerGrantState {
-                revision: uuid::Uuid::nil(),
-                grant: PeerGrant::Full,
-            })
-        }
-        async fn replace_grant(
-            &self,
-            _: &PeerGrantKey,
-            _: uuid::Uuid,
-            _: PeerGrant,
-        ) -> Result<PeerGrantState, GrantStoreError> {
-            unreachable!()
-        }
-        async fn managed_peers(&self, _: &NodeId) -> Result<Vec<NodeId>, GrantStoreError> {
-            unreachable!()
-        }
-        fn subscribe_changes(&self) -> Option<broadcast::Receiver<PolicyChange>> {
-            Some(self.changes.subscribe())
+            if self.grants.revoked.load(Relaxed) {
+                return Err(AgentError::MeshAccessDenied);
+            }
+            Ok(())
         }
     }
 
-    #[cfg(feature = "remote")]
     async fn grant_schedule(
         store: &dyn ScheduleRepository,
-    ) -> (
-        Arc<crate::agent::session_actor::PeerTurn>,
-        Arc<ScheduleGrants>,
-    ) {
-        let grants = Arc::new(ScheduleGrants {
-            changes: broadcast::channel(8).0,
-            unavailable: false.into(),
-        });
-        let peer = crate::agent::session_actor::PeerTurn::test_peer(
-            PeerGrantKey {
-                host: NodeId::from_peer_id(libp2p::PeerId::random()),
-                peer: NodeId::from_peer_id(libp2p::PeerId::random()),
+    ) -> (Arc<TestPeer>, Arc<ScheduleGrants>) {
+        let (peer, grants) = TestPeer::new(
+            querymt_agent_runtime::session::domain_schedule::ScheduleOrigin::Peer {
+                host: "host-node".into(),
+                peer: "peer-node".into(),
             },
-            PeerGrant::Full,
-            grants.clone(),
         );
         let mut schedule = store.get_schedule("sched").await.unwrap().unwrap();
-        schedule.config.origin = peer.schedule_origin();
+        schedule.config.origin = peer.origin.clone();
         store.update_schedule(schedule).await.unwrap();
         (peer, grants)
     }
 
-    #[cfg(feature = "remote")]
     #[tokio::test]
     async fn queued_peer_schedule_mutation_rechecks_authority_and_preserves_storage_errors() {
-        use crate::{agent::session_actor::PeerTurn, error::AgentError};
         use kameo::error::SendError;
+        use querymt_agent_runtime::error::AgentError;
 
         let (actor, store, db) = scheduler_with_db().await;
         let (admitted, grant_store) = grant_schedule(store.as_ref()).await;
-        let key = admitted.key.clone();
+        let origin = admitted.origin.clone();
         // The current grant is Full again, but the queued request crossed a revocation.
-        grant_store
-            .changes
-            .send(PolicyChange {
-                key: key.clone(),
-                effect: PolicyEffect::Grant(PeerGrant::None),
-            })
-            .unwrap();
+        grant_store.revoke();
         let handle = SchedulerHandle::new(kameo::actor::Spawn::spawn(actor));
         let delete = || PeerScheduleMutation::Action(ScheduleAction::Delete, "sched".into());
         assert!(matches!(
@@ -2504,7 +2519,7 @@ mod unit_tests {
         db.lock()
             .execute_batch("ALTER TABLE schedules RENAME TO schedules_unavailable")
             .unwrap();
-        let fresh = PeerTurn::test_peer(key, PeerGrant::Full, grant_store);
+        let (fresh, _) = TestPeer::new(origin);
         assert!(matches!(
             handle.peer_mutation(fresh, delete()).await,
             Err(SendError::HandlerError(AgentError::Internal(_)))
@@ -2512,7 +2527,6 @@ mod unit_tests {
         handle.shutdown().await;
     }
 
-    #[cfg(feature = "remote")]
     #[tokio::test]
     async fn deferred_lookup_failure_preserves_firing_and_reports_storage_error() {
         let (mut actor, store, db) = scheduler_with_db().await;
@@ -2550,7 +2564,6 @@ mod unit_tests {
         handle.shutdown().await;
     }
 
-    #[cfg(feature = "remote")]
     #[tokio::test]
     async fn a_started_cycle_clears_its_deferred_entry_before_backoff() {
         let (mut actor, store) = scheduler_with_running_schedule().await;
@@ -2641,11 +2654,10 @@ mod unit_tests {
         assert!(actor.deadline_queue.peek().is_none());
     }
 
-    #[cfg(feature = "remote")]
     #[tokio::test]
     async fn peer_pause_and_resume_report_write_errors_without_treating_noops_as_errors() {
-        use crate::error::AgentError;
         use kameo::error::SendError;
+        use querymt_agent_runtime::error::AgentError;
 
         let (actor, store, db) = scheduler_with_db().await;
         let (peer, _) = grant_schedule(store.as_ref()).await;
@@ -2696,11 +2708,8 @@ mod unit_tests {
         handle.shutdown().await;
     }
 
-    #[cfg(feature = "remote")]
     #[tokio::test]
     async fn deferred_peer_delete_blocks_firing_and_rechecks_authority_on_retry() {
-        use std::sync::atomic::Ordering::Relaxed;
-
         for revoke in [false, true] {
             let (mut actor, store, db) = scheduler_with_db().await;
             let (peer, grants) = grant_schedule(store.as_ref()).await;
@@ -2737,13 +2746,7 @@ mod unit_tests {
             assert_eq!(metrics.reconciliation_overdue_fires_total, 0);
 
             if revoke {
-                grants
-                    .changes
-                    .send(PolicyChange {
-                        key: peer.key.clone(),
-                        effect: PolicyEffect::Grant(PeerGrant::None),
-                    })
-                    .unwrap();
+                grants.revoke();
             }
             grants.unavailable.store(false, Relaxed);
             actor_ref.ask(Reconcile).await.unwrap();

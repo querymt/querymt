@@ -9,5 +9,4 @@ pub mod elicitation_recovery;
 pub mod mesh;
 pub mod notifications;
 pub mod remote;
-pub mod schedules;
 pub mod tool_inventory;

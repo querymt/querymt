@@ -97,8 +97,18 @@ pub use remote_impl::{
     SetRemoteSessionLifecycle, StopRemoteSessionRuntime, TriggerRemoteSchedule,
 };
 
+#[cfg(all(feature = "remote", any(test, feature = "test-support")))]
+pub use remote_impl::TestPeer;
+
 #[cfg(feature = "remote")]
-pub(crate) use remote_impl::{GetPeerSharing, GetSessionGlance, PeerAccessInvalidated};
+pub(crate) use remote_impl::{GetPeerSharing, PeerAccessInvalidated};
+
+#[cfg(all(feature = "remote", not(any(test, feature = "test-support"))))]
+pub(crate) use remote_impl::GetSessionGlance;
+
+// The request of a session preview is public to the tests of other packages.
+#[cfg(all(feature = "remote", any(test, feature = "test-support")))]
+pub use remote_impl::GetSessionGlance;
 
 #[cfg(feature = "remote")]
 mod remote_impl {
@@ -309,7 +319,7 @@ mod remote_impl {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    pub(crate) struct GetSessionGlance {
+    pub struct GetSessionGlance {
         pub session_id: String,
     }
 
@@ -341,6 +351,71 @@ mod remote_impl {
     struct PeerNodeRequest<M> {
         request: M,
         authority: Arc<PeerTurn>,
+    }
+
+    /// A peer's turn authority over a grant store, and the node manager
+    /// requests that peer sends. For tests in other packages (feature
+    /// `test-support`): `PeerTurn` and `PeerNodeRequest` stay crate-private.
+    #[cfg(any(test, feature = "test-support"))]
+    pub struct TestPeer(Arc<PeerTurn>);
+
+    #[cfg(any(test, feature = "test-support"))]
+    impl TestPeer {
+        /// The peer `key` admitted with `pinned`, whose live grant is read
+        /// from `store`.
+        #[must_use]
+        pub fn new(
+            key: querymt_remote::peer_access::PeerGrantKey,
+            pinned: querymt_remote::peer_access::PeerGrant,
+            store: Arc<dyn querymt_remote::peer_access::GrantStore>,
+        ) -> Self {
+            Self(PeerTurn::test_peer(key, pinned, store))
+        }
+
+        /// The origin of the schedules this peer creates.
+        #[must_use]
+        pub fn schedule_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
+            self.0.schedule_origin()
+        }
+
+        /// Sends `manager` this peer's request to create a schedule.
+        ///
+        /// # Errors
+        ///
+        /// The error of the request, as text.
+        pub async fn create_schedule(
+            &self,
+            manager: &kameo::actor::ActorRef<RemoteNodeManager>,
+            request: CreateRemoteSchedule,
+        ) -> Result<CreateRemoteScheduleResponse, String> {
+            manager
+                .ask(PeerNodeRequest {
+                    authority: self.0.clone(),
+                    request,
+                })
+                .await
+                .map_err(|error| error.to_string())
+        }
+
+        /// Sends `manager` this peer's request to pause a schedule.
+        ///
+        /// # Errors
+        ///
+        /// The error of the request, as text.
+        pub async fn pause_schedule(
+            &self,
+            manager: &kameo::actor::ActorRef<RemoteNodeManager>,
+            request: PauseRemoteSchedule,
+        ) -> Result<(), String> {
+            manager
+                .ask(PeerNodeRequest {
+                    authority: self.0.clone(),
+                    request,
+                })
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
     }
 
     /// List schedules owned by this node, optionally filtered by session.
@@ -375,22 +450,7 @@ mod remote_impl {
         pub schedule_public_id: String,
     }
 
-    use crate::scheduler::{PeerScheduleMutation, ScheduleAction, SchedulerHandle};
-
-    impl ScheduleAction {
-        async fn apply(
-            self,
-            scheduler: &crate::scheduler::SchedulerHandle,
-            id: &str,
-        ) -> Result<(), crate::session::error::SessionError> {
-            match self {
-                Self::Pause => scheduler.pause_schedule(id).await,
-                Self::Resume => scheduler.resume_schedule(id).await,
-                Self::Trigger => scheduler.trigger_now(id).await,
-                Self::Delete => scheduler.remove_schedule(id).await,
-            }
-        }
-    }
+    use crate::extension::{ScheduleAction, ScheduleControl};
 
     trait RemoteScheduleAction: Send + 'static {
         const ACTION: ScheduleAction;
@@ -530,10 +590,10 @@ mod remote_impl {
         /// Per-session async locks preventing concurrent materialization of the
         /// same `session_id`.  Different sessions are independent.
         materialization_locks: Arc<MaterializationLocks>,
-        /// Shared scheduler owner borrowed from the local agent handle.
-        pub scheduler_handle: crate::agent::handle::SchedulerHandleSlot,
-        /// Serializes first-start attempts so concurrent requests converge on one result.
-        pub scheduler_start_lock: Arc<tokio::sync::Mutex<()>>,
+        /// The scheduler extension's port: schedule changes, and the lazy start
+        /// of the scheduler, are its business. `None` when no extension
+        /// provides it.
+        pub schedules: Option<Arc<dyn ScheduleControl>>,
     }
 
     // ── Actor ─────────────────────────────────────────────────────────────────
@@ -566,7 +626,7 @@ mod remote_impl {
             config: Arc<AgentConfig>,
             registry: Arc<Mutex<SessionRegistry>>,
             mesh: Option<MeshHandle>,
-            scheduler_handle: crate::agent::handle::SchedulerHandleSlot,
+            schedules: Option<Arc<dyn ScheduleControl>>,
         ) -> Self {
             let session_materializer = Arc::new(
                 crate::agent::session_materializer::SessionMaterializer::new(config.clone()),
@@ -585,8 +645,7 @@ mod remote_impl {
                 session_meta: Arc::new(Mutex::new(HashMap::new())),
                 mesh,
                 materialization_locks: Default::default(),
-                scheduler_handle,
-                scheduler_start_lock: Arc::new(tokio::sync::Mutex::new(())),
+                schedules,
             };
 
             Self {
@@ -856,79 +915,10 @@ mod remote_impl {
             AgentError::Internal("scheduler unavailable".to_string())
         }
 
-        fn is_actor_not_running_error(error_message: &str) -> bool {
-            error_message.contains("actor not running")
-        }
-
-        fn scheduler_handle(&self) -> Option<crate::scheduler::SchedulerHandle> {
-            self.scheduler_handle.lock().clone()
-        }
-
-        fn clear_scheduler_handle(&self) {
-            *self.scheduler_handle.lock() = None;
-        }
-
-        fn clear_stopped_scheduler(&self, stopped: &SchedulerHandle) {
-            let mut slot = self.scheduler_handle.lock();
-            if slot
+        fn schedule_control(&self) -> Result<&Arc<dyn ScheduleControl>, AgentError> {
+            self.schedules
                 .as_ref()
-                .is_some_and(|current| current.is_same_actor(stopped))
-            {
-                *slot = None;
-            }
-        }
-
-        fn schedule_mutation_error(error: kameo::error::SendError<(), AgentError>) -> AgentError {
-            match error {
-                kameo::error::SendError::HandlerError(error) => error,
-                _ => AgentError::Internal(error.to_string()),
-            }
-        }
-
-        async fn start_scheduler(&self) -> bool {
-            let schedule_repo = match &self.config.schedule_repository {
-                Some(repo) => repo.clone(),
-                None => return false,
-            };
-
-            let handle = crate::scheduler::SchedulerActor::spawn(
-                schedule_repo,
-                self.config.provider.history_store(),
-                self.registry.clone(),
-                self.config.clone(),
-                crate::scheduler::SchedulerConfig::default(),
-                Some(Arc::new(
-                    crate::agent::remote::endpoints::MeshEndpoints::new(
-                        self.config.provider.mesh.clone(),
-                    ),
-                )),
-            )
-            .await;
-
-            match handle {
-                Some(h) => {
-                    *self.scheduler_handle.lock() = Some(h);
-                    true
-                }
-                None => false,
-            }
-        }
-
-        async fn get_or_start_scheduler(&self) -> Option<crate::scheduler::SchedulerHandle> {
-            if let Some(scheduler) = self.scheduler_handle() {
-                return Some(scheduler);
-            }
-
-            let _start_guard = self.scheduler_start_lock.lock().await;
-            if let Some(scheduler) = self.scheduler_handle() {
-                return Some(scheduler);
-            }
-
-            if self.start_scheduler().await {
-                return self.scheduler_handle();
-            }
-
-            None
+                .ok_or_else(Self::scheduler_unavailable_error)
         }
 
         async fn create_schedule(
@@ -956,10 +946,10 @@ mod remote_impl {
                     session_id: session_public_id.clone(),
                 })?;
 
-            let scheduler = self
-                .get_or_start_scheduler()
-                .await
-                .ok_or_else(Self::scheduler_unavailable_error)?;
+            let schedules = self.schedule_control()?;
+            if !schedules.available().await {
+                return Err(Self::scheduler_unavailable_error());
+            }
 
             let now = time::OffsetDateTime::now_utc();
             let task = Task {
@@ -999,17 +989,9 @@ mod remote_impl {
             }
 
             let schedule_public_id = schedule.public_id.clone();
-            match scheduler
-                .peer_mutation(origin, PeerScheduleMutation::Add(Box::new(schedule)))
-                .await
-            {
+            match schedules.add(origin, schedule).await {
                 Ok(()) => Ok(CreateRemoteScheduleResponse { schedule_public_id }),
                 Err(error) => {
-                    if matches!(error, kameo::error::SendError::ActorNotRunning(_)) {
-                        self.clear_stopped_scheduler(&scheduler);
-                    }
-                    let error = Self::schedule_mutation_error(error);
-
                     let cleanup_suffix = match store.delete_task(&task.public_id).await {
                         Ok(()) => String::new(),
                         Err(cleanup_err) => format!(
@@ -1031,66 +1013,9 @@ mod remote_impl {
             &self,
             session_public_id: Option<&str>,
         ) -> Result<Vec<Schedule>, AgentError> {
-            let scheduler = match self.get_or_start_scheduler().await {
-                Some(s) => s,
-                None => return Ok(vec![]),
-            };
-
-            match scheduler.list_schedules(session_public_id).await {
-                Ok(schedules) => Ok(schedules),
-                Err(e) => {
-                    let msg = e.to_string();
-                    if !Self::is_actor_not_running_error(&msg) {
-                        return Err(AgentError::Internal(msg));
-                    }
-
-                    self.clear_scheduler_handle();
-                    let scheduler = match self.get_or_start_scheduler().await {
-                        Some(s) => s,
-                        None => return Ok(vec![]),
-                    };
-                    scheduler
-                        .list_schedules(session_public_id)
-                        .await
-                        .or_else(|retry_err| {
-                            if Self::is_actor_not_running_error(&retry_err.to_string()) {
-                                Ok(vec![])
-                            } else {
-                                Err(retry_err)
-                            }
-                        })
-                        .map_err(|retry_err| AgentError::Internal(retry_err.to_string()))
-                }
-            }
-        }
-
-        async fn run_schedule_action<F, Fut>(&self, f: F) -> Result<(), AgentError>
-        where
-            F: Fn(crate::scheduler::SchedulerHandle) -> Fut,
-            Fut: std::future::Future<Output = Result<(), crate::session::error::SessionError>>,
-        {
-            let scheduler = self
-                .get_or_start_scheduler()
-                .await
-                .ok_or_else(Self::scheduler_unavailable_error)?;
-
-            match f(scheduler.clone()).await {
-                Ok(()) => Ok(()),
-                Err(e) => {
-                    let msg = e.to_string();
-                    if !Self::is_actor_not_running_error(&msg) {
-                        return Err(AgentError::Internal(msg));
-                    }
-
-                    self.clear_scheduler_handle();
-                    let scheduler = self
-                        .get_or_start_scheduler()
-                        .await
-                        .ok_or_else(Self::scheduler_unavailable_error)?;
-                    f(scheduler)
-                        .await
-                        .map_err(|err| AgentError::Internal(err.to_string()))
-                }
+            match &self.schedules {
+                Some(schedules) => schedules.list(session_public_id).await,
+                None => Ok(vec![]),
             }
         }
 
@@ -2445,138 +2370,12 @@ mod remote_impl {
             let state = self.shared_state.clone();
             let id = msg.request.schedule_id().to_owned();
             ctx.spawn(async move {
-                use kameo::error::SendError;
-
-                let scheduler = state
-                    .get_or_start_scheduler()
+                state
+                    .schedule_control()?
+                    .apply(Some(msg.authority), M::ACTION, &id)
                     .await
-                    .ok_or_else(RemoteNodeManagerState::scheduler_unavailable_error)?;
-                let mutation = PeerScheduleMutation::Action(M::ACTION, id.clone());
-                match scheduler
-                    .peer_mutation(msg.authority.clone(), mutation)
-                    .await
-                {
-                    Err(SendError::ActorNotRunning(_)) => {
-                        state.clear_stopped_scheduler(&scheduler);
-                    }
-                    result => {
-                        return result.map_err(RemoteNodeManagerState::schedule_mutation_error);
-                    }
-                }
-                let scheduler = state
-                    .get_or_start_scheduler()
-                    .await
-                    .ok_or_else(RemoteNodeManagerState::scheduler_unavailable_error)?;
-                let mutation = PeerScheduleMutation::Action(M::ACTION, id);
-                let result = scheduler.peer_mutation(msg.authority, mutation).await;
-                if matches!(result, Err(SendError::ActorNotRunning(_))) {
-                    state.clear_stopped_scheduler(&scheduler);
-                }
-                result.map_err(RemoteNodeManagerState::schedule_mutation_error)
             })
         }
-    }
-
-    #[cfg(test)]
-    #[tokio::test]
-    async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_scheduler() {
-        use crate::scheduler::SchedulerActor;
-        use crate::session::domain_schedule::ScheduleState;
-        use kameo::actor::Spawn;
-        use querymt_remote::{
-            MeshAccessStore, MeshStateStore,
-            peer_access::{GrantStore, PeerGrant, PeerGrantKey},
-        };
-
-        let (config, _plugins) = crate::agent::remote::tests::test_agent_config().await;
-        let session = config
-            .provider
-            .history_store()
-            .create_session(None, None, None, None)
-            .await
-            .unwrap();
-        let registry = Arc::new(Mutex::new(SessionRegistry::new(config.clone())));
-        let slot = Arc::new(parking_lot::Mutex::new(None));
-        let manager = RemoteNodeManager::spawn(RemoteNodeManager::new(
-            config.clone(),
-            registry,
-            None,
-            slot.clone(),
-        ));
-        let dir = tempfile::tempdir().unwrap();
-        let grants = Arc::new(MeshAccessStore::new(
-            MeshStateStore::shared(&dir.path().join("mesh_state.json")).unwrap(),
-        ));
-        let key = PeerGrantKey {
-            host: NodeId::from_peer_id(libp2p::PeerId::random()),
-            peer: NodeId::from_peer_id(libp2p::PeerId::random()),
-        };
-        let admitted = PeerGrant::Custom {
-            sessions: true,
-            filesystem: true,
-            shell: true,
-            providers: vec![],
-        };
-        let live = PeerGrant::Custom {
-            sessions: true,
-            filesystem: false,
-            shell: false,
-            providers: vec![],
-        };
-        let initial = grants
-            .replace_grant(&key, uuid::Uuid::nil(), admitted.clone())
-            .await
-            .unwrap();
-        let authority = PeerTurn::test_peer(key.clone(), admitted, grants.clone());
-        grants
-            .replace_grant(&key, initial.revision, live)
-            .await
-            .unwrap();
-
-        let created = manager
-            .ask(PeerNodeRequest {
-                authority: authority.clone(),
-                request: CreateRemoteSchedule {
-                    session_id: session.public_id,
-                    prompt: "schedule fixture".into(),
-                    trigger: ScheduleTrigger::Interval { seconds: 3600 },
-                    max_steps: None,
-                    max_cost_usd: None,
-                    max_runs: None,
-                },
-            })
-            .await
-            .unwrap();
-        let id = created.schedule_public_id;
-        let repo = config.schedule_repository.as_ref().unwrap();
-        assert_eq!(
-            repo.get_schedule(&id).await.unwrap().unwrap().config.origin,
-            authority.schedule_origin()
-        );
-
-        let running = slot.lock().take().unwrap();
-        running.shutdown().await;
-        let stopped = SchedulerActor::prepare();
-        let stale = SchedulerHandle::new(stopped.actor_ref().clone());
-        drop(stopped);
-        *slot.lock() = Some(stale.clone());
-
-        manager
-            .ask(PeerNodeRequest {
-                authority,
-                request: PauseRemoteSchedule {
-                    schedule_public_id: id.clone(),
-                },
-            })
-            .await
-            .unwrap();
-        let replacement = slot.lock().take().unwrap();
-        assert!(!replacement.is_same_actor(&stale));
-        assert_eq!(
-            repo.get_schedule(&id).await.unwrap().unwrap().state,
-            ScheduleState::Paused
-        );
-        replacement.shutdown().await;
     }
 
     /// A sessions-only peer cannot stop a runtime whose turn it could not
@@ -2606,7 +2405,7 @@ mod remote_impl {
             config.clone(),
             registry.clone(),
             None,
-            Arc::new(parking_lot::Mutex::new(None)),
+            None,
         ));
         let mut session = SessionActor::new(
             config.clone(),
@@ -2704,10 +2503,8 @@ mod remote_impl {
             let id = msg.schedule_id().to_owned();
             ctx.spawn(async move {
                 shared_state
-                    .run_schedule_action(|scheduler| {
-                        let id = id.clone();
-                        async move { M::ACTION.apply(&scheduler, &id).await }
-                    })
+                    .schedule_control()?
+                    .apply(None, M::ACTION, &id)
                     .await
             })
         }

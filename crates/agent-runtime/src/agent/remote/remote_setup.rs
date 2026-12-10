@@ -117,7 +117,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
         handle.config.clone(),
         handle.registry.clone(),
         Some(mesh.clone()),
-        handle.schedules().slot().clone(),
+        handle.ports().schedule_control().cloned(),
     )
     .with_profiles_slot(handle.profiles.clone());
     let node_manager = match node_name.clone() {

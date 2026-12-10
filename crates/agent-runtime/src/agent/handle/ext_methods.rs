@@ -72,7 +72,6 @@ impl From<ExtResponse> for RawReply {
 /// The state of the extensions that own some: the extension values, shared
 /// with the handle (see `LocalAgentHandle::feature_state`).
 pub(crate) struct FeatureState {
-    pub(crate) schedules: Arc<super::ext_schedules::Schedules>,
     pub(crate) auth: Arc<super::ext_auth::Auth>,
     pub(crate) models: Arc<super::ext_models::Models>,
     pub(crate) recipes: Arc<super::ext_recipes::Recipes>,
@@ -84,15 +83,12 @@ impl FeatureState {
         oauth_service: crate::auth::service::OAuthService,
     ) -> Self {
         Self {
-            schedules: Arc::new(super::ext_schedules::Schedules::new()),
             auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
             models: Arc::new(super::ext_models::Models::new(model_inventory)),
             recipes: Arc::new(super::ext_recipes::Recipes::new()),
         }
     }
 }
-
-pub use super::ext_schedules::Schedules;
 
 /// A [`Method`] type and the function that serves it.
 macro_rules! served {
@@ -1038,6 +1034,7 @@ impl LocalAgentHandle {
         registry: &Arc<Mutex<crate::agent::session_registry::SessionRegistry>>,
         config: &Arc<crate::agent::agent_config::AgentConfig>,
         state: &FeatureState,
+        extras: Vec<Arc<dyn Extension>>,
     ) -> InstalledExtensions {
         let mut builder = AgentRuntimeBuilder::new();
         let profile_host = Arc::new(ProfileSessionHost {
@@ -1058,8 +1055,7 @@ impl LocalAgentHandle {
             Arc::new(RemoteSessions),
         ]);
         installs.extend([
-            state.schedules.clone() as Arc<dyn Extension>,
-            state.auth.clone(),
+            state.auth.clone() as Arc<dyn Extension>,
             state.models.clone(),
             state.recipes.clone(),
             Arc::new(Roster),
@@ -1070,6 +1066,9 @@ impl LocalAgentHandle {
             Arc::new(Hosts { member_host }) as Arc<dyn Extension>,
             Arc::new(crate::acp::extension::Acp),
         ]);
+        // What the composition root adds: the features that are not part of
+        // the kernel (design D14).
+        installs.extend(extras);
         for extension in installs {
             builder
                 .extension(extension)
@@ -1146,7 +1145,6 @@ mod tests {
             "querymt/worktree/recover",
             "querymt/worktree/archive",
             "querymt/updatePlugins",
-            "querymt/schedules/delete",
             "querymt/auth/account",
             "querymt/recipes/trustProvider",
             "querymt/session/undoStack",
@@ -1203,59 +1201,6 @@ mod tests {
         );
     }
 
-    /// Covers agent-extensions / Scheduler lease held by another process:
-    /// the runtime starts without a scheduler, and the schedule methods answer
-    /// as they did before the scheduler was an extension.
-    #[tokio::test]
-    async fn scheduler_lease_held_by_another_process() {
-        let agent = TestAgent::new().await;
-        let repo = agent
-            .handle
-            .config
-            .schedule_repository
-            .clone()
-            .expect("the test storage has a schedule repository");
-        assert!(
-            repo.try_acquire_scheduler_lease("another-process", 600)
-                .await
-                .unwrap()
-        );
-
-        assert!(
-            !agent
-                .handle
-                .schedules()
-                .start_scheduler(&agent.handle)
-                .await
-        );
-        assert!(agent.handle.schedules().scheduler().is_none());
-
-        // Listing answers an empty list: no scheduler means no schedules.
-        let listed = call(&agent, "querymt/schedules/list")
-            .await
-            .expect("list answers");
-        assert_eq!(listed["schedules"], serde_json::json!([]));
-        // A schedule cannot be created without a scheduler.
-        let params = RawValue::from_string(
-            serde_json::json!({
-                "session_id": "no-such-session",
-                "prompt": "p",
-                "trigger": {"type": "interval", "seconds": 60},
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let error = agent
-            .handle
-            .ext_method(ExtRequest::new(
-                "querymt/schedules/create",
-                Arc::from(params),
-            ))
-            .await
-            .expect_err("no session, no scheduler");
-        assert_ne!(error.code, Error::method_not_found().code);
-    }
-
     /// The invalid-params answer of every method whose state moved behind its
     /// extension (task 3.2) is the one its handler gave before: invalid-params
     /// with `{"error": <serde message>}`, except `querymt/modelInfo`, which
@@ -1280,13 +1225,6 @@ mod tests {
         // A number is valid JSON and fits no parameter struct. The message
         // names the struct, so each keeps the name it had in its handler.
         for (method, name) in [
-            ("querymt/schedules/create", "CreateScheduleControlRequest"),
-            ("querymt/schedules/list", "ListSchedulesControlRequest"),
-            ("querymt/schedules/get", "GetScheduleControlRequest"),
-            ("querymt/schedules/pause", "ScheduleActionControlRequest"),
-            ("querymt/schedules/resume", "ScheduleActionControlRequest"),
-            ("querymt/schedules/trigger", "ScheduleActionControlRequest"),
-            ("querymt/schedules/delete", "ScheduleActionControlRequest"),
             ("querymt/auth/start", "StartReq"),
             ("querymt/auth/complete", "CompleteReq"),
             ("querymt/auth/logout", "LogoutReq"),

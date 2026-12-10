@@ -1,8 +1,20 @@
-use crate::LocalAgentHandle;
-use crate::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
+use crate::ext::Schedules;
 use agent_client_protocol::Error;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
+
+// The payload of `querymt/schedules/changed`.
+#[typeshare]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SchedulesChangedNotification {
+    pub node_id: Option<String>,
+    pub session_id: Option<String>,
+    pub schedule_public_id: String,
+    pub change: String,
+    pub schedule: Option<ScheduleInfo>,
+}
 
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,18 +127,15 @@ fn schedule_change_name(action: &str) -> &str {
 }
 
 async fn emit_schedule_changed_notification(
-    agent: &LocalAgentHandle,
-    notification: crate::control::notifications::SchedulesChangedNotification,
+    ext: &Schedules,
+    notification: SchedulesChangedNotification,
 ) {
-    agent
-        .notify_all_clients(
-            crate::acp::shared::QMT_NOTIFICATION_SCHEDULES_CHANGED,
-            &notification,
-        )
-        .await;
+    ext.notify_changed(&notification).await;
 }
 
+#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn create_schedule(
+    ext: &Schedules,
     agent: &LocalAgentHandle,
     request: CreateScheduleControlRequest,
 ) -> Result<ScheduleInfo, Error> {
@@ -136,7 +145,7 @@ pub async fn create_schedule(
         let response = agent
             .create_remote_schedule(
                 &nm_ref,
-                crate::agent::remote::CreateRemoteSchedule {
+                querymt_agent_runtime::agent::remote::CreateRemoteSchedule {
                     session_id: request.session_id.clone(),
                     prompt: request.prompt,
                     trigger: request.trigger,
@@ -161,8 +170,8 @@ pub async fn create_schedule(
             })?;
         let schedule_info = schedule_to_info(&schedule, Some(&node_id));
         emit_schedule_changed_notification(
-            agent,
-            crate::control::notifications::SchedulesChangedNotification {
+            ext,
+            SchedulesChangedNotification {
                 node_id: Some(node_id),
                 session_id: Some(schedule_info.session_public_id.clone()),
                 schedule_public_id: schedule_info.public_id.clone(),
@@ -191,10 +200,8 @@ pub async fn create_schedule(
         })));
     }
 
-    let schedule_public_id = agent
-        .schedules()
+    let schedule_public_id = ext
         .create_scheduled_task(
-            agent,
             &request.session_id,
             &request.prompt,
             request.trigger,
@@ -203,9 +210,8 @@ pub async fn create_schedule(
             request.max_runs,
         )
         .await?;
-    let schedule = agent
-        .schedules()
-        .get_schedule(agent, &schedule_public_id)
+    let schedule = ext
+        .get_schedule(&schedule_public_id)
         .await?
         .ok_or_else(|| {
             Error::internal_error().data(serde_json::json!({
@@ -215,8 +221,8 @@ pub async fn create_schedule(
         })?;
     let schedule_info = schedule_to_info(&schedule, None);
     emit_schedule_changed_notification(
-        agent,
-        crate::control::notifications::SchedulesChangedNotification {
+        ext,
+        SchedulesChangedNotification {
             node_id: None,
             session_id: Some(schedule_info.session_public_id.clone()),
             schedule_public_id: schedule_info.public_id.clone(),
@@ -228,7 +234,9 @@ pub async fn create_schedule(
     Ok(schedule_info)
 }
 
+#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn get_schedule(
+    ext: &Schedules,
     agent: &LocalAgentHandle,
     request: GetScheduleControlRequest,
 ) -> Result<ScheduleInfo, Error> {
@@ -242,26 +250,27 @@ pub async fn get_schedule(
             .into_iter()
             .find(|schedule| schedule.public_id == request.schedule_public_id)
             .ok_or_else(|| {
-                Error::from(crate::error::AgentError::ScheduleNotFound {
+                Error::from(querymt_agent_runtime::error::AgentError::ScheduleNotFound {
                     schedule_public_id: request.schedule_public_id.clone(),
                 })
             })?;
         return Ok(schedule_to_info(&schedule, Some(&node_id)));
     }
 
-    let schedule = agent
-        .schedules()
-        .get_schedule(agent, &request.schedule_public_id)
+    let schedule = ext
+        .get_schedule(&request.schedule_public_id)
         .await?
         .ok_or_else(|| {
-            Error::from(crate::error::AgentError::ScheduleNotFound {
+            Error::from(querymt_agent_runtime::error::AgentError::ScheduleNotFound {
                 schedule_public_id: request.schedule_public_id.clone(),
             })
         })?;
     Ok(schedule_to_info(&schedule, None))
 }
 
+#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn list_schedules(
+    ext: &Schedules,
     agent: &LocalAgentHandle,
     request: ListSchedulesControlRequest,
 ) -> Result<ScheduleListInfo, Error> {
@@ -282,9 +291,8 @@ pub async fn list_schedules(
         });
     }
 
-    let schedules = agent
-        .schedules()
-        .list_schedules(agent, request.session_id.as_deref())
+    let schedules = ext
+        .list_schedules(request.session_id.as_deref())
         .await?
         .into_iter()
         .map(|schedule| schedule_to_info(&schedule, None))
@@ -296,7 +304,9 @@ pub async fn list_schedules(
     })
 }
 
+#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn schedule_action(
+    ext: &Schedules,
     agent: &LocalAgentHandle,
     request: ScheduleActionControlRequest,
     action: &str,
@@ -334,8 +344,8 @@ pub async fn schedule_action(
             action: action.to_string(),
         };
         emit_schedule_changed_notification(
-            agent,
-            crate::control::notifications::SchedulesChangedNotification {
+            ext,
+            SchedulesChangedNotification {
                 node_id: Some(node_id),
                 session_id: None,
                 schedule_public_id: request.schedule_public_id,
@@ -348,30 +358,13 @@ pub async fn schedule_action(
     }
 
     match action {
-        "pause" => {
-            agent
-                .schedules()
-                .pause_schedule(agent, &request.schedule_public_id)
-                .await?
-        }
-        "resume" => {
-            agent
-                .schedules()
-                .resume_schedule(agent, &request.schedule_public_id)
-                .await?
-        }
+        "pause" => ext.pause_schedule(&request.schedule_public_id).await?,
+        "resume" => ext.resume_schedule(&request.schedule_public_id).await?,
         "trigger" => {
-            agent
-                .schedules()
-                .trigger_schedule_now(agent, &request.schedule_public_id)
+            ext.trigger_schedule_now(&request.schedule_public_id)
                 .await?
         }
-        "delete" => {
-            agent
-                .schedules()
-                .delete_schedule(agent, &request.schedule_public_id)
-                .await?
-        }
+        "delete" => ext.delete_schedule(&request.schedule_public_id).await?,
         _ => return Err(Error::method_not_found()),
     }
 
@@ -382,8 +375,8 @@ pub async fn schedule_action(
         action: action.to_string(),
     };
     emit_schedule_changed_notification(
-        agent,
-        crate::control::notifications::SchedulesChangedNotification {
+        ext,
+        SchedulesChangedNotification {
             node_id: None,
             session_id: None,
             schedule_public_id: request.schedule_public_id,
@@ -398,7 +391,7 @@ pub async fn schedule_action(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::domain_schedule::{ScheduleConfig, ScheduleState};
+    use querymt_agent_runtime::session::domain_schedule::{ScheduleConfig, ScheduleState};
     use time::OffsetDateTime;
 
     #[test]

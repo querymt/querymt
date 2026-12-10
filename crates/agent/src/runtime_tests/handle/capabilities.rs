@@ -248,7 +248,7 @@ async fn capabilities_report_lifecycle_unsupported_without_a_view_store() {
         .with_tool_policy(ToolPolicy::ProviderOnly)
         .build(),
     );
-    let handle = LocalAgentHandle::from_config(config);
+    let handle = crate::local_handle(config);
     let result = ext_method_json(&handle, "querymt/capabilities", serde_json::json!({})).await;
 
     assert_eq!(result["features"]["session_lifecycle"], false);
@@ -320,7 +320,7 @@ async fn unsupported_session_store_handle() -> LocalAgentHandle {
         .with_tool_policy(ToolPolicy::ProviderOnly)
         .build(),
     );
-    LocalAgentHandle::from_config(config)
+    crate::local_handle(config)
 }
 
 #[tokio::test]

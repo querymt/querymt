@@ -24,6 +24,7 @@ impl LocalAgentHandle {
                 &self.registry,
                 &self.config,
                 &self.feature_state,
+                Vec::new(),
             );
             installed.router.connect_clients(self.client_notifier());
             installed

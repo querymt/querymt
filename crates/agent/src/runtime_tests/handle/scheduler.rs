@@ -82,7 +82,7 @@ async fn test_querymt_remote_attach_session_missing_persisted_session_surfaces_e
         remote.handle.config.clone(),
         remote.handle.registry.clone(),
         Some(mesh.clone()),
-        remote.handle.schedules().slot().clone(),
+        remote.handle.ports().schedule_control().cloned(),
     )
     .with_node_name("peer-alpha".to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
@@ -247,16 +247,15 @@ async fn test_querymt_schedule_ext_methods_local() {
 #[tokio::test]
 async fn test_list_schedules_returns_empty_when_scheduler_actor_stops() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
+    assert!(f.schedules.start_scheduler().await);
 
-    if let Some(scheduler) = f.handle.schedules().scheduler() {
+    if let Some(scheduler) = f.schedules.scheduler() {
         scheduler.shutdown().await;
     }
 
     let schedules = f
-        .handle
-        .schedules()
-        .list_schedules(&f.handle, None)
+        .schedules
+        .list_schedules(None)
         .await
         .expect("list_schedules");
     assert!(schedules.is_empty());
@@ -292,16 +291,15 @@ async fn test_querymt_schedule_get_missing_returns_not_found() {
 #[tokio::test]
 async fn test_get_schedule_returns_none_when_scheduler_actor_stops() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
+    assert!(f.schedules.start_scheduler().await);
 
-    if let Some(scheduler) = f.handle.schedules().scheduler() {
+    if let Some(scheduler) = f.schedules.scheduler() {
         scheduler.shutdown().await;
     }
 
     let schedule = f
-        .handle
-        .schedules()
-        .get_schedule(&f.handle, "missing-schedule")
+        .schedules
+        .get_schedule("missing-schedule")
         .await
         .expect("get_schedule");
     assert!(schedule.is_none());
@@ -310,19 +308,15 @@ async fn test_get_schedule_returns_none_when_scheduler_actor_stops() {
 #[tokio::test]
 async fn test_trigger_schedule_now_recovers_from_stopped_scheduler_actor() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
+    assert!(f.schedules.start_scheduler().await);
 
-    if let Some(scheduler) = f.handle.schedules().scheduler() {
+    if let Some(scheduler) = f.schedules.scheduler() {
         scheduler.shutdown().await;
     }
 
     // Triggering a missing schedule should still succeed at the transport level
     // once the scheduler is recovered.
-    let result = f
-        .handle
-        .schedules()
-        .trigger_schedule_now(&f.handle, "missing-schedule")
-        .await;
+    let result = f.schedules.trigger_schedule_now("missing-schedule").await;
     assert!(result.is_ok(), "{result:?}");
 }
 
@@ -337,13 +331,13 @@ async fn test_trigger_schedule_now_recovers_from_stopped_scheduler_actor() {
 #[tokio::test]
 async fn test_shutdown_stops_background_loops_promptly() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.schedules().start_scheduler(&f.handle).await);
+    assert!(f.schedules.start_scheduler().await);
 
     // Subscribe to events so we can emit one after shutdown
     let _rx = f.handle.subscribe_events();
 
     // Shut down the scheduler
-    if let Some(scheduler) = f.handle.schedules().scheduler() {
+    if let Some(scheduler) = f.schedules.scheduler() {
         scheduler.shutdown().await;
     }
 
@@ -361,7 +355,7 @@ async fn test_shutdown_stops_background_loops_promptly() {
     // We can't directly observe the absence of a log warning in a unit test,
     // but we verify the scheduler actor is truly dead by confirming that
     // metrics() returns the default (the ask fails and returns default).
-    if let Some(scheduler) = f.handle.schedules().scheduler() {
+    if let Some(scheduler) = f.schedules.scheduler() {
         let metrics = scheduler.metrics().await;
         // If the actor is stopped, metrics() returns Default via unwrap_or_default.
         // A fresh default has fires_total == 0, which is fine — the point is
@@ -371,9 +365,9 @@ async fn test_shutdown_stops_background_loops_promptly() {
 
     // The real assertion: we can immediately start a new scheduler without
     // the old background loops interfering with lease acquisition.
-    f.handle.schedules().clear_scheduler_handle();
+    f.schedules.clear_scheduler_handle();
     assert!(
-        f.handle.schedules().start_scheduler(&f.handle).await,
+        f.schedules.start_scheduler().await,
         "new scheduler must acquire lease immediately after shutdown — \
          old background loops must not interfere"
     );
@@ -394,22 +388,187 @@ async fn test_shutdown_releases_lease_for_immediate_reacquisition() {
     // first scheduler's renewal loop would still hold (or contest) the lease.
     for i in 0..3 {
         assert!(
-            f.handle.schedules().start_scheduler(&f.handle).await,
+            f.schedules.start_scheduler().await,
             "scheduler start #{} should acquire lease",
             i + 1
         );
 
-        if let Some(scheduler) = f.handle.schedules().scheduler() {
+        if let Some(scheduler) = f.schedules.scheduler() {
             scheduler.shutdown().await;
         }
-        f.handle.schedules().clear_scheduler_handle();
+        f.schedules.clear_scheduler_handle();
 
         // No sleep between iterations — the old loops must already be dead
     }
 
     // Final start should also work
     assert!(
-        f.handle.schedules().start_scheduler(&f.handle).await,
+        f.schedules.start_scheduler().await,
         "final scheduler start should acquire lease after rapid stop/start cycles"
     );
+}
+
+/// The scheduler extension provides `ScheduleControl`; the port starts the
+/// scheduler on first use, so its caller holds none (task 3.10).
+#[tokio::test]
+async fn schedule_control_is_provided_by_the_scheduler_extension() {
+    let f = HandleFixture::new().await;
+    let control = f
+        .handle
+        .ports()
+        .schedule_control()
+        .expect("the scheduler extension provides the port")
+        .clone();
+    assert!(f.schedules.scheduler().is_none());
+    assert!(control.available().await);
+    assert!(f.schedules.scheduler().is_some());
+    assert!(control.list(None).await.unwrap().is_empty());
+    // A change to a schedule nobody stored is the scheduler's own no-op.
+    control.pause(None, "no-such-schedule").await.unwrap();
+}
+
+/// Design D2: after the scheduler extension stopped, its port answers at
+/// once and starts no scheduler: a lookup finds nothing and a call is
+/// refused, and the lease stays free for another runtime.
+#[tokio::test]
+async fn schedule_control_after_stop_refuses_without_starting_a_scheduler() {
+    use querymt_agent_runtime::extension::{Extension, WeakAgentRuntime};
+
+    let f = HandleFixture::new().await;
+    let control = f
+        .handle
+        .ports()
+        .schedule_control()
+        .expect("the scheduler extension provides the port")
+        .clone();
+    f.schedules.start(&WeakAgentRuntime::new()).await.unwrap();
+    assert!(f.schedules.scheduler().is_some());
+    f.schedules.stop().await.unwrap();
+    assert!(f.schedules.scheduler().is_none());
+
+    let asked = std::time::Instant::now();
+    assert!(!control.available().await);
+    assert!(control.list(None).await.unwrap().is_empty());
+    let refused = control.pause(None, "no-such-schedule").await.unwrap_err();
+    assert!(refused.to_string().contains("scheduler unavailable"));
+    assert!(!f.schedules.start_scheduler().await);
+    assert!(
+        f.schedules.scheduler().is_none(),
+        "no scheduler was started after stop"
+    );
+    assert!(asked.elapsed() < std::time::Duration::from_secs(1));
+}
+
+/// Covers agent-extensions / Scheduler lease held by another process: the
+/// runtime starts without a scheduler, and the schedule methods answer as
+/// they did before the scheduler was an extension.
+#[tokio::test]
+async fn scheduler_lease_held_by_another_process() {
+    let f = HandleFixture::new().await;
+    let repo = f
+        .handle
+        .config
+        .storage
+        .schedule_repository()
+        .expect("the test storage has a schedule repository");
+    assert!(
+        repo.try_acquire_scheduler_lease("another-process", 600)
+            .await
+            .unwrap()
+    );
+
+    assert!(!f.schedules.start_scheduler().await);
+    assert!(f.schedules.scheduler().is_none());
+
+    // Listing answers an empty list: no scheduler means no schedules.
+    let listed = ext_method_json(&f.handle, "querymt/schedules/list", serde_json::json!({})).await;
+    assert_eq!(listed["schedules"], serde_json::json!([]));
+    // A schedule cannot be created without a scheduler.
+    let params = serde_json::value::RawValue::from_string(
+        serde_json::json!({
+            "session_id": "no-such-session",
+            "prompt": "p",
+            "trigger": {"type": "interval", "seconds": 60},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    use crate::send_agent::SendAgent;
+    let error = f
+        .handle
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            "querymt/schedules/create",
+            std::sync::Arc::from(params),
+        ))
+        .await
+        .expect_err("no session, no scheduler");
+    assert_ne!(
+        error.code,
+        crate::acp::protocol::Error::method_not_found().code
+    );
+}
+
+/// The invalid-params answer of the seven schedule methods is the one their
+/// handlers gave before they had typed `Params`: invalid-params with
+/// `{"error": <serde message>}` (task 3.2, kept by 3.11).
+#[tokio::test]
+async fn schedule_methods_keep_their_invalid_params_answer() {
+    use crate::send_agent::SendAgent;
+    let f = HandleFixture::new().await;
+    for (method, name) in [
+        ("querymt/schedules/create", "CreateScheduleControlRequest"),
+        ("querymt/schedules/list", "ListSchedulesControlRequest"),
+        ("querymt/schedules/get", "GetScheduleControlRequest"),
+        ("querymt/schedules/pause", "ScheduleActionControlRequest"),
+        ("querymt/schedules/resume", "ScheduleActionControlRequest"),
+        ("querymt/schedules/trigger", "ScheduleActionControlRequest"),
+        ("querymt/schedules/delete", "ScheduleActionControlRequest"),
+    ] {
+        let params = serde_json::value::RawValue::from_string("5".into()).unwrap();
+        let error = f
+            .handle
+            .ext_method(crate::acp::protocol::ExtRequest::new(
+                method,
+                std::sync::Arc::from(params),
+            ))
+            .await
+            .expect_err(method);
+        assert_eq!(
+            error.code,
+            crate::acp::protocol::Error::invalid_params().code,
+            "{method}"
+        );
+        let data = error.data.as_ref().expect(method);
+        assert_eq!(
+            data["error"],
+            format!("invalid type: integer `5`, expected struct {name} at line 1 column 1"),
+            "{method}"
+        );
+        assert_eq!(data.as_object().unwrap().len(), 1, "{method}: {data}");
+    }
+}
+
+/// What the scheduler extension adds to the capabilities report, which the
+/// kernel's own golden test no longer holds (task 3.11).
+#[tokio::test]
+async fn capabilities_list_the_scheduler() {
+    let f = HandleFixture::new().await;
+    let methods = f.handle.listed_extension_methods();
+    for name in [
+        "querymt/schedules/create",
+        "querymt/schedules/list",
+        "querymt/schedules/get",
+        "querymt/schedules/pause",
+        "querymt/schedules/resume",
+        "querymt/schedules/trigger",
+        "querymt/schedules/delete",
+    ] {
+        assert!(methods.contains(&name), "{name} is listed");
+    }
+    assert!(
+        f.handle
+            .listed_extension_notifications()
+            .contains(&"querymt/schedules/changed")
+    );
+    assert!(f.handle.extension_report().features.schedules);
 }

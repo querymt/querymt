@@ -616,7 +616,7 @@ async fn node_discovery_does_not_trust_a_dht_name_for_another_peer() {
         remote_cfg.handle.config.clone(),
         remote_cfg.handle.registry.clone(),
         Some(mesh.clone()),
-        remote_cfg.handle.schedules().slot().clone(),
+        remote_cfg.handle.ports().schedule_control().cloned(),
     )
     .with_node_name("peer-alpha".to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);

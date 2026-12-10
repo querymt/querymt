@@ -1364,9 +1364,10 @@ async fn acp_session_list_marks_scheduled_recurring_session() -> Result<()> {
         )
         .await?;
 
-    crate::control::schedules::create_schedule(
+    querymt_agent_scheduler::schedules::create_schedule(
+        &agent.schedules,
         &agent.handle(),
-        crate::control::schedules::CreateScheduleControlRequest {
+        querymt_agent_scheduler::schedules::CreateScheduleControlRequest {
             node_id: None,
             session_id: session.public_id.clone(),
             prompt: "daily summary".to_string(),
@@ -1651,6 +1652,125 @@ tools = []
     assert!(planner.is_shutdown());
     assert!(delegate.is_shutdown());
 
+    Ok(())
+}
+
+/// Shutdown order (design D2, task 2.3, 3.11): the scheduler extension stops
+/// first, before delegation and its delegates; shutdown waits for it.
+#[tokio::test]
+async fn shutdown_stops_the_scheduler_before_delegation_and_its_delegates() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    std::fs::write(
+        dir.path().join("team.toml"),
+        r#"
+[quorum]
+delegation = true
+verification = false
+snapshot_policy = "none"
+
+[planner]
+provider = "test"
+model = "test-planner"
+tools = ["delegate"]
+
+[[delegates]]
+id = "coder"
+provider = "test"
+model = "test-coder"
+tools = []
+"#,
+    )?;
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let agent = build_test_profile_multi_agent(storage, dir.path()).await?;
+
+    let scheduler = agent
+        .schedules
+        .scheduler()
+        .expect("the root started its scheduler");
+    assert!(scheduler.list_schedules(None).await.is_ok());
+    let delegate = agent.delegate("coder").expect("delegate present");
+    let orchestrator = agent
+        .handle()
+        .delegation_orchestrator()
+        .expect("the root has the delegation service");
+
+    // The first moment at which delegation or a delegate is stopping, the
+    // scheduler must already be gone.
+    let observer = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            while !delegate.is_shutdown() && !orchestrator.is_shutting_down() {
+                tokio::task::yield_now().await;
+            }
+            scheduler.list_schedules(None).await.is_err()
+        }
+    });
+    agent.shutdown().await;
+
+    assert!(
+        observer.await?,
+        "the scheduler was still running when delegation began to stop"
+    );
+    assert!(agent.schedules.scheduler().is_none());
+    Ok(())
+}
+
+/// agent-extensions, Second profile: each profile's runtime has its own
+/// scheduler extension, and shutting one runtime down stops only its own.
+#[tokio::test]
+async fn second_profile_has_its_own_scheduler_extension_and_shuts_down_alone() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    for id in ["alpha", "beta"] {
+        std::fs::write(
+            dir.path().join(format!("{id}.toml")),
+            "[agent]\nprovider = \"test\"\nmodel = \"test-model\"\nsystem = \"inline\"\n",
+        )?;
+    }
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let (registry, _temp_dir) = empty_plugin_registry()?;
+    let catalog: Arc<dyn ProfileCatalog> = Arc::new(
+        LocalProfileCatalog::builder()
+            .include_embedded_default(false)
+            .local_dir(dir.path())
+            .build(),
+    );
+    let infra = AgentInfra {
+        plugin_registry: Arc::new(registry),
+        storage: Some(storage),
+        session_mcp_attachment_source: None,
+        event_fanout: Some(Arc::new(crate::event_fanout::EventFanout::new())),
+    };
+    let profiles = AgentProfiles::new(catalog, "alpha", infra);
+    let manager = profiles.concrete_manager();
+    let alpha = manager.runtime_for_profile("alpha").await?;
+    let beta = manager.runtime_for_profile("beta").await?;
+    let (alpha, beta) = (alpha.agent().handle(), beta.agent().handle());
+    assert!(!Arc::ptr_eq(&alpha, &beta));
+
+    let control = |handle: &Arc<crate::agent::LocalAgentHandle>| {
+        handle
+            .ports()
+            .schedule_control()
+            .cloned()
+            .expect("the profile runtime has the scheduler extension")
+    };
+    let (alpha_control, beta_control) = (control(&alpha), control(&beta));
+    assert!(
+        !std::ptr::addr_eq(Arc::as_ptr(&alpha_control), Arc::as_ptr(&beta_control)),
+        "each runtime has its own scheduler extension"
+    );
+    assert!(alpha_control.available().await);
+    // The profiles share one storage, so the schedule lease is held once: the
+    // second runtime's scheduler waits for it, as it did before the
+    // extraction (the lease is per repository, not per runtime).
+    assert!(!beta_control.available().await);
+
+    beta.shutdown().await;
+    assert!(alpha_control.list(None).await.is_ok());
+    assert!(alpha_control.available().await);
+    alpha.shutdown().await;
     Ok(())
 }
 
@@ -4502,9 +4622,7 @@ async fn parent_clock_keeps_three_shell_delegations_terminal_on_wire() {
                 meta: None,
                 isolation: Default::default(),
             },
-            Arc::new(crate::agent::LocalAgentHandle::from_config(Arc::new(
-                config,
-            ))),
+            Arc::new(crate::local_handle(Arc::new(config))),
         ));
     }
     // The root's plugin registry also serves the delegation summarizer.

@@ -262,6 +262,36 @@ pub mod fixtures {
         );
     }
 
+    /// Serves `manager` through `router` with the guarded discovery routes, as
+    /// an exported node manager is.
+    pub fn register_guarded_discovery(
+        router: &querymt_remote::mesh_ingress::InboundRouter,
+        store: Arc<dyn querymt_remote::peer_access::GrantStore>,
+        manager: &ActorRef<RemoteNodeManager>,
+    ) {
+        RemoteNodeManager::register_guarded_discovery(router, store, manager);
+    }
+
+    /// Serves the history reads of one session through `router`.
+    pub fn register_session_history(
+        router: &querymt_remote::mesh_ingress::InboundRouter,
+        actor: &ActorRef<crate::agent::session_actor::SessionActor>,
+        session_id: &str,
+    ) {
+        crate::agent::remote::remote_actor_impl::register_session_history(
+            router, actor, session_id,
+        );
+    }
+
+    /// Serves the file proxy routes of one session through `router`.
+    pub fn register_file_proxy(
+        router: &querymt_remote::mesh_ingress::InboundRouter,
+        actor: &ActorRef<crate::agent::session_actor::SessionActor>,
+        session_id: &str,
+    ) {
+        crate::agent::remote::remote_actor_impl::register_file_proxy(router, actor, session_id);
+    }
+
     // ── Minimal AgentConfig ───────────────────────────────────────────────────
 
     /// Fixture for a minimal `AgentConfig` backed by an in-memory SQLite store.
@@ -492,12 +522,7 @@ pub mod fixtures {
         pub async fn new() -> Self {
             let f = AgentConfigFixture::new().await;
             let registry = Arc::new(Mutex::new(SessionRegistry::new(f.config.clone())));
-            let nm = RemoteNodeManager::new(
-                f.config.clone(),
-                registry.clone(),
-                None,
-                Arc::new(parking_lot::Mutex::new(None)),
-            );
+            let nm = RemoteNodeManager::new(f.config.clone(), registry.clone(), None, None);
             let actor_ref = RemoteNodeManager::spawn(nm);
             Self {
                 actor_ref,
@@ -517,7 +542,7 @@ pub mod fixtures {
                 f.config.clone(),
                 registry.clone(),
                 Some(mesh.clone()),
-                Arc::new(parking_lot::Mutex::new(None)),
+                None,
             );
             let actor_ref = RemoteNodeManager::spawn(nm);
             route_node_manager(mesh, &actor_ref);
@@ -559,9 +584,9 @@ pub mod fixtures {
             registry.lock().await.set_mesh(Some(mesh.clone()));
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
-                registry,
+                registry.clone(),
                 Some(mesh.clone()),
-                Arc::new(parking_lot::Mutex::new(None)),
+                None,
             );
             let actor_ref = RemoteNodeManager::spawn(nm);
             RemoteNodeManager::register_guarded_discovery(

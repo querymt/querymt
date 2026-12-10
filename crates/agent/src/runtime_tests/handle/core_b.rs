@@ -650,7 +650,7 @@ async fn delegate_assignment_readback_survives_reconnect_and_preserves_unavailab
         .await
         .unwrap();
     // A fresh handle has no loaded session actors or assignment cache.
-    let reconnected = LocalAgentHandle::from_config(f.handle.config.clone());
+    let reconnected = crate::local_handle(f.handle.config.clone());
     reconnected.set_profiles(f.handle.profiles().unwrap().clone());
     let response = ext_method_json(
         &reconnected,

@@ -16,6 +16,7 @@
 #   F_SQLITE         crates/agent-sqlite
 #   F_SERVICES       crates/agent-services
 #   F_RUNTIME        crates/agent-runtime
+#   F_SCHEDULER      crates/agent-scheduler
 #   F_AGENT          crates/agent (anything)
 #   F_AGENT_READ     crates/agent/{src,examples}, which runtime tests read by path
 #   F_CORPUS         the repository knowledge corpus (.qmt, crates/*/knowledge, specs)
@@ -24,11 +25,12 @@
 # Dependency edges (Cargo.toml, dev-dependencies included):
 #   protocol  <- everything (core re-exports it)
 #   core      <- everything
-#   index     <- knowledge, services, runtime, agent
-#   knowledge <- services, runtime, agent
-#   sqlite    <- services (dev), runtime (dev), agent
-#   services  <- runtime, agent
-#   runtime   <- agent
+#   index     <- knowledge, services, runtime, scheduler, agent
+#   knowledge <- services, runtime, scheduler, agent
+#   sqlite    <- services (dev), runtime (dev), scheduler (dev), agent
+#   services  <- runtime, scheduler, agent
+#   runtime   <- scheduler, agent
+#   scheduler <- agent
 #
 # Portable to bash 3.2 (macOS) so it can be tested locally.
 # Keep the feature lists in sync with .cargo/config.toml (t-agent, t-runtime).
@@ -36,8 +38,9 @@ set -euo pipefail
 
 AGENT_FEATURES="dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
 RUNTIME_FEATURES="remote,oauth,plugin-loaders,api"
+SCHEDULER_FEATURES="remote"
 
-PKGS="protocol core index knowledge sqlite services runtime agent"
+PKGS="protocol core index knowledge sqlite services runtime scheduler agent"
 
 # flag NAME -> true when the F_NAME input is "true"
 flag() {
@@ -55,7 +58,7 @@ mark() {
 
 event="${EVENT_NAME:-pull_request}"
 anything=false
-for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES RUNTIME AGENT AGENT_READ CORPUS DOCS; do
+for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES RUNTIME SCHEDULER AGENT AGENT_READ CORPUS DOCS; do
   if flag "$n"; then anything=true; fi
 done
 everything=false
@@ -66,11 +69,12 @@ if [[ $everything == true ]]; then
   # shellcheck disable=SC2086
   mark $PKGS
 fi
-if flag INDEX; then mark index knowledge services runtime agent; fi
-if flag KNOWLEDGE; then mark knowledge services runtime agent; fi
-if flag SQLITE; then mark sqlite services runtime agent; fi
-if flag SERVICES; then mark services runtime agent; fi
-if flag RUNTIME; then mark runtime agent; fi
+if flag INDEX; then mark index knowledge services runtime scheduler agent; fi
+if flag KNOWLEDGE; then mark knowledge services runtime scheduler agent; fi
+if flag SQLITE; then mark sqlite services runtime scheduler agent; fi
+if flag SERVICES; then mark services runtime scheduler agent; fi
+if flag RUNTIME; then mark runtime scheduler agent; fi
+if flag SCHEDULER; then mark scheduler agent; fi
 if flag AGENT; then mark agent; fi
 if flag AGENT_READ; then mark runtime agent; fi
 if flag CORPUS; then mark agent; fi
@@ -113,6 +117,7 @@ done
 features=""
 if hit agent; then features="$(qualify querymt-agent "$AGENT_FEATURES")"; fi
 if hit runtime; then features+="${features:+,}$(qualify querymt-agent-runtime "$RUNTIME_FEATURES")"; fi
+if hit scheduler; then features+="${features:+,}$(qualify querymt-agent-scheduler "$SCHEDULER_FEATURES")"; fi
 feature_flag=""
 if [[ -n $features ]]; then feature_flag="--features $features"; fi
 
@@ -120,7 +125,7 @@ if [[ -n $features ]]; then feature_flag="--features $features"; fi
 # it declares itself (run with the workspace-hack disabled, which would otherwise
 # unify them). Packages are grouped into a few jobs (one runner slot and one
 # `cargo hakari disable` per group instead of per package): `lower` for the
-# packages below the runtime, `upper` for runtime and agent. `checks` is a JSON
+# packages below the runtime, `upper` for runtime, scheduler and agent. `checks` is a JSON
 # array of `cargo check` argument strings joined with "|".
 standalone='[]'
 add_group() { # group checks...
@@ -146,6 +151,7 @@ sa sqlite lower "-p querymt-agent-sqlite --no-default-features" "-p querymt-agen
 sa services lower "-p querymt-agent-services --no-default-features" "-p querymt-agent-services --features test-support"
 sa runtime upper "-p querymt-agent-runtime --no-default-features" "-p querymt-agent-runtime --features test-support" \
   "-p querymt-agent-runtime --features $RUNTIME_FEATURES"
+sa scheduler upper "-p querymt-agent-scheduler" "-p querymt-agent-scheduler --features $SCHEDULER_FEATURES"
 sa agent upper "-p querymt-agent --lib --no-default-features"
 
 emit() { echo "$1=$2" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }

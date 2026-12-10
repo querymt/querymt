@@ -66,7 +66,6 @@ pub struct AgentConfigBuilder {
     mcp_servers: Vec<McpServerConfig>,
     shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
     session_mcp_attachment_source: Arc<dyn SessionMcpAttachmentSource>,
-    schedule_repository: Option<Arc<dyn crate::session::repository::ScheduleRepository>>,
     knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
     slash_command_registry: crate::slash_commands::SlashCommandRegistry,
     slash_commands_config: Option<crate::config::SlashCommandsConfig>,
@@ -99,7 +98,6 @@ impl AgentConfigBuilder {
             provider.set_recipes(Arc::new(recipes));
         }
         let event_journal = storage.event_journal();
-        let schedule_repository = storage.schedule_repository();
         let knowledge_store = storage.knowledge_store();
         let mut tool_registry = ToolRegistry::new();
         tool_registry.extend(crate::agent::builtin_tools::all_builtin_tools());
@@ -134,7 +132,6 @@ impl AgentConfigBuilder {
             mcp_servers: Vec::new(),
             shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
-            schedule_repository,
             knowledge_store,
             slash_command_registry: crate::slash_commands::SlashCommandRegistry::empty(),
             slash_commands_config: None,
@@ -159,7 +156,6 @@ impl AgentConfigBuilder {
         provider: Arc<SessionProvider>,
         event_journal: Arc<dyn EventJournal>,
     ) -> Self {
-        let schedule_repository = storage.schedule_repository();
         let knowledge_store = storage.knowledge_store();
         Self {
             storage,
@@ -191,7 +187,6 @@ impl AgentConfigBuilder {
             mcp_servers: Vec::new(),
             shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
-            schedule_repository,
             knowledge_store,
             slash_command_registry: crate::slash_commands::SlashCommandRegistry::empty(),
             slash_commands_config: None,
@@ -269,7 +264,6 @@ impl AgentConfigBuilder {
             mcp_servers: self.mcp_servers,
             shared_oauth_servers: self.shared_oauth_servers,
             session_mcp_attachment_source: self.session_mcp_attachment_source,
-            schedule_repository: self.schedule_repository,
             knowledge_store: self.knowledge_store,
             todo_store: Arc::new(crate::tools::builtins::todo::TodoStore::new()),
             slash_command_registry: Arc::new(arc_swap::ArcSwap::from_pointee(
@@ -484,15 +478,6 @@ impl AgentConfigBuilder {
     }
 
     // ── Scheduling & Knowledge ────────────────────────────────────────────
-
-    /// Set the schedule repository (from storage backend).
-    pub fn with_schedule_repository(
-        mut self,
-        repo: Arc<dyn crate::session::repository::ScheduleRepository>,
-    ) -> Self {
-        self.schedule_repository = Some(repo);
-        self
-    }
 
     /// Set the knowledge store (from storage backend).
     pub fn with_knowledge_store(

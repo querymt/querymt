@@ -40,7 +40,6 @@ agent/agent_config.rs: field struct AgentConfig::provider
 agent/agent_config.rs: field struct AgentConfig::repository_delivery
 agent/agent_config.rs: field struct AgentConfig::repository_knowledge
 agent/agent_config.rs: field struct AgentConfig::roster
-agent/agent_config.rs: field struct AgentConfig::schedule_repository
 agent/agent_config.rs: field struct AgentConfig::session_bridges
 agent/agent_config.rs: field struct AgentConfig::session_mcp_attachment_source
 agent/agent_config.rs: field struct AgentConfig::shared_oauth_servers
@@ -140,7 +139,6 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_rate_limit_confi
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_delivery_override
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_knowledge
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_retrieval_marker
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_schedule_repository
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_session_mcp_attachment_source
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_shared_oauth_servers
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_skill_catalog
@@ -330,6 +328,7 @@ agent/handle/core.rs: fn impl LocalAgentHandle::clear_session_bridge
 agent/handle/core.rs: fn impl LocalAgentHandle::delegation_orchestrator
 agent/handle/core.rs: fn impl LocalAgentHandle::emit_event
 agent/handle/core.rs: fn impl LocalAgentHandle::from_config
+agent/handle/core.rs: fn impl LocalAgentHandle::from_config_with
 agent/handle/core.rs: fn impl LocalAgentHandle::is_shutdown
 agent/handle/core.rs: fn impl LocalAgentHandle::load_session
 agent/handle/core.rs: fn impl LocalAgentHandle::local_members
@@ -340,7 +339,6 @@ agent/handle/core.rs: fn impl LocalAgentHandle::pending_elicitations
 agent/handle/core.rs: fn impl LocalAgentHandle::profiles
 agent/handle/core.rs: fn impl LocalAgentHandle::registry_lock
 agent/handle/core.rs: fn impl LocalAgentHandle::reload_slash_commands
-agent/handle/core.rs: fn impl LocalAgentHandle::schedules
 agent/handle/core.rs: fn impl LocalAgentHandle::session_profile_config_options
 agent/handle/core.rs: fn impl LocalAgentHandle::set_bridge
 agent/handle/core.rs: fn impl LocalAgentHandle::set_profiles
@@ -753,11 +751,6 @@ control/notifications.rs: field struct MeshNodesChangedNotification::change
 control/notifications.rs: field struct MeshNodesChangedNotification::peer_id
 control/notifications.rs: field struct MeshPeerExpiredNotification::peer_id
 control/notifications.rs: field struct ModelsChangedNotification::reason
-control/notifications.rs: field struct SchedulesChangedNotification::change
-control/notifications.rs: field struct SchedulesChangedNotification::node_id
-control/notifications.rs: field struct SchedulesChangedNotification::schedule
-control/notifications.rs: field struct SchedulesChangedNotification::schedule_public_id
-control/notifications.rs: field struct SchedulesChangedNotification::session_id
 control/notifications.rs: field struct SessionPlansChangedNotification::plans
 control/notifications.rs: field struct SessionPlansChangedNotification::session_id
 control/notifications.rs: field struct SkippedMcpServer::error
@@ -775,7 +768,6 @@ control/notifications.rs: struct MeshLeftNotification
 control/notifications.rs: struct MeshNodesChangedNotification
 control/notifications.rs: struct MeshPeerExpiredNotification
 control/notifications.rs: struct ModelsChangedNotification
-control/notifications.rs: struct SchedulesChangedNotification
 control/notifications.rs: struct SessionPlansChangedNotification
 control/notifications.rs: struct SkippedMcpServer
 control/notifications.rs: use querymt_agent_protocol_types::session::input_state::{
@@ -908,6 +900,11 @@ extension/contract.rs: type WeakAgentRuntime
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_active
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_changes
 extension/endpoint_resolver.rs: trait EndpointResolver
+extension/env.rs: field struct ExtensionEnv::config
+extension/env.rs: field struct ExtensionEnv::endpoints
+extension/env.rs: field struct ExtensionEnv::registry
+extension/env.rs: struct ExtensionEnv
+extension/env.rs: type ExtensionFactory
 extension/error.rs: enum ExtensionError
 extension/error.rs: enum InstallError
 extension/error.rs: fn impl ExtensionError::from_source
@@ -927,6 +924,7 @@ extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
 extension/mod.rs: use endpoint_resolver::EndpointResolver
+extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory}
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
@@ -936,6 +934,7 @@ extension/mod.rs: use model_source::{ModelSource, SourcedModel}
 extension/mod.rs: use ports::{Ports, PortsMut}
 extension/mod.rs: use report::ReportParts
 extension/mod.rs: use router::{
+extension/mod.rs: use schedule_control::{ScheduleAction, ScheduleControl}
 extension/mod.rs: use session_host::{HostedSession, SessionHost}
 extension/mod.rs: use session_placement::{
 extension/mod.rs: use session_tools::SessionTools
@@ -973,6 +972,7 @@ extension/ports.rs: fn impl Ports::member_installers
 extension/ports.rs: fn impl Ports::model_selection
 extension/ports.rs: fn impl Ports::model_sources
 extension/ports.rs: fn impl Ports::provides
+extension/ports.rs: fn impl Ports::schedule_control
 extension/ports.rs: fn impl Ports::session_hosts
 extension/ports.rs: fn impl Ports::session_placement
 extension/ports.rs: fn impl Ports::session_tools
@@ -980,6 +980,7 @@ extension/ports.rs: fn impl PortsMut<'_>::endpoint_resolver
 extension/ports.rs: fn impl PortsMut<'_>::member_installer
 extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
+extension/ports.rs: fn impl PortsMut<'_>::schedule_control
 extension/ports.rs: fn impl PortsMut<'_>::session_host
 extension/ports.rs: fn impl PortsMut<'_>::session_placement
 extension/ports.rs: fn impl PortsMut<'_>::session_tools
@@ -1028,6 +1029,16 @@ extension/runtime.rs: fn impl LocalAgentHandle::ports
 extension/runtime.rs: fn impl LocalAgentHandle::raise
 extension/runtime.rs: fn impl LocalAgentHandle::start_extensions
 extension/runtime.rs: fn impl LocalAgentHandle::stop_extensions
+extension/schedule_control.rs: enum ScheduleAction
+extension/schedule_control.rs: fn trait ScheduleControl::add
+extension/schedule_control.rs: fn trait ScheduleControl::apply
+extension/schedule_control.rs: fn trait ScheduleControl::available
+extension/schedule_control.rs: fn trait ScheduleControl::delete
+extension/schedule_control.rs: fn trait ScheduleControl::list
+extension/schedule_control.rs: fn trait ScheduleControl::pause
+extension/schedule_control.rs: fn trait ScheduleControl::resume
+extension/schedule_control.rs: fn trait ScheduleControl::trigger
+extension/schedule_control.rs: trait ScheduleControl
 extension/session_host.rs: field struct HostedSession::agent_id
 extension/session_host.rs: field struct HostedSession::profile_id
 extension/session_host.rs: field struct HostedSession::runtime

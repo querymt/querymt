@@ -167,8 +167,6 @@ pub struct AgentConfig {
     pub session_mcp_attachment_source: Arc<dyn SessionMcpAttachmentSource>,
 
     // ── Scheduling & Knowledge (optional) ─────────────────────────
-    /// Schedule repository for the scheduler actor.
-    pub schedule_repository: Option<Arc<dyn crate::session::repository::ScheduleRepository>>,
     /// Knowledge store for the knowledge tools.
     pub knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
     /// Per-session todo lists for the `todowrite` / `todoread` tools.
