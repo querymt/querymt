@@ -604,11 +604,14 @@ impl HitMarker {
     }
 }
 
-/// The search heading: the pattern (or symbols), the options the row does not
-/// show as chips, and "Copy pattern". `None` without a pattern.
-fn search_heading(call: &ToolCall, rc: &RenderCtx) -> Option<Div> {
-    let p = &rc.p;
-    let input = call.input.as_ref()?;
+/// What a search asked for besides what its row shows (the pattern and the
+/// searched path): the pattern (or symbols) for "Copy pattern", and the
+/// options as words for the footer (include glob, file type, literal, ignore
+/// case, word, context lines, `max N`).
+pub(super) fn search_options(call: &ToolCall) -> (Option<String>, Vec<String>) {
+    let Some(input) = call.input.as_ref() else {
+        return (None, Vec::new());
+    };
     let s = |key: &str| {
         input
             .get(key)
@@ -627,7 +630,7 @@ fn search_heading(call: &ToolCall, rc: &RenderCtx) -> Option<Div> {
                 .filter_map(serde_json::Value::as_str)
                 .collect();
             (!symbols.is_empty()).then(|| symbols.join(", "))
-        })?;
+        });
     let flag = |key: &str| {
         input
             .get(key)
@@ -640,76 +643,28 @@ fn search_heading(call: &ToolCall, rc: &RenderCtx) -> Option<Div> {
             .and_then(serde_json::Value::as_u64)
             .filter(|n| *n > 0)
     };
-    let mut chips: Vec<Div> = Vec::new();
-    if let Some(path) = s("path") {
-        let path = workspace_relative(path, &rc.cwd);
-        if path != "." && path != "./" {
-            chips.push(kit::icon_chip(IconName::Folder, path, p));
-        }
-    }
-    if let Some(include) = s("include") {
-        chips.push(kit::icon_chip(IconName::FileCode, include.to_owned(), p));
-    }
-    if let Some(kind) = s("file_type") {
-        chips.push(kit::chip(kind.to_owned(), p));
-    }
+    let mut options: Vec<String> = Vec::new();
+    options.extend(s("include").map(str::to_owned));
+    options.extend(s("file_type").map(str::to_owned));
     for (key, label) in [
         ("fixed_strings", "literal"),
         ("case_insensitive", "ignore case"),
         ("word_match", "word"),
     ] {
         if flag(key) {
-            chips.push(kit::chip(label, p));
+            options.push(label.to_owned());
         }
     }
+    let lines = |n: u64| if n == 1 { "line" } else { "lines" };
     match (count("before_context"), count("after_context")) {
-        (Some(b), Some(a)) if a == b => chips.push(kit::chip(format!("±{a} lines"), p)),
+        (Some(b), Some(a)) if a == b => options.push(format!("±{a} {}", lines(a))),
         (b, a) => {
-            chips.extend(b.map(|n| kit::chip(format!("−{n} lines"), p)));
-            chips.extend(a.map(|n| kit::chip(format!("+{n} lines"), p)));
+            options.extend(b.map(|n| format!("−{n} {}", lines(n))));
+            options.extend(a.map(|n| format!("+{n} {}", lines(n))));
         }
     }
-    if let Some(max) = count("max_results") {
-        chips.push(kit::chip(format!("max {max}"), p));
-    }
-    let copy = query.clone();
-    Some(card_heading(
-        "/",
-        h_flex()
-            .items_start()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .debug_selector(|| "search-pattern".into())
-                    .child(query),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap_1()
-                    .font_weight(FontWeight::NORMAL)
-                    .debug_selector(|| "search-options".into())
-                    .children(chips),
-            )
-            .child(
-                kit::icon_button(
-                    SharedString::from(format!("search-copy-pattern-{}", call.id)),
-                    IconName::Copy,
-                    "Copy pattern",
-                )
-                .xsmall()
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                }),
-            ),
-        p,
-        &rc.mono,
-        rc.mono_scale,
-    ))
+    options.extend(count("max_results").map(|max| format!("max {max}")));
+    (query, options)
 }
 
 /// `file` as the workspace shows it: the tool prints paths under the searched
@@ -752,9 +707,10 @@ pub(super) fn common_indent(texts: &[&str]) -> usize {
     })
 }
 
-/// Expanded search card, attached to its row like a shell card: the pattern
-/// and options, then one frame of hits grouped by file (shared indent
-/// removed, jumps between line numbers marked), then the tool's summary.
+/// Expanded search card, attached to its row like a shell card: one frame
+/// of hits grouped by file (shared indent removed, jumps between line
+/// numbers marked), then the tool's summary and the options. No heading: the
+/// row already names the pattern and the searched path.
 pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderCtx) -> Div {
     let p = &rc.p;
     let marker = HitMarker::of(call);
@@ -900,26 +856,48 @@ pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderC
         );
     }
     let block = flat_frame(p, &rc.mono, rc.mono_scale).child(files);
+    let (query, options) = search_options(call);
+    let mut said = search.summary.clone().unwrap_or_else(|| {
+        let n = search.files.len();
+        format!("{n} {}", if n == 1 { "file" } else { "files" })
+    });
+    for option in options {
+        said.push_str(" · ");
+        said.push_str(&option);
+    }
     let summary = div()
         .debug_selector(|| "search-summary".into())
-        .when(search.truncated, |el| el.text_color(p.warn))
-        .child(search.summary.clone().unwrap_or_else(|| {
-            let n = search.files.len();
-            format!("{n} {}", if n == 1 { "file" } else { "files" })
-        }));
+        .truncate()
+        .child(said);
+    let copy_pattern = query.map(|query| {
+        kit::icon_button(
+            SharedString::from(format!("search-copy-pattern-{}", call.id)),
+            IconName::Search,
+            "Copy pattern",
+        )
+        .xsmall()
+        .debug_selector(|| "search-copy-pattern".into())
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(query.clone())))
+        .into_any_element()
+    });
     v_flex()
         .w_full()
-        .children(search_heading(call, rc))
         .child(block)
         // The density's limit, expanded or not: `budget` only sets how many
         // hits are drawn, so "Show fewer lines" stays once open.
         .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
-        .child(attached_footer(call, summary, rc))
+        .child(attached_footer(call, summary, copy_pattern, rc))
 }
 
-/// The last line of an attached result card (search, outline): the summary
-/// and "Copy result", over a rule like the shell card's footer.
-fn attached_footer(call: &ToolCall, summary: impl IntoElement, rc: &RenderCtx) -> Div {
+/// The last line of an attached result card (search, outline): the summary,
+/// any button of the card's own (`extra`), and "Copy result", over a rule
+/// like the shell card's footer.
+fn attached_footer(
+    call: &ToolCall,
+    summary: impl IntoElement,
+    extra: Option<AnyElement>,
+    rc: &RenderCtx,
+) -> Div {
     let p = &rc.p;
     let copy = call.output().to_owned();
     h_flex()
@@ -932,6 +910,7 @@ fn attached_footer(call: &ToolCall, summary: impl IntoElement, rc: &RenderCtx) -
         .text_xs()
         .text_color(p.dim)
         .child(div().flex_1().min_w_0().child(summary))
+        .children(extra)
         .child(
             kit::icon_button(
                 SharedString::from(format!("result-copy-{}", call.id)),
@@ -1089,7 +1068,7 @@ pub(super) fn outline_attached(call: &ToolCall, outline: &OutlineView, rc: &Rend
         .child(body)
         // The density's limit over the items of the open sections.
         .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
-        .child(attached_footer(call, summary, rc))
+        .child(attached_footer(call, summary, None, rc))
 }
 
 /// An outline label as shown: without a trailing `{`.
@@ -1396,7 +1375,7 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
                 .then(|| more_lines(&call.id, total, max, rc))
                 .flatten(),
         )
-        .child(attached_footer(call, summary, rc))
+        .child(attached_footer(call, summary, None, rc))
 }
 
 /// `expanded` key of an opened `ls` folder (folders start folded).

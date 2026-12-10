@@ -9852,7 +9852,50 @@ mod tool_card_tests {
         assert!(vcx.debug_bounds("search-hits").is_some());
         assert!(vcx.debug_bounds("search-file-0").is_some());
         assert!(vcx.debug_bounds("search-file-1").is_some());
-        assert!(vcx.debug_bounds("search-summary").is_some());
+        let summary = vcx.debug_bounds("search-summary").expect("the summary");
+        // No heading: the row names the pattern and the path; the options
+        // are words in the footer.
+        assert!(vcx.debug_bounds("search-pattern").is_none());
+        assert!(vcx.debug_bounds("search-options").is_none());
+        let hits = vcx.debug_bounds("search-hits").expect("the hits");
+        assert!(
+            summary.origin.y > hits.origin.y,
+            "the footer under the hits"
+        );
+        let copy = vcx
+            .debug_bounds("search-copy-pattern")
+            .expect("Copy pattern in the footer");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        assert_eq!(copied.as_deref(), Some("foo"));
+    }
+
+    // What a search asked for besides its row's pattern and path, as words.
+    #[test]
+    fn search_options_are_words_without_the_pattern_or_path() {
+        let view = with_call(
+            "Search text",
+            "search",
+            "completed",
+            json!({ "pattern": "zoom|scale", "path": "web/ui/src/a.ts",
+                "case_insensitive": true, "before_context": 2, "after_context": 2,
+                "max_results": 15 }),
+            "src/a.ts\n3:zoom\n(1 file, 1 match)",
+        );
+        let c = view
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                super::ItemKind::Work(entries) => entries.iter().find_map(|e| match e {
+                    super::WorkEntry::Tool(call) => Some(call.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the call");
+        let (query, options) = super::tool_cards::search_options(&c);
+        assert_eq!(query.as_deref(), Some("zoom|scale"));
+        assert_eq!(options, ["ignore case", "±2 lines", "max 15"]);
     }
 
     #[gpui_kit::test]
