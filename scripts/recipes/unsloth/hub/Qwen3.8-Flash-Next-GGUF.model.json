@@ -1,0 +1,9 @@
+{
+  "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+  "sha": "f5d175de2cf7f720d45d6064019a81fcf056e986",
+  "lastModified": "2026-11-13T10:49:42.000Z",
+  "cardData": {
+    "license": "other",
+    "license_name": "qwen-community-1.0"
+  }
+}

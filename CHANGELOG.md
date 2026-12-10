@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Unsloth recipes.** The built-in catalog has 26 recipes generated from
+  Unsloth's guides for Qwen4 35B A3B, Qwen3.8 27B, Qwen3.8 Flash Next,
+  Inkling 2 Mini, GLM-5.3-Flash and DeepSeek-V4-Flash-0731: one recipe for each
+  memory tier, with a "No thinking" variant where the model has one. A recipe
+  cannot set `reasoning_effort`: it is the session's, set in the client.
+
 - **`shell` has a timeout and reports progress.** The optional `timeout_secs`
   argument (default 1800) kills a command that runs too long, with its child
   processes, and returns the output so far with `"timed_out": true`. A running

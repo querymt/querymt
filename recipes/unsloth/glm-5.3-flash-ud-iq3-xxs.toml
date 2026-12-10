@@ -1,0 +1,38 @@
+# Generated from an Unsloth model guide (https://unsloth.ai/docs) by scripts/recipes/unsloth.py.
+# Do not edit by hand; change the spec in scripts/recipes/unsloth/models and re-run the generator.
+format = 1
+id = "glm-5.3-flash-ud-iq3-xxs"
+title = "GLM-5.3-Flash UD-IQ3_XXS, 24 GB GPU + 128 GB RAM"
+source = "https://unsloth.ai/docs/models/glm-5.3-flash"
+author = "Unsloth"
+license = "MIT"
+status = "experimental"
+caveats = ["Most weights live in system RAM, so speed depends on RAM bandwidth. The RAM figures are estimates for one 24 GB GPU, not measurements."]
+
+[provider]
+factory = "llama_cpp"
+
+[model]
+ref = "hf:unsloth/GLM-5.3-Flash-GGUF:UD-IQ3_XXS/GLM-5.3-Flash-UD-IQ3_XXS-00001-of-00004.gguf"
+mmproj = "hf:unsloth/GLM-5.3-Flash-GGUF:mmproj-F16.gguf"
+revision = "a38483c8cd5df544f53d70fb281afe97369d5ab6"
+size_bytes = 121495619136
+
+[config]
+n_ctx = 65536
+temperature = 1.0
+top_p = 0.95
+max_tokens = 16384
+fit_margin_mib = 2816
+
+[[variant]]
+id = "deepswe"
+name = "DeepSWE sampling"
+
+[variant.config]
+temperature = 0.95
+top_p = 1.0
+
+[requires]
+vram_gb = 24
+ram_gb = 128

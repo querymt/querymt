@@ -1,0 +1,218 @@
+[
+  {
+    "path": ".gitattributes",
+    "size": 6028
+  },
+  {
+    "path": "README.md",
+    "size": 5826
+  },
+  {
+    "path": "UD-IQ1_M/DeepSeek-V4-Flash-0731-UD-IQ1_M-00001-of-00003.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-IQ1_M/DeepSeek-V4-Flash-0731-UD-IQ1_M-00002-of-00003.gguf",
+    "size": 49448084864
+  },
+  {
+    "path": "UD-IQ1_M/DeepSeek-V4-Flash-0731-UD-IQ1_M-00003-of-00003.gguf",
+    "size": 37447971424
+  },
+  {
+    "path": "UD-IQ1_S/DeepSeek-V4-Flash-0731-UD-IQ1_S-00001-of-00003.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-IQ1_S/DeepSeek-V4-Flash-0731-UD-IQ1_S-00002-of-00003.gguf",
+    "size": 49093726624
+  },
+  {
+    "path": "UD-IQ1_S/DeepSeek-V4-Flash-0731-UD-IQ1_S-00003-of-00003.gguf",
+    "size": 33440253504
+  },
+  {
+    "path": "UD-IQ2_M/DeepSeek-V4-Flash-0731-UD-IQ2_M-00001-of-00003.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-IQ2_M/DeepSeek-V4-Flash-0731-UD-IQ2_M-00002-of-00003.gguf",
+    "size": 49956780160
+  },
+  {
+    "path": "UD-IQ2_M/DeepSeek-V4-Flash-0731-UD-IQ2_M-00003-of-00003.gguf",
+    "size": 40964890464
+  },
+  {
+    "path": "UD-IQ2_XXS/DeepSeek-V4-Flash-0731-UD-IQ2_XXS-00001-of-00003.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-IQ2_XXS/DeepSeek-V4-Flash-0731-UD-IQ2_XXS-00002-of-00003.gguf",
+    "size": 49890588800
+  },
+  {
+    "path": "UD-IQ2_XXS/DeepSeek-V4-Flash-0731-UD-IQ2_XXS-00003-of-00003.gguf",
+    "size": 40964890464
+  },
+  {
+    "path": "UD-IQ3_S/DeepSeek-V4-Flash-0731-UD-IQ3_S-00001-of-00004.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-IQ3_S/DeepSeek-V4-Flash-0731-UD-IQ3_S-00002-of-00004.gguf",
+    "size": 48999127776
+  },
+  {
+    "path": "UD-IQ3_S/DeepSeek-V4-Flash-0731-UD-IQ3_S-00003-of-00004.gguf",
+    "size": 49649654880
+  },
+  {
+    "path": "UD-IQ3_S/DeepSeek-V4-Flash-0731-UD-IQ3_S-00004-of-00004.gguf",
+    "size": 17415299392
+  },
+  {
+    "path": "UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00001-of-00004.gguf",
+    "size": 5257696
+  },
+  {
+    "path": "UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00002-of-00004.gguf",
+    "size": 49910532416
+  },
+  {
+    "path": "UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00003-of-00004.gguf",
+    "size": 49257859456
+  },
+  {
+    "path": "UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00004-of-00004.gguf",
+    "size": 5034198464
+  },
+  {
+    "path": "UD-IQ4_NL/DeepSeek-V4-Flash-0731-UD-IQ4_NL-00001-of-00004.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-IQ4_NL/DeepSeek-V4-Flash-0731-UD-IQ4_NL-00002-of-00004.gguf",
+    "size": 49431060672
+  },
+  {
+    "path": "UD-IQ4_NL/DeepSeek-V4-Flash-0731-UD-IQ4_NL-00003-of-00004.gguf",
+    "size": 49605340544
+  },
+  {
+    "path": "UD-IQ4_NL/DeepSeek-V4-Flash-0731-UD-IQ4_NL-00004-of-00004.gguf",
+    "size": 37620787776
+  },
+  {
+    "path": "UD-IQ4_XS/DeepSeek-V4-Flash-0731-UD-IQ4_XS-00001-of-00004.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-IQ4_XS/DeepSeek-V4-Flash-0731-UD-IQ4_XS-00002-of-00004.gguf",
+    "size": 49431060672
+  },
+  {
+    "path": "UD-IQ4_XS/DeepSeek-V4-Flash-0731-UD-IQ4_XS-00003-of-00004.gguf",
+    "size": 49605340544
+  },
+  {
+    "path": "UD-IQ4_XS/DeepSeek-V4-Flash-0731-UD-IQ4_XS-00004-of-00004.gguf",
+    "size": 37620787776
+  },
+  {
+    "path": "UD-Q2_K_XL/DeepSeek-V4-Flash-0731-UD-Q2_K_XL-00001-of-00003.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-Q2_K_XL/DeepSeek-V4-Flash-0731-UD-Q2_K_XL-00002-of-00003.gguf",
+    "size": 49437013568
+  },
+  {
+    "path": "UD-Q2_K_XL/DeepSeek-V4-Flash-0731-UD-Q2_K_XL-00003-of-00003.gguf",
+    "size": 47390237120
+  },
+  {
+    "path": "UD-Q3_K_M/DeepSeek-V4-Flash-0731-UD-Q3_K_M-00001-of-00004.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-Q3_K_M/DeepSeek-V4-Flash-0731-UD-Q3_K_M-00002-of-00004.gguf",
+    "size": 49222528448
+  },
+  {
+    "path": "UD-Q3_K_M/DeepSeek-V4-Flash-0731-UD-Q3_K_M-00003-of-00004.gguf",
+    "size": 49533038144
+  },
+  {
+    "path": "UD-Q3_K_M/DeepSeek-V4-Flash-0731-UD-Q3_K_M-00004-of-00004.gguf",
+    "size": 29317659776
+  },
+  {
+    "path": "UD-Q3_K_XL/DeepSeek-V4-Flash-0731-UD-Q3_K_XL-00001-of-00004.gguf",
+    "size": 5257664
+  },
+  {
+    "path": "UD-Q3_K_XL/DeepSeek-V4-Flash-0731-UD-Q3_K_XL-00002-of-00004.gguf",
+    "size": 49350774208
+  },
+  {
+    "path": "UD-Q3_K_XL/DeepSeek-V4-Flash-0731-UD-Q3_K_XL-00003-of-00004.gguf",
+    "size": 49533038144
+  },
+  {
+    "path": "UD-Q3_K_XL/DeepSeek-V4-Flash-0731-UD-Q3_K_XL-00004-of-00004.gguf",
+    "size": 29317659776
+  },
+  {
+    "path": "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00005.gguf",
+    "size": 5257408
+  },
+  {
+    "path": "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00002-of-00005.gguf",
+    "size": 48935523072
+  },
+  {
+    "path": "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00003-of-00005.gguf",
+    "size": 48980787136
+  },
+  {
+    "path": "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00004-of-00005.gguf",
+    "size": 49999168416
+  },
+  {
+    "path": "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00005-of-00005.gguf",
+    "size": 7174505088
+  },
+  {
+    "path": "UD-Q8_K_XL/DeepSeek-V4-Flash-0731-UD-Q8_K_XL-00001-of-00005.gguf",
+    "size": 5257408
+  },
+  {
+    "path": "UD-Q8_K_XL/DeepSeek-V4-Flash-0731-UD-Q8_K_XL-00002-of-00005.gguf",
+    "size": 49215492960
+  },
+  {
+    "path": "UD-Q8_K_XL/DeepSeek-V4-Flash-0731-UD-Q8_K_XL-00003-of-00005.gguf",
+    "size": 49700372160
+  },
+  {
+    "path": "UD-Q8_K_XL/DeepSeek-V4-Flash-0731-UD-Q8_K_XL-00004-of-00005.gguf",
+    "size": 49466495968
+  },
+  {
+    "path": "UD-Q8_K_XL/DeepSeek-V4-Flash-0731-UD-Q8_K_XL-00005-of-00005.gguf",
+    "size": 13481997024
+  },
+  {
+    "path": "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf",
+    "size": 10896057440
+  },
+  {
+    "path": "dspark/README.md",
+    "size": 9159
+  },
+  {
+    "path": "dspark/dspark-DeepSeek-V4-Flash-0731-BF16.gguf",
+    "size": 11314832480
+  }
+]

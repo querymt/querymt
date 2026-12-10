@@ -1,0 +1,29 @@
+# Generated from an Unsloth model guide (https://unsloth.ai/docs) by scripts/recipes/unsloth.py.
+# Do not edit by hand; change the spec in scripts/recipes/unsloth/models and re-run the generator.
+format = 1
+id = "inkling-2-mini-ud-q4-k-xl"
+title = "Inkling 2 Mini UD-Q4_K_XL, 24 GB GPU"
+source = "https://unsloth.ai/docs/models/inkling-2-mini"
+author = "Unsloth"
+license = "Apache-2.0"
+status = "experimental"
+
+[provider]
+factory = "llama_cpp"
+
+[model]
+ref = "hf:unsloth/Inkling-2-Mini-GGUF:Inkling-2-Mini-UD-Q4_K_XL.gguf"
+mmproj = "hf:unsloth/Inkling-2-Mini-GGUF:mmproj-F16.gguf"
+revision = "8078d149286eec7193795413b9e0643da6d11fa1"
+size_bytes = 18269108896
+
+[config]
+temperature = 1.0
+top_p = 1.0
+top_k = 0
+min_p = 0.0
+max_tokens = 8192
+fit_margin_mib = 2304
+
+[requires]
+vram_gb = 24

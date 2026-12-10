@@ -1,0 +1,206 @@
+[
+  {
+    "path": ".gitattributes",
+    "size": 8292
+  },
+  {
+    "path": "Inkling-2-Mini-UD-IQ1_M.gguf",
+    "size": 8024442304
+  },
+  {
+    "path": "Inkling-2-Mini-UD-IQ1_S.gguf",
+    "size": 7764293056
+  },
+  {
+    "path": "Inkling-2-Mini-UD-IQ2_XXS.gguf",
+    "size": 8486237632
+  },
+  {
+    "path": "Inkling-2-Mini-UD-IQ3_XXS.gguf",
+    "size": 11663310784
+  },
+  {
+    "path": "Inkling-2-Mini-UD-IQ4_XS.gguf",
+    "size": 15733756512
+  },
+  {
+    "path": "Inkling-2-Mini-UD-Q2_K_XL.gguf",
+    "size": 9138716608
+  },
+  {
+    "path": "Inkling-2-Mini-UD-Q3_K_XL.gguf",
+    "size": 13631779296
+  },
+  {
+    "path": "Inkling-2-Mini-UD-Q4_K_M.gguf",
+    "size": 16610544608
+  },
+  {
+    "path": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
+    "size": 17629760736
+  },
+  {
+    "path": "Inkling-2-Mini-UD-Q8_K_XL.gguf",
+    "size": 22867452896
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-IQ1_M.gguf_file",
+    "size": 8024442304
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-IQ1_S.gguf_file",
+    "size": 7764293056
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-IQ2_XXS.gguf_file",
+    "size": 8486237632
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-IQ3_XXS.gguf_file",
+    "size": 11663310784
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-IQ4_XS.gguf_file",
+    "size": 15733756512
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-Q2_K_XL.gguf_file",
+    "size": 9138716608
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-Q3_K_XL.gguf_file",
+    "size": 13631779296
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-Q4_K_M.gguf_file",
+    "size": 16610544608
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-Q4_K_XL.gguf_file",
+    "size": 17629760736
+  },
+  {
+    "path": "Mainline_Support/Inkling-2-Mini-UD-Q8_K_XL.gguf_file",
+    "size": 22867452896
+  },
+  {
+    "path": "Mainline_Support/README.md",
+    "size": 5733
+  },
+  {
+    "path": "Mainline_Support/dspark-Inkling-2-Mini-Q8_0.gguf_file",
+    "size": 503889952
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-IQ1_M.gguf_file",
+    "size": 8024441024
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-IQ1_S.gguf_file",
+    "size": 7764291776
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-IQ2_XXS.gguf_file",
+    "size": 8486236352
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-IQ3_XXS.gguf_file",
+    "size": 11663309504
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-IQ4_XS.gguf_file",
+    "size": 15733755232
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-Q2_K_XL.gguf_file",
+    "size": 9138715328
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-Q3_K_XL.gguf_file",
+    "size": 13631778016
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-Q4_K_M.gguf_file",
+    "size": 16610543328
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-Q4_K_XL.gguf_file",
+    "size": 17629759456
+  },
+  {
+    "path": "Old_Support/Inkling-2-Mini-UD-Q8_K_XL.gguf_file",
+    "size": 22867451616
+  },
+  {
+    "path": "Old_Support/dspark-Inkling-2-Mini-BF16.gguf_file",
+    "size": 647792800
+  },
+  {
+    "path": "Old_Support/dspark-Inkling-2-Mini-Q8_0.gguf_file",
+    "size": 402278560
+  },
+  {
+    "path": "Old_Support/mmproj-BF16.gguf_file",
+    "size": 641805760
+  },
+  {
+    "path": "Old_Support/mmproj-F16.gguf_file",
+    "size": 639348160
+  },
+  {
+    "path": "Old_Support/mmproj-F32.gguf_file",
+    "size": 1273048512
+  },
+  {
+    "path": "README.md",
+    "size": 56469
+  },
+  {
+    "path": "assets/size_vs_kld.png",
+    "size": 273844
+  },
+  {
+    "path": "assets/size_vs_top1.png",
+    "size": 275713
+  },
+  {
+    "path": "dspark-Inkling-2-Mini-Q8_0.gguf",
+    "size": 503889952
+  },
+  {
+    "path": "dspark-Inkling-2-Mini-Q8_0_Old.gguf",
+    "size": 402278560
+  },
+  {
+    "path": "dspark/README.md",
+    "size": 4144
+  },
+  {
+    "path": "dspark/dspark-Inkling-2-Mini-BF16-mainline.gguf_file",
+    "size": 749371936
+  },
+  {
+    "path": "dspark/dspark-Inkling-2-Mini-BF16.gguf",
+    "size": 647792800
+  },
+  {
+    "path": "imatrix_unsloth.gguf_file",
+    "size": 45380640
+  },
+  {
+    "path": "mmproj-BF16.gguf",
+    "size": 641805760
+  },
+  {
+    "path": "mmproj-F16.gguf",
+    "size": 639348160
+  },
+  {
+    "path": "mmproj-F32.gguf",
+    "size": 1273048512
+  },
+  {
+    "path": "unsloth_alternates.json",
+    "size": 1339
+  }
+]

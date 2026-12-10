@@ -79,7 +79,7 @@ Measured results are shown with the recipe and never change how it runs.
 `[config]` (table, default empty) accepts exactly these keys, with the `llama_cpp` provider's types and meanings:
 
 - **Sampling:** `temperature`, `top_p`, `min_p`, `top_k`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`, `penalty_last_n`, `max_tokens`.
-- **Reasoning:** `enable_thinking`, `preserve_reasoning`, `thinking_budget`.
+- **Reasoning:** `enable_thinking`, `preserve_reasoning`, `thinking_budget`. Not `reasoning_effort`: that is the session's, set in the client for any model, and it replaces a recipe's value, so a recipe is refused when it sets it.
 - **Context and cache:** `n_ctx`, `n_batch`, `n_ubatch`, `flash_attention`, `kv_cache_type_k`, `kv_cache_type_v`, `swa_full`.
 - **Load:** `n_gpu_layers`, `fit`, `fit_min_ctx`, `fit_margin_mib`, `load_mode`, `lazy_mode`, `override_tensor`, `moe_cache_mib`, `moe_cache_cpu_share`, `mmproj_use_gpu`.
 - **Speculative decoding:** `speculative` (table) with `type`, `n_max`, `n_min`, `p_min`. The draft model is `model.draft`, never `speculative.model`.
@@ -310,6 +310,16 @@ qmt recipes pack recipes/ -o recipes/catalog.json --name querymt
 ```
 
 The converter rewrites `recipes/club-3090/` (files of entries that are no longer converted are removed), so keep hand-written recipes outside that folder. Review the diff like any other change, update the commit in `recipes/NOTICE`, and run `cargo nextest run -p querymt-recipes -E 'test(/repository_catalog_is_current/)'`: it fails when a recipe was edited and `recipes/catalog.json` was not rebuilt.
+
+**The Unsloth recipes.** The recipes in `recipes/unsloth/` are generated from the model guides of [Unsloth](https://unsloth.ai/docs/models) by `scripts/recipes/unsloth.py`: one recipe for each memory tier of a guide (a quant, and the GPU memory and RAM it needs), with the guide's sampler settings, a "No thinking" variant and reasoning-effort variants where the model has them. A spec for each model is in `scripts/recipes/unsloth/models/`; it holds what the guide says. The files, their sizes, the pinned commit and the license come from the Hugging Face repository, recorded in `scripts/recipes/unsloth/hub/` so a run is reproducible. Nothing is scraped from the guide pages. A recipe or variant that runs MTP is only generated for quants whose GGUF header lists the MTP (`nextn`) tensors; `--refresh` reads the header of each such file (a range request, no download) and records the answer. A model whose experts do not fit the GPU (Qwen3.8 Flash Next) keeps them in RAM with an `override_tensor` entry for the expert tensors, the same placement as `cpu_moe = true`; without it the fit cannot place the model once the engram override stops it moving layers. A recipe with a multimodal projector sets `fit_margin_mib` to the provider's default 1024 plus the projector's size plus 512 MiB for its compute buffer, rounded up to 256 MiB: the provider's fit does not measure the projector, which loads onto the GPU afterwards. The large models (GLM-5.3-Flash, DeepSeek-V4-Flash-0731) are for one 24 GB GPU plus system RAM, with a context of 64K tokens. Parts of a guide QueryMT cannot run yet (DSpark and DFlash drafters, MTP sidecar files) are left out and listed under "Waiting" in `recipes/unsloth/REPORT.md`.
+
+To change a recipe, edit the spec and regenerate; to pick up new files or a new commit, add `--refresh`:
+
+```sh
+uv run --with pyyaml python scripts/recipes/unsloth.py \
+    --out recipes/unsloth --report recipes/unsloth/REPORT.md   # add --refresh to fetch the listings again
+qmt recipes pack recipes/ -o recipes/catalog.json --name querymt
+```
 
 **Adding a hand-written recipe.** Write the recipe (`qmt recipes init` prints a first version), save it as `recipes/<id>.toml`, check it with `qmt recipes show recipes/<id>.toml`, rebuild the catalog with the `qmt recipes pack` command above and commit both files.
 

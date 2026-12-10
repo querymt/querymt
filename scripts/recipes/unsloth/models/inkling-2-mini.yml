@@ -1,0 +1,31 @@
+# Inkling 2 Mini (26B MoE, looped transformer). Source: https://unsloth.ai/docs/models/inkling-2-mini
+id: inkling-2-mini
+title: Inkling 2 Mini
+page: https://unsloth.ai/docs/models/inkling-2-mini
+repo: unsloth/Inkling-2-Mini-GGUF
+# The top-level files; Mainline_Support/ and Old_Support/ hold `.gguf_file` copies.
+mmproj: mmproj-F16.gguf
+
+config:
+  temperature: 1.0
+  top_p: 1.0
+  top_k: 0
+  min_p: 0.0
+  # Unsloth: on mainline llama.cpp a q8_0 KV cache uses more memory than f16 for this model
+  # (its banded attention is not supported for quantized types), so the KV type is left alone.
+  max_tokens: 8192
+
+# Unsloth's table (RAM + VRAM): 2-bit 10-11 GB, 3-bit 13-15 GB, 4-bit 17-18 GB, 8-bit 24 GB.
+tiers:
+  - quant: UD-Q2_K_XL
+    vram_gb: 12
+  - quant: UD-Q3_K_XL
+    vram_gb: 16
+  - quant: UD-Q4_K_XL
+    vram_gb: 24
+  - quant: UD-Q8_K_XL
+    vram_gb: 32
+
+waiting:
+  - what: DSpark drafter (dspark-Inkling-2-Mini-Q8_0.gguf)
+    reason: needs the DSpark speculative type in the llama_cpp provider (Phase 5).

@@ -1,0 +1,48 @@
+# Generated from an Unsloth model guide (https://unsloth.ai/docs) by scripts/recipes/unsloth.py.
+# Do not edit by hand; change the spec in scripts/recipes/unsloth/models and re-run the generator.
+format = 1
+id = "qwen38-flash-next-ud-q4-k-xl"
+title = "Qwen3.8 Flash Next UD-Q4_K_XL, 96 GB RAM"
+source = "https://unsloth.ai/docs/models/qwen3.8-next"
+author = "Unsloth"
+license = "qwen-community-1.0"
+status = "experimental"
+caveats = ["RAM is the quant's files without the engram table (read from SSD) plus headroom. Unsloth lists lower totals that rely on paging from SSD. The engram settings are those of the Qwen4 guide."]
+
+[provider]
+factory = "llama_cpp"
+
+[model]
+ref = "hf:unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf"
+mmproj = "hf:unsloth/Qwen3.8-Flash-Next-GGUF:mmproj-F16.gguf"
+revision = "f5d175de2cf7f720d45d6064019a81fcf056e986"
+size_bytes = 112238658778
+
+[config]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 0.0
+repeat_penalty = 1.0
+max_tokens = 16384
+load_mode = "mmap"
+lazy_mode = "on"
+override_tensor = ["per_layer_token_embd=CPU", "\\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"]
+fit_margin_mib = 2560
+
+[[variant]]
+id = "instruct"
+name = "No thinking"
+
+[variant.config]
+temperature = 0.7
+top_p = 0.8
+top_k = 20
+min_p = 0.0
+presence_penalty = 1.5
+repeat_penalty = 1.0
+enable_thinking = false
+
+[requires]
+ram_gb = 96

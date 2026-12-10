@@ -71,10 +71,6 @@ pub const SAMPLING_KEYS: &[(&str, Kind)] = &[
     ("enable_thinking", Kind::Bool),
     ("preserve_reasoning", Kind::Bool),
     ("thinking_budget", Kind::UInt),
-    (
-        "reasoning_effort",
-        Kind::Enum(&["low", "medium", "high", "max"]),
-    ),
 ];
 
 /// Context and cache options.
@@ -121,7 +117,11 @@ pub const SPECULATIVE_KEYS: &[(&str, Kind)] = &[
 /// Keys no recipe may set, whatever its provider type: the prompt, the model files (a recipe
 /// names those in `[model]`), paths and credentials, device selection, thread counts, the seed,
 /// logging and the chat template. `speculative.model` is refused the same way.
+///
+/// `reasoning_effort` is the session's: the client sets it for any model and it replaces a
+/// recipe's value when the recipe is selected, so a recipe or variant that set it would do nothing.
 pub const REFUSED_KEYS: &[&str] = &[
+    "reasoning_effort",
     "model",
     "system",
     "chat_template",
@@ -255,10 +255,13 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_effort_accepted_and_checked() {
-        let recipe = recipe_with_config("[config]\nreasoning_effort = \"high\"\n").unwrap();
-        assert_eq!(recipe.config["reasoning_effort"], "high");
-        assert!(recipe_with_config("[config]\nreasoning_effort = \"extreme\"\n").is_err());
+    fn reasoning_effort_is_the_sessions_not_a_recipes() {
+        let err = recipe_with_config("[config]\nreasoning_effort = \"high\"\n").unwrap_err();
+        assert_eq!(err.key, "config.reasoning_effort");
+        // Refused for a build's recipe too: the session's effort would replace it.
+        let options = serde_json::from_str(r#"{"reasoning_effort":"low"}"#).unwrap();
+        let err = check_options("variant[0].config", &options, true).unwrap_err();
+        assert_eq!(err.key, "variant[0].config.reasoning_effort");
     }
 
     #[test]

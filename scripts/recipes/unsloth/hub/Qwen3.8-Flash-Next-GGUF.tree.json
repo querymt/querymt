@@ -1,0 +1,310 @@
+[
+  {
+    "path": ".gitattributes",
+    "size": 9116
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00001-of-00008.gguf",
+    "size": 10946368
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00002-of-00008.gguf",
+    "size": 10447201664
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00003-of-00008.gguf",
+    "size": 102400491712
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00004-of-00008.gguf",
+    "size": 48394236672
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00005-of-00008.gguf",
+    "size": 48367899040
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00006-of-00008.gguf",
+    "size": 48615233984
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00007-of-00008.gguf",
+    "size": 48367899040
+  },
+  {
+    "path": "BF16/Qwen3.8-Flash-Next-BF16-00008-of-00008.gguf",
+    "size": 47426022016
+  },
+  {
+    "path": "MTP/README.md",
+    "size": 5906
+  },
+  {
+    "path": "MTP/mtp-Qwen3.8-Flash-Next-BF16.gguf",
+    "size": 7770760320
+  },
+  {
+    "path": "MTP/mtp-Qwen3.8-Flash-Next-Q4_K_M.gguf",
+    "size": 2786204800
+  },
+  {
+    "path": "MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
+    "size": 4137429120
+  },
+  {
+    "path": "MTP/mtp-Qwen3.8-Flash-Next-shared-BF16.gguf",
+    "size": 5227963456
+  },
+  {
+    "path": "MTP/mtp-Qwen3.8-Flash-Next-shared-Q4_K_M.gguf",
+    "size": 1907151936
+  },
+  {
+    "path": "MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "size": 2786568256
+  },
+  {
+    "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf",
+    "size": 10946624
+  },
+  {
+    "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00002-of-00006.gguf",
+    "size": 682434912
+  },
+  {
+    "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00003-of-00006.gguf",
+    "size": 54400261312
+  },
+  {
+    "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00004-of-00006.gguf",
+    "size": 49446841216
+  },
+  {
+    "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00005-of-00006.gguf",
+    "size": 49668930400
+  },
+  {
+    "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00006-of-00006.gguf",
+    "size": 34015618784
+  },
+  {
+    "path": "README.md",
+    "size": 60460
+  },
+  {
+    "path": "UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-00001-of-00003.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-00002-of-00003.gguf",
+    "size": 39196009888
+  },
+  {
+    "path": "UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-00003-of-00003.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-IQ1_S/Qwen3.8-Flash-Next-UD-IQ1_S-00001-of-00003.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-IQ1_S/Qwen3.8-Flash-Next-UD-IQ1_S-00002-of-00003.gguf",
+    "size": 37568095648
+  },
+  {
+    "path": "UD-IQ1_S/Qwen3.8-Flash-Next-UD-IQ1_S-00003-of-00003.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf",
+    "size": 47021008288
+  },
+  {
+    "path": "UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00002-of-00004.gguf",
+    "size": 49946027488
+  },
+  {
+    "path": "UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00003-of-00004.gguf",
+    "size": 4869325888
+  },
+  {
+    "path": "UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00004-of-00004.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00004.gguf",
+    "size": 49604491008
+  },
+  {
+    "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf",
+    "size": 15256783680
+  },
+  {
+    "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00001-of-00003.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00002-of-00003.gguf",
+    "size": 41738806688
+  },
+  {
+    "path": "UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00003-of-00003.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00001-of-00004.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00002-of-00004.gguf",
+    "size": 49732486272
+  },
+  {
+    "path": "UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00003-of-00004.gguf",
+    "size": 1037181344
+  },
+  {
+    "path": "UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00004-of-00004.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00004.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00002-of-00004.gguf",
+    "size": 49742117248
+  },
+  {
+    "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00003-of-00004.gguf",
+    "size": 10911746208
+  },
+  {
+    "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00004-of-00004.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf",
+    "size": 49720539552
+  },
+  {
+    "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf",
+    "size": 32803030176
+  },
+  {
+    "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf",
+    "size": 28800138432
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00001-of-00006.gguf",
+    "size": 10946618
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00002-of-00006.gguf",
+    "size": 682434912
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00003-of-00006.gguf",
+    "size": 54400261312
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00004-of-00006.gguf",
+    "size": 49990245824
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00005-of-00006.gguf",
+    "size": 49882416192
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00006-of-00006.gguf",
+    "size": 3320101792
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf",
+    "size": 10946624
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00002-of-00006.gguf",
+    "size": 682434912
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00003-of-00006.gguf",
+    "size": 54400261312
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00004-of-00006.gguf",
+    "size": 49814108512
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00005-of-00006.gguf",
+    "size": 49419317344
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00006-of-00006.gguf",
+    "size": 14838313984
+  },
+  {
+    "path": "engram/Qwen3.8-Flash-Next-engram-BF16.gguf_file",
+    "size": 102400491712
+  },
+  {
+    "path": "engram/Qwen3.8-Flash-Next-engram-IQ4_NL.gguf_file",
+    "size": 28800138432
+  },
+  {
+    "path": "engram/Qwen3.8-Flash-Next-engram-Q5_1.gguf_file",
+    "size": 38400184512
+  },
+  {
+    "path": "engram/Qwen3.8-Flash-Next-engram-Q8_0.gguf_file",
+    "size": 54400261312
+  },
+  {
+    "path": "engram/README.md",
+    "size": 5097
+  },
+  {
+    "path": "engram/set_split.py",
+    "size": 350
+  },
+  {
+    "path": "imatrix_unsloth.gguf_file",
+    "size": 580038720
+  },
+  {
+    "path": "mmproj-BF16.gguf",
+    "size": 907542944
+  },
+  {
+    "path": "mmproj-F16.gguf",
+    "size": 904004000
+  },
+  {
+    "path": "mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
+    "size": 4137429120
+  }
+]
