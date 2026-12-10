@@ -18,7 +18,6 @@ workspace = true
 
 ### BEGIN HAKARI SECTION
 [dependencies]
-aead = { version = "0.5", default-features = false, features = ["alloc"] }
 agent-client-protocol-schema = { version = "1", default-features = false, features = ["schemars", "unstable"] }
 aho-corasick = { version = "1" }
 allocator-api2 = { version = "0.2" }
@@ -29,7 +28,7 @@ base16ct = { version = "1", default-features = false, features = ["alloc"] }
 bstr = { version = "1" }
 bytemuck = { version = "1", default-features = false, features = ["extern_crate_alloc"] }
 chrono = { version = "0.4", features = ["serde"] }
-cipher-9fbad63c4bcf4a8f = { package = "cipher", version = "0.4", default-features = false, features = ["zeroize"] }
+cipher = { version = "0.5", default-features = false, features = ["block-padding", "stream-wrapper"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_builder = { version = "4", default-features = false, features = ["color", "env", "help", "std", "suggestions", "usage"] }
 const-oid = { version = "0.10", default-features = false, features = ["db"] }
@@ -74,7 +73,7 @@ hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features
 hex = { version = "0.4" }
 hmac = { version = "0.12", default-features = false, features = ["reset"] }
 httparse = { version = "1" }
-hybrid-array = { version = "0.4", default-features = false, features = ["alloc", "subtle", "zeroize"] }
+hybrid-array = { version = "0.4", default-features = false, features = ["alloc", "ctutils", "extra-sizes", "subtle", "zeroize"] }
 hyper = { version = "1", features = ["full"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "server", "service"] }
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
@@ -82,6 +81,7 @@ icu_provider = { version = "2", default-features = false, features = ["alloc", "
 id-arena = { version = "2", features = ["rayon"] }
 idna = { version = "1" }
 indexmap = { version = "2", features = ["serde"] }
+inout = { version = "0.2", default-features = false, features = ["block-padding"] }
 iroh = { version = "1", default-features = false, features = ["metrics", "tls-ring"] }
 iroh-metrics = { version = "1", default-features = false, features = ["service"] }
 iroh-relay = { version = "1", default-features = false, features = ["server"] }
@@ -96,8 +96,8 @@ log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
 mime_guess = { version = "2" }
 moka = { version = "0.12", features = ["future", "sync"] }
-noq = { version = "1", default-features = false, features = ["platform-verifier", "ring", "runtime-tokio", "rustls"] }
-noq-proto = { version = "1", default-features = false, features = ["platform-verifier", "ring", "rustls"] }
+noq = { version = "1", default-features = false, features = ["platform-verifier", "ring-ml-kem", "runtime-tokio"] }
+noq-proto = { version = "1", default-features = false, features = ["platform-verifier", "ring-ml-kem"] }
 num-bigint = { version = "0.4" }
 num-integer = { version = "0.1", default-features = false, features = ["i128", "std"] }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
@@ -154,6 +154,7 @@ spki = { version = "0.8", default-features = false, features = ["pem", "std"] }
 stable_deref_trait = { version = "1" }
 subtle = { version = "2", features = ["const-generics"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
+tempfile = { version = "3" }
 thiserror = { version = "2" }
 time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing", "serde"] }
 tinystr = { version = "0.8", default-features = false, features = ["alloc", "zerovec"] }
@@ -212,7 +213,7 @@ getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-f
 gimli = { version = "0.33", default-features = false, features = ["read", "std", "write"] }
 hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17", features = ["serde"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
-hybrid-array = { version = "0.4", default-features = false, features = ["alloc", "subtle", "zeroize"] }
+hybrid-array = { version = "0.4", default-features = false, features = ["alloc", "ctutils", "extra-sizes", "subtle", "zeroize"] }
 id-arena = { version = "2", features = ["rayon"] }
 indexmap = { version = "2", features = ["serde"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
@@ -244,6 +245,7 @@ stable_deref_trait = { version = "1" }
 subtle = { version = "2", features = ["const-generics"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
+tempfile = { version = "3" }
 thiserror = { version = "2" }
 time-macros = { version = "0.2", default-features = false, features = ["formatting", "parsing", "serde"] }
 toml = { version = "0.9" }
@@ -282,6 +284,7 @@ tower-http = { version = "0.6", default-features = false, features = ["decompres
 [target.aarch64-apple-darwin.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 errno = { version = "0.3" }
+getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
 portable-atomic = { version = "1", features = ["serde"] }
@@ -292,7 +295,7 @@ siphasher = { version = "1" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 byteorder = { version = "1" }
 cbc = { version = "0.2", features = ["alloc"] }
-cipher-d8f496e17d97b5cb = { package = "cipher", version = "0.5", default-features = false, features = ["alloc", "block-padding", "stream-wrapper"] }
+cipher = { version = "0.5", default-features = false, features = ["alloc"] }
 crossbeam-utils = { version = "0.8" }
 event-listener-strategy = { version = "0.5" }
 hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "http2", "ring", "tls12", "webpki-tokio"] }
@@ -317,6 +320,7 @@ tower-http = { version = "0.6", default-features = false, features = ["decompres
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 crossbeam-utils = { version = "0.8" }
+getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "xdp"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }

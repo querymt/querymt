@@ -15656,7 +15656,6 @@ dependencies = [
 name = "querymt-workspace-hack"
 version = "0.1.0"
 dependencies = [
- "aead 0.5.2",
  "agent-client-protocol-schema",
  "aho-corasick",
  "allocator-api2",
@@ -15671,7 +15670,6 @@ dependencies = [
  "cbc 0.2.1",
  "cc",
  "chrono",
- "cipher 0.4.4",
  "cipher 0.5.2",
  "clap",
  "clap_builder",
@@ -15731,6 +15729,7 @@ dependencies = [
  "id-arena",
  "idna",
  "indexmap 2.14.2",
+ "inout 0.2.4",
  "iroh",
  "iroh-metrics",
  "iroh-relay",
@@ -15815,6 +15814,7 @@ dependencies = [
  "subtle",
  "syn 2.0.119",
  "syn 3.0.10",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "time-macros",
