@@ -180,6 +180,12 @@ Earlier GPUI test builds: the deb and the Windows installer replace them, and on
 
 Every release also publishes a `release.json` (`version`, `channel`, `commit`, `published_at`).
 
+Every file in a release (stable and nightly) also has a signed [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds). To check a download was built by this repository's release workflow:
+
+```sh
+gh attestation verify <downloaded-file> --repo querymt/querymt
+```
+
 A `vX.Y.Z` tag must match the workspace version. If it is not below the published nightly, its commit must also contain the nightly's commit, otherwise the release fails.
 
 Helper scripts and their tests are in `scripts/release/`.

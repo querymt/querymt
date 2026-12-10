@@ -87,6 +87,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write      # keyless Sigstore signing of the attestation
+      attestations: write  # store the attestation on the repository
     # Runs replace the same rolling `nightly` release; never overlap.
     concurrency:
       group: nightly-release
@@ -132,6 +134,16 @@ jobs:
           QMT_UPDATE_SIGNING_KEY: ${{ secrets.QMT_UPDATE_SIGNING_KEY }}
         run: |
           scripts/release/sign-release-json.sh artifacts/release.json "$QMT_VERSION" nightly
+
+      # Build provenance for everything the release publishes: a Sigstore-signed
+      # statement that these exact files were built by this workflow at this
+      # commit. Independent of the update key; QueryMT Desktop does not read it.
+      # Check a download with:
+      #   gh attestation verify <file> --repo querymt/querymt
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: 'artifacts/*'
 
       # The rolling release is replaced in three steps so the time without a
       # `nightly` release is a few seconds instead of the whole upload:

@@ -107,6 +107,11 @@ equal the verified manifest's entry for `platform_key()` (`darwin-aarch64`,
 (`scripts/release/write-release-json.sh` and `scripts/release/sign-release-json.sh`, under the
 repository root's `scripts/`; secret `QMT_UPDATE_SIGNING_KEY`; `.github/workflows/nightly.yml`, `release.yml`).
 
+The same workflows also publish a GitHub build provenance attestation (`actions/attest`, keyless
+Sigstore) over every release file. The app does **not** read it: trust in the app is the
+minisign signature and the installer digest above. The attestation is for users and packagers
+(`gh attestation verify <file> --repo querymt/querymt`).
+
 ## Installing
 
 - `install_kind.rs`: `detect_install_kind(&InstallProbe)` is a pure function of facts read
