@@ -17,6 +17,23 @@
   delegation watchdog no longer cancels a delegate for a long quiet command,
   such as a test run piped through `tail`.
 
+### Fixed
+
+- **llama.cpp: a model that does not fit explains itself.** When the memory fit finds no
+  allocation, the model loads with every layer on the device. For a model larger than the
+  device that fails with "null result from llama cpp"; the error now says the fit found
+  nothing and suggests `cpu_moe = true` (or `n_cpu_moe`), `n_gpu_layers`, `fit_min_ctx` or
+  `fit_margin_mib`.
+
+- **llama.cpp: reasoning effort reaches more chat templates.** The effort set in
+  the client was ignored (with a warning in the log) for templates whose levels
+  are not low, medium, (high,) xhigh, such as Qwen4 (low, high, xhigh), GLM-5.3
+  (low, high, max) and DeepSeek-V4 (high, max). The provider now reads the
+  levels a template names and uses the effort's own level, else the next higher
+  one: Medium is `high` on Qwen4, GLM and DeepSeek, Low is `high` on DeepSeek,
+  Max is `max` on GLM and DeepSeek. A template that names both `xhigh` and
+  `max` still gets `xhigh` for Max.
+
 ### Changed
 
 - **The llama.cpp provider reuses its context between requests.** One context

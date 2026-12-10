@@ -182,6 +182,9 @@ pub(crate) struct TargetParams {
     /// Whether a fit ran and set `params`: not when none was configured, it was skipped, or it
     /// found no allocation.
     pub fit_applied: bool,
+    /// Whether a fit ran and found no allocation, so `params` are the unfitted ones and the
+    /// model may not fit the device: a failed load is then explained by it.
+    pub fit_failed: bool,
 }
 
 impl TargetParams {
@@ -191,6 +194,15 @@ impl TargetParams {
             params,
             fitted_n_ctx: None,
             fit_applied: false,
+            fit_failed: false,
+        }
+    }
+
+    /// Unfitted params after a fit that found no allocation.
+    fn fit_found_nothing(params: std::pin::Pin<Box<LlamaModelParams>>) -> Self {
+        Self {
+            fit_failed: true,
+            ..Self::unfitted(params)
         }
     }
 }
@@ -477,6 +489,27 @@ fn fit_failure_warning(n_ctx_min: u32, has_overrides: bool) -> String {
     }
 }
 
+/// The error of a target load that followed a fit which found no allocation. The load used
+/// the default offload (every layer on the device), which for a model larger than the device
+/// fails with a bare "null result"; this names what happened and what to set instead.
+fn fit_failed_load_error(error: LLMError, has_overrides: bool) -> LLMError {
+    let LLMError::ProviderError(message) = error else {
+        return error;
+    };
+    let overrides = if has_overrides {
+        " The configured tensor overrides (override_tensor, cpu_moe or n_cpu_moe) stop the fit from \
+         moving layers."
+    } else {
+        ""
+    };
+    LLMError::ProviderError(format!(
+        "{message}. The memory fit found no allocation for the free device memory, so the model \
+         was loaded with every layer on the device, which it does not fit.{overrides} For a \
+         Mixture-of-Experts model keep the expert weights in RAM with `cpu_moe = true` (or \
+         `n_cpu_moe`); otherwise set `n_gpu_layers`, or lower `fit_min_ctx` or `fit_margin_mib`."
+    ))
+}
+
 /// Turn the outcome of a fit into the params to load with. A failed fit loads the unfitted
 /// params, which carry the configured overrides.
 #[cfg(feature = "common")]
@@ -503,6 +536,7 @@ fn settle_fit(
                 params,
                 fitted_n_ctx: settings.context.n_ctx.is_none().then_some(result.n_ctx),
                 fit_applied: true,
+                fit_failed: false,
             })
         }
         Err(FitError::Failure) => {
@@ -510,7 +544,7 @@ fn settle_fit(
                 "{}",
                 fit_failure_warning(settings.n_ctx_min, load.has_overrides())
             );
-            Ok(TargetParams::unfitted(unfitted()?))
+            Ok(TargetParams::fit_found_nothing(unfitted()?))
         }
         // A hard error is typically a file llama.cpp cannot read as part of the model. With
         // shards the likely cause is a set of files that do not belong together.
@@ -821,6 +855,7 @@ fn load_models(
         params,
         fitted_n_ctx,
         fit_applied,
+        fit_failed,
     } = key.target_params()?;
     let target_offload = TargetOffload {
         n_gpu_layers: params.n_gpu_layers(),
@@ -830,7 +865,14 @@ fn load_models(
         LoadFiles::File(path) => LlamaModel::load_from_file(backend, path, &params),
         LoadFiles::Splits(paths) => LlamaModel::load_from_splits(backend, &paths, &params),
     }
-    .map_err(|e| target_load_error(&e, &key.model_path, &key.shard_paths))?;
+    .map_err(|e| {
+        let error = target_load_error(&e, &key.model_path, &key.shard_paths);
+        if fit_failed {
+            fit_failed_load_error(error, target_offload.n_overrides > 0)
+        } else {
+            error
+        }
+    })?;
     let (model, loras) = LoraSet::load(target, &key.lora_paths)?;
     let loras = Arc::new(loras);
     let mtp_model = match key.mtp_model_path.as_deref() {
@@ -3125,6 +3167,29 @@ mod tests {
             "no context size from a failed fit"
         );
         assert!(!target.fit_applied, "a failed fit is not an applied fit");
+        assert!(target.fit_failed, "a failed fit is recorded");
+        let error = super::fit_failed_load_error(
+            querymt::error::LLMError::ProviderError("null result from llama cpp".into()),
+            true,
+        )
+        .to_string();
+        assert!(error.contains("null result from llama cpp"), "{error}");
+        assert!(error.contains("cpu_moe = true"), "{error}");
+        assert!(error.contains("stop the fit from moving layers"), "{error}");
+        let plain = super::fit_failed_load_error(
+            querymt::error::LLMError::ProviderError("null result from llama cpp".into()),
+            false,
+        )
+        .to_string();
+        assert!(!plain.contains("tensor overrides"), "{plain}");
+        // An error that is not a provider message is passed through.
+        assert!(matches!(
+            super::fit_failed_load_error(
+                querymt::error::LLMError::InvalidRequest("x".into()),
+                true
+            ),
+            querymt::error::LLMError::InvalidRequest(_)
+        ));
         assert_eq!(
             target.params.tensor_buft_override_patterns(),
             vec!["per_layer_token_embd".to_owned()],
