@@ -150,6 +150,31 @@ impl HighlightedLines {
         if raw.is_empty() {
             return div().child(" ").into_any_element();
         }
+        let mut runs = self.runs_of(&range);
+        if let (Some(bg), false) = (mark_bg, marks.is_empty()) {
+            runs = overlay(runs, marks, bg, raw.len());
+        }
+        styled(raw, runs)
+    }
+
+    /// Line `ix` cut at byte `at` into the part before it and the part from
+    /// it, each in its colours: a line whose wrapped rows continue under `at`
+    /// (a hanging indent). `None` when `at` is not inside the line.
+    pub fn line_parts(&self, ix: usize, at: usize) -> Option<(AnyElement, AnyElement)> {
+        let range = self.lines.get(ix)?.clone();
+        let raw = &self.text[range.clone()];
+        if at == 0 || at >= raw.len() || !raw.is_char_boundary(at) {
+            return None;
+        }
+        let runs = self.runs_of(&range);
+        Some((
+            styled(&raw[..at], runs_within(&runs, 0..at)),
+            styled(&raw[at..], runs_within(&runs, at..raw.len())),
+        ))
+    }
+
+    /// The coloured runs of the line at `range`, relative to its start.
+    fn runs_of(&self, range: &Range<usize>) -> Vec<(Range<usize>, HighlightStyle)> {
         let first = self.spans.partition_point(|(r, _)| r.end <= range.start);
         let mut runs: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
         for (r, style) in &self.spans[first..] {
@@ -164,39 +189,55 @@ impl HighlightedLines {
                 runs.push((s..e, *style));
             }
         }
-        if let (Some(bg), false) = (mark_bg, marks.is_empty()) {
-            runs = overlay(runs, marks, bg, raw.len());
-        }
-        if !raw.contains('\t') {
-            return StyledText::new(raw.to_string())
-                .with_highlights(runs)
-                .into_any_element();
-        }
-        // Expanding tabs shifts byte offsets: rebuild runs against the new text.
-        let mut out = String::with_capacity(raw.len() + 16);
-        let mut map = Vec::with_capacity(raw.len() + 1);
-        for (b, ch) in raw.char_indices() {
-            while map.len() < b {
-                map.push(out.len());
-            }
-            map.push(out.len());
-            if ch == '\t' {
-                out.push_str("    ")
-            } else {
-                out.push(ch)
-            }
-        }
-        while map.len() <= raw.len() {
-            map.push(out.len());
-        }
-        let runs = runs
-            .into_iter()
-            .map(|(r, s)| (map[r.start]..map[r.end], s))
-            .filter(|(r, _)| !r.is_empty());
-        StyledText::new(out)
-            .with_highlights(runs)
-            .into_any_element()
+        runs
     }
+}
+
+/// The parts of `runs` (ranges of a line) inside `within`, relative to its
+/// start: the runs of one piece of a line cut in two.
+pub(crate) fn runs_within<T: Clone>(
+    runs: &[(Range<usize>, T)],
+    within: Range<usize>,
+) -> Vec<(Range<usize>, T)> {
+    runs.iter()
+        .filter_map(|(r, style)| {
+            let (s, e) = (r.start.max(within.start), r.end.min(within.end));
+            (s < e).then(|| (s - within.start..e - within.start, style.clone()))
+        })
+        .collect()
+}
+
+/// `raw`, one line, as text in the colours of `runs`, its tabs expanded.
+fn styled(raw: &str, runs: Vec<(Range<usize>, HighlightStyle)>) -> AnyElement {
+    if !raw.contains('\t') {
+        return StyledText::new(raw.to_string())
+            .with_highlights(runs)
+            .into_any_element();
+    }
+    // Expanding tabs shifts byte offsets: rebuild runs against the new text.
+    let mut out = String::with_capacity(raw.len() + 16);
+    let mut map = Vec::with_capacity(raw.len() + 1);
+    for (b, ch) in raw.char_indices() {
+        while map.len() < b {
+            map.push(out.len());
+        }
+        map.push(out.len());
+        if ch == '\t' {
+            out.push_str("    ")
+        } else {
+            out.push(ch)
+        }
+    }
+    while map.len() <= raw.len() {
+        map.push(out.len());
+    }
+    let runs = runs
+        .into_iter()
+        .map(|(r, s)| (map[r.start]..map[r.end], s))
+        .filter(|(r, _)| !r.is_empty());
+    StyledText::new(out)
+        .with_highlights(runs)
+        .into_any_element()
 }
 
 /// `runs` (ascending, disjoint) with `bg` set under every part of them that

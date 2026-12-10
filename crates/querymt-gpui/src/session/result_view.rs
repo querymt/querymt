@@ -10,6 +10,7 @@
 use serde_json::Value;
 
 use super::ansi::StyledText;
+use super::fit::{self, Fitted};
 use super::patch::{self, TurnPatch};
 
 /// Shape detection looks no further than this many bytes; larger results
@@ -24,7 +25,7 @@ thread_local! {
 /// A tool result, shaped for the card that shows it.
 #[derive(Clone, Debug)]
 pub enum ResultView {
-    Text(StyledText),
+    Text(TextView),
     Shell(ShellView),
     Json(JsonView),
     /// A unified or Git patch, one section per file.
@@ -37,7 +38,36 @@ pub enum ResultView {
 
 impl Default for ResultView {
     fn default() -> Self {
-        ResultView::Text(StyledText::default())
+        ResultView::Text(TextView::default())
+    }
+}
+
+/// A result shown as text: terminal colours applied, the columns of
+/// tab-separated lines aligned, and where each line's wrapped rows continue.
+#[derive(Clone, Debug, Default)]
+pub struct TextView {
+    pub styled: StyledText,
+    /// One per line of `styled`: the byte offset its wrapped rows continue
+    /// under (the last column of a tab-separated row, else two characters
+    /// past its indentation), 0 for none.
+    pub hangs: Vec<usize>,
+}
+
+impl TextView {
+    /// `text` as a terminal shows it; `align`: line up its tab-separated
+    /// columns (bounded results only).
+    fn of(text: &str, align: bool) -> Self {
+        let aligned = align.then(|| fit::align_tabs(text)).flatten();
+        let styled = StyledText::parse(aligned.as_ref().map_or(text, |(t, _)| t.as_str()));
+        let hangs = (0..styled.line_count())
+            .map(|ix| {
+                aligned
+                    .as_ref()
+                    .and_then(|(_, hangs)| hangs.get(ix).copied().flatten())
+                    .unwrap_or_else(|| fit::hang_of(styled.line(ix)))
+            })
+            .collect();
+        Self { styled, hangs }
     }
 }
 
@@ -55,6 +85,9 @@ pub struct ShellView {
     /// when one was saved, or the error saving it; with discarded overflow
     /// storage it names neither and the full output is not recoverable.
     pub notes: Vec<String>,
+    /// The envelope laid out as JSON, when the tool is not the shell: a tool
+    /// without a card of its own shows its result as it came.
+    pub json: Option<Fitted>,
 }
 
 impl ShellView {
@@ -77,8 +110,8 @@ impl ShellView {
 
 #[derive(Clone, Debug)]
 pub struct JsonView {
-    /// The value, indented.
-    pub pretty: String,
+    /// The value laid out for [`fit::RESULT_WIDTH`] columns.
+    pub layout: Fitted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,13 +237,16 @@ impl ResultView {
                     .ok()
                     .map(|value| (value, ""))
             }
-            && let Some(mut shell) = shell_envelope(&value)
+            && let Some(mut envelope) = shell_envelope(&value)
         {
             let rest = rest.trim();
             if !rest.is_empty() {
-                shell.notes.push(rest.to_owned());
+                envelope.notes.push(rest.to_owned());
             }
-            return ResultView::Shell(shell);
+            if !shell {
+                envelope.json = Some(fit::json(&value, fit::RESULT_WIDTH));
+            }
+            return ResultView::Shell(envelope);
         }
         // A failed call shows its error as text, whatever the text looks
         // like; so does a shell call (kind `execute`) without the envelope:
@@ -238,7 +274,7 @@ impl ResultView {
                 return ResultView::Paths(paths);
             }
         }
-        ResultView::Text(StyledText::parse(text))
+        ResultView::Text(TextView::of(text, parse))
     }
 
     /// How many times [`ResultView::of`] ran on this thread (tests).
@@ -306,6 +342,7 @@ fn shell_envelope(value: &Value) -> Option<ShellView> {
         exit: value.get("exit_code").and_then(Value::as_i64),
         preview,
         notes,
+        json: None,
     })
 }
 
@@ -314,8 +351,9 @@ fn json_view(trimmed: &str) -> Option<JsonView> {
     if !matches!(value, Value::Object(_) | Value::Array(_)) {
         return None;
     }
-    let pretty = serde_json::to_string_pretty(&value).ok()?;
-    Some(JsonView { pretty })
+    Some(JsonView {
+        layout: fit::json(&value, fit::RESULT_WIDTH),
+    })
 }
 
 /// A scalar as shown: strings as they are, the rest as JSON.
@@ -645,6 +683,9 @@ fn looks_like_path(line: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ArgsView {
     pub rows: Vec<ArgRow>,
+    /// The input laid out as JSON for [`fit::ARGS_WIDTH`] columns; empty
+    /// without arguments.
+    pub fitted: Fitted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -686,7 +727,11 @@ impl ArgsView {
                 value: arg_value(other, &None),
             }],
         };
-        Self { rows }
+        let fitted = match input {
+            Some(value) if !rows.is_empty() => fit::json(value, fit::ARGS_WIDTH),
+            _ => Fitted::default(),
+        };
+        Self { rows, fitted }
     }
 }
 
@@ -744,7 +789,10 @@ mod tests {
         let ResultView::Json(json) = view("github__get_issue", "other", text) else {
             panic!("not JSON");
         };
-        assert!(json.pretty.contains("\n  \"title\": \"Crash\""));
+        assert_eq!(
+            json.layout.text,
+            r#"{ "number": 7, "title": "Crash", "labels": ["bug"] }"#
+        );
     }
 
     #[test]

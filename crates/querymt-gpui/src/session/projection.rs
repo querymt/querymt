@@ -1126,7 +1126,7 @@ mod tests {
         assert!(call.failed());
         assert!(matches!(
             call.view(),
-            super::super::result_view::ResultView::Text(t) if t.text == "{\"partial\": true}"
+            super::super::result_view::ResultView::Text(t) if t.styled.text == "{\"partial\": true}"
         ));
     }
 

@@ -193,14 +193,28 @@ workspace. The panel header's layout toggle and fold-all act on the state (the f
 expands all files once any is folded, and folds only when all show); a file header's
 whole row folds.
 
-**Tool cards.** A tool call without a dedicated card (MCP and other generic tools) is drawn by
-`tool_card` (`../src/ui/session_view/tool_cards.rs`) raw, as before the tool cards: a
-"Parameters" block with the input as pretty JSON, then a "Result" block ("Error" when the call
-failed) with the output as it came, a JSON result pretty-printed. Each block is a code frame cut at
-the density's line limit, with a copy button that takes the whole text. The calls with their own
-cards attach them to the row: search hits grouped by file (line gutter, match and context lines,
-language colours by path, queries marked), glob and `ls` path lists, the `index` outline, and the
-shell, read, fetch, skill and delegate cards. A patch-shaped result
+**Tool cards.** Every tool call opens as a card attached to its row, under the same header strip
+(`tool_card_frame`). The calls with their own card (`has_own_card`): search hits grouped by file
+(line gutter, match and context lines, language colours by path, queries marked), glob and `ls`
+path lists, the `index` outline, and the shell, read, fetch, skill and delegate cards. Every other
+call (MCP and other generic tools, failed calls without a card that shows errors) gets the generic
+card, `tool_card` (`../src/ui/session_view/tool_cards.rs`), built like the shell card. Its heading
+(`card_heading("›", …)`, as the shell's `$` and search's `/`) is the input laid out as JSON
+(`ArgsView::fitted`, cut at `Density::args_lines` with "… N more lines" keyed `<id>:args`) with
+"Copy parameters" (the input as pretty JSON). Then the result as it came, in a block as tall as the
+shell's (`terminal_block_h`, "Show N more lines" past `output_lines`): JSON laid out to fit
+(`JsonView::layout`; a shell envelope of a tool that is not the shell uses `ShellView::json`),
+coloured by the theme over the frame's muted base, so punctuation the theme leaves uncoloured stays
+quiet; text with terminal colours and its tab columns aligned (`TextView`). Lines wrap by default,
+each under its hang (`Fitted::hangs`, `TextView::hangs`: the line is cut there into a fixed head and
+a wrapping rest, `HighlightedLines::line_parts` / `ansi_line_parts`); `nowrap:<id>` in `expanded`
+(the footer's wrap toggle) puts each line on one row with sideways scrolling. A failed call keeps
+this order and its lines carry the shell's 2 px stderr gutter; collapsed, its row shows the error's
+first line (`error_preview`, as `shell_preview` does for a shell call). The footer has the line
+count and size, wrap and "Copy result" (the output exactly as it came). The row of a generic call
+shows that line count where an edit shows `+N -M` (`result_meta`), and its subtitle comes from the
+arguments, never the result (`tool_preview_raw`: the named keys first, then `arg_preview`, the
+first text argument, else up to three numbers and flags as `key: value`). A patch-shaped result
 (`git diff`) attaches to the header and reuses the edit card's diff view (`calls_with_diffs`,
 `DiffView` in `diff_cards`). Nothing is parsed while rendering: the shape was decided in
 `ToolCall::set_output` and the arguments in `ToolCall::set_input` (see [sessions.md](sessions.md)).

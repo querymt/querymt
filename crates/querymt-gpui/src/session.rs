@@ -19,6 +19,7 @@ pub(crate) use web_time::Instant;
 
 pub(crate) mod ansi;
 pub(crate) mod commands;
+pub(crate) mod fit;
 #[cfg(test)]
 mod golden;
 pub(crate) mod open;

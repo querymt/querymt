@@ -12,14 +12,15 @@ use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHe
 
 use super::*;
 use crate::session::ansi::{AnsiColor, AnsiStyle, StyledText};
+use crate::session::fit::Fitted;
 use crate::session::result_view::{
-    HitKind, OutlineView, PathsView, ResultView, SearchView, ShellView,
+    HitKind, OutlineView, PathsView, ResultView, SearchView, ShellView, TextView,
 };
 use crate::session::worktree_reply::{
     ChangedPath, FollowUp, MergeReply, ResultEntry, ResultReply, Status, SummaryValue, Workspace,
     WorktreeReply, short_sha,
 };
-use crate::ui::code::{HighlightedLines, language_for_path};
+use crate::ui::code::{HighlightedLines, language_for_path, runs_within};
 
 // ---------------------------------------------------------------- terminal
 
@@ -105,6 +106,31 @@ pub(super) fn ansi_line(text: &StyledText, ix: usize, p: &Palette) -> AnyElement
         .into_any_element()
 }
 
+/// Line `ix` of `text` cut at byte `at` into the part before it and the part
+/// from it, each in its colours and styles: a line whose wrapped rows
+/// continue under `at`. `None` when `at` is not inside the line.
+fn ansi_line_parts(
+    text: &StyledText,
+    ix: usize,
+    at: usize,
+    p: &Palette,
+) -> Option<(AnyElement, AnyElement)> {
+    let line = text.line(ix);
+    if at == 0 || at >= line.len() || !line.is_char_boundary(at) {
+        return None;
+    }
+    let runs = text.line_runs(ix);
+    let part = |range: Range<usize>| {
+        let styles = runs_within(&runs, range.clone())
+            .into_iter()
+            .map(|(r, style)| (r, ansi_highlight(&style, p)));
+        gpui_kit::StyledText::new(line[range].to_string())
+            .with_highlights(styles)
+            .into_any_element()
+    };
+    Some((part(0..at), part(at..line.len())))
+}
+
 // ------------------------------------------------------------------ blocks
 
 /// A framed block of text lines in the code face.
@@ -130,34 +156,6 @@ fn highlighted(
     (body, more_lines(key, lines.len(), max, rc))
 }
 
-/// `Parameters` / `Result` style header with a copy button.
-fn titled(
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    copy: String,
-    body: impl IntoElement,
-    p: &Palette,
-) -> Div {
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .justify_between()
-                .text_xs()
-                .font_semibold()
-                .text_color(p.dim)
-                .child(title.into())
-                .child(
-                    kit::icon_button(id, IconName::Copy, "Copy")
-                        .xsmall()
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                        }),
-                ),
-        )
-        .child(body)
-}
-
 /// A description list with one row per `(label, value)`.
 fn labelled(rows: Vec<(SharedString, AnyElement)>) -> DescriptionList {
     DescriptionList::horizontal()
@@ -177,80 +175,332 @@ fn mono_text(text: impl Into<SharedString>, rc: &RenderCtx) -> Div {
         .child(text.into())
 }
 
-// ---------------------------------------------------------------- dispatch
+// ----------------------------------------------------------------- generic
 
-/// Expanded content of a tool call without a dedicated card (design D2):
-/// the error first when it failed, the arguments, then the result in the
-/// view its shape got.
-/// Expanded content of a tool call without a card of its own: the raw
-/// parameters (pretty JSON) and the raw result, as before the tool cards.
-/// A JSON result is pretty-printed; any other result is the text as it came.
+/// Key of the wrap toggle of a generic card: present means its lines do not
+/// wrap. They wrap by default, each under its hang.
+pub(super) fn nowrap_key(id: &str) -> String {
+    format!("nowrap:{id}")
+}
+
+/// What a generic card shows of a result: JSON laid out to fit, or text.
+enum Shown<'a> {
+    Json(&'a Fitted),
+    Text(&'a TextView),
+}
+
+impl<'a> Shown<'a> {
+    /// `None` for a shape that has a card of its own (search hits, paths, an
+    /// outline, a patch, the shell's own envelope).
+    fn of(call: &'a ToolCall) -> Option<Self> {
+        match call.view() {
+            ResultView::Json(json) => Some(Shown::Json(&json.layout)),
+            ResultView::Shell(shell) => shell.json.as_ref().map(Shown::Json),
+            ResultView::Text(text) => Some(Shown::Text(text)),
+            _ => None,
+        }
+    }
+
+    fn line_count(&self) -> usize {
+        match self {
+            Shown::Json(fitted) => fitted.line_count(),
+            Shown::Text(text) => text.styled.line_count(),
+        }
+    }
+}
+
+/// Expanded card of a tool call without a card of its own (MCP and other
+/// generic tools), attached to its row like the shell card: the arguments
+/// head it after `›`, as a shell card's command after `$`, laid out as JSON;
+/// then the result as it came (JSON laid out to fit, text with its tab
+/// columns aligned and terminal colours); then the footer with the line
+/// count and size, wrap and "Copy result". Wrapped lines continue under
+/// their hang. A failed call keeps this order; its lines carry the shell
+/// card's stderr gutter.
 pub(super) fn tool_card(call: &ToolCall, rc: &RenderCtx) -> Div {
-    let p = &rc.p;
-    let input = call
-        .input
-        .as_ref()
-        .map(|v| serde_json::to_string_pretty(v).unwrap_or_default())
-        .unwrap_or_default();
-    let has_input = !input.is_empty() && input != "{}" && input != "null";
-    let output = match call.view() {
-        ResultView::Json(json) => json.pretty.clone(),
-        _ => call.output().to_owned(),
-    };
-    let has_output = !output.trim().is_empty();
-    v_flex()
-        .gap_2()
-        .when(has_input, |el| {
-            el.child(
-                raw_section(
-                    SharedString::from(format!("cp-in-{}", call.id)),
-                    "Parameters",
-                    input,
-                    false,
-                    rc,
-                )
-                .debug_selector(|| "tool-args".into()),
-            )
-        })
-        .when(has_output, |el| {
-            el.child(
-                raw_section(
-                    SharedString::from(format!("cp-out-{}", call.id)),
-                    if call.failed() { "Error" } else { "Result" },
-                    output,
-                    call.failed(),
-                    rc,
-                )
-                .debug_selector(|| "tool-raw-result".into()),
-            )
-        })
-        .when(!has_input && !has_output, |el| {
-            el.child(div().text_xs().text_color(p.dim).child(if call.running() {
+    let body = v_flex().w_full().children(args_heading(call, rc));
+    if call.output().trim().is_empty() {
+        return body.child(flat_note(
+            if call.running() {
                 "Running…"
             } else {
                 "No output."
-            }))
-        })
+            },
+            &rc.p,
+        ));
+    }
+    body.child(result_block(call, rc))
 }
 
-/// `Parameters` / `Result` block: a title with a copy button over the raw
-/// text in a code frame, cut at the density's line limit (copy takes it all).
-fn raw_section(
-    id: impl Into<ElementId>,
-    title: &'static str,
-    text: String,
-    danger: bool,
-    rc: &RenderCtx,
-) -> Div {
+/// The heading of a generic card: `›`, the input laid out as JSON (cut at
+/// the density's argument lines) and "Copy parameters", which copies all of
+/// it. `None` without arguments.
+fn args_heading(call: &ToolCall, rc: &RenderCtx) -> Option<Div> {
+    let fitted = &call.args().fitted;
+    if fitted.is_empty() {
+        return None;
+    }
     let p = &rc.p;
-    let shown = clipped(&text, rc.density.output_lines());
-    titled(
-        id,
-        title,
-        text,
-        code_block(shown, p, &rc.mono, rc.mono_scale).when(danger, |el| el.text_color(p.danger)),
+    let id = &call.id;
+    let key = format!("{id}:args");
+    let max = rc.density.args_lines();
+    let lines = HighlightedLines::new(&fitted.text, Some("json"), &rc.syntax);
+    let shown = line_cap(&key, max, rc).min(lines.len());
+    let copy = call
+        .input
+        .as_ref()
+        .and_then(|input| serde_json::to_string_pretty(input).ok())
+        .unwrap_or_default();
+    Some(card_heading(
+        "›",
+        h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    // Punctuation the theme leaves uncoloured stays quiet.
+                    .text_color(p.muted)
+                    .debug_selector(|| "tool-args".into())
+                    .children((0..shown).map(|ix| {
+                        let hang = fitted.hangs.get(ix).copied().unwrap_or(0);
+                        hung_line(lines.line_parts(ix, hang), || lines.line(ix))
+                    }))
+                    .children(args_more(&key, lines.len(), max, rc)),
+            )
+            .child(
+                kit::icon_button(
+                    SharedString::from(format!("args-copy-{id}")),
+                    IconName::Copy,
+                    "Copy parameters",
+                )
+                .xsmall()
+                .debug_selector(|| "tool-args-copy".into())
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                }),
+            ),
         p,
+        &rc.mono,
+        rc.mono_scale,
+    ))
+}
+
+/// "… N more lines" after arguments cut at `max` lines, as one more line of
+/// them; "Show fewer lines" once they are all shown.
+fn args_more(key: &str, total: usize, max: usize, rc: &RenderCtx) -> Option<AnyElement> {
+    if total <= max {
+        return None;
+    }
+    let more = more_key(key);
+    let open = rc.expanded.contains(&more);
+    let weak = rc.weak.clone();
+    let hidden = total - max;
+    Some(
+        div()
+            .id(SharedString::from(format!("more-{key}")))
+            .debug_selector(|| "tool-args-more".into())
+            .cursor_pointer()
+            .font_weight(FontWeight::NORMAL)
+            .text_color(rc.p.dim)
+            .hover(|s| s.underline())
+            .child(if open {
+                "Show fewer lines".to_string()
+            } else {
+                format!("… {hidden} more {}", plural_lines(hidden))
+            })
+            .on_click(move |_, _, cx| toggle_expanded(&weak, more.clone(), cx))
+            .into_any_element(),
     )
+}
+
+/// A line whose wrapped rows continue under its hang: `parts` is the line
+/// cut there. Without parts, `whole` (the line as one text).
+fn hung_line(
+    parts: Option<(AnyElement, AnyElement)>,
+    whole: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    match parts {
+        Some((head, rest)) => h_flex()
+            .w_full()
+            .items_start()
+            .child(div().flex_none().child(head))
+            .child(div().flex_1().min_w_0().child(rest))
+            .into_any_element(),
+        None => whole(),
+    }
+}
+
+/// The result of a generic card: its lines in a block as tall as the shell
+/// card's, "Show N more lines" past the density's limit, then the footer.
+fn result_block(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
+    let id = &call.id;
+    let wrapped = !rc.expanded.contains(&nowrap_key(id));
+    let max = rc.density.output_lines();
+    let shown = Shown::of(call);
+    let total = shown
+        .as_ref()
+        .map_or_else(|| call.output().lines().count(), Shown::line_count);
+    let cap = line_cap(id, max, rc).min(total);
+    let lines: Vec<AnyElement> = match &shown {
+        Some(Shown::Json(fitted)) => {
+            let lines = HighlightedLines::new(&fitted.text, Some("json"), &rc.syntax);
+            (0..cap)
+                .map(|ix| {
+                    let hang = fitted.hangs.get(ix).copied().unwrap_or(0);
+                    let parts = wrapped.then(|| lines.line_parts(ix, hang)).flatten();
+                    hung_line(parts, || lines.line(ix))
+                })
+                .collect()
+        }
+        Some(Shown::Text(text)) => (0..cap)
+            .map(|ix| {
+                let hang = text.hangs.get(ix).copied().unwrap_or(0);
+                let parts = wrapped
+                    .then(|| ansi_line_parts(&text.styled, ix, hang, p))
+                    .flatten();
+                hung_line(parts, || ansi_line(&text.styled, ix, p))
+            })
+            .collect(),
+        None => call
+            .output()
+            .lines()
+            .take(cap)
+            .map(|line| div().child(line.to_owned()).into_any_element())
+            .collect(),
+    };
+    let gutter = call.failed().then(|| p.danger.opacity(0.55));
+    let rows = lines.into_iter().map(|line| {
+        h_flex()
+            .items_stretch()
+            .gap_2()
+            .child(div().flex_none().w(px(2.)).when_some(gutter, |el, color| {
+                el.bg(color).debug_selector(|| "tool-error-gutter".into())
+            }))
+            .child(
+                div()
+                    .when(wrapped, |el| el.flex_1().min_w_0())
+                    .when(!wrapped, |el| el.flex_none().whitespace_nowrap())
+                    .child(line),
+            )
+    });
+    let json = matches!(shown, Some(Shown::Json(_)));
+    let block = flat_frame(p, &rc.mono, rc.mono_scale)
+        .debug_selector(|| "tool-result".into())
+        // JSON keeps the frame's muted base, so punctuation the theme leaves
+        // uncoloured stays quiet; text reads like a terminal's.
+        .when(!json, |el| el.text_color(p.text))
+        .children(rows);
+    v_flex()
+        .w_full()
+        .child(scroll_area(
+            format!("tool-out-{id}"),
+            rc.density.terminal_block_h(),
+            if wrapped {
+                ScrollbarAxis::Vertical
+            } else {
+                ScrollbarAxis::Both
+            },
+            block,
+            rc,
+        ))
+        .children(more_lines(id, total, max, rc))
+        .child(card_footer(call, total, wrapped, rc))
+        .into_any_element()
+}
+
+/// The footer of a generic card, over a rule like the shell card's: the
+/// line count and size, wrap, and "Copy result", the result exactly as it
+/// came.
+fn card_footer(call: &ToolCall, lines: usize, wrapped: bool, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let id = &call.id;
+    let (weak, key) = (rc.weak.clone(), nowrap_key(id));
+    let copy = call.output().to_owned();
+    h_flex()
+        .debug_selector(|| "tool-footer".into())
+        .w_full()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.dim)
+        .child(format!(
+            "{lines} {} · {}",
+            plural_lines(lines),
+            crate::util::human_size(call.output().len() as u64)
+        ))
+        .child(div().flex_1())
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("tool-wrap-{id}")),
+                IconName::TextWrap,
+                if wrapped {
+                    "Do not wrap lines"
+                } else {
+                    "Wrap lines"
+                },
+            )
+            .xsmall()
+            .selected(wrapped)
+            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
+        )
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("result-copy-{id}")),
+                IconName::Copy,
+                "Copy result",
+            )
+            .xsmall()
+            .debug_selector(|| "tool-copy".into())
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+            }),
+        )
+}
+
+/// How many lines a generic call's card shows of its result, for its row.
+/// `None` while the call runs or without a result.
+pub(super) fn result_meta(call: &ToolCall) -> Option<String> {
+    if call.running() || call.output().trim().is_empty() {
+        return None;
+    }
+    let n = Shown::of(call).map_or_else(|| call.output().lines().count(), |s| s.line_count());
+    Some(format!("{n} {}", plural_lines(n)))
+}
+
+/// The first line of a failed generic call's error, under its collapsed row
+/// (where a failed shell call shows its last stderr line).
+pub(super) fn error_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
+    if !call.failed() {
+        return None;
+    }
+    let ResultView::Text(text) = call.view() else {
+        return None;
+    };
+    let line = (0..text.styled.line_count())
+        .map(|ix| text.styled.line(ix).trim())
+        .find(|line| !line.is_empty())?;
+    Some(preview_row(&call.id, line.to_owned(), rc))
+}
+
+/// One line under a collapsed row, in the error colour.
+fn preview_row(id: &str, text: String, rc: &RenderCtx) -> AnyElement {
+    let id = id.to_owned();
+    div()
+        .debug_selector(move || format!("tool-preview-{id}"))
+        .pl(px(36.))
+        .pr_2()
+        .truncate()
+        .text_xs()
+        .font_family(rc.mono.clone())
+        .text_color(rc.p.danger.opacity(0.85))
+        .child(text)
+        .into_any_element()
 }
 
 // ------------------------------------------------------------------ search
@@ -1471,19 +1721,7 @@ pub(super) fn shell_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElemen
     };
     let failed = call.failed() || shell.exit.is_some_and(|c| c != 0);
     let preview = shell.preview.clone().filter(|_| failed)?;
-    let id = call.id.clone();
-    Some(
-        div()
-            .debug_selector(move || format!("tool-preview-{id}"))
-            .pl(px(36.))
-            .pr_2()
-            .truncate()
-            .text_xs()
-            .font_family(rc.mono.clone())
-            .text_color(rc.p.danger.opacity(0.85))
-            .child(preview)
-            .into_any_element(),
-    )
+    Some(preview_row(&call.id, preview, rc))
 }
 
 // ---------------------------------------------------------------- worktree

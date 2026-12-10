@@ -169,6 +169,14 @@ impl Density {
         }
     }
 
+    /// Lines of a generic card's arguments shown before "N more lines".
+    fn args_lines(self) -> usize {
+        match self {
+            Self::Comfortable => 12,
+            Self::Compact => 6,
+        }
+    }
+
     /// Code lines of a read result shown before "N more lines".
     fn read_lines(self) -> usize {
         match self {
@@ -1036,11 +1044,16 @@ fn tool_preview_raw(call: &ToolCall) -> String {
         return skill.name.to_string();
     }
     let Some(args) = call.input.as_ref().filter(|v| v.is_object()) else {
-        return call
-            .locations
-            .first()
-            .cloned()
-            .unwrap_or_else(|| result_preview(call.output()));
+        if let Some(location) = call.locations.first() {
+            return location.clone();
+        }
+        // A call without a card of its own names what it was asked, never
+        // its result.
+        return if has_own_card(call) {
+            result_preview(call.output())
+        } else {
+            String::new()
+        };
     };
     let s = |k: &str| {
         args.get(k)
@@ -1147,8 +1160,31 @@ fn tool_preview_raw(call: &ToolCall) -> String {
                     .collect();
                 (!paths.is_empty()).then(|| paths.join(", "))
             })
-            .unwrap_or_else(|| result_preview(call.output())),
+            // Never the result: the row names what the call was asked.
+            .or_else(|| arg_preview(args))
+            .unwrap_or_default(),
     }
+}
+
+/// What a row shows of arguments no rule names: the first line of the first
+/// text argument, else up to three of its numbers and flags as `key: value`.
+fn arg_preview(args: &serde_json::Value) -> Option<String> {
+    let map = args.as_object()?;
+    map.values()
+        .filter_map(serde_json::Value::as_str)
+        .flat_map(str::lines)
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let pairs: Vec<String> = map
+                .iter()
+                .filter(|(_, v)| v.is_number() || v.is_boolean())
+                .take(3)
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect();
+            (!pairs.is_empty()).then(|| pairs.join(" · "))
+        })
 }
 
 fn is_shell(call: &ToolCall) -> bool {
@@ -1552,9 +1588,11 @@ fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
     v_flex().w_full().child(body)
 }
 
-/// Structured results open as a card attached to the tool row; unknown or
-/// failed skill results keep the generic parameters/error view.
-fn attaches_to_header(call: &ToolCall) -> bool {
+/// The call has a card of its own (diff, shell, read, fetch, search hits,
+/// paths, outline, skill, delegate); every other call is drawn by the
+/// generic card (`tool_cards::tool_card`), unknown or failed skill results
+/// too. Both attach to the tool row when it opens.
+fn has_own_card(call: &ToolCall) -> bool {
     !call.diffs.is_empty()
         || (matches!(call.view(), ResultView::Patch(_)) && !call.failed())
         || is_shell(call)
@@ -1986,6 +2024,9 @@ fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement 
 /// Body of an attached tool card, flush with the header.
 fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     let p = &rc.p;
+    if !has_own_card(call) {
+        return tool_cards::tool_card(call, rc);
+    }
     if is_skill(call)
         && !call.failed()
         && let Some(skill) = SkillContent::parse(call.output())
@@ -2126,7 +2167,7 @@ fn shell_plain(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     // was known as a shell call) still shows its output, as text.
     let parsed;
     let text = match call.view() {
-        ResultView::Text(text) => text,
+        ResultView::Text(text) => &text.styled,
         _ => {
             parsed = crate::session::ansi::StyledText::parse(call.output());
             &parsed
@@ -2263,13 +2304,6 @@ fn dock_fill(p: &Palette, glass: bool) -> (Hsla, Option<Hsla>) {
     }
 }
 
-/// Detail area of an open tool row whose card is not attached to its header
-/// (search, paths, JSON, MCP results, …). It is flush with the row, like an
-/// attached card, rather than indented like the reasoning `detail_well`.
-fn tool_detail() -> Div {
-    div().w_full().mt_1().mb_2()
-}
-
 /// Frame of an attached tool card, and the card's **only fill**.
 ///
 /// Over a translucent palette (the quick panel over a material) every layer
@@ -2312,7 +2346,10 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let exit = call.exit_code().filter(|c| *c != 0 || rc.developer);
     let (adds, dels) = call.stats;
     let (id, weak) = (call.id.clone(), rc.weak.clone());
-    let attached = open && expandable && attaches_to_header(call);
+    // Every call opens as a card attached to its row: its own card, or the
+    // generic one, under the same header strip.
+    let attached = open && expandable;
+    let generic = !has_own_card(call);
     // Opening an edit whose arguments a load shortened fetches them, so its
     // diff can be built (desktop `editNeedsFullArguments`).
     let fetch_args = !open
@@ -2404,6 +2441,21 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                     }),
             )
         })
+        // A generic call's result size, where an edit shows its line counts.
+        .when_some(
+            generic.then(|| tool_cards::result_meta(call)).flatten(),
+            |el, meta| {
+                let selector = format!("tool-meta-{}", call.id);
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(p.dim)
+                        .debug_selector(move || selector)
+                        .child(meta),
+                )
+            },
+        )
         .when_some(exit, |el, code| {
             let selector = format!("tool-exit-{}", call.id);
             el.child(
@@ -2474,10 +2526,7 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                     })
             }
         });
-    let (card_selector, detail_selector) = (
-        format!("tool-card-{}", call.id),
-        format!("tool-detail-{}", call.id),
-    );
+    let card_selector = format!("tool-card-{}", call.id);
     if attached {
         return tool_card_frame(p)
             .debug_selector(move || card_selector)
@@ -2491,18 +2540,20 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             .child(kit::corner_mask(7., p.bg))
             .into_any_element();
     }
+    // Collapsed, a failed call shows a line of its error under the row.
+    let preview = (!open)
+        .then(|| {
+            tool_cards::shell_preview(call, rc).or_else(|| {
+                generic
+                    .then(|| tool_cards::error_preview(call, rc))
+                    .flatten()
+            })
+        })
+        .flatten();
     v_flex()
         .when(rc.density.is_compact(), |el| el.items_start())
         .child(row)
-        .when(!open, |el| el.children(tool_cards::shell_preview(call, rc)))
-        .when(open && expandable, |el| {
-            el.child(
-                tool_detail()
-                    .debug_selector(move || detail_selector)
-                    .children(strip)
-                    .child(tool_cards::tool_card(call, rc)),
-            )
-        })
+        .children(preview)
         .into_any_element()
 }
 
@@ -7131,6 +7182,21 @@ mod tests {
         assert!(super::DelegateBrief::parse(&call("shell", "execute")).is_none());
     }
 
+    // A tool without a card of its own names its arguments in its row, never
+    // the first line of its result.
+    #[test]
+    fn generic_row_names_an_argument_not_the_result() {
+        let mut c = call("mcp_tickets_find", "other");
+        c.input = Some(serde_json::json!({"max": 5, "text": "printer jams", "open": true}));
+        c.set_output("T-1042\topen\tPrinter jams on duplex".into());
+        assert_eq!(super::tool_preview_raw(&c), "printer jams");
+        c.input = Some(serde_json::json!({"max": 5, "open": true}));
+        assert_eq!(super::tool_preview_raw(&c), "max: 5 · open: true");
+        // Without arguments it names nothing, still not the result.
+        c.input = None;
+        assert_eq!(super::tool_preview_raw(&c), "");
+    }
+
     #[test]
     fn paths_relative_to_workspace_only() {
         let ws = "/p/app";
@@ -7219,10 +7285,10 @@ mod tests {
         assert!(skill.sample_files.is_none());
         let mut tool = call("skill", "other");
         tool.set_output(clipped.into());
-        assert!(super::attaches_to_header(&tool));
+        assert!(super::has_own_card(&tool));
         assert_eq!(super::tool_preview_raw(&tool), "rust-skills");
         tool.status = "failed".into();
-        assert!(!super::attaches_to_header(&tool));
+        assert!(!super::has_own_card(&tool));
     }
 
     #[test]
@@ -7246,16 +7312,16 @@ mod tests {
         let mut skill_call = call("skill", "other");
         skill_call.set_output(SKILL_OUTPUT.into());
         assert_eq!(super::tool_preview_raw(&skill_call), "rust-skills");
-        assert!(super::attaches_to_header(&skill_call));
+        assert!(super::has_own_card(&skill_call));
         skill_call.status = "failed".into();
-        assert!(!super::attaches_to_header(&skill_call));
+        assert!(!super::has_own_card(&skill_call));
         skill_call.status = "completed".into();
         skill_call.set_output("legacy unwrapped skill instructions".into());
-        assert!(!super::attaches_to_header(&skill_call));
+        assert!(!super::has_own_card(&skill_call));
         // A non-skill tool returning similar markup must retain its own renderer.
         let mut other = call("custom_tool", "other");
         other.set_output(SKILL_OUTPUT.into());
-        assert!(!super::attaches_to_header(&other));
+        assert!(!super::has_own_card(&other));
     }
 
     #[test]
@@ -9552,26 +9618,33 @@ mod tool_card_tests {
         .unwrap();
     }
 
-    // A failed call of a tool without its own card: the raw parameters, then
-    // the raw error, as text or as the shell's envelope alike.
+    // A failed call of a tool without its own card keeps the generic card's
+    // order, the arguments then the error, whose lines carry the stderr
+    // gutter; collapsed, its row shows a line of the error. As text or as
+    // the shell's envelope alike.
     #[gpui_kit::test]
-    fn failed_generic_call_shows_its_raw_error(cx: &mut gpui_kit::TestAppContext) {
+    fn failed_generic_call_keeps_its_order(cx: &mut gpui_kit::TestAppContext) {
         for output in [
             "rate limited",
             r#"{"exit_code": 1, "stdout": "", "stderr": "rate limited"}"#,
         ] {
             let view = with_call("mcp_x_get", "other", "failed", json!({"id": "x"}), output);
             let (handle, pane) = open(cx, view);
+            {
+                let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+                assert!(vcx.debug_bounds("tool-preview-t1").is_some(), "{output}");
+            }
             expand(cx, handle, &pane, "t1");
             let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
             let args = vcx.debug_bounds("tool-args").expect("the parameters");
-            let error = vcx.debug_bounds("tool-raw-result").expect("the error");
+            let error = vcx.debug_bounds("tool-result").expect("the error");
             assert!(args.origin.y < error.origin.y, "parameters first");
+            assert!(vcx.debug_bounds("tool-error-gutter").is_some(), "{output}");
         }
     }
 
     // A tool other than the shell whose result is the shell's envelope
-    // (`{stdout, stderr, exit_code}`): the raw envelope, indented.
+    // (`{stdout, stderr, exit_code}`): the envelope as it came, as JSON.
     #[gpui_kit::test]
     fn envelope_result_of_another_tool_is_raw(cx: &mut gpui_kit::TestAppContext) {
         let view = with_call(
@@ -9585,29 +9658,41 @@ mod tool_card_tests {
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("tool-args").is_some());
-        assert!(vcx.debug_bounds("tool-raw-result").is_some());
+        assert!(vcx.debug_bounds("tool-result").is_some());
         assert!(
             vcx.debug_bounds("shell-line-stdout").is_none(),
             "not the shell card"
         );
     }
 
-    // A JSON result of a tool without its own card: the raw value, indented.
+    // A JSON result of a tool without its own card: a card attached to its
+    // row like the tools with their own, headed by the arguments; its row
+    // tells the result's size, and Copy takes the result as it came.
     #[gpui_kit::test]
-    fn generic_json_result_is_raw_pretty_text(cx: &mut gpui_kit::TestAppContext) {
+    fn generic_json_result_is_an_attached_card(cx: &mut gpui_kit::TestAppContext) {
+        let output = r#"{"ok": true, "count": 3}"#;
         let view = with_call(
             "mcp_x_status",
             "other",
             "completed",
             json!({"job": "build", "retries": 2}),
-            r#"{"ok": true, "count": 3}"#,
+            output,
         );
         let (handle, pane) = open(cx, view);
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        assert!(vcx.debug_bounds("tool-args").is_some(), "raw parameters");
-        assert!(vcx.debug_bounds("tool-raw-result").is_some(), "raw result");
-        assert!(vcx.debug_bounds("tool-card-t1").is_none(), "not a card");
+        assert!(
+            vcx.debug_bounds("tool-card-t1").is_some(),
+            "attached to its row"
+        );
+        assert!(vcx.debug_bounds("tool-meta-t1").is_some());
+        let args = vcx.debug_bounds("tool-args").expect("the parameters");
+        let result = vcx.debug_bounds("tool-result").expect("the result");
+        assert!(args.origin.y < result.origin.y, "parameters first");
+        let copy = vcx.debug_bounds("tool-copy").expect("the copy button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        assert_eq!(copied.as_deref(), Some(output));
     }
 
     // desktop-tool-results / Two files with matches and context
