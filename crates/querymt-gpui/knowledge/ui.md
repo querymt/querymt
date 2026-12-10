@@ -209,7 +209,9 @@ row names the pattern and path: the footer is the tool's summary, "truncated" in
 footer's dim colour, then the options as words after `·` (`search_options`: include glob, file
 type, literal, ignore case, word, context lines, `max N`), and "Copy pattern" (a search icon)
 before "Copy result"), glob and `ls`
-path lists, the `index` outline, and the shell, read, fetch, skill and delegate cards. Every other
+path lists, the `index` outline, and the shell, read, fetch, skill and delegate cards (the delegate
+card, `render_delegate_content`, shows the objective and, under a dim "Expected output" label, the
+brief's `expected_output` before "Show details"; the rest of the brief stays behind it). Every other
 call (MCP and other generic tools, failed calls without a card that shows errors) gets the generic
 card, `tool_card` (`../src/ui/session_view/tool_cards.rs`), built like the shell card. Its heading
 (`card_heading("›", …)`, as the shell's `$` and search's `/`) is the input laid out as JSON

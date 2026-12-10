@@ -1313,11 +1313,14 @@ fn is_delegate_call(call: &ToolCall) -> bool {
     is_delegate(&concrete_tool_name(call)) || is_delegate(&normalized_tool_name(call))
 }
 
-/// A delegation's arguments: the objective up front, the rest behind a disclosure.
+/// A delegation's arguments: the objective and the expected output up front,
+/// the rest behind a disclosure.
 #[derive(Debug, PartialEq)]
 struct DelegateBrief {
     target: Option<String>,
     objective: String,
+    /// What the delegate is to hand back, when the brief says.
+    expected_output: Option<String>,
     /// Remaining arguments as (label, text), in the order the agent sent them.
     details: Vec<(String, String)>,
 }
@@ -1337,15 +1340,25 @@ impl DelegateBrief {
             .filter_map(|k| args.get(*k).map(text))
             .find(|t| !t.is_empty());
         let objective = args.get("objective").map(text).unwrap_or_default();
+        let expected_output = args
+            .get("expected_output")
+            .map(text)
+            .filter(|t| !t.is_empty() && t != "null");
         let details = args
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "target_agent_id" | "peer" | "objective"))
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    "target_agent_id" | "peer" | "objective" | "expected_output"
+                )
+            })
             .map(|(k, v)| (humanize_tool_name(k), text(v)))
             .filter(|(_, t)| !t.is_empty() && t != "null")
             .collect();
         Some(Self {
             target,
             objective,
+            expected_output,
             details,
         })
     }
@@ -1921,9 +1934,9 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
         })
 }
 
-/// Delegation card: the objective, with context, constraints and the rest of
-/// the brief behind a disclosure. The result is a generic "queued" notice and
-/// is not shown.
+/// Delegation card: the objective and the expected output, with context,
+/// constraints and the rest of the brief behind a disclosure. The result is
+/// a generic "queued" notice and is not shown.
 fn render_delegate_content(call: &ToolCall, brief: &DelegateBrief, rc: &RenderCtx) -> Div {
     let p = &rc.p;
     let key = tool_details_key(&call.id);
@@ -1950,9 +1963,22 @@ fn render_delegate_content(call: &ToolCall, brief: &DelegateBrief, rc: &RenderCt
                 ))
                 .into_any_element()
         })
+        .when_some(brief.expected_output.clone(), |el, expected| {
+            el.child(
+                v_flex()
+                    .debug_selector(|| "delegate-expected".into())
+                    .gap_1()
+                    .child(div().text_xs().text_color(p.dim).child("Expected output"))
+                    .child(div().min_w_0().text_sm().child(rc.md.markdown(
+                        format!("delegate-expected-{}", call.id),
+                        expected,
+                        p,
+                    ))),
+            )
+        })
         .when(!brief.details.is_empty(), |el| {
             el.child(
-                h_flex().child(
+                h_flex().debug_selector(|| "delegate-toggle".into()).child(
                     kit::button(kit::keyed("delegate-toggle", call.id.clone()))
                         .ghost()
                         .xsmall()
@@ -7312,8 +7338,11 @@ mod tests {
         let brief = super::DelegateBrief::parse(&c).expect("delegate");
         assert_eq!(brief.target.as_deref(), Some("cedar"));
         assert_eq!(brief.objective, "Cross-examine willow");
+        // The expected output is shown with the objective, not behind the
+        // disclosure.
+        assert_eq!(brief.expected_output.as_deref(), Some("report"));
         let labels: Vec<&str> = brief.details.iter().map(|(l, _)| l.as_str()).collect();
-        assert!(labels.contains(&"Context") && labels.contains(&"Expected output"));
+        assert!(labels.contains(&"Context") && !labels.contains(&"Expected output"));
         assert!(!labels.contains(&"Constraints"), "empty fields are dropped");
         assert_eq!(tool_label(&c), "Delegate");
         assert_eq!(super::tool_preview_raw(&c), "Cross-examine willow");
@@ -10694,6 +10723,28 @@ mod tool_card_tests {
             open.size.height > closed.size.height,
             "opens to its full text"
         );
+    }
+
+    // A delegation shows what it expects back under its objective, before
+    // "Show details"; the rest of the brief stays behind it.
+    #[gpui_kit::test]
+    fn a_delegation_shows_its_expected_output(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "delegate",
+            "other",
+            "completed",
+            json!({ "target_agent_id": "coder", "objective": "Add a cache",
+                "context": "The index is slow.", "expected_output": "A summary of the change." }),
+            "Delegation to agent 'coder' has been queued.",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let expected = vcx
+            .debug_bounds("delegate-expected")
+            .expect("the expected output");
+        let toggle = vcx.debug_bounds("delegate-toggle").expect("the details");
+        assert!(expected.origin.y < toggle.origin.y, "before Show details");
     }
 
     // An acceptance that integrated nothing says why under its row.
