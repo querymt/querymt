@@ -3068,7 +3068,7 @@
 <tr>
 <td><code>n_ctx</code></td>
 <td>integer</td>
-<td>Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (<code>fit = false</code>, or <code>n_gpu_layers</code>, a device placement option or a <code>speculative.model</code> sidecar is set), generation uses llama.cpp's 512-token default and the load logs a warning. The window the provider reports to the agent is the configured or fitted size</td>
+<td>Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (<code>fit = false</code>, or <code>n_gpu_layers</code>, a device placement option or a <code>speculative.model</code> sidecar is set), the load logs a warning and each request sizes its context to the prompt plus <code>max_tokens</code>, up to the model's trained size. The window the provider reports to the agent is the configured or fitted size</td>
 </tr>
 <tr>
 <td><code>n_gpu_layers</code></td>
