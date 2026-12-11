@@ -840,6 +840,39 @@ pub fn usage_line(quota: &PeerQuota, now_ms: f64) -> String {
     parts.join(" · ")
 }
 
+/// [`usage_line`] short enough for one line: amounts without the unit, the
+/// reset as a relative time only. The full line goes in a tooltip.
+pub fn short_usage_line(quota: &PeerQuota, now_ms: f64) -> String {
+    let u = &quota.usage;
+    let mut parts = vec![match quota.limit {
+        QuotaLimit::Finite { limit_tokens, .. } => format!(
+            "{} of {} used",
+            short_tokens(u.used()),
+            short_tokens(limit_tokens)
+        ),
+        QuotaLimit::Unlimited => format!("{} used", short_tokens(u.used())),
+    }];
+    if let QuotaLimit::Finite { window, .. } = quota.limit {
+        if let Some(reserved) = u.reserved_tokens.filter(|r| *r > 0) {
+            parts.push(format!("{} reserved", short_tokens(reserved)));
+        }
+        if let Some(left) = u.available_tokens {
+            parts.push(format!("{} left", short_tokens(left)));
+        }
+        parts.push(match u.next_reset_at.as_deref() {
+            Some(at) => match crate::util::parse_rfc3339_ms(at) {
+                Some(ms) if ms > now_ms => format!("resets {}", relative(ms, now_ms)),
+                Some(_) => "resets now".into(),
+                None => String::new(),
+            },
+            None if window == QuotaWindow::Manual => "resets manually".into(),
+            None => String::new(),
+        });
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join(" · ")
+}
+
 /// Share of a finite limit that is used or reserved, 0..=1.
 pub fn usage_fraction(quota: &PeerQuota) -> Option<f32> {
     let QuotaLimit::Finite { limit_tokens, .. } = quota.limit else {
@@ -2150,6 +2183,12 @@ mod tests {
         quota.usage.reserved_tokens = None;
         quota.usage.available_tokens = Some(750_000);
         assert!(usage_line(&quota, now).starts_with("1.75M of 2.5M tokens used · 750K left · "));
+        // One line: no unit, the reset relative only (the date is in the
+        // full line).
+        assert_eq!(
+            short_usage_line(&quota, now),
+            "1.75M of 2.5M used · 750K left · resets in 1h"
+        );
         assert!(access.outgoing.quotas[0].exhausted());
         assert_eq!(usage_fraction(&access.outgoing.quotas[1]), None);
     }

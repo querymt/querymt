@@ -449,6 +449,18 @@ fn access_chips(grant: &PeerGrant, p: &Palette) -> Vec<Div> {
     }
 }
 
+/// A limit's usage on one line (no full date: that is in its tooltip, with
+/// the rest of the detail).
+fn usage_text(key: &SharedString, q: &PeerQuota, p: &Palette) -> Stateful<Div> {
+    let full = access::usage_line(q, now_ms());
+    subtle_text(p)
+        .id(kit::keyed("limit-usage", key.clone()))
+        .min_w_0()
+        .truncate()
+        .child(access::short_usage_line(q, now_ms()))
+        .tooltip(move |window, cx| kit::wrap_tip(full.clone()).build(window, cx))
+}
+
 /// One setting of the machine dialog: its name on the left, its control on
 /// the right.
 fn setting_row(label: &'static str, control: impl IntoElement, p: &Palette) -> Div {
@@ -456,13 +468,27 @@ fn setting_row(label: &'static str, control: impl IntoElement, p: &Palette) -> D
 }
 
 /// [`setting_row`] with what the chosen value means after the name, dim, on
-/// the same line.
+/// the same line; the machine named in it (`said.1`) in the accent.
 fn titled_row(
     label: &'static str,
-    said: Option<String>,
+    said: Option<(String, &str)>,
     control: impl IntoElement,
     p: &Palette,
 ) -> Div {
+    let said = said.map(|(text, name)| {
+        let accent = gpui_kit::HighlightStyle {
+            color: Some(p.accent),
+            ..Default::default()
+        };
+        let runs: Vec<_> = if name.is_empty() {
+            Vec::new()
+        } else {
+            text.match_indices(name)
+                .map(|(at, m)| (at..at + m.len(), accent))
+                .collect()
+        };
+        gpui_kit::StyledText::new(text).with_highlights(runs)
+    });
     h_flex()
         .gap_3()
         .min_h(px(32.))
@@ -1481,7 +1507,7 @@ impl QmtApp {
         };
         let modes = titled_row(
             "Access",
-            Some(access_said(mode, &name, hostname, true)),
+            Some((access_said(mode, &name, hostname, true), &name)),
             kit::segment_bar(p)
                 .child(segment(
                     "none",
@@ -1804,7 +1830,7 @@ impl QmtApp {
         };
         titled_row(
             "Tools",
-            Some(tools_said(level, &peer.name, true)),
+            Some((tools_said(level, &peer.name, true), &peer.name)),
             control,
             p,
         )
@@ -2136,6 +2162,10 @@ impl QmtApp {
             .gap_2()
             .px_3()
             .py_2()
+            // Its hover fill follows the card's rounded corners (a clip is
+            // square).
+            .rounded_t(px(9.))
+            .when(!open, |el| el.rounded_b(px(9.)))
             .when(!forced, |el| {
                 el.cursor_pointer()
                     .hover(|s| s.bg(p.card_hover))
@@ -2703,7 +2733,7 @@ impl QmtApp {
                                 fraction.max(if fraction > 0. { 0.02 } else { 0. }),
                             )),
                         ))
-                        .child(subtle_text(p).child(access::usage_line(q, now_ms())))
+                        .child(usage_text(&key, q, p))
                 }
                 Some(q) => h_flex()
                     .flex_1()
@@ -2711,9 +2741,9 @@ impl QmtApp {
                     .gap_2()
                     .text_xs()
                     .text_color(p.muted)
-                    .child("No limit")
+                    .child(div().flex_none().child("No limit"))
                     .when(q.usage.used() > 0, |el| {
-                        el.child("·").child(access::usage_line(q, now_ms()))
+                        el.child("·").child(usage_text(&key, q, p))
                     }),
                 None => h_flex()
                     .flex_1()
@@ -3165,11 +3195,9 @@ fn incoming_view(peer: &PeerView, access: &PeerAccess, p: &Palette) -> Div {
                 .gap_1()
                 .child(titled_row(
                     "Access",
-                    Some(access_said(
-                        if full { "full" } else { "custom" },
+                    Some((
+                        access_said(if full { "full" } else { "custom" }, &name, &name, false),
                         &name,
-                        &name,
-                        false,
                     )),
                     value(if full { "Full access" } else { "Custom" }.into()),
                     p,
@@ -3177,7 +3205,7 @@ fn incoming_view(peer: &PeerView, access: &PeerAccess, p: &Palette) -> Div {
                 .when(!full, |el| {
                     el.child(titled_row(
                         "Tools",
-                        Some(tools_said(level, &name, false)),
+                        Some((tools_said(level, &name, false), &name)),
                         value(LEVELS[level as usize].into()),
                         p,
                     ))

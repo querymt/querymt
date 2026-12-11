@@ -76,18 +76,21 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   its top stays where a full-height dialog would start (`top_anchored`), so it grows downward,
   choosing Custom included, without moving): the sessions setting, "What X can use here", then
   "What X lets you use", one under the other. One row per setting, its name left and its
-  control right (`setting_row`); the meaning of the chosen Access (`access_said`, the former texts) and Tools follows its name on the same
-  line, dim (`titled_row`; each Access choice also keeps its own tooltip); Tools is a menu of
-  levels (`tools_said`, the texts of the former level bar; no warning colour at any level, the
-  shell included). Destructive actions (Stop sharing, for the
-  peer and per provider, and dropping a provider gone from here) are `kit::quiet_danger_btn`:
-  no fill, muted danger text, a faint danger wash on hover. Each shared provider is one line
-  (models, limit used with a thin bar, `usage_meter`, `+N model limits`) that opens to its
-  controls (`open_providers`; always open when just added, its limit is being edited, or a
-  chosen model is gone). The peer's side (`incoming_view`) reads the same way, read-only: Access
-  and Tools as values with the same subtitle, its providers as lines with meters and a line per
-  model limit. The save bar is pinned under the scrolling body (`save_bar`), so an unsaved
-  change shows on every tab), and `MeshAction` confirmations (revoke, leave).
+  control right (`setting_row`); the meaning of the chosen Access (`access_said`, the former
+  texts) and Tools (`tools_said`, the texts of the former level bar) follows its name on the
+  same line, dim, the machine's name in it in the accent (`titled_row`); each Access choice
+  keeps its own tooltip, Tools is a menu of levels, and no level gets a warning colour, the
+  shell included. Destructive actions (Stop sharing, for the peer and per provider, and
+  dropping a provider gone from here) are `kit::quiet_danger_btn`: no fill, muted danger text,
+  a faint danger wash on hover. Each shared provider is one line (models, limit used with a
+  thin bar, `usage_meter`, `+N model limits`; its hover fill rounded like the card, as a clip is
+  square) that opens to its controls (`open_providers`; always open when just added, its limit
+  is being edited, or a chosen model is gone). A limit's usage is one line
+  (`access::short_usage_line`: no unit, the reset relative), the full line with the date in its
+  tooltip (`usage_text`). The peer's side (`incoming_view`) reads the same way, read-only:
+  Access and Tools as values with the same subtitle, its providers as lines with meters and a
+  line per model limit. The save bar is pinned under the scrolling body (`save_bar`)), and
+  `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
   (`close_topmost` order: Join, Invite, the mesh confirmations (`close_mesh_confirm`: restart
   and `MeshAction`), then on the Mesh page the models dialog, quota editor and machine dialog
   (`SharingPage::close_editor`)); closing a machine dialog keeps unsaved drafts and returns focus to its row.
