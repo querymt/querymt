@@ -5,7 +5,10 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use super::failure::PromptFailure;
 
 use super::{ContentFetch, PendingInput};
 
@@ -40,6 +43,11 @@ pub struct Overlay {
     /// Lifecycle states that arrived before the submit response re-keyed the
     /// input: input id → (delivery, state).
     pub input_notes: HashMap<String, (String, String)>,
+    /// Why a prompt sent here failed, by its client prompt id: its card
+    /// under the prompt. Client-only: a reload shows the plain note.
+    pub failures: HashMap<String, Arc<PromptFailure>>,
+    /// Failed prompts whose card was dismissed: no row at all.
+    pub dismissed_failures: HashSet<String>,
 }
 
 impl Overlay {

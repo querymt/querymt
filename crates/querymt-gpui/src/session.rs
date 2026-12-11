@@ -20,6 +20,7 @@ pub(crate) use web_time::Instant;
 pub(crate) mod accept;
 pub(crate) mod ansi;
 pub(crate) mod commands;
+pub(crate) mod failure;
 pub(crate) mod fit;
 #[cfg(test)]
 mod golden;
@@ -566,6 +567,12 @@ pub enum ItemKind {
     },
     /// Context-compaction boundary (desktop `SessionCompactionDivider`).
     Compaction(Box<Compaction>),
+    /// A prompt sent here that failed: why, and Retry (by its client
+    /// prompt id).
+    Failure {
+        client_prompt_id: String,
+        failure: std::sync::Arc<failure::PromptFailure>,
+    },
     /// A slash command the agent runs itself: the reply of a command, or a
     /// prompt that names one and has no answer yet.
     Command {

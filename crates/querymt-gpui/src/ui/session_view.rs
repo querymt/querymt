@@ -347,6 +347,7 @@ impl ScrollProbe {
             (_, ItemKind::Agent { .. }) => ("reply", 0),
             (_, ItemKind::Notice { .. }) => ("notice", 0),
             (_, ItemKind::Compaction(_)) => ("compaction", 0),
+            (_, ItemKind::Failure { .. }) => ("failure", 0),
             (_, ItemKind::Command { .. }) => ("command", 0),
         };
         crate::telemetry::record_row(ms, kind, entries);
@@ -593,6 +594,15 @@ impl RenderCtx {
                 self.expanded
                     .contains(&expansion_key(&item.key))
                     .hash(&mut h);
+            }
+            // Its details, its copy checks, and Retry (off while a turn runs).
+            ItemKind::Failure { .. } => {
+                self.expanded.contains(&item.key).hash(&mut h);
+                self.copied
+                    .as_deref()
+                    .filter(|k| k.starts_with(item.key.as_str()))
+                    .hash(&mut h);
+                self.running.hash(&mut h);
             }
             // The output's "more" toggle and a reply card's notes are keyed
             // off the row's own key.
@@ -1582,6 +1592,187 @@ fn clipped_with_more(
         clipped(text, line_cap(key, max, rc)),
         more_lines(key, total, max, rc),
     )
+}
+
+/// A prompt that failed, as a card under it (like the old desktop app's): a
+/// calm warning tone, the title by kind, the provider's own words with the
+/// model, a hint for what to do, the raw error behind "Details", then
+/// Retry, Dismiss, and the two copies (message; message with details).
+fn render_failure(
+    item: &Item,
+    client_prompt_id: &str,
+    failure: &crate::session::failure::PromptFailure,
+    rc: &RenderCtx,
+) -> AnyElement {
+    let p = &rc.p;
+    let key = item.key.clone();
+    let open = rc.expanded.contains(&key);
+    let tone = p.warn;
+    let copy_btn = |which: &'static str, label: &'static str, text: String| {
+        let copy_key = format!("{key}#{which}");
+        let copied = rc.copied.as_deref() == Some(copy_key.as_str());
+        let weak = rc.weak.clone();
+        // Two copies side by side: each says which it is.
+        kit::flat_btn(
+            SharedString::from(format!("failure-copy-{which}-{key}")),
+            true,
+            true,
+            p,
+        )
+        .text_xs()
+        .text_color(p.muted)
+        .child(kit::icon(
+            if copied {
+                IconName::Check
+            } else {
+                IconName::Copy
+            },
+            12.,
+            p.muted,
+        ))
+        .child(if copied { "Copied" } else { label })
+        .debug_selector(move || format!("failure-copy-{which}"))
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            let key = copy_key.clone();
+            let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+        })
+    };
+    let retry = {
+        let (weak, id) = (rc.weak.clone(), client_prompt_id.to_owned());
+        let enabled = !rc.running;
+        let btn = if failure.retryable {
+            kit::action_btn("failure-retry", enabled, true, p)
+        } else {
+            kit::flat_btn("failure-retry", enabled, true, p)
+        };
+        btn.debug_selector(|| "failure-retry".into())
+            .child(kit::icon(
+                IconName::RotateCcw,
+                13.,
+                if failure.retryable { p.text } else { p.muted },
+            ))
+            .child("Retry")
+            .when(enabled, |el| {
+                el.on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.retry_failed(&id, cx));
+                })
+            })
+    };
+    let dismiss = {
+        let (weak, id) = (rc.weak.clone(), client_prompt_id.to_owned());
+        kit::flat_btn("failure-dismiss", true, true, p)
+            .debug_selector(|| "failure-dismiss".into())
+            .child("Dismiss")
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.dismiss_failure(&id, cx));
+            })
+    };
+    let details_toggle = {
+        let (weak, toggle) = (rc.weak.clone(), key.clone());
+        h_flex()
+            .id(SharedString::from(format!("failure-details-{key}")))
+            .debug_selector(|| "failure-details-toggle".into())
+            .gap_1()
+            .cursor_pointer()
+            .text_xs()
+            .text_color(p.dim)
+            .hover(|s| s.text_color(p.muted))
+            .child(kit::icon(
+                if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                },
+                12.,
+                p.dim,
+            ))
+            .child("Details")
+            .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx))
+    };
+    let model = match (&failure.model, &failure.provider) {
+        (Some(model), Some(provider)) => Some(format!("{model} · {provider}")),
+        (Some(model), None) => Some(model.clone()),
+        (None, Some(provider)) => Some(provider.clone()),
+        (None, None) => None,
+    };
+    h_flex()
+        .debug_selector(|| "prompt-failure".into())
+        .w_full()
+        .items_start()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .rounded(px(12.))
+        .bg(tone.opacity(0.07))
+        .border_1()
+        .border_color(tone.opacity(0.22))
+        .child(
+            div()
+                .pt(px(1.))
+                .child(kit::icon(IconName::TriangleAlert, 16., tone)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .font_semibold()
+                                .child(failure.title()),
+                        )
+                        .children(model.map(|m| {
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .font_family(rc.mono.clone())
+                                .text_color(p.dim)
+                                .child(m)
+                        })),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.text)
+                        .whitespace_normal()
+                        .child(failure.summary()),
+                )
+                .children(
+                    failure
+                        .kind
+                        .hint()
+                        .map(|hint| div().text_xs().text_color(p.muted).child(hint)),
+                )
+                .child(details_toggle)
+                .when(open, |el| {
+                    el.child(
+                        code_block(failure.details.clone(), p, &rc.mono, rc.mono_scale)
+                            .debug_selector(|| "failure-details".into()),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .pt_1()
+                        .gap_2()
+                        .child(retry)
+                        .child(dismiss)
+                        .child(div().flex_1())
+                        .child(copy_btn("message", "Copy", failure.clipboard(false)))
+                        .child(copy_btn(
+                            "details",
+                            "Copy with details",
+                            failure.clipboard(true),
+                        )),
+                ),
+        )
+        .into_any_element()
 }
 
 fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div {
@@ -3720,6 +3911,10 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
             .child(text.clone())
             .into_any_element(),
         ItemKind::Compaction(c) => render_compaction(item, c, rc),
+        ItemKind::Failure {
+            client_prompt_id,
+            failure,
+        } => render_failure(item, client_prompt_id, failure, rc),
         ItemKind::Command {
             name,
             arguments,
@@ -10846,6 +11041,113 @@ mod tool_card_tests {
                 "{title}: says empty"
             );
         }
+    }
+
+    // A failed prompt: one card with the provider's words (no second red
+    // line), its raw error behind Details, copies with and without it, and
+    // Dismiss, which removes the card.
+    #[gpui_kit::test]
+    fn a_failed_prompt_is_a_card_with_its_details(cx: &mut gpui_kit::TestAppContext) {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        let prompt = vec![json!({ "type": "text", "text": "continue" })];
+        view.prompt_optimistic("c1", &prompt);
+        let raw = json!({ "code": -32010, "message": "Provider request failed", "data": {
+            "category": "provider", "kind": "rate_limited", "message": "Too many requests.",
+            "provider": "openai", "model": "gpt-x", "retryable": true } });
+        let failure = crate::session::failure::PromptFailure::of(
+            "Provider request failed",
+            Some(&raw),
+            prompt,
+        );
+        let summary = failure.summary();
+        view.record_failure("c1", failure);
+        view.prompt_failed("c1", &summary);
+        let (handle, _pane) = open(cx, view);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("prompt-failure").is_some(), "the card");
+        assert!(vcx.debug_bounds("failure-retry").is_some());
+        assert!(
+            vcx.debug_bounds("failure-details").is_none(),
+            "details closed"
+        );
+        let toggle = vcx.debug_bounds("failure-details-toggle").expect("Details");
+        vcx.simulate_click(toggle.center(), gpui_kit::Modifiers::none());
+        assert!(
+            vcx.debug_bounds("failure-details").is_some(),
+            "details open"
+        );
+        let copy = vcx
+            .debug_bounds("failure-copy-details")
+            .expect("copy with details");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx
+            .read_from_clipboard()
+            .and_then(|i| i.text())
+            .unwrap_or_default();
+        assert!(
+            copied.starts_with("Provider is rate limiting requests\nOpenAI: Too many requests.")
+        );
+        assert!(copied.contains("Technical details:") && copied.contains("-32010"));
+        let dismiss = vcx.debug_bounds("failure-dismiss").expect("Dismiss");
+        vcx.simulate_click(dismiss.center(), gpui_kit::Modifiers::none());
+        assert!(vcx.debug_bounds("prompt-failure").is_none(), "dismissed");
+    }
+
+    // The usual failure: the agent echoed the prompt, then the provider
+    // refused it. The card (with Retry) still shows, not the plain note.
+    #[gpui_kit::test]
+    fn a_prompt_failed_after_its_echo_has_its_card(cx: &mut gpui_kit::TestAppContext) {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        let prompt = vec![json!({ "type": "text", "text": "continue" })];
+        view.prompt_optimistic("c1", &prompt);
+        view.state_update(&json!({ "sessionId": "s", "state": "running", "runId": "r1" }));
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "m1",
+            "content": { "type": "text", "text": "continue" },
+            "_meta": { "querymt": { "client_prompt_id": "c1", "runId": "r1" } } }),
+        );
+        let raw = json!({ "code": -32010, "message": "Provider request failed", "data": {
+            "category": "provider", "kind": "rate_limited", "message": "Too many requests.",
+            "provider": "openai", "retryable": true } });
+        let failure = crate::session::failure::PromptFailure::of(
+            "Provider request failed",
+            Some(&raw),
+            prompt,
+        );
+        let summary = failure.summary();
+        view.record_failure("c1", failure);
+        view.prompt_failed("c1", &summary);
+        assert!(
+            view.items
+                .iter()
+                .any(|i| matches!(i.kind, crate::session::ItemKind::Failure { .. })),
+            "a failure row: {:?}",
+            view.items.iter().map(|i| &i.key).collect::<Vec<_>>()
+        );
+        let (handle, pane) = open(cx, view);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("prompt-failure").is_some(), "the card");
+        let retry = vcx.debug_bounds("failure-retry").expect("with Retry");
+        // Not connected (the test has no agent): Retry keeps the card and
+        // says why nothing was sent.
+        vcx.simulate_click(retry.center(), gpui_kit::Modifiers::none());
+        assert!(
+            vcx.debug_bounds("prompt-failure").is_some(),
+            "the card stays"
+        );
+        let notices: Vec<String> = vcx.update(|_, cx| {
+            pane.read(cx)
+                .view(cx)
+                .expect("a session")
+                .items
+                .iter()
+                .filter_map(|i| match &i.kind {
+                    crate::session::ItemKind::Notice { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        assert_eq!(notices, ["The agent is not connected."]);
     }
 
     fn asked() -> serde_json::Value {

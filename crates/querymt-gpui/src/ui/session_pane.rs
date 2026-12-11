@@ -596,6 +596,20 @@ impl SessionPane {
         }
     }
 
+    /// Send the failed prompt `client_prompt_id` again.
+    pub(super) fn retry_failed(&mut self, client_prompt_id: &str, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |o, cx| o.retry_failed(client_prompt_id, cx));
+        }
+    }
+
+    /// Hide the card of the failed prompt `client_prompt_id`.
+    pub(super) fn dismiss_failure(&mut self, client_prompt_id: &str, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |o, cx| o.dismiss_failure(client_prompt_id, cx));
+        }
+    }
+
     /// Remove a queued message before it starts.
     pub(super) fn discard_queued(&mut self, input_id: &str, cx: &mut Context<Self>) {
         if let Some(session) = &self.session {

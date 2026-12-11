@@ -480,6 +480,32 @@ impl SessionView {
     }
 
     /// The prompt request failed: the prompt stays, marked failed.
+    /// Why prompt `client_prompt_id` failed: its card under the prompt.
+    /// Recorded before [`Self::prompt_failed`], which draws the card.
+    pub fn record_failure(
+        &mut self,
+        client_prompt_id: &str,
+        failure: super::failure::PromptFailure,
+    ) {
+        self.proj
+            .overlay
+            .failures
+            .insert(client_prompt_id.to_owned(), std::sync::Arc::new(failure));
+    }
+
+    /// The failure recorded for prompt `client_prompt_id`.
+    pub fn failure(
+        &self,
+        client_prompt_id: &str,
+    ) -> Option<std::sync::Arc<super::failure::PromptFailure>> {
+        self.proj.overlay.failures.get(client_prompt_id).cloned()
+    }
+
+    /// Hide the card of prompt `client_prompt_id`; `false` when it has none.
+    pub fn dismiss_failure(&mut self, client_prompt_id: &str) -> bool {
+        self.proj.dismiss_failure(client_prompt_id)
+    }
+
     pub fn prompt_failed(&mut self, client_prompt_id: &str, message: &str) {
         let data = json!({ "client_prompt_id": client_prompt_id, "message": message });
         if let Some(input) = input("prompt_failed", data) {
