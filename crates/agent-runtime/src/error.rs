@@ -213,7 +213,6 @@ impl From<AgentError> for AcpError {
         } = &e
         {
             let (kind, provider_message) = provider_error_metadata(error);
-            #[cfg(feature = "remote")]
             if let LLMErrorPayload::ProviderError {
                 code: Some(code),
                 error_type,
@@ -400,7 +399,6 @@ impl AgentError {
     }
 }
 
-#[cfg(feature = "remote")]
 impl From<kameo::error::Infallible> for AgentError {
     fn from(error: kameo::error::Infallible) -> Self {
         match error {}

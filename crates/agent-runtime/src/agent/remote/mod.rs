@@ -117,6 +117,8 @@ mod provider_host_responsiveness_tests;
 #[cfg(feature = "remote")]
 pub use actor_ref::RemoteSession;
 #[cfg(feature = "remote")]
+pub use attachments::{CachedNodeEntry, RemoteNodeMetadataCache};
+#[cfg(feature = "remote")]
 pub use cached_transport::{CachedDynMeshTransport, CachedMeshTransport};
 pub use event_forwarder::EventForwarder;
 #[cfg(feature = "remote")]

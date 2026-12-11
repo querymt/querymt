@@ -1,3 +1,4 @@
+#![cfg(feature = "remote")]
 #[cfg(feature = "remote")]
 use super::remote_connect::{RemoteConnectOptions, RemoteConnectReason, RemoteReplacePolicy};
 use super::utils::ext_json_response;

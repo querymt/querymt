@@ -4,6 +4,7 @@
 use crate::agent::core::SessionRuntime;
 use crate::agent::handle::session_operation::tests::{bookmark, failure, handle_with_real_storage};
 use crate::agent::handle::session_operation::{SessionOperation, SessionOperationError};
+use crate::agent::remote::test_helpers::SessionActorMeshExt as _;
 use crate::agent::session_actor::SessionActor;
 use crate::error::AgentError;
 use crate::session::backend::StorageBackend;

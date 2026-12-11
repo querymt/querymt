@@ -35,8 +35,7 @@ impl LocalAgentHandle {
             && self.session_materializer.supports_restricted_cold_resume()
     }
 
-    #[cfg(feature = "remote")]
-    pub(crate) async fn create_confined_delegation_session(
+    pub async fn create_confined_delegation_session(
         &self,
         parent_session_id: String,
         authority: &crate::agent::session_actor::TurnAuthority,

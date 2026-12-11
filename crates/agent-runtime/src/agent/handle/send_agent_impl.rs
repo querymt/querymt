@@ -88,7 +88,6 @@ impl SendAgent for LocalAgentHandle {
             // the run is currently unreachable, not that the cancel was
             // rejected. Structural errors (e.g. SessionNotFoundOnHost)
             // still surface through into_acp_error.
-            #[cfg(feature = "remote")]
             Err(session_operation::SessionOperationError::Connect(connect_error))
                 if connect_error.is_retriable() =>
             {

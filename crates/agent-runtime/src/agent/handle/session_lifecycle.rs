@@ -70,23 +70,12 @@ impl super::LocalAgentHandle {
                 read_stored_session_lifecycle(store.as_ref(), session_id).await
             }
             crate::session::location::SessionLocation::Remote { bookmark } => {
-                #[cfg(feature = "remote")]
-                {
-                    let node_manager = self
-                        .find_node_manager(&bookmark.node_id)
-                        .await
-                        .map_err(remote_lifecycle_error)?;
-                    self.get_remote_session_lifecycle(&node_manager, session_id.to_owned())
-                        .await
-                        .map_err(remote_lifecycle_error)
-                }
-                #[cfg(not(feature = "remote"))]
-                {
-                    let _ = bookmark;
-                    Err(SessionError::InvalidOperation(
-                        "Remote session lifecycle requires the remote feature".into(),
-                    ))
-                }
+                let Some(endpoints) = self.ports().endpoint_resolver() else {
+                    return Err(no_remote_lifecycle());
+                };
+                endpoints
+                    .remote_lifecycle(self, &bookmark.node_id, session_id)
+                    .await
             }
         }
     }
@@ -138,39 +127,18 @@ impl super::LocalAgentHandle {
                 Ok(lifecycle)
             }
             crate::session::location::SessionLocation::Remote { bookmark } => {
-                #[cfg(feature = "remote")]
-                {
-                    let node_manager = self
-                        .find_node_manager(&bookmark.node_id)
-                        .await
-                        .map_err(remote_lifecycle_error)?;
-                    self.patch_remote_session_lifecycle(
-                        &node_manager,
-                        session_id.to_owned(),
-                        patch.clone(),
-                    )
+                let Some(endpoints) = self.ports().endpoint_resolver() else {
+                    return Err(no_remote_lifecycle());
+                };
+                endpoints
+                    .patch_remote_lifecycle(self, &bookmark.node_id, session_id, patch.clone())
                     .await
-                    .map_err(remote_lifecycle_error)
-                }
-                #[cfg(not(feature = "remote"))]
-                {
-                    let _ = bookmark;
-                    Err(SessionError::InvalidOperation(
-                        "Remote session lifecycle requires the remote feature".into(),
-                    ))
-                }
             }
         }
     }
 }
 
-#[cfg(feature = "remote")]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn remote_lifecycle_error(error: agent_client_protocol::Error) -> SessionError {
-    SessionError::InvalidOperation(format!(
-        "Remote session lifecycle owner request failed: {error}"
-    ))
+/// The answer where no mesh provides the owner's side of a lifecycle.
+fn no_remote_lifecycle() -> SessionError {
+    SessionError::InvalidOperation("Remote session lifecycle requires the remote feature".into())
 }

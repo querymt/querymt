@@ -11,6 +11,23 @@
 //! allows only one global `ActorSwarm` per process, but one mesh is sufficient
 //! because actors registered under distinct DHT names simulate separate nodes.
 
+/// Test seam: puts a mesh on a session actor's provider, as the handle does
+/// with its mesh. (An extension trait: the actor is a kernel type.)
+#[cfg(test)]
+pub(crate) trait SessionActorMeshExt: Sized {
+    fn with_mesh(self, mesh: Option<crate::agent::remote::MeshHandle>) -> Self;
+}
+
+#[cfg(test)]
+impl SessionActorMeshExt for crate::agent::session_actor::SessionActor {
+    fn with_mesh(self, mesh: Option<crate::agent::remote::MeshHandle>) -> Self {
+        if mesh.is_some() {
+            self.config.provider.set_mesh(mesh);
+        }
+        self
+    }
+}
+
 /// Test seam: `session` is running a turn started by `peer`, as after its
 /// prompt arrived over the mesh.
 #[cfg(all(any(test, feature = "test-support"), feature = "remote"))]

@@ -9,7 +9,6 @@
 //! this state: the functions below take the registry (locked by the caller)
 //! and the state's own lock is only ever taken after it.
 
-use crate::agent::handle::RemoteNodeMetadataCache;
 use crate::agent::handle::remote_connect::{RemoteConnectCooldownMap, RemoteConnectGateMap};
 use crate::agent::remote::actor_ref::RemoteSession;
 use crate::agent::remote::event_relay::RemoteSessionDisconnect;
@@ -21,6 +20,7 @@ use kameo::actor::{ActorRef, Spawn};
 use querymt_remote::MeshRuntimeHandle;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::mpsc;
 
 /// The mesh scope whose relay name an attachment uses: the preferred one when
@@ -59,6 +59,18 @@ pub(crate) struct RemoteState {
     /// connection is running.
     pub(crate) attachment_watch_started: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) node_cache: Arc<RemoteNodeMetadataCache>,
+    /// The mesh runtime of the handle, set after mesh bootstrap succeeds;
+    /// `None` in local-only mode.
+    pub(crate) mesh: std::sync::Mutex<Option<crate::agent::remote::MeshHandle>>,
+    /// Keepalive refs for mesh-visible local actors so new scopes can
+    /// re-register the existing node manager/provider host without respawning
+    /// them.
+    pub(crate) local_actor_refs: tokio::sync::OnceCell<crate::agent::remote::LocalMeshActorRefs>,
+    pub(crate) local_node_name: std::sync::Mutex<Option<String>>,
+    /// The identity file the mesh is configured with (`None`: the default
+    /// identity), known even while the mesh is off, so its saved state can be
+    /// read from the file a start would use.
+    pub(crate) identity_file: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Default for RemoteState {
@@ -72,6 +84,10 @@ impl Default for RemoteState {
             join_gates: Default::default(),
             attachment_watch_started: Default::default(),
             node_cache: Arc::new(RemoteNodeMetadataCache::new()),
+            mesh: std::sync::Mutex::new(None),
+            local_actor_refs: tokio::sync::OnceCell::new(),
+            local_node_name: std::sync::Mutex::new(None),
+            identity_file: std::sync::Mutex::new(None),
         }
     }
 }
@@ -899,5 +915,33 @@ mod tests {
                 .is_none()
         );
         cleanup_installed_remote_attachment(invalidated, false).await;
+    }
+}
+
+#[derive(Clone, Debug)]
+#[doc(hidden)]
+pub enum CachedNodeEntry {
+    Ready {
+        info: crate::agent::remote::NodeInfo,
+        expires_at: std::time::Instant,
+    },
+    Unreachable {
+        expires_at: std::time::Instant,
+    },
+}
+
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct RemoteNodeMetadataCache {
+    pub by_label: parking_lot::RwLock<std::collections::HashMap<String, CachedNodeEntry>>,
+    pub(crate) invalidation_task_started: AtomicBool,
+}
+
+impl RemoteNodeMetadataCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            by_label: parking_lot::RwLock::new(std::collections::HashMap::new()),
+            invalidation_task_started: AtomicBool::new(false),
+        }
     }
 }

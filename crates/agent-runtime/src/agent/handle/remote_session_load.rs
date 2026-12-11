@@ -2,6 +2,7 @@
 //! with, the snapshot of its state, and the events its journal replays. Part
 //! of the mesh, which the runtime's `handle` module reaches only behind
 //! the `remote` feature.
+#![cfg(feature = "remote")]
 
 use super::*;
 

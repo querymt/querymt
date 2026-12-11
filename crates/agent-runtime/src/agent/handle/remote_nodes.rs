@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "remote")]
+use tokio::sync::Semaphore;
 
 /// Bounded, concurrent `GetNodeInfo` probes of discovered node managers.
 #[cfg(feature = "remote")]

@@ -81,10 +81,6 @@ impl SessionProvider {
         self.mesh_state().mesh.send_replace(mesh.map(Arc::new));
     }
 
-    pub(crate) fn mesh_handle(&self) -> Option<Arc<MeshHandle>> {
-        self.mesh_state().handle()
-    }
-
     /// Enable/disable automatic mesh fallback when `provider_node_id` is not set.
     ///
     /// When disabled (default), `provider_node_id = None` means local-only lookup.
@@ -224,6 +220,12 @@ impl ProviderRoute for MeshRoute {
     ) -> Result<std::sync::Arc<dyn crate::extension::TurnPrincipal>, crate::error::AgentError> {
         let mesh = self.state.handle();
         crate::agent::remote::peer_turn::stored_principal(host, peer, mesh.as_deref()).await
+    }
+
+    async fn release_session_streams(&self, session_id: &str) {
+        if let Some(mesh) = self.state.handle() {
+            querymt_remote::release_session_stream_receivers(&mesh, session_id).await;
+        }
     }
 }
 

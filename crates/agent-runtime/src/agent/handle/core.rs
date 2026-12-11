@@ -91,7 +91,7 @@ impl LocalAgentHandle {
         let env = crate::extension::ExtensionEnv {
             config: handle.config.clone(),
             registry: handle.registry.clone(),
-            endpoints: Self::default_endpoints(&handle.config),
+            endpoints: handle.feature_state.endpoints(),
         };
         let extras = extensions.into_iter().map(|build| build(&env)).collect();
         let installed = Self::default_extensions(
@@ -112,26 +112,6 @@ impl LocalAgentHandle {
     #[cfg(test)]
     pub(crate) fn from_config_uninstalled(config: Arc<AgentConfig>) -> Self {
         Self::new_in_place(config)
-    }
-
-    /// Whether a mesh is active, for a feature that waits for one (a peer's
-    /// schedule). A build without the mesh has nothing to ask.
-    fn default_endpoints(
-        config: &Arc<AgentConfig>,
-    ) -> Option<Arc<dyn crate::extension::EndpointResolver>> {
-        #[cfg(feature = "remote")]
-        {
-            Some(Arc::new(
-                crate::agent::remote::endpoints::MeshEndpoints::new(
-                    config.provider.mesh_state().mesh.clone(),
-                ),
-            ))
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            let _ = config;
-            None
-        }
     }
 
     fn new_in_place(config: Arc<AgentConfig>) -> Self {
@@ -172,11 +152,7 @@ impl LocalAgentHandle {
             .unwrap_or_else(|error| error.into_inner());
         let feature_state =
             super::ext_methods::FeatureState::new(model_inventory, oauth_service, &config);
-        #[cfg(feature = "remote")]
-        feature_state
-            .mesh
-            .remote()
-            .spawn_disconnect_task(registry.clone());
+        feature_state.runtime_created(&registry);
         Self {
             config,
             registry,
@@ -186,15 +162,7 @@ impl LocalAgentHandle {
             ext_notifications,
             default_mode: StdMutex::new(default_mode),
             default_reasoning_effort: ArcSwap::from_pointee(None),
-            #[cfg(feature = "remote")]
-            mesh: StdMutex::new(None),
             session_observers,
-            #[cfg(feature = "remote")]
-            local_mesh_actor_refs: OnceCell::new(),
-            #[cfg(feature = "remote")]
-            local_mesh_node_name: StdMutex::new(None),
-            #[cfg(feature = "remote")]
-            mesh_identity_file: StdMutex::new(None),
             feature_state,
             profiles,
             delegation_service: parking_lot::Mutex::new(None),
@@ -1297,8 +1265,7 @@ impl LocalAgentHandle {
         )
         .await;
 
-        #[cfg(feature = "remote")]
-        self.clear_mesh();
+        self.feature_state.runtime_shutdown(self);
 
         self.config.shutdown().await;
 

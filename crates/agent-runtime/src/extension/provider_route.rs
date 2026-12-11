@@ -61,4 +61,10 @@ pub trait ProviderRoute: Send + Sync + 'static {
         host: &str,
         peer: &str,
     ) -> Result<Arc<dyn TurnPrincipal>, AgentError>;
+
+    /// A session stopped: the stream receivers it created for hosted
+    /// provider streams end with it. A stream still in progress ends from
+    /// both sides (the cancelled run drops it, and the host's next relay to
+    /// the released receiver is refused). The default has nothing to release.
+    async fn release_session_streams(&self, _session_id: &str) {}
 }

@@ -1,9 +1,49 @@
 use super::*;
 
 impl LocalAgentHandle {
+    /// `session/resume` of a session another node owns: its mode and
+    /// configuration come from one owner control read, which is also the
+    /// first call through a reused attachment (a dead one is replaced once).
+    #[cfg(feature = "remote")]
+    pub(crate) fn resume_bookmarked_remote_session<'a>(
+        &'a self,
+        session_id: &'a str,
+        bookmark: crate::session::store::RemoteSessionBookmark,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<crate::acp::protocol::ResumeSessionResponse, agent_client_protocol::Error>,
+    > {
+        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
+        Box::pin(async move {
+            let connected = self
+                .ensure_remote_session_connected(
+                    session_id,
+                    Some(&bookmark.node_id),
+                    super::remote_connect::RemoteConnectReason::Open,
+                )
+                .await
+                .map_err(|error| error.to_acp_error())?;
+            let (state, _) = self
+                .with_remote_attachment(
+                    session_id,
+                    SessionOperation::Read,
+                    ReplayRule::Always,
+                    false,
+                    Some(connected),
+                    |resolved| async move { resolved.session_ref.get_session_control().await },
+                )
+                .await
+                .map_err(SessionOperationError::into_acp_error)?;
+            let mode = state.active_mode;
+            Ok(ResumeSessionResponse::new()
+                .modes(crate::agent::session_registry::mode_state(mode))
+                .config_options(Self::remote_config_options(&state)))
+        })
+    }
+
     /// Ask a remote node manager over the protocol negotiated with its node.
     #[cfg(feature = "remote")]
-    pub(super) async fn ask_node_manager<M, T>(
+    pub(crate) async fn ask_node_manager<M, T>(
         &self,
         node: &kameo::actor::RemoteActorRef<crate::agent::remote::RemoteNodeManager>,
         request: &M,

@@ -216,7 +216,7 @@ impl LocalAgentHandle {
         })
         .and_then(|m| m.querymt.model_entry.node_id)
         .map(|node_id| {
-            crate::agent::remote::NodeId::parse(&node_id)
+            querymt_remote::NodeId::parse(&node_id)
                 .map(|node| node.to_string())
                 .map_err(|e| {
                     Error::invalid_params().data(serde_json::json!({

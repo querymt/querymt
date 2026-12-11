@@ -1284,7 +1284,6 @@ impl querymt_agent_services::tools::RestrictedCx for TurnEnv {
     }
 }
 
-#[cfg(feature = "remote")]
 fn confined_read_range(args: &serde_json::Value, field: &str, default: usize) -> Option<usize> {
     let Some(value) = args.get(field) else {
         return Some(default);
@@ -1300,7 +1299,6 @@ fn confined_read_range(args: &serde_json::Value, field: &str, default: usize) ->
 }
 
 async fn dispatch_confined_read(exec: &TurnEnv, args: &serde_json::Value) -> ToolOutcome {
-    #[cfg(feature = "remote")]
     if let Some(cwd) = exec.cwd()
         && let Some(relative) = args
             .get("path")
@@ -1319,7 +1317,6 @@ async fn dispatch_confined_read(exec: &TurnEnv, args: &serde_json::Value) -> Too
             return ToolOutcome::new(parts, false, ToolSource::Builtin, Execution::Executed);
         }
     }
-    let _ = (exec, args);
     ToolOutcome::error_text(
         "Error: workspace file unavailable".into(),
         ToolSource::Blocked,

@@ -177,7 +177,7 @@ pub use endpoint_connect::{
     ConnectedRemoteSession, RemoteConnectOutcome, RemoteSessionConnectError,
 };
 pub use endpoint_resolver::{
-    AcpRemoteQuery, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
+    AcpRemoteQuery, DeleteHold, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
 };
 pub use env::{ExtensionEnv, ExtensionFactory};
 pub use error::{ExtensionError, InstallError};

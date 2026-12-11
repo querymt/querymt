@@ -1,15 +1,18 @@
 use super::endpoint_connect::{ConnectedRemoteSession, RemoteSessionConnectError};
 use super::schedule_control::ScheduleAction;
 use super::session_endpoint::SessionEndpoint;
+use crate::acp::protocol::{ForkSessionRequest, ForkSessionResponse, ResumeSessionResponse};
 use crate::acp::protocol::{LoadSessionResponse, Meta};
 use crate::agent::LocalAgentHandle;
+use crate::agent::session_registry::SessionRegistry;
 use crate::api::sessions::{
     AcpSessionListError, AcpSessionListPage, AcpSessionSource, SessionGroup, SessionSummary,
 };
 use crate::error::AgentError;
 use crate::session::domain_schedule::{Schedule, ScheduleTrigger};
+use crate::session::error::SessionError;
 use crate::session::history_window::LoadWindow;
-use crate::session::lifecycle::{SessionLifecycle, SessionLifecycleFilter};
+use crate::session::lifecycle::{SessionLifecycle, SessionLifecycleFilter, SessionLifecyclePatch};
 use crate::session::projection::SessionScope;
 use crate::session::store::{RemoteSessionBookmark, SessionStore};
 use async_trait::async_trait;
@@ -233,4 +236,92 @@ pub trait EndpointResolver: Send + Sync + 'static {
 
     /// Adds the sessions the connected nodes list now to `groups`.
     async fn merge_remote_live(&self, runtime: &LocalAgentHandle, groups: &mut Vec<SessionGroup>);
+
+    /// Reads the lifecycle of `session_id` from its owner `node_id`, without
+    /// attaching an actor.
+    ///
+    /// # Errors
+    ///
+    /// The owner cannot be reached or refuses.
+    async fn remote_lifecycle(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        session_id: &str,
+    ) -> Result<SessionLifecycle, SessionError>;
+
+    /// Patches the lifecycle of `session_id` on its owner `node_id`, without
+    /// attaching an actor.
+    ///
+    /// # Errors
+    ///
+    /// The owner cannot be reached or refuses.
+    async fn patch_remote_lifecycle(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        session_id: &str,
+        patch: SessionLifecyclePatch,
+    ) -> Result<SessionLifecycle, SessionError>;
+
+    /// `session/fork` of a session another node owns: the owner forks it, so
+    /// the fork is remote too.
+    ///
+    /// # Errors
+    ///
+    /// The owner cannot be reached or refuses the fork.
+    async fn fork_remote_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        request: ForkSessionRequest,
+    ) -> Result<ForkSessionResponse, agent_client_protocol::Error>;
+
+    /// `session/resume` of a session another node owns, as `bookmark`
+    /// records: its mode and configuration come from one owner control read.
+    ///
+    /// # Errors
+    ///
+    /// The owner cannot be reached.
+    async fn resume_remote_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        bookmark: RemoteSessionBookmark,
+    ) -> Result<ResumeSessionResponse, agent_client_protocol::Error>;
+
+    /// Stops the runtime of a session another node owns (the owner cancels
+    /// its run) and detaches the local attachment.
+    ///
+    /// # Errors
+    ///
+    /// The owner cannot be reached or refuses.
+    async fn stop_remote_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+    ) -> Result<(), agent_client_protocol::Error>;
+
+    /// Holds off every connect and attachment install of `session_id` until
+    /// the hold is released, for a permanent delete. Taken after the
+    /// session's materialization guard.
+    async fn lock_for_delete(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+    ) -> Box<dyn DeleteHold>;
+}
+
+/// What a permanent delete holds of the mesh's state for its session.
+#[async_trait]
+pub trait DeleteHold: Send {
+    /// Under the registry's lock: removes the session's entry and keeps its
+    /// attachment, if it has one.
+    fn remove(&mut self, registry: &mut SessionRegistry, session_id: &str);
+
+    /// Releases the hold on connects.
+    fn release(&mut self);
+
+    /// Cleans up the attachment `remove` kept. Needs no lock.
+    async fn finish(self: Box<Self>);
 }

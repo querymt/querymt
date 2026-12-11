@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "remote")]
+use crate::agent::remote::attachments::{CachedNodeEntry, RemoteNodeMetadataCache};
 
 impl LocalAgentHandle {
     // ── Remote session management (requires `remote` feature) ─────────────────
@@ -13,7 +15,11 @@ impl LocalAgentHandle {
     /// Returns a clone of the `MeshHandle` if the mesh is active.
     #[cfg(feature = "remote")]
     pub fn mesh(&self) -> Option<crate::agent::remote::MeshHandle> {
-        self.mesh.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.remote_state()
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// What the mesh extension keeps about sessions hosted on other nodes.
@@ -100,7 +106,11 @@ impl LocalAgentHandle {
     )]
     pub(crate) fn set_mesh_local(&self, mesh: crate::agent::remote::MeshHandle) {
         {
-            let mut current = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let mut current = self
+                .remote_state()
+                .mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             self.feature_state
                 .mesh
                 .exports()
@@ -129,7 +139,11 @@ impl LocalAgentHandle {
     #[cfg(feature = "remote")]
     fn clear_mesh_local(&self) {
         {
-            let mut current = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let mut current = self
+                .remote_state()
+                .mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             self.feature_state.mesh.exports().lock().set_mesh(None);
             *current = None;
         }
@@ -179,7 +193,8 @@ impl LocalAgentHandle {
     ) -> anyhow::Result<crate::agent::remote::MeshHandle> {
         if node_name.is_some() {
             *self
-                .local_mesh_node_name
+                .remote_state()
+                .local_node_name
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = node_name;
         }
@@ -200,10 +215,12 @@ impl LocalAgentHandle {
         &self,
         mesh: &crate::agent::remote::MeshHandle,
     ) -> crate::agent::remote::LocalMeshActorRefs {
-        self.local_mesh_actor_refs
+        self.remote_state()
+            .local_actor_refs
             .get_or_init(|| async {
                 let node_name = self
-                    .local_mesh_node_name
+                    .remote_state()
+                    .local_node_name
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .clone();
@@ -252,7 +269,8 @@ impl LocalAgentHandle {
     #[cfg(feature = "remote")]
     pub fn set_mesh_identity_file(&self, identity_file: Option<std::path::PathBuf>) {
         *self
-            .mesh_identity_file
+            .remote_state()
+            .identity_file
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = identity_file;
     }
@@ -261,7 +279,8 @@ impl LocalAgentHandle {
     #[cfg(feature = "remote")]
     pub(crate) fn configured_mesh_state_path(&self) -> anyhow::Result<std::path::PathBuf> {
         let identity = self
-            .mesh_identity_file
+            .remote_state()
+            .identity_file
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();

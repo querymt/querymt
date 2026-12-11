@@ -24,7 +24,7 @@ pub(crate) mod event_chunk;
 pub mod execution;
 pub mod file_proxy;
 pub mod handle;
-pub(crate) mod load_telemetry;
+pub mod load_telemetry;
 pub mod local_endpoint;
 pub mod local_session;
 pub mod mcp;

@@ -1015,8 +1015,7 @@ impl SessionMaterializer {
         self.prepare_load_session_inner(req, registry, false).await
     }
 
-    #[cfg(feature = "remote")]
-    pub(crate) async fn prepare_peer_load_session(
+    pub async fn prepare_peer_load_session(
         &self,
         req: LoadSessionRequest,
         registry: &Mutex<SessionRegistry>,

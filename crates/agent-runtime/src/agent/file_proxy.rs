@@ -50,8 +50,7 @@ impl FileProxyError {
 }
 
 // Do not expose hidden workspace files, including repository/config metadata.
-#[cfg(feature = "remote")]
-pub(crate) fn is_shareable_path(path: &std::path::Path) -> bool {
+pub fn is_shareable_path(path: &std::path::Path) -> bool {
     use std::path::Component;
     !path.as_os_str().is_empty()
         && path.components().all(|component| matches!(component, Component::Normal(name) if !name.as_encoded_bytes().starts_with(b".")))

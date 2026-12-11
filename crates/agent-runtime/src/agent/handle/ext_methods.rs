@@ -102,6 +102,40 @@ impl FeatureState {
             mesh,
         }
     }
+
+    /// The mesh as the resolver of sessions on other nodes, for extensions
+    /// that wait for one (a peer's schedule). A build without the mesh has
+    /// nothing to ask.
+    pub(crate) fn endpoints(&self) -> Option<Arc<dyn crate::extension::EndpointResolver>> {
+        #[cfg(feature = "remote")]
+        {
+            Some(self.mesh.endpoints().clone())
+        }
+        #[cfg(not(feature = "remote"))]
+        {
+            None
+        }
+    }
+
+    /// Starts what the extensions of the runtime keep running by themselves
+    /// (the task that marks attachments unverified after a lost connection).
+    pub(crate) fn runtime_created(
+        &self,
+        registry: &Arc<Mutex<crate::agent::session_registry::SessionRegistry>>,
+    ) {
+        #[cfg(feature = "remote")]
+        self.mesh.remote().spawn_disconnect_task(registry.clone());
+        #[cfg(not(feature = "remote"))]
+        let _ = registry;
+    }
+
+    /// The runtime shut down: its extensions release what they hold.
+    pub(crate) fn runtime_shutdown(&self, handle: &LocalAgentHandle) {
+        #[cfg(feature = "remote")]
+        handle.clear_mesh();
+        #[cfg(not(feature = "remote"))]
+        let _ = handle;
+    }
 }
 
 /// A [`Method`] type and the function that serves it.
@@ -582,6 +616,11 @@ mod mesh_ext {
                 route: config.provider.provider_route(),
                 models: Arc::default(),
             }
+        }
+
+        /// The resolver of sessions on other nodes.
+        pub(crate) fn endpoints(&self) -> &Arc<crate::agent::remote::endpoints::MeshEndpoints> {
+            &self.endpoints
         }
 
         /// The models of the peers.

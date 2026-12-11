@@ -1711,7 +1711,8 @@ mod tests {
         };
         // This node answers its own admission, as the inviter.
         let actor = agent
-            .local_mesh_actor_refs
+            .remote_state()
+            .local_actor_refs
             .get()
             .unwrap()
             .node_manager

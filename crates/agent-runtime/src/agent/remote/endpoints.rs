@@ -3,21 +3,28 @@
 //! slot.
 
 use crate::acp::protocol::LoadSessionResponse;
+use crate::acp::protocol::{ForkSessionRequest, ForkSessionResponse, ResumeSessionResponse};
 use crate::agent::LocalAgentHandle;
 use crate::agent::handle::remote_connect::{
-    RemoteConnectOptions, RemoteConnectReason, RemoteReplacePolicy,
+    RemoteConnectGate, RemoteConnectOptions, RemoteConnectReason, RemoteReplacePolicy,
+};
+use crate::agent::remote::attachments::{
+    InstalledRemoteAttachment, RemoteState, cleanup_installed_remote_attachment,
 };
 use crate::agent::remote::session_listing;
 use crate::agent::remote::{MeshHandle, NodeId};
+use crate::agent::session_registry::SessionRegistry;
 use crate::api::sessions::{AcpSessionListError, AcpSessionListPage, SessionGroup, SessionSummary};
 use crate::error::AgentError;
 use crate::extension::{
-    AcpRemoteQuery, ConnectedRemoteSession, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
-    RemoteSessionConnectError, ScheduleAction, SessionEndpoint,
+    AcpRemoteQuery, ConnectedRemoteSession, DeleteHold, EndpointResolver, InstalledEndpoint,
+    NewRemoteSchedule, RemoteSessionConnectError, ScheduleAction, SessionEndpoint,
 };
 use crate::session::domain_schedule::Schedule;
+use crate::session::error::SessionError;
 use crate::session::history_window::LoadWindow;
 use crate::session::lifecycle::SessionLifecycle;
+use crate::session::lifecycle::SessionLifecyclePatch;
 use crate::session::store::{RemoteSessionBookmark, SessionStore};
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
@@ -256,4 +263,145 @@ impl EndpointResolver for MeshEndpoints {
     async fn merge_remote_live(&self, runtime: &LocalAgentHandle, groups: &mut Vec<SessionGroup>) {
         session_listing::merge_remote_live(runtime, groups).await;
     }
+
+    async fn remote_lifecycle(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        session_id: &str,
+    ) -> Result<SessionLifecycle, SessionError> {
+        let node_manager = runtime
+            .find_node_manager(node_id)
+            .await
+            .map_err(remote_lifecycle_error)?;
+        runtime
+            .get_remote_session_lifecycle(&node_manager, session_id.to_owned())
+            .await
+            .map_err(remote_lifecycle_error)
+    }
+
+    async fn patch_remote_lifecycle(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        session_id: &str,
+        patch: SessionLifecyclePatch,
+    ) -> Result<SessionLifecycle, SessionError> {
+        let node_manager = runtime
+            .find_node_manager(node_id)
+            .await
+            .map_err(remote_lifecycle_error)?;
+        runtime
+            .patch_remote_session_lifecycle(&node_manager, session_id.to_owned(), patch)
+            .await
+            .map_err(remote_lifecycle_error)
+    }
+
+    async fn fork_remote_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        request: ForkSessionRequest,
+    ) -> Result<ForkSessionResponse, agent_client_protocol::Error> {
+        runtime.fork_remote_hosted_session(node_id, request).await
+    }
+
+    async fn resume_remote_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        bookmark: RemoteSessionBookmark,
+    ) -> Result<ResumeSessionResponse, agent_client_protocol::Error> {
+        runtime
+            .resume_bookmarked_remote_session(session_id, bookmark)
+            .await
+    }
+
+    async fn stop_remote_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+    ) -> Result<(), agent_client_protocol::Error> {
+        let bookmark = runtime
+            .config
+            .provider
+            .history_store()
+            .list_remote_session_bookmarks()
+            .await
+            .map_err(|e| agent_client_protocol::Error::internal_error().data(e.to_string()))?
+            .into_iter()
+            .find(|b| b.session_id == session_id);
+
+        // Stopping the owner's runtime cancels its run; the owner's provider
+        // client then cancels the stream on the provider host when the run
+        // drops it. A viewer cannot control those streams, since provider
+        // hosts only accept stream controls from the peer that opened the
+        // stream.
+        if let Some(bookmark) = bookmark {
+            let node_manager = runtime.find_node_manager(&bookmark.node_id).await?;
+            runtime
+                .ask_node_manager::<_, agent_client_protocol::Error>(
+                    &node_manager,
+                    &crate::agent::remote::StopRemoteSessionRuntime {
+                        session_id: session_id.to_string(),
+                    },
+                )
+                .await?;
+        }
+
+        runtime
+            .detach_remote_session_attachment(session_id, true)
+            .await;
+        Ok(())
+    }
+
+    async fn lock_for_delete(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+    ) -> Box<dyn DeleteHold> {
+        Box::new(MeshDeleteHold {
+            state: runtime.remote_state().clone(),
+            gate: Some(runtime.lock_remote_connect(session_id).await),
+            attachment: None,
+        })
+    }
+}
+
+/// What a delete holds of the mesh's state: the connect gate of the session
+/// and the attachment the removal took.
+struct MeshDeleteHold {
+    state: Arc<RemoteState>,
+    gate: Option<RemoteConnectGate>,
+    attachment: Option<InstalledRemoteAttachment>,
+}
+
+#[async_trait]
+impl DeleteHold for MeshDeleteHold {
+    fn remove(&mut self, registry: &mut SessionRegistry, session_id: &str) {
+        self.attachment = self
+            .state
+            .attachments()
+            .take_or_remove(registry, session_id);
+    }
+
+    fn release(&mut self) {
+        drop(self.gate.take());
+    }
+
+    async fn finish(mut self: Box<Self>) {
+        if let Some(attachment) = self.attachment.take() {
+            cleanup_installed_remote_attachment(attachment, true).await;
+        }
+    }
+}
+
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "used as a `map_err` callback, so it must take the error by value"
+)]
+fn remote_lifecycle_error(error: agent_client_protocol::Error) -> SessionError {
+    SessionError::InvalidOperation(format!(
+        "Remote session lifecycle owner request failed: {error}"
+    ))
 }

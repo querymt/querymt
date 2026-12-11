@@ -137,7 +137,6 @@ struct SessionState {
     ext: Mutex<TypeMap>,
     /// The fanout the session's events are published on, when the registrant
     /// knows it (a peer's live subscription reads it without the mailbox).
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     events: Option<Arc<querymt_agent_services::event_fanout::EventFanout>>,
 }
 
@@ -228,8 +227,7 @@ impl LocalSession {
 
     /// The fanout the session's events are published on, if it is known.
     #[must_use]
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub(crate) fn events(&self) -> Option<&Arc<querymt_agent_services::event_fanout::EventFanout>> {
+    pub fn events(&self) -> Option<&Arc<querymt_agent_services::event_fanout::EventFanout>> {
         self.state.events.as_ref()
     }
 
@@ -280,8 +278,7 @@ impl LocalSession {
     ///
     /// [`LocalCallError::Handler`] with `MeshAccessDenied` when the caller may
     /// not stop the session; the other cases as [`Self::call`].
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub(crate) async fn shutdown(
+    pub async fn shutdown(
         &self,
         authority: crate::agent::session_actor::TurnAuthority,
         timeouts: CallTimeouts,
@@ -292,8 +289,7 @@ impl LocalSession {
 
     /// Test seam: the session is running a turn that `authority` started.
     #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub(crate) async fn seed_run(
+    pub async fn seed_run(
         &self,
         run_id: querymt_agent_core::model::TurnId,
         authority: crate::agent::session_actor::TurnAuthority,

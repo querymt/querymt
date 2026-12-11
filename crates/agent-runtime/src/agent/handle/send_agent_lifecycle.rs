@@ -146,13 +146,13 @@ impl LocalAgentHandle {
     ) -> Result<ForkSessionResponse, Error> {
         // A session another node owns is forked by its owner, so the fork is
         // remote too; a durable local/remote conflict is rejected.
-        #[cfg(feature = "remote")]
-        if let Some(bookmark) = self
-            .remote_owner_bookmark(req.session_id.0.as_ref())
-            .await?
+        if let Some(endpoints) = self.ports().endpoint_resolver()
+            && let Some(bookmark) = self
+                .remote_owner_bookmark(req.session_id.0.as_ref())
+                .await?
         {
-            return self
-                .fork_remote_hosted_session(&bookmark.node_id, req)
+            return endpoints
+                .fork_remote_session(self, &bookmark.node_id, req)
                 .await;
         }
         self.session_materializer
@@ -174,8 +174,9 @@ impl LocalAgentHandle {
 
         // Resolve durable ownership before touching a local actor registry, just
         // as load does. A second runtime would own a competing event counter.
-        #[cfg(feature = "remote")]
-        if let Some(bookmark) = self.remote_owner_bookmark(&session_id).await? {
+        if let Some(endpoints) = self.ports().endpoint_resolver()
+            && let Some(bookmark) = self.remote_owner_bookmark(&session_id).await?
+        {
             // Client servers are not applied to a session another node owns:
             // the resume goes on as without them and each requested server is
             // reported as unsupported (design D4).
@@ -189,8 +190,8 @@ impl LocalAgentHandle {
                     )
                 })
                 .collect();
-            let mut response = self
-                .resume_bookmarked_remote_session(&session_id, bookmark)
+            let mut response = endpoints
+                .resume_remote_session(self, &session_id, bookmark)
                 .await?;
             if let Some(meta) = super::core::with_skipped_list(response.meta.take(), &skipped) {
                 response = response.meta(meta);
@@ -453,8 +454,10 @@ impl LocalAgentHandle {
 
         let delete_guard = self.terminate_for_delete(session_id).await;
         // After the materialization guard (connects never take that guard).
-        #[cfg(feature = "remote")]
-        let connect_gate = self.lock_remote_connect(session_id).await;
+        let mut hold = match self.ports().endpoint_resolver() {
+            Some(endpoints) => Some(endpoints.lock_for_delete(self, session_id).await),
+            None => None,
+        };
         let pins = store.supports_session_pins();
         let removed = crate::session::local_copy::remove_stored_copy(
             self.config.event_sink.clone(),
@@ -479,25 +482,22 @@ impl LocalAgentHandle {
         }
         // Still under both locks, so this is the deleted session's entry:
         // a load or attach of a new session with this id waits for them.
-        #[cfg(feature = "remote")]
-        let attachment = {
+        {
             let mut registry = self.registry.lock().await;
-            self.remote_state()
-                .attachments()
-                .take_or_remove(&mut registry, session_id)
-        };
-        #[cfg(not(feature = "remote"))]
-        self.registry.lock().await.remove(session_id);
-        #[cfg(feature = "remote")]
-        drop(connect_gate);
+            match hold.as_mut() {
+                Some(hold) => hold.remove(&mut registry, session_id),
+                None => {
+                    registry.remove(session_id);
+                }
+            }
+        }
+        if let Some(hold) = hold.as_mut() {
+            hold.release();
+        }
         drop(delete_guard);
         // The taken attachment is owned here; releasing it needs no lock.
-        #[cfg(feature = "remote")]
-        if let Some(attachment) = attachment {
-            crate::agent::remote::attachments::cleanup_installed_remote_attachment(
-                attachment, true,
-            )
-            .await;
+        if let Some(hold) = hold {
+            hold.finish().await;
         }
         if pins {
             crate::control::notifications::emit_session_pins_changed_notification(self, session_id)
@@ -526,43 +526,6 @@ impl LocalAgentHandle {
                 .clear_parent(session_id)
                 .await;
         }
-    }
-
-    /// `session/resume` of a session another node owns: its mode and
-    /// configuration come from one owner control read, which is also the
-    /// first call through a reused attachment (a dead one is replaced once).
-    #[cfg(feature = "remote")]
-    fn resume_bookmarked_remote_session<'a>(
-        &'a self,
-        session_id: &'a str,
-        bookmark: crate::session::store::RemoteSessionBookmark,
-    ) -> futures_util::future::BoxFuture<'a, Result<ResumeSessionResponse, Error>> {
-        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
-        Box::pin(async move {
-            let connected = self
-                .ensure_remote_session_connected(
-                    session_id,
-                    Some(&bookmark.node_id),
-                    super::remote_connect::RemoteConnectReason::Open,
-                )
-                .await
-                .map_err(|error| error.to_acp_error())?;
-            let (state, _) = self
-                .with_remote_attachment(
-                    session_id,
-                    SessionOperation::Read,
-                    ReplayRule::Always,
-                    false,
-                    Some(connected),
-                    |resolved| async move { resolved.session_ref.get_session_control().await },
-                )
-                .await
-                .map_err(SessionOperationError::into_acp_error)?;
-            let mode = state.active_mode;
-            Ok(ResumeSessionResponse::new()
-                .modes(crate::agent::session_registry::mode_state(mode))
-                .config_options(Self::remote_config_options(&state)))
-        })
     }
 }
 

@@ -292,7 +292,6 @@ impl Actor for SessionActor {
             ActorStopReason::Normal | ActorStopReason::SupervisorRestart => {
                 ControlFlow::Continue(())
             }
-            #[cfg(feature = "remote")]
             ActorStopReason::PeerDisconnected => {
                 ControlFlow::Break(ActorStopReason::PeerDisconnected)
             }
@@ -328,11 +327,8 @@ impl Actor for SessionActor {
         // streams end with it. A stream still in progress ends from both
         // sides: the cancelled run drops it, and the host's next relay to the
         // released receiver is refused.
-        #[cfg(feature = "remote")]
-        {
-            if let Some(mesh) = self.config.provider.mesh_handle() {
-                querymt_remote::release_session_stream_receivers(&mesh, &self.session_id).await;
-            }
+        if let Some(route) = self.config.provider.provider_route() {
+            route.release_session_streams(&self.session_id).await;
         }
         for queued in self.queued_prompts.drain(..) {
             let _ = queued
@@ -440,11 +436,10 @@ struct Completion {
 /// Who a turn runs for: the host itself, or a principal of an extension (a
 /// mesh peer, design D6).
 #[derive(Clone, Debug, Default)]
-pub(crate) enum TurnAuthority {
+pub enum TurnAuthority {
     #[default]
     Local,
     /// Only an extension makes a principal: without the mesh, nothing does.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     External(Arc<dyn crate::extension::TurnPrincipal>),
 }
 
@@ -457,11 +452,7 @@ impl TurnAuthority {
     }
 
     /// Whether `origin` is the one this authority acts for, and not the host's.
-    #[cfg(feature = "remote")]
-    pub(crate) fn owns_schedule(
-        &self,
-        origin: &crate::session::domain_schedule::ScheduleOrigin,
-    ) -> bool {
+    pub fn owns_schedule(&self, origin: &crate::session::domain_schedule::ScheduleOrigin) -> bool {
         match self {
             Self::Local => false,
             Self::External(principal) => {
@@ -638,15 +629,6 @@ impl SessionActor {
         self.mode = state.active_mode;
         self.reasoning_effort = state.reasoning_effort;
         self.control_state = Some(state);
-        self
-    }
-
-    /// Puts `mesh` on the runtime's provider, as the handle does with its mesh.
-    #[cfg(all(test, feature = "remote"))]
-    pub(crate) fn with_mesh(self, mesh: Option<crate::agent::remote::MeshHandle>) -> Self {
-        if mesh.is_some() {
-            self.config.provider.set_mesh(mesh);
-        }
         self
     }
 
@@ -1591,20 +1573,16 @@ impl SessionActor {
     }
 
     /// Whether `node` designates this node: no node, `local`, or our own peer id.
-    #[cfg_attr(not(feature = "remote"), allow(clippy::needless_bool))]
     fn is_local_node(&self, node: Option<&str>) -> bool {
         let Some(node) = node else {
             return true;
         };
-        let is_local = node == "local";
-        #[cfg(feature = "remote")]
-        let is_local = is_local
+        node == "local"
             || self
                 .config
                 .provider
-                .mesh_handle()
-                .is_some_and(|mesh| mesh.peer_id().to_string() == node);
-        is_local
+                .provider_route()
+                .is_some_and(|route| route.is_local_node(Some(node)))
     }
 
     /// Whether a selection names the provider, model and node `current` is bound to.
@@ -2080,11 +2058,12 @@ fn interaction_response_error(error: crate::acp::protocol::Error) -> AgentError 
     }
 }
 
-// Only the authenticated ingress adapter constructs this mailbox message.
-#[cfg(feature = "remote")]
-pub(crate) struct PeerInteraction<M> {
-    pub(crate) principal: Arc<dyn crate::extension::TurnPrincipal>,
-    pub(crate) message: M,
+/// An interaction message of a principal of an extension (a mesh peer, design
+/// D6). Only an extension's authenticated ingress adapter constructs it; the
+/// principal scopes which pending interactions the message sees.
+pub struct PeerInteraction<M> {
+    pub principal: Arc<dyn crate::extension::TurnPrincipal>,
+    pub message: M,
 }
 
 /// Test seam: the session is running a turn that `authority` started, as after
@@ -2107,14 +2086,12 @@ impl Message<SeedRun> for SessionActor {
     }
 }
 
-#[cfg(feature = "remote")]
 struct PeerInteractionScope<'a> {
     session_id: &'a str,
     run_id: String,
     prefix: String,
 }
 
-#[cfg(feature = "remote")]
 impl PeerInteractionScope<'_> {
     fn matches(&self, entry: &crate::elicitation::PendingElicitation) -> bool {
         entry.session_id == self.session_id
@@ -2138,7 +2115,6 @@ impl PeerInteractionScope<'_> {
     }
 }
 
-#[cfg(feature = "remote")]
 impl SessionActor {
     async fn lock_peer_interactions(
         &self,
@@ -2179,7 +2155,6 @@ impl SessionActor {
     }
 }
 
-#[cfg(feature = "remote")]
 impl Message<PeerInteraction<ListPendingInteractions>> for SessionActor {
     type Reply = Result<Vec<crate::elicitation::PendingElicitationSnapshot>, AgentError>;
 
@@ -2209,7 +2184,6 @@ impl Message<PeerInteraction<ListPendingInteractions>> for SessionActor {
     }
 }
 
-#[cfg(feature = "remote")]
 impl Message<PeerInteraction<ClaimInteractionDelivery>> for SessionActor {
     type Reply = Result<Vec<crate::elicitation::ClaimedElicitationDelivery>, AgentError>;
 
@@ -2244,7 +2218,6 @@ impl Message<PeerInteraction<ClaimInteractionDelivery>> for SessionActor {
     }
 }
 
-#[cfg(feature = "remote")]
 impl Message<PeerInteraction<ResolveInteraction>> for SessionActor {
     type Reply = Result<crate::elicitation::ElicitationResolution, AgentError>;
 
@@ -4468,6 +4441,9 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::*;
+
+    #[cfg(feature = "remote")]
+    use crate::agent::remote::test_helpers::SessionActorMeshExt as _;
 
     #[test]
     fn editor_bridge_is_disabled_for_workspace_bound_sessions() {

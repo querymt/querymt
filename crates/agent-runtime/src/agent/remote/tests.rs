@@ -1046,6 +1046,7 @@ mod node_manager_tests {
         ForkRemoteSession, GetNodeInfo, ListRemoteSchedules, ListRemoteSessions, RemoteNodeManager,
         ResumeRemoteSession, SessionHandoff, StopRemoteSessionRuntime,
     };
+    use crate::agent::remote::test_helpers::SessionActorMeshExt as _;
     use crate::agent::remote::test_helpers::fixtures::get_test_mesh;
     use crate::session::domain::IntentSnapshot;
     use kameo::actor::{ActorRef, Spawn};

@@ -18,6 +18,7 @@
 //! prepare/commit/cleanup attachment internals arrive in Phase 4 — until
 //! then all funnel through the single `SessionRegistry::attach_remote_session`
 //! path used here.
+#![cfg(feature = "remote")]
 
 use super::*;
 
@@ -1713,6 +1714,7 @@ mod tests {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::{SessionRuntime, ToolPolicy};
+    use crate::agent::remote::test_helpers::SessionActorMeshExt as _;
     use crate::agent::session_actor::SessionActor;
     use crate::session::backend::StorageBackend;
     use crate::session::sqlite_storage::SqliteStorage;

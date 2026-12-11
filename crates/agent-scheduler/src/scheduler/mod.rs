@@ -2278,6 +2278,97 @@ mod unit_tests {
             _groups: &mut Vec<querymt_agent_runtime::api::sessions::SessionGroup>,
         ) {
         }
+
+        async fn remote_lifecycle(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _session_id: &str,
+        ) -> Result<
+            querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+            querymt_agent_runtime::session::error::SessionError,
+        > {
+            Err(
+                querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                    "no mesh".into(),
+                ),
+            )
+        }
+
+        async fn patch_remote_lifecycle(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _session_id: &str,
+            _patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+        ) -> Result<
+            querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+            querymt_agent_runtime::session::error::SessionError,
+        > {
+            Err(
+                querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                    "no mesh".into(),
+                ),
+            )
+        }
+
+        async fn fork_remote_session(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _request: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
+        ) -> Result<
+            querymt_agent_runtime::acp::protocol::ForkSessionResponse,
+            agent_client_protocol::Error,
+        > {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
+        }
+
+        async fn resume_remote_session(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            _bookmark: RemoteSessionBookmark,
+        ) -> Result<
+            querymt_agent_runtime::acp::protocol::ResumeSessionResponse,
+            agent_client_protocol::Error,
+        > {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
+        }
+
+        async fn stop_remote_session(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+        ) -> Result<(), agent_client_protocol::Error> {
+            Ok(())
+        }
+
+        async fn lock_for_delete(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+        ) -> Box<dyn querymt_agent_runtime::extension::DeleteHold> {
+            Box::new(NoHold)
+        }
+    }
+
+    /// A delete that holds nothing of a mesh.
+    struct NoHold;
+
+    #[async_trait::async_trait]
+    impl querymt_agent_runtime::extension::DeleteHold for NoHold {
+        fn remove(
+            &mut self,
+            registry: &mut querymt_agent_runtime::agent::SessionRegistry,
+            session_id: &str,
+        ) {
+            registry.remove(session_id);
+        }
+
+        fn release(&mut self) {}
+
+        async fn finish(self: Box<Self>) {}
     }
 
     fn test_endpoints(_config: &Arc<AgentConfig>) -> Option<Arc<dyn EndpointResolver>> {

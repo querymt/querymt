@@ -555,36 +555,8 @@ impl LocalAgentHandle {
         }
 
         if session_ref.is_remote() {
-            #[cfg(feature = "remote")]
-            {
-                let bookmark = self
-                    .config
-                    .provider
-                    .history_store()
-                    .list_remote_session_bookmarks()
-                    .await
-                    .map_err(|e| Error::internal_error().data(e.to_string()))?
-                    .into_iter()
-                    .find(|b| b.session_id == session_id);
-
-                // Stopping the owner's runtime cancels its run; the owner's
-                // provider client then cancels the stream on the provider host
-                // when the run drops it. A viewer cannot control those streams,
-                // since provider hosts only accept stream controls from the
-                // peer that opened the stream.
-                if let Some(bookmark) = bookmark {
-                    let node_manager = self.find_node_manager(&bookmark.node_id).await?;
-                    self.ask_node_manager::<_, Error>(
-                        &node_manager,
-                        &crate::agent::remote::StopRemoteSessionRuntime {
-                            session_id: session_id.to_string(),
-                        },
-                    )
-                    .await?;
-                }
-
-                self.detach_remote_session_attachment(session_id, true)
-                    .await;
+            if let Some(endpoints) = self.ports().endpoint_resolver() {
+                endpoints.stop_remote_session(self, session_id).await?;
             }
         } else {
             let removed = {

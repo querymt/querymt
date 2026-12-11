@@ -7,14 +7,12 @@ pub(crate) mod core;
 pub(crate) mod delegation_hold;
 pub(crate) mod ext;
 pub(crate) mod ext_auth;
-#[cfg(feature = "remote")]
 pub(crate) mod ext_mesh;
 pub(crate) mod ext_methods;
 pub(crate) mod ext_models;
 pub(crate) mod ext_plugins;
 pub(crate) mod ext_profiles;
 pub(crate) mod ext_recipes;
-#[cfg(feature = "remote")]
 pub(crate) mod ext_remote;
 pub(crate) mod ext_roster;
 pub(crate) mod ext_session_history;
@@ -23,11 +21,9 @@ pub(crate) mod ext_worktree_ops;
 #[cfg(test)]
 mod mcp_resume_tests;
 pub(crate) mod model_registry;
-#[cfg(feature = "remote")]
 pub(crate) mod remote_connect;
 pub(crate) mod remote_mesh;
 pub(crate) mod remote_nodes;
-#[cfg(feature = "remote")]
 pub(crate) mod remote_session_load;
 pub(crate) mod remote_sessions;
 pub(crate) mod roster_changes;
@@ -82,47 +78,12 @@ use querymt_agent_services::event_fanout::EventFanout;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-#[cfg(feature = "remote")]
-use tokio::sync::OnceCell;
-#[cfg(feature = "remote")]
-use tokio::sync::Semaphore;
 use tokio::sync::{Mutex, broadcast};
 
 /// Lightweight facade replacing `Arc<QueryMTAgent>` for all consumers.
 ///
 /// Holds shared config, the kameo session registry, and connection-level
 /// mutable state. Not an actor — just a convenient bundle.
-#[cfg(feature = "remote")]
-#[derive(Clone, Debug)]
-#[doc(hidden)]
-pub enum CachedNodeEntry {
-    Ready {
-        info: crate::agent::remote::NodeInfo,
-        expires_at: std::time::Instant,
-    },
-    Unreachable {
-        expires_at: std::time::Instant,
-    },
-}
-
-#[cfg(feature = "remote")]
-#[derive(Debug)]
-#[doc(hidden)]
-pub struct RemoteNodeMetadataCache {
-    pub by_label: parking_lot::RwLock<std::collections::HashMap<String, CachedNodeEntry>>,
-    invalidation_task_started: AtomicBool,
-}
-
-#[cfg(feature = "remote")]
-impl RemoteNodeMetadataCache {
-    pub(crate) fn new() -> Self {
-        Self {
-            by_label: parking_lot::RwLock::new(std::collections::HashMap::new()),
-            invalidation_task_started: AtomicBool::new(false),
-        }
-    }
-}
-
 pub struct LocalAgentHandle {
     pub config: Arc<AgentConfig>,
     pub registry: Arc<Mutex<SessionRegistry>>,
@@ -143,30 +104,10 @@ pub struct LocalAgentHandle {
     /// `None` = use model heuristic defaults.
     pub default_reasoning_effort: ArcSwap<Option<ReasoningEffort>>,
 
-    /// Handle to the active mesh runtime, set after remote mesh bootstrap succeeds.
-    /// `None` in local-only mode. Wrapped in a `Mutex` for interior mutability
-    /// so startup code can set it on the shared `Arc<LocalAgentHandle>`.
-    #[cfg(feature = "remote")]
-    pub mesh: StdMutex<Option<crate::agent::remote::MeshHandle>>,
-
     /// The list the registry calls for each local session it registers or
     /// removes; filled from the `SessionObserver` port when the extensions
     /// are installed.
     pub(crate) session_observers: crate::agent::session_registry::SessionObservers,
-
-    /// Keepalive refs for mesh-visible local actors so new scopes can re-register
-    /// the existing node manager/provider host without respawning them.
-    #[cfg(feature = "remote")]
-    pub local_mesh_actor_refs: OnceCell<crate::agent::remote::LocalMeshActorRefs>,
-
-    #[cfg(feature = "remote")]
-    local_mesh_node_name: StdMutex<Option<String>>,
-
-    /// The identity file the mesh is configured with (`None`: the default
-    /// identity), known even while the mesh is off, so its saved state can
-    /// be read from the file a start would use.
-    #[cfg(feature = "remote")]
-    mesh_identity_file: StdMutex<Option<std::path::PathBuf>>,
 
     /// The state of the features that serve extension methods: the model
     /// inventory (`Models`), the recipe download (`Recipes`), the OAuth

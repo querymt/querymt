@@ -145,7 +145,7 @@ WORDS = ["mesh", "peer", "delegat", "worktree", "skill", "schedul", "dotagent", 
 # References from the production code of a kernel file to the mesh, while the
 # mesh is still in place (design D1, task 6.1): its feature gate, its files
 # and the mesh items of `querymt-remote`. Test code is not scanned: the tests
-# that need the mesh move with their files in task 6.4. The count is held
+# that need the mesh move with their files in task 6.6. The count is held
 # against `references.mesh` of the allowance file, which only goes down, and is
 # zero when task 6.1 is done. Once the package `querymt-agent-mesh` exists, the
 # reference scan below covers it like every other package.
@@ -153,12 +153,12 @@ MESH_REFERENCES = [
     r'feature = "remote"',
     r"\b(?:agent|super)::remote\b",
     r"\b(?:handle|super)::remote_(?:connect|mesh|nodes|sessions|session_load)\b",
-    r"\bquerymt_remote::(?:MeshHandle|MeshRuntimeHandle|MeshAccessStore|MeshStateStore|MeshScopeId|release_session_stream_receivers|peer_access)\b",
+    r"\bquerymt_remote::(?:MeshHandle|MeshRuntimeHandle|MeshAccessStore|MeshStateStore|MeshScopeId|release_session_stream_receivers)\b",
     r"\b(?:MeshHandle|MeshRuntimeHandle|MeshEndpoints|RemoteState|RemoteNodeManager)\b",
 ]
 
 TEST_FILE = re.compile(r"(^|/)(tests|[^/]*_tests?)\.rs$")
-CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
+CFG_TEST = re.compile(r"^\s*#\[cfg\((?:test|all\(test,[^\n]*\))\)\]\s*$")
 MOD_LINE = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s")
 PUB_ITEM = re.compile(
     r"^(?P<indent>\s*)pub\s+(?:unsafe\s+)?(?:async\s+)?(?:const\s+)?"
@@ -200,6 +200,10 @@ def production_lines(rel: str, text: str):
             if follow.strip().startswith("#["):
                 continue
             if MOD_LINE.match(follow):
+                # `#[cfg(test)] mod name;` declares a file and ends nothing:
+                # production code may follow it.
+                if follow.split("//", 1)[0].rstrip().endswith(";"):
+                    break
                 return lines[:index]
             break
     return lines

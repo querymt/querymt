@@ -9,6 +9,7 @@ mod event_relay_mesh_tests {
     use crate::agent::core::SessionRuntime;
     use crate::agent::remote::event_forwarder::EventForwarder;
     use crate::agent::remote::event_relay::{EventRelayActor, RelayedEvent};
+    use crate::agent::remote::test_helpers::SessionActorMeshExt as _;
     use crate::agent::remote::test_helpers::fixtures::{AgentConfigFixture, get_test_mesh};
     use crate::agent::session_actor::SessionActor;
     use crate::session::backend::StorageBackend;
