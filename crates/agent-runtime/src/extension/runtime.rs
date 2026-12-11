@@ -29,6 +29,7 @@ impl LocalAgentHandle {
             installed.router.connect_clients(self.client_notifier());
             self.session_observers
                 .extend(installed.ports.session_observers());
+            self.config.stages.store(installed.stages.clone());
             installed
         })
     }
@@ -37,8 +38,10 @@ impl LocalAgentHandle {
         &self.installed().router
     }
 
-    pub(super) fn extension_stages(&self) -> &StageTable {
-        &self.installed().stages
+    /// The table the runtime raises through; `config.stages` holds the same
+    /// one (`Arc::ptr_eq`).
+    pub(crate) fn extension_stages(&self) -> Arc<StageTable> {
+        self.installed().stages.clone()
     }
 
     /// The ports of the installed extensions. A runtime without extensions
@@ -58,11 +61,14 @@ impl LocalAgentHandle {
         installed.router.connect_clients(self.client_notifier());
         // The registry calls the observers from now on; the runtime has no
         // session yet (see `from_config_with`).
+        let stages = installed.stages.clone();
         let observers = installed.ports.session_observers().to_vec();
         let sources = installed.ports.model_sources().to_vec();
         self.extensions
             .set(installed)
             .map_err(|_| InstallError::AlreadyInstalled)?;
+        // Only an accepted composition gives the turns its handlers.
+        self.config.stages.store(stages);
         self.session_observers.extend(&observers);
         // The inventory lists the models of the sources after the local
         // ones, in list order (design D2, D6): the list port is the one way

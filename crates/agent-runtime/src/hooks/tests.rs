@@ -806,6 +806,79 @@ async fn post_tool_patches_chain_and_preserve_execution_truth() {
     assert_eq!(result.is_error, Some(true));
 }
 
+/// What the compaction hooks read on stdin: the provider and model the
+/// summary is requested from, and where the summary came from (the engine's
+/// JSON of the two stages; the kernel tests read the typed requests).
+#[tokio::test]
+async fn compaction_hooks_receive_provider_model_and_summary_source() {
+    use super::engine::{PostCompactionRequest, SummarySource};
+    let dir = TempDir::new().unwrap();
+    let group = |file: &str| {
+        vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![command_hook(format!(
+                "cat > '{}/{file}'; printf '{{}}'",
+                dir.path().display()
+            ))],
+        }]
+    };
+    let hooks = Hooks::new(HooksConfig {
+        enabled: true,
+        pre_compaction: group("pre.json"),
+        post_compaction: group("post.json"),
+        ..HooksConfig::default()
+    })
+    .unwrap();
+    hooks
+        .run_pre_compaction(PreCompactionRequest {
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            cwd: None,
+            provider: "other".into(),
+            model: "cheap".into(),
+            permission_mode: "default".into(),
+            trigger: "manual".into(),
+            token_estimate: 10,
+            message_count: 1,
+            messages: vec![],
+        })
+        .await
+        .unwrap();
+    for (source, expected) in [
+        (SummarySource::Model, "model"),
+        (SummarySource::Hook, "hook"),
+    ] {
+        hooks
+            .run_post_compaction(PostCompactionRequest {
+                session_id: "s".into(),
+                turn_id: "t".into(),
+                cwd: None,
+                provider: "other".into(),
+                model: "cheap".into(),
+                permission_mode: "default".into(),
+                trigger: "manual".into(),
+                summary_source: source,
+                summary: "summary".into(),
+                original_token_count: 10,
+                summary_token_count: 1,
+                message_count: 1,
+            })
+            .await
+            .unwrap();
+        let post: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("post.json")).unwrap())
+                .unwrap();
+        assert_eq!(post["provider"], "other");
+        assert_eq!(post["model"], "cheap");
+        assert_eq!(post["summary_source"], expected);
+    }
+    let pre: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("pre.json")).unwrap())
+            .unwrap();
+    assert_eq!(pre["provider"], "other");
+    assert_eq!(pre["model"], "cheap");
+}
+
 #[tokio::test]
 async fn context_replacement_is_request_only_and_chained() {
     let config = HooksConfig {
@@ -1178,4 +1251,30 @@ async fn ask_decision_carries_the_hook_reason() {
             reason: Some("BUY 1 SPY".into())
         })
     );
+}
+
+/// The hooks extension states both facts of the stage table exactly when
+/// the engine is enabled (task 7.1a): the kernel tests set the facts through
+/// the scripted handler, so the registration itself is checked here.
+#[test]
+fn the_hooks_extension_states_both_facts_while_the_engine_is_enabled() {
+    let enabled = Hooks::new(HooksConfig {
+        enabled: true,
+        pre_tool_use: vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![command_hook("printf '{}'".into())],
+        }],
+        ..HooksConfig::default()
+    })
+    .unwrap();
+    assert!(enabled.is_enabled());
+    let table = super::extension::stage_table(&enabled);
+    assert!(table.has_owner_rules());
+    assert!(table.may_modify_workspace_in_tool_segment());
+
+    let disabled = Hooks::disabled();
+    assert!(!disabled.is_enabled());
+    let table = super::extension::stage_table(&disabled);
+    assert!(!table.has_owner_rules());
+    assert!(!table.may_modify_workspace_in_tool_segment());
 }

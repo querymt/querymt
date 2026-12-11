@@ -1024,6 +1024,8 @@ error.rs: fn impl AgentError::transport_failure
 extension/builder.rs: fn impl AgentRuntimeBuilder::build
 extension/builder.rs: fn impl AgentRuntimeBuilder::extension
 extension/builder.rs: fn impl AgentRuntimeBuilder::handler
+extension/builder.rs: fn impl AgentRuntimeBuilder::has_owner_rules
+extension/builder.rs: fn impl AgentRuntimeBuilder::may_modify_workspace_in_tool_segment
 extension/builder.rs: fn impl AgentRuntimeBuilder::new
 extension/builder.rs: fn impl AgentRuntimeBuilder::ports
 extension/builder.rs: fn impl AgentRuntimeBuilder::require
@@ -1127,6 +1129,159 @@ extension/error.rs: enum ExtensionError
 extension/error.rs: enum InstallError
 extension/error.rs: fn impl ExtensionError::from_source
 extension/error.rs: fn impl ExtensionError::new
+extension/hook_stages.rs: enum PermissionRequestDecision
+extension/hook_stages.rs: enum PreToolPermissionDecision
+extension/hook_stages.rs: enum SummarySource
+extension/hook_stages.rs: field struct ContextHookRequest::context_window
+extension/hook_stages.rs: field struct ContextHookRequest::cwd
+extension/hook_stages.rs: field struct ContextHookRequest::mcp_tool_state
+extension/hook_stages.rs: field struct ContextHookRequest::messages
+extension/hook_stages.rs: field struct ContextHookRequest::model
+extension/hook_stages.rs: field struct ContextHookRequest::permission_mode
+extension/hook_stages.rs: field struct ContextHookRequest::session_id
+extension/hook_stages.rs: field struct ContextHookRequest::trigger
+extension/hook_stages.rs: field struct ContextHookRequest::turn_id
+extension/hook_stages.rs: field struct ContextHookResult::additional_context
+extension/hook_stages.rs: field struct ContextHookResult::estimated_tokens
+extension/hook_stages.rs: field struct ContextHookResult::messages
+extension/hook_stages.rs: field struct ContextHookResult::notices
+extension/hook_stages.rs: field struct PermissionRequestRequest::cwd
+extension/hook_stages.rs: field struct PermissionRequestRequest::mcp_tool_state
+extension/hook_stages.rs: field struct PermissionRequestRequest::model
+extension/hook_stages.rs: field struct PermissionRequestRequest::permission_mode
+extension/hook_stages.rs: field struct PermissionRequestRequest::session_id
+extension/hook_stages.rs: field struct PermissionRequestRequest::tool_input
+extension/hook_stages.rs: field struct PermissionRequestRequest::tool_name
+extension/hook_stages.rs: field struct PermissionRequestRequest::turn_id
+extension/hook_stages.rs: field struct PermissionRequestResult::decision
+extension/hook_stages.rs: field struct PermissionRequestResult::notices
+extension/hook_stages.rs: field struct PostCompactionRequest::cwd
+extension/hook_stages.rs: field struct PostCompactionRequest::message_count
+extension/hook_stages.rs: field struct PostCompactionRequest::model
+extension/hook_stages.rs: field struct PostCompactionRequest::original_token_count
+extension/hook_stages.rs: field struct PostCompactionRequest::permission_mode
+extension/hook_stages.rs: field struct PostCompactionRequest::provider
+extension/hook_stages.rs: field struct PostCompactionRequest::session_id
+extension/hook_stages.rs: field struct PostCompactionRequest::summary
+extension/hook_stages.rs: field struct PostCompactionRequest::summary_source
+extension/hook_stages.rs: field struct PostCompactionRequest::summary_token_count
+extension/hook_stages.rs: field struct PostCompactionRequest::trigger
+extension/hook_stages.rs: field struct PostCompactionRequest::turn_id
+extension/hook_stages.rs: field struct PostCompactionResult::additional_contexts
+extension/hook_stages.rs: field struct PostCompactionResult::notices
+extension/hook_stages.rs: field struct PostToolUseRequest::content
+extension/hook_stages.rs: field struct PostToolUseRequest::cwd
+extension/hook_stages.rs: field struct PostToolUseRequest::execution_is_error
+extension/hook_stages.rs: field struct PostToolUseRequest::is_error
+extension/hook_stages.rs: field struct PostToolUseRequest::mcp_server
+extension/hook_stages.rs: field struct PostToolUseRequest::mcp_tool_state
+extension/hook_stages.rs: field struct PostToolUseRequest::model
+extension/hook_stages.rs: field struct PostToolUseRequest::permission_mode
+extension/hook_stages.rs: field struct PostToolUseRequest::session_id
+extension/hook_stages.rs: field struct PostToolUseRequest::tool_input
+extension/hook_stages.rs: field struct PostToolUseRequest::tool_name
+extension/hook_stages.rs: field struct PostToolUseRequest::tool_source
+extension/hook_stages.rs: field struct PostToolUseRequest::tool_use_id
+extension/hook_stages.rs: field struct PostToolUseRequest::turn_id
+extension/hook_stages.rs: field struct PostToolUseResult::additional_contexts
+extension/hook_stages.rs: field struct PostToolUseResult::block_reason
+extension/hook_stages.rs: field struct PostToolUseResult::content
+extension/hook_stages.rs: field struct PostToolUseResult::context_contributions
+extension/hook_stages.rs: field struct PostToolUseResult::is_error
+extension/hook_stages.rs: field struct PostToolUseResult::notices
+extension/hook_stages.rs: field struct PostToolUseResult::should_block
+extension/hook_stages.rs: field struct PostToolUseResult::stop_reason
+extension/hook_stages.rs: field struct PreCompactionRequest::cwd
+extension/hook_stages.rs: field struct PreCompactionRequest::message_count
+extension/hook_stages.rs: field struct PreCompactionRequest::messages
+extension/hook_stages.rs: field struct PreCompactionRequest::model
+extension/hook_stages.rs: field struct PreCompactionRequest::permission_mode
+extension/hook_stages.rs: field struct PreCompactionRequest::provider
+extension/hook_stages.rs: field struct PreCompactionRequest::session_id
+extension/hook_stages.rs: field struct PreCompactionRequest::token_estimate
+extension/hook_stages.rs: field struct PreCompactionRequest::trigger
+extension/hook_stages.rs: field struct PreCompactionRequest::turn_id
+extension/hook_stages.rs: field struct PreCompactionResult::additional_contexts
+extension/hook_stages.rs: field struct PreCompactionResult::block_reason
+extension/hook_stages.rs: field struct PreCompactionResult::custom_summary
+extension/hook_stages.rs: field struct PreCompactionResult::notices
+extension/hook_stages.rs: field struct PreCompactionResult::should_block
+extension/hook_stages.rs: field struct PreToolUseRequest::cwd
+extension/hook_stages.rs: field struct PreToolUseRequest::mcp_server
+extension/hook_stages.rs: field struct PreToolUseRequest::mcp_tool_state
+extension/hook_stages.rs: field struct PreToolUseRequest::model
+extension/hook_stages.rs: field struct PreToolUseRequest::permission_mode
+extension/hook_stages.rs: field struct PreToolUseRequest::session_id
+extension/hook_stages.rs: field struct PreToolUseRequest::tool_input
+extension/hook_stages.rs: field struct PreToolUseRequest::tool_name
+extension/hook_stages.rs: field struct PreToolUseRequest::tool_use_id
+extension/hook_stages.rs: field struct PreToolUseRequest::turn_id
+extension/hook_stages.rs: field struct PreToolUseResult::additional_contexts
+extension/hook_stages.rs: field struct PreToolUseResult::block_reason
+extension/hook_stages.rs: field struct PreToolUseResult::context_contributions
+extension/hook_stages.rs: field struct PreToolUseResult::notices
+extension/hook_stages.rs: field struct PreToolUseResult::permission_decision
+extension/hook_stages.rs: field struct PreToolUseResult::should_block
+extension/hook_stages.rs: field struct PreToolUseResult::updated_input
+extension/hook_stages.rs: field struct SessionEndRequest::cwd
+extension/hook_stages.rs: field struct SessionEndRequest::model
+extension/hook_stages.rs: field struct SessionEndRequest::permission_mode
+extension/hook_stages.rs: field struct SessionEndRequest::reason
+extension/hook_stages.rs: field struct SessionEndRequest::session_id
+extension/hook_stages.rs: field struct SessionEndResult::notices
+extension/hook_stages.rs: field struct SessionStartRequest::cwd
+extension/hook_stages.rs: field struct SessionStartRequest::model
+extension/hook_stages.rs: field struct SessionStartRequest::permission_mode
+extension/hook_stages.rs: field struct SessionStartRequest::session_id
+extension/hook_stages.rs: field struct SessionStartRequest::source
+extension/hook_stages.rs: field struct SessionStartResult::additional_contexts
+extension/hook_stages.rs: field struct SessionStartResult::notices
+extension/hook_stages.rs: field struct SessionStartResult::stop_reason
+extension/hook_stages.rs: field struct StopRequest::cwd
+extension/hook_stages.rs: field struct StopRequest::model
+extension/hook_stages.rs: field struct StopRequest::permission_mode
+extension/hook_stages.rs: field struct StopRequest::session_id
+extension/hook_stages.rs: field struct StopRequest::stop_reason
+extension/hook_stages.rs: field struct StopRequest::turn_id
+extension/hook_stages.rs: field struct StopResult::additional_contexts
+extension/hook_stages.rs: field struct StopResult::block_reason
+extension/hook_stages.rs: field struct StopResult::notices
+extension/hook_stages.rs: field struct StopResult::should_continue
+extension/hook_stages.rs: field struct StopResult::stop_reason
+extension/hook_stages.rs: field struct UserPromptSubmitRequest::cwd
+extension/hook_stages.rs: field struct UserPromptSubmitRequest::model
+extension/hook_stages.rs: field struct UserPromptSubmitRequest::permission_mode
+extension/hook_stages.rs: field struct UserPromptSubmitRequest::prompt
+extension/hook_stages.rs: field struct UserPromptSubmitRequest::session_id
+extension/hook_stages.rs: field struct UserPromptSubmitRequest::turn_id
+extension/hook_stages.rs: field struct UserPromptSubmitResult::additional_contexts
+extension/hook_stages.rs: field struct UserPromptSubmitResult::block_reason
+extension/hook_stages.rs: field struct UserPromptSubmitResult::context_contributions
+extension/hook_stages.rs: field struct UserPromptSubmitResult::notices
+extension/hook_stages.rs: field struct UserPromptSubmitResult::should_block
+extension/hook_stages.rs: fn impl SummarySource::label
+extension/hook_stages.rs: fn permission_mode_label
+extension/hook_stages.rs: struct ContextHookRequest
+extension/hook_stages.rs: struct ContextHookResult
+extension/hook_stages.rs: struct PermissionRequestRequest
+extension/hook_stages.rs: struct PermissionRequestResult
+extension/hook_stages.rs: struct PostCompactionRequest
+extension/hook_stages.rs: struct PostCompactionResult
+extension/hook_stages.rs: struct PostToolUseRequest
+extension/hook_stages.rs: struct PostToolUseResult
+extension/hook_stages.rs: struct PreCompactionRequest
+extension/hook_stages.rs: struct PreCompactionResult
+extension/hook_stages.rs: struct PreToolUseRequest
+extension/hook_stages.rs: struct PreToolUseResult
+extension/hook_stages.rs: struct SessionEndRequest
+extension/hook_stages.rs: struct SessionEndResult
+extension/hook_stages.rs: struct SessionStartRequest
+extension/hook_stages.rs: struct SessionStartResult
+extension/hook_stages.rs: struct StopRequest
+extension/hook_stages.rs: struct StopResult
+extension/hook_stages.rs: struct UserPromptSubmitRequest
+extension/hook_stages.rs: struct UserPromptSubmitResult
+extension/hook_stages.rs: use querymt_agent_services::control::delegation_stages::HookNotice
 extension/ids.rs: enum PortId
 extension/ids.rs: fn impl ExtensionId::as_str
 extension/ids.rs: fn impl ExtensionId::new
@@ -1145,6 +1300,7 @@ extension/local_models.rs: fn trait LocalModels::subscribe_updates
 extension/local_models.rs: trait LocalModels
 extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: trait MemberInstaller
+extension/mod.rs: mod hook_stages
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
 extension/mod.rs: use delegation_peers::{MemberMesh, MeshAttach, PeerRouting, RoutingTable}
@@ -1407,7 +1563,6 @@ extension/session_tools.rs: fn trait SessionTools::offered
 extension/session_tools.rs: trait SessionTools
 extension/stage.rs: enum Phase
 extension/stage.rs: fn impl  StageCx<'a>::new
-extension/stage.rs: fn impl  StageCx<'a>::runtime
 extension/stage.rs: fn impl  StageCx<'a>::session
 extension/stage.rs: fn impl  StageCx<'a>::with_session
 extension/stage.rs: fn trait Handles::handle

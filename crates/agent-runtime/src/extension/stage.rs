@@ -23,21 +23,131 @@ pub enum Phase {
     Enrich,
 }
 
-/// What a handler is given besides the stage: the runtime and, when the stage
-/// belongs to a live session, its [`LocalSession`], so the handler reaches
-/// its per-session state.
-#[derive(Clone, Copy)]
+/// What a handler is given besides the stage: the table of handlers that
+/// raised it and, when the stage belongs to a live session, its
+/// [`LocalSession`], so the handler reaches its per-session state. A handler
+/// gets the session and not the runtime (design D2): what it reads is the
+/// stage's fields, its own state and the session.
+#[derive(Clone)]
 pub struct StageCx<'a> {
-    runtime: &'a LocalAgentHandle,
+    table: Arc<StageTable>,
     session: Option<&'a LocalSession>,
 }
 
+/// What a handler failed with, as the hook engine reported it before the
+/// hook points were stages: the call sites that turned that error into a
+/// message keep the same text.
+pub(crate) fn handler_cause(error: StageError) -> anyhow::Error {
+    /// The handler's own error, shown and chained as it was.
+    struct Cause(Box<dyn std::error::Error + Send + Sync>);
+
+    impl std::fmt::Debug for Cause {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            std::fmt::Debug::fmt(&self.0, f)
+        }
+    }
+
+    impl std::fmt::Display for Cause {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            std::fmt::Display::fmt(&self.0, f)
+        }
+    }
+
+    impl std::error::Error for Cause {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.0.source()
+        }
+    }
+
+    match error {
+        StageError::Handler { source, .. } => anyhow::Error::new(Cause(source)),
+        other => anyhow::Error::msg(other.to_string()),
+    }
+}
+
+/// The table of handlers that the code of a turn raises through. Every
+/// [`AgentConfig`](crate::agent::agent_config::AgentConfig) has one, so the
+/// turn loop, which holds the config and no runtime handle, reaches the same
+/// handlers as `LocalAgentHandle::raise`. A clone of a config starts with the
+/// table of the original; installing extensions on a runtime replaces the
+/// table of that runtime's config (the same table the runtime raises
+/// through). It is the field that becomes part of `KernelContext` (task 7.7).
+pub(crate) struct StageSlot(arc_swap::ArcSwap<StageTable>);
+
+impl StageSlot {
+    pub(crate) fn new(table: Arc<StageTable>) -> Self {
+        Self(arc_swap::ArcSwap::new(table))
+    }
+
+    pub(crate) fn store(&self, table: Arc<StageTable>) {
+        self.0.store(table);
+    }
+
+    pub(crate) fn load(&self) -> Arc<StageTable> {
+        self.0.load_full()
+    }
+}
+
+impl crate::agent::agent_config::AgentConfig {
+    /// Raises stage `S` through the handlers of this config: what the code
+    /// of a turn calls where it used to call the hook engine.
+    ///
+    /// # Errors
+    ///
+    /// The error of a `Decide` handler.
+    pub(crate) async fn raise<S: Stage>(&self, stage: S) -> Result<S::Outcome, StageError> {
+        let cx = StageCx::of_config(self);
+        cx.table.clone().raise(&cx, &stage).await
+    }
+
+    /// Whether this config's table has a handler of stage `S`.
+    pub(crate) fn handles<S: Stage>(&self) -> bool {
+        self.stages.load().handles::<S>()
+    }
+
+    /// Whether an extension of this config states that it has owner rules
+    /// that a turn not acting for the owner would bypass.
+    pub(crate) fn has_owner_rules(&self) -> bool {
+        self.stages.load().has_owner_rules()
+    }
+
+    /// Whether an extension of this config states that a handler may modify
+    /// the workspace while a tool segment is prepared.
+    pub(crate) fn may_modify_workspace_in_tool_segment(&self) -> bool {
+        self.stages.load().may_modify_workspace_in_tool_segment()
+    }
+}
+
+impl Clone for StageSlot {
+    fn clone(&self) -> Self {
+        Self::new(self.load())
+    }
+}
+
 impl<'a> StageCx<'a> {
-    /// A context for a stage that belongs to no session.
+    /// A context for a stage that belongs to no session, raised through the
+    /// handlers of `runtime`.
     #[must_use]
-    pub fn new(runtime: &'a LocalAgentHandle) -> Self {
+    pub fn new(runtime: &LocalAgentHandle) -> Self {
         Self {
-            runtime,
+            table: runtime.extension_stages(),
+            session: None,
+        }
+    }
+
+    /// A context over the handlers of `config`, for the code of a turn.
+    pub(crate) fn of_config(config: &crate::agent::agent_config::AgentConfig) -> Self {
+        Self {
+            table: config.stages.load(),
+            session: None,
+        }
+    }
+
+    /// A context over `table`, for a test of a handler.
+    #[cfg(test)]
+    pub(super) fn of_table(table: Arc<StageTable>) -> Self {
+        Self {
+            table,
             session: None,
         }
     }
@@ -49,12 +159,6 @@ impl<'a> StageCx<'a> {
             session: Some(session),
             ..self
         }
-    }
-
-    /// The runtime that raises the stage.
-    #[must_use]
-    pub fn runtime(&self) -> &'a LocalAgentHandle {
-        self.runtime
     }
 
     /// The live session the stage belongs to, if any.
@@ -97,14 +201,41 @@ type ErasedRaise = for<'a> fn(
     Box<dyn Any + Send>,
 ) -> BoxFuture<'a, Result<Option<Box<dyn Any + Send>>, StageError>>;
 
-/// Every handler of a runtime, keyed by the stage type.
+/// A fact an extension states at install, answered when the kernel asks.
+pub(crate) type Predicate = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Every handler of a runtime, keyed by the stage type, and the two facts
+/// the extensions state about them (task 7.1a, design D6 "Facts an
+/// extension states at install").
 #[derive(Default)]
-pub(super) struct StageTable {
+pub(crate) struct StageTable {
     lists: TypeMap,
     erased: HashMap<TypeId, ErasedRaise>,
+    owner_rules: Vec<Predicate>,
+    workspace_modifiers: Vec<Predicate>,
 }
 
 impl StageTable {
+    pub(super) fn add_owner_rules(&mut self, predicate: Predicate) {
+        self.owner_rules.push(predicate);
+    }
+
+    pub(super) fn add_workspace_modifier(&mut self, predicate: Predicate) {
+        self.workspace_modifiers.push(predicate);
+    }
+
+    /// Whether any extension has rules for the owner's turns that a turn not
+    /// acting for the owner would bypass. `false` with none registered.
+    pub(crate) fn has_owner_rules(&self) -> bool {
+        self.owner_rules.iter().any(|predicate| predicate())
+    }
+
+    /// Whether a handler may modify the workspace while a tool segment is
+    /// prepared. `false` with none registered.
+    pub(crate) fn may_modify_workspace_in_tool_segment(&self) -> bool {
+        self.workspace_modifiers.iter().any(|predicate| predicate())
+    }
+
     pub(super) fn add<S: Stage>(&mut self, handler: Arc<dyn Handles<S>>) {
         self.lists
             .get_or_insert_with(|| StageList::<S> {
@@ -115,8 +246,7 @@ impl StageTable {
         self.erased.insert(TypeId::of::<S>(), raise_boxed::<S>);
     }
 
-    #[cfg(test)]
-    pub(super) fn handles<S: Stage>(&self) -> bool {
+    pub(crate) fn handles<S: Stage>(&self) -> bool {
         self.lists.contains::<StageList<S>>()
     }
 
@@ -178,9 +308,8 @@ impl StageRaiser for StageCx<'_> {
         _name: &'static str,
         input: Box<dyn Any + Send>,
     ) -> Result<Option<Box<dyn Any + Send>>, StageError> {
-        let table = self.runtime.extension_stages();
-        match table.erased.get(&stage) {
-            Some(raise) => raise(table, self, input).await,
+        match self.table.erased.get(&stage) {
+            Some(raise) => raise(&self.table, self, input).await,
             None => Ok(None),
         }
     }
@@ -277,6 +406,25 @@ mod tests {
             table.add::<Gate>(Arc::new(probe));
         }
         table
+    }
+
+    #[test]
+    fn the_two_facts_are_false_without_a_predicate_and_true_when_any_answers_true() {
+        let mut table = StageTable::default();
+        assert!(!table.has_owner_rules());
+        assert!(!table.may_modify_workspace_in_tool_segment());
+        table.add_owner_rules(Arc::new(|| false));
+        table.add_workspace_modifier(Arc::new(|| false));
+        assert!(!table.has_owner_rules());
+        assert!(!table.may_modify_workspace_in_tool_segment());
+        table.add_owner_rules(Arc::new(|| true));
+        assert!(table.has_owner_rules());
+        assert!(
+            !table.may_modify_workspace_in_tool_segment(),
+            "the two facts are separate"
+        );
+        table.add_workspace_modifier(Arc::new(|| true));
+        assert!(table.may_modify_workspace_in_tool_segment());
     }
 
     #[tokio::test]

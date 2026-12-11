@@ -308,8 +308,11 @@ pub(super) async fn transition_before_llm_call(
     env.require_turn_authority()
         .await
         .map_err(anyhow::Error::from)?;
-    let hook_result = if env.policy().restricted {
-        crate::hooks::ContextHookResult {
+    // No handler: the messages go on unchanged (the default outcome has none).
+    let hook_result = if env.policy().restricted
+        || !config.handles::<crate::extension::hook_stages::ContextHookRequest>()
+    {
+        crate::extension::hook_stages::ContextHookResult {
             estimated_tokens: crate::session::pruning::estimate_chat_tokens(&messages),
             messages: Some(messages),
             additional_context: Vec::new(),
@@ -317,8 +320,7 @@ pub(super) async fn transition_before_llm_call(
         }
     } else {
         config
-            .hooks
-            .run_context(crate::hooks::ContextHookRequest {
+            .raise(crate::extension::hook_stages::ContextHookRequest {
                 session_id: env.session_id.clone(),
                 mcp_tool_state: Some(env.runtime.mcp_tool_state.clone()),
                 turn_id: env.turn_id().to_string(),
@@ -330,7 +332,8 @@ pub(super) async fn transition_before_llm_call(
                 messages,
             })
             .instrument(hook_span)
-            .await?
+            .await
+            .map_err(crate::extension::handler_cause)?
     };
     for notice in hook_result.notices {
         config.emit_event(
@@ -2232,7 +2235,7 @@ pub(super) async fn transition_processing_tool_calls(
         // workspace. Read-only segments never wait for it, unless hooks are
         // active: a command hook runs in the workspace and can modify it
         // whatever the tool declares, and `prepare_segment` runs them.
-        if (config.hooks.is_enabled()
+        if (config.may_modify_workspace_in_tool_segment()
             || indices.iter().any(|&index| {
                 !super::tool_calls::call_is_read_only(env, &remaining_calls[index].function.name)
             }))
@@ -2818,6 +2821,45 @@ mod tests {
             );
         }
 
+        /// A command hook runs in the workspace and can modify it whatever the
+        /// tool declares, so a read-only call waits for the snapshot when
+        /// hooks are active.
+        #[tokio::test]
+        async fn read_only_tool_call_resolves_the_snapshot_first_when_hooks_are_active() {
+            let agent = agent().await;
+            let mut config = (*agent.config).clone();
+            config.set_stages(|b| {
+                b.may_modify_workspace_in_tool_segment(|| true);
+            });
+            let (exec, mut turn) = pending_snapshot_exec(&agent).await;
+            let calls: Arc<[MiddlewareToolCall]> = Arc::from(vec![mock_tool_call(
+                "c1",
+                "read_tool",
+                r#"{"path":"/definitely/not/here.txt"}"#,
+            )]);
+            let results: Arc<[ToolResult]> = Arc::from(Vec::new());
+            let mut stack = TurnStack::default();
+
+            let _ = tokio::time::timeout(
+                Duration::from_secs(10),
+                transition_processing_tool_calls(
+                    &config,
+                    &mut stack,
+                    &calls,
+                    &results,
+                    &exec,
+                    &mut turn,
+                    crate::agent::execution::DrainedSteering::none(),
+                ),
+            )
+            .await;
+
+            assert!(
+                matches!(turn.snapshot, PreTurnSnapshot::Ready(_)),
+                "with active hooks the pre-turn snapshot is resolved before a read-only call"
+            );
+        }
+
         #[tokio::test]
         async fn mutating_tool_call_resolves_the_snapshot_first() {
             let agent = agent().await;
@@ -3195,7 +3237,6 @@ mod tests {
         #[tokio::test]
         async fn genai_compacted_requires_retained_typed_effective_summary() {
             use crate::agent::agent_config_builder::AgentConfigBuilder;
-            use crate::hooks::{Hooks, HooksConfig};
             use crate::session::backend::StorageBackend;
             use crate::session::compaction::SessionCompaction;
             use querymt_agent_services::tools::trace_support::genai_trace::capture_info;
@@ -3336,11 +3377,12 @@ mod tests {
                             .unwrap(),
                     );
                 }
-                let mut builder = AgentConfigBuilder::from_provider(
+                let builder = AgentConfigBuilder::from_provider(
                     fixture.storage.clone(),
                     fixture.config.provider.clone(),
                     fixture.storage.event_journal(),
                 );
+                let mut hook_stages = None;
                 if mode.starts_with("hook_") {
                     let replacement = if mode == "hook_removed" {
                         vec![ChatMessage::user().text("SECRET_ARGUMENT").build()]
@@ -3352,16 +3394,28 @@ mod tests {
                             ChatMessage::user().text("SECRET_ARGUMENT").build(),
                         ]
                     };
-                    let output = serde_json::json!({"hook_specific_output": {
-                        "hook_event_name": "context", "messages": replacement,
-                    }})
-                    .to_string();
-                    builder = builder.with_hooks(Hooks::new(serde_json::from_value::<HooksConfig>(serde_json::json!({
-                        "enabled": true, "context": [{"hooks": [{"type": "command",
-                            "command": format!("printf '%s' '{output}'"), "timeout_sec": 5}]}],
-                    })).unwrap()).unwrap());
+                    // The scripted handler answers with the replacement, as
+                    // the engine does for a hook that prints it.
+                    use crate::extension::hook_stages::{ContextHookRequest, ContextHookResult};
+                    use crate::extension::scripted_stage_tests::{
+                        Scripted, state_owner_rules_and_workspace_changes,
+                    };
+                    let handler = Scripted::<ContextHookRequest>::with(move || ContextHookResult {
+                        estimated_tokens: crate::session::pruning::estimate_chat_tokens(
+                            &replacement,
+                        ),
+                        messages: Some(replacement.clone()),
+                        ..Default::default()
+                    });
+                    hook_stages = Some((handler, state_owner_rules_and_workspace_changes));
                 }
-                let config = builder.build();
+                let mut config = builder.build();
+                if let Some((handler, predicates)) = hook_stages {
+                    config.set_stages(|b| {
+                        b.handler::<crate::extension::hook_stages::ContextHookRequest>(handler);
+                        predicates(b);
+                    });
+                }
                 let exec = exec.tools_from(&config);
                 match mode {
                     "cached" => messages = apply_cache_breakpoints(&messages, None),
@@ -4221,22 +4275,41 @@ mod tests {
             request.messages.to_vec()
         }
 
-        /// A config whose only context hook prints `additional_context`, naming
-        /// whether the objective text reached the hook's input.
+        /// A config whose only context handler adds `additional_context`, naming
+        /// whether the objective text reached the handler's request.
         fn config_with_context_hook(config: &AgentConfig) -> AgentConfig {
-            let command = r#"if grep -q OBJECTIVE; then t='saw objective'; else t='durable only'; fi; printf '{"hook_specific_output":{"hook_event_name":"context","additional_context":"%s"}}' "$t""#;
-            let hooks = crate::hooks::Hooks::new(
-                serde_json::from_value::<crate::hooks::HooksConfig>(serde_json::json!({
-                    "enabled": true,
-                    "context": [{"hooks": [{
-                        "type": "command", "command": command, "timeout_sec": 5
-                    }]}]
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+            use crate::extension::hook_stages::{ContextHookRequest, ContextHookResult};
+            use crate::extension::scripted_stage_tests::{
+                Scripted, state_owner_rules_and_workspace_changes,
+            };
+            // Names whether the objective text reached the handler in the
+            // request's messages (before: whether it reached the hook's stdin).
+            let handler = Scripted::<ContextHookRequest>::answering(|request| {
+                let text = if request
+                    .messages
+                    .iter()
+                    .any(|message| message.text().contains("OBJECTIVE"))
+                {
+                    "saw objective"
+                } else {
+                    "durable only"
+                };
+                // The messages pass through unchanged, as the engine answers
+                // when no hook replaces them.
+                Ok(ContextHookResult {
+                    messages: Some(request.messages.clone()),
+                    additional_context: vec![text.to_string()],
+                    estimated_tokens: crate::session::pruning::estimate_chat_tokens(
+                        &request.messages,
+                    ),
+                    ..Default::default()
+                })
+            });
             let mut config = config.clone();
-            config.hooks = hooks;
+            config.set_stages(|b| {
+                b.handler::<ContextHookRequest>(handler);
+                state_owner_rules_and_workspace_changes(b);
+            });
             config
         }
 
@@ -4739,7 +4812,9 @@ mod tests {
             result.cache = None;
             assert_eq!(serde_json::to_value(result).unwrap(), stored_result);
             assert!(request[3].text().contains("durable only"));
-            assert!(request[3].text().contains("<hook-context event=context"));
+            // `<hook-context event=context` is the engine's rendering of
+            // `additional_context`: asserted by the engine test
+            // `hooks::tests::context_replacement_is_request_only_and_chained`.
         }
 
         #[tokio::test]
@@ -4791,31 +4866,23 @@ mod tests {
             let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
             let (mut exec, mut turn) = fixture.turn().await;
             exec.model.profile = profile_reporting(16_384);
-            let dir = tempfile::tempdir().unwrap();
-            let input = dir.path().join("input.json");
-            let command = format!(
-                r#"cat > '{}'; printf '{{"hook_specific_output":{{"hook_event_name":"context","additional_context":"seen"}}}}'"#,
-                input.display()
-            );
-            let hooks = crate::hooks::Hooks::new(
-                serde_json::from_value::<crate::hooks::HooksConfig>(serde_json::json!({
-                    "enabled": true,
-                    "context": [{"hooks": [{
-                        "type": "command", "command": command, "timeout_sec": 5
-                    }]}]
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+            use crate::extension::hook_stages::ContextHookRequest;
+            use crate::extension::scripted_stage_tests::{
+                Scripted, state_owner_rules_and_workspace_changes,
+            };
+            let handler = Scripted::<ContextHookRequest>::recording();
             let mut config = (*fixture.config).clone();
-            config.hooks = hooks;
+            config.set_stages(|b| {
+                b.handler::<ContextHookRequest>(handler.clone());
+                state_owner_rules_and_workspace_changes(b);
+            });
             let prompt = ChatMessage::user().text("fix the build").build();
 
             let _ = prepared_in(&config, &exec, &mut turn, vec![prompt], None).await;
 
-            let seen: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&input).unwrap()).unwrap();
-            assert_eq!(seen["context_window"], 16_384);
+            // Before: `seen["context_window"]` of the hook's stdin JSON.
+            let seen = handler.seen();
+            assert_eq!(seen[0].context_window, 16_384);
         }
 
         #[tokio::test]

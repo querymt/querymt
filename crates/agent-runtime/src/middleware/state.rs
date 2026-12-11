@@ -285,7 +285,7 @@ pub struct ToolResult {
     pub tool_source: String,
     pub tool_name: Option<String>,
     pub tool_arguments: Option<String>,
-    pub hook_contexts: Vec<crate::hooks::HookContextContribution>,
+    pub hook_contexts: Vec<querymt_agent_core::HookContextContribution>,
     pub snapshot_part: Option<MessagePart>,
 }
 
@@ -318,7 +318,7 @@ impl ToolResult {
 
     pub fn with_hook_contexts(
         mut self,
-        contexts: Vec<crate::hooks::HookContextContribution>,
+        contexts: Vec<querymt_agent_core::HookContextContribution>,
     ) -> Self {
         self.hook_contexts = contexts;
         self

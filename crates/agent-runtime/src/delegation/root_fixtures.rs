@@ -178,6 +178,35 @@ pub(crate) async fn root_over_parts_with(
     extensions: Vec<crate::extension::ExtensionFactory>,
     member_extensions: Option<crate::extension::MemberExtensions>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    root_over_parts_with_hooks(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        template_vars,
+        knowledge,
+        extensions,
+        member_extensions,
+        crate::hooks::Hooks::disabled(),
+    )
+    .await
+}
+
+/// Like [`root_over_parts_with`], with the root's hooks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn root_over_parts_with_hooks(
+    mock: MockLlmProvider,
+    tools: &[&str],
+    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    preregistered: Vec<super::roster::Member>,
+    helper: bool,
+    template_vars: crate::template::TemplateVars,
+    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    extensions: Vec<crate::extension::ExtensionFactory>,
+    member_extensions: Option<crate::extension::MemberExtensions>,
+    hooks: crate::hooks::Hooks,
+) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         mock,
         vec![],
@@ -190,6 +219,7 @@ pub(crate) async fn root_over_parts_with(
     let retrieval_usable = Arc::<std::sync::atomic::AtomicUsize>::default();
     let mut builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), llm.clone())
         .with_template_vars(template_vars)
+        .with_hooks(hooks)
         .with_repository_knowledge(knowledge.clone())
         .with_repository_retrieval_marker(retrieval_usable.clone());
     if !tools.is_empty() {

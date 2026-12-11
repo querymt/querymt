@@ -51,9 +51,9 @@ pub(crate) enum TurnError {
         #[source]
         source: SessionError,
     },
-    /// A Stop hook command failed.
+    /// A Stop hook command failed. The handler's own error, as it reported it.
     #[error(transparent)]
-    Hook(#[from] crate::hooks::HookError),
+    Hook(anyhow::Error),
     /// Any other failure of a step: storage, hooks, tools, accounting.
     #[error(transparent)]
     Other(#[from] anyhow::Error),

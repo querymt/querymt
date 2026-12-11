@@ -154,6 +154,161 @@ mod confined_delegation {
     }
 }
 
+/// What a restricted peer turn may not do where the owner runs hooks: the
+/// hooks can implement admission rules the peer's grant does not know.
+mod restricted_turns_and_owner_hooks {
+    use super::*;
+    use crate::peer_turn::PeerTurn;
+    use kameo::actor::Spawn;
+    use querymt_agent_core::protocol::PromptRequest;
+    use querymt_agent_runtime::agent::agent_config::AgentConfig;
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::agent::core::{McpToolState, SessionRuntime};
+    use querymt_agent_runtime::agent::messages::Prompt;
+    use querymt_agent_runtime::agent::session_actor::{SessionActor, TurnAuthority};
+    use querymt_agent_runtime::error::AgentError;
+    use querymt_agent_runtime::hooks::Hooks;
+    use querymt_remote::{
+        NodeId,
+        peer_access::{GrantStore, GrantStoreError, PeerGrant, PeerGrantKey, PeerGrantState},
+    };
+    use std::collections::HashMap;
+
+    /// A store that answers every key with a restricted grant.
+    struct Restricted;
+
+    fn grant() -> PeerGrant {
+        PeerGrant::Custom {
+            sessions: true,
+            filesystem: false,
+            shell: false,
+            providers: vec![querymt_remote::peer_access::ProviderGrant {
+                provider_id: "mock".into(),
+                models: querymt_remote::peer_access::ModelSelection::All,
+            }],
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl GrantStore for Restricted {
+        async fn grant(&self, _: &PeerGrantKey) -> Result<PeerGrantState, GrantStoreError> {
+            Ok(PeerGrantState {
+                grant: grant(),
+                ..Default::default()
+            })
+        }
+
+        async fn replace_grant(
+            &self,
+            _: &PeerGrantKey,
+            _: uuid::Uuid,
+            _: PeerGrant,
+        ) -> Result<PeerGrantState, GrantStoreError> {
+            unreachable!("the grant is fixed")
+        }
+
+        async fn managed_peers(&self, _: &NodeId) -> Result<Vec<NodeId>, GrantStoreError> {
+            unreachable!("not listing peers")
+        }
+    }
+
+    fn enabled_hooks() -> Hooks {
+        Hooks::new(
+            serde_json::from_value(json!({
+                "enabled": true,
+                "pre_tool_use": [{"hooks": [{
+                    "type": "command", "command": "printf '%s' '{}'", "timeout_sec": 5
+                }]}],
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    async fn config(hooks: Option<Hooks>) -> (Arc<AgentConfig>, tempfile::TempDir) {
+        let (plugins, dir) = querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
+        let storage = Arc::new(
+            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                ":memory:".into(),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut builder = AgentConfigBuilder::new(
+            Arc::new(plugins),
+            storage,
+            querymt::LLMParams::new().provider("mock").model("mock"),
+        );
+        if let Some(hooks) = hooks {
+            builder = builder.with_hooks(hooks);
+        }
+        (Arc::new(builder.build()), dir)
+    }
+
+    fn authority() -> TurnAuthority {
+        PeerTurn::test_authority(grant(), Arc::new(Restricted))
+    }
+
+    async fn prompt_error_code(hooks: Option<Hooks>) -> Option<AgentError> {
+        let (config, _dir) = config(hooks).await;
+        let session = config
+            .provider
+            .create_session(None, None, &Default::default())
+            .await
+            .unwrap();
+        let session_id = session.session().public_id.clone();
+        let actor = SessionActor::spawn(SessionActor::new(
+            config,
+            session_id.clone(),
+            SessionRuntime::new(None, HashMap::new(), McpToolState::empty()),
+        ));
+        actor.wait_for_startup().await;
+        let mut prompt = Prompt::new(PromptRequest::new(
+            session_id,
+            vec![querymt_agent_core::protocol::ContentBlock::from("hello")],
+        ));
+        prompt.authority = authority();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(30), actor.ask(prompt))
+            .await
+            .expect("the prompt answers");
+        match result {
+            Err(kameo::error::SendError::HandlerError(error)) => Some(error),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn restricted_prompt_turn_is_refused_while_owner_hooks_are_enabled() {
+        assert!(matches!(
+            prompt_error_code(Some(enabled_hooks())).await,
+            Some(AgentError::MeshAccessDenied)
+        ));
+        // The refusal is the hooks': the same turn without them is admitted.
+        assert!(!matches!(
+            prompt_error_code(None).await,
+            Some(AgentError::MeshAccessDenied)
+        ));
+    }
+
+    #[tokio::test]
+    async fn confined_delegation_session_is_refused_while_owner_hooks_are_enabled() {
+        for (hooks, refused) in [(Some(enabled_hooks()), true), (None, false)] {
+            let (config, _dir) = config(hooks).await;
+            let parent = config
+                .provider
+                .history_store()
+                .create_session(None, None, None, None)
+                .await
+                .unwrap();
+            let handle = LocalAgentHandle::from_config(config);
+            let result = handle
+                .create_confined_delegation_session(parent.public_id, &authority())
+                .await;
+            assert_eq!(result.is_err(), refused);
+        }
+    }
+}
+
 #[tokio::test]
 async fn added_remote_member_is_listed() {
     let (root, _dir, _) = root_over_with_extensions(

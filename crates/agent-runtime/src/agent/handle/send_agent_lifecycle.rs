@@ -361,12 +361,11 @@ impl LocalAgentHandle {
                 .default_mode
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            crate::hooks::permission_mode_label(mode).to_string()
+            crate::extension::hook_stages::permission_mode_label(mode).to_string()
         };
         let result = self
             .config
-            .hooks
-            .run_session_end(crate::hooks::SessionEndRequest {
+            .raise(crate::extension::hook_stages::SessionEndRequest {
                 session_id: session_id.to_string(),
                 cwd: None,
                 model: String::new(),
@@ -374,7 +373,9 @@ impl LocalAgentHandle {
                 reason: reason.to_string(),
             })
             .await
-            .map_err(|error| Error::internal_error().data(error.to_string()))?;
+            .map_err(|error| {
+                Error::internal_error().data(crate::extension::handler_cause(error).to_string())
+            })?;
         for notice in result.notices {
             self.config.emit_event(
                 session_id,

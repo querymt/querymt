@@ -5,6 +5,7 @@ use super::lifecycle::Lifecycle;
 use super::ports::Ports;
 use super::router::Router;
 use super::stage::StageTable;
+use std::sync::Arc;
 
 /// What a successful [`AgentRuntimeBuilder::build`](super::AgentRuntimeBuilder::build)
 /// produces: the contributions of every extension, checked, and the lifecycle
@@ -12,7 +13,7 @@ use super::stage::StageTable;
 /// `LocalAgentHandle::install_extensions`.
 pub struct InstalledExtensions {
     pub(super) ports: Ports,
-    pub(super) stages: StageTable,
+    pub(super) stages: Arc<StageTable>,
     pub(super) router: Router,
     lifecycle: Lifecycle,
 }
@@ -20,7 +21,7 @@ pub struct InstalledExtensions {
 impl InstalledExtensions {
     pub(super) fn new(
         ports: Ports,
-        stages: StageTable,
+        stages: Arc<StageTable>,
         router: Router,
         lifecycle: Lifecycle,
     ) -> Self {
@@ -30,6 +31,11 @@ impl InstalledExtensions {
             router,
             lifecycle,
         }
+    }
+
+    /// The handlers of the stages the extensions handle.
+    pub(crate) fn stage_table(&self) -> Arc<StageTable> {
+        self.stages.clone()
     }
 
     /// The ports the extensions provide.

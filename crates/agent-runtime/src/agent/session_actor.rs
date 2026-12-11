@@ -19,7 +19,7 @@ use crate::agent::turn_control::{
 use crate::agent::undo::{RedoResult, UndoError, UndoResult};
 use crate::agent::utils::{format_prompt_user_text_only, genai, render_prompt_for_display};
 use crate::error::AgentError;
-use crate::hooks::HookNotice;
+use crate::extension::hook_stages::HookNotice;
 use crate::session::provider::ResolvedModel;
 use crate::session::run_lease::{RunLease, RunLeaseRoot};
 use querymt_agent_core::events::{AgentEventKind, RunOutcome, SessionLimits};
@@ -3628,7 +3628,7 @@ async fn execute_prompt_inner_unboxed(
     // not silently bypass them for a restricted turn.
     if restricted
         && (builtin.is_some()
-            || config.hooks.is_enabled()
+            || config.has_owner_rules()
             || config
                 .middleware_drivers
                 .iter()
@@ -3905,11 +3905,10 @@ async fn execute_prompt_inner_unboxed(
 
     authority.check().await?;
     let hook_result = if restricted {
-        crate::hooks::UserPromptSubmitResult::default()
+        crate::extension::hook_stages::UserPromptSubmitResult::default()
     } else {
         config
-            .hooks
-            .run_user_prompt_submit(crate::hooks::UserPromptSubmitRequest {
+            .raise(crate::extension::hook_stages::UserPromptSubmitRequest {
                 session_id: session_id.clone(),
                 turn_id: run_id.to_string(),
                 cwd: runtime.cwd.as_deref().map(|p| p.to_path_buf()),
@@ -3917,11 +3916,12 @@ async fn execute_prompt_inner_unboxed(
                     .llm_config()
                     .map(|cfg| cfg.model.clone())
                     .unwrap_or_default(),
-                permission_mode: crate::hooks::permission_mode_label(mode).to_string(),
+                permission_mode: crate::extension::hook_stages::permission_mode_label(mode)
+                    .to_string(),
                 prompt: user_text.clone(),
             })
             .await
-            .map_err(|e| AgentError::Internal(e.to_string()))?
+            .map_err(|e| AgentError::Internal(crate::extension::handler_cause(e).to_string()))?
     };
     emit_hook_notices(&config, &session_id, hook_result.notices.clone());
     if hook_result.should_block {

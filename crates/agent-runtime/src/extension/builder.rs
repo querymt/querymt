@@ -130,6 +130,32 @@ impl AgentRuntimeBuilder {
         self
     }
 
+    /// States that the installing extension has rules for the owner's turns
+    /// that a turn not acting for the owner would bypass (a mandatory
+    /// admission rule, for example). The kernel refuses such a turn while
+    /// `predicate` answers `true`. An extension that registers a `Decide`
+    /// handler for a stage that is not raised on a restricted turn registers
+    /// this (design D6).
+    pub fn has_owner_rules(
+        &mut self,
+        predicate: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.stages.add_owner_rules(Arc::new(predicate));
+        self
+    }
+
+    /// States that a handler of the installing extension may modify the
+    /// workspace while a tool segment is prepared, so the kernel waits for
+    /// the pre-turn snapshot before preparing a segment while `predicate`
+    /// answers `true`.
+    pub fn may_modify_workspace_in_tool_segment(
+        &mut self,
+        predicate: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.stages.add_workspace_modifier(Arc::new(predicate));
+        self
+    }
+
     /// The longest a single extension may take to stop (5 s by default). An
     /// extension that overruns is logged and goes on stopping in a detached
     /// task.
@@ -180,7 +206,7 @@ impl AgentRuntimeBuilder {
         )?;
         Ok(InstalledExtensions::new(
             self.ports,
-            self.stages,
+            Arc::new(self.stages),
             self.router,
             lifecycle,
         ))

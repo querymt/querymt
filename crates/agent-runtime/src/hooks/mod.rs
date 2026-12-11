@@ -1,5 +1,6 @@
 pub mod engine;
 pub mod error;
+pub mod extension;
 pub mod output_parser;
 pub mod runner;
 pub mod schema;
@@ -24,10 +25,4 @@ pub use engine::{
 };
 pub use error::HookError;
 
-pub fn permission_mode_label(mode: crate::agent::core::AgentMode) -> &'static str {
-    match mode {
-        crate::agent::core::AgentMode::Build => "default",
-        crate::agent::core::AgentMode::Plan => "plan",
-        crate::agent::core::AgentMode::Review => "accept_edits",
-    }
-}
+pub use crate::extension::hook_stages::permission_mode_label;

@@ -232,7 +232,9 @@ impl LocalAgentHandle {
         change: &RosterChange,
         profile_id: Option<&str>,
     ) {
-        use crate::hooks::{HookEventConfig, SubagentChangeRequest};
+        use querymt_agent_services::control::delegation_stages::{
+            HookEventConfig, SubagentChangeRequest,
+        };
 
         let event = match change.kind {
             RosterChangeKind::Added => HookEventConfig::SubagentAdded,
@@ -256,7 +258,7 @@ impl LocalAgentHandle {
             profile_id: profile_id.map(str::to_string),
             cwd: None,
         };
-        match self.config.hooks.run_subagent_change(request).await {
+        match self.config.raise(request).await {
             Ok(result) => {
                 for notice in result.notices {
                     if notice.is_error {
@@ -266,7 +268,11 @@ impl LocalAgentHandle {
                     }
                 }
             }
-            Err(error) => log::warn!("{label} hook for '{}' failed: {error}", change.id),
+            Err(error) => log::warn!(
+                "{label} hook for '{}' failed: {}",
+                change.id,
+                crate::extension::handler_cause(error)
+            ),
         }
     }
 

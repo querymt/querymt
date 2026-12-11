@@ -65,7 +65,7 @@ pub(crate) use wait::DelegationRecovery;
 
 use crate::acp::protocol::StopReason;
 use crate::agent::execution::turn::{Turn, TurnEnv};
-use crate::hooks::StopRequest;
+use crate::extension::hook_stages::StopRequest;
 use log::warn;
 use querymt_agent_core::events::{AgentEventKind, StopType};
 use querymt_agent_core::projection::{FollowKind, RequestFollows, request_follows};
@@ -150,13 +150,12 @@ async fn run_stop_hook(
     config: &crate::agent::agent_config::AgentConfig,
     env: &TurnEnv,
     kind: turn::StopHookKind,
-) -> Result<crate::hooks::StopResult, crate::hooks::HookError> {
+) -> Result<crate::extension::hook_stages::StopResult, TurnError> {
     if env.policy().restricted {
-        return Ok(crate::hooks::StopResult::default());
+        return Ok(crate::extension::hook_stages::StopResult::default());
     }
     let stop_hook = config
-        .hooks
-        .run_stop(StopRequest {
+        .raise(StopRequest {
             session_id: env.session_id.clone(),
             turn_id: env.turn_id().to_string(),
             cwd: env.cwd().map(|path| path.to_path_buf()),
@@ -167,7 +166,8 @@ async fn run_stop_hook(
             permission_mode: env.permission_mode().to_string(),
             stop_reason: <&'static str>::from(kind).to_string(),
         })
-        .await?;
+        .await
+        .map_err(|error| TurnError::Hook(crate::extension::handler_cause(error)))?;
     for notice in &stop_hook.notices {
         config.emit_event(
             &env.session_id,

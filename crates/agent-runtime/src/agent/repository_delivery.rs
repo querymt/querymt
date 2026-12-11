@@ -9,10 +9,10 @@
 
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::execution::turn::{Turn, TurnEnv};
-use crate::hooks::HookContextContribution;
 use crate::knowledge::repository::adapters::{
     IndexCall, PromptInput, orientation_contributions, post_index_contributions,
 };
+use querymt_agent_core::HookContextContribution;
 use serde_json::Value;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

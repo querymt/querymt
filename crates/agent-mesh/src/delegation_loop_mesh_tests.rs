@@ -13,15 +13,16 @@ use querymt_agent_runtime::test_utils::delegation::{DelegateBehavior, TestHarnes
 
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 
-#[tokio::test]
-async fn custom_delegate_runs_on_host_under_its_stored_authority() {
+/// Records a delegation to "agent" under the stored authority of a peer
+/// with a restricted grant and waits for its end: `Ok` with the result of the
+/// delegation, `Err` with the error it failed with.
+async fn peer_delegation(harness: &TestHarness) -> Result<Option<String>, String> {
     use crate::peer_turn::PeerTurn;
     use querymt_agent_runtime::agent::session_actor::TurnAuthority;
     use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
     use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig, NodeId};
     use std::time::Duration;
 
-    let harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
     let store = Arc::new(querymt_remote::MeshAccessStore::new(
         querymt_remote::MeshStateStore::shared(
             &harness
@@ -98,25 +99,70 @@ async fn custom_delegate_runs_on_host_under_its_stored_authority() {
                     delegation_id,
                     result,
                 } if delegation_id == &delegation.public_id => {
-                    assert!(
-                        result
-                            .as_deref()
-                            .is_some_and(|result| result.contains("Task complete"))
-                    );
-                    break;
+                    break Ok(result.clone());
                 }
                 AgentEventKind::DelegationFailed {
                     delegation_id,
                     error,
                 } if delegation_id == &delegation.public_id => {
-                    panic!("confined child failed: {error}")
+                    break Err(error.clone());
                 }
                 _ => {}
             }
         }
     })
     .await
-    .expect("confined child must finish");
+    .expect("confined child must finish")
+}
+
+#[tokio::test]
+async fn custom_delegate_runs_on_host_under_its_stored_authority() {
+    let harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
+    let result = peer_delegation(&harness)
+        .await
+        .unwrap_or_else(|error| panic!("confined child failed: {error}"));
+    assert!(
+        result
+            .as_deref()
+            .is_some_and(|result| result.contains("Task complete"))
+    );
+}
+
+/// A peer's delegation is refused where the member runs hooks: a hook can
+/// implement admission rules the peer's grant does not know.
+#[tokio::test]
+async fn peer_delegation_is_refused_when_the_member_runs_hooks() {
+    let harness = TestHarness::new(vec![], DelegateBehavior::SessionStartHookFails).await;
+    let error = peer_delegation(&harness)
+        .await
+        .expect_err("a member with hooks refuses a peer's delegation");
+    assert!(
+        error.contains("delegation authority unavailable"),
+        "{error}"
+    );
+}
+
+/// The same where the delegating root runs hooks.
+#[tokio::test]
+async fn peer_delegation_is_refused_when_the_root_runs_hooks() {
+    let hooks = querymt_agent_runtime::hooks::Hooks::new(
+        serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "session_start": [{"hooks": [{
+                "type": "command", "command": "printf '%s' '{}'", "timeout_sec": 5
+            }]}],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let harness = TestHarness::new_with_hooks(DelegateBehavior::AlwaysOk, hooks).await;
+    let error = peer_delegation(&harness)
+        .await
+        .expect_err("a root with hooks refuses a peer's delegation");
+    assert!(
+        error.contains("delegation authority unavailable"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

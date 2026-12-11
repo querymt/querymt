@@ -758,8 +758,14 @@ impl LocalAgentHandle {
             registry: registry.clone(),
             config: config.clone(),
         });
-        let mut installs: Vec<Arc<dyn Extension>> =
-            vec![Arc::new(Core), Arc::new(Sessions), Arc::new(Worktree)];
+        let mut installs: Vec<Arc<dyn Extension>> = vec![
+            Arc::new(Core),
+            Arc::new(Sessions),
+            Arc::new(Worktree),
+            Arc::new(crate::hooks::extension::HooksExtension::new(
+                config.hooks.clone(),
+            )),
+        ];
         installs.extend([
             state.auth.clone() as Arc<dyn Extension>,
             state.models.clone(),

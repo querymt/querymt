@@ -130,50 +130,8 @@ pub struct HookMcpToolConfig {
     pub additional_context_limit: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum HookEventConfig {
-    SessionStart,
-    UserPromptSubmit,
-    PreToolUse,
-    PermissionRequest,
-    PostToolUse,
-    Context,
-    Stop,
-    PreCompaction,
-    PostCompaction,
-    PreDelegation,
-    DelegationStart,
-    PostDelegation,
-    DelegationFailure,
-    SessionEnd,
-    /// A subagent joined the roster. Not tied to a session.
-    SubagentAdded,
-    /// A subagent left the roster. Not tied to a session.
-    SubagentRemoved,
-}
-
-impl HookEventConfig {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::SessionStart => "session_start",
-            Self::UserPromptSubmit => "user_prompt_submit",
-            Self::PreToolUse => "pre_tool_use",
-            Self::PermissionRequest => "permission_request",
-            Self::PostToolUse => "post_tool_use",
-            Self::Context => "context",
-            Self::Stop => "stop",
-            Self::PreCompaction => "pre_compaction",
-            Self::PostCompaction => "post_compaction",
-            Self::PreDelegation => "pre_delegation",
-            Self::DelegationStart => "delegation_start",
-            Self::PostDelegation => "post_delegation",
-            Self::DelegationFailure => "delegation_failure",
-            Self::SessionEnd => "session_end",
-            Self::SubagentAdded => "subagent_added",
-            Self::SubagentRemoved => "subagent_removed",
-        }
-    }
-}
+/// Defined with the delegation stages, whose `SubagentChange` names it.
+pub use querymt_agent_services::control::delegation_stages::HookEventConfig;
 
 const ALL_EVENTS: [HookEventConfig; 16] = [
     HookEventConfig::SessionStart,

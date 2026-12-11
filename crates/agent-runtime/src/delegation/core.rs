@@ -1,9 +1,7 @@
 use crate::acp::protocol::{ContentBlock, PromptRequest, StopReason, TextContent};
 use crate::agent::session_actor::TurnAuthority;
 use crate::delegation::roster::{AgentRoster, MemberAgent};
-use crate::hooks::{
-    DelegationFailureRequest, DelegationStartRequest, HookNotice, Hooks, PostDelegationRequest,
-};
+use crate::extension::hook_stages::HookNotice;
 use crate::session::domain::{
     Delegation, DelegationClaim, DelegationStatus, ForkOrigin, ForkPointType,
 };
@@ -14,6 +12,9 @@ use log::{debug, error, warn};
 use querymt::chat::{ChatRole, ReasoningEffort};
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
 use querymt_agent_core::model::{AgentMessage, MessagePart};
+use querymt_agent_services::control::delegation_stages::{
+    DelegationFailureRequest, DelegationStartRequest, PostDelegationRequest,
+};
 use querymt_agent_services::event_fanout::EventFanout;
 use querymt_agent_services::event_sink::EventSink;
 use querymt_agent_services::verification::VerificationSpec;
@@ -355,7 +356,6 @@ pub struct DelegationOrchestrator {
     store: Arc<dyn SessionStore>,
     roster: Arc<AgentRoster>,
     pub(crate) tool_registry: Arc<ToolRegistry>,
-    hooks: Hooks,
     config: DelegationOrchestratorConfig,
     /// Parallel delegation slots, per parent session.
     slots: Arc<DelegationSlots>,
@@ -380,8 +380,8 @@ pub struct DelegationOrchestrator {
 
 impl DelegationOrchestrator {
     /// A service for `root`, delegating to the members of `roster` as
-    /// `settings` describe. Event sink, store, tool registry and hooks are
-    /// those of the root's config.
+    /// `settings` describe. Event sink, store and tool registry are those of
+    /// the root's config.
     pub fn new(
         root: &Arc<crate::agent::LocalAgentHandle>,
         roster: Arc<AgentRoster>,
@@ -399,7 +399,6 @@ impl DelegationOrchestrator {
             store: config.provider.history_store(),
             roster,
             tool_registry: config.tool_registry_arc(),
-            hooks: config.hooks.clone(),
             config: orchestrator_config,
             slots,
             active_delegations: Arc::new(Mutex::new(HashMap::new())),
@@ -802,7 +801,7 @@ impl DelegationOrchestrator {
                             DelegationFailureContext {
                                 delegator: &delegator,
                                 store: &self.store,
-                                hooks: None,
+                                hooks: false,
                                 parent_session_id: session_id,
                                 delegation_id: &delegation.public_id,
                                 target_agent_id: Some(&delegation.target_agent_id),
@@ -840,7 +839,6 @@ impl DelegationOrchestrator {
                 let progress_for_spawn = progress.clone();
                 let active_delegations = self.active_delegations.clone();
                 let active_delegations_for_spawn = active_delegations.clone();
-                let hooks = self.hooks.clone();
                 let workspace_service = self.workspace_service.clone();
                 let batch_id = batch_id.clone();
                 let handoff_from = handoff_from.clone();
@@ -878,7 +876,6 @@ impl DelegationOrchestrator {
                             store,
                             tool_registry,
                             config,
-                            hooks,
                             active_delegations: active_delegations_for_spawn,
                             delegation_summarizer,
                             delegate_model_overrides,
@@ -945,7 +942,7 @@ impl DelegationOrchestrator {
                         DelegationFailureContext {
                             delegator: &delegator,
                             store: &self.store,
-                            hooks: None,
+                            hooks: false,
                             parent_session_id: session_id,
                             delegation_id: &delegation_id,
                             target_agent_id: None,
@@ -1084,7 +1081,6 @@ struct DelegationContext {
     event_sink: Arc<EventSink>,
     store: Arc<dyn SessionStore>,
     tool_registry: Arc<ToolRegistry>,
-    hooks: Hooks,
     config: DelegationOrchestratorConfig,
     active_delegations: ActiveDelegations,
     delegation_summarizer: Option<Arc<super::summarizer::DelegationSummarizer>>,
@@ -1109,7 +1105,8 @@ struct DelegationContext {
 struct DelegationFailureContext<'a> {
     delegator: &'a Arc<crate::agent::LocalAgentHandle>,
     store: &'a Arc<dyn SessionStore>,
-    hooks: Option<&'a Hooks>,
+    /// Whether the failure is reported to the delegation failure stage.
+    hooks: bool,
     parent_session_id: &'a str,
     delegation_id: &'a str,
     target_agent_id: Option<&'a str>,
@@ -1369,7 +1366,7 @@ async fn admit_delegation(
                 .as_local()
                 .ok_or(crate::error::AgentError::MeshAccessDenied)?;
             principal.check(None).await?;
-            if member.config.hooks.is_enabled() || ctx.hooks.is_enabled() {
+            if member.config.has_owner_rules() || ctx.delegator.config.has_owner_rules() {
                 return Err(crate::error::AgentError::MeshAccessDenied.into());
             }
             let restricted = principal.policy().restricted;
@@ -1470,7 +1467,7 @@ async fn finish_delegation(
                 DelegationFailureContext {
                     delegator: &ctx.delegator,
                     store: &ctx.store,
-                    hooks: failure.hooks.then_some(&ctx.hooks),
+                    hooks: failure.hooks,
                     parent_session_id,
                     delegation_id: &delegation.public_id,
                     target_agent_id: failure.hooks.then_some(delegation.target_agent_id.as_str()),
@@ -1702,7 +1699,7 @@ async fn cancel_delegation(
         emit_hook_notices(
             &ctx.delegator,
             parent_session_id,
-            vec![crate::hooks::HookNotice {
+            vec![HookNotice {
                 event_name: "delegation_cancelled".to_string(),
                 message: retention.trim_start().to_string(),
                 is_error: false,
@@ -2036,8 +2033,9 @@ async fn execute_delegation_inner_unboxed(
     let start_hook_span =
         tracing::info_span!("delegation.start_hook", contexts = tracing::field::Empty);
     let start_hook = ctx
-        .hooks
-        .run_delegation_start(DelegationStartRequest {
+        .delegator
+        .config
+        .raise(DelegationStartRequest {
             session_id: parent_session_id.clone(),
             parent_cwd: source_parent_cwd.clone(),
             turn_id: querymt_agent_core::model::TurnId::new().to_string(),
@@ -2652,8 +2650,9 @@ async fn execute_delegation_inner_unboxed(
             .await;
 
             match ctx
-                .hooks
-                .run_post_delegation(PostDelegationRequest {
+                .delegator
+                .config
+                .raise(PostDelegationRequest {
                     session_id: parent_session_id.clone(),
                     parent_cwd: source_parent_cwd.clone(),
                     turn_id: querymt_agent_core::model::TurnId::new().to_string(),
@@ -3543,9 +3542,11 @@ async fn fail_delegation_unboxed(ctx: DelegationFailureContext<'_>, error_messag
     // The hook and the classification see the error itself; the worktree's
     // state is only part of the report.
     let mut hook_contexts = Vec::new();
-    if let Some(hooks) = ctx.hooks {
-        match hooks
-            .run_delegation_failure(DelegationFailureRequest {
+    if ctx.hooks {
+        match ctx
+            .delegator
+            .config
+            .raise(DelegationFailureRequest {
                 session_id: ctx.parent_session_id.to_string(),
                 turn_id: querymt_agent_core::model::TurnId::new().to_string(),
                 // The delegate's execution root once allocated; `None` keeps
@@ -3802,7 +3803,6 @@ mod tests {
     use super::*;
     use crate::delegation::AgentInfo;
     use crate::delegation::roster::{Member, MemberOrigin, test_roster_on};
-    use crate::hooks::Hooks;
     use crate::session::backend::StorageBackend;
     use crate::session::sqlite_storage::SqliteStorage;
     use crate::test_utils::MockSessionStore;
@@ -4089,7 +4089,6 @@ mod tests {
         orchestrator.store = store;
         orchestrator.event_sink = event_sink;
         orchestrator.tool_registry = Arc::new(ToolRegistry::new());
-        orchestrator.hooks = Hooks::default();
         orchestrator
     }
 

@@ -180,6 +180,10 @@ pub struct AgentConfig {
     pub slash_commands_config: Option<crate::config::SlashCommandsConfig>,
     /// Hook command registry for lifecycle policy checks.
     pub hooks: Hooks,
+    /// The handlers of the stages the turn raises (task 7.1). Always set:
+    /// the builder fills it with the hooks, and a runtime that installs its
+    /// extensions replaces it with its own table (see `StageSlot`).
+    pub(crate) stages: crate::extension::StageSlot,
     /// Managed Git worktree workspace service for isolated session creation.
     ///
     /// `None` keeps every session local (existing behavior). When set, new

@@ -152,6 +152,7 @@ mod endpoint_connect;
 mod endpoint_resolver;
 mod env;
 mod error;
+pub mod hook_stages;
 mod ids;
 mod installed;
 mod lifecycle;
@@ -166,6 +167,8 @@ mod report;
 mod router;
 mod runtime;
 mod schedule_control;
+#[cfg(test)]
+pub(crate) mod scripted_stage_tests;
 mod session_endpoint;
 mod session_host;
 mod session_observer;
@@ -215,6 +218,7 @@ pub use session_placement::{
 };
 pub use session_tools::SessionTools;
 pub use stage::{Handles, Phase, StageCx};
+pub(crate) use stage::{StageSlot, StageTable, handler_cause};
 pub use state::RuntimeState;
 pub use turn_principal::{
     InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,

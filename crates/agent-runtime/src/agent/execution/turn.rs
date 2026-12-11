@@ -236,7 +236,7 @@ impl TurnEnv {
 
     /// The permission-mode label hooks receive.
     pub(crate) fn permission_mode(&self) -> &'static str {
-        crate::hooks::permission_mode_label(self.turn_mode)
+        crate::extension::hook_stages::permission_mode_label(self.turn_mode)
     }
 
     /// The context a tool call runs with.

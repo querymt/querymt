@@ -748,7 +748,7 @@ impl LocalAgentHandle {
             .default_mode
             .lock()
             .map_or(crate::agent::core::AgentMode::Build, |mode| *mode);
-        let permission_mode = crate::hooks::permission_mode_label(default_mode);
+        let permission_mode = crate::extension::hook_stages::permission_mode_label(default_mode);
         let session_cwd = handle.session().cwd.clone();
         // The summary is sent where `[agent.execution.compaction]` says (the
         // previous session's provider and model when it says nothing), like

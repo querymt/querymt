@@ -3313,7 +3313,7 @@ mod repository_delivery {
         // A ceiling that admits exactly one card keeps it intact.
         let full = parallel_index(&kb, budgeted(2, 4096, false)).await;
         let one_len = crate::knowledge::repository::budget::serialized_len(
-            &crate::hooks::HookContextContribution {
+            &querymt_agent_core::HookContextContribution {
                 event_name: "post_tool_use".into(),
                 handler_id: INDEX_CONTEXT_HANDLER_ID.into(),
                 tool_use_id: full.contexts[0].1.clone(),
@@ -3440,7 +3440,7 @@ mod repository_delivery {
     async fn orient_with_history(
         kb: &Kb,
         history: Vec<querymt_agent_core::model::AgentMessage>,
-    ) -> Vec<crate::hooks::HookContextContribution> {
+    ) -> Vec<querymt_agent_core::HookContextContribution> {
         let mut harness = TestHarness::new(history, None).await;
         harness.with_repository_delivery(kb, &settings(false, true), Vec::new());
         crate::agent::repository_delivery::orientation_contexts(
@@ -4106,7 +4106,7 @@ mod repository_delivery {
         config: &AgentConfig,
         harness: &mut TestHarness,
         prompt: &str,
-    ) -> Vec<crate::hooks::HookContextContribution> {
+    ) -> Vec<querymt_agent_core::HookContextContribution> {
         harness.turn.delivery_budget = None; // a new turn
         crate::agent::repository_delivery::orientation_contexts(
             config,

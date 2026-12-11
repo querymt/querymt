@@ -275,6 +275,9 @@ impl AgentConfigBuilder {
                 self.slash_command_registry,
             )),
             slash_commands_config: self.slash_commands_config,
+            stages: crate::extension::StageSlot::new(crate::hooks::extension::stage_table(
+                &self.hooks,
+            )),
             hooks: self.hooks,
             workspace_service: self.workspace_service,
             owner_host: Arc::default(),

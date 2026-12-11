@@ -11,9 +11,9 @@ use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::agent::snapshots::{SnapshotState, snapshot_metadata};
 use crate::agent::utils::genai;
 use crate::config::{ApprovalNeed, ToolRef};
-use crate::hooks::{
-    PermissionRequestDecision, PostToolUseRequest, PreDelegationRequest, PreToolUseRequest,
-    UpdatedDelegation,
+use crate::extension::handler_cause;
+use crate::extension::hook_stages::{
+    PermissionRequestDecision, PostToolUseRequest, PreToolUseRequest,
 };
 use crate::middleware::ToolCall as MiddlewareToolCall;
 use crate::middleware::{ToolResult, WaitCondition};
@@ -25,6 +25,7 @@ use querymt::chat::ChatRole;
 use querymt::mcp::adapter::McpToolAdapter;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
+use querymt_agent_services::control::delegation_stages::{PreDelegationRequest, UpdatedDelegation};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,7 +108,7 @@ pub(super) struct PreparedCall {
     /// ask means every call, otherwise the agent's permission lists decide.
     pub approval: ApprovalNeed,
     /// Context contributed by pre-tool hooks, delivered with the call's result.
-    pub hook_contexts: Vec<crate::hooks::HookContextContribution>,
+    pub hook_contexts: Vec<querymt_agent_core::HookContextContribution>,
     pub disposition: Disposition,
     /// The call's `agent.tool.execute` span, shared by preparation and
     /// execution.
@@ -157,7 +158,7 @@ fn rejection_result(
     args: &serde_json::Value,
     text: String,
     execution: &'static str,
-    hook_contexts: Vec<crate::hooks::HookContextContribution>,
+    hook_contexts: Vec<querymt_agent_core::HookContextContribution>,
 ) -> ToolResult {
     ToolResult::new(
         call.id.clone(),
@@ -235,24 +236,25 @@ async fn prepare_tool_call_inner(
         });
     }
     let mut args: serde_json::Value = serde_json::from_str(&call.function.arguments)?;
-    let reject = |args: serde_json::Value,
-                  repairs: Vec<Repair>,
-                  text: String,
-                  execution: &'static str,
-                  hook_contexts: Vec<crate::hooks::HookContextContribution>| {
-        let result = rejection_result(call, &args, text, execution, hook_contexts);
-        let arguments_json = result.tool_arguments.clone().unwrap_or_default();
-        PreparedCall {
-            args,
-            arguments_json,
-            repairs,
-            target: ToolTarget::Provider,
-            approval: ApprovalNeed::None,
-            hook_contexts: Vec::new(),
-            disposition: Disposition::Rejected(Box::new(result)),
-            span: Span::none(),
-        }
-    };
+    let reject =
+        |args: serde_json::Value,
+         repairs: Vec<Repair>,
+         text: String,
+         execution: &'static str,
+         hook_contexts: Vec<querymt_agent_core::HookContextContribution>| {
+            let result = rejection_result(call, &args, text, execution, hook_contexts);
+            let arguments_json = result.tool_arguments.clone().unwrap_or_default();
+            PreparedCall {
+                args,
+                arguments_json,
+                repairs,
+                target: ToolTarget::Provider,
+                approval: ApprovalNeed::None,
+                hook_contexts: Vec::new(),
+                disposition: Disposition::Rejected(Box::new(result)),
+                span: Span::none(),
+            }
+        };
 
     if !env.allows_tool(&call.function.name) {
         Span::current().set_attribute("querymt.tool.execution", "blocked");
@@ -327,8 +329,7 @@ async fn prepare_tool_call_inner(
 
     env.require_turn_authority().await?;
     let hook_result = config
-        .hooks
-        .run_pre_tool_use(PreToolUseRequest {
+        .raise(PreToolUseRequest {
             session_id: env.session_id.clone(),
             mcp_server: target.server().map(str::to_owned),
             mcp_tool_state: Some(env.runtime.mcp_tool_state.clone()),
@@ -344,6 +345,7 @@ async fn prepare_tool_call_inner(
             tool_use_id: call.id.clone(),
         })
         .await
+        .map_err(handler_cause)
         .inspect_err(|_| {
             Span::current().set_attribute("querymt.tool.execution", "hook_failed");
         })?;
@@ -359,8 +361,8 @@ async fn prepare_tool_call_inner(
     }
 
     let approval = match hook_result.permission_decision {
-        Some(crate::hooks::engine::PreToolPermissionDecision::Allow) => ApprovalNeed::None,
-        Some(crate::hooks::engine::PreToolPermissionDecision::Ask { reason }) => {
+        Some(crate::extension::hook_stages::PreToolPermissionDecision::Allow) => ApprovalNeed::None,
+        Some(crate::extension::hook_stages::PreToolPermissionDecision::Ask { reason }) => {
             ApprovalNeed::EveryCall { reason }
         }
         None => config
@@ -583,8 +585,7 @@ async fn execute_prepared_inner(
     // Preserve the result of an already executed tool, but do not start another hook after revocation.
     let post_hook = if !env.policy().restricted && env.require_turn_authority().await.is_ok() {
         config
-            .hooks
-            .run_post_tool_use(PostToolUseRequest {
+            .raise(PostToolUseRequest {
                 session_id: env.session_id.clone(),
                 mcp_server: target.server().map(str::to_owned),
                 mcp_tool_state: Some(env.runtime.mcp_tool_state.clone()),
@@ -603,7 +604,8 @@ async fn execute_prepared_inner(
                 tool_source: tool_source.as_str().to_string(),
                 tool_use_id: call.id.clone(),
             })
-            .await?
+            .await
+            .map_err(handler_cause)?
     } else {
         Default::default()
     };
@@ -1747,8 +1749,7 @@ async fn decide_approval(
 
     let turn_id = env.turn_id().to_string();
     let hook_decision = config
-        .hooks
-        .run_permission_request(crate::hooks::PermissionRequestRequest {
+        .raise(crate::extension::hook_stages::PermissionRequestRequest {
             session_id: env.session_id.clone(),
             mcp_tool_state: Some(env.runtime.mcp_tool_state.clone()),
             turn_id: turn_id.clone(),
@@ -1762,7 +1763,9 @@ async fn decide_approval(
             tool_input: args.clone(),
         })
         .await
-        .map_err(|e| agent_client_protocol::Error::internal_error().data(e.to_string()))?;
+        .map_err(|e| {
+            agent_client_protocol::Error::internal_error().data(handler_cause(e).to_string())
+        })?;
     for notice in hook_decision.notices {
         config.emit_event(
             &env.session_id,
@@ -2058,8 +2061,7 @@ pub(super) async fn record_tool_side_effects(
 
         env.require_turn_authority().await?;
         let pre_hook = config
-            .hooks
-            .run_pre_delegation(PreDelegationRequest {
+            .raise(PreDelegationRequest {
                 session_id: env.session_id.clone(),
                 turn_id: env.turn_id().to_string(),
                 cwd: env.cwd().map(|path| path.to_path_buf()),
@@ -2077,7 +2079,8 @@ pub(super) async fn record_tool_side_effects(
                 isolation,
                 handoff_from: handoff_from.clone(),
             })
-            .await?;
+            .await
+            .map_err(handler_cause)?;
         for notice in pre_hook.notices {
             config.emit_event(
                 &env.session_id,

@@ -828,3 +828,214 @@ mod roster_changes {
         root.shutdown().await;
     }
 }
+
+/// The table a runtime raises through is the one in its config, which is the
+/// one the turn raises through (task 7.1: `AgentConfig::stages`).
+mod stage_table {
+    use super::*;
+    use crate::acp::protocol::{ContentBlock, NewSessionRequest, PromptRequest, TextContent};
+    use crate::extension::{
+        AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx,
+    };
+    use crate::send_agent::SendAgent as _;
+    use crate::test_utils::MockChatResponse;
+    use async_trait::async_trait;
+    use querymt_agent_core::stage::{Stage, StageError, StageOutcome};
+
+    struct Ping;
+
+    #[derive(Default)]
+    struct Pong;
+
+    impl StageOutcome for Pong {}
+
+    impl Stage for Ping {
+        type Outcome = Pong;
+        const NAME: &'static str = "ping";
+    }
+
+    struct PingHandler;
+
+    #[async_trait]
+    impl Handles<Ping> for PingHandler {
+        async fn handle(
+            &self,
+            _cx: &StageCx<'_>,
+            _stage: &Ping,
+            _out: &mut Pong,
+        ) -> Result<(), StageError> {
+            Ok(())
+        }
+    }
+
+    struct PingExtension;
+
+    impl Extension for PingExtension {
+        fn id(&self) -> ExtensionId {
+            ExtensionId::new("ping")
+        }
+
+        fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+            b.handler::<Ping>(Arc::new(PingHandler));
+            Ok(())
+        }
+    }
+
+    fn same_table(handle: &LocalAgentHandle) -> bool {
+        Arc::ptr_eq(&handle.config.stages.load(), &handle.extension_stages())
+    }
+
+    fn quiet_mock() -> MockLlmProvider {
+        let mut mock = MockLlmProvider::new();
+        mock.expect_chat()
+            .returning(|_| Ok(MockChatResponse::text_only("Task complete").into()));
+        mock.expect_chat_with_tools()
+            .returning(|_, _| Ok(MockChatResponse::text_only("Task complete").into()));
+        mock.expect_tools().return_const(None).times(0..);
+        mock
+    }
+
+    #[tokio::test]
+    async fn root_member_and_lazy_handles_raise_through_the_table_of_their_config() {
+        let factory: crate::extension::ExtensionFactory =
+            Box::new(|_env| Arc::new(PingExtension) as Arc<dyn Extension>);
+        let (root, _dir, _storage) =
+            root_over_with_extensions(vec![factory], None, quiet_mock(), &[], None, vec![], true)
+                .await;
+
+        // The root: the table of the extensions it passed, the one its config
+        // holds (the temporary handle of `build_root` did not leave its own).
+        assert!(same_table(&root));
+        assert!(root.extension_stages().handles::<Ping>());
+
+        // A member built by `build_local_member`.
+        let roster = root.config.roster().expect("root has a roster").clone();
+        let member = roster.snapshot().get("helper").cloned().expect("listed");
+        let member = roster.resolve(&member).expect("helper builds");
+        assert!(same_table(member.as_local().expect("local member")));
+
+        // A handle that installs lazily, on first use, over a copy of the
+        // root's config (a handle on the root's own `Arc` would replace the
+        // root's table: the slot belongs to the config, not the handle).
+        let config = Arc::new((*root.config).clone());
+        let lazy = LocalAgentHandle::from_config_uninstalled(config);
+        let _ = lazy.ports();
+        assert!(same_table(&lazy));
+        assert!(same_table(&root));
+        root.shutdown().await;
+    }
+
+    /// A composition the runtime refuses (it has one) leaves the turns the
+    /// handlers of the one it has.
+    #[tokio::test]
+    async fn a_refused_composition_leaves_the_table_of_the_config() {
+        let (root, _dir, _storage) =
+            root_over_with_extensions(vec![], None, quiet_mock(), &[], None, vec![], false).await;
+        let handle = LocalAgentHandle::from_config_uninstalled(Arc::new((*root.config).clone()));
+        let mut ping = AgentRuntimeBuilder::new();
+        ping.extension(Arc::new(PingExtension)).unwrap();
+        handle.install_extensions(ping.build().unwrap()).unwrap();
+
+        let refused = handle.install_extensions(AgentRuntimeBuilder::new().build().unwrap());
+
+        assert!(matches!(refused, Err(InstallError::AlreadyInstalled)));
+        assert!(same_table(&handle));
+        assert!(handle.config.handles::<Ping>());
+        root.shutdown().await;
+    }
+
+    /// With no `Context` handler the turn sends the durable messages as they
+    /// are (the stage's default outcome has none).
+    #[tokio::test]
+    async fn a_turn_without_a_context_handler_keeps_its_messages() {
+        let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let mut mock = MockLlmProvider::new();
+        let record = sent.clone();
+        mock.expect_chat_with_tools().returning(move |messages, _| {
+            record.lock().unwrap().push(format!("{messages:?}"));
+            Ok(MockChatResponse::text_only("Task complete").into())
+        });
+        let record = sent.clone();
+        mock.expect_chat().returning(move |messages| {
+            record.lock().unwrap().push(format!("{messages:?}"));
+            Ok(MockChatResponse::text_only("Task complete").into())
+        });
+        mock.expect_tools().return_const(None).times(0..);
+        let (root, _dir, _storage) =
+            root_over_with_extensions(vec![], None, mock, &[], None, vec![], false).await;
+        let bare = LocalAgentHandle::from_config_uninstalled(Arc::new((*root.config).clone()));
+        bare.install_extensions(AgentRuntimeBuilder::new().build().unwrap())
+            .unwrap();
+        assert!(
+            !bare
+                .config
+                .handles::<crate::extension::hook_stages::ContextHookRequest>()
+        );
+        let session = bare
+            .new_session(NewSessionRequest::new(std::env::temp_dir()))
+            .await
+            .expect("session")
+            .session_id
+            .to_string();
+
+        let request = PromptRequest::new(
+            session,
+            vec![ContentBlock::Text(TextContent::new("hello unhandled"))],
+        );
+        bare.prompt(request).await.expect("the turn runs");
+
+        let sent = sent.lock().unwrap().clone();
+        assert!(
+            sent.iter()
+                .any(|messages| messages.contains("hello unhandled")),
+            "{sent:?}"
+        );
+        root.shutdown().await;
+    }
+
+    /// Covers the block of a prompt by a hook through a root built by
+    /// `build_root`: the turn raises through the table its config holds.
+    #[tokio::test]
+    async fn a_blocking_hook_blocks_the_prompt_of_a_root_built_by_build_root() {
+        let command = "cat > /dev/null; printf '%s' '{\"decision\":\"block\",\"reason\":\"no prompts today\"}'";
+        let hooks = crate::hooks::Hooks::new(
+            serde_json::from_value(serde_json::json!({
+                "enabled": true,
+                "user_prompt_submit": [{"hooks": [{
+                    "type": "command", "command": command, "timeout_sec": 5
+                }]}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (root, _dir, _storage) = root_over_parts_with_hooks(
+            quiet_mock(),
+            &[],
+            None,
+            vec![],
+            false,
+            crate::template::TemplateVars::default(),
+            None,
+            vec![],
+            None,
+            hooks,
+        )
+        .await;
+        let session = root
+            .new_session(NewSessionRequest::new(std::env::temp_dir()))
+            .await
+            .expect("session")
+            .session_id
+            .to_string();
+
+        let request =
+            PromptRequest::new(session, vec![ContentBlock::Text(TextContent::new("hello"))]);
+        let error = root.prompt(request).await.expect_err("the hook blocks");
+
+        assert!(
+            format!("{error:?}").contains("no prompts today"),
+            "{error:?}"
+        );
+        root.shutdown().await;
+    }
+}

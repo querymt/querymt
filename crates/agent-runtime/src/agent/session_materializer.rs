@@ -1732,7 +1732,7 @@ impl SessionMaterializer {
     }
 
     pub fn supports_restricted_cold_resume(&self) -> bool {
-        !self.config.hooks.is_enabled()
+        !self.config.has_owner_rules()
             && self.config.mcp_servers.is_empty()
             && self
                 .config
@@ -1786,12 +1786,11 @@ impl SessionMaterializer {
                     .default_mode
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                crate::hooks::permission_mode_label(mode).to_string()
+                crate::extension::hook_stages::permission_mode_label(mode).to_string()
             };
             let hook_result = self
                 .config
-                .hooks
-                .run_session_start(crate::hooks::SessionStartRequest {
+                .raise(crate::extension::hook_stages::SessionStartRequest {
                     session_id: prepared.session_id.clone(),
                     cwd: prepared.cwd.clone(),
                     model: llm_config.model.clone(),
@@ -1799,7 +1798,9 @@ impl SessionMaterializer {
                     source: "new_session".to_string(),
                 })
                 .await
-                .map_err(|e| Error::internal_error().data(e.to_string()))?;
+                .map_err(|e| {
+                    Error::internal_error().data(crate::extension::handler_cause(e).to_string())
+                })?;
             for notice in hook_result.notices {
                 self.config
                     .emit_event_persisted(
@@ -2432,6 +2433,25 @@ mod fork_meta_tests {
                 .build(),
         );
         SessionMaterializer::new(config)
+    }
+
+    /// A restricted peer session cannot be cold-resumed where owner hooks
+    /// are enabled: a hook can implement admission rules the peer's grant
+    /// does not know. Without hooks the same configuration supports it.
+    #[tokio::test]
+    async fn restricted_cold_resume_is_unsupported_when_owner_hooks_are_enabled() {
+        let agent = crate::test_utils::TestAgent::with_mock_provider(SharedLlmProvider::new(
+            MockLlmProvider::new(),
+            vec![],
+        ))
+        .await;
+        assert!(SessionMaterializer::new(agent.config.clone()).supports_restricted_cold_resume());
+
+        let mut config = (*agent.config).clone();
+        config.set_stages(
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes,
+        );
+        assert!(!SessionMaterializer::new(Arc::new(config)).supports_restricted_cold_resume());
     }
 
     #[tokio::test]

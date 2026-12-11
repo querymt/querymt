@@ -8,7 +8,7 @@ use crate::agent::execution::Stage;
 use crate::agent::execution::TurnError;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::agent::utils::u32_from_usize;
-use crate::hooks::{PostCompactionRequest, PreCompactionRequest, SummarySource};
+use crate::extension::hook_stages::{PostCompactionRequest, PreCompactionRequest, SummarySource};
 use crate::middleware::Stop;
 use crate::middleware::state::PendingNotice;
 use crate::session::compaction::SessionCompaction;
@@ -405,8 +405,7 @@ pub(crate) async fn summarize_history(
 
     require_authority().await?;
     let pre_hook = config
-        .hooks
-        .run_pre_compaction(PreCompactionRequest {
+        .raise(PreCompactionRequest {
             session_id: session_id.to_string(),
             turn_id: turn_id.to_string(),
             cwd: cwd.map(|path| path.to_path_buf()),
@@ -421,7 +420,8 @@ pub(crate) async fn summarize_history(
                 .map(serde_json::to_value)
                 .collect::<Result<Vec<_>, _>>()?,
         })
-        .await?;
+        .await
+        .map_err(crate::extension::handler_cause)?;
     for notice in pre_hook.notices {
         config.emit_event(
             session_id,
@@ -587,8 +587,7 @@ pub(crate) async fn summarize_history(
         return Err(error);
     }
     let post_hook = match config
-        .hooks
-        .run_post_compaction(PostCompactionRequest {
+        .raise(PostCompactionRequest {
             session_id: session_id.to_string(),
             turn_id: turn_id.to_string(),
             cwd: cwd.map(|path| path.to_path_buf()),
@@ -614,6 +613,7 @@ pub(crate) async fn summarize_history(
     {
         Ok(post_hook) => post_hook,
         Err(error) => {
+            let error = crate::extension::handler_cause(error);
             end_started(config, events, session_id, &compaction_id, &error, false).await;
             return Err(error);
         }
@@ -858,8 +858,12 @@ mod tests {
     }
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::{McpToolState, SessionRuntime};
-    use crate::hooks::{
-        HookCommandConfig, HookHandlerConfig, Hooks, HooksConfig, MatcherGroupConfig,
+    use crate::extension::hook_stages::{
+        PostCompactionRequest, PostCompactionResult, PreCompactionRequest, PreCompactionResult,
+        SummarySource,
+    };
+    use crate::extension::scripted_stage_tests::{
+        Scripted, Stages, state_owner_rules_and_workspace_changes,
     };
     use crate::session::RuntimeContext;
     use crate::session::sqlite_storage::SqliteStorage;
@@ -871,32 +875,32 @@ mod tests {
     use querymt_agent_core::events::{DurableEvent, EventEnvelope};
     use querymt_agent_core::model::AgentMessage;
 
-    fn hook_group(output: serde_json::Value) -> Vec<MatcherGroupConfig> {
-        vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                command: format!("printf '%s' '{}'", output),
-                timeout_sec: Some(5),
-                ..HookCommandConfig::default()
-            })],
-        }]
-    }
-
-    fn custom_summary_hooks(summary: &str, post_context: Option<&str>) -> Hooks {
-        Hooks::new(HooksConfig {
-            enabled: true,
-            pre_compaction: hook_group(serde_json::json!({"hook_specific_output": {
-                "hook_event_name": "pre_compaction", "compaction": {"summary": summary}
-            }})),
-            post_compaction: post_context.map_or_else(Vec::new, |context| hook_group(serde_json::json!({
-                "hook_specific_output": {"hook_event_name": "post_compaction", "additional_context": context}
-            }))),
-            ..HooksConfig::default()
-        }).unwrap()
+    /// A `pre_compaction` handler that supplies `summary` and, with
+    /// `post_context`, a `post_compaction` handler that adds it.
+    fn custom_summary_hooks(summary: &str, post_context: Option<&str>) -> Stages {
+        let summary = summary.to_string();
+        let post_context = post_context.map(str::to_string);
+        Stages::new(move |b| {
+            b.handler::<PreCompactionRequest>(Scripted::<PreCompactionRequest>::with(move || {
+                PreCompactionResult {
+                    custom_summary: Some(summary.clone()),
+                    ..Default::default()
+                }
+            }));
+            if let Some(context) = post_context {
+                b.handler::<PostCompactionRequest>(Scripted::<PostCompactionRequest>::with(
+                    move || PostCompactionResult {
+                        additional_contexts: vec![context.clone()],
+                        ..Default::default()
+                    },
+                ));
+            }
+            state_owner_rules_and_workspace_changes(b);
+        })
     }
 
     async fn fixture(
-        hooks: Hooks,
+        hooks: Stages,
         output: Option<ChatOutput>,
     ) -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
         let mut mock = MockLlmProvider::new();
@@ -912,7 +916,7 @@ mod tests {
     }
 
     async fn fixture_with_mock(
-        hooks: Hooks,
+        hooks: Stages,
         mock: MockLlmProvider,
     ) -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
         let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
@@ -924,7 +928,7 @@ mod tests {
     }
 
     async fn fixture_with_registry(
-        hooks: Hooks,
+        hooks: Stages,
         registry: querymt::plugin::host::PluginRegistry,
         tempdir: tempfile::TempDir,
     ) -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
@@ -934,8 +938,8 @@ mod tests {
             storage,
             LLMParams::new().provider("mock").model("mock"),
         )
-        .with_hooks(hooks)
         .build();
+        hooks.apply(&mut config);
         config.execution_policy.compaction.retry.max_retries = 1;
         config.execution_policy.compaction.retry.initial_backoff_ms = 0;
         let session_handle = config
@@ -1013,7 +1017,7 @@ mod tests {
     }
 
     async fn assert_failed_compaction_preserves_history(
-        hooks: Hooks,
+        hooks: Stages,
         output: Option<ChatOutput>,
         expected_error: &str,
     ) {
@@ -1104,7 +1108,7 @@ mod tests {
                 ))
             }
         });
-        let (config, env, mut turn, _tempdir) = fixture_with_mock(Hooks::disabled(), mock).await;
+        let (config, env, mut turn, _tempdir) = fixture_with_mock(Stages::none(), mock).await;
         turn.history = super::super::turn::History::load(&env.session_handle)
             .await
             .unwrap();
@@ -1166,7 +1170,7 @@ mod tests {
                 Some(FinishReason::Stop),
             );
             assert_failed_compaction_preserves_history(
-                Hooks::disabled(),
+                Stages::none(),
                 Some(output),
                 "empty summary",
             )
@@ -1199,7 +1203,7 @@ mod tests {
             Some(FinishReason::Length),
         );
         assert_failed_compaction_preserves_history(
-            Hooks::disabled(),
+            Stages::none(),
             Some(output),
             "did not complete successfully",
         )
@@ -1215,7 +1219,7 @@ mod tests {
             None,
             Some(FinishReason::Stop),
         );
-        let (mut config, env, mut turn, _tempdir) = fixture(Hooks::disabled(), Some(output)).await;
+        let (mut config, env, mut turn, _tempdir) = fixture(Stages::none(), Some(output)).await;
         config.execution_policy.compaction.auto = true;
         config.middleware_drivers = vec![Arc::new(crate::middleware::ContextMiddleware::new(
             // Force compaction before the first model request, even at initial zero usage.
@@ -1360,7 +1364,7 @@ mod tests {
     /// before the compaction starts.
     #[tokio::test]
     async fn provider_failure_is_reported_before_the_compaction_starts() {
-        let (config, mut env, mut turn, _tempdir) = fixture(Hooks::disabled(), None).await;
+        let (config, mut env, mut turn, _tempdir) = fixture(Stages::none(), None).await;
         env.model = crate::session::provider::ResolvedModel::unavailable("cannot build");
         turn.history = super::super::turn::History::load(&env.session_handle)
             .await
@@ -1695,7 +1699,7 @@ mod tests {
         use super::super::transitions::{ContextTrigger, transition_before_llm_call};
         use crate::acp::protocol::{ContentBlock, ImageContent};
 
-        let (config, env, mut turn, _tempdir) = fixture(Hooks::default(), None).await;
+        let (config, env, mut turn, _tempdir) = fixture(Stages::none(), None).await;
         let mut message = AgentMessage::new(env.session_id.clone(), ChatRole::User);
         message.parts.push(MessagePart::Prompt {
             blocks: vec![ContentBlock::Image(ImageContent::new("%%%", "image/png"))],
@@ -1795,7 +1799,7 @@ mod tests {
         #[tokio::test]
         async fn successful_compaction_charges_the_initiating_cycle_as_compaction_purpose() {
             let (config, env, mut turn, _tempdir) =
-                fixture(Hooks::disabled(), Some(response("A usable summary"))).await;
+                fixture(Stages::none(), Some(response("A usable summary"))).await;
             compact_stored(&config, &env, &mut turn).await.unwrap();
 
             let cycle = &env.cycle_accounting;
@@ -1819,7 +1823,7 @@ mod tests {
         async fn rejected_summary_and_retry_both_settle_before_failure() {
             // Both mock calls return an empty summary: validation rejects each.
             let (config, env, mut turn, _tempdir) =
-                fixture(Hooks::disabled(), Some(response("  "))).await;
+                fixture(Stages::none(), Some(response("  "))).await;
             let mut events = config.subscribe_events();
             let error = compact_stored(&config, &env, &mut turn)
                 .await
@@ -1845,7 +1849,7 @@ mod tests {
         #[tokio::test]
         async fn compaction_reduces_effective_context_while_increasing_spend() {
             let (config, env, mut turn, _tempdir) =
-                fixture(Hooks::disabled(), Some(response("A usable summary"))).await;
+                fixture(Stages::none(), Some(response("A usable summary"))).await;
             let before = turn.stats.clone();
             assert_eq!(before.context_tokens, 100_000);
 
@@ -1878,7 +1882,7 @@ mod tests {
         #[tokio::test]
         async fn auxiliary_tokens_are_a_separate_purpose_total() {
             let (config, env, mut turn, _tempdir) =
-                fixture(Hooks::disabled(), Some(response("A usable summary"))).await;
+                fixture(Stages::none(), Some(response("A usable summary"))).await;
             compact_stored(&config, &env, &mut turn).await.unwrap();
             let accounting = env.cycle_accounting.session_accounting();
             let compaction = accounting.read(|r| r.purpose(AttemptPurpose::Compaction));
@@ -1906,7 +1910,7 @@ mod tests {
         #[tokio::test]
         async fn maintenance_cycle_has_its_own_identity_and_session_totals() {
             let (config, mut env, mut turn, _tempdir) =
-                fixture(Hooks::disabled(), Some(response("Summary"))).await;
+                fixture(Stages::none(), Some(response("Summary"))).await;
             // Compaction outside a prompt runs under a dedicated maintenance cycle.
             let accounting = env
                 .runtime
@@ -1931,7 +1935,7 @@ mod tests {
         #[tokio::test]
         async fn budget_refusal_ends_compaction_as_a_price_limit_stop() {
             // No provider call is expected: the fixture's mock fails on any.
-            let (mut config, env, mut turn, _tempdir) = fixture(Hooks::disabled(), None).await;
+            let (mut config, env, mut turn, _tempdir) = fixture(Stages::none(), None).await;
             // A zero cap is already reached by a cycle with no spend.
             config
                 .middleware_drivers
@@ -2024,11 +2028,11 @@ mod tests {
             tempfile::TempDir,
             Arc<std::sync::Mutex<Vec<String>>>,
         ) {
-            fixture_with_policy_and_hooks(Hooks::disabled(), edit).await
+            fixture_with_policy_and_hooks(Stages::none(), edit).await
         }
 
         async fn fixture_with_policy_and_hooks(
-            hooks: Hooks,
+            hooks: Stages,
             edit: impl FnOnce(&mut crate::config::CompactionConfig),
         ) -> (
             AgentConfig,
@@ -2172,7 +2176,7 @@ mod tests {
         /// starts: no event, no hook, no provider, no request.
         #[tokio::test]
         async fn a_compaction_provider_needs_a_model() {
-            let (dir_hooks, hooks) = recording_hooks(None);
+            let (recorded, hooks) = recording_hooks(None);
             let (config, env, mut turn, _dir, built) =
                 fixture_with_policy_and_hooks(hooks, |policy| {
                     policy.provider = Some("other".into())
@@ -2192,7 +2196,8 @@ mod tests {
                 take_compaction_events(&mut events).is_empty(),
                 "a compaction that never started has no lifecycle"
             );
-            assert!(!dir_hooks.path().join("pre.json").exists(), "no hook ran");
+            // Before: the hook's stdin file was never written.
+            assert!(recorded.pre.seen().is_empty(), "no hook ran");
         }
 
         #[tokio::test]
@@ -2208,51 +2213,43 @@ mod tests {
             assert_eq!(*built.lock().unwrap(), ["mock"]);
         }
 
-        /// Hooks that record their stdin under a temporary directory.
-        /// `custom_summary` makes the pre-compaction hook supply the summary.
-        fn recording_hooks(custom_summary: Option<&str>) -> (tempfile::TempDir, Hooks) {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().display();
-            let pre_output = match custom_summary {
-                Some(summary) => serde_json::json!({"hook_specific_output": {
-                    "hook_event_name": "pre_compaction", "compaction": {"summary": summary}
-                }})
-                .to_string(),
-                None => "{}".to_string(),
-            };
-            let group = |file: &str, output: &str| {
-                vec![MatcherGroupConfig {
-                    matcher: None,
-                    hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                        command: format!("cat > '{path}/{file}'; printf '%s' '{output}'"),
-                        timeout_sec: Some(5),
-                        ..HookCommandConfig::default()
-                    })],
-                }]
-            };
-            let hooks = Hooks::new(HooksConfig {
-                enabled: true,
-                pre_compaction: group("pre.json", &pre_output),
-                post_compaction: group("post.json", "{}"),
-                ..HooksConfig::default()
-            })
-            .unwrap();
-            (dir, hooks)
+        /// The two compaction handlers, recording their requests.
+        struct Recorded {
+            pre: Arc<Scripted<PreCompactionRequest>>,
+            post: Arc<Scripted<PostCompactionRequest>>,
         }
 
-        /// What the two compaction hooks were told: `(provider, model)` of
-        /// each, and the post hook's `summary_source`.
-        fn hook_payloads(dir: &tempfile::TempDir) -> [serde_json::Value; 2] {
-            ["pre.json", "post.json"].map(|file| {
-                let text = std::fs::read_to_string(dir.path().join(file))
-                    .unwrap_or_else(|error| panic!("{file} was not written: {error}"));
-                serde_json::from_str(&text).unwrap()
-            })
+        /// Handlers that record their requests (before: hooks recording
+        /// their stdin under a temporary directory). `custom_summary` makes
+        /// the pre-compaction handler supply the summary.
+        fn recording_hooks(custom_summary: Option<&str>) -> (Recorded, Stages) {
+            let custom_summary = custom_summary.map(str::to_string);
+            let pre = Scripted::<PreCompactionRequest>::with(move || PreCompactionResult {
+                custom_summary: custom_summary.clone(),
+                ..Default::default()
+            });
+            let post = Scripted::<PostCompactionRequest>::recording();
+            let (on_pre, on_post) = (pre.clone(), post.clone());
+            let stages = Stages::new(move |b| {
+                b.handler::<PreCompactionRequest>(on_pre);
+                b.handler::<PostCompactionRequest>(on_post);
+                state_owner_rules_and_workspace_changes(b);
+            });
+            (Recorded { pre, post }, stages)
+        }
+
+        /// What the two compaction handlers were told, the first request of
+        /// each.
+        fn hook_payloads(recorded: &Recorded) -> (PreCompactionRequest, PostCompactionRequest) {
+            (
+                recorded.pre.seen().remove(0),
+                recorded.post.seen().remove(0),
+            )
         }
 
         #[tokio::test]
         async fn the_hooks_name_the_session_model_without_a_policy() {
-            let (hook_dir, hooks) = recording_hooks(None);
+            let (recorded, hooks) = recording_hooks(None);
             let (config, env, mut turn, _dir, _built) =
                 fixture_with_policy_and_hooks(hooks, |_| {}).await;
 
@@ -2260,17 +2257,17 @@ mod tests {
                 .await
                 .unwrap();
 
-            let [pre, post] = hook_payloads(&hook_dir);
-            for payload in [&pre, &post] {
-                assert_eq!(payload["provider"], "mock");
-                assert_eq!(payload["model"], "mock");
+            let (pre, post) = hook_payloads(&recorded);
+            for (provider, model) in [(&pre.provider, &pre.model), (&post.provider, &post.model)] {
+                assert_eq!(provider, "mock");
+                assert_eq!(model, "mock");
             }
-            assert_eq!(post["summary_source"], "model");
+            assert_eq!(post.summary_source, SummarySource::Model);
         }
 
         #[tokio::test]
         async fn the_hooks_name_the_compaction_model() {
-            let (hook_dir, hooks) = recording_hooks(None);
+            let (recorded, hooks) = recording_hooks(None);
             let (config, env, mut turn, _dir, _built) =
                 fixture_with_policy_and_hooks(hooks, |policy| policy.model = Some("cheap".into()))
                     .await;
@@ -2279,17 +2276,17 @@ mod tests {
                 .await
                 .unwrap();
 
-            let [pre, post] = hook_payloads(&hook_dir);
-            for payload in [&pre, &post] {
-                assert_eq!(payload["provider"], "mock", "the session's provider");
-                assert_eq!(payload["model"], "cheap");
+            let (pre, post) = hook_payloads(&recorded);
+            for (provider, model) in [(&pre.provider, &pre.model), (&post.provider, &post.model)] {
+                assert_eq!(provider, "mock", "the session's provider");
+                assert_eq!(model, "cheap");
             }
-            assert_eq!(post["summary_source"], "model");
+            assert_eq!(post.summary_source, SummarySource::Model);
         }
 
         #[tokio::test]
         async fn the_hooks_name_the_compaction_provider_and_model() {
-            let (hook_dir, hooks) = recording_hooks(None);
+            let (recorded, hooks) = recording_hooks(None);
             let (config, env, mut turn, _dir, _built) =
                 fixture_with_policy_and_hooks(hooks, |policy| {
                     policy.provider = Some("other".into());
@@ -2301,10 +2298,10 @@ mod tests {
                 .await
                 .unwrap();
 
-            let [pre, post] = hook_payloads(&hook_dir);
-            for payload in [&pre, &post] {
-                assert_eq!(payload["provider"], "other");
-                assert_eq!(payload["model"], "cheap");
+            let (pre, post) = hook_payloads(&recorded);
+            for (provider, model) in [(&pre.provider, &pre.model), (&post.provider, &post.model)] {
+                assert_eq!(provider, "other");
+                assert_eq!(model, "cheap");
             }
         }
 
@@ -2313,7 +2310,7 @@ mod tests {
         /// still names the model that would have been asked.
         #[tokio::test]
         async fn a_hook_summary_builds_no_provider_and_is_marked_as_the_hooks() {
-            let (hook_dir, hooks) = recording_hooks(Some("A summary the hook wrote"));
+            let (recorded, hooks) = recording_hooks(Some("A summary the hook wrote"));
             let (config, env, mut turn, _dir, built) =
                 fixture_with_policy_and_hooks(hooks, |policy| policy.model = Some("cheap".into()))
                     .await;
@@ -2324,10 +2321,10 @@ mod tests {
 
             assert_eq!(*built.lock().unwrap(), ["mock"], "no model was built");
             assert!(attempts(&config, &env.session_id).await.is_empty());
-            let [pre, post] = hook_payloads(&hook_dir);
-            assert_eq!(pre["model"], "cheap");
-            assert_eq!(post["model"], "cheap");
-            assert_eq!(post["summary_source"], "hook");
+            let (pre, post) = hook_payloads(&recorded);
+            assert_eq!(pre.model, "cheap");
+            assert_eq!(post.model, "cheap");
+            assert_eq!(post.summary_source, SummarySource::Hook);
             assert!(stored_summary_mentions(&env, "A summary the hook wrote").await);
         }
 
@@ -2918,7 +2915,7 @@ mod tests {
         use crate::knowledge::repository::budget::Refusal;
         let repo = repo();
         let (config, env, mut turn, _td) = knowledge_fixture(&repo).await;
-        let card = |handler: &str, id: &str| crate::hooks::HookContextContribution {
+        let card = |handler: &str, id: &str| querymt_agent_core::HookContextContribution {
             event_name: "post_tool_use".into(),
             handler_id: handler.into(),
             tool_use_id: None,

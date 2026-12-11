@@ -858,35 +858,22 @@ fn tool_end(events: &[AgentEventKind]) -> (bool, String) {
 #[cfg(unix)]
 #[tokio::test]
 async fn no_hook_runs_for_a_server_change() {
-    let log_dir = tempfile::tempdir().unwrap();
-    let start = log_dir.path().join("start.log");
-    let end = log_dir.path().join("end.log");
-    let hook = |path: &Path| {
-        serde_json::json!([{"hooks": [{
-            "type": "command",
-            "command": format!("cat >/dev/null; echo ran >> '{}'", path.display()),
-            "timeout_sec": 10
-        }]}])
+    use crate::extension::hook_stages::{SessionEndRequest, SessionStartRequest};
+    use crate::extension::scripted_stage_tests::{Scripted, ScriptedExtension};
+    let start = Scripted::<SessionStartRequest>::recording();
+    let end = Scripted::<SessionEndRequest>::recording();
+    let (on_start, on_end) = (start.clone(), end.clone());
+    let install = move |config| {
+        let hooks = ScriptedExtension::factory(move |b| {
+            b.handler::<SessionStartRequest>(on_start);
+            b.handler::<SessionEndRequest>(on_end);
+        });
+        LocalAgentHandle::from_config_with(config, vec![hooks])
     };
-    let hooks = serde_json::json!({
-        "enabled": true,
-        "bypass_trust": true,
-        "session_start": hook(&start),
-        "session_end": hook(&end),
-    });
-    let rig = Rig::build(&[], |builder| {
-        builder
-            .with_hooks(crate::hooks::Hooks::new(serde_json::from_value(hooks).unwrap()).unwrap())
-    })
-    .await;
+    let rig = Rig::build_with(&[], |builder| builder, install).await;
     let session = rig.new_session(vec![]).await;
-    let runs = |path: &Path| {
-        std::fs::read_to_string(path)
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
-    assert_eq!(runs(&start), 1, "the hook runs when the session starts");
+    let runs = || (start.seen().len(), end.seen().len());
+    assert_eq!(runs().0, 1, "the hook runs when the session starts");
 
     rig.resume(&session, vec![stdio(rig.dir(), "docs", "docs_tool")])
         .await
@@ -895,8 +882,8 @@ async fn no_hook_runs_for_a_server_change() {
     rig.resume(&session, vec![]).await.expect("resume");
     assert!(!has(&rig.offered(&session).await, "docs_tool"), "removed");
 
-    assert_eq!(runs(&start), 1, "no session start hook for a server change");
-    assert_eq!(runs(&end), 0, "no session end hook for a server change");
+    assert_eq!(runs().0, 1, "no session start hook for a server change");
+    assert_eq!(runs().1, 0, "no session end hook for a server change");
 }
 
 /// Same list again: nothing is restarted.
