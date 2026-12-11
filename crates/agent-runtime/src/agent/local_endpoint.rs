@@ -30,8 +30,8 @@ pub(crate) fn map_local_agent_send_error<M>(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn map_local_prompt_send_error(
+#[cfg(any(test, feature = "test-support"))]
+pub fn map_local_prompt_send_error(
     error: kameo::error::SendError<messages::Prompt, AgentError>,
 ) -> AcpError {
     AcpError::from(map_local_agent_send_error(error))
@@ -43,7 +43,7 @@ fn actor_error(error: impl std::fmt::Display) -> AgentError {
 
 /// Prompt `session` under `authority`. A turn under a peer's authority runs
 /// on a local session only; any other endpoint refuses it.
-pub(crate) async fn prompt_with_authority(
+pub async fn prompt_with_authority(
     session: &dyn SessionEndpoint,
     req: PromptRequest,
     authority: &TurnAuthority,

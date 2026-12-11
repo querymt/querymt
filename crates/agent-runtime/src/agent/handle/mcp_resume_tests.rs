@@ -227,7 +227,7 @@ fn pid_file(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The processes the fixture `name` started, oldest first.
-fn pids(dir: &Path, name: &str) -> Vec<u32> {
+pub fn pids(dir: &Path, name: &str) -> Vec<u32> {
     std::fs::read_to_string(pid_file(dir, name))
         .unwrap_or_default()
         .lines()
@@ -247,7 +247,7 @@ fn stdio_env(dir: &Path, name: &str, tool: &str, delay: &str) -> Vec<EnvVariable
 }
 
 /// A stdio server named `name` offering the tool `tool`.
-fn stdio(dir: &Path, name: &str, tool: &str) -> McpServer {
+pub fn stdio(dir: &Path, name: &str, tool: &str) -> McpServer {
     McpServer::Stdio(
         McpServerStdio::new(name, "sh")
             .args(vec!["-c".to_string(), STDIO_SERVER.to_string()])
@@ -371,9 +371,9 @@ impl HttpFixture {
 
 // ── Rig ─────────────────────────────────────────────────────────────────
 
-struct Rig {
-    handle: Arc<LocalAgentHandle>,
-    config: Arc<AgentConfig>,
+pub struct Rig {
+    pub handle: Arc<LocalAgentHandle>,
+    pub config: Arc<AgentConfig>,
     provider: Provider,
     dir: tempfile::TempDir,
     _plugins: tempfile::TempDir,
@@ -381,14 +381,31 @@ struct Rig {
 
 impl Rig {
     /// An agent whose configuration provides `agent_servers`.
-    async fn new(agent_servers: &[McpServer]) -> Self {
+    pub async fn new(agent_servers: &[McpServer]) -> Self {
         Self::build(agent_servers, |builder| builder).await
+    }
+
+    /// Like [`Self::new`], with the handle built by `make` from the
+    /// configuration (a composition with extensions).
+    pub async fn new_with_handle(
+        agent_servers: &[McpServer],
+        make: impl FnOnce(Arc<AgentConfig>) -> LocalAgentHandle,
+    ) -> Self {
+        Self::build_with(agent_servers, |builder| builder, make).await
     }
 
     /// Like [`Self::new`], with more agent configuration from `customize`.
     async fn build(
         agent_servers: &[McpServer],
         customize: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
+    ) -> Self {
+        Self::build_with(agent_servers, customize, LocalAgentHandle::from_config).await
+    }
+
+    async fn build_with(
+        agent_servers: &[McpServer],
+        customize: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
+        make: impl FnOnce(Arc<AgentConfig>) -> LocalAgentHandle,
     ) -> Self {
         let provider = Provider::default();
         let plugins = tempfile::tempdir().unwrap();
@@ -414,8 +431,9 @@ impl Rig {
                 .collect(),
         );
         let config = Arc::new(customize(builder).build());
+        let handle = make(config.clone());
         Self {
-            handle: Arc::new(LocalAgentHandle::from_config(config.clone())),
+            handle: Arc::new(handle),
             config,
             provider,
             dir: tempfile::tempdir().unwrap(),
@@ -423,7 +441,7 @@ impl Rig {
         }
     }
 
-    fn dir(&self) -> &Path {
+    pub fn dir(&self) -> &Path {
         self.dir.path()
     }
 
@@ -436,7 +454,7 @@ impl Rig {
             .to_string()
     }
 
-    async fn resume(
+    pub async fn resume(
         &self,
         session: &str,
         servers: Vec<McpServer>,
@@ -521,7 +539,7 @@ fn has(tools: &[String], name: &str) -> bool {
 }
 
 /// `(server, kind)` of `_meta.querymt.skippedMcpServers`.
-fn skipped(response: &ResumeSessionResponse) -> Vec<(String, String)> {
+pub fn skipped(response: &ResumeSessionResponse) -> Vec<(String, String)> {
     response
         .meta
         .as_ref()
@@ -1338,7 +1356,7 @@ async fn reload_after_the_session_was_unloaded() {
 // ── querymt/session/tools lookup ────────────────────────────────────────
 
 /// `querymt/session/tools` through the handle's extension entry point.
-async fn tools_request(
+pub async fn tools_request(
     handle: &LocalAgentHandle,
     session: &str,
 ) -> Result<crate::control::tool_inventory::ToolInventoryResponse, Error> {
@@ -1640,161 +1658,6 @@ mod tools_changed {
 }
 
 // ── Sessions hosted on another node (design D4) ─────────────────────────
-
-#[cfg(feature = "remote")]
-mod remote_hosted {
-    use super::*;
-    use crate::agent::remote::RemoteNodeManager;
-    use crate::agent::remote::scope::{MeshScopeId, scoped_node_manager_for_peer};
-    use kameo::actor::Spawn;
-
-    /// A viewer attached to a session another node (a second handle on the
-    /// shared test mesh) owns, so that the viewer holds its bookmark.
-    /// Returns the viewer, the owner and the session id.
-    async fn attached_remote_session() -> (Rig, Rig, String) {
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let viewer = Rig::new(&[]).await;
-        viewer.handle.set_mesh(mesh.clone());
-        let owner = Rig::new(&[]).await;
-        // The owner is in the mesh, so its sessions are served through gateways.
-        owner.handle.set_mesh(mesh.clone());
-
-        let peer_id = *mesh.peer_id();
-        let manager = RemoteNodeManager::spawn(
-            RemoteNodeManager::new(
-                owner.config.clone(),
-                owner.handle.registry.clone(),
-                std::sync::Arc::new(crate::agent::SessionMaterializer::new(owner.config.clone())),
-                Some(mesh.clone()),
-                owner.handle.ports().schedule_control().cloned(),
-            )
-            .with_profiles_slot(owner.handle.profiles.clone())
-            .with_session_hosts(owner.handle.ports().session_hosts())
-            .with_node_name("owner".to_string()),
-        );
-        crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &manager);
-        mesh.register_actor(
-            manager.clone(),
-            scoped_node_manager_for_peer(&MeshScopeId::lan_default(), &peer_id),
-        )
-        .await;
-        let created = manager
-            .ask(crate::agent::remote::CreateRemoteSession { cwd: None })
-            .await
-            .expect("create the owner's session");
-
-        let params = serde_json::json!({
-            "node_id": peer_id.to_string(),
-            "session_id": created.session_id,
-        });
-        viewer
-            .handle
-            .ext_method(crate::acp::protocol::ExtRequest::new(
-                "querymt/remote/attachSession",
-                Arc::from(serde_json::value::RawValue::from_string(params.to_string()).unwrap()),
-            ))
-            .await
-            .expect("attach the remote session");
-        (viewer, owner, created.session_id)
-    }
-
-    /// Remote-hosted session: the resume succeeds, the session keeps running
-    /// on its node without `docs`, and `docs` is reported as unsupported.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn remote_hosted_session() {
-        let (viewer, owner, session) = attached_remote_session().await;
-
-        let response = viewer
-            .resume(&session, vec![stdio(viewer.dir(), "docs", "docs_tool")])
-            .await
-            .expect("the resume of a remote-hosted session succeeds");
-
-        assert_eq!(
-            skipped(&response),
-            vec![("docs".to_string(), "unsupported_remote".to_string())]
-        );
-        let error = skipped_error(&response);
-        assert!(error.contains("another node"), "{error}");
-        assert!(
-            pids(viewer.dir(), "docs").is_empty(),
-            "docs was not started"
-        );
-        assert!(
-            viewer
-                .config
-                .provider
-                .history_store()
-                .get_session(&session)
-                .await
-                .unwrap()
-                .is_none(),
-            "the session was not started locally"
-        );
-        let owned = crate::agent::session_registry::live_session(&owner.handle.registry, &session)
-            .await
-            .expect("the session runs on its node");
-        let runtime = owned
-            .local()
-            .expect("a local session")
-            .runtime()
-            .await
-            .expect("owner runtime");
-        assert!(runtime.mcp_servers.client().is_empty());
-        assert!(runtime.mcp_tool_state.load().servers.is_empty());
-    }
-
-    /// Remote-hosted session without servers: nothing is reported.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn remote_hosted_session_without_servers() {
-        let (viewer, _owner, session) = attached_remote_session().await;
-
-        let response = viewer
-            .resume(&session, vec![])
-            .await
-            .expect("the resume of a remote-hosted session succeeds");
-
-        assert!(skipped(&response).is_empty());
-    }
-
-    /// Session hosted on another node: `-32002`, and the viewer starts nothing.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn session_hosted_on_another_node() {
-        let (viewer, _owner, session) = attached_remote_session().await;
-
-        let error = tools_request(&viewer.handle, &session)
-            .await
-            .expect_err("the tools of a remote session cannot be read");
-
-        assert_eq!(i32::from(error.code), -32002);
-        assert!(
-            format!("{error:?}").contains("another node"),
-            "the error says why: {error:?}"
-        );
-        assert!(
-            viewer
-                .config
-                .provider
-                .history_store()
-                .get_session(&session)
-                .await
-                .unwrap()
-                .is_none(),
-            "the session was not started locally"
-        );
-    }
-}
-
-/// The error text of the first reported skipped server.
-#[cfg(feature = "remote")]
-fn skipped_error(response: &ResumeSessionResponse) -> String {
-    response.meta.as_ref().unwrap()["querymt"]["skippedMcpServers"][0]["error"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string()
-}
 
 // ── session-tool-inventory scenarios ────────────────────────────────────
 

@@ -16,14 +16,14 @@ pub fn record_mesh_history_request(events: usize) {
 
 /// Counter values at the start of a load.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct LoadProbe {
+pub struct LoadProbe {
     requests: u64,
     events: u64,
     started: std::time::Instant,
 }
 
 impl LoadProbe {
-    pub(crate) fn start() -> Self {
+    pub fn start() -> Self {
         Self {
             requests: MESH_HISTORY_REQUESTS.load(Ordering::Relaxed),
             events: MESH_HISTORY_EVENTS.load(Ordering::Relaxed),
@@ -32,7 +32,7 @@ impl LoadProbe {
     }
 
     /// `(mesh requests, mesh events)` since the probe started.
-    pub(crate) fn mesh_delta(&self) -> (u64, u64) {
+    pub fn mesh_delta(&self) -> (u64, u64) {
         (
             MESH_HISTORY_REQUESTS
                 .load(Ordering::Relaxed)
@@ -44,7 +44,7 @@ impl LoadProbe {
     }
 
     /// Log one finished load or attach.
-    pub(crate) fn log_finished(&self, kind: &str, session_id: &str, snapshot: &serde_json::Value) {
+    pub fn log_finished(&self, kind: &str, session_id: &str, snapshot: &serde_json::Value) {
         let (mesh_requests, mesh_events) = self.mesh_delta();
         let snapshot_bytes = serde_json::to_vec(snapshot).map(|b| b.len()).unwrap_or(0);
         let snapshot_events = snapshot

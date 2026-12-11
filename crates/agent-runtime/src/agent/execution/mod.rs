@@ -52,6 +52,8 @@ pub(crate) use maintenance::{
 mod progress_sink;
 pub(crate) mod stage;
 mod tool_calls;
+#[cfg(any(test, feature = "test-support"))]
+pub use tool_calls::harness;
 pub(crate) mod tool_history;
 mod transitions;
 pub(crate) mod turn;

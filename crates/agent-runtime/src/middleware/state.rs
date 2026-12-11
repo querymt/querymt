@@ -160,7 +160,7 @@ impl ModelProfile {
 
 /// The first known window: `reported`, else the catalog's, where a catalog
 /// limit of 0 counts as unknown.
-pub(crate) fn first_known_window(
+pub fn first_known_window(
     reported: Option<NonZeroU64>,
     catalog: impl FnOnce() -> Option<u64>,
 ) -> Option<NonZeroU64> {

@@ -612,7 +612,7 @@ impl SessionProvider {
     }
 
     /// Builds the provider on this node, whatever node the request names.
-    pub(crate) async fn build_local_provider_snapshot(
+    pub async fn build_local_provider_snapshot(
         &self,
         req: ProviderRequest<'_>,
     ) -> SessionResult<ProviderSnapshot> {
@@ -1067,16 +1067,16 @@ pub(crate) struct CompactionModel {
 
 /// A provider built for a session, with what was resolved alongside it.
 pub struct ProviderSnapshot {
-    pub(crate) provider: Arc<dyn LLMProvider>,
+    pub provider: Arc<dyn LLMProvider>,
     /// The `system` value of the provider's configuration, when it has one;
     /// the mesh estimates the quota of a hosted turn from it.
     #[allow(dead_code)]
-    pub(crate) system_prompt: Option<serde_json::Value>,
-    pub(crate) settings: crate::agent::utils::genai::GenerationSettings,
+    pub system_prompt: Option<serde_json::Value>,
+    pub settings: crate::agent::utils::genai::GenerationSettings,
     /// Output caps resolved with the provider; `None` when unknown.
-    pub(crate) output_caps: Option<OutputCaps>,
+    pub output_caps: Option<OutputCaps>,
     /// Reasoning effort the provider was configured with, when any.
-    pub(crate) reasoning_effort: Option<querymt::chat::ReasoningEffort>,
+    pub reasoning_effort: Option<querymt::chat::ReasoningEffort>,
 }
 
 impl ProviderSnapshot {
@@ -1196,12 +1196,12 @@ impl SessionHandle {
     /// The provider the session's turns build their models with. Read by the
     /// principals of the mesh.
     #[allow(dead_code)]
-    pub(crate) fn session_provider(&self) -> &Arc<SessionProvider> {
+    pub fn session_provider(&self) -> &Arc<SessionProvider> {
         &self.provider
     }
 
     /// The mesh node the session's model is pinned to, if any.
-    pub(crate) fn provider_node_id(&self) -> Option<&str> {
+    pub fn provider_node_id(&self) -> Option<&str> {
         self.provider_node_id.as_deref()
     }
 
@@ -1220,7 +1220,7 @@ impl SessionHandle {
         &self.session
     }
 
-    pub(crate) fn uses_explicit_mesh_provider(&self) -> bool {
+    pub fn uses_explicit_mesh_provider(&self) -> bool {
         if self.principal.is_some() {
             return self.routes_to_peer_node();
         }
@@ -1941,7 +1941,8 @@ impl<'a> ProviderRequest<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code, unused_imports)]
 pub mod tests {
     use super::*;
     use querymt::chat::{ChatCall, ChatOutput, ChatRole, FinishReason};
@@ -2248,7 +2249,7 @@ pub mod tests {
 
     impl LLMProvider for MockProvider {}
 
-    pub(crate) struct InvalidConfigFactory;
+    pub struct InvalidConfigFactory;
 
     impl LLMProviderFactory for InvalidConfigFactory {
         fn name(&self) -> &str {

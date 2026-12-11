@@ -65,7 +65,7 @@ fn open_tool_span(config: &AgentConfig, call: &MiddlewareToolCall, env: &TurnEnv
 /// The scheduler prepares and executes separately (see
 /// [`prepare_tool_call`] and [`execute_prepared_tool_call`]); this convenience
 /// composes the two for tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) async fn execute_tool_call(
     config: &AgentConfig,
     call: &MiddlewareToolCall,
@@ -3743,20 +3743,22 @@ mod permission_interaction_tests {
     }
 }
 
-#[cfg(test)]
-mod prepared_call_tests {
+/// Fixture and harness of the tool-call tests, shared with the packages that
+/// test their own turn authorities against the tool dispatch (design D6).
+#[cfg(any(test, feature = "test-support"))]
+pub mod harness {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::agent::execution::Step;
+    use crate::agent::execution::transitions::transition_before_llm_call_in_test;
     use crate::hooks::{Hooks, HooksConfig};
     use crate::session::backend::StorageBackend;
-    use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call};
-    use crate::tools::{
-        AliasScope, ArgAlias, Tool, ToolContext, ToolError, ToolRegistry, WrapRule,
-    };
+    use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent};
+    use crate::tools::{AliasScope, ArgAlias, ToolContext, ToolError, ToolRegistry, WrapRule};
     use serde_json::{Value, json};
     use std::sync::Mutex;
 
-    const ALIASES: &[ArgAlias] = &[
+    pub const ALIASES: &[ArgAlias] = &[
         ArgAlias {
             scope: AliasScope::TopLevel,
             from: "filePath",
@@ -3770,11 +3772,11 @@ mod prepared_call_tests {
     ];
 
     /// Builtin-style tool that records the arguments it was invoked with.
-    struct Recorder {
-        invocations: Arc<Mutex<Vec<Value>>>,
-        read_only: bool,
+    pub struct Recorder {
+        pub invocations: Arc<Mutex<Vec<Value>>>,
+        pub read_only: bool,
         /// Approval the tool itself demands (`Tool::default_approval`).
-        approval: ApprovalNeed,
+        pub approval: ApprovalNeed,
     }
 
     #[async_trait::async_trait]
@@ -3823,14 +3825,14 @@ mod prepared_call_tests {
         }
     }
 
-    struct Fixture {
-        agent: TestAgent,
-        invocations: Arc<Mutex<Vec<Value>>>,
-        hook_log: std::path::PathBuf,
+    pub struct Fixture {
+        pub agent: TestAgent,
+        pub invocations: Arc<Mutex<Vec<Value>>>,
+        pub hook_log: std::path::PathBuf,
     }
 
     impl Fixture {
-        async fn new() -> Self {
+        pub async fn new() -> Self {
             let agent = TestAgent::with_mock_provider(SharedLlmProvider::new(
                 MockLlmProvider::new(),
                 vec![],
@@ -3846,7 +3848,9 @@ mod prepared_call_tests {
 
         /// Hook that appends its stdin (one JSON line per invocation) to the log
         /// and prints `output`.
-        fn hooks(&self, output: Value) -> Hooks {
+        // By value: the callers build the output with `json!` in place.
+        #[allow(clippy::needless_pass_by_value)]
+        pub fn hooks(&self, output: Value) -> Hooks {
             let output = serde_json::to_string(&output).unwrap();
             let log = self.hook_log.display();
             Hooks::new(
@@ -3863,7 +3867,7 @@ mod prepared_call_tests {
             .unwrap()
         }
 
-        fn config(&self, hooks: Option<Hooks>) -> crate::agent::agent_config::AgentConfig {
+        pub fn config(&self, hooks: Option<Hooks>) -> crate::agent::agent_config::AgentConfig {
             let mut registry = ToolRegistry::new();
             registry.add(Arc::new(Recorder {
                 invocations: self.invocations.clone(),
@@ -3883,7 +3887,7 @@ mod prepared_call_tests {
         }
 
         /// `tool_input` of every recorded hook invocation, in order.
-        fn hook_inputs(&self) -> Vec<Value> {
+        pub fn hook_inputs(&self) -> Vec<Value> {
             std::fs::read_to_string(&self.hook_log)
                 .unwrap_or_default()
                 .lines()
@@ -3892,12 +3896,12 @@ mod prepared_call_tests {
                 .collect()
         }
 
-        fn invoked(&self) -> Vec<Value> {
+        pub fn invoked(&self) -> Vec<Value> {
             self.invocations.lock().unwrap().clone()
         }
     }
 
-    fn text(result: &ToolResult) -> String {
+    pub fn text(result: &ToolResult) -> String {
         result
             .content
             .iter()
@@ -3905,6 +3909,119 @@ mod prepared_call_tests {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// A tool call after preparation.
+    pub struct Prepared(PreparedCall);
+
+    impl Prepared {
+        pub fn is_ready(&self) -> bool {
+            matches!(self.0.disposition, Disposition::Ready)
+        }
+
+        pub fn is_rejected(&self) -> bool {
+            matches!(self.0.disposition, Disposition::Rejected(_))
+        }
+    }
+
+    /// One turn of the fixture's agent, driven through the tool dispatch.
+    pub struct Harness {
+        pub config: AgentConfig,
+        exec: TurnEnv,
+        turn: Turn,
+    }
+
+    impl Fixture {
+        /// A harness over a turn of the fixture's session.
+        pub async fn harness(&self, config: AgentConfig) -> Harness {
+            let (exec, turn) = self.agent.turn().await;
+            let exec = exec.tools_from(&config);
+            Harness { config, exec, turn }
+        }
+
+        /// A harness whose session runs in `dir`.
+        pub async fn harness_in(&self, config: AgentConfig, dir: std::path::PathBuf) -> Harness {
+            let (exec, turn) = self.agent.turn_in(dir).await;
+            let exec = exec.tools_from(&config);
+            Harness { config, exec, turn }
+        }
+    }
+
+    impl Harness {
+        /// Run the turn under `authority` (and the policy it derives).
+        pub fn set_authority(&mut self, authority: crate::agent::session_actor::TurnAuthority) {
+            self.exec.policy = authority.policy();
+            self.exec.turn_authority = authority;
+        }
+
+        /// Confine the turn's session runtime to `root`.
+        pub fn confine_to(&mut self, root: std::path::PathBuf) {
+            self.exec.runtime = crate::agent::core::SessionRuntime::new(
+                Some(root),
+                HashMap::new(),
+                crate::agent::core::McpToolState::empty(),
+            );
+        }
+
+        /// Deny `selector` in the host's tool configuration.
+        pub fn deny_tool(&mut self, selector: &str) {
+            self.exec.tool_config.deny = [selector.parse().unwrap()].into_iter().collect();
+        }
+
+        pub fn clear_denied_tools(&mut self) {
+            self.exec.tool_config.deny = Default::default();
+        }
+
+        pub fn set_tool_policy(&mut self, policy: crate::agent::core::ToolPolicy) {
+            self.exec.tool_config.policy = policy;
+        }
+
+        /// Prepare and execute `call` in one step.
+        pub async fn execute(
+            &self,
+            call: &MiddlewareToolCall,
+        ) -> Result<ToolResult, anyhow::Error> {
+            execute_tool_call(&self.config, call, &self.exec, &self.turn).await
+        }
+
+        /// The tools the next model request offers.
+        pub async fn offered_tools(&mut self) -> Vec<querymt::chat::Tool> {
+            let Step::Continue(Stage::CallModel(request)) =
+                transition_before_llm_call_in_test(&self.config, &self.exec, &mut self.turn)
+                    .await
+                    .unwrap()
+            else {
+                panic!("expected a model request");
+            };
+            request.tools.to_vec()
+        }
+
+        pub async fn prepare(&self, call: &MiddlewareToolCall) -> Result<Prepared, anyhow::Error> {
+            prepare_tool_call(&self.config, call, &self.exec)
+                .await
+                .map(Prepared)
+        }
+
+        pub async fn execute_prepared(
+            &self,
+            call: &MiddlewareToolCall,
+            prepared: Prepared,
+        ) -> Result<ToolResult, anyhow::Error> {
+            execute_prepared_tool_call(&self.config, call, prepared.0, &self.exec, &self.turn).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod prepared_call_tests {
+    use super::harness::*;
+    use super::*;
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::hooks::Hooks;
+    use crate::session::backend::StorageBackend;
+    use crate::test_utils::mock_tool_call;
+    use crate::tools::{ArgAlias, Tool, ToolContext, ToolError, ToolRegistry, WrapRule};
+    use serde_json::{Value, json};
+    use std::sync::Mutex;
 
     async fn run(
         fixture: &Fixture,
@@ -3917,275 +4034,6 @@ mod prepared_call_tests {
         execute_tool_call(config, &call, &exec, &turn)
             .await
             .unwrap()
-    }
-
-    #[cfg(all(feature = "remote", target_os = "linux"))]
-    #[tokio::test]
-    async fn custom_read_uses_confined_path_and_never_reaches_general_tools() {
-        let fx = Fixture::new().await;
-        let mut config = fx.config(None);
-        let mut registry = ToolRegistry::new();
-        registry.add(Arc::new(crate::tools::builtins::ReadTool::new()));
-        config.tool_registry = Arc::new(registry);
-        let workspace = tempfile::tempdir().unwrap();
-        std::fs::write(
-            workspace.path().join("visible.txt"),
-            "first line\nsafe fixture\nlast line",
-        )
-        .unwrap();
-        std::fs::write(workspace.path().join(".secret"), "must not read").unwrap();
-        let (exec, turn) = fx.agent.turn().await;
-        let mut exec = exec.tools_from(&config);
-        let store = Arc::new(Store::default());
-        store.set(custom(false));
-        exec.turn_authority = PeerTurn::test_authority(custom(false), store.clone());
-        exec.policy = exec.turn_authority.policy();
-        exec.runtime = crate::agent::core::SessionRuntime::new(
-            Some(workspace.path().canonicalize().unwrap()),
-            std::collections::HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
-        );
-        let call = mock_tool_call(
-            "read",
-            "read_tool",
-            r#"{"path":"visible.txt","offset":1.0,"limit":1.0}"#,
-        );
-        let result = execute_tool_call(&config, &call, &exec, &turn)
-            .await
-            .unwrap();
-        assert!(!result.is_error, "{}", text(&result));
-        assert!(text(&result).contains("safe fixture"));
-        assert!(!text(&result).contains("first line") && !text(&result).contains("last line"));
-        for (tool, args) in [
-            ("read_tool", r#"{"path":".secret"}"#),
-            ("read_tool", r#"{"path":"../visible.txt"}"#),
-            ("read_tool", r#"{"path":"visible.txt","root":"/tmp"}"#),
-        ] {
-            let call = mock_tool_call("bad", tool, args);
-            let result = execute_tool_call(&config, &call, &exec, &turn)
-                .await
-                .unwrap();
-            assert!(result.is_error, "unexpected success for {tool}: {args}");
-        }
-        // A grant without the filesystem confines nothing: no read is offered.
-        let no_files = PeerGrant::Custom {
-            sessions: true,
-            filesystem: false,
-            shell: false,
-            providers: vec![ProviderGrant {
-                provider_id: "mock".into(),
-                models: ModelSelection::All,
-            }],
-        };
-        exec.turn_authority = PeerTurn::test_authority(no_files, store.clone());
-        exec.policy = exec.turn_authority.policy();
-        let result = execute_tool_call(&config, &call, &exec, &turn)
-            .await
-            .unwrap();
-        assert!(result.is_error);
-        exec.turn_authority = PeerTurn::test_authority(custom(false), store.clone());
-        exec.policy = exec.turn_authority.policy();
-        exec.tool_config.policy = crate::agent::core::ToolPolicy::ProviderOnly;
-        let result = execute_tool_call(&config, &call, &exec, &turn)
-            .await
-            .unwrap();
-        assert!(result.is_error);
-    }
-
-    #[cfg(feature = "remote")]
-    use crate::{agent::remote::peer_turn::PeerTurn, error::AgentError};
-    #[cfg(feature = "remote")]
-    use querymt_remote::{
-        NodeId,
-        peer_access::{
-            GrantStore, GrantStoreError, ModelSelection, PeerGrant, PeerGrantKey, PeerGrantState,
-            ProviderGrant,
-        },
-    };
-
-    #[cfg(feature = "remote")]
-    #[derive(Default)]
-    struct Store(parking_lot::Mutex<PeerGrantState>);
-
-    #[cfg(feature = "remote")]
-    #[async_trait::async_trait]
-    impl GrantStore for Store {
-        async fn grant(&self, _: &PeerGrantKey) -> Result<PeerGrantState, GrantStoreError> {
-            Ok(self.0.lock().clone())
-        }
-
-        async fn replace_grant(
-            &self,
-            _: &PeerGrantKey,
-            _: Uuid,
-            _: PeerGrant,
-        ) -> Result<PeerGrantState, GrantStoreError> {
-            unreachable!("test changes the policy directly")
-        }
-
-        async fn managed_peers(&self, _: &NodeId) -> Result<Vec<NodeId>, GrantStoreError> {
-            unreachable!("unused by tool dispatch")
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    impl Store {
-        fn set(&self, grant: PeerGrant) {
-            *self.0.lock() = PeerGrantState {
-                revision: Uuid::now_v7(),
-                grant,
-            };
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    fn custom(shell: bool) -> PeerGrant {
-        PeerGrant::Custom {
-            sessions: true,
-            filesystem: true,
-            shell,
-            providers: vec![ProviderGrant {
-                provider_id: "mock".into(),
-                models: ModelSelection::All,
-            }],
-        }
-    }
-
-    #[cfg(all(feature = "remote", unix))]
-    #[tokio::test]
-    async fn custom_shell_offer_and_dispatch_follow_pinned_and_live_grants() {
-        use crate::agent::execution::{Step, transitions::transition_before_llm_call_in_test};
-        use crate::tools::builtins::ShellTool;
-
-        let fx = Fixture::new().await;
-        let mut config = fx.config(None);
-        let mut registry = ToolRegistry::new();
-        let shell = ShellTool::new();
-        let shell_definition = shell.definition();
-        registry.add(Arc::new(shell));
-        registry.add(Arc::new(crate::tools::builtins::WriteFileTool::new()));
-        config.tool_registry = Arc::new(registry);
-        let store = Arc::new(Store::default());
-        let (exec, mut turn) = fx
-            .agent
-            .turn_in(fx.agent._tempdir.path().to_path_buf())
-            .await;
-        let mut exec = exec.tools_from(&config);
-        exec.turn_authority = PeerTurn::test_authority(custom(false), store.clone());
-        exec.policy = exec.turn_authority.policy();
-        let call = mock_tool_call(
-            "shell",
-            "shell",
-            r#"{"command":"printf 'mesh shell fixture' > shell-marker"}"#,
-        );
-        let marker = fx.agent._tempdir.path().join("shell-marker");
-
-        // A wider live grant cannot upgrade an already admitted restricted turn.
-        for live_shell in [false, true] {
-            store.set(custom(live_shell));
-            let Step::Continue(Stage::CallModel(request)) =
-                transition_before_llm_call_in_test(&config, &exec, &mut turn)
-                    .await
-                    .unwrap()
-            else {
-                panic!("expected a model request");
-            };
-            assert!(request.tools.is_empty());
-            let result = execute_tool_call(&config, &call, &exec, &turn)
-                .await
-                .unwrap();
-            assert!(result.is_error);
-            assert!(text(&result).contains("not available to mesh-hosted turns"));
-            assert!(!marker.exists());
-        }
-
-        exec.turn_authority = PeerTurn::test_authority(custom(true), store.clone());
-        exec.policy = exec.turn_authority.policy();
-
-        // The grant permits the builtin, but cannot override the host's tool policy.
-        exec.tool_config.deny = ["shell".parse().unwrap()].into_iter().collect();
-        let Step::Continue(Stage::CallModel(request)) =
-            transition_before_llm_call_in_test(&config, &exec, &mut turn)
-                .await
-                .unwrap()
-        else {
-            panic!("expected a model request");
-        };
-        assert!(request.tools.is_empty());
-        let result = execute_tool_call(&config, &call, &exec, &turn)
-            .await
-            .unwrap();
-        assert!(result.is_error);
-        assert!(!marker.exists());
-        exec.tool_config.deny = Default::default();
-
-        let Step::Continue(Stage::CallModel(request)) =
-            transition_before_llm_call_in_test(&config, &exec, &mut turn)
-                .await
-                .unwrap()
-        else {
-            panic!("expected a model request");
-        };
-        assert_eq!(request.tools.as_ref(), &[shell_definition]);
-        let result = execute_tool_call(&config, &call, &exec, &turn)
-            .await
-            .unwrap();
-        assert!(!result.is_error, "{}", text(&result));
-        assert_eq!(
-            std::fs::read_to_string(&marker).unwrap(),
-            "mesh shell fixture"
-        );
-        std::fs::remove_file(&marker).unwrap();
-
-        let prepared = prepare_tool_call(&config, &call, &exec).await.unwrap();
-        assert!(matches!(prepared.disposition, Disposition::Ready));
-        store.set(custom(false));
-        let result = execute_prepared_tool_call(&config, &call, prepared, &exec, &turn).await;
-        assert!(
-            matches!(result, Err(error) if matches!(error.downcast_ref::<AgentError>(), Some(AgentError::MeshAccessDenied)))
-        );
-        assert!(!marker.exists());
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn downgraded_full_peer_cannot_dispatch_prepared_tool_or_run_a_new_hook() {
-        let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
-        let store = Arc::new(Store::default());
-        store.set(PeerGrant::Full);
-        let (exec, turn) = fx.agent.turn().await;
-        let mut exec = exec.tools_from(&config);
-        exec.turn_authority = PeerTurn::test_authority(PeerGrant::Full, store.clone());
-        for name in ["route_delegation_to_peer", "use_remote_provider"] {
-            let workflow = mock_tool_call("workflow", name, "{}");
-            let prepared = prepare_tool_call(&config, &workflow, &exec).await.unwrap();
-            assert!(matches!(prepared.disposition, Disposition::Rejected(_)));
-        }
-        assert!(
-            fx.hook_inputs().is_empty(),
-            "blocked tools cannot trigger hooks"
-        );
-        let call = mock_tool_call(
-            "call-1",
-            "rec_edit",
-            r#"{"file_path":"a.rs","new_string":"y"}"#,
-        );
-        let prepared = prepare_tool_call(&config, &call, &exec).await.unwrap();
-        assert!(matches!(prepared.disposition, Disposition::Ready));
-        assert_eq!(fx.hook_inputs().len(), 1);
-
-        store.set(custom(true));
-        let result = execute_prepared_tool_call(&config, &call, prepared, &exec, &turn).await;
-        assert!(
-            matches!(result, Err(error) if matches!(error.downcast_ref::<AgentError>(), Some(AgentError::MeshAccessDenied)))
-        );
-        let result = prepare_tool_call(&config, &call, &exec).await;
-        assert!(
-            matches!(result, Err(error) if matches!(error.downcast_ref::<AgentError>(), Some(AgentError::MeshAccessDenied)))
-        );
-        assert_eq!(fx.hook_inputs().len(), 1);
-        assert!(fx.invoked().is_empty());
     }
 
     #[tokio::test]

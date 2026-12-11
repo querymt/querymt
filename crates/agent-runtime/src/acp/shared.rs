@@ -18,7 +18,6 @@ use crate::acp::protocol::{
 use crate::acp::snapshot_view::LoadSnapshotView;
 use crate::agent::LocalAgentHandle as AgentHandle;
 use crate::control::delegation_notifications::DelegationUpdateNotification;
-use crate::control::remote::{AttachRemoteSessionRequest, RemoteSessionAttachInfo};
 use crate::send_agent::SendAgent;
 use crate::session::config_projection::SessionConfigProjection;
 use crate::session::domain::ForkOrigin;
@@ -1099,9 +1098,9 @@ pub(crate) fn remote_attached_session_id(
 ) -> Option<String> {
     match normalize_querymt_ext_method(method) {
         "querymt/remote/attachSession" => {
-            serde_json::from_value::<AttachRemoteSessionRequest>(params.clone())
-                .ok()
-                .map(|req| req.session_id)
+            // The mesh's `AttachRemoteSessionRequest`: both ids are strings.
+            string_field(params, "node_id")?;
+            string_field(params, "session_id").map(str::to_owned)
         }
         "querymt/remote/createSession"
             if response
@@ -1115,12 +1114,18 @@ pub(crate) fn remote_attached_session_id(
     }
 }
 
+fn string_field<'a>(value: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+    value.get(name)?.as_str()
+}
+
 fn querymt_session_id_from_response(method: &str, value: &serde_json::Value) -> Option<String> {
     match normalize_querymt_ext_method(method) {
         "querymt/remote/createSession" => {
-            serde_json::from_value::<RemoteSessionAttachInfo>(value.clone())
-                .ok()
-                .map(|resp| resp.session_id)
+            // The mesh's `RemoteSessionAttachInfo`.
+            string_field(value, "node_id")?;
+            value.get("attached")?.as_bool()?;
+            value.get("config_options")?.as_array()?;
+            string_field(value, "session_id").map(str::to_owned)
         }
         _ => None,
     }
@@ -1794,7 +1799,7 @@ impl AcpSessionUpdateCapabilities {
 }
 
 /// Response key of the load snapshot inside `session/load`'s `_meta`.
-pub(crate) const SESSION_LOAD_SNAPSHOT_RESPONSE_KEY: &str = "querymt/sessionLoadSnapshot.v1";
+pub const SESSION_LOAD_SNAPSHOT_RESPONSE_KEY: &str = "querymt/sessionLoadSnapshot.v1";
 
 /// Extension method serving an older page of a session's history.
 const QUERYMT_SESSION_HISTORY_METHOD: &str = "querymt/session/history";

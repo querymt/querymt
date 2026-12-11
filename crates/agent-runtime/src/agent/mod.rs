@@ -34,7 +34,6 @@ pub mod messages;
 pub(crate) mod objective;
 pub mod protocol;
 pub(crate) mod recipe_downloads;
-pub mod remote;
 #[doc(hidden)]
 pub mod repository_delivery;
 pub mod session_actor;
@@ -67,8 +66,9 @@ pub use session_control::{
 pub use session_materializer::{PreparedSession, SessionMaterializer};
 pub use session_registry::SessionRegistry;
 
-#[cfg(test)]
-mod delegation_loop_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+pub mod delegation_loop_tests;
 #[cfg(test)]
 mod execution_tests;
 #[cfg(test)]

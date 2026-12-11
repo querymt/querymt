@@ -7,17 +7,21 @@
 
 use kameo::actor::{ActorRef, Spawn};
 use querymt::chat::ChatRole;
+#[cfg(feature = "remote")]
+use querymt_agent::agent::remote::RemoteMeshExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent::agent::remote::SessionProviderMeshExt as _;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
-use querymt_agent_runtime::agent::core::SessionRuntime;
-use querymt_agent_runtime::agent::remote::node_manager::{
+use querymt_agent_mesh::node_manager::{
     CreateRemoteSchedule, CreateRemoteSession, DeleteRemoteSchedule, ForkRemoteSession,
     GetNodeInfo, ListRemoteSchedules, ListRemoteSchedulesResponse, ListRemoteSessions,
     PauseRemoteSchedule, RemoteNodeManager, ResumeRemoteSchedule, ResumeRemoteSession, TestPeer,
 };
-use querymt_agent_runtime::agent::remote::test_helpers::fixtures::{self, get_test_mesh};
-use querymt_agent_runtime::agent::remote::tests::test_agent_config;
+use querymt_agent_mesh::test_helpers::fixtures::{self, get_test_mesh};
+use querymt_agent_mesh::tests::test_agent_config;
+use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::core::SessionRuntime;
 use querymt_agent_runtime::agent::session_actor::SessionActor;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
 use querymt_agent_runtime::extension::ExtensionEnv;
@@ -38,15 +42,14 @@ fn session_ask_for<M>(
     message: &M,
 ) -> kameo::remote::messaging::SwarmRequest
 where
-    M: querymt_agent_runtime::agent::remote::wire::ToWire,
+    M: querymt_agent_mesh::wire::ToWire,
     M::Wire: serde::Serialize,
-    querymt_agent_runtime::agent::remote::session_gateway::SessionGateway:
-        kameo::remote::RemoteMessage<M::Wire>,
+    querymt_agent_mesh::session_gateway::SessionGateway: kameo::remote::RemoteMessage<M::Wire>,
 {
     kameo::remote::messaging::SwarmRequest::Ask {
         actor_id,
-        actor_remote_id: <querymt_agent_runtime::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteActor>::REMOTE_ID.into(),
-        message_remote_id: <querymt_agent_runtime::agent::remote::session_gateway::SessionGateway as kameo::remote::RemoteMessage<M::Wire>>::REMOTE_ID.into(),
+        actor_remote_id: <querymt_agent_mesh::session_gateway::SessionGateway as kameo::remote::RemoteActor>::REMOTE_ID.into(),
+        message_remote_id: <querymt_agent_mesh::session_gateway::SessionGateway as kameo::remote::RemoteMessage<M::Wire>>::REMOTE_ID.into(),
         payload: rmp_serde::to_vec_named(&message.to_wire(session_id))
         .unwrap(),
         mailbox_timeout: None,
@@ -102,7 +105,7 @@ async fn bootstrap_guarded_lan(dir: &TempDir) -> querymt_remote::MeshHandle {
         auto_fallback: false,
         access: Default::default(),
     };
-    querymt_agent_runtime::agent::remote::mesh::bootstrap_mesh_runtime(&config, store)
+    querymt_agent_mesh::mesh::bootstrap_mesh_runtime(&config, store)
         .await
         .unwrap()
         .as_mesh_handle()
@@ -117,16 +120,14 @@ async fn spawn_test_node_manager_with_mesh()
     let mut registry = SessionRegistry::new(config.clone());
     // As the agent handle does: sessions the node manager materializes are
     // exported on the mesh when registered, before their handoff is sent.
-    querymt_agent_runtime::agent::remote::test_helpers::set_registry_mesh(
-        &mut registry,
-        Some(mesh.clone()),
-    );
+    querymt_agent_mesh::test_helpers::set_registry_mesh(&mut registry, Some(mesh.clone()));
     let registry = Arc::new(Mutex::new(registry));
     // The node manager reaches schedules through the scheduler extension's port.
     let schedules = Arc::new(Schedules::from_env(&ExtensionEnv {
         config: config.clone(),
         registry: registry.clone(),
-        endpoints: None,
+        models: querymt_agent_runtime::model_inventory::ModelInventory::new(config.clone()),
+        state: Arc::default(),
     }));
     let nm = RemoteNodeManager::new(
         config.clone(),
@@ -161,10 +162,8 @@ async fn verify_schedule_after_scheduler_restart(peer_origin: bool) {
     let mesh = bootstrap_guarded_lan(&dir).await;
     let (handle, schedules) = querymt_agent::local_handle_with_schedules(config.clone());
     let refs =
-        querymt_agent_runtime::agent::remote::remote_setup::spawn_and_register_local_mesh_actors(
-            &handle, &mesh,
-        )
-        .await;
+        querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors(&handle, &mesh)
+            .await;
     let session_id = refs
         .node_manager
         .ask(CreateRemoteSession { cwd: None })
@@ -282,7 +281,7 @@ async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_schedu
         peer_access::{GrantStore, PeerGrant, PeerGrantKey},
     };
 
-    let (config, _plugins) = querymt_agent_runtime::agent::remote::tests::test_agent_config().await;
+    let (config, _plugins) = querymt_agent_mesh::tests::test_agent_config().await;
     let session = config
         .provider
         .history_store()
@@ -293,7 +292,8 @@ async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_schedu
     let schedules = Arc::new(Schedules::from_env(&ExtensionEnv {
         config: config.clone(),
         registry: registry.clone(),
-        endpoints: None,
+        models: querymt_agent_runtime::model_inventory::ModelInventory::new(config.clone()),
+        state: Arc::default(),
     }));
     let slot = schedules.slot().clone();
     let manager = RemoteNodeManager::spawn(RemoteNodeManager::new(
@@ -515,7 +515,7 @@ async fn sessions_off_blocks_an_existing_reference() {
     let preview = || {
         node_ask::<RemoteNodeManager, _>(
             manager.id(),
-            &querymt_agent_runtime::agent::remote::node_manager::GetSessionGlance {
+            &querymt_agent_mesh::node_manager::GetSessionGlance {
                 session_id: session_id.clone(),
             },
         )
@@ -632,7 +632,7 @@ async fn sessions_off_blocks_an_existing_reference() {
         else {
             panic!("node discovery must be available independently of session sharing");
         };
-        rmp_serde::from_slice::<querymt_agent_runtime::agent::remote::NodeInfo>(&bytes).unwrap()
+        rmp_serde::from_slice::<querymt_agent_mesh::NodeInfo>(&bytes).unwrap()
     };
     let shared = discover_owner().await;
     assert_eq!(shared.node_id.as_peer_id(), &host);
@@ -683,12 +683,12 @@ async fn sessions_off_blocks_an_existing_reference() {
     let SwarmResponse::Ask(Ok(created)) = ingress.handle_v1(peer, create()).await.unwrap() else {
         panic!("Custom Sessions On must permit workspace-less creation");
     };
-    let created: querymt_agent_runtime::agent::remote::CreateRemoteSessionResponse =
+    let created: querymt_agent_mesh::CreateRemoteSessionResponse =
         rmp_serde::from_slice(&created).unwrap();
     let SwarmResponse::Ask(Ok(forked)) = ingress.handle_v1(peer, fork()).await.unwrap() else {
         panic!("Custom Sessions On must permit workspace-less forks");
     };
-    let forked: querymt_agent_runtime::agent::remote::ForkRemoteSessionResponse =
+    let forked: querymt_agent_mesh::ForkRemoteSessionResponse =
         rmp_serde::from_slice(&forked).unwrap();
     assert_eq!(
         history_store
@@ -842,11 +842,9 @@ async fn test_remote_schedule_lifecycle() {
     let handle = querymt_agent::local_handle(config);
     handle.set_mesh(mesh.clone());
     let nm_ref =
-        querymt_agent_runtime::agent::remote::remote_setup::spawn_and_register_local_mesh_actors(
-            &handle, &mesh,
-        )
-        .await
-        .node_manager;
+        querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors(&handle, &mesh)
+            .await
+            .node_manager;
     let peer = libp2p::PeerId::random();
     let key = PeerGrantKey {
         host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
@@ -888,7 +886,7 @@ async fn test_remote_schedule_lifecycle() {
     else {
         panic!("authenticated remote schedule creation must succeed");
     };
-    let created: querymt_agent_runtime::agent::remote::CreateRemoteScheduleResponse =
+    let created: querymt_agent_mesh::CreateRemoteScheduleResponse =
         rmp_serde::from_slice(&bytes).unwrap();
 
     let list = nm_ref

@@ -339,7 +339,7 @@ pub(crate) mod genai {
 
     /// Only scalar request settings are retained, never configuration or credentials.
     #[derive(Clone, Copy, Debug, Default)]
-    pub(crate) struct GenerationSettings {
+    pub struct GenerationSettings {
         max_tokens: Option<i64>,
         temperature: Option<f64>,
         top_p: Option<f64>,

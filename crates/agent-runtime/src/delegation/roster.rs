@@ -580,7 +580,7 @@ impl AgentRoster {
         self.changes.subscribe()
     }
 
-    pub(crate) fn context(&self) -> &MemberContext {
+    pub fn context(&self) -> &MemberContext {
         &self.context
     }
 

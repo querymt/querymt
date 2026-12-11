@@ -23,13 +23,13 @@ use std::sync::Arc;
 
 /// The state a case is built in.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct State {
+pub struct State {
     pub workspace: bool,
     pub profiles: bool,
 }
 
 impl State {
-    pub(crate) const ALL: [(&'static str, State); 4] = [
+    pub const ALL: [(&'static str, State); 4] = [
         (
             "plain",
             State {
@@ -118,14 +118,23 @@ impl ProfileRuntimeHost for StubProfiles {
 }
 
 /// A handle in `state`, with the fixtures it owns.
-pub(crate) struct Case {
+pub struct Case {
     pub handle: LocalAgentHandle,
     _dir: tempfile::TempDir,
     _workspace_root: Option<tempfile::TempDir>,
 }
 
 impl Case {
-    pub(crate) async fn new(state: State) -> Self {
+    pub async fn new(state: State) -> Self {
+        Self::new_with(state, LocalAgentHandle::from_config).await
+    }
+
+    /// A case whose handle `make` builds from the configuration, as a
+    /// composition with extensions does.
+    pub async fn new_with(
+        state: State,
+        make: impl FnOnce(Arc<crate::agent::AgentConfig>) -> LocalAgentHandle,
+    ) -> Self {
         let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
         let storage = Arc::new(
             SqliteStorage::connect(":memory:".into())
@@ -150,7 +159,8 @@ impl Case {
                 )));
             workspace_root = Some(root);
         }
-        let handle = LocalAgentHandle::from_config(Arc::new(builder.build()));
+        // The mesh's extensions are part of a build with the mesh.
+        let handle = make(Arc::new(builder.build()));
         if state.profiles {
             handle.set_profiles(Arc::new(StubProfiles));
         }
@@ -161,44 +171,13 @@ impl Case {
         }
     }
 
-    /// Joins a LAN mesh with an access store, as the fixture of
-    /// `crates/agent/tests/it/lan_mesh_capabilities.rs` does.
-    #[cfg(feature = "remote")]
-    pub(crate) async fn with_lan_mesh(self) -> (Self, querymt_remote::MeshRuntimeHandle) {
-        use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig};
-        let deadline = std::time::Duration::from_secs(5);
-        let runtime = querymt_remote::bootstrap_mesh_runtime_with_policy(
-            &MeshRuntimeConfig {
-                enabled: true,
-                lan: Some(LanMeshConfig {
-                    listen: Some("/ip4/127.0.0.1/tcp/0".into()),
-                    discovery: LanDiscovery::None,
-                    directory: querymt_remote::DirectoryMode::Cached,
-                }),
-                iroh_enabled: false,
-                iroh_gso: false,
-                iroh_dns: None,
-                iroh_scopes: vec![],
-                identity_file: Some(self._dir.path().join("identity.key")),
-                request_timeout: deadline,
-                stream_reconnect_grace: deadline,
-                node_name: Some("fixture-host".into()),
-                peers: vec![],
-                auto_fallback: false,
-                access: Default::default(),
-            },
-            Arc::new(querymt_remote::MeshAccessStore::new(
-                querymt_remote::MeshStateStore::in_memory(),
-            )),
-        )
-        .await
-        .expect("LAN mesh");
-        self.handle.set_mesh(runtime.as_mesh_handle().clone());
-        (self, runtime)
+    /// A directory that lives as long as the case.
+    pub fn dir(&self) -> &std::path::Path {
+        self._dir.path()
     }
 
     /// The `querymt/capabilities` answer as a client reads it.
-    pub(crate) async fn report(&self) -> serde_json::Value {
+    pub async fn report(&self) -> serde_json::Value {
         let response = self
             .handle
             .ext_method(ExtRequest::new(
@@ -212,7 +191,7 @@ impl Case {
 }
 
 /// The baseline file of a case.
-pub(crate) fn baseline_path(build: &str, state: &str) -> std::path::PathBuf {
+pub fn baseline_path(build: &str, state: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(
             "../../openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities",
@@ -224,7 +203,7 @@ pub(crate) fn baseline_path(build: &str, state: &str) -> std::path::PathBuf {
 /// `cargo nextest run -p querymt-agent-runtime --lib --features <set>
 /// --run-ignored only -E 'test(/capabilities_baseline_tests::generate_/)'`
 /// (tasks.md 1.4); only `#[ignore]` keeps other runs from writing.
-fn write(build: &str, state: &str, report: &serde_json::Value) {
+pub fn write(build: &str, state: &str, report: &serde_json::Value) {
     let path = baseline_path(build, state);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut text = serde_json::to_string_pretty(report).unwrap();
@@ -232,7 +211,7 @@ fn write(build: &str, state: &str, report: &serde_json::Value) {
     std::fs::write(&path, text).unwrap();
 }
 
-fn names(report: &serde_json::Value, list: &str) -> Vec<String> {
+pub fn names(report: &serde_json::Value, list: &str) -> Vec<String> {
     report[list]
         .as_array()
         .expect("list")
@@ -241,12 +220,12 @@ fn names(report: &serde_json::Value, list: &str) -> Vec<String> {
         .collect()
 }
 
-const WORKTREE_METHODS: [&str; 10] = [
+pub const WORKTREE_METHODS: [&str; 10] = [
     "create", "list", "status", "result", "publish", "merge", "handoff", "remove", "recover",
     "archive",
 ];
 
-const PROFILE_METHODS: [&str; 3] = [
+pub const PROFILE_METHODS: [&str; 3] = [
     "querymt/profiles",
     "querymt/session/setDelegateModel",
     "querymt/session/delegateModels",
@@ -297,27 +276,6 @@ async fn profile_methods_with_profiles_or_a_mesh() {
             .iter()
             .any(|n| n == "querymt/session/delegateModelsChanged")
     );
-
-    #[cfg(feature = "remote")]
-    {
-        let case = Case::new(State {
-            workspace: false,
-            profiles: false,
-        })
-        .await;
-        let (case, mesh) = case.with_lan_mesh().await;
-        let report = case.report().await;
-        let methods = names(&report, "methods");
-        for method in PROFILE_METHODS {
-            assert!(methods.iter().any(|m| m == method), "{method} with a mesh");
-        }
-        assert!(
-            names(&report, "notifications")
-                .iter()
-                .any(|n| n == "querymt/session/delegateModelsChanged")
-        );
-        mesh.as_mesh_handle().shutdown().await;
-    }
 }
 
 /// Covers agent-extensions / Profile methods without profiles and without a mesh.
@@ -340,51 +298,11 @@ async fn profile_methods_without_profiles_and_without_a_mesh() {
     );
 }
 
-/// Covers agent-extensions / Mesh access methods follow the access store.
-#[cfg(feature = "remote")]
-#[tokio::test]
-async fn mesh_access_methods_follow_the_access_store() {
-    const ACCESS: [&str; 6] = [
-        "querymt/mesh/providerAccountUsage",
-        "querymt/mesh/getPeerAccess",
-        "querymt/mesh/setPeerAccess",
-        "querymt/mesh/clearPeerAccess",
-        "querymt/mesh/setPeerQuota",
-        "querymt/mesh/resetPeerQuota",
-    ];
-    let case = Case::new(State {
-        workspace: false,
-        profiles: false,
-    })
-    .await;
-    let report = case.report().await;
-    let methods = names(&report, "methods");
-    assert!(ACCESS.iter().all(|a| !methods.iter().any(|m| m == a)));
-    assert!(
-        !names(&report, "notifications")
-            .iter()
-            .any(|n| n == "querymt/mesh/peerAccessChanged")
-    );
-    assert!(report.get("mesh_access_version").is_none());
-
-    let (case, mesh) = case.with_lan_mesh().await;
-    let report = case.report().await;
-    let methods = names(&report, "methods");
-    assert!(ACCESS.iter().all(|a| methods.iter().any(|m| m == a)));
-    assert!(
-        names(&report, "notifications")
-            .iter()
-            .any(|n| n == "querymt/mesh/peerAccessChanged")
-    );
-    assert_eq!(report["mesh_access_version"], 1);
-    mesh.as_mesh_handle().shutdown().await;
-}
-
 /// The parameters `listed_method_is_served` calls a method with. They are
 /// valid for the method (they parse into its parameter type) and cannot do
 /// harm: ids that name nothing, empty provider names, no network. `None`
 /// means the table has no entry, which fails the test for a listed method.
-fn fixture_params(method: &str) -> Option<&'static str> {
+pub fn fixture_params(method: &str) -> Option<&'static str> {
     const SESSION: &str = r#"{"session_id":"no-such-session"}"#;
     Some(match method {
         "querymt/capabilities"
@@ -505,9 +423,11 @@ async fn listed_method_is_served() {
         profiles: true,
     })
     .await;
-    #[cfg(feature = "remote")]
-    let (case, mesh) = case.with_lan_mesh().await;
+    assert_every_listed_method_is_served(&case).await;
+}
 
+/// Every method `case` lists is served by its registered handler.
+pub async fn assert_every_listed_method_is_served(case: &Case) {
     let mut listed = case.handle.listed_extension_methods();
     // A floor against an empty router: 55 without the mesh feature since the
     // seven schedule methods left with the scheduler package (task 3.11).
@@ -536,9 +456,6 @@ async fn listed_method_is_served() {
             "the handler of {name} was not reached (answer: {answer:?})"
         );
     }
-
-    #[cfg(feature = "remote")]
-    mesh.as_mesh_handle().shutdown().await;
 }
 
 /// Covers agent-extensions / Report is otherwise unchanged. The report of
@@ -558,25 +475,24 @@ async fn listed_method_is_served() {
 /// the baseline, and the full composition checks them against the same files in
 /// `crates/agent/tests/it/capabilities_golden.rs` (task 3.15).
 async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
-    use std::collections::BTreeSet;
     let state = State::ALL
         .iter()
         .find(|(name, _)| *name == state_name)
         .expect("state")
         .1;
     let case = Case::new(state).await;
-    #[cfg(feature = "remote")]
-    let (case, mesh) = if build == "b" {
-        let (case, mesh) = case.with_lan_mesh().await;
-        (case, Some(mesh))
-    } else {
-        (case, None)
-    };
+    assert_case_report_is_otherwise_unchanged(&case, state, build, state_name).await;
+}
+
+/// The same comparison for a case a composition built.
+pub async fn assert_case_report_is_otherwise_unchanged(
+    case: &Case,
+    state: State,
+    build: &str,
+    state_name: &str,
+) {
+    use std::collections::BTreeSet;
     let mut report = case.report().await;
-    #[cfg(feature = "remote")]
-    if let Some(mesh) = mesh {
-        mesh.as_mesh_handle().shutdown().await;
-    }
 
     let path = baseline_path(build, state_name);
     let mut baseline: serde_json::Value =
@@ -638,34 +554,10 @@ async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
     assert_eq!(report, baseline, "{label}");
 }
 
-/// Covers agent-extensions / Mesh method while no mesh is running: the answer
-/// of `querymt/mesh/nodes` is the text the code before task 3.1 gave
-/// (recorded on 2026-12-11 from `37cca0586`, the tree before group 3, with the
-/// same fixture: no mesh, `RUNTIME_FEATURES`).
-#[cfg(feature = "remote")]
-#[tokio::test]
-async fn mesh_method_while_no_mesh_is_running() {
-    let case = Case::new(State {
-        workspace: false,
-        profiles: false,
-    })
-    .await;
-    let response = case
-        .handle
-        .ext_method(ExtRequest::new(
-            "querymt/mesh/nodes",
-            Arc::from(serde_json::value::RawValue::from_string("{}".into()).unwrap()),
-        ))
-        .await
-        .expect("nodes answers while no mesh is running");
-    assert_eq!(response.0.get(), r#"{"nodes":[]}"#);
-}
-
 /// Covers agent-extensions / Mesh method in a build without the mesh feature:
 /// every `querymt/mesh/` and `querymt/remote/` method answers method-not-found,
 /// with parameters that fit the method and with parameters that do not, and
 /// none is listed.
-#[cfg(not(feature = "remote"))]
 #[tokio::test]
 async fn mesh_method_in_a_build_without_the_mesh_feature() {
     const METHODS: [&str; 18] = [
@@ -731,7 +623,6 @@ async fn mesh_method_in_a_build_without_the_mesh_feature() {
 /// Covers agent-extensions / Notifications of an absent feature are not
 /// listed: a build without the mesh feature lists no `querymt/mesh/`
 /// notification, whatever the state.
-#[cfg(not(feature = "remote"))]
 #[tokio::test]
 async fn notifications_of_an_absent_feature_are_not_listed() {
     for (state_name, state) in State::ALL {
@@ -756,20 +647,7 @@ macro_rules! golden {
         )+
     };
 }
-
-golden!("a", feature = "remote",
-    report_is_otherwise_unchanged_a_plain => "plain",
-    report_is_otherwise_unchanged_a_workspace => "workspace",
-    report_is_otherwise_unchanged_a_profiles => "profiles",
-    report_is_otherwise_unchanged_a_workspace_profiles => "workspace-profiles",
-);
-golden!("b", feature = "remote",
-    report_is_otherwise_unchanged_b_plain => "plain",
-    report_is_otherwise_unchanged_b_workspace => "workspace",
-    report_is_otherwise_unchanged_b_profiles => "profiles",
-    report_is_otherwise_unchanged_b_workspace_profiles => "workspace-profiles",
-);
-golden!("c", not(feature = "remote"),
+golden!("c", all(),
     report_is_otherwise_unchanged_c_plain => "plain",
     report_is_otherwise_unchanged_c_workspace => "workspace",
     report_is_otherwise_unchanged_c_profiles => "profiles",
@@ -785,37 +663,13 @@ macro_rules! generators {
             async fn $name() {
                 let state = State::ALL.iter().find(|(n, _)| *n == $state).unwrap().1;
                 let case = Case::new(state).await;
-                #[cfg(feature = "remote")]
-                let (case, mesh) = if $build == "b" {
-                    let (case, mesh) = case.with_lan_mesh().await;
-                    (case, Some(mesh))
-                } else {
-                    (case, None)
-                };
                 let report = case.report().await;
                 write($build, $state, &report);
-                #[cfg(feature = "remote")]
-                if let Some(mesh) = mesh {
-                    mesh.as_mesh_handle().shutdown().await;
-                }
             }
         )+
     };
 }
-
-generators!("a", feature = "remote",
-    generate_a_plain => "plain",
-    generate_a_workspace => "workspace",
-    generate_a_profiles => "profiles",
-    generate_a_workspace_profiles => "workspace-profiles",
-);
-generators!("b", feature = "remote",
-    generate_b_plain => "plain",
-    generate_b_workspace => "workspace",
-    generate_b_profiles => "profiles",
-    generate_b_workspace_profiles => "workspace-profiles",
-);
-generators!("c", not(feature = "remote"),
+generators!("c", all(),
     generate_c_plain => "plain",
     generate_c_workspace => "workspace",
     generate_c_profiles => "profiles",

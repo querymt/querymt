@@ -91,8 +91,10 @@ impl LocalAgentHandle {
         let env = crate::extension::ExtensionEnv {
             config: handle.config.clone(),
             registry: handle.registry.clone(),
-            endpoints: handle.feature_state.endpoints(),
+            models: handle.feature_state.models.inventory().clone(),
+            state: handle.feature_state.state.clone(),
         };
+        // In order: a factory sees what the ones before it set in the state.
         let extras = extensions.into_iter().map(|build| build(&env)).collect();
         let installed = Self::default_extensions(
             &handle.profiles,
@@ -150,9 +152,7 @@ impl LocalAgentHandle {
             .default_mode
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let feature_state =
-            super::ext_methods::FeatureState::new(model_inventory, oauth_service, &config);
-        feature_state.runtime_created(&registry);
+        let feature_state = super::ext_methods::FeatureState::new(model_inventory, oauth_service);
         Self {
             config,
             registry,
@@ -183,6 +183,12 @@ impl LocalAgentHandle {
 
     pub fn set_profiles(&self, profiles: ProfileRuntime) {
         self.profiles.store(Arc::new(Some(profiles)));
+    }
+
+    /// What the extensions installed in this runtime keep in it.
+    #[must_use]
+    pub fn runtime_state(&self) -> &Arc<crate::extension::RuntimeState> {
+        &self.feature_state.state
     }
 
     pub fn profiles(&self) -> Option<ProfileRuntime> {
@@ -472,7 +478,7 @@ impl LocalAgentHandle {
     }
 
     /// Configuration options of an owner's session control state.
-    pub(crate) fn remote_config_options(
+    pub fn remote_config_options(
         state: &crate::agent::session_control::SessionControlState,
     ) -> Vec<SessionConfigOption> {
         let mut options = crate::agent::session_registry::config_options(
@@ -578,11 +584,7 @@ impl LocalAgentHandle {
     /// bridge. The two reach different clients, so nothing arrives twice.
     ///
     /// Failures are logged: the change being announced already happened.
-    pub(crate) async fn notify_all_clients(
-        &self,
-        method: &'static str,
-        params: &impl serde::Serialize,
-    ) {
+    pub async fn notify_all_clients(&self, method: &'static str, params: &impl serde::Serialize) {
         self.client_notifier().notify(method, params).await;
     }
 

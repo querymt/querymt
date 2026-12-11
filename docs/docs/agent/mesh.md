@@ -1531,8 +1531,8 @@ auto_fallback = true
 Enable detailed stream logging:
 
 ```bash
-# Enable mesh stream logging
-RUST_LOG=querymt_agent_runtime::agent::remote=debug cargo run --features remote -- --mesh
+# Enable mesh stream logging (the mesh logs under `querymt_agent_mesh`)
+RUST_LOG=querymt_agent_mesh=debug cargo run --features remote -- --mesh
 
 # Enable debug logging for every querymt-agent crate (prefix match)
 RUST_LOG=querymt_agent=debug cargo run --features remote -- --mesh

@@ -13,6 +13,7 @@ version = 1
 [documents]
 include = [
   "crates/agent-runtime/knowledge/*.md",
+  "crates/agent-mesh/knowledge/*.md",
   "crates/agent-services/knowledge/*.md",
   "crates/agent-knowledge/knowledge/*.md",
   "crates/agent/knowledge/*.md",
@@ -39,6 +40,13 @@ include = [
   "crates/agent-runtime/src/config/*.rs",
   "crates/agent-core/src/delegation/*.rs",
   "crates/agent-runtime/src/delegation/*.rs",
+  "crates/agent-mesh/src/lib.rs",
+  "crates/agent-mesh/src/extension.rs",
+  "crates/agent-mesh/src/node_manager.rs",
+  "crates/agent-mesh/src/endpoints.rs",
+  "crates/agent-mesh/src/peer_turn.rs",
+  "crates/agent-mesh/src/mesh_provider.rs",
+  "crates/agent-mesh/src/session_gateway.rs",
   # querymt-gpui (the desktop app). src/ui alone is ~40k lines, so only the files
   # its notes explain are selected.
   "crates/querymt-gpui/Cargo.toml",

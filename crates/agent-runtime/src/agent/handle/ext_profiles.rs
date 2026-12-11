@@ -151,7 +151,7 @@ impl LocalAgentHandle {
         ext_json_response(&Self::owner_delegate_models(self.profiles().as_ref(), parsed).await?)
     }
 
-    pub(crate) async fn owner_delegate_models(
+    pub async fn owner_delegate_models(
         profiles: Option<&ProfileRuntime>,
         parsed: crate::control::delegate_models::DelegateModelsRequest,
     ) -> Result<crate::control::delegate_models::DelegateAssignmentsInfo, Error> {
@@ -328,7 +328,7 @@ impl LocalAgentHandle {
         )
     }
 
-    pub(crate) async fn owner_set_delegate_model(
+    pub async fn owner_set_delegate_model(
         profiles: Option<&ProfileRuntime>,
         owner_node_id: Option<String>,
         parsed: crate::control::delegate_models::SetDelegateModelRequest,
@@ -574,7 +574,7 @@ impl LocalAgentHandle {
         Self::owner_profiles(self.profiles().as_ref()).await
     }
 
-    pub(crate) async fn owner_profiles(
+    pub async fn owner_profiles(
         profiles: Option<&ProfileRuntime>,
     ) -> Result<serde_json::Value, Error> {
         let Some(profiles) = profiles else {

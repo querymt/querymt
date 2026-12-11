@@ -108,7 +108,7 @@ impl Schedules {
             env.config.storage.schedule_repository(),
             env.config.clone(),
             env.registry.clone(),
-            env.endpoints.clone(),
+            env.endpoints(),
         )
     }
 }

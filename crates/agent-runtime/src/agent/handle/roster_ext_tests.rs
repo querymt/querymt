@@ -74,31 +74,6 @@ async fn roster_methods_are_advertised() {
     root.shutdown().await;
 }
 
-#[cfg(feature = "remote")]
-#[tokio::test]
-async fn added_remote_member_is_listed() {
-    let (root, _dir) = plain_root().await;
-    root.set_mesh(
-        crate::agent::remote::test_helpers::fixtures::get_test_mesh()
-            .await
-            .clone(),
-    );
-    let response = call(
-        &root,
-        "querymt/agents/add",
-        json!({"agent": {"kind": "remote", "id": "gpu", "name": "GPU", "peer": "gpu-node"}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(response["generation"], 1);
-
-    let list = call(&root, "querymt/agents/list", json!({})).await.unwrap();
-    assert_eq!(list["agents"][0]["id"], "gpu");
-    assert_eq!(list["agents"][0]["origin"], "runtime");
-    assert_eq!(list["agents"][0]["location"], "remote");
-    root.shutdown().await;
-}
-
 #[tokio::test]
 async fn remote_member_without_a_mesh_is_rejected() {
     let (root, _dir) = plain_root().await;

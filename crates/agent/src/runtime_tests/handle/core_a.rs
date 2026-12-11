@@ -1,4 +1,10 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteSessionsExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::SessionProviderMeshExt as _;
 
 #[tokio::test]
 async fn status_consistency_idle_actor_does_not_mask_external_lease() {

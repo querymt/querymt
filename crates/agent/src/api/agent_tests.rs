@@ -6234,9 +6234,9 @@ identity_file = "{identity}"
         identity = identity.display(),
     ))
     .await?;
-    let info = querymt_agent_runtime::control::mesh::inspect_invite(
+    let info = querymt_agent_mesh::control::mesh::inspect_invite(
         &agent.handle(),
-        querymt_agent_runtime::control::mesh::InspectMeshInviteRequest {
+        querymt_agent_mesh::control::mesh::InspectMeshInviteRequest {
             invite: invite.to_url(),
         },
     )

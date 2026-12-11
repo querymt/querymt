@@ -1,5 +1,7 @@
 use super::*;
 use crate::session::backend::StorageBackend;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 
 async fn wait_for_condition<F, Fut>(mut f: F)
 where

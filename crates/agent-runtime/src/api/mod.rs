@@ -2,14 +2,12 @@
 //! needs; `querymt-agent` re-exports them next to `Agent`.
 
 pub mod callbacks;
-pub mod mesh;
 pub mod session;
 pub mod sessions;
 
 pub use callbacks::{
     DelegationCallback, ErrorCallback, MessageCallback, ToolCallCallback, ToolCompleteCallback,
 };
-pub use mesh::{AgentMesh, MeshJoinOutcome, MeshLeaveOutcome, MeshSpec};
 pub use session::AgentSession;
 pub use sessions::{
     AcpSessionListError, AgentLoadedSession, AgentSessions, ArchiveFilter, ListSessionsOptions,

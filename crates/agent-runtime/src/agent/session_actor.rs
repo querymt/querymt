@@ -229,7 +229,7 @@ async fn maybe_update_session_intent(
 /// Per-session actor. Each session gets its own actor with isolated state.
 pub struct SessionActor {
     // ── Shared config (read at turn start) ───────────────────────
-    pub(crate) config: Arc<AgentConfig>,
+    pub config: Arc<AgentConfig>,
 
     // ── Session identity ─────────────────────────────────────────
     pub(crate) session_id: String,
@@ -244,7 +244,7 @@ pub struct SessionActor {
     // ── Run tracking ─────────────────────────────────────────────
     /// The run this session executes, if any, with its cancellation token and authority.
     /// Only [`SessionActor::start_run`] fills it and `PromptFinished` empties it.
-    pub(crate) run: RunSlot,
+    pub run: RunSlot,
     /// Advances when a run starts, so a stale `PromptFinished` of an earlier
     /// run is ignored.
     pub(crate) generation: u64,
@@ -347,7 +347,7 @@ impl Actor for SessionActor {
 /// Whether the session is executing a run. The cancellation token belongs to
 /// the run: an idle session has nothing to cancel.
 #[derive(Debug)]
-pub(crate) enum RunSlot {
+pub enum RunSlot {
     Idle,
     Running(ActiveRun, TurnAuthority),
 }
@@ -461,7 +461,7 @@ impl TurnAuthority {
         }
     }
 
-    pub(crate) async fn check(&self) -> Result<(), AgentError> {
+    pub async fn check(&self) -> Result<(), AgentError> {
         match self {
             Self::Local => Ok(()),
             Self::External(principal) => principal.check(None).await,
@@ -4416,232 +4416,48 @@ pub(crate) async fn ensure_pre_turn_snapshot_ready(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    #[cfg(feature = "remote")]
-    use crate::agent::remote::peer_turn::PeerTurn;
+/// Fixtures of the session actor's tests, shared with the packages above the
+/// runtime that test their own messages against a real actor (design D6).
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixtures {
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use kameo::actor::Spawn;
     use querymt::LLMParams;
-    use querymt::error::{LLMErrorPayload, ProviderErrorKind, ProviderFailure};
-    #[cfg(feature = "remote")]
-    use querymt_remote::{
-        NodeId,
-        peer_access::{
-            GrantStore, GrantStoreError, PeerGrant, PeerGrantKey, PeerGrantState, PolicyChange,
-            PolicyEffect,
-        },
-    };
     use tokio::sync::Mutex;
-    #[cfg(feature = "remote")]
-    use tokio::sync::{Semaphore, broadcast};
-    use tokio_util::sync::CancellationToken;
 
     use super::*;
-
-    #[cfg(feature = "remote")]
-    use crate::agent::remote::test_helpers::SessionActorMeshExt as _;
-
-    #[test]
-    fn editor_bridge_is_disabled_for_workspace_bound_sessions() {
-        let (tx, _rx) = tokio::sync::mpsc::channel(1);
-        let bridge = Some(ClientBridgeSender::new(tx));
-
-        // Local sessions keep the editor bridge.
-        assert!(
-            editor_bridge_for_workspace(false, bridge.clone()).is_some(),
-            "local sessions keep the editor bridge"
-        );
-
-        // Workspace-bound sessions must not silently serve the editor's
-        // original checkout through the fixed-root bridge.
-        assert!(
-            editor_bridge_for_workspace(true, bridge).is_none(),
-            "workspace-bound sessions must not serve the original checkout"
-        );
-        assert!(
-            editor_bridge_for_workspace(true, None).is_none(),
-            "no bridge stays no bridge"
-        );
-    }
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::ToolPolicy;
     use crate::session::backend::StorageBackend;
-    use crate::session::domain::IntentSnapshot;
     use crate::session::error::{SessionError, SessionResult};
     use crate::session::projection::{EventJournal, NewDurableEvent};
+    #[cfg(test)]
     use crate::session::runtime::RuntimeContext;
     use crate::session::store::SessionStore;
     use crate::test_utils::{
         MockLlmProvider, MockSessionStore, SharedLlmProvider, TestProviderFactory, mock_llm_config,
         mock_plugin_registry, mock_session,
     };
+    use querymt::error::LLMError;
     use querymt_agent_core::events::DurableEvent;
 
-    #[tokio::test]
-    async fn genai_detached_agent_uses_each_request_parent_and_closes_on_early_exits() {
-        use opentelemetry::{
-            Value,
-            trace::{SpanId, SpanKind, Status, TraceId},
-        };
-        use querymt_agent_services::tools::trace_support::genai_trace::{
-            assert_private, attr, capture,
-        };
-
-        let fixture = crate::test_utils::TestAgent::new().await;
-        for (trace, cancelled, dropped, id) in [
-            (
-                Some("11111111111111111111111111111111"),
-                false,
-                false,
-                Some("parent"),
-            ),
-            (
-                Some("22222222222222222222222222222222"),
-                true,
-                false,
-                Some("parent"),
-            ),
-            (None, false, true, None),
-            (None, false, false, Some(" \t")),
-        ] {
-            let config = AgentConfigBuilder::from_provider(
-                fixture.storage.clone(),
-                Arc::new(
-                    (*fixture.config.provider)
-                        .clone()
-                        .with_agent_id(id.map(str::to_owned)),
-                ),
-                fixture.storage.event_journal(),
-            )
-            .build();
-            let runtime = SessionRuntime::new(
-                None,
-                HashMap::new(),
-                crate::agent::core::McpToolState::empty(),
-            );
-            let _permit = runtime.execution_permit.acquire().await.unwrap();
-            let actor =
-                SessionActor::new(Arc::new(config), "trace-session".into(), runtime.clone());
-            let prompt = if cancelled || dropped {
-                vec![crate::acp::protocol::ContentBlock::from("SECRET_PROMPT")]
-            } else {
-                vec![]
-            };
-            let mut req = crate::acp::protocol::PromptRequest::new("trace-session", prompt);
-            if let Some(trace) = trace {
-                req.meta = Some(serde_json::Map::from_iter([(
-                    "traceparent".into(),
-                    serde_json::Value::from(format!("00-{trace}-1234567890abcdef-01")),
-                )]));
-            }
-            let trace_turn_id = querymt_agent_core::model::TurnId::new();
-            let exec = DetachedPromptExecution {
-                req,
-                session_id: actor.session_id.clone(),
-                runtime: actor.runtime.clone(),
-                config: actor.config.clone(),
-                cancel_token: CancellationToken::new(),
-                mode: actor.mode,
-                tool_config: actor.tool_config.clone(),
-                execution_origin: ExecutionOrigin::Interactive,
-                turn_id: trace_turn_id,
-                steering: Arc::new(crate::agent::turn_control::SteeringInbox::new(
-                    trace_turn_id,
-                )),
-                phase_reporter: tokio::sync::watch::channel(RunSignal::starting()).0,
-            };
-            if cancelled {
-                exec.cancel_token.cancel();
-            }
-            let (_, spans) = capture(
-                async {
-                    if dropped {
-                        let mut future = Box::pin(execute_prompt_detached(exec));
-                        assert!(futures_util::poll!(&mut future).is_pending());
-                        drop(future);
-                    } else {
-                        let result = execute_prompt_detached(exec).await.map(|run| run.response);
-                        assert_eq!(result.is_ok(), cancelled);
-                    }
-                }
-                .instrument(info_span!("unrelated-actor")),
-            )
-            .await;
-            let agent = spans.iter().find(|s| s.name == "invoke_agent").unwrap();
-            assert_eq!(agent.span_kind, SpanKind::Internal);
-            assert_eq!(
-                attr(agent, "gen_ai.operation.name"),
-                Some(&Value::from("invoke_agent"))
-            );
-            assert_eq!(
-                attr(agent, "gen_ai.conversation.id"),
-                Some(&Value::from("trace-session"))
-            );
-            assert_eq!(
-                attr(agent, "session.id"),
-                attr(agent, "gen_ai.conversation.id")
-            );
-            assert!(attr(agent, "gen_ai.request.model").is_none());
-            assert!(attr(agent, "gen_ai.agent.name").is_none());
-            assert_eq!(
-                attr(agent, "gen_ai.agent.id"),
-                id.filter(|id| !id.trim().is_empty())
-                    .map(Value::from)
-                    .as_ref()
-            );
-            if let Some(trace) = trace {
-                assert_eq!(
-                    agent.span_context.trace_id(),
-                    TraceId::from_hex(trace).unwrap()
-                );
-                assert_eq!(
-                    agent.parent_span_id,
-                    SpanId::from_hex("1234567890abcdef").unwrap()
-                );
-            } else {
-                assert_eq!(agent.parent_span_id, SpanId::INVALID);
-            }
-            assert_eq!(
-                agent.status,
-                if cancelled || dropped {
-                    Status::Unset
-                } else {
-                    Status::error("")
-                }
-            );
-            let error_type = Value::from("invalid_prompt");
-            assert_eq!(
-                attr(agent, "error.type"),
-                if cancelled || dropped {
-                    None
-                } else {
-                    Some(&error_type)
-                }
-            );
-            assert_private(&spans);
-        }
-    }
-
-    // ── Shared fixture ───────────────────────────────────────────────────────
-
-    struct FailNextAppendJournal {
-        inner: Arc<dyn EventJournal>,
-        fail_next_append: AtomicBool,
+    pub struct FailNextAppendJournal {
+        pub inner: Arc<dyn EventJournal>,
+        pub fail_next_append: AtomicBool,
     }
 
     impl FailNextAppendJournal {
-        fn new(inner: Arc<dyn EventJournal>) -> Self {
+        pub fn new(inner: Arc<dyn EventJournal>) -> Self {
             Self {
                 inner,
                 fail_next_append: AtomicBool::new(false),
             }
         }
 
-        fn fail_next_append(&self) {
+        pub fn fail_next_append(&self) {
             self.fail_next_append.store(true, Ordering::SeqCst);
         }
     }
@@ -4745,26 +4561,26 @@ mod tests {
         }
     }
 
-    struct ActorFixture {
-        config: Arc<AgentConfig>,
-        actor_ref: kameo::actor::ActorRef<SessionActor>,
-        execution_permit: Arc<tokio::sync::Semaphore>,
-        _session_id: String,
-        _temp_dir: tempfile::TempDir,
-        event_journal: Arc<FailNextAppendJournal>,
-        intent_writes: Arc<AtomicUsize>,
-        history_writes: Arc<AtomicUsize>,
-        lease_dir: tempfile::TempDir,
-        session_deleted: Arc<AtomicBool>,
+    pub struct ActorFixture {
+        pub config: Arc<AgentConfig>,
+        pub actor_ref: kameo::actor::ActorRef<SessionActor>,
+        pub execution_permit: Arc<tokio::sync::Semaphore>,
+        pub _session_id: String,
+        pub _temp_dir: tempfile::TempDir,
+        pub event_journal: Arc<FailNextAppendJournal>,
+        pub intent_writes: Arc<AtomicUsize>,
+        pub history_writes: Arc<AtomicUsize>,
+        pub lease_dir: tempfile::TempDir,
+        pub session_deleted: Arc<AtomicBool>,
     }
 
     impl ActorFixture {
-        fn lease_root(&self) -> RunLeaseRoot {
+        pub fn lease_root(&self) -> RunLeaseRoot {
             RunLeaseRoot::new(self.lease_dir.path().join("leases"))
         }
 
         /// `(event type, run_id)` of the durable run lifecycle events.
-        async fn run_lifecycle(&self) -> Vec<(&'static str, String, Option<String>)> {
+        pub async fn run_lifecycle(&self) -> Vec<(&'static str, String, Option<String>)> {
             self.config
                 .storage
                 .event_journal()
@@ -4784,7 +4600,7 @@ mod tests {
                 .collect()
         }
 
-        async fn wait_for_completed_runs(&self, count: usize) {
+        pub async fn wait_for_completed_runs(&self, count: usize) {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 let completed = self
@@ -4804,11 +4620,12 @@ mod tests {
             }
         }
 
-        async fn new() -> Self {
+        pub async fn new() -> Self {
             Self::with_session_id("test-session").await
         }
 
-        async fn turn(&self, session_id: &str) -> (TurnEnv, Turn) {
+        #[cfg(test)]
+        pub(crate) async fn turn(&self, session_id: &str) -> (TurnEnv, Turn) {
             let session_handle = self
                 .config
                 .provider
@@ -4828,18 +4645,18 @@ mod tests {
                 .await
         }
 
-        async fn with_session_id(session_id: &str) -> Self {
+        pub async fn with_session_id(session_id: &str) -> Self {
             Self::build(session_id, None).await
         }
 
         /// A fixture whose agent has `commands` as its user slash commands.
-        async fn with_slash_commands(
+        pub async fn with_slash_commands(
             commands: crate::slash_commands::SlashCommandRegistry,
         ) -> Self {
             Self::build("test-session", Some(commands)).await
         }
 
-        async fn build(
+        pub async fn build(
             session_id: &str,
             slash_commands: Option<crate::slash_commands::SlashCommandRegistry>,
         ) -> Self {
@@ -5021,11 +4838,6 @@ mod tests {
             );
             let execution_permit = runtime.execution_permit.clone();
             let actor = SessionActor::new(config.clone(), session_id.to_string(), runtime);
-            // A test that started the test mesh first has its actor on that mesh.
-            #[cfg(feature = "remote")]
-            let actor = actor.with_mesh(
-                crate::agent::remote::test_helpers::fixtures::existing_test_mesh().cloned(),
-            );
             let actor_ref = SessionActor::spawn(actor);
 
             Self {
@@ -5042,6 +4854,367 @@ mod tests {
             }
         }
     }
+
+    /// Provider factory that records every configuration it builds a provider from.
+    pub struct CapturingFactory {
+        pub provider: SharedLlmProvider,
+        pub captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    }
+
+    impl querymt::plugin::LLMProviderFactory for CapturingFactory {
+        fn name(&self) -> &str {
+            "capture"
+        }
+
+        fn config_schema(&self) -> String {
+            r#"{"properties":{"model":{},"max_tokens":{},"enable_thinking":{},"n_ctx":{}}}"#.into()
+        }
+
+        fn from_config(&self, cfg: &str) -> Result<Box<dyn querymt::LLMProvider>, LLMError> {
+            let value = serde_json::from_str(cfg)?;
+            self.captured.lock().expect("captured lock").push(value);
+            Ok(Box::new(self.provider.clone()))
+        }
+
+        fn list_models<'a>(
+            &'a self,
+            _cfg: &str,
+        ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    pub fn profile_params() -> LLMParams {
+        LLMParams::new()
+            .provider("capture")
+            .model("M")
+            .max_tokens(16_384)
+            .parameter("enable_thinking", false)
+            .parameter("n_ctx", 32_768)
+    }
+
+    pub fn drain_provider_changes(
+        rx: &mut tokio::sync::broadcast::Receiver<
+            std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
+        >,
+    ) -> usize {
+        let mut changes = 0;
+        while let Ok(envelope) = rx.try_recv() {
+            if matches!(envelope.kind(), AgentEventKind::ProviderChanged { .. }) {
+                changes += 1;
+            }
+        }
+        changes
+    }
+
+    /// Session actor over real storage, so config deduplication is exercised.
+    pub struct SelectionFixture {
+        pub config: Arc<AgentConfig>,
+        pub actor_ref: kameo::actor::ActorRef<SessionActor>,
+        pub session_id: String,
+        pub captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    }
+
+    pub const TIMEOUTS: crate::agent::local_session::CallTimeouts =
+        crate::agent::local_session::CallTimeouts::new(
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(5),
+        );
+
+    impl SelectionFixture {
+        pub fn local_session(&self) -> crate::agent::local_session::LocalSession {
+            crate::agent::local_session::LocalSession::new(
+                self.session_id.clone(),
+                self.actor_ref.clone(),
+            )
+        }
+
+        pub async fn new() -> Self {
+            Self::build(|actor| actor).await
+        }
+
+        pub async fn build(customize: impl FnOnce(SessionActor) -> SessionActor) -> Self {
+            let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let registry = querymt::plugin::host::PluginRegistry::empty();
+            registry.register_static(Arc::new(CapturingFactory {
+                provider: SharedLlmProvider {
+                    inner: Arc::new(Mutex::new(MockLlmProvider::new())),
+                    tools: vec![].into_boxed_slice(),
+                },
+                captured: captured.clone(),
+            }));
+            let storage = Arc::new(
+                crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                    .await
+                    .expect("create storage"),
+            );
+            let config = Arc::new(
+                AgentConfigBuilder::new(Arc::new(registry), storage.clone(), profile_params())
+                    .with_tool_policy(ToolPolicy::ProviderOnly)
+                    .build(),
+            );
+            let session = storage
+                .session_store()
+                .create_session(None, None, None, None)
+                .await
+                .expect("create session");
+            let runtime = SessionRuntime::new(
+                None,
+                HashMap::new(),
+                crate::agent::core::McpToolState::empty(),
+            );
+            let actor = customize(SessionActor::new(
+                config.clone(),
+                session.public_id.clone(),
+                runtime,
+            ));
+            Self {
+                config,
+                actor_ref: SessionActor::spawn(actor),
+                session_id: session.public_id,
+                captured,
+            }
+        }
+
+        pub async fn select_on(
+            &self,
+            model_id: &str,
+            provider_node_id: Option<&str>,
+        ) -> SessionControlTransition {
+            self.actor_ref
+                .ask(SetSessionModel {
+                    selection: crate::agent::session_control::SessionModelSelection {
+                        model_id: model_id.to_string(),
+                        provider_node_id: provider_node_id.map(str::to_string),
+                    },
+                })
+                .await
+                .expect("select model")
+        }
+
+        pub async fn select(&self, model_id: &str) -> SessionControlTransition {
+            self.select_on(model_id, None).await
+        }
+
+        pub async fn control(&self) -> SessionControlState {
+            self.actor_ref
+                .ask(GetSessionControl)
+                .await
+                .expect("session control")
+        }
+
+        /// Stored parameters of the session's currently bound configuration.
+        pub async fn stored_params(&self) -> LLMParams {
+            let id = self.control().await.effective_model.llm_config_id;
+            let row = self
+                .config
+                .provider
+                .history_store()
+                .get_llm_config(id)
+                .await
+                .expect("load config")
+                .expect("config row");
+            row.params
+                .map(|value| serde_json::from_value(value).expect("parse params"))
+                .unwrap_or_default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::*;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use kameo::actor::Spawn;
+    use querymt::LLMParams;
+    use querymt::error::{LLMErrorPayload, ProviderErrorKind, ProviderFailure};
+    use tokio::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+
+    #[test]
+    fn editor_bridge_is_disabled_for_workspace_bound_sessions() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let bridge = Some(ClientBridgeSender::new(tx));
+
+        // Local sessions keep the editor bridge.
+        assert!(
+            editor_bridge_for_workspace(false, bridge.clone()).is_some(),
+            "local sessions keep the editor bridge"
+        );
+
+        // Workspace-bound sessions must not silently serve the editor's
+        // original checkout through the fixed-root bridge.
+        assert!(
+            editor_bridge_for_workspace(true, bridge).is_none(),
+            "workspace-bound sessions must not serve the original checkout"
+        );
+        assert!(
+            editor_bridge_for_workspace(true, None).is_none(),
+            "no bridge stays no bridge"
+        );
+    }
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::agent::core::ToolPolicy;
+    use crate::session::backend::StorageBackend;
+    use crate::session::domain::IntentSnapshot;
+    use crate::session::projection::EventJournal;
+    use crate::session::store::SessionStore;
+    use crate::test_utils::{
+        MockLlmProvider, MockSessionStore, SharedLlmProvider, TestProviderFactory,
+        mock_plugin_registry, mock_session,
+    };
+
+    #[tokio::test]
+    async fn genai_detached_agent_uses_each_request_parent_and_closes_on_early_exits() {
+        use opentelemetry::{
+            Value,
+            trace::{SpanId, SpanKind, Status, TraceId},
+        };
+        use querymt_agent_services::tools::trace_support::genai_trace::{
+            assert_private, attr, capture,
+        };
+
+        let fixture = crate::test_utils::TestAgent::new().await;
+        for (trace, cancelled, dropped, id) in [
+            (
+                Some("11111111111111111111111111111111"),
+                false,
+                false,
+                Some("parent"),
+            ),
+            (
+                Some("22222222222222222222222222222222"),
+                true,
+                false,
+                Some("parent"),
+            ),
+            (None, false, true, None),
+            (None, false, false, Some(" \t")),
+        ] {
+            let config = AgentConfigBuilder::from_provider(
+                fixture.storage.clone(),
+                Arc::new(
+                    (*fixture.config.provider)
+                        .clone()
+                        .with_agent_id(id.map(str::to_owned)),
+                ),
+                fixture.storage.event_journal(),
+            )
+            .build();
+            let runtime = SessionRuntime::new(
+                None,
+                HashMap::new(),
+                crate::agent::core::McpToolState::empty(),
+            );
+            let _permit = runtime.execution_permit.acquire().await.unwrap();
+            let actor =
+                SessionActor::new(Arc::new(config), "trace-session".into(), runtime.clone());
+            let prompt = if cancelled || dropped {
+                vec![crate::acp::protocol::ContentBlock::from("SECRET_PROMPT")]
+            } else {
+                vec![]
+            };
+            let mut req = crate::acp::protocol::PromptRequest::new("trace-session", prompt);
+            if let Some(trace) = trace {
+                req.meta = Some(serde_json::Map::from_iter([(
+                    "traceparent".into(),
+                    serde_json::Value::from(format!("00-{trace}-1234567890abcdef-01")),
+                )]));
+            }
+            let trace_turn_id = querymt_agent_core::model::TurnId::new();
+            let exec = DetachedPromptExecution {
+                req,
+                session_id: actor.session_id.clone(),
+                runtime: actor.runtime.clone(),
+                config: actor.config.clone(),
+                cancel_token: CancellationToken::new(),
+                mode: actor.mode,
+                tool_config: actor.tool_config.clone(),
+                execution_origin: ExecutionOrigin::Interactive,
+                turn_id: trace_turn_id,
+                steering: Arc::new(crate::agent::turn_control::SteeringInbox::new(
+                    trace_turn_id,
+                )),
+                phase_reporter: tokio::sync::watch::channel(RunSignal::starting()).0,
+            };
+            if cancelled {
+                exec.cancel_token.cancel();
+            }
+            let (_, spans) = capture(
+                async {
+                    if dropped {
+                        let mut future = Box::pin(execute_prompt_detached(exec));
+                        assert!(futures_util::poll!(&mut future).is_pending());
+                        drop(future);
+                    } else {
+                        let result = execute_prompt_detached(exec).await.map(|run| run.response);
+                        assert_eq!(result.is_ok(), cancelled);
+                    }
+                }
+                .instrument(info_span!("unrelated-actor")),
+            )
+            .await;
+            let agent = spans.iter().find(|s| s.name == "invoke_agent").unwrap();
+            assert_eq!(agent.span_kind, SpanKind::Internal);
+            assert_eq!(
+                attr(agent, "gen_ai.operation.name"),
+                Some(&Value::from("invoke_agent"))
+            );
+            assert_eq!(
+                attr(agent, "gen_ai.conversation.id"),
+                Some(&Value::from("trace-session"))
+            );
+            assert_eq!(
+                attr(agent, "session.id"),
+                attr(agent, "gen_ai.conversation.id")
+            );
+            assert!(attr(agent, "gen_ai.request.model").is_none());
+            assert!(attr(agent, "gen_ai.agent.name").is_none());
+            assert_eq!(
+                attr(agent, "gen_ai.agent.id"),
+                id.filter(|id| !id.trim().is_empty())
+                    .map(Value::from)
+                    .as_ref()
+            );
+            if let Some(trace) = trace {
+                assert_eq!(
+                    agent.span_context.trace_id(),
+                    TraceId::from_hex(trace).unwrap()
+                );
+                assert_eq!(
+                    agent.parent_span_id,
+                    SpanId::from_hex("1234567890abcdef").unwrap()
+                );
+            } else {
+                assert_eq!(agent.parent_span_id, SpanId::INVALID);
+            }
+            assert_eq!(
+                agent.status,
+                if cancelled || dropped {
+                    Status::Unset
+                } else {
+                    Status::error("")
+                }
+            );
+            let error_type = Value::from("invalid_prompt");
+            assert_eq!(
+                attr(agent, "error.type"),
+                if cancelled || dropped {
+                    None
+                } else {
+                    Some(&error_type)
+                }
+            );
+            assert_private(&spans);
+        }
+    }
+
+    // ── Shared fixture ───────────────────────────────────────────────────────
 
     fn text_submit(session_id: &str, text: &str) -> SubmitSessionInput {
         SubmitSessionInput::new(SubmitInput {
@@ -5786,643 +5959,6 @@ mod tests {
         let at_tip = since(Some(3), 10).await.unwrap();
         assert!(at_tip.events.is_empty());
         assert_eq!(at_tip.latest_source_seq, 3);
-    }
-
-    /// Owner (spawned actor) + attaching node (separate sink/journal) for the
-    /// single-transfer sync tests.
-    #[cfg(feature = "remote")]
-    struct SyncRig {
-        owner: ActorFixture,
-        journal: Arc<dyn EventJournal>,
-        sink: Arc<querymt_agent_services::event_sink::EventSink>,
-        rx: tokio::sync::broadcast::Receiver<
-            std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
-        >,
-    }
-
-    #[cfg(feature = "remote")]
-    impl SyncRig {
-        async fn new(owner_events: usize) -> Self {
-            let owner = ActorFixture::new().await;
-            owner.append_owner_events(owner_events).await;
-            let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                .await
-                .unwrap();
-            let journal = storage.event_journal();
-            let fanout = Arc::new(querymt_agent_services::event_fanout::EventFanout::new());
-            let rx = fanout.subscribe();
-            let sink = Arc::new(querymt_agent_services::event_sink::EventSink::new(
-                journal.clone(),
-                fanout,
-            ));
-            Self {
-                owner,
-                journal,
-                sink,
-                rx,
-            }
-        }
-
-        fn sync(&self) -> crate::agent::remote::event_backfill::RemoteSync {
-            crate::agent::remote::event_backfill::RemoteSync::new(
-                self.sink.clone(),
-                crate::agent::local_endpoint::test_endpoint(self.owner.actor_ref.clone()),
-                "test-session",
-                "node-a",
-                "peer-a",
-            )
-        }
-
-        async fn local_positions(&self) -> Vec<i64> {
-            self.journal
-                .load_remote_history("test-session", "node-a")
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|(position, _)| position)
-                .collect()
-        }
-
-        async fn owner_tip(&self) -> i64 {
-            self.owner
-                .config
-                .event_sink
-                .journal()
-                .max_stream_seq("test-session")
-                .await
-                .unwrap()
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    impl ActorFixture {
-        async fn append_owner_events(&self, count: usize) {
-            let journal = self.config.event_sink.journal();
-            for _ in 0..count {
-                journal
-                    .append_durable(&NewDurableEvent {
-                        session_id: "test-session".into(),
-                        origin: querymt_agent_core::events::EventOrigin::Local,
-                        source_node: None,
-                        source_node_id: None,
-                        source_seq: None,
-                        session_seq: None,
-                        kind: querymt_agent_core::events::AgentEventKind::SessionCreated,
-                    })
-                    .await
-                    .unwrap();
-            }
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn first_open_of_a_remote_session() {
-        let mut rig = SyncRig::new(4_000).await;
-        let sync = rig.sync();
-        let tip = rig.owner_tip().await;
-        sync.sync_all(false, None).await.unwrap();
-        let (requests, received, inserted) = sync.state().transfers();
-        assert_eq!(
-            (requests, received, inserted),
-            (1, tip as u64, tip as u64),
-            "4,000 events cross the mesh exactly once, in one request"
-        );
-        assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
-        // History is persisted without publishing.
-        assert!(rig.rx.try_recv().is_err(), "no session/update for history");
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn tail_first_open_reads_in_owner_order_and_resumes_without_gaps() {
-        let rig = SyncRig::new(50).await;
-        let tip = rig.owner_tip().await;
-        let sync = rig.sync().with_window_events(10);
-        assert_eq!(sync.open(true).await.unwrap(), 10);
-        // Only the covered recent window is visible, in owner order.
-        assert_eq!(
-            rig.local_positions().await,
-            ((tip - 9)..=tip).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            rig.journal
-                .remote_sync_cursor("test-session", "node-a")
-                .await
-                .unwrap(),
-            Some(0),
-            "cursor only advances over a contiguous prefix"
-        );
-
-        // Interrupted before the fill: a restarted node (new sink, same
-        // journal) resumes from the persisted coverage.
-        let restarted = Arc::new(querymt_agent_services::event_sink::EventSink::new(
-            rig.journal.clone(),
-            Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-        ));
-        let resumed = crate::agent::remote::event_backfill::RemoteSync::new(
-            restarted,
-            crate::agent::local_endpoint::test_endpoint(rig.owner.actor_ref.clone()),
-            "test-session",
-            "node-a",
-            "peer-a",
-        );
-        assert_eq!(
-            resumed.fill().await.unwrap(),
-            crate::agent::remote::event_backfill::Fill::Done((tip - 10) as usize)
-        );
-        assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
-        assert_eq!(
-            rig.journal
-                .remote_sync_cursor("test-session", "node-a")
-                .await
-                .unwrap(),
-            Some(tip)
-        );
-        let stored = rig
-            .journal
-            .load_session_stream("test-session", None, None)
-            .await
-            .unwrap();
-        assert_eq!(stored.len() as i64, tip, "no duplicates");
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn overlapping_fetches() {
-        let rig = SyncRig::new(200).await;
-        let tip = rig.owner_tip().await;
-        let sync = rig.sync().with_window_events(20);
-        sync.open(true).await.unwrap();
-        let (fill, demand_a, demand_b) = tokio::join!(
-            sync.fill(),
-            sync.ensure_covered(1, 100),
-            sync.ensure_covered(50, 150)
-        );
-        fill.unwrap();
-        demand_a.unwrap();
-        demand_b.unwrap();
-        let (_, received, inserted) = sync.state().transfers();
-        assert_eq!(inserted, tip as u64);
-        assert_eq!(received, tip as u64, "every event crossed the mesh once");
-        assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn undo_on_the_owner() {
-        let rig = SyncRig::new(30).await;
-        let sync = rig.sync();
-        sync.sync_all(false, None).await.unwrap();
-        assert_eq!(rig.local_positions().await.len(), 30);
-
-        // Owner undoes events 21.. (bumps its history epoch), then continues.
-        let owner_journal = rig.owner.config.event_sink.journal();
-        owner_journal
-            .delete_session_events_from("test-session", 21)
-            .await
-            .unwrap();
-        rig.owner.append_owner_events(5).await;
-        let tip = rig.owner_tip().await;
-
-        sync.sync_all(false, None).await.unwrap();
-        let positions = rig.local_positions().await;
-        assert_eq!(positions.len() as i64, 20 + (tip - 30).max(0));
-        assert!(positions.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(
-            positions.len(),
-            owner_journal
-                .load_session_stream("test-session", None, None)
-                .await
-                .unwrap()
-                .len(),
-            "local copy equals the owner's rewritten history"
-        );
-        assert_eq!(sync.state().epoch(), Some(1));
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn local_copy_replaced_after_the_owners_undo_keeps_retained_charges_once() {
-        use querymt_agent_core::accounting::samples::{sample_settlement, sample_start};
-        use querymt_agent_core::events::AgentEventKind;
-        use querymt_agent_services::accounting::SessionAccounting;
-
-        let rig = SyncRig::new(0).await;
-        let owner_journal = rig.owner.config.event_sink.journal();
-        let append = |kind: AgentEventKind| {
-            let journal = owner_journal.clone();
-            async move {
-                journal
-                    .append_durable(&NewDurableEvent {
-                        session_id: "test-session".into(),
-                        origin: querymt_agent_core::events::EventOrigin::Local,
-                        source_node: None,
-                        source_node_id: None,
-                        source_seq: None,
-                        session_seq: None,
-                        kind,
-                    })
-                    .await
-                    .unwrap();
-            }
-        };
-        // Two settled attempts the owner keeps (positions 1-4), then turns the
-        // owner later undoes (positions 5-14).
-        for id in ["att-1", "att-2"] {
-            let mut start = sample_start();
-            start.attempt.session_id = "test-session".into();
-            start.attempt.attempt_id = id.into();
-            start.attempt.operation_id = format!("op-{id}");
-            let mut settlement = sample_settlement();
-            settlement.attempt = start.attempt.clone();
-            append(AgentEventKind::LlmAttemptStarted { start }).await;
-            append(AgentEventKind::LlmAttemptSettled { settlement }).await;
-        }
-        rig.owner.append_owner_events(10).await;
-
-        let sync = rig.sync();
-        sync.sync_all(false, None).await.unwrap();
-        let before = SessionAccounting::hydrate("test-session", rig.journal.clone())
-            .await
-            .unwrap()
-            .read(|r| r.session().clone());
-        assert_eq!(before.priced_attempts, 2);
-
-        // The owner undoes everything after its second attempt (bumping the
-        // history epoch) and continues, so the attaching node replaces its copy.
-        owner_journal
-            .delete_session_events_from("test-session", 5)
-            .await
-            .unwrap();
-        rig.owner.append_owner_events(3).await;
-        sync.sync_all(false, None).await.unwrap();
-        assert_eq!(sync.state().epoch(), Some(1), "local copy was replaced");
-
-        let after = SessionAccounting::hydrate("test-session", rig.journal.clone())
-            .await
-            .unwrap()
-            .read(|r| r.session().clone());
-        assert_eq!(after.priced_attempts, 2, "retained charges counted once");
-        assert!((after.known_subtotal_usd - before.known_subtotal_usd).abs() < 1e-12);
-        assert_eq!(after.unresolved_attempts, 0);
-
-        let owner_totals = SessionAccounting::hydrate("test-session", owner_journal.clone())
-            .await
-            .unwrap()
-            .read(|r| r.session().clone());
-        assert_eq!(after.priced_attempts, owner_totals.priced_attempts);
-        assert!((after.known_subtotal_usd - owner_totals.known_subtotal_usd).abs() < 1e-12);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn reopening_without_new_activity() {
-        let rig = SyncRig::new(100).await;
-        let sync = rig.sync();
-        sync.sync_all(false, None).await.unwrap();
-
-        let (_, before, _) = sync.state().transfers();
-        // Reopen with no changes: no history events cross the mesh.
-        assert_eq!(sync.open(false).await.unwrap(), 0);
-        assert_eq!(sync.state().transfers().1, before);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn reopening_after_new_activity() {
-        let rig = SyncRig::new(100).await;
-        let sync = rig.sync();
-        sync.sync_all(false, None).await.unwrap();
-
-        let (_, before, _) = sync.state().transfers();
-        // 30 new events: exactly those 30 cross, on the same state (reused
-        // attachment) and on a fresh node state after restart.
-        rig.owner.append_owner_events(30).await;
-        assert_eq!(sync.open(false).await.unwrap(), 30);
-        assert_eq!(sync.state().transfers().1, before + 30);
-
-        rig.owner.append_owner_events(30).await;
-        let restarted = Arc::new(querymt_agent_services::event_sink::EventSink::new(
-            rig.journal.clone(),
-            Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-        ));
-        let fresh = crate::agent::remote::event_backfill::RemoteSync::new(
-            restarted,
-            crate::agent::local_endpoint::test_endpoint(rig.owner.actor_ref.clone()),
-            "test-session",
-            "node-a",
-            "peer-a",
-        );
-        assert_eq!(fresh.open(false).await.unwrap(), 30);
-        assert_eq!(fresh.state().transfers().1, 30);
-        let tip = rig.owner_tip().await;
-        assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
-    }
-
-    /// End-to-end backfill loop (plan §16) against a spawned session actor:
-    /// legacy boundary skips the fetch, a persisted cursor recovers missed
-    /// events exactly once, and re-running after reaching the tip is a no-op.
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn backfill_recovers_missed_events_and_dedups_overlap() {
-        use crate::agent::remote::event_backfill::RemoteSync;
-        let fixture = ActorFixture::new().await;
-        for _ in 0..3 {
-            fixture
-                .config
-                .emit_event_persisted(
-                    "test-session",
-                    querymt_agent_core::events::AgentEventKind::SessionCreated,
-                )
-                .await
-                .unwrap();
-        }
-        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-            .await
-            .unwrap();
-        let journal = storage.event_journal();
-        let fanout = Arc::new(querymt_agent_services::event_fanout::EventFanout::new());
-        let mut rx = fanout.subscribe();
-        let sink = Arc::new(querymt_agent_services::event_sink::EventSink::new(
-            journal.clone(),
-            fanout,
-        ));
-        let session_ref = crate::agent::local_endpoint::test_endpoint(fixture.actor_ref.clone());
-
-        // Cursorless legacy rows remain stored, but the complete host snapshot
-        // supersedes them in the remote read model without guessed identities.
-        sink.emit_durable_with_origin(
-            "test-session",
-            querymt_agent_core::events::AgentEventKind::SessionCreated,
-            querymt_agent_core::events::EventOrigin::Remote,
-            Some("peer-a".into()),
-        )
-        .await
-        .unwrap();
-        rx.recv().await.unwrap();
-        let cursor = journal
-            .remote_sync_cursor("test-session", "node-a")
-            .await
-            .unwrap();
-        assert_eq!(cursor, None);
-        // Deterministically simulate a new live event arriving before backfill.
-        sink.emit_durable_from_source(
-            "test-session",
-            querymt_agent_core::events::AgentEventKind::SessionCreated,
-            Some("peer-a".into()),
-            "node-a".into(),
-            3,
-            None,
-        )
-        .await
-        .unwrap();
-        rx.recv().await.unwrap();
-        assert_eq!(
-            journal
-                .latest_source_seq("test-session", "node-a")
-                .await
-                .unwrap(),
-            Some(3)
-        );
-        assert_eq!(
-            journal
-                .remote_sync_cursor("test-session", "node-a")
-                .await
-                .unwrap(),
-            None
-        );
-
-        RemoteSync::new(
-            sink.clone(),
-            session_ref.clone(),
-            "test-session",
-            "node-a",
-            "peer-a",
-        )
-        .backfill(1, cursor, false, None)
-        .await
-        .unwrap();
-        assert_eq!(
-            journal
-                .load_session_stream("test-session", None, None)
-                .await
-                .unwrap()
-                .len(),
-            4
-        );
-        assert_eq!(
-            journal
-                .load_remote_session_stream("test-session", "node-a")
-                .await
-                .unwrap()
-                .len(),
-            3
-        );
-        assert_eq!(
-            journal
-                .remote_sync_cursor("test-session", "node-a")
-                .await
-                .unwrap(),
-            Some(3)
-        );
-        // History is persisted without publishing: only sync completion is
-        // delivered (2 newly persisted events; the live overlap was a no-op).
-        assert!(matches!(
-            rx.recv().await.unwrap().kind(),
-            querymt_agent_core::events::AgentEventKind::RemoteSessionSyncCompleted {
-                backfilled: 2,
-                boundary: true,
-                ..
-            }
-        ));
-        RemoteSync::new(sink, session_ref, "test-session", "node-a", "peer-a")
-            .backfill(2, Some(3), false, None)
-            .await
-            .unwrap();
-        assert!(matches!(
-            rx.recv().await.unwrap().kind(),
-            querymt_agent_core::events::AgentEventKind::RemoteSessionSyncCompleted {
-                backfilled: 0,
-                boundary: false,
-                ..
-            }
-        ));
-        assert!(rx.try_recv().is_err());
-    }
-
-    /// A relayed event whose host `session_seq` skips a number makes the relay
-    /// fetch the missing durable events from the host before delivering the
-    /// later one, so the attached node publishes the host's order.
-    #[cfg(feature = "remote")]
-    /// A loss at the very end of a burst has no later event to reveal it; the
-    /// host forwarder's lag signal makes the relay fetch the durable tail.
-    #[tokio::test]
-    async fn relay_lag_signal_fetches_missed_tail_without_a_later_event() {
-        use crate::agent::remote::event_relay::{EventRelayActor, RelayLagged, RelayedEvent};
-
-        let host = ActorFixture::new().await;
-        for _ in 0..4 {
-            host.config
-                .emit_event_persisted(
-                    "test-session",
-                    querymt_agent_core::events::AgentEventKind::SessionCreated,
-                )
-                .await
-                .unwrap();
-        }
-        let host_events: Vec<querymt_agent_core::events::AgentEvent> = host
-            .config
-            .event_sink
-            .journal()
-            .load_session_stream("test-session", None, None)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(Into::into)
-            .collect();
-
-        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-            .await
-            .unwrap();
-        let journal = storage.event_journal();
-        let fanout = Arc::new(querymt_agent_services::event_fanout::EventFanout::new());
-        let mut rx = fanout.subscribe();
-        let sink = Arc::new(querymt_agent_services::event_sink::EventSink::new(
-            journal.clone(),
-            fanout,
-        ));
-        let relay = EventRelayActor::new(
-            sink,
-            "test-session".to_string(),
-            "peer-a".to_string(),
-            Some("node-a".to_string()),
-            None,
-        )
-        .with_gap_source(crate::agent::local_endpoint::test_endpoint(
-            host.actor_ref.clone(),
-        ));
-        let relay_ref = <EventRelayActor as kameo::actor::Spawn>::spawn(relay);
-
-        // Only the first two events arrive; 3 and 4 were dropped by the host
-        // forwarder and nothing later follows.
-        for event in &host_events[..2] {
-            relay_ref
-                .tell(RelayedEvent {
-                    event: event.clone(),
-                })
-                .await
-                .unwrap();
-        }
-        relay_ref
-            .tell(RelayLagged {
-                session_id: "test-session".to_string(),
-                skipped: 2,
-            })
-            .await
-            .unwrap();
-        // A signal for another session is ignored.
-        relay_ref
-            .tell(RelayLagged {
-                session_id: "other-session".to_string(),
-                skipped: 9,
-            })
-            .await
-            .unwrap();
-
-        let mut published = Vec::new();
-        for _ in 0..4 {
-            let envelope = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-                .await
-                .expect("missed tail is fetched")
-                .unwrap();
-            published.push(envelope.session_seq());
-        }
-        assert_eq!(published, vec![1, 2, 3, 4]);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn relayed_sequence_gap_is_fetched_from_host_before_later_events() {
-        use crate::agent::remote::event_relay::{EventRelayActor, RelayedEvent};
-
-        let host = ActorFixture::new().await;
-        for _ in 0..4 {
-            host.config
-                .emit_event_persisted(
-                    "test-session",
-                    querymt_agent_core::events::AgentEventKind::SessionCreated,
-                )
-                .await
-                .unwrap();
-        }
-        let host_events: Vec<querymt_agent_core::events::AgentEvent> = host
-            .config
-            .event_sink
-            .journal()
-            .load_session_stream("test-session", None, None)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(Into::into)
-            .collect();
-        assert_eq!(
-            host_events
-                .iter()
-                .map(|e| e.session_seq)
-                .collect::<Vec<_>>(),
-            vec![1, 2, 3, 4]
-        );
-
-        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-            .await
-            .unwrap();
-        let journal = storage.event_journal();
-        let fanout = Arc::new(querymt_agent_services::event_fanout::EventFanout::new());
-        let mut rx = fanout.subscribe();
-        let sink = Arc::new(querymt_agent_services::event_sink::EventSink::new(
-            journal.clone(),
-            fanout,
-        ));
-        let relay = EventRelayActor::new(
-            sink,
-            "test-session".to_string(),
-            "peer-a".to_string(),
-            Some("node-a".to_string()),
-            None,
-        )
-        .with_gap_source(crate::agent::local_endpoint::test_endpoint(
-            host.actor_ref.clone(),
-        ));
-        let relay_ref = <EventRelayActor as kameo::actor::Spawn>::spawn(relay);
-
-        // Events 2 and 3 never reach the relay; 4 arrives after 1.
-        for event in [&host_events[0], &host_events[3]] {
-            relay_ref
-                .tell(RelayedEvent {
-                    event: event.clone(),
-                })
-                .await
-                .unwrap();
-        }
-
-        let mut published = Vec::new();
-        for _ in 0..4 {
-            let envelope = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-                .await
-                .expect("relayed event")
-                .unwrap();
-            published.push(envelope.session_seq());
-        }
-        assert_eq!(published, vec![1, 2, 3, 4], "host order, gap filled");
-        let stored: Vec<i64> = journal
-            .load_session_stream("test-session", None, None)
-            .await
-            .unwrap()
-            .iter()
-            .map(|e| e.session_seq)
-            .collect();
-        assert_eq!(stored, vec![1, 2, 3, 4]);
     }
 
     #[tokio::test]
@@ -7357,108 +6893,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "remote")]
-    struct PausedInteractionGrantStore {
-        started: Semaphore,
-        resume: Semaphore,
-        changes: broadcast::Sender<PolicyChange>,
-    }
-
-    #[cfg(feature = "remote")]
-    #[async_trait::async_trait]
-    impl GrantStore for PausedInteractionGrantStore {
-        async fn grant(&self, _: &PeerGrantKey) -> Result<PeerGrantState, GrantStoreError> {
-            self.started.add_permits(1);
-            self.resume.acquire().await.unwrap().forget();
-            Ok(PeerGrantState {
-                grant: PeerGrant::Full,
-                ..Default::default()
-            })
-        }
-
-        fn subscribe_changes(&self) -> Option<broadcast::Receiver<PolicyChange>> {
-            Some(self.changes.subscribe())
-        }
-
-        async fn replace_grant(
-            &self,
-            _: &PeerGrantKey,
-            _: Uuid,
-            _: PeerGrant,
-        ) -> Result<PeerGrantState, GrantStoreError> {
-            unreachable!("test delivers a policy effect directly")
-        }
-
-        async fn managed_peers(&self, _: &NodeId) -> Result<Vec<NodeId>, GrantStoreError> {
-            unreachable!("interaction handling does not list peers")
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn peer_interaction_policy_reads_leave_map_free_and_revocation_blocks_use() {
-        let f = ActorFixture::new().await;
-        let store = Arc::new(PausedInteractionGrantStore {
-            started: Semaphore::new(0),
-            resume: Semaphore::new(0),
-            changes: broadcast::channel(1).0,
-        });
-        let key = PeerGrantKey {
-            host: NodeId::from_peer_id(libp2p::PeerId::random()),
-            peer: NodeId::from_peer_id(libp2p::PeerId::random()),
-        };
-        let peer = PeerTurn::test_peer(key.clone(), PeerGrant::Full, store.clone());
-        let mut actor = SessionActor::new(
-            f.config.clone(),
-            "peer-session".into(),
-            SessionRuntime::new(
-                None,
-                HashMap::new(),
-                crate::agent::core::McpToolState::empty(),
-            ),
-        );
-        let run_id = querymt_agent_core::model::TurnId::new();
-        actor.run = RunSlot::Running(
-            ActiveRun::new(run_id, 1, CancellationToken::new()),
-            TurnAuthority::External(peer.clone()),
-        );
-        let actor_ref = SessionActor::spawn(actor);
-        let ask = tokio::spawn(async move {
-            actor_ref
-                .ask(PeerInteraction {
-                    principal: peer,
-                    message: ListPendingInteractions {
-                        assign_authority: Some("verifier".into()),
-                    },
-                })
-                .await
-        });
-
-        store.started.acquire().await.unwrap().forget();
-        let entries = f
-            .config
-            .pending_elicitations
-            .try_lock()
-            .expect("another session can access the map during grant I/O");
-        store.resume.add_permits(2);
-        store.started.acquire().await.unwrap().forget();
-        // Both reads report the earlier Full policy. Its revocation is observed at use.
-        store
-            .changes
-            .send(PolicyChange {
-                key,
-                effect: PolicyEffect::Grant(PeerGrant::None),
-            })
-            .unwrap();
-        drop(entries);
-        assert!(matches!(
-            ask.await.unwrap(),
-            Err(kameo::error::SendError::HandlerError(
-                AgentError::MeshAccessDenied
-            ))
-        ));
-    }
-
     #[tokio::test]
     async fn interaction_messages_claim_generation_and_single_winner_resolve() {
         use crate::elicitation::ElicitationResolution;
@@ -8243,222 +7677,11 @@ mod tests {
 
     // ── Model selection keeps the profile's parameters ───────────────────
 
-    /// Provider factory that records every configuration it builds a provider from.
-    struct CapturingFactory {
-        provider: SharedLlmProvider,
-        captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
-    }
-
-    impl querymt::plugin::LLMProviderFactory for CapturingFactory {
-        fn name(&self) -> &str {
-            "capture"
-        }
-
-        fn config_schema(&self) -> String {
-            r#"{"properties":{"model":{},"max_tokens":{},"enable_thinking":{},"n_ctx":{}}}"#.into()
-        }
-
-        fn from_config(&self, cfg: &str) -> Result<Box<dyn querymt::LLMProvider>, LLMError> {
-            let value = serde_json::from_str(cfg)?;
-            self.captured.lock().expect("captured lock").push(value);
-            Ok(Box::new(self.provider.clone()))
-        }
-
-        fn list_models<'a>(
-            &'a self,
-            _cfg: &str,
-        ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
-    }
-
-    fn profile_params() -> LLMParams {
-        LLMParams::new()
-            .provider("capture")
-            .model("M")
-            .max_tokens(16_384)
-            .parameter("enable_thinking", false)
-            .parameter("n_ctx", 32_768)
-    }
-
-    /// A stopped session leaves no stream receiver behind; another session's
-    /// receiver stays.
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn stopping_a_session_releases_its_stream_receivers() {
-        use kameo::actor::Spawn;
-        use querymt_remote::RemoteProviderClientTransport;
-
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
-            .await
-            .clone();
-        let fixture = SelectionFixture::build(|actor| actor.with_mesh(Some(mesh.clone()))).await;
-        let host = crate::agent::remote::provider_host_backend::provider_host_from_config(
-            fixture.config.clone(),
-        );
-        let host = querymt_remote::ProviderHostActor::spawn(host)
-            .into_remote_ref()
-            .await;
-        let transport = querymt_remote::KameoMeshClientTransport::new(mesh.clone());
-        let (consumer, _frames) = tokio::sync::mpsc::unbounded_channel();
-        for session in [fixture.session_id.as_str(), "another-session"] {
-            transport
-                .prepare_stream_router(&host, session, "request", consumer.clone())
-                .await
-                .expect("a receiver is cached for the session");
-            assert_eq!(
-                querymt_remote::session_stream_receiver_count(&mesh, session).await,
-                1
-            );
-        }
-
-        fixture.actor_ref.stop_gracefully().await.unwrap();
-        fixture.actor_ref.wait_for_shutdown().await;
-        assert_eq!(
-            querymt_remote::session_stream_receiver_count(&mesh, &fixture.session_id).await,
-            0
-        );
-        assert_eq!(
-            querymt_remote::session_stream_receiver_count(&mesh, "another-session").await,
-            1
-        );
-        querymt_remote::release_session_stream_receivers(&mesh, "another-session").await;
-    }
-
-    /// Session actor over real storage, so config deduplication is exercised.
-    struct SelectionFixture {
-        config: Arc<AgentConfig>,
-        actor_ref: kameo::actor::ActorRef<SessionActor>,
-        session_id: String,
-        captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
-    }
-
-    #[cfg(feature = "remote")]
-    const TIMEOUTS: crate::agent::local_session::CallTimeouts =
-        crate::agent::local_session::CallTimeouts::new(
-            std::time::Duration::from_secs(5),
-            std::time::Duration::from_secs(5),
-        );
-
-    impl SelectionFixture {
-        #[cfg(feature = "remote")]
-        fn local_session(&self) -> crate::agent::local_session::LocalSession {
-            crate::agent::local_session::LocalSession::new(
-                self.session_id.clone(),
-                self.actor_ref.clone(),
-            )
-        }
-
-        async fn new() -> Self {
-            Self::build(|actor| actor).await
-        }
-
-        async fn build(customize: impl FnOnce(SessionActor) -> SessionActor) -> Self {
-            let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let registry = querymt::plugin::host::PluginRegistry::empty();
-            registry.register_static(Arc::new(CapturingFactory {
-                provider: SharedLlmProvider {
-                    inner: Arc::new(Mutex::new(MockLlmProvider::new())),
-                    tools: vec![].into_boxed_slice(),
-                },
-                captured: captured.clone(),
-            }));
-            let storage = Arc::new(
-                crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                    .await
-                    .expect("create storage"),
-            );
-            let config = Arc::new(
-                AgentConfigBuilder::new(Arc::new(registry), storage.clone(), profile_params())
-                    .with_tool_policy(ToolPolicy::ProviderOnly)
-                    .build(),
-            );
-            let session = storage
-                .session_store()
-                .create_session(None, None, None, None)
-                .await
-                .expect("create session");
-            let runtime = SessionRuntime::new(
-                None,
-                HashMap::new(),
-                crate::agent::core::McpToolState::empty(),
-            );
-            let actor = customize(SessionActor::new(
-                config.clone(),
-                session.public_id.clone(),
-                runtime,
-            ));
-            Self {
-                config,
-                actor_ref: SessionActor::spawn(actor),
-                session_id: session.public_id,
-                captured,
-            }
-        }
-
-        async fn select_on(
-            &self,
-            model_id: &str,
-            provider_node_id: Option<&str>,
-        ) -> SessionControlTransition {
-            self.actor_ref
-                .ask(SetSessionModel {
-                    selection: crate::agent::session_control::SessionModelSelection {
-                        model_id: model_id.to_string(),
-                        provider_node_id: provider_node_id.map(str::to_string),
-                    },
-                })
-                .await
-                .expect("select model")
-        }
-
-        async fn select(&self, model_id: &str) -> SessionControlTransition {
-            self.select_on(model_id, None).await
-        }
-
-        async fn control(&self) -> SessionControlState {
-            self.actor_ref
-                .ask(GetSessionControl)
-                .await
-                .expect("session control")
-        }
-
-        /// Stored parameters of the session's currently bound configuration.
-        async fn stored_params(&self) -> LLMParams {
-            let id = self.control().await.effective_model.llm_config_id;
-            let row = self
-                .config
-                .provider
-                .history_store()
-                .get_llm_config(id)
-                .await
-                .expect("load config")
-                .expect("config row");
-            row.params
-                .map(|value| serde_json::from_value(value).expect("parse params"))
-                .unwrap_or_default()
-        }
-    }
-
     fn assert_profile_params(params: &LLMParams) {
         assert_eq!(params.max_tokens, Some(16_384));
         let custom = params.custom.as_ref().expect("custom parameters");
         assert_eq!(custom["enable_thinking"], serde_json::json!(false));
         assert_eq!(custom["n_ctx"], serde_json::json!(32_768));
-    }
-
-    fn drain_provider_changes(
-        rx: &mut tokio::sync::broadcast::Receiver<
-            std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
-        >,
-    ) -> usize {
-        let mut changes = 0;
-        while let Ok(envelope) = rx.try_recv() {
-            if matches!(envelope.kind(), AgentEventKind::ProviderChanged { .. }) {
-                changes += 1;
-            }
-        }
-        changes
     }
 
     #[tokio::test]
@@ -8478,221 +7701,6 @@ mod tests {
         let back = f.select("capture/M").await;
         assert_eq!(back.current.effective_model.llm_config_id, first_use);
         assert_profile_params(&f.stored_params().await);
-    }
-
-    /// A sessions-only peer backed by a real grant store, with its grant state.
-    #[cfg(feature = "remote")]
-    async fn sessions_peer(
-        dir: &tempfile::TempDir,
-    ) -> (
-        Arc<querymt_remote::MeshAccessStore>,
-        PeerGrantKey,
-        PeerGrantState,
-        Arc<PeerTurn>,
-    ) {
-        let grants = Arc::new(querymt_remote::MeshAccessStore::new(
-            querymt_remote::MeshStateStore::shared(&dir.path().join("mesh_state.json")).unwrap(),
-        ));
-        let key = PeerGrantKey {
-            host: NodeId::from_peer_id(libp2p::PeerId::random()),
-            peer: NodeId::from_peer_id(libp2p::PeerId::random()),
-        };
-        let grant = PeerGrant::Custom {
-            sessions: true,
-            filesystem: false,
-            shell: false,
-            providers: vec![],
-        };
-        let state = grants
-            .replace_grant(&key, Uuid::nil(), grant.clone())
-            .await
-            .unwrap();
-        let peer = PeerTurn::test_peer(key.clone(), grant, grants.clone());
-        (grants, key, state, peer)
-    }
-
-    #[cfg(feature = "remote")]
-    fn running(authority: TurnAuthority) -> impl FnOnce(SessionActor) -> SessionActor {
-        move |mut actor| {
-            actor.run = RunSlot::Running(
-                ActiveRun::new(
-                    querymt_agent_core::model::TurnId::new(),
-                    1,
-                    CancellationToken::new(),
-                ),
-                authority,
-            );
-            actor
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn peer_shutdown_refuses_a_run_the_peer_cannot_cancel() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_grants, _, _, peer) = sessions_peer(&dir).await;
-        let f = SelectionFixture::build(running(TurnAuthority::Local)).await;
-
-        let stopped = f
-            .local_session()
-            .shutdown(TurnAuthority::External(peer), TIMEOUTS)
-            .await;
-        assert!(matches!(
-            stopped,
-            Err(crate::agent::local_session::LocalCallError::Handler(
-                AgentError::MeshAccessDenied
-            ))
-        ));
-        assert!(f.actor_ref.is_alive(), "the owner's run keeps its session");
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn peer_shutdown_stops_the_peers_own_run() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_grants, _, _, peer) = sessions_peer(&dir).await;
-        let f = SelectionFixture::build(running(TurnAuthority::External(peer.clone()))).await;
-
-        f.local_session()
-            .shutdown(TurnAuthority::External(peer), TIMEOUTS)
-            .await
-            .expect("stop");
-        tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            f.actor_ref.wait_for_shutdown(),
-        )
-        .await
-        .expect("actor stops");
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn peer_shutdown_rechecks_the_grant_before_stopping() {
-        let dir = tempfile::tempdir().unwrap();
-        let (grants, key, state, peer) = sessions_peer(&dir).await;
-        let f = SelectionFixture::new().await;
-        grants
-            .replace_grant(&key, state.revision, PeerGrant::None)
-            .await
-            .unwrap();
-
-        let stopped = f
-            .local_session()
-            .shutdown(TurnAuthority::External(peer), TIMEOUTS)
-            .await;
-        assert!(matches!(
-            stopped,
-            Err(crate::agent::local_session::LocalCallError::Handler(
-                AgentError::MeshAccessDenied
-            ))
-        ));
-        assert!(f.actor_ref.is_alive());
-    }
-
-    /// A due schedule of a peer is authorised against the peer's current
-    /// grant: once the grant no longer permits sessions the schedule does not
-    /// run, and the failure is reported.
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn schedule_of_a_peer_that_lost_access() {
-        use crate::session::domain_schedule::ScheduleOrigin;
-
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
-            .await
-            .clone();
-        let f = SelectionFixture::build(|actor| actor.with_mesh(Some(mesh.clone()))).await;
-        let key = PeerGrantKey {
-            host: NodeId::from_peer_id(*mesh.peer_id()),
-            peer: NodeId::from_peer_id(libp2p::PeerId::random()),
-        };
-        let store = mesh.quota_store();
-        let initial = store.grant(&key).await.unwrap();
-        let allowed = store
-            .replace_grant(
-                &key,
-                initial.revision,
-                PeerGrant::Custom {
-                    sessions: true,
-                    filesystem: false,
-                    shell: false,
-                    providers: vec![],
-                },
-            )
-            .await
-            .unwrap();
-        let origin = ScheduleOrigin::Peer {
-            host: key.host.to_string(),
-            peer: key.peer.to_string(),
-        };
-        // With the grant in place the schedule is admitted as the peer's.
-        crate::agent::remote::peer_turn::stored_authority(origin.clone(), Some(&mesh))
-            .await
-            .expect("authority")
-            .check()
-            .await
-            .expect("a peer with a sessions grant is admitted");
-
-        store
-            .replace_grant(&key, allowed.revision, PeerGrant::None)
-            .await
-            .unwrap();
-        let mut events = f.config.subscribe_events();
-        let prompt = ScheduledPrompt {
-            schedule_public_id: "schedule-lost-access".into(),
-            turn_id: querymt_agent_core::model::TurnId::new(),
-            task_public_id: "task-1".into(),
-            prompt_text: "scheduled work".into(),
-            execution_limits: None,
-            origin,
-        };
-        let turn_id = prompt.turn_id.to_string();
-        assert!(matches!(
-            f.actor_ref.ask(prompt).await,
-            Err(kameo::error::SendError::HandlerError(
-                AgentError::MeshAccessDenied
-            ))
-        ));
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            loop {
-                if let AgentEventKind::ScheduledExecutionFailed {
-                    schedule_public_id,
-                    turn_id: failed,
-                    ..
-                } = events.recv().await.unwrap().kind()
-                    && schedule_public_id == "schedule-lost-access"
-                {
-                    assert_eq!(failed.as_deref(), Some(turn_id.as_str()));
-                    break;
-                }
-            }
-        })
-        .await
-        .expect("the failed execution is reported");
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn peer_llm_config_hides_provider_parameters_below_full_grant() {
-        let f = SelectionFixture::new().await;
-        f.control().await;
-        let session = f.local_session();
-        let full = crate::agent::remote::session_gateway::peer_llm_config(&session, true, TIMEOUTS)
-            .await
-            .unwrap()
-            .expect("bound config");
-        assert!(full.params.is_some(), "fixture profile stores parameters");
-
-        let restricted =
-            crate::agent::remote::session_gateway::peer_llm_config(&session, false, TIMEOUTS)
-                .await
-                .unwrap()
-                .expect("bound config");
-        assert_eq!(
-            (restricted.provider.as_str(), restricted.model.as_str()),
-            (full.provider.as_str(), full.model.as_str())
-        );
-        assert!(restricted.params.is_none());
-        assert!(restricted.endpoint.is_empty());
     }
 
     #[tokio::test]
@@ -8727,21 +7735,6 @@ mod tests {
         }
 
         assert_eq!(f.control().await, before, "binding and revision unchanged");
-        assert_eq!(drain_provider_changes(&mut rx), 0);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn reselecting_current_binding_is_noop_for_own_peer_id() {
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let own_id = mesh.peer_id().to_string();
-        let f = SelectionFixture::build(|actor| actor.with_mesh(Some(mesh.clone()))).await;
-        let before = f.control().await;
-        let mut rx = f.config.event_sink.fanout().subscribe();
-
-        let transition = f.select_on("capture/M", Some(&own_id)).await;
-
-        assert_eq!(transition.current, before);
         assert_eq!(drain_provider_changes(&mut rx), 0);
     }
 

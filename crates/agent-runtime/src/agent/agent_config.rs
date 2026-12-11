@@ -75,7 +75,7 @@ pub struct SessionBridgeRoute {
 }
 
 impl AgentConfig {
-    pub(crate) fn fallback_context_tokens(&self) -> Option<usize> {
+    pub fn fallback_context_tokens(&self) -> Option<usize> {
         self.middleware_drivers
             .iter()
             .find_map(|driver| driver.fallback_context_tokens())

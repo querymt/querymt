@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteSessionLoadExt as _;
 
 #[cfg(feature = "remote")]
 use crate::agent::remote::RemoteNodeManager;

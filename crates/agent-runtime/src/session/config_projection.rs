@@ -11,7 +11,7 @@ use querymt_agent_core::events::AgentEventKind;
 
 /// The mode, reasoning-effort and model options a session's events last set.
 #[derive(Default)]
-pub(crate) struct SessionConfigProjection {
+pub struct SessionConfigProjection {
     pub(crate) options: Vec<SessionConfigOption>,
 }
 
@@ -30,7 +30,7 @@ impl SessionConfigProjection {
         }
     }
 
-    pub(crate) fn observe(&mut self, kind: &AgentEventKind) {
+    pub fn observe(&mut self, kind: &AgentEventKind) {
         match kind {
             AgentEventKind::SessionConfigChanged {
                 mode,
@@ -62,7 +62,7 @@ impl SessionConfigProjection {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> Option<Vec<SessionConfigOption>> {
+    pub fn snapshot(&self) -> Option<Vec<SessionConfigOption>> {
         // Do not replace client state with a partial snapshot or guessed defaults.
         ["mode", "reasoning_effort", "model"]
             .iter()

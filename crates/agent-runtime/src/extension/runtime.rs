@@ -124,8 +124,8 @@ impl LocalAgentHandle {
     }
 
     /// How often the handler of `name` was called (tests only).
-    #[cfg(test)]
-    pub(crate) fn extension_handler_calls(&self, name: &str) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn extension_handler_calls(&self, name: &str) -> usize {
         let reached = self.extension_router().reached.lock().unwrap();
         reached.get(name).copied().unwrap_or(0)
     }

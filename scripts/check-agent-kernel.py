@@ -123,11 +123,24 @@ MOVED_FILES = {
         r"agent/handle/scheduler\.rs",
         r"control/schedules\.rs",
     ],
+    "querymt-agent-mesh": [
+        r"\bagent::remote\b",
+        r"\bcontrol::(?:mesh|remote)\b",
+        r"\bapi::mesh\b",
+        r"\bhandle::(?:ext_mesh|ext_remote|remote_\w+)\b",
+        r"agent/remote/",
+        r"route_delegation_to_peer",
+        r"use_remote_provider",
+    ],
 }
 # Public type names of a moved package that are too generic to mean the package
 # (a kernel type of the same name is skipped automatically; add the rest here
 # with the reason).
 GENERIC_TYPES = {
+    "querymt-agent-mesh": {
+        # a test double of the scheduler's own tests
+        "TestPeer",
+    },
     "querymt-agent-scheduler": {
         # message names of the scheduler's actor; other actors use them too
         "Shutdown", "Reconcile", "GetMetrics", "ProcessEvent", "SetSelfRef",
@@ -180,7 +193,9 @@ MESH_FILES = [
 ]
 
 TEST_FILE = re.compile(r"(^|/)(tests|[^/]*_tests?)\.rs$")
-CFG_TEST = re.compile(r"^\s*#\[cfg\((?:test|all\(test,[^\n]*\))\)\]\s*$")
+CFG_TEST = re.compile(
+    r"^\s*#\[cfg\((?:test|all\(test,[^\n]*\)|any\(test, feature = \"test-support\"\))\)\]\s*$"
+)
 MOD_LINE = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s")
 PUB_ITEM = re.compile(
     r"^(?P<indent>\s*)pub\s+(?:unsafe\s+)?(?:async\s+)?(?:const\s+)?"
@@ -481,6 +496,14 @@ def defined_names(files, pattern):
     return names
 
 
+# Public functions of a moved package whose names other packages use for their
+# own methods (the mesh's node manager calls the schedule methods of the
+# `ScheduleControl` port, which the scheduler implements).
+IGNORED_FNS = {
+    "querymt-agent-scheduler": {"create_schedule", "list_schedules"},
+}
+
+
 def moved_package_items(root: Path, name: str, directory: Path, kernel_defs):
     """(type names, function names) that name a package that left the kernel."""
     files = source_files(directory / "src")
@@ -494,6 +517,7 @@ def moved_package_items(root: Path, name: str, directory: Path, kernel_defs):
         if any(w in fn.lower() for w in words)
     }
     fns -= kernel_defs["fns"]
+    fns -= IGNORED_FNS.get(name, set())
     return types, fns
 
 

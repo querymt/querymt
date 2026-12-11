@@ -2673,7 +2673,7 @@ async fn apply_clarification_answer(
 
 /// [`transition_before_llm_call`] over a history that has no notices stored
 /// for this request, so the trigger can be read from it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) async fn transition_before_llm_call_in_test(
     config: &AgentConfig,
     env: &TurnEnv,

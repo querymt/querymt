@@ -31,6 +31,8 @@ use crate::session::store::SessionStore;
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use querymt::LLMParams;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use querymt_agent_runtime::api::AgentSession;
 use querymt_agent_runtime::api::callbacks::EventCallbacksState;
 use serde_json::Value;
@@ -1219,6 +1221,7 @@ impl AgentBuilder {
                 middleware_factories: std::mem::take(&mut self.middleware_factories),
                 middleware_entries: std::mem::take(&mut self.middleware_entries),
                 extensions,
+                member_extensions: crate::member_extensions(),
                 #[cfg(feature = "remote")]
                 member_mesh,
                 #[cfg(not(feature = "remote"))]

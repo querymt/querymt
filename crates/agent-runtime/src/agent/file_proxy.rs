@@ -57,7 +57,7 @@ pub fn is_shareable_path(path: &std::path::Path) -> bool {
 }
 
 impl ReadRemoteFileResponse {
-    pub(crate) fn from_blocks(blocks: Vec<querymt::chat::ToolResultPart>) -> Self {
+    pub fn from_blocks(blocks: Vec<querymt::chat::ToolResultPart>) -> Self {
         use base64::Engine as _;
         match blocks.into_iter().next() {
             Some(querymt::chat::ToolResultPart::Attachment(media)) => Self::Image {

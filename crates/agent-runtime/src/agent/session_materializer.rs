@@ -70,7 +70,7 @@ impl Drop for SessionSingleFlightGuard {
 }
 
 /// A workspace handed to a new delegate session before it exists.
-pub(crate) enum PreallocatedWorkspace {
+pub enum PreallocatedWorkspace {
     /// Freshly allocated for the delegate: bound with `bind_owner`, and a
     /// failed start marks it failed.
     Fresh(WorkspaceBinding),
@@ -1731,7 +1731,7 @@ impl SessionMaterializer {
         Ok(())
     }
 
-    pub(crate) fn supports_restricted_cold_resume(&self) -> bool {
+    pub fn supports_restricted_cold_resume(&self) -> bool {
         !self.config.hooks.is_enabled()
             && self.config.mcp_servers.is_empty()
             && self
@@ -1741,7 +1741,7 @@ impl SessionMaterializer {
             && self.workspace_service().is_none()
     }
 
-    pub(crate) async fn finalize_session_with_index(
+    pub async fn finalize_session_with_index(
         &self,
         prepared: &PreparedSession,
         initialize_workspace_index: bool,
@@ -2188,7 +2188,7 @@ impl SessionMaterializer {
 /// source session; otherwise the request fails with `-32602` and nothing is
 /// created, so a fork can never be cut at another session's message and an
 /// invalid cursor never falls back to forking the whole session.
-pub(crate) fn resolve_fork_target(
+pub fn resolve_fork_target(
     cursor_id: Option<&str>,
     meta: Option<&serde_json::Map<String, serde_json::Value>>,
     history: &[querymt_agent_core::model::AgentMessage],
@@ -2243,7 +2243,7 @@ fn invalid_cursor(cursor_id: &str, reason: &str) -> Error {
 /// rejects with `-32602` a cursor that does not decode or is not forkable.
 /// Needs no session, so a node that does not own the source can reject early;
 /// whether the message belongs to the source is checked against its history.
-pub(crate) fn forkable_cursor_message_id(cursor_id: &str) -> Result<String, Error> {
+pub fn forkable_cursor_message_id(cursor_id: &str) -> Result<String, Error> {
     use querymt_agent_core::replay::CursorTarget;
 
     let target = CursorTarget::decode(cursor_id)
@@ -2254,7 +2254,7 @@ pub(crate) fn forkable_cursor_message_id(cursor_id: &str) -> Result<String, Erro
         .ok_or_else(|| invalid_cursor(cursor_id, "cursor is not forkable"))
 }
 
-pub(crate) fn fork_message_id_from_meta(
+pub fn fork_message_id_from_meta(
     meta: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Option<&str> {
     let querymt = meta?.get("querymt")?;
@@ -2315,7 +2315,7 @@ fn workspace_view(
 
 /// Why a session may be loaded for replay but never run or mutated.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ReadOnlyReason {
+pub enum ReadOnlyReason {
     /// The session handed its workspace to `owner`.
     OwnerTransferred { owner: String },
     /// The session's workspace was archived (or is being, or was, removed).
@@ -2324,7 +2324,7 @@ pub(crate) enum ReadOnlyReason {
 
 impl ReadOnlyReason {
     /// Stable machine-readable code, shared by errors and load disclosure.
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::OwnerTransferred { .. } => "owner_transferred",
             Self::WorkspaceArchived { .. } => "workspace_archived",
@@ -2361,7 +2361,7 @@ impl ReadOnlyReason {
     }
 
     /// Stable refusal for an operation on a read-only session.
-    pub(crate) fn error(&self, session_id: &str) -> Error {
+    pub fn error(&self, session_id: &str) -> Error {
         let mut data = match self {
             Self::OwnerTransferred { owner } => serde_json::json!({ "ownerSessionId": owner }),
             Self::WorkspaceArchived { workspace_id } => {

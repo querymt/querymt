@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteSessionsExt as _;
 
 #[tokio::test]
 async fn test_tool_registry_accessible() {
@@ -63,7 +67,7 @@ async fn test_remote_node_cache_expires_stale_entries() {
 
     f.handle.remote_node_cache().by_label.write().insert(
         cache_key.clone(),
-        querymt_agent_runtime::agent::remote::CachedNodeEntry::Ready {
+        querymt_agent_mesh::CachedNodeEntry::Ready {
             info: crate::agent::remote::NodeInfo {
                 node_id: crate::agent::remote::NodeId::from_peer_id(
                     libp2p::identity::Keypair::generate_ed25519()

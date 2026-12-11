@@ -45,6 +45,8 @@ use axum::{
     routing::get,
 };
 use futures_util::{sink::SinkExt, stream::StreamExt as FuturesStreamExt};
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};

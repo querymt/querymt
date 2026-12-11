@@ -14916,6 +14916,7 @@ dependencies = [
  "querymt",
  "querymt-agent-core",
  "querymt-agent-index",
+ "querymt-agent-mesh",
  "querymt-agent-protocol-types",
  "querymt-agent-runtime",
  "querymt-agent-scheduler",
@@ -15058,6 +15059,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-mesh"
+version = "0.6.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "axum",
+ "env_logger",
+ "futures-util",
+ "http 1.5.0",
+ "ignore",
+ "kameo",
+ "libp2p",
+ "log",
+ "mockall",
+ "moka",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-agent-protocol-types",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-agent-session-core",
+ "querymt-agent-sqlite",
+ "querymt-remote",
+ "querymt-workspace-hack",
+ "reqwest 0.13.5",
+ "rmp-serde",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "typeshare",
+ "url",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "querymt-agent-protocol-types"
 version = "0.6.0"
 dependencies = [
@@ -15109,7 +15157,6 @@ dependencies = [
  "jsonschema",
  "kameo",
  "libc",
- "libp2p",
  "log",
  "mdq",
  "minijinja 3.1.0",

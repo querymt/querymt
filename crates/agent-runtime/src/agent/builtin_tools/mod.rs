@@ -7,12 +7,8 @@
 //! position.
 
 pub mod delegate;
-pub mod route_delegation_to_peer;
-pub mod use_remote_provider;
 
 pub use delegate::DelegateTool;
-pub use route_delegation_to_peer::RouteDelegationToPeerTool;
-pub use use_remote_provider::UseRemoteProviderTool;
 
 use crate::tools::Tool;
 use std::sync::Arc;

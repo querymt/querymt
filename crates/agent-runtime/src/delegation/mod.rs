@@ -1,5 +1,7 @@
 // Delegation orchestration module
 mod core;
+#[cfg(any(test, feature = "test-support"))]
+pub use core::resolve_delegate_provider_node;
 pub mod member;
 pub mod root;
 pub mod roster;
@@ -18,12 +20,14 @@ pub use model_overrides::{
 pub use root::{RootParts, build_root, delegation_enabled};
 pub use summarizer::DelegationSummarizer;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
 pub(crate) mod handoff_tests;
 #[cfg(test)]
 mod member_tests;
-#[cfg(test)]
-pub(crate) mod root_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+pub mod root_tests;
 #[cfg(test)]
 mod startup_span_tests;
 #[cfg(test)]

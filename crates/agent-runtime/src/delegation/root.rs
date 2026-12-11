@@ -54,6 +54,9 @@ pub struct RootParts {
     /// The mesh that members built by delegation join, when the runtime has
     /// one (design D2: the mesh's contribution, built by the composition root).
     pub member_mesh: Option<Arc<dyn crate::extension::MemberMesh>>,
+    /// The extensions that members built by delegation are composed with
+    /// (the mesh's factories, which a member needs to join the mesh).
+    pub member_extensions: Option<crate::extension::MemberExtensions>,
     /// The routing of delegates that run on a peer: its table and tools. Used
     /// only when delegation is enabled.
     pub peer_routing: Option<crate::extension::PeerRouting>,
@@ -124,7 +127,8 @@ pub async fn build_root(
         parts.settings.clone(),
         storage.clone(),
         builder.event_fanout(),
-    );
+    )
+    .with_member_extensions(parts.member_extensions.clone());
     member_ctx.set_member_mesh(parts.member_mesh.clone());
     let roster = build_roster(member_ctx, &mut parts, enabled)?;
     let delegation = parts;

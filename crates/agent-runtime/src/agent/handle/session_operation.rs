@@ -15,7 +15,7 @@ pub(crate) enum SessionOperationSafety {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SessionOperation {
+pub enum SessionOperation {
     LegacyPrompt,
     SubmitInput {
         has_key: bool,
@@ -85,7 +85,7 @@ impl SessionOperation {
 
 /// Whether a request that failed through a replaced attachment is repeated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReplayRule {
+pub enum ReplayRule {
     /// Loads and reads: always repeated once on the replacement.
     Always,
     /// Operations: repeated when [`SessionOperation::can_retry_after_recovery`]
@@ -94,13 +94,13 @@ pub(crate) enum ReplayRule {
 }
 
 #[derive(Clone)]
-pub(crate) struct ResolvedSession {
-    pub(crate) session_ref: Arc<dyn SessionEndpoint>,
+pub struct ResolvedSession {
+    pub session_ref: Arc<dyn SessionEndpoint>,
     pub(crate) attachment_id: Option<u64>,
     /// The connection result of a remote attachment: how it was obtained and
     /// the durable bookmark. `None` for a local session.
     #[allow(dead_code, reason = "read by the mesh's remote load paths")]
-    pub(crate) connected: Option<ConnectedRemoteSession>,
+    pub connected: Option<ConnectedRemoteSession>,
 }
 
 impl ResolvedSession {
@@ -114,7 +114,7 @@ impl ResolvedSession {
 }
 
 #[derive(Debug)]
-pub(crate) enum SessionOperationError {
+pub enum SessionOperationError {
     NotFound {
         session_id: String,
     },
@@ -208,7 +208,7 @@ impl SessionOperationError {
         }
     }
 
-    pub(crate) fn into_acp_error(self) -> Error {
+    pub fn into_acp_error(self) -> Error {
         match self {
             Self::Connect(error) => error.to_acp_error(),
             Self::Failed(error) => Error::from(error),
@@ -286,7 +286,7 @@ impl LocalAgentHandle {
         matches!(self.remote_owner_bookmark(session_id).await, Ok(Some(_)))
     }
 
-    pub(crate) async fn session_ref_for_operation(
+    pub async fn session_ref_for_operation(
         &self,
         session_id: &str,
         operation: SessionOperation,
@@ -382,7 +382,7 @@ impl LocalAgentHandle {
     /// attachment is replaced once and `call` repeated once on the
     /// replacement if `replay` allows it. A second failure is returned. Returns
     /// the value and the attachment it was obtained through.
-    pub(crate) async fn with_remote_attachment<T, F, Fut>(
+    pub async fn with_remote_attachment<T, F, Fut>(
         &self,
         session_id: &str,
         operation: SessionOperation,
@@ -407,7 +407,7 @@ impl LocalAgentHandle {
     /// one on recovery. A replacement that runs out of time fails as a connect
     /// timeout.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn with_remote_attachment_until<T, F, Fut>(
+    pub async fn with_remote_attachment_until<T, F, Fut>(
         &self,
         session_id: &str,
         operation: SessionOperation,
@@ -552,7 +552,7 @@ impl LocalAgentHandle {
     /// callers are `SendAgent` methods under `#[async_trait]`, whose futures
     /// must be `Send`, and on stable Rust an `AsyncFnMut` bound cannot require
     /// that of the future it returns.
-    pub(crate) async fn execute_session_operation<T, F>(
+    pub async fn execute_session_operation<T, F>(
         &self,
         session_id: &str,
         operation: SessionOperation,
@@ -585,8 +585,9 @@ impl LocalAgentHandle {
     }
 }
 
-#[cfg(test)]
-pub(in crate::agent) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code, unused_imports)]
+pub mod tests {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::{SessionRuntime, ToolPolicy};
@@ -602,15 +603,23 @@ pub(in crate::agent) mod tests {
     use querymt_remote::{DeliveryCertainty, RemoteTransportFailureKind};
     use std::sync::Arc;
 
-    pub(in crate::agent) fn failure(
+    pub fn failure(
         kind: RemoteTransportFailureKind,
         delivery: DeliveryCertainty,
     ) -> RemoteTransportFailure {
         RemoteTransportFailure::new(kind, delivery, "test")
     }
 
-    pub(in crate::agent) async fn handle_with_real_storage()
+    pub async fn handle_with_real_storage()
     -> (LocalAgentHandle, Arc<SqliteStorage>, tempfile::TempDir) {
+        handle_with_real_storage_and(Vec::new()).await
+    }
+
+    /// Like [`handle_with_real_storage`], with the runtime composed with
+    /// `extensions` (the mesh's, in the mesh package's tests).
+    pub async fn handle_with_real_storage_and(
+        extensions: Vec<crate::extension::ExtensionFactory>,
+    ) -> (LocalAgentHandle, Arc<SqliteStorage>, tempfile::TempDir) {
         let provider = Arc::new(tokio::sync::Mutex::new(MockLlmProvider::new()));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -632,10 +641,11 @@ pub(in crate::agent) mod tests {
             .with_tool_policy(ToolPolicy::ProviderOnly)
             .build(),
         );
-        (LocalAgentHandle::from_config(config), storage, temp_dir)
+        let handle = LocalAgentHandle::from_config_with(config, extensions);
+        (handle, storage, temp_dir)
     }
 
-    pub(in crate::agent) fn bookmark(session_id: &str) -> RemoteSessionBookmark {
+    pub fn bookmark(session_id: &str) -> RemoteSessionBookmark {
         RemoteSessionBookmark {
             session_id: session_id.to_string(),
             node_id: "node-offline".to_string(),

@@ -43,6 +43,8 @@
 //! ```
 
 use clap::{ArgAction, ArgGroup, Parser};
+#[cfg(feature = "remote")]
+use querymt_agent::agent::remote::RemoteMeshExt as _;
 use querymt_agent::prelude::*;
 use querymt_agent::profiles::{
     DEFAULT_EMBEDDED_PROFILE_KEY, LocalProfileCatalog, ProfileCatalog, ProfileConfigKind,

@@ -319,7 +319,7 @@ pub struct UndoTestFixture {
     pub snapshot_base: TempDir,
     pub config_dir: TempDir,
     pub storage: Arc<SqliteStorage>,
-    pub(crate) handle: AgentHandle,
+    pub handle: AgentHandle,
     pub backend: GitSnapshotBackend,
     /// Workspace index handed to every session actor registered afterwards.
     workspace: Option<querymt_agent_index::WorkspaceHandle>,

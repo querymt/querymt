@@ -3,7 +3,7 @@ name = "querymt-agent-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Runtime layer of the querymt agent: agent handle, sessions, ACP, mesh, auth, config and middleware"
+description = "Runtime layer of the querymt agent: agent handle, sessions, ACP, auth, config and middleware"
 
 [lints]
 workspace = true
@@ -13,8 +13,6 @@ name = "querymt_agent_runtime"
 path = "src/lib.rs"
 
 [features]
-# Kameo remote actors, libp2p mesh and the QR/invite flows.
-remote = ["kameo/remote", "dep:libp2p", "querymt-remote/kameo-mesh", "querymt-remote/qr"]
 # OAuth token support (keyring) and rmcp's OAuth client.
 oauth = ["querymt-utils/oauth", "rmcp/auth"]
 # Dynamic provider plugin loading.
@@ -51,7 +49,6 @@ agent-client-protocol.workspace = true
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 kameo = "0.22"
 rmp-serde = "1.3"
-libp2p = { version = "0.56", optional = true, default-features = false }
 async-trait.workspace = true
 http.workspace = true
 anyhow.workspace = true

@@ -2,7 +2,7 @@ use crate::session::error::{SessionError, SessionResult};
 use crate::session::lifecycle::{SessionLifecycle, SessionLifecyclePatch};
 use crate::session::store::SessionStore;
 
-pub(crate) async fn read_stored_session_lifecycle(
+pub async fn read_stored_session_lifecycle(
     store: &dyn SessionStore,
     session_id: &str,
 ) -> SessionResult<SessionLifecycle> {
@@ -11,7 +11,7 @@ pub(crate) async fn read_stored_session_lifecycle(
     store.get_session_lifecycle(session_id).await
 }
 
-pub(crate) async fn patch_stored_session_lifecycle(
+pub async fn patch_stored_session_lifecycle(
     store: &dyn SessionStore,
     session_id: &str,
     patch: &SessionLifecyclePatch,

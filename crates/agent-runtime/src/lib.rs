@@ -38,14 +38,13 @@ pub mod template;
 
 /// Tools: the services-layer tools plus the agent-aware built-ins.
 #[allow(unused_imports)]
-pub(crate) mod tools {
+pub mod tools {
     pub use querymt_agent_services::tools::*;
 
     pub mod builtins {
         #[allow(unused_imports)]
         pub use crate::agent::builtin_tools::{
-            DelegateTool, RouteDelegationToPeerTool, UseRemoteProviderTool, all_builtin_tools,
-            builtin_tool_names,
+            DelegateTool, all_builtin_tools, builtin_tool_names,
         };
         pub use querymt_agent_services::tools::builtins::*;
     }
@@ -53,7 +52,7 @@ pub(crate) mod tools {
 
 /// Managed worktrees: the services layer (plus the SQLite registry in tests).
 #[allow(unused_imports)]
-pub(crate) mod worktree {
+pub mod worktree {
     #[cfg(any(test, feature = "test-support"))]
     pub use querymt_agent_services::worktree::test_support;
     pub use querymt_agent_services::worktree::*;

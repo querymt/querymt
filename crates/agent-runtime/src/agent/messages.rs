@@ -36,7 +36,7 @@ use typeshare::typeshare;
 /// Turn authority is mailbox-only; mesh ingress supplies it after decoding.
 pub struct Prompt {
     pub req: PromptRequest,
-    pub(crate) authority: TurnAuthority,
+    pub authority: TurnAuthority,
 }
 
 impl Prompt {
@@ -51,7 +51,7 @@ impl Prompt {
 /// Submit explicitly steered or queued input.
 pub struct SubmitSessionInput {
     pub input: SubmitInput,
-    pub(crate) authority: TurnAuthority,
+    pub authority: TurnAuthority,
 }
 
 impl SubmitSessionInput {
@@ -67,7 +67,7 @@ impl SubmitSessionInput {
 #[derive(Debug, Clone)]
 pub struct DiscardQueuedInput {
     pub input_id: String,
-    pub(crate) authority: TurnAuthority,
+    pub authority: TurnAuthority,
 }
 
 impl DiscardQueuedInput {
@@ -89,7 +89,7 @@ pub enum DiscardQueuedInputResult {
 
 /// Signal cancellation of the running prompt.
 pub struct Cancel {
-    pub(crate) authority: TurnAuthority,
+    pub authority: TurnAuthority,
 }
 
 #[allow(non_upper_case_globals)]
@@ -229,7 +229,7 @@ pub struct GetSessionLimits;
 
 /// Query the current runtime status for stop/resume orchestration.
 pub struct GetRuntimeStatus {
-    pub(crate) authority: TurnAuthority,
+    pub authority: TurnAuthority,
 }
 
 #[allow(non_upper_case_globals)]
@@ -399,12 +399,12 @@ pub struct EventStreamPage {
 }
 
 /// Upper bound on events in one [`EventStreamChunk`].
-pub(crate) const MAX_EVENT_STREAM_CHUNK_EVENTS: usize = 5_000;
+pub const MAX_EVENT_STREAM_CHUNK_EVENTS: usize = 5_000;
 
 /// Upper bound on the msgpack-encoded size of the events in one
 /// [`EventStreamChunk`]. A chunk always carries at least one event, so a single
 /// oversized event can exceed this and still make progress.
-pub(crate) const MAX_EVENT_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_EVENT_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 
 /// Retrieve one size-bounded chunk of the durable event stream, forward from a
 /// cursor or backward from a position (tail-first sync and older history).

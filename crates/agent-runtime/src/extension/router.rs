@@ -260,7 +260,7 @@ pub(super) struct Router {
     reports: Vec<ReportContribution>,
     clients: Arc<OnceLock<ClientNotifier>>,
     /// Handler calls by method name (tests only: `listed_method_is_served`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) reached: std::sync::Mutex<HashMap<String, usize>>,
 }
 
@@ -432,7 +432,7 @@ pub(super) async fn dispatch(
         return Err(Error::method_not_found());
     };
     let parsed = entry.call.parse(params)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         let mut reached = router.reached.lock().unwrap();
         *reached.entry(name.into()).or_default() += 1;

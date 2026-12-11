@@ -30,6 +30,8 @@ use kameo::actor::ActorRef;
 use parking_lot::Mutex as ParkingMutex;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};

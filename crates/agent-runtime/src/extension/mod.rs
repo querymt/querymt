@@ -160,6 +160,7 @@ mod model_selection;
 mod model_source;
 mod ports;
 mod provider_route;
+mod raw;
 mod report;
 mod router;
 mod runtime;
@@ -170,6 +171,7 @@ mod session_observer;
 mod session_placement;
 mod session_tools;
 mod stage;
+mod state;
 mod turn_principal;
 
 pub use builder::AgentRuntimeBuilder;
@@ -181,7 +183,7 @@ pub use endpoint_connect::{
 pub use endpoint_resolver::{
     AcpRemoteQuery, DeleteHold, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
 };
-pub use env::{ExtensionEnv, ExtensionFactory};
+pub use env::{ExtensionEnv, ExtensionFactory, MemberExtensions};
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;
@@ -196,6 +198,7 @@ pub use ports::{Ports, PortsMut};
 pub use provider_route::ProviderRoute;
 /// The glance of a session, which `EndpointResolver::remote_reference_glance` answers.
 pub use querymt_agent_protocol_types::session::reference::SessionGlance;
+pub use raw::{RawParams, RawReply};
 pub use report::ReportParts;
 pub use router::{
     CallCx, Method, MethodHandler, MethodRegistration, MethodScope, Notification, Notifier,
@@ -209,6 +212,7 @@ pub use session_placement::{
 };
 pub use session_tools::SessionTools;
 pub use stage::{Handles, Phase, StageCx};
+pub use state::RuntimeState;
 pub use turn_principal::{
     InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,
 };

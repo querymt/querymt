@@ -86,6 +86,19 @@ impl<E: fmt::Display> fmt::Display for LocalCallError<E> {
     }
 }
 
+impl<E> LocalCallError<E> {
+    /// The same failure with the handler's error mapped by `f`; the other
+    /// variants are kept as they are.
+    pub fn map_handler<F>(self, f: impl FnOnce(E) -> F) -> LocalCallError<F> {
+        match self {
+            Self::NotRunning => LocalCallError::NotRunning,
+            Self::NotDelivered => LocalCallError::NotDelivered,
+            Self::OutcomeUnknown(unknown) => LocalCallError::OutcomeUnknown(unknown),
+            Self::Handler(error) => LocalCallError::Handler(f(error)),
+        }
+    }
+}
+
 impl<E: fmt::Debug + fmt::Display> std::error::Error for LocalCallError<E> {}
 
 type ReplyOk<A, M> = <<A as Message<M>>::Reply as Reply>::Ok;
@@ -202,7 +215,7 @@ impl LocalSession {
     /// The handle of the session `session_id`, served by `actor`, whose events
     /// are published on `events`.
     #[must_use]
-    pub(crate) fn with_events(
+    pub fn with_events(
         session_id: impl Into<String>,
         actor: ActorRef<SessionActor>,
         events: Arc<querymt_agent_services::event_fanout::EventFanout>,

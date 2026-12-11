@@ -11,6 +11,10 @@
 #[cfg(all(test, feature = "remote"))]
 #[allow(clippy::module_inception)]
 mod session_actor_ref_remote_tests {
+    #[cfg(feature = "remote")]
+    use querymt_agent_mesh::RemoteMeshExt as _;
+    #[cfg(feature = "remote")]
+    use querymt_agent_mesh::SessionProviderMeshExt as _;
     use std::collections::HashMap;
 
     use kameo::actor::Spawn;
@@ -201,7 +205,9 @@ mod session_actor_ref_remote_tests {
             .with_tool_registry(tools)
             .build(),
         );
-        let fixture = TestAgent::new().await;
+        let fixture = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let local_control = fixture
             .storage
             .session_store()
@@ -680,7 +686,9 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("remote hello").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("remote hello").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session_ref, _local, host_config, session_id) =
             remote_session_ref_for_config("e11", host.config.clone(), "mock-model").await;
         let mut events = host_config.event_sink.fanout().subscribe();
@@ -752,7 +760,9 @@ mod session_actor_ref_remote_tests {
         mock.expect_chat().returning(move |_| reply());
         mock.expect_chat_with_tools()
             .returning(move |_, _| response());
-        let owner = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let owner = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session, actor, _, id) =
             remote_session_ref_for_config("autonomy", owner.config.clone(), "mock-model").await;
         let mesh = get_test_mesh().await;
@@ -764,7 +774,9 @@ mod session_actor_ref_remote_tests {
             })
             .await
             .unwrap();
-        let viewer = TestAgent::new().await;
+        let viewer = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let relay = EventRelayActor::spawn(EventRelayActor::new(
             viewer.config.event_sink.clone(),
             id.clone(),
@@ -836,7 +848,9 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("ordered reply").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("ordered reply").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (_session_ref, _local, _host_config, session_id) =
             remote_session_ref_for_config("e11b", host.config.clone(), "mock-model").await;
 
@@ -844,7 +858,9 @@ mod session_actor_ref_remote_tests {
         // through a durable remote bookmark; the prompt path attaches to the
         // host (session ref + event relay) exactly as in production.
         let mesh = get_test_mesh().await;
-        let alpha = TestAgent::new().await;
+        let alpha = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha.handle.set_mesh(mesh.clone());
         alpha
             .storage
@@ -884,14 +900,18 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("host reply").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("host reply").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session_ref, _local, _host_config, session_id) =
             remote_session_ref_for_config("e11c", host.config.clone(), "mock-model").await;
 
         // Alpha is the node the client talks to; it knows the session only as
         // a remote bookmark.
         let mesh = get_test_mesh().await;
-        let alpha = TestAgent::new().await;
+        let alpha = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha.handle.set_mesh(mesh.clone());
         alpha
             .storage
@@ -1028,14 +1048,18 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("child reply").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("child reply").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session_ref, _local, _host_config, child_id) =
             remote_session_ref_for_config("e11d", host.config.clone(), "mock-model").await;
 
         // The root node knows the child only as a remote session; attaching
         // subscribes it to the host's event relay.
         let mesh = get_test_mesh().await;
-        let root = TestAgent::new().await;
+        let root = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         root.handle.set_mesh(mesh.clone());
         let node_id = mesh.peer_id().to_string();
         root.storage
@@ -1301,7 +1325,9 @@ mod session_actor_ref_remote_tests {
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host(label).await;
         let run_id = seed_peer_run(&local).await;
-        let alpha = crate::test_utils::TestAgent::new().await;
+        let alpha = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha
             .handle
             .registry
@@ -1560,7 +1586,9 @@ mod session_actor_ref_remote_tests {
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15").await;
         let run_id = seed_peer_run(&local).await;
-        let alpha = crate::test_utils::TestAgent::new().await;
+        let alpha = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha
             .handle
             .registry
@@ -1667,7 +1695,9 @@ mod session_actor_ref_remote_tests {
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15b").await;
         let run_id = seed_peer_run(&local).await;
-        let alpha = crate::test_utils::TestAgent::new().await;
+        let alpha = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha
             .handle
             .registry
@@ -1782,7 +1812,9 @@ mod session_actor_ref_remote_tests {
             script: None,
             requires_script: false,
         });
-        let alpha = crate::test_utils::TestAgent::with_slash_command_registry(user).await;
+        let alpha = crate::test_utils::TestAgent::with_slash_command_registry(user)
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let names = |n: &crate::acp::protocol::SessionNotification| -> Vec<String> {
             serde_json::to_value(n).unwrap()["update"]["availableCommands"]
                 .as_array()

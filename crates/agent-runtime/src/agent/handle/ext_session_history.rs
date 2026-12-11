@@ -101,7 +101,7 @@ fn session_not_found(session_id: &str) -> Error {
     )
 }
 
-pub(crate) fn history_changed(session_id: &str) -> Error {
+pub fn history_changed(session_id: &str) -> Error {
     coded_error(
         -32602,
         "history_changed",
@@ -114,7 +114,7 @@ pub(crate) fn history_changed(session_id: &str) -> Error {
     clippy::needless_pass_by_value,
     reason = "generic over `ToString`; callers pass errors by value from `map_err`"
 )]
-pub(crate) fn internal(session_id: &str, message: impl ToString) -> Error {
+pub fn internal(session_id: &str, message: impl ToString) -> Error {
     Error::internal_error().data(serde_json::json!({
         "message": message.to_string(),
         "sessionId": session_id,
@@ -162,7 +162,7 @@ impl LocalAgentHandle {
         })
     }
 
-    pub(crate) async fn history_epoch_of(
+    pub async fn history_epoch_of(
         &self,
         session_id: &str,
         source: &HistorySource,

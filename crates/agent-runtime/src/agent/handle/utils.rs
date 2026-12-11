@@ -16,7 +16,7 @@ pub(super) fn format_prefixed_error_chain(prefix: &str, err: &anyhow::Error) -> 
 }
 
 /// Helper to build an `ExtResponse` from a serializable value.
-pub(super) fn ext_json_response<T: serde::Serialize>(
+pub fn ext_json_response<T: serde::Serialize>(
     value: &T,
 ) -> Result<ExtResponse, agent_client_protocol::Error> {
     let json = serde_json::to_string(value).map_err(|e| {

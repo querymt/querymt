@@ -8,9 +8,42 @@ use querymt_remote::MeshRuntimeHandle;
 #[cfg(feature = "remote")]
 use crate::config::{MeshTomlConfig, RemoteAgentConfig};
 
-pub use querymt_agent_runtime::api::mesh::{AgentMesh, MeshJoinOutcome, MeshSpec};
 #[cfg(feature = "remote")]
-pub use querymt_agent_runtime::api::mesh::{invite, runtime, runtime_config};
+pub use querymt_agent_mesh::api::mesh::{
+    AgentMesh, MeshJoinOutcome, MeshLeaveOutcome, MeshSpec, invite, runtime, runtime_config,
+};
+
+/// What the build without the mesh has of the mesh API: the same names, with
+/// nothing behind them.
+#[cfg(not(feature = "remote"))]
+mod without_mesh {
+    #[derive(Clone, Debug)]
+    pub enum MeshSpec {
+        Disabled,
+    }
+
+    #[derive(Clone, Debug, Default)]
+    pub struct AgentMesh;
+
+    #[derive(Clone, Debug, Default)]
+    pub struct MeshJoinOutcome {
+        pub mesh_id: String,
+        pub mesh_name: Option<String>,
+        pub inviter_peer_id: String,
+        pub already_joined: bool,
+    }
+
+    /// What leaving a joined mesh changed.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct MeshLeaveOutcome {
+        pub left: bool,
+        pub unconfirmed: bool,
+        pub forgotten_peers: Vec<String>,
+        pub failed_peers: Vec<String>,
+    }
+}
+#[cfg(not(feature = "remote"))]
+pub use without_mesh::{AgentMesh, MeshJoinOutcome, MeshLeaveOutcome, MeshSpec};
 
 pub mod types {
     pub use super::{AgentMesh, Mesh, MeshJoinOutcome, MeshRuntime, MeshSpec};

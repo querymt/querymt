@@ -146,7 +146,7 @@ pub(crate) fn model_config_option(
 
 /// Register through the shared boundary so local, profile and remote sessions
 /// all evict stopped actors without keeping either actor or registry alive.
-pub(crate) async fn register_prepared_session(
+pub async fn register_prepared_session(
     registry: &Arc<tokio::sync::Mutex<SessionRegistry>>,
     prepared: &crate::agent::session_materializer::PreparedSession,
 ) -> Arc<dyn SessionEndpoint> {
@@ -172,7 +172,7 @@ pub(crate) async fn register_prepared_session(
 }
 
 /// Wait out graceful draining outside the registry lock before replacing an actor.
-pub(crate) async fn live_session(
+pub async fn live_session(
     registry: &tokio::sync::Mutex<SessionRegistry>,
     session_id: &str,
 ) -> Option<Arc<dyn SessionEndpoint>> {
@@ -201,10 +201,10 @@ pub struct SessionMaterialization {
 /// handle: the registry calls them, the handle fills the list when it installs
 /// its extensions (before any session exists).
 #[derive(Clone, Default)]
-pub(crate) struct SessionObservers(Arc<parking_lot::RwLock<Vec<Arc<dyn SessionObserver>>>>);
+pub struct SessionObservers(Arc<parking_lot::RwLock<Vec<Arc<dyn SessionObserver>>>>);
 
 impl SessionObservers {
-    pub(crate) fn extend(&self, observers: &[Arc<dyn SessionObserver>]) {
+    pub fn extend(&self, observers: &[Arc<dyn SessionObserver>]) {
         self.0.write().extend(observers.iter().cloned());
     }
 
@@ -245,7 +245,7 @@ impl SessionRegistry {
     }
 
     /// The list of observers this registry calls.
-    pub(crate) fn observers(&self) -> SessionObservers {
+    pub fn observers(&self) -> SessionObservers {
         self.observers.clone()
     }
 
@@ -255,7 +255,7 @@ impl SessionRegistry {
         dead_code,
         reason = "only the mesh's test fixtures serve local sessions"
     )]
-    pub(crate) fn local_sessions(&self) -> impl Iterator<Item = &LocalSession> {
+    pub fn local_sessions(&self) -> impl Iterator<Item = &LocalSession> {
         self.local_sessions.values()
     }
 
@@ -344,7 +344,7 @@ impl SessionRegistry {
         self.local_actor_refs.get(session_id)
     }
 
-    pub(crate) fn remove_local_if_same_actor(
+    pub fn remove_local_if_same_actor(
         &mut self,
         session_id: &str,
         id: kameo::actor::ActorId,
@@ -465,8 +465,9 @@ impl SessionRegistry {
 //  Tests
 // ══════════════════════════════════════════════════════════════════════════
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code, unused_imports)]
+pub mod tests {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::ToolPolicy;
@@ -484,13 +485,13 @@ pub(crate) mod tests {
 
     // ── Fixture ──────────────────────────────────────────────────────────────
 
-    pub(crate) struct RegistryFixture {
-        pub(crate) registry: SessionRegistry,
+    pub struct RegistryFixture {
+        pub registry: SessionRegistry,
         _temp_dir: tempfile::TempDir,
     }
 
     impl RegistryFixture {
-        pub(crate) async fn new() -> Self {
+        pub async fn new() -> Self {
             let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
             let shared = SharedLlmProvider {
                 inner: provider.clone(),
@@ -538,7 +539,7 @@ pub(crate) mod tests {
             }
         }
 
-        pub(crate) fn spawn_actor(&self) -> kameo::actor::ActorRef<SessionActor> {
+        pub fn spawn_actor(&self) -> kameo::actor::ActorRef<SessionActor> {
             let runtime = crate::agent::core::SessionRuntime::new(
                 None,
                 HashMap::new(),

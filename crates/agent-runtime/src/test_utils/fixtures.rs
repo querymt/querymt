@@ -56,6 +56,17 @@ impl TestAgent {
         }
     }
 
+    /// This agent with a runtime composed with `extensions` (the mesh's, for
+    /// the tests of a runtime that joins a mesh).
+    #[must_use]
+    pub fn with_extensions(mut self, extensions: Vec<crate::extension::ExtensionFactory>) -> Self {
+        self.handle = Arc::new(AgentHandle::from_config_with(
+            self.config.clone(),
+            extensions,
+        ));
+        self
+    }
+
     /// This agent with a runtime that has no extensions installed, for tests
     /// that install a composition of their own.
     #[cfg(test)]
@@ -80,6 +91,11 @@ impl TestAgent {
     pub(crate) async fn turn(&self) -> (TurnEnv, Turn) {
         self.turn_with_mcp(crate::agent::core::McpToolState::empty())
             .await
+    }
+
+    /// The id of the session of a new turn (see [`Self::turn`]).
+    pub async fn new_turn_session_id(&self) -> String {
+        self.turn().await.0.session_id
     }
 
     /// Like [`Self::turn`], with the given live MCP tool state.

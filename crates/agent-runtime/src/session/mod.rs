@@ -3,7 +3,7 @@ pub use querymt_agent_core::session::{
     domain, domain_schedule, error, lifecycle, location, projection, ranges, repository, store,
 };
 
-pub(crate) mod local_copy;
+pub mod local_copy;
 pub mod provider;
 pub mod provider_config;
 pub mod recipes;
@@ -69,7 +69,7 @@ pub use repository::ScheduleRepository;
 
 // Projection stores
 pub use querymt_agent_services::session::{history_window, remote_sync, turns};
-pub(crate) mod config_projection;
+pub mod config_projection;
 pub mod load_snapshot;
 
 pub use load_snapshot::{

@@ -362,8 +362,8 @@ impl ModelInventory {
 
     /// Marks a remote refresh as running, so a test can read the snapshot
     /// while nothing replaces it.
-    #[cfg(test)]
-    pub(crate) async fn hold_remote_refresh_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn hold_remote_refresh_for_test(&self) {
         self.inner.refresh_state.lock().await.remote_refreshing = true;
     }
 
@@ -806,8 +806,9 @@ impl ModelInventory {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod catalog_fixture {
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code, unused_imports)]
+pub mod catalog_fixture {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::session::sqlite_storage::SqliteStorage;
@@ -821,14 +822,14 @@ pub(crate) mod catalog_fixture {
 
     type ListingGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
-    pub(crate) struct CatalogFixture {
+    pub struct CatalogFixture {
         models: parking_lot::Mutex<Vec<String>>,
         next_listing_gate: parking_lot::Mutex<Option<ListingGate>>,
         listing_error: parking_lot::Mutex<Option<String>>,
     }
 
     impl CatalogFixture {
-        pub(crate) async fn config() -> (Arc<AgentConfig>, Arc<Self>, tempfile::TempDir) {
+        pub async fn config() -> (Arc<AgentConfig>, Arc<Self>, tempfile::TempDir) {
             let (plugins, dir) = empty_plugin_registry().unwrap();
             let fixture = Arc::new(Self {
                 models: parking_lot::Mutex::new(vec!["old-model".into()]),
@@ -846,7 +847,7 @@ pub(crate) mod catalog_fixture {
             (Arc::new(config), fixture, dir)
         }
 
-        pub(crate) fn set_models(&self, models: &[&str]) {
+        pub fn set_models(&self, models: &[&str]) {
             *self.models.lock() = models.iter().map(|model| (*model).into()).collect();
         }
 

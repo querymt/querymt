@@ -21,6 +21,8 @@ use axum::{
     body::Body,
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
 };
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -114,7 +116,9 @@ async fn plain_websocket_connections_share_the_mesh_access_contract() {
         response["result"].clone()
     }
 
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(querymt_agent_mesh::extension::factories());
     let mesh = bootstrap_mesh_runtime(&MeshRuntimeConfig {
         enabled: true,
         lan: Some(LanMeshConfig {

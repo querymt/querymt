@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 
 #[test]
 fn legacy_capabilities_fixture_has_no_recovery_contract() {

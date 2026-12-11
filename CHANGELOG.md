@@ -42,6 +42,20 @@
   request after shutdown (a peer's schedule change, for example) is refused as
   "scheduler unavailable" and no longer starts a new scheduler. The mesh still
   stops after delegation.
+- **BREAKING (log targets): the mesh logs under `querymt_agent_mesh`.** The
+  mesh moved to the package `querymt-agent-mesh`, so its log and tracing
+  targets start with `querymt_agent_mesh::` (for example
+  `querymt_agent_mesh::node_manager`) and not `querymt_agent_runtime::agent::remote`.
+  A bare `querymt_agent=debug` filter still matches them; a filter written
+  against `querymt_agent_runtime::agent::remote` (or the `control::mesh`,
+  `control::remote` and `api::mesh` paths) no longer does. The `querymt-agent`
+  crate keeps the re-exports `querymt_agent::agent::remote` and
+  `querymt_agent::mesh`.
+- **BREAKING (Cargo feature): `querymt-agent-runtime` has no `remote` feature.**
+  The mesh is the extension package `querymt-agent-mesh`, which `querymt-agent`
+  adds with its own `remote` feature (and `remote-metrics`); the runtime no
+  longer depends on `libp2p` and is built without a mesh. A build that named
+  `querymt-agent-runtime/remote` enables `querymt-agent/remote` instead.
 - **BREAKING (log targets): the scheduler logs under
   `querymt_agent_scheduler`.** The scheduler moved to the package
   `querymt-agent-scheduler`, so its log and tracing targets start with

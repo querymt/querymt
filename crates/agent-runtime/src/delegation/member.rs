@@ -392,7 +392,7 @@ impl DelegateBuildParams {
 /// What every member of one runtime shares: the settings above, the
 /// delegation settings, the storage, the event stream and the mesh. Owned by
 /// the roster, so a member cannot be built on a different event stream.
-pub(crate) struct MemberContext {
+pub struct MemberContext {
     pub params: DelegateBuildParams,
     pub settings: DelegationSettings,
     pub storage: Arc<dyn StorageBackend>,
@@ -401,6 +401,9 @@ pub(crate) struct MemberContext {
     /// joins a mesh, so a member built later (on first use, or added at
     /// runtime) joins it too.
     member_mesh: parking_lot::Mutex<Option<Arc<dyn crate::extension::MemberMesh>>>,
+    /// The extensions every member is composed with besides the built-in
+    /// ones (the mesh's, listed by the composition root).
+    member_extensions: Option<crate::extension::MemberExtensions>,
 }
 
 impl MemberContext {
@@ -416,10 +419,29 @@ impl MemberContext {
             storage,
             event_fanout,
             member_mesh: parking_lot::Mutex::new(None),
+            member_extensions: None,
         }
     }
 
-    pub(crate) fn set_member_mesh(&self, mesh: Option<Arc<dyn crate::extension::MemberMesh>>) {
+    /// Composes every member built from now on with the extensions `make`
+    /// lists.
+    pub(crate) fn with_member_extensions(
+        mut self,
+        make: Option<crate::extension::MemberExtensions>,
+    ) -> Self {
+        self.member_extensions = make;
+        self
+    }
+
+    /// The factories of the extensions of a member that is about to be built.
+    pub(crate) fn member_extension_factories(&self) -> Vec<crate::extension::ExtensionFactory> {
+        self.member_extensions
+            .as_ref()
+            .map(|make| make())
+            .unwrap_or_default()
+    }
+
+    pub fn set_member_mesh(&self, mesh: Option<Arc<dyn crate::extension::MemberMesh>>) {
         *self.member_mesh.lock() = mesh;
     }
 
@@ -504,9 +526,10 @@ pub(crate) fn build_local_member(
     if spec.scope == RuntimeScope::Inherit {
         b = inherit_runtime(b, spec, ctx)?;
     }
-    let handle = Arc::new(crate::agent::LocalAgentHandle::from_config(Arc::new(
-        b.build(),
-    )));
+    let handle = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
+        Arc::new(b.build()),
+        ctx.member_extension_factories(),
+    ));
     handle.config.bind_owner_host(&handle);
     if let Some(mesh) = ctx.member_mesh() {
         mesh.join(&handle);

@@ -1109,7 +1109,7 @@ impl From<crate::session::projection::SessionGroup> for SessionGroup {
     }
 }
 
-pub(crate) fn insert_acp_lifecycle_meta(meta: &mut Meta, lifecycle: &SessionLifecycle) {
+pub fn insert_acp_lifecycle_meta(meta: &mut Meta, lifecycle: &SessionLifecycle) {
     let namespace = meta
         .entry("querymt")
         .or_insert_with(|| serde_json::json!({}));
@@ -1252,7 +1252,7 @@ impl From<SessionListItem> for SessionSummary {
     }
 }
 
-pub(crate) fn normalize_group_cwd(cwd: String) -> String {
+pub fn normalize_group_cwd(cwd: String) -> String {
     let path = std::path::Path::new(&cwd);
     if path.is_absolute() {
         path.components().collect::<PathBuf>().display().to_string()

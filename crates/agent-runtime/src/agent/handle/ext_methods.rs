@@ -16,58 +16,8 @@
 use super::*;
 use crate::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, HostedSession, InstallError,
-    InstalledExtensions, Method, SessionHost,
+    InstalledExtensions, Method, RawParams, RawReply, RuntimeState, SessionHost,
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::value::RawValue;
-
-/// The parameters of a call, as text, and the session they name.
-pub(crate) struct RawParams {
-    raw: Box<RawValue>,
-    session: Option<String>,
-}
-
-impl RawParams {
-    fn session_id(&self) -> &str {
-        self.session.as_deref().unwrap_or("")
-    }
-
-    fn into_request(self, method: &'static str) -> ExtRequest {
-        ExtRequest::new(method, Arc::from(self.raw))
-    }
-}
-
-impl<'de> Deserialize<'de> for RawParams {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = Box::<RawValue>::deserialize(deserializer)?;
-        // What `acp/shared.rs` `querymt_session_id_from_request` read.
-        let session = serde_json::from_str::<serde_json::Value>(raw.get())
-            .ok()
-            .and_then(|params| {
-                params
-                    .get("session_id")
-                    .or_else(|| params.get("sessionId"))
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            });
-        Ok(Self { raw, session })
-    }
-}
-
-/// The text a handler answered.
-pub(crate) struct RawReply(Arc<RawValue>);
-
-impl Serialize for RawReply {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
-    }
-}
-
-impl From<ExtResponse> for RawReply {
-    fn from(response: ExtResponse) -> Self {
-        Self(response.0)
-    }
-}
 
 /// The state of the extensions that own some: the extension values, shared
 /// with the handle (see `LocalAgentHandle::feature_state`).
@@ -75,66 +25,27 @@ pub(crate) struct FeatureState {
     pub(crate) auth: Arc<super::ext_auth::Auth>,
     pub(crate) models: Arc<super::ext_models::Models>,
     pub(crate) recipes: Arc<super::ext_recipes::Recipes>,
-    /// The mesh extension: it keeps the set of local sessions that the
-    /// registry tells it of and publishes them on the mesh.
-    #[cfg(feature = "remote")]
-    pub(crate) mesh: Arc<Mesh>,
+    /// What extensions that the composition root adds keep in the runtime
+    /// (the mesh's state, its shutdown hook).
+    pub(crate) state: Arc<RuntimeState>,
 }
 
 impl FeatureState {
     pub(crate) fn new(
         model_inventory: crate::model_inventory::ModelInventory,
         oauth_service: crate::auth::service::OAuthService,
-        config: &crate::agent::agent_config::AgentConfig,
     ) -> Self {
-        #[cfg(not(feature = "remote"))]
-        let _ = config;
-        #[cfg(feature = "remote")]
-        let mesh = Arc::new(Mesh::new(config));
-        // The inventory lists the models of the peers through the port.
-        #[cfg(feature = "remote")]
-        model_inventory.add_source(mesh.models().clone());
         Self {
             auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
             models: Arc::new(super::ext_models::Models::new(model_inventory)),
             recipes: Arc::new(super::ext_recipes::Recipes::new()),
-            #[cfg(feature = "remote")]
-            mesh,
+            state: Arc::default(),
         }
-    }
-
-    /// The mesh as the resolver of sessions on other nodes, for extensions
-    /// that wait for one (a peer's schedule). A build without the mesh has
-    /// nothing to ask.
-    pub(crate) fn endpoints(&self) -> Option<Arc<dyn crate::extension::EndpointResolver>> {
-        #[cfg(feature = "remote")]
-        {
-            Some(self.mesh.endpoints().clone())
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            None
-        }
-    }
-
-    /// Starts what the extensions of the runtime keep running by themselves
-    /// (the task that marks attachments unverified after a lost connection).
-    pub(crate) fn runtime_created(
-        &self,
-        registry: &Arc<Mutex<crate::agent::session_registry::SessionRegistry>>,
-    ) {
-        #[cfg(feature = "remote")]
-        self.mesh.remote().spawn_disconnect_task(registry.clone());
-        #[cfg(not(feature = "remote"))]
-        let _ = registry;
     }
 
     /// The runtime shut down: its extensions release what they hold.
     pub(crate) fn runtime_shutdown(&self, handle: &LocalAgentHandle) {
-        #[cfg(feature = "remote")]
-        handle.clear_mesh();
-        #[cfg(not(feature = "remote"))]
-        let _ = handle;
+        self.state.run_shutdown(handle);
     }
 }
 
@@ -565,285 +476,6 @@ impl Extension for Worktree {
     }
 }
 
-// Registered only with the mesh feature (3.6); without it: method-not-found.
-#[cfg(feature = "remote")]
-mod mesh_ext {
-    use super::*;
-    use crate::agent::remote::session_exports::ExportedSessions;
-
-    announced!(
-        MeshNodesChanged,
-        crate::acp::shared::QMT_NOTIFICATION_MESH_NODES_CHANGED
-    );
-    announced!(MeshJoined, crate::acp::shared::QMT_NOTIFICATION_MESH_JOINED);
-    announced!(MeshLeft, crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT);
-    announced!(
-        MeshPeerExpired,
-        crate::acp::shared::QMT_NOTIFICATION_MESH_PEER_EXPIRED
-    );
-    announced!(
-        MeshPeerAccessChanged,
-        crate::acp::shared::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED
-    );
-
-    // ── mesh ──────────────────────────────────────────────────────────────────
-
-    /// The mesh extension: its methods, and the `EndpointResolver` that says
-    /// whether a mesh is active.
-    pub(crate) struct Mesh {
-        endpoints: Arc<crate::agent::remote::endpoints::MeshEndpoints>,
-        /// The local sessions of the runtime and what is published of them.
-        exports: Arc<ExportedSessions>,
-        /// What the mesh keeps about sessions hosted on other nodes: their
-        /// attachments, the connect gates and cooldowns, the node cache.
-        remote: Arc<crate::agent::remote::attachments::RemoteState>,
-        /// The route to providers on other nodes, which the provider shares
-        /// with its clones.
-        route: Option<Arc<dyn crate::extension::ProviderRoute>>,
-        /// The models of the peers, which the model inventory asks.
-        models: Arc<crate::agent::remote::model_source::MeshModelSource>,
-    }
-
-    impl Mesh {
-        const ID: ExtensionId = ExtensionId::new("mesh");
-
-        pub(crate) fn new(config: &crate::agent::agent_config::AgentConfig) -> Self {
-            let mesh = config.provider.mesh_state().mesh.clone();
-            Self {
-                endpoints: Arc::new(crate::agent::remote::endpoints::MeshEndpoints::new(mesh)),
-                exports: Arc::default(),
-                remote: Arc::default(),
-                route: config.provider.provider_route(),
-                models: Arc::default(),
-            }
-        }
-
-        /// The resolver of sessions on other nodes.
-        pub(crate) fn endpoints(&self) -> &Arc<crate::agent::remote::endpoints::MeshEndpoints> {
-            &self.endpoints
-        }
-
-        /// The models of the peers.
-        pub(crate) fn models(&self) -> &Arc<crate::agent::remote::model_source::MeshModelSource> {
-            &self.models
-        }
-
-        /// The state about sessions hosted on other nodes.
-        pub(crate) fn remote(&self) -> &Arc<crate::agent::remote::attachments::RemoteState> {
-            &self.remote
-        }
-
-        /// The sessions this node serves on its mesh.
-        pub(crate) fn exports(&self) -> &Arc<ExportedSessions> {
-            &self.exports
-        }
-    }
-
-    served!(
-        Mesh,
-        MeshStatus,
-        "querymt/mesh/status",
-        serve_mesh_status,
-        |h, req| h.handle_ext_mesh_status()
-    );
-    served!(
-        Mesh,
-        MeshJoin,
-        "querymt/mesh/join",
-        serve_mesh_join,
-        |h, req| h.handle_ext_mesh_join(req)
-    );
-    served!(
-        Mesh,
-        MeshInspectInvite,
-        "querymt/mesh/inspectInvite",
-        serve_mesh_inspect_invite,
-        |h, req| h.handle_ext_mesh_inspect_invite(req)
-    );
-    served!(
-        Mesh,
-        MeshLeave,
-        "querymt/mesh/leave",
-        serve_mesh_leave,
-        |h, req| h.handle_ext_mesh_leave(req)
-    );
-    served!(
-        Mesh,
-        MeshNodes,
-        "querymt/mesh/nodes",
-        serve_mesh_nodes,
-        |h, req| h.handle_ext_mesh_nodes()
-    );
-    served!(
-        Mesh,
-        MeshCreateInvite,
-        "querymt/mesh/createInvite",
-        serve_mesh_create_invite,
-        |h, req| h.handle_ext_mesh_create_invite(req)
-    );
-    served!(
-        Mesh,
-        MeshListInvites,
-        "querymt/mesh/listInvites",
-        serve_mesh_list_invites,
-        |h, req| h.handle_ext_mesh_list_invites()
-    );
-    served!(
-        Mesh,
-        MeshRevokeInvite,
-        "querymt/mesh/revokeInvite",
-        serve_mesh_revoke_invite,
-        |h, req| h.handle_ext_mesh_revoke_invite(req)
-    );
-
-    /// A mesh access method: one type per name, all served by `handle_ext_mesh_access`.
-    macro_rules! access_methods {
-        ($( $method:ident, $serve:ident => $name:expr ),+ $(,)?) => {
-            $( served!(Mesh, $method, $name, $serve, |h, req| h.handle_ext_mesh_access(req)); )+
-        };
-    }
-
-    access_methods!(
-        MeshProviderAccountUsage, serve_mesh_provider_account_usage => "querymt/mesh/providerAccountUsage",
-        MeshGetPeerAccess, serve_mesh_get_peer_access => "querymt/mesh/getPeerAccess",
-        MeshSetPeerAccess, serve_mesh_set_peer_access => "querymt/mesh/setPeerAccess",
-        MeshClearPeerAccess, serve_mesh_clear_peer_access => "querymt/mesh/clearPeerAccess",
-        MeshSetPeerQuota, serve_mesh_set_peer_quota => "querymt/mesh/setPeerQuota",
-        MeshResetPeerQuota, serve_mesh_reset_peer_quota => "querymt/mesh/resetPeerQuota",
-    );
-
-    impl Extension for Mesh {
-        fn id(&self) -> ExtensionId {
-            Self::ID
-        }
-
-        fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-            b.ports().endpoint_resolver(self.endpoints.clone())?;
-            if let Some(route) = self.route.clone() {
-                b.ports().provider_route(route)?;
-            }
-            b.ports().session_observer(self.exports.clone());
-            b.ports().model_source(self.models.clone());
-            b.method::<MeshStatus, _, _>(&self, serve_mesh_status)
-                .when(always);
-            b.method::<MeshJoin, _, _>(&self, serve_mesh_join)
-                .when(always);
-            b.method::<MeshInspectInvite, _, _>(&self, serve_mesh_inspect_invite)
-                .when(always);
-            b.method::<MeshLeave, _, _>(&self, serve_mesh_leave)
-                .when(always);
-            b.method::<MeshNodes, _, _>(&self, serve_mesh_nodes)
-                .when(always);
-            b.method::<MeshCreateInvite, _, _>(&self, serve_mesh_create_invite)
-                .when(always);
-            b.method::<MeshListInvites, _, _>(&self, serve_mesh_list_invites)
-                .when(always);
-            b.method::<MeshRevokeInvite, _, _>(&self, serve_mesh_revoke_invite)
-                .when(always);
-            // Listed while the runtime has a mesh access store.
-            let access = LocalAgentHandle::has_mesh_access_store;
-            b.method::<MeshProviderAccountUsage, _, _>(&self, serve_mesh_provider_account_usage)
-                .when(access);
-            b.method::<MeshGetPeerAccess, _, _>(&self, serve_mesh_get_peer_access)
-                .when(access);
-            b.method::<MeshSetPeerAccess, _, _>(&self, serve_mesh_set_peer_access)
-                .when(access);
-            b.method::<MeshClearPeerAccess, _, _>(&self, serve_mesh_clear_peer_access)
-                .when(access);
-            b.method::<MeshSetPeerQuota, _, _>(&self, serve_mesh_set_peer_quota)
-                .when(access);
-            b.method::<MeshResetPeerQuota, _, _>(&self, serve_mesh_reset_peer_quota)
-                .when(access);
-            let _ = b.notification::<MeshNodesChanged>();
-            let _ = b.notification::<MeshJoined>();
-            let _ = b.notification::<MeshLeft>();
-            let _ = b.notification::<MeshPeerExpired>();
-            let _ = b.notification_when::<MeshPeerAccessChanged>(access);
-            b.report(|parts, rt| {
-                let mesh = rt.mesh();
-                let mesh_enabled = mesh.is_some();
-                if let Some(mesh) = mesh.as_ref() {
-                    parts.agent.kind = "mesh".to_string();
-                    parts.transport.mesh_transport = match mesh.transport_mode() {
-                        crate::agent::remote::MeshTransportMode::Lan => "lan",
-                        crate::agent::remote::MeshTransportMode::Iroh => "iroh",
-                        crate::agent::remote::MeshTransportMode::Composite => "multi",
-                    }
-                    .to_string();
-                    parts.features.mesh_invites =
-                        mesh.invite_store().is_some() && mesh.is_iroh_transport_internal();
-                }
-                parts.transport.mesh = mesh_enabled;
-                parts.features.mesh = mesh_enabled;
-                parts.features.mesh_leave_forget = mesh_enabled;
-                if rt.has_mesh_access_store() {
-                    parts.mesh_access_version = Some(1);
-                }
-            });
-            Ok(())
-        }
-    }
-
-    // ── remote sessions ───────────────────────────────────────────────────────
-
-    extension_value!(RemoteSessions, "remote_sessions");
-
-    served!(
-        RemoteSessions,
-        RemoteSessionsList,
-        "querymt/remote/sessions",
-        serve_remote_sessions,
-        |h, req| h.handle_ext_remote_sessions(req)
-    );
-    served!(
-        RemoteSessions,
-        RemoteCreateSession,
-        "querymt/remote/createSession",
-        serve_remote_create_session,
-        |h, req| h.handle_ext_remote_create_session(req)
-    );
-    served!(
-        RemoteSessions,
-        RemoteAttachSession,
-        "querymt/remote/attachSession",
-        serve_remote_attach_session,
-        |h, req| h.handle_ext_remote_attach_session(req)
-    );
-    served!(
-        RemoteSessions,
-        RemoteDismissSession,
-        "querymt/remote/dismissSession",
-        serve_remote_dismiss_session,
-        |h, req| h.handle_ext_remote_dismiss_session(req)
-    );
-
-    impl Extension for RemoteSessions {
-        fn id(&self) -> ExtensionId {
-            Self::ID
-        }
-
-        fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-            b.method::<RemoteSessionsList, _, _>(&self, serve_remote_sessions)
-                .when(always);
-            b.method::<RemoteCreateSession, _, _>(&self, serve_remote_create_session)
-                .when(always);
-            // The session a connection attaches: the transport attaches it after
-            // the call. The handler installs the attachment on the connection's
-            // runtime.
-            b.method::<RemoteAttachSession, _, _>(&self, serve_remote_attach_session)
-                .when(always)
-                .session_scoped(|p| p.session_id());
-            b.method::<RemoteDismissSession, _, _>(&self, serve_remote_dismiss_session)
-                .when(always);
-            b.report(|parts, _| parts.features.remote_sessions = true);
-            Ok(())
-        }
-    }
-}
-
-#[cfg(feature = "remote")]
-pub(crate) use mesh_ext::{Mesh, RemoteSessions};
-
 // ── roster ────────────────────────────────────────────────────────────────
 
 extension_value!(Roster, "roster");
@@ -1126,15 +758,8 @@ impl LocalAgentHandle {
             registry: registry.clone(),
             config: config.clone(),
         });
-        #[allow(unused_mut)]
         let mut installs: Vec<Arc<dyn Extension>> =
             vec![Arc::new(Core), Arc::new(Sessions), Arc::new(Worktree)];
-        // Without the mesh feature the mesh is not part of the composition.
-        #[cfg(feature = "remote")]
-        installs.extend([
-            state.mesh.clone() as Arc<dyn Extension>,
-            Arc::new(RemoteSessions),
-        ]);
         installs.extend([
             state.auth.clone() as Arc<dyn Extension>,
             state.models.clone(),
@@ -1180,6 +805,7 @@ mod tests {
     use super::*;
     use crate::send_agent::SendAgent;
     use crate::test_utils::TestAgent;
+    use serde_json::value::RawValue;
 
     async fn call(agent: &TestAgent, method: &str) -> Result<serde_json::Value, Error> {
         let params = RawValue::from_string("{}".into()).unwrap();

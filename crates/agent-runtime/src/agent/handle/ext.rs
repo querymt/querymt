@@ -12,7 +12,7 @@ impl LocalAgentHandle {
     /// unoptimized build gave a single `match` over awaited handlers one
     /// stack slot per arm (673 KiB), which overflowed 2 MiB threads on the
     /// remote attach path.
-    pub(super) fn handle_ext_method(&self, req: ExtRequest) -> ExtHandlerFuture<'_> {
+    pub fn handle_ext_method(&self, req: ExtRequest) -> ExtHandlerFuture<'_> {
         Box::pin(async move {
             let value = self
                 .call_extension_method(

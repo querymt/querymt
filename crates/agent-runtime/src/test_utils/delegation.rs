@@ -271,6 +271,34 @@ pub struct TestHarness {
 }
 
 impl TestHarness {
+    /// The id of the harness's parent session.
+    pub fn parent_session_id(&self) -> &str {
+        &self.env.session_id
+    }
+
+    /// Records a shared-workspace delegation of the parent session to
+    /// `agent`, stored with the origin of `authority`.
+    pub async fn record_shared_delegation(
+        &self,
+        agent: &str,
+        objective: &str,
+        authority: &crate::agent::session_actor::TurnAuthority,
+    ) -> crate::session::domain::Delegation {
+        self.turn
+            .state
+            .record_delegation(
+                agent.into(),
+                objective.into(),
+                None,
+                None,
+                None,
+                crate::worktree::DelegationIsolation::Shared,
+                authority.stored_origin(),
+            )
+            .await
+            .unwrap()
+    }
+
     pub async fn new(history: Vec<AgentMessage>, behavior: DelegateBehavior) -> Self {
         Self::new_with_delegate_reasoning(history, behavior, None).await
     }

@@ -93,7 +93,7 @@ pub fn cursor_from_events(events: &[AgentEvent]) -> StreamCursor {
 
 /// Message ids of the prompts (`PromptReceived` with an id) among `events`,
 /// in event order, without duplicates.
-pub(crate) fn prompt_message_ids(events: &[AgentEvent]) -> Vec<String> {
+pub fn prompt_message_ids(events: &[AgentEvent]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for event in events {
         if let querymt_agent_core::events::AgentEventKind::PromptReceived {
@@ -153,7 +153,7 @@ pub async fn load_session_snapshot_windowed(
 
 /// [`load_session_snapshot_windowed`] for a caller that already read the
 /// session's remote bookmark (`None` for a local session).
-pub(crate) async fn load_session_snapshot_with_bookmark(
+pub async fn load_session_snapshot_with_bookmark(
     agent: &LocalAgentHandle,
     view_store: Arc<dyn ViewStore>,
     session_id: &str,

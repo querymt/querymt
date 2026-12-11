@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 /// What [`remove_stored_copy`] removes besides the remote bookmark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StoredCopy {
+pub enum StoredCopy {
     /// Only the bookmark, and with it the relayed copy unless a local
     /// session has the id (dismissal).
     Bookmark,
@@ -31,7 +31,7 @@ pub(crate) enum StoredCopy {
 /// copy it asked to delete is gone; `SessionNotFound` when nothing was stored.
 /// Superseding the sync state under the lock also stops every live append
 /// through an older attachment (see `EventSink::emit_durable_from_source_current`).
-pub(crate) async fn remove_stored_copy(
+pub async fn remove_stored_copy(
     event_sink: Arc<EventSink>,
     store: Arc<dyn SessionStore>,
     session_id: String,

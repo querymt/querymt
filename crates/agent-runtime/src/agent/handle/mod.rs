@@ -7,27 +7,20 @@ pub(crate) mod core;
 pub(crate) mod delegation_hold;
 pub(crate) mod ext;
 pub(crate) mod ext_auth;
-pub(crate) mod ext_mesh;
 pub(crate) mod ext_methods;
 pub(crate) mod ext_models;
 pub(crate) mod ext_plugins;
 pub(crate) mod ext_profiles;
 pub(crate) mod ext_recipes;
-pub(crate) mod ext_remote;
 pub(crate) mod ext_roster;
-pub(crate) mod ext_session_history;
+pub mod ext_session_history;
 pub use ext_session_history::HistorySource;
 pub(crate) mod ext_session_ops;
 pub(crate) mod ext_worktree_ops;
-#[cfg(test)]
-mod mcp_resume_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+pub mod mcp_resume_tests;
 pub(crate) mod model_registry;
-pub(crate) mod remote_connect;
-pub(crate) mod remote_history;
-pub(crate) mod remote_mesh;
-pub(crate) mod remote_nodes;
-pub(crate) mod remote_session_load;
-pub(crate) mod remote_sessions;
 pub(crate) mod roster_changes;
 #[cfg(test)]
 mod roster_ext_tests;
@@ -38,11 +31,11 @@ pub(crate) mod send_agent_impl;
 pub(crate) mod send_agent_lifecycle;
 pub(crate) mod session_config;
 pub(crate) mod session_control;
-pub(crate) mod session_lifecycle;
-pub(crate) mod session_operation;
+pub mod session_lifecycle;
+pub mod session_operation;
 #[cfg(test)]
 mod session_operation_delegate_tests;
-pub(crate) mod utils;
+pub mod utils;
 
 pub(crate) use self::session_control::SessionHost;
 use crate::acp::client_bridge::ClientBridgeSender;
@@ -97,7 +90,7 @@ pub struct LocalAgentHandle {
     // Connection-level mutable state
     pub client_state: Arc<StdMutex<Option<ClientState>>>,
     pub bridge: Arc<StdMutex<Option<ClientBridgeSender>>>,
-    ext_notifications: broadcast::Sender<ExtNotification>,
+    pub ext_notifications: broadcast::Sender<ExtNotification>,
 
     // Mutable default mode (UI "set agent mode" → affects new sessions)
     pub default_mode: StdMutex<AgentMode>,

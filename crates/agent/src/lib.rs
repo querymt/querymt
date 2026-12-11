@@ -24,22 +24,57 @@ pub use api as simple;
 #[cfg(feature = "plugin-loaders")]
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
-    auth, chat_session, config, control, delegation, dotagents, elicitation, error, hooks,
-    mcp_auth, middleware, model_inventory, model_registry, profile_host, send_agent, skills,
-    slash_commands, template,
+    auth, chat_session, config, delegation, dotagents, elicitation, error, hooks, mcp_auth,
+    middleware, model_inventory, model_registry, profile_host, send_agent, skills, slash_commands,
+    template,
 };
+/// Control requests: the runtime's, and with the mesh its `mesh` and `remote` modules.
+pub mod control {
+    #[cfg(feature = "remote")]
+    pub use querymt_agent_mesh::control::{mesh, remote};
+    pub use querymt_agent_runtime::control::*;
+}
 pub use querymt_agent_scheduler::scheduler;
 pub use querymt_agent_scheduler::{Schedules, SchedulesCell};
 
+/// The mesh's extensions (design D2): none in a build without the mesh.
+fn mesh_extensions() -> Vec<querymt_agent_runtime::extension::ExtensionFactory> {
+    #[cfg(feature = "remote")]
+    {
+        querymt_agent_mesh::extension::factories()
+    }
+    #[cfg(not(feature = "remote"))]
+    {
+        Vec::new()
+    }
+}
+
 /// The extensions of this build, listed by the composition root (design D14),
 /// and the cell that gives the typed scheduler extension of the runtime
-/// they are installed in. Today the scheduler only.
+/// they are installed in. The mesh comes first: the extensions after it read
+/// what it sets in the runtime's state.
 pub fn extensions() -> (
     Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     SchedulesCell,
 ) {
     let (scheduler, schedules) = querymt_agent_scheduler::factory();
-    (vec![scheduler], schedules)
+    let mut factories = mesh_extensions();
+    factories.push(scheduler);
+    (factories, schedules)
+}
+
+/// The extensions that the members of a runtime are composed with: the
+/// mesh's, which a member needs to join the mesh. `None` without the mesh.
+#[must_use]
+pub fn member_extensions() -> Option<querymt_agent_runtime::extension::MemberExtensions> {
+    #[cfg(feature = "remote")]
+    {
+        Some(std::sync::Arc::new(mesh_extensions))
+    }
+    #[cfg(not(feature = "remote"))]
+    {
+        None
+    }
 }
 
 /// A runtime handle composed with this build's extensions. The extensions
@@ -68,7 +103,13 @@ pub fn local_handle_with_schedules(
     (handle, schedules)
 }
 
-pub use querymt_agent_runtime::agent;
+/// The agent layer: the runtime's, and with the mesh its `remote` module
+/// (`querymt-agent-mesh`, at the path it had before the split).
+pub mod agent {
+    #[cfg(feature = "remote")]
+    pub use querymt_agent_mesh as remote;
+    pub use querymt_agent_runtime::agent::*;
+}
 
 // Services, index and core layers.
 pub use querymt_agent_core::events;
@@ -115,9 +156,12 @@ pub mod tools {
 
     /// Built-in tools: the services-layer set with the runtime's additions.
     pub mod builtins {
+        #[cfg(feature = "remote")]
+        pub use querymt_agent_mesh::builtin_tools::{
+            RouteDelegationToPeerTool, UseRemoteProviderTool,
+        };
         pub use querymt_agent_runtime::agent::builtin_tools::{
-            DelegateTool, RouteDelegationToPeerTool, UseRemoteProviderTool, all_builtin_tools,
-            builtin_tool_names,
+            DelegateTool, all_builtin_tools, builtin_tool_names,
         };
         pub use querymt_agent_services::tools::builtins::*;
     }

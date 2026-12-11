@@ -1,3 +1,5 @@
+#[cfg(feature = "remote")]
+use crate::agent::remote::RemoteMeshExt as _;
 use crate::api::ProfileRuntimeHandle;
 use crate::session::StorageBackend;
 use axum::Router;
@@ -757,6 +759,8 @@ mod tests {
     use crate::profiles::{LocalProfileCatalog, ProfileRuntimeManager};
     use crate::session::sqlite_storage::SqliteStorage;
     use crate::test_utils::empty_plugin_registry;
+    #[cfg(feature = "remote")]
+    use querymt_agent_mesh::RemoteMeshExt as _;
 
     #[tokio::test]
     async fn with_profiles_bridges_existing_root_mesh_to_profile_manager() {

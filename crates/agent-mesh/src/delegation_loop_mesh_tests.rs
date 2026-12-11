@@ -1,0 +1,278 @@
+//! Delegation under a mesh peer's authority, and the remote route of a live
+//! verifier's snapshot (task 6.6); the scenarios are
+//! `querymt_agent_runtime::agent::delegation_loop_tests`.
+
+use std::sync::Arc;
+
+use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::agent::delegation_loop_tests::{
+    VerifyingScenario, managed_verification_cancel_scenario,
+};
+use querymt_agent_runtime::control::delegation_notifications::DelegationStage;
+use querymt_agent_runtime::test_utils::delegation::{DelegateBehavior, TestHarness};
+
+use crate::handle::remote_mesh::RemoteMeshExt as _;
+
+#[tokio::test]
+async fn custom_delegate_runs_on_host_under_its_stored_authority() {
+    use crate::peer_turn::PeerTurn;
+    use querymt_agent_runtime::agent::session_actor::TurnAuthority;
+    use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
+    use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig, NodeId};
+    use std::time::Duration;
+
+    let harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
+    let store = Arc::new(querymt_remote::MeshAccessStore::new(
+        querymt_remote::MeshStateStore::shared(
+            &harness
+                ._temp_dir
+                .path()
+                .join("mesh-identity.key.mesh_state.json"),
+        )
+        .unwrap(),
+    ));
+    let config = MeshRuntimeConfig {
+        enabled: true,
+        lan: Some(LanMeshConfig {
+            listen: Some("/ip4/127.0.0.1/tcp/0".into()),
+            discovery: LanDiscovery::None,
+            directory: Default::default(),
+        }),
+        iroh_enabled: false,
+        iroh_gso: true,
+        iroh_dns: None,
+        iroh_scopes: vec![],
+        identity_file: Some(harness._temp_dir.path().join("mesh-identity.key")),
+        request_timeout: Duration::from_secs(5),
+        stream_reconnect_grace: Duration::from_secs(5),
+        node_name: None,
+        peers: vec![],
+        auto_fallback: false,
+        access: Default::default(),
+    };
+    let mesh = crate::bootstrap_mesh_runtime(&config, store).await.unwrap();
+    let mesh = mesh.as_mesh_handle();
+    harness.delegator.set_mesh(mesh.clone());
+    let store = mesh.quota_store();
+    let key = PeerGrantKey {
+        host: NodeId::from_peer_id(*mesh.peer_id()),
+        peer: NodeId::from_peer_id(libp2p::PeerId::random()),
+    };
+    let granted = store
+        .replace_grant(
+            &key,
+            uuid::Uuid::nil(),
+            PeerGrant::Custom {
+                sessions: true,
+                filesystem: false,
+                shell: false,
+                providers: vec![ProviderGrant {
+                    provider_id: "mock".into(),
+                    models: ModelSelection::All,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    let authority = TurnAuthority::External(PeerTurn::test_peer(key, granted.grant, store.clone()));
+    let parent = harness.parent_session_id();
+    let delegation = harness
+        .record_shared_delegation("agent", "Report completion without files", &authority)
+        .await;
+    let mut events = harness.config.subscribe_events();
+    harness.config.emit_event(
+        parent,
+        AgentEventKind::DelegationRequested {
+            delegation: delegation.clone(),
+            tool_call_id: None,
+            batch_id: None,
+            cycle_id: None,
+            handoff_from: None,
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            match event.kind() {
+                AgentEventKind::DelegationCompleted {
+                    delegation_id,
+                    result,
+                } if delegation_id == &delegation.public_id => {
+                    assert!(
+                        result
+                            .as_deref()
+                            .is_some_and(|result| result.contains("Task complete"))
+                    );
+                    break;
+                }
+                AgentEventKind::DelegationFailed {
+                    delegation_id,
+                    error,
+                } if delegation_id == &delegation.public_id => {
+                    panic!("confined child failed: {error}")
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("confined child must finish");
+}
+
+#[tokio::test]
+async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_over_the_mesh() {
+    managed_verification_cancel_scenario(|scenario| {
+        Box::pin(async move {
+            let VerifyingScenario {
+                config,
+                parent_id,
+                delegation,
+                activity,
+            } = scenario;
+            let config = config.clone();
+            let parent_id = parent_id.to_string();
+            let delegation = delegation.clone();
+            let activity = activity.to_vec();
+
+            use kameo::actor::Spawn;
+            use querymt_agent_runtime::send_agent::SendAgent;
+            use querymt_agent_runtime::session::backend::StorageBackend;
+            let mesh = crate::test_helpers::fixtures::get_test_mesh().await;
+            let owner = crate::extension::handle_with_mesh(config.clone());
+            owner.set_mesh(mesh.clone());
+            owner
+                .load_session(
+                    querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
+                        parent_id.clone(),
+                        std::path::PathBuf::new(),
+                    ),
+                )
+                .await
+                .unwrap();
+            let expected = owner
+                .observe_session_runtimes(std::slice::from_ref(&parent_id))
+                .await
+                .remove(&parent_id)
+                .unwrap();
+            assert_eq!(
+                expected.phase,
+                querymt_agent_runtime::agent::messages::SessionRuntimePhase::Idle
+            );
+            assert_eq!(
+                expected.delegation_activity[0].stage,
+                Some(DelegationStage::Verifying)
+            );
+            let manager = crate::RemoteNodeManager::spawn(
+                crate::RemoteNodeManager::new(
+                    config.clone(),
+                    owner.registry.clone(),
+                    std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+                        config.clone(),
+                    )),
+                    Some(mesh.clone()),
+                    owner.ports().schedule_control().cloned(),
+                )
+                .with_node_name("verifier-owner".to_string()),
+            );
+            crate::test_helpers::fixtures::route_node_manager(mesh, &manager);
+            mesh.register_actor(
+                manager.clone(),
+                crate::scope::scoped_node_manager_for_peer(
+                    &crate::scope::MeshScopeId::lan_default(),
+                    mesh.peer_id(),
+                ),
+            )
+            .await;
+            let mut viewer = querymt_agent_runtime::test_utils::TestAgent::new().await;
+            viewer.handle = Arc::new(crate::extension::handle_with_mesh(viewer.config.clone()));
+            viewer.handle.set_mesh(mesh.clone());
+            let node = mesh.peer_id().to_string();
+            viewer
+                .storage
+                .session_store()
+                .save_remote_session_bookmark(
+                    &querymt_agent_runtime::session::store::RemoteSessionBookmark {
+                        session_id: parent_id.clone(),
+                        node_id: node.clone(),
+                        peer_label: "verifier-owner".into(),
+                        cwd: None,
+                        created_at: 0,
+                        title: None,
+                        fork_origin: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let loaded = viewer
+                .handle
+                .load_session(
+                    querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
+                        parent_id.clone(),
+                        std::path::PathBuf::new(),
+                    ),
+                )
+                .await
+                .unwrap();
+            let attached = viewer
+                .handle
+                .ext_method(querymt_agent_runtime::acp::protocol::ExtRequest::new(
+                    "querymt/remote/attachSession",
+                    Arc::from(
+                        serde_json::value::to_raw_value(
+                            &serde_json::json!({"node_id": node, "session_id": parent_id}),
+                        )
+                        .unwrap(),
+                    ),
+                ))
+                .await
+                .unwrap();
+            let attached: serde_json::Value = serde_json::from_str(attached.0.get()).unwrap();
+            for snapshot in [
+                &loaded.meta.as_ref().unwrap()["querymt/sessionLoadSnapshot.v1"],
+                &attached["snapshot"],
+            ] {
+                assert_eq!(
+                    snapshot["runtimeStatus"],
+                    serde_json::to_value(&expected).unwrap(),
+                    "actual remote route omitted existing live verifier"
+                );
+                let live = snapshot["delegationUpdates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["delegationId"] == delegation.public_id)
+                    .unwrap();
+                assert_eq!(live["activity"], "live");
+                assert_eq!(live["stage"], "verifying");
+                assert_eq!(
+                    live["sessionSeq"],
+                    serde_json::to_value(activity[0].session_seq).unwrap()
+                );
+                assert!(!snapshot["audit"]["events"].as_array().unwrap().is_empty());
+                let events: Vec<querymt_agent_core::events::AgentEvent> =
+                    serde_json::from_value(snapshot["audit"]["events"].clone()).unwrap();
+                assert_eq!(
+                    snapshot["cursor"],
+                    serde_json::to_value(querymt_agent_runtime::session::cursor_from_events(
+                        &events
+                    ))
+                    .unwrap()
+                );
+                assert_eq!(
+                    snapshot["accounting"],
+                    serde_json::to_value(querymt_agent_services::accounting::snapshot_from_events(
+                        &parent_id,
+                        events.iter().map(|event| &event.kind),
+                    ))
+                    .unwrap(),
+                    "idle/verifying owner snapshot must include accounting at its audit cursor"
+                );
+            }
+            viewer.handle.shutdown().await;
+            manager.kill();
+            manager.wait_for_shutdown().await;
+            owner.shutdown().await;
+        })
+    })
+    .await;
+}

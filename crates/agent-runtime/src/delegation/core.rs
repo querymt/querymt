@@ -1167,7 +1167,7 @@ async fn teardown_failed_delegate_session(
 /// This creates sessions via `AgentHandle::create_delegation_session()`. History and
 /// planning context are exchanged via kameo messages (`GetHistory`,
 /// `SetPlanningContext`), so this path works for both local and remote sessions.
-fn resolve_delegate_provider_node(
+pub fn resolve_delegate_provider_node(
     endpoints: &dyn crate::extension::EndpointResolver,
     override_node_id: Option<&str>,
     routed_node_id: Option<String>,
@@ -3993,61 +3993,6 @@ mod tests {
         assert!(seqs[0] > 0 && seqs.windows(2).all(|pair| pair[0] < pair[1]));
         actor.kill();
         actor.wait_for_shutdown().await;
-    }
-
-    #[cfg(feature = "remote")]
-    fn random_provider_node_id() -> String {
-        crate::agent::remote::NodeId::from_peer_id(
-            libp2p::identity::Keypair::generate_ed25519()
-                .public()
-                .to_peer_id(),
-        )
-        .to_string()
-    }
-
-    #[cfg(feature = "remote")]
-    fn test_endpoints() -> crate::agent::remote::endpoints::MeshEndpoints {
-        crate::agent::remote::endpoints::MeshEndpoints::new(tokio::sync::watch::channel(None).0)
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn model_override_preserves_routed_provider_node_when_unspecified() {
-        let routed_node_id = random_provider_node_id();
-
-        assert_eq!(
-            resolve_delegate_provider_node(&test_endpoints(), None, Some(routed_node_id.clone())),
-            Ok(Some(routed_node_id))
-        );
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn model_override_prefers_explicit_provider_node_over_route() {
-        let explicit_node_id = random_provider_node_id();
-        let routed_node_id = random_provider_node_id();
-
-        assert_eq!(
-            resolve_delegate_provider_node(
-                &test_endpoints(),
-                Some(explicit_node_id.as_str()),
-                Some(routed_node_id),
-            ),
-            Ok(Some(explicit_node_id))
-        );
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn model_override_rejects_invalid_explicit_provider_node() {
-        let error = resolve_delegate_provider_node(
-            &test_endpoints(),
-            Some("not-a-provider-node"),
-            Some(random_provider_node_id()),
-        )
-        .expect_err("invalid explicit provider node must fail");
-
-        assert!(error.contains("Invalid provider node 'not-a-provider-node'"));
     }
 
     #[tokio::test]

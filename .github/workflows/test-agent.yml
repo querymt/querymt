@@ -42,6 +42,7 @@ jobs:
       sqlite: ${{ steps.affected.outputs.sqlite }}
       services: ${{ steps.affected.outputs.services }}
       runtime: ${{ steps.affected.outputs.runtime }}
+      mesh: ${{ steps.affected.outputs.mesh }}
       scheduler: ${{ steps.affected.outputs.scheduler }}
       agent: ${{ steps.affected.outputs.agent }}
       test_args: ${{ steps.affected.outputs.test_args }}
@@ -87,6 +88,8 @@ jobs:
               - 'crates/agent-runtime/**'
               - 'crates/querymt-remote/**'
               - 'crates/provider-common/**'
+            mesh:
+              - 'crates/agent-mesh/**'
             scheduler:
               - 'crates/agent-scheduler/**'
             agent:
@@ -116,6 +119,7 @@ jobs:
           F_SQLITE: ${{ steps.filter.outputs.sqlite }}
           F_SERVICES: ${{ steps.filter.outputs.services }}
           F_RUNTIME: ${{ steps.filter.outputs.runtime }}
+          F_MESH: ${{ steps.filter.outputs.mesh }}
           F_SCHEDULER: ${{ steps.filter.outputs.scheduler }}
           F_AGENT: ${{ steps.filter.outputs.agent }}
           F_AGENT_READ: ${{ steps.filter.outputs.agent_read }}
@@ -392,6 +396,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/codecov-querymt-agent-runtime.json
           flags: agent-runtime
+          fail_ci_if_error: false
+
+      - name: Upload coverage (mesh)
+        if: ${{ needs.detect.outputs.mesh == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-mesh.json
+          flags: agent-mesh
           fail_ci_if_error: false
 
       - name: Upload coverage (scheduler)
