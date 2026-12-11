@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-11
+
 ### Added
 
 - **Unsloth recipes.** The built-in catalog has 26 recipes generated from
