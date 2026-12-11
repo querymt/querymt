@@ -1,5 +1,6 @@
 use crate::acp::protocol::ContentBlock;
 use querymt_agent_core::model::TurnId;
+use querymt_agent_core::slash::builtin::Submission;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -16,6 +17,15 @@ pub const MAX_STEERING_INPUT_BYTES: usize = 32 * 1024 * 1024;
 pub enum InputDelivery {
     Steer,
     Queue,
+}
+
+impl From<InputDelivery> for Submission {
+    fn from(delivery: InputDelivery) -> Self {
+        match delivery {
+            InputDelivery::Steer => Submission::Steer,
+            InputDelivery::Queue => Submission::Turn,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -250,6 +260,12 @@ mod tests {
 
     fn text(value: &str) -> Vec<ContentBlock> {
         vec![ContentBlock::Text(TextContent::new(value))]
+    }
+
+    #[test]
+    fn delivery_maps_onto_submission() {
+        assert_eq!(Submission::from(InputDelivery::Steer), Submission::Steer);
+        assert_eq!(Submission::from(InputDelivery::Queue), Submission::Turn);
     }
 
     #[tokio::test]

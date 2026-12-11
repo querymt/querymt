@@ -1,34 +1,7 @@
 //! Typed errors for hook configuration and execution.
 
+use crate::config::HookConfigError;
 use thiserror::Error;
-
-/// A hook configuration that cannot be used. `event` is the hook event label.
-#[derive(Debug, Error)]
-#[non_exhaustive]
-pub enum HookConfigError {
-    #[error("unsupported hook event(s): {0}")]
-    UnsupportedEvents(String),
-    #[error("{event} hook id must not be empty")]
-    EmptyId { event: &'static str },
-    #[error("{event} hook additional_context_limit must be greater than zero")]
-    ZeroContextLimit { event: &'static str },
-    #[error("{event} matcher group {group} has an invalid matcher regex `{pattern}`: {source}")]
-    InvalidMatcher {
-        event: &'static str,
-        group: usize,
-        pattern: String,
-        #[source]
-        source: regex::Error,
-    },
-    #[error("{event} matcher group {group} must contain at least one hook")]
-    EmptyGroup { event: &'static str, group: usize },
-    #[error("{event} hook command must not be empty")]
-    EmptyCommand { event: &'static str },
-    #[error("{event} does not have execution-scoped MCP access")]
-    McpUnsupported { event: &'static str },
-    #[error("{event} MCP hook server and tool must not be empty")]
-    EmptyMcpTarget { event: &'static str },
-}
 
 /// A hook handler that could not be run or that reported failure.
 #[derive(Debug, Error)]

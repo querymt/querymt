@@ -26,7 +26,7 @@ pub struct SkillsConfig {
 
     /// Skill permissions
     #[serde(default)]
-    pub permissions: crate::skills::SkillPermissions,
+    pub permissions: SkillPermissions,
 
     /// Offer skills published by connected MCP servers (default: true)
     #[serde(default = "default_true")]
@@ -43,15 +43,22 @@ pub struct SkillsConfig {
     pub nested_depth: u8,
 }
 
+/// Default number of directory levels scanned below a project
+/// `.agents/skills` folder.
+pub const DEFAULT_NESTED_DEPTH: u8 = 4;
+/// Smallest accepted `nested_depth` (direct children only).
+pub const MIN_NESTED_DEPTH: u8 = 1;
+/// Largest accepted `nested_depth`.
+pub const MAX_NESTED_DEPTH: u8 = 16;
+
 fn default_skill_nested_depth() -> u8 {
-    crate::skills::discovery::DEFAULT_NESTED_DEPTH
+    DEFAULT_NESTED_DEPTH
 }
 
 fn deserialize_skill_nested_depth<'de, D>(deserializer: D) -> Result<u8, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    use crate::skills::discovery::{MAX_NESTED_DEPTH, MIN_NESTED_DEPTH};
     let invalid = || {
         <D::Error as serde::de::Error>::custom(format!(
             "`nested_depth` must be an integer from {MIN_NESTED_DEPTH} to {MAX_NESTED_DEPTH}"
@@ -71,9 +78,9 @@ impl Default for SkillsConfig {
             include_external: true,
             paths: vec![],
             urls: vec![],
-            permissions: crate::skills::SkillPermissions::default(),
+            permissions: SkillPermissions::default(),
             mcp: true,
-            nested_depth: crate::skills::discovery::DEFAULT_NESTED_DEPTH,
+            nested_depth: DEFAULT_NESTED_DEPTH,
         }
     }
 }
@@ -108,7 +115,7 @@ pub struct SlashCommandsConfig {
 
     /// Script execution configuration
     #[serde(default)]
-    pub scripts: crate::slash_commands::SlashCommandScriptsConfig,
+    pub scripts: SlashCommandScriptsConfig,
 
     /// Replaces the global command folders (`~/.qmt/commands` and the
     /// config directory's `commands`) when `include_global` is set. Not a
@@ -119,6 +126,32 @@ pub struct SlashCommandsConfig {
     pub global_dir: Option<PathBuf>,
 }
 
+/// Configuration for script execution (all off by default).
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlashCommandScriptsConfig {
+    /// Enable script-backed commands.
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Allow Python scripts.
+    #[serde(default = "default_true")]
+    pub allow_python: bool,
+
+    /// Allow JavaScript scripts.
+    #[serde(default = "default_true")]
+    pub allow_javascript: bool,
+
+    /// Default timeout for script execution.
+    #[serde(default = "default_script_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+/// The default `timeout_ms` of a slash command script.
+pub(crate) fn default_script_timeout_ms() -> u64 {
+    1000
+}
+
 impl Default for SlashCommandsConfig {
     fn default() -> Self {
         Self {
@@ -126,7 +159,7 @@ impl Default for SlashCommandsConfig {
             include_global: true,
             include_project: true,
             paths: vec![],
-            scripts: crate::slash_commands::SlashCommandScriptsConfig::default(),
+            scripts: SlashCommandScriptsConfig::default(),
             global_dir: None,
         }
     }

@@ -458,7 +458,7 @@ async fn run_var_command(
     use tokio::io::AsyncReadExt;
     use tokio::time::Instant as TokioInstant;
 
-    let mut cmd = crate::hooks::runner::shell_command(command);
+    let mut cmd = querymt_agent_services::process::shell_command(command);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

@@ -18,7 +18,6 @@ use querymt_agent_services::event_fanout::EventFanout;
 use querymt_agent_services::event_sink::EventSink;
 use querymt_agent_services::verification::VerificationSpec;
 use querymt_agent_services::verification::service::{VerificationContext, VerificationService};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -204,21 +203,6 @@ impl DelegationProgress {
             ),
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentInfo {
-    pub id: super::roster::AgentId,
-    pub name: String,
-    pub description: String,
-    pub capabilities: Vec<String>,
-    #[serde(default)]
-    pub required_capabilities: Vec<crate::tools::CapabilityRequirement>,
-    /// Configured isolation for tasks delegated to this agent (`inherit` unless set).
-    #[serde(default)]
-    pub isolation: crate::worktree::DelegationIsolation,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "_meta")]
-    pub meta: Option<serde_json::Value>,
 }
 
 /// Builder for verification specifications from structured verification_spec only.
@@ -3816,6 +3800,7 @@ pub fn extract_session_summary_from_history(history: &[AgentMessage]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delegation::AgentInfo;
     use crate::delegation::roster::{Member, MemberOrigin, test_roster_on};
     use crate::hooks::Hooks;
     use crate::session::backend::StorageBackend;

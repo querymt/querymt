@@ -633,7 +633,7 @@ fn direct_collision_filter_skips_the_protocol_target() {
         global.path(),
         DotagentsTaskTrustPolicy::Prompt,
     );
-    let mut plans = querymt_agent::dotagents::DotagentsSubAgentPlans::from_manifest(&manifest);
+    let mut plans = querymt_agent::dotagents::plans_from_manifest(&manifest);
     assert!(
         plans.plans.contains_key("helper"),
         "the protocol target resolves before collision handling"
@@ -673,7 +673,7 @@ fn disabled_profile_is_not_a_delegation_target() {
         global.path(),
         DotagentsTaskTrustPolicy::Prompt,
     );
-    let plans = querymt_agent::dotagents::DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = querymt_agent::dotagents::plans_from_manifest(&manifest);
 
     assert!(
         !plans.plans.contains_key("helper"),

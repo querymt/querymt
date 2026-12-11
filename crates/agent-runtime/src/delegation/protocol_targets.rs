@@ -12,9 +12,9 @@
 //! 3. **Unsupported connections never materialize.** Plans carrying an error
 //!    diagnostic are never registered, so no process is launched.
 
-use super::diagnostics::{DotagentsDiagnostic, DotagentsDiagnosticCode};
-use super::subagent::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
-use crate::delegation::roster::RosterSnapshot;
+use super::roster::RosterSnapshot;
+use crate::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
+use querymt_agent_core::dotagents::diagnostics::{DotagentsDiagnostic, DotagentsDiagnosticCode};
 
 /// Outcome of merging protocol plans against an explicit registry.
 #[derive(Debug, Default)]
@@ -80,10 +80,10 @@ pub fn merge_protocol_targets(
 /// Resolve collisions between protocol layers before explicit config wins.
 ///
 /// Cross-layer precedence is already settled upstream by
-/// [`super::merge::merge_layers`], which applies layers in ascending order so a
+/// [`crate::dotagents::merge_layers`], which applies layers in ascending order so a
 /// later (workspace) layer replaces a matching ID from an earlier (global) one.
 /// By the time plans exist, each ID has exactly one winning definition and its
-/// [`super::layer::DotagentsSource`] records the layer that supplied it.
+/// [`querymt_agent_core::dotagents::layer::DotagentsSource`] records the layer that supplied it.
 ///
 /// This function therefore does not re-apply precedence. It normalizes the plan
 /// set into a deterministic, ID-sorted list and tags each entry with the layer

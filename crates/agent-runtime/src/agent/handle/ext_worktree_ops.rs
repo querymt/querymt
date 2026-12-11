@@ -359,9 +359,11 @@ impl NativeCommand {
 /// Native commands are parsed before prompt expansion and never sent to a model.
 pub(super) fn native_worktree_command(
     prompt: &[ContentBlock],
-) -> Result<Option<crate::slash_commands::builtin::BuiltinInvocation>, Error> {
-    use crate::slash_commands::builtin::Builtin;
-    Ok(Builtin::parse(prompt)?.filter(|invocation| invocation.builtin == Builtin::Worktree))
+) -> Result<Option<querymt_agent_core::slash::builtin::BuiltinInvocation>, Error> {
+    use querymt_agent_core::slash::builtin::Builtin;
+    Ok(Builtin::parse(prompt)
+        .map_err(crate::error::AgentError::from)?
+        .filter(|invocation| invocation.builtin == Builtin::Worktree))
 }
 
 /// Creates worktree sessions for [`WorktreeOps::create`] through the same
@@ -1149,7 +1151,7 @@ impl LocalAgentHandle {
         // The command is recognised and runs from here on, so its reply
         // carries the record; a refused request above produced none. A usage
         // error is a reply too.
-        let record = invocation.record(crate::slash_commands::builtin::client_prompt_id_from_meta(
+        let record = invocation.record(querymt_agent_core::meta::client_prompt_id_from_meta(
             req.meta.as_ref(),
         ));
 
@@ -1629,7 +1631,7 @@ mod native_command_tests {
 
     #[test]
     fn advertised_subcommands_are_accepted() {
-        use crate::slash_commands::builtin::WORKTREE_SUBCOMMANDS;
+        use querymt_agent_core::slash::builtin::WORKTREE_SUBCOMMANDS;
         use strum::EnumCount as _;
         // The count is derived, so a new variant fails here until it is
         // advertised.

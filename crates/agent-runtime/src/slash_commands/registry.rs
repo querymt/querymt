@@ -1,8 +1,8 @@
-use crate::slash_commands::builtin::Builtin;
 use crate::slash_commands::discovery;
 use crate::slash_commands::types::{
     SlashCommand, SlashCommandDiagnostic, SlashCommandScriptsConfig, SlashCommandSource,
 };
+use querymt_agent_core::slash::builtin::Builtin;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

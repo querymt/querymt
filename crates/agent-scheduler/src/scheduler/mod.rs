@@ -2349,7 +2349,7 @@ mod unit_tests {
         async fn open_delegation_session(
             &self,
             _runtime: &LocalAgentHandle,
-            _member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+            _member: &querymt_agent_core::delegation::roster::RemoteMember,
             _cwd: Option<String>,
         ) -> Result<(String, Arc<dyn SessionEndpoint>), agent_client_protocol::Error> {
             Err(agent_client_protocol::Error::internal_error().data("no mesh"))
@@ -2358,7 +2358,7 @@ mod unit_tests {
         async fn set_member_session_lifecycle(
             &self,
             _runtime: &LocalAgentHandle,
-            _member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+            _member: &querymt_agent_core::delegation::roster::RemoteMember,
             _session_id: &str,
             _patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
         ) -> Result<

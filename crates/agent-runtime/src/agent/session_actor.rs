@@ -32,7 +32,6 @@ use querymt_agent_core::model::{
 const RUN_LEASE_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 use crate::session::runtime::RuntimeContext;
 use crate::session::store::LLMConfig;
-use crate::slash_commands::builtin::{Builtin, Submission};
 use kameo::Actor;
 use kameo::message::{Context, Message};
 use kameo::reply::DelegatedReply;
@@ -40,6 +39,7 @@ use log::{debug, error, info, warn};
 use querymt::chat::{ChatRole, ReasoningEffort};
 #[cfg(test)]
 use querymt::error::LLMError;
+use querymt_agent_core::slash::builtin::{Builtin, Submission};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
@@ -48,7 +48,7 @@ use tracing::{Instrument, info_span, instrument};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
 
-use crate::slash_commands::builtin::client_prompt_id_from_meta;
+use querymt_agent_core::meta::client_prompt_id_from_meta;
 
 fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) {
     if let Some(slash_pos) = model_id.find('/') {
@@ -3763,7 +3763,7 @@ async fn execute_prompt_inner_unboxed(
     // over user-defined commands of the same name.
     if let Some(command) = builtin
         .as_ref()
-        .filter(|command| command.builtin == crate::slash_commands::builtin::Builtin::Compact)
+        .filter(|command| command.builtin == querymt_agent_core::slash::builtin::Builtin::Compact)
     {
         authority.check().await?;
         log::info!("Session {}: manual compaction requested", session_id);
@@ -5592,7 +5592,7 @@ mod tests {
         submit.input.expected_run_id = Some("run-1".to_string());
 
         let result = f.actor_ref.ask(submit).await;
-        let expected = crate::slash_commands::builtin::BuiltinError::NotAccepted {
+        let expected = querymt_agent_core::slash::builtin::BuiltinError::NotAccepted {
             builtin: Builtin::Compact,
             via: Submission::Steer,
         }
@@ -5692,7 +5692,7 @@ mod tests {
             .ask(text_submit(&f._session_id, "/worktree list"))
             .await;
 
-        let expected = crate::slash_commands::builtin::BuiltinError::NotAccepted {
+        let expected = querymt_agent_core::slash::builtin::BuiltinError::NotAccepted {
             builtin: Builtin::Worktree,
             via: Submission::Turn,
         }
@@ -8014,7 +8014,7 @@ mod tests {
     fn slash_test_command(
         name: &str,
         template: &str,
-        arguments: Option<crate::slash_commands::types::ArgumentsNeed>,
+        arguments: Option<querymt_agent_core::slash::descriptor::ArgumentsNeed>,
     ) -> crate::slash_commands::SlashCommand {
         crate::slash_commands::SlashCommand {
             name: name.to_string(),
@@ -8033,7 +8033,7 @@ mod tests {
     }
 
     async fn slash_fixture() -> (crate::test_utils::UndoTestFixture, String) {
-        use crate::slash_commands::types::ArgumentsNeed;
+        use querymt_agent_core::slash::descriptor::ArgumentsNeed;
         let mut commands = crate::slash_commands::SlashCommandRegistry::new();
         commands.register(slash_test_command("explain", "Explain $ARGUMENTS", None));
         commands.register(slash_test_command(

@@ -82,7 +82,7 @@ fn plan_in_layer(id: &str, layer: DotagentsLayer) -> crate::dotagents::Dotagents
     );
     agent.body = format!("{id} body from {}", layer.as_str());
     manifest.agents.insert(id.to_string(), agent);
-    DotagentsSubAgentPlans::from_manifest(&manifest)
+    plans_from_manifest(&manifest)
         .plans
         .remove(id)
         .expect("plan is produced")
@@ -155,7 +155,7 @@ fn distinct_protocol_ids_across_layers_both_survive() {
 #[tokio::test]
 async fn listing_does_not_build_members() {
     let manifest = manifest_with_agents(&["reviewer"]);
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let (roster, _dir) = test_roster().await;
     add_protocol_members(&roster, &plans);
 
@@ -172,7 +172,7 @@ async fn listing_does_not_build_members() {
 #[tokio::test]
 async fn protocol_target_is_built_on_first_delegation() {
     let manifest = manifest_with_agents(&["a", "b", "c"]);
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let (roster, _dir) = test_roster().await;
     add_protocol_members(&roster, &plans);
 
@@ -199,7 +199,7 @@ async fn protocol_target_is_built_on_first_delegation() {
 #[tokio::test]
 async fn explicit_delegate_collides_with_a_protocol_target() {
     let manifest = manifest_with_agents(&["shared", "protocol-only"]);
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let (roster, _dir) = test_roster().await;
     explicit_member(&roster, "shared", "Explicit Shared");
 
@@ -252,7 +252,7 @@ async fn external_connection_cannot_be_represented_safely() {
         manifest.agents.insert(id.to_string(), agent);
     }
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     assert_eq!(plans.plans.len(), 2);
     assert!(
         !marker.exists(),
@@ -288,7 +288,7 @@ async fn external_connection_cannot_be_represented_safely() {
 #[tokio::test]
 async fn collision_resolution_merges_before_explicit_precedence() {
     let manifest = manifest_with_agents(&["a", "b"]);
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let (roster, _dir) = test_roster().await;
     explicit_member(&roster, "a", "A explicit");
 
@@ -305,7 +305,7 @@ async fn collision_resolution_merges_before_explicit_precedence() {
 #[test]
 fn an_empty_snapshot_has_no_collisions() {
     let manifest = manifest_with_agents(&["a"]);
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let merge = merge_protocol_targets(&plans, Some(&RosterSnapshot::default()));
     assert_eq!(merge.accepted.len(), 1);
     let _ = BTreeMap::<String, String>::new();
@@ -315,7 +315,7 @@ fn an_empty_snapshot_has_no_collisions() {
 fn profile_is_disabled() {
     let mut manifest = manifest_with_agents(&["off", "on"]);
     manifest.agents.get_mut("off").unwrap().enabled = false;
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     assert!(plans.get("off").is_none(), "a disabled profile has no plan");
     let merge = merge_protocol_targets(&plans, None);
     let ids: Vec<&str> = merge.accepted.iter().map(|p| p.id.as_str()).collect();

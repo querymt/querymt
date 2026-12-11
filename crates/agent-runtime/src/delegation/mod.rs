@@ -3,6 +3,7 @@ mod core;
 #[cfg(any(test, feature = "test-support"))]
 pub use core::resolve_delegate_provider_node;
 pub mod member;
+pub mod protocol_targets;
 pub mod root;
 pub mod roster;
 use querymt_agent_core::delegation::model_overrides;
@@ -15,6 +16,7 @@ pub(crate) use model_overrides::DelegateRouteOverrides;
 pub use model_overrides::{
     DelegateModelOverride, DelegateModelOverrideStore, DelegateReasoningEffort,
 };
+pub use querymt_agent_core::delegation::roster::AgentInfo;
 
 // Re-export summarizer
 pub use root::{RootParts, build_root, delegation_enabled};

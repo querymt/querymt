@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod delegates;
+mod dotagents_plan;
 mod extensions;
 mod hooks;
 mod loader;
@@ -20,6 +21,7 @@ mod prompt;
 mod quorum;
 mod schema;
 mod single;
+mod skill_permissions;
 mod tools;
 mod vars;
 
@@ -32,6 +34,7 @@ pub use crate::knowledge::repository::settings::{
 };
 pub use crate::worktree::storage_root::resolved_storage_root;
 pub use delegates::*;
+pub use dotagents_plan::{DotagentsLlmOverlay, DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 pub use extensions::*;
 pub use hooks::*;
 pub use loader::{ConfigSource, interpolate_env_vars, load_config};
@@ -45,6 +48,7 @@ pub use querymt_agent_core::config::workspace::WorkspaceSettings;
 pub use quorum::*;
 pub use schema::{schema_for_system_parts, schema_for_value, schema_for_vars};
 pub use single::*;
+pub use skill_permissions::{PermissionLevel, SkillPermissions};
 pub use tools::*;
 pub use vars::{
     DEFAULT_VAR_TIMEOUT_SEC, MAX_VAR_NAME_LEN, VAR_TIMEOUT_SEC_RANGE, VarSource, merge_vars,

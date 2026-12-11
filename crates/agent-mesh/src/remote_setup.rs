@@ -10,9 +10,8 @@ use crate::scope::{
     scoped_provider_host,
 };
 use anyhow::Result;
+use querymt_agent_core::delegation::roster::{AgentId, AgentInfo, RemoteMember};
 use querymt_agent_runtime::config::RemoteAgentConfig;
-use querymt_agent_runtime::delegation::AgentInfo;
-use querymt_agent_runtime::delegation::roster::{AgentId, RemoteMember};
 use querymt_remote::{MeshRuntimeHandle, ProviderShare};
 use std::sync::Arc;
 

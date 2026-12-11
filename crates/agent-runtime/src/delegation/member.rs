@@ -227,7 +227,7 @@ impl MemberBuildSpec {
     /// Lowers a `.agents` delegation target. Fails when the profile's model
     /// preset cannot be applied (the plan was diagnosed at plan time).
     pub fn from_protocol_plan(
-        plan: &crate::dotagents::DotagentsSubAgentPlan,
+        plan: &crate::config::DotagentsSubAgentPlan,
         skills: Option<&SkillsConfig>,
     ) -> anyhow::Result<Self> {
         let mut params = LLMParams::new();

@@ -3,13 +3,7 @@ use crate::skills::types::{Skill, SkillProblem, SkillProblemKind, SkillSource};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Default number of directory levels scanned below a project
-/// `.agents/skills` folder.
-pub const DEFAULT_NESTED_DEPTH: u8 = 4;
-/// Smallest accepted `nested_depth` (direct children only).
-pub const MIN_NESTED_DEPTH: u8 = 1;
-/// Largest accepted `nested_depth`.
-pub const MAX_NESTED_DEPTH: u8 = 16;
+pub use crate::config::{DEFAULT_NESTED_DEPTH, MAX_NESTED_DEPTH, MIN_NESTED_DEPTH};
 
 /// Settings of one skill scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

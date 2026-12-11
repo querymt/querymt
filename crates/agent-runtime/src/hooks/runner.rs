@@ -1,5 +1,5 @@
 use crate::hooks::error::HookError;
-use querymt_agent_services::process::{ProcessTree, push_command_line};
+use querymt_agent_services::process::{ProcessTree, shell_command};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -16,26 +16,6 @@ pub struct CommandOutput {
     pub exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
-}
-
-/// The program and leading argument that run a command line through the shell
-/// of the platform: `cmd /C` on Windows, `sh -c` elsewhere. The command line
-/// itself is passed as the next argument.
-pub(crate) const fn shell_program_and_flag(windows: bool) -> (&'static str, &'static str) {
-    if windows { ("cmd", "/C") } else { ("sh", "-c") }
-}
-
-/// A [`tokio::process::Command`] that runs `command_line` through the platform
-/// shell. The caller sets the directory, environment and standard streams.
-///
-/// On Windows the line is passed to `cmd` verbatim, so a quoted path in it
-/// survives (see [`push_command_line`]).
-pub(crate) fn shell_command(command_line: &str) -> tokio::process::Command {
-    let (program, flag) = shell_program_and_flag(cfg!(windows));
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.arg(flag);
-    push_command_line(&mut cmd, command_line);
-    cmd
 }
 
 /// Everything `pipe` yields until end of stream; nothing without a pipe.
@@ -216,27 +196,12 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod shell_tests {
     use super::*;
 
-    #[test]
-    fn command_runs_on_windows_through_the_platform_shell() {
-        assert_eq!(shell_program_and_flag(true), ("cmd", "/C"));
-        assert_eq!(shell_program_and_flag(false), ("sh", "-c"));
-        let command = shell_command("echo hi");
-        let command = command.as_std();
-        assert_eq!(
-            command.get_program(),
-            shell_program_and_flag(cfg!(windows)).0
-        );
-        let args: Vec<_> = command.get_args().collect();
-        assert_eq!(args, [shell_program_and_flag(cfg!(windows)).1, "echo hi"]);
-    }
-
     /// `cmd` must receive the line as written: with MSVC-style quoting a
     /// quoted path inside it would arrive mangled and the program not be found.
-    #[cfg(windows)]
     #[tokio::test]
     async fn windows_command_with_a_quoted_path_reaches_cmd_verbatim() {
         let dir = tempfile::tempdir().unwrap();

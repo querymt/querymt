@@ -5,16 +5,17 @@
 //! builds the handle and, when enabled, starts the delegation service on it.
 
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
+use super::protocol_targets::merge_protocol_targets;
 use super::roster::{AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot};
 use crate::agent::LocalAgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::builtin_tools::DelegateTool;
 use crate::agent::core::ToolConfig;
 use crate::config::{
-    DelegationSettings, DelegationSummaryConfig, MiddlewareEntry, SkillsConfig, ToolRef,
+    DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
+    SkillsConfig, ToolRef,
 };
 use crate::delegation::{DelegationOrchestrator, DelegationSummarizer};
-use crate::dotagents::{DotagentsSubAgentPlans, merge_protocol_targets};
 use crate::middleware::Middleware;
 use crate::session::provider::SessionProvider;
 use crate::session::store::SessionStore;

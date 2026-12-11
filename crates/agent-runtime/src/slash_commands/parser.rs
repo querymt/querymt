@@ -1,10 +1,10 @@
-#[cfg(test)]
-use crate::slash_commands::types::ArgumentsNeed;
 use crate::slash_commands::types::{
     CommandFrontmatter, SlashCommand, SlashCommandDiagnostic, SlashCommandSource,
     is_valid_command_name,
 };
 use anyhow::Result;
+#[cfg(test)]
+use querymt_agent_core::slash::descriptor::ArgumentsNeed;
 use std::path::Path;
 
 /// Parse a command `.md` file into a [`SlashCommand`].

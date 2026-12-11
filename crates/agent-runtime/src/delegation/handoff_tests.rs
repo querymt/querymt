@@ -1706,7 +1706,7 @@ async fn a_fresh_delegation_cut_off_during_session_creation_is_cleaned_up() {
 /// (after the delegate's turn, before the result is published) until
 /// `release` exists; it creates `entered` when it starts.
 fn finishing_gate(entered: &std::path::Path, release: &std::path::Path) -> crate::hooks::Hooks {
-    use crate::hooks::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+    use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
     let (command, env) = crate::test_utils::delegation::file_gate_command(entered, release);
     crate::hooks::Hooks::new(HooksConfig {
         enabled: true,
@@ -2078,7 +2078,7 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
 
 #[tokio::test]
 async fn handoff_is_disclosed_to_the_caller_and_hooks() {
-    use crate::hooks::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+    use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
     use crate::hooks::{HookCommandConfig, Hooks};
     use crate::test_utils::{MockChatResponse, mock_querymt_tool_call};
     use mockall::Sequence;

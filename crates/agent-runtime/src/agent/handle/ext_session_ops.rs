@@ -242,7 +242,8 @@ impl LocalAgentHandle {
             .await?;
         // Early rejection; the session actor enforces the same rule for callers
         // that do not come through this handler.
-        crate::slash_commands::builtin::Builtin::parse_for(&parsed.prompt, delivery.into())?;
+        querymt_agent_core::slash::builtin::Builtin::parse_for(&parsed.prompt, delivery.into())
+            .map_err(crate::error::AgentError::from)?;
         let session_id = parsed.session_id.clone();
         let operation = session_operation::SessionOperation::SubmitInput {
             has_key: parsed.client_input_id.is_some(),

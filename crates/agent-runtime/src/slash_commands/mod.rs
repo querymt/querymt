@@ -28,11 +28,14 @@
 //! - [`registry`] — merge, deduplicate, and expose command lookup
 //! - [`expander`] — detect `/name args` in user text and expand into prompts
 //! - [`script`] — future script execution interface (not active yet)
-//! - [`builtin`] — natively handled commands (`/compact`), which take priority over user commands
+//! - [`builtin`] — natively handled commands (`/compact`, `/worktree`), which take priority over
+//!   user commands; defined in `querymt_agent_core::slash::builtin`
 //! - [`acp`] — convert registry entries to ACP `AvailableCommandsUpdate`
 
 pub mod acp;
-pub mod builtin;
+// Defined in `querymt-agent-core` (DEV-65); re-exported so the public path
+// `querymt_agent::slash_commands::builtin::*` keeps resolving.
+pub use querymt_agent_core::slash::builtin;
 pub mod discovery;
 pub mod expander;
 pub mod parser;

@@ -1042,7 +1042,7 @@ fn subagent_plan_maps_metadata_prompt_and_supported_config() {
     agent.config.mcp_servers = Some(vec!["fs".to_string()]);
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     assert_eq!(plans.plans.len(), 1);
     let plan = plans.get("helper").expect("helper is planned");
 
@@ -1073,7 +1073,7 @@ fn subagent_plan_skips_disabled_profiles_without_diagnostics() {
     agent.enabled = false;
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     assert!(plans.is_empty());
     assert!(plans.diagnostics.is_empty());
 }
@@ -1085,7 +1085,7 @@ fn subagent_plan_skips_non_delegation_roles() {
     agent.role = DotagentsAgentRole::Other;
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     assert!(plans.is_empty());
     assert!(plans.diagnostics.is_empty());
 }
@@ -1097,7 +1097,7 @@ fn subagent_plan_reports_unknown_preset_and_keeps_target() {
     agent.config.model_preset = Some("missing".to_string());
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let plan = plans.get("helper").expect("target is retained");
     assert!(plan.model.is_none());
     assert!(
@@ -1115,7 +1115,7 @@ fn subagent_plan_reports_unresolved_mcp_reference() {
     agent.config.mcp_servers = Some(vec!["absent".to_string()]);
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let plan = plans.get("helper").expect("target is retained");
     assert!(plan.mcp_servers.is_empty());
     assert!(plan.diagnostics.iter().any(|d| {
@@ -1133,7 +1133,7 @@ fn subagent_plan_reports_unsupported_config_fields() {
         .insert("sandbox".to_string(), serde_json::json!(true));
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let plan = plans.get("helper").expect("target is retained");
     assert!(
         plan.diagnostics
@@ -1153,7 +1153,7 @@ fn subagent_plan_rejects_executable_connection_without_launching() {
     };
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let plan = plans
         .get("helper")
         .expect("target is retained for inspection");
@@ -1183,7 +1183,7 @@ fn subagent_plan_rejects_unknown_connection_type() {
     };
     manifest.agents.insert("helper".to_string(), agent);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let plan = plans.get("helper").expect("target is retained");
     let diagnostic = plan
         .diagnostics
@@ -1220,7 +1220,7 @@ fn subagent_plan_includes_all_enabled_mcp_servers_when_unrestricted() {
         .agents
         .insert("helper".to_string(), agent_entry("helper"));
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     let plan = plans.get("helper").expect("helper is planned");
     // Enabled shared server included; disabled one excluded.
     assert_eq!(plan.mcp_servers.len(), 1);
@@ -1241,7 +1241,7 @@ fn subagent_plan_is_isolated_per_target() {
     };
     manifest.agents.insert("bad".to_string(), bad);
 
-    let plans = DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = plans_from_manifest(&manifest);
     assert_eq!(plans.plans.len(), 2);
     // The valid sibling is unaffected by the unsupported one.
     let good = plans.get("good").expect("valid sibling is planned");

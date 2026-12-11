@@ -1,67 +1,14 @@
 use crate::acp::protocol::{
-    AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, Meta, SessionId,
+    AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, SessionId,
     SessionNotification, SessionUpdate, UnstructuredCommandInput,
 };
 use crate::slash_commands::registry::SlashCommandRegistry;
-use crate::slash_commands::types::ArgumentsNeed;
-use querymt_agent_core::events::{SlashCommandEffect, SlashCommandSource};
-
-/// The submissions a catalog entry can be run from, as `accepts` names them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AcceptedSubmission {
-    /// `session/prompt`.
-    Prompt,
-    /// Queued or scheduled input.
-    Queue,
-}
-
-impl AcceptedSubmission {
-    fn as_str(self) -> &'static str {
-        match self {
-            AcceptedSubmission::Prompt => "prompt",
-            AcceptedSubmission::Queue => "queue",
-        }
-    }
-}
-
-/// One operation a command offers as its first argument, advertised as an
-/// element of `_meta.querymt.subcommands`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Subcommand {
-    /// One word, as typed after the command name.
-    pub name: &'static str,
-    /// One line for people.
-    pub description: &'static str,
-}
-
-/// The `_meta` of a catalog entry: `_meta.querymt` with the command's
-/// `source`, `effect`, `input` and `accepts`, and its `subcommands` when it
-/// has any. Built-in and user-defined commands share these fields.
-pub fn descriptor_meta(
-    source: SlashCommandSource,
-    effect: SlashCommandEffect,
-    input: ArgumentsNeed,
-    accepts: &[AcceptedSubmission],
-    subcommands: &[Subcommand],
-) -> Meta {
-    let accepts: Vec<&str> = accepts.iter().map(|via| via.as_str()).collect();
-    let mut descriptor = serde_json::json!({
-        "source": source,
-        "effect": effect,
-        "input": input.as_str(),
-        "accepts": accepts,
-    });
-    if !subcommands.is_empty() {
-        descriptor["subcommands"] = subcommands
-            .iter()
-            .map(|sub| serde_json::json!({ "name": sub.name, "description": sub.description }))
-            .collect();
-    }
-    Meta::from_iter([(
-        querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_owned(),
-        descriptor,
-    )])
-}
+use querymt_agent_core::events::SlashCommandEffect;
+use querymt_agent_core::slash::builtin::{Builtin, BuiltinHost};
+use querymt_agent_core::slash::descriptor::ArgumentsNeed;
+// Defined in `querymt-agent-core` (DEV-65); re-exported so the public path
+// `querymt_agent::slash_commands::acp::*` keeps resolving.
+pub use querymt_agent_core::slash::descriptor::{AcceptedSubmission, Subcommand, descriptor_meta};
 
 /// Convert the registry into an ACP `AvailableCommandsUpdate`. Names are
 /// advertised without the leading `/`, as ACP specifies; clients add it when
@@ -93,11 +40,7 @@ pub fn registry_to_acp_update(registry: &SlashCommandRegistry) -> AvailableComma
 }
 
 /// Append the built-ins `host` can run to `update`.
-pub fn append_builtins(
-    update: &mut AvailableCommandsUpdate,
-    host: crate::slash_commands::builtin::BuiltinHost,
-) {
-    use crate::slash_commands::builtin::Builtin;
+pub fn append_builtins(update: &mut AvailableCommandsUpdate, host: BuiltinHost) {
     update.available_commands.extend(
         Builtin::ALL
             .into_iter()
@@ -110,12 +53,12 @@ pub fn append_builtins(
 /// (never a reserved built-in name) followed by the built-ins `host` can run.
 pub fn catalog_update(
     registry: &SlashCommandRegistry,
-    host: crate::slash_commands::builtin::BuiltinHost,
+    host: BuiltinHost,
 ) -> AvailableCommandsUpdate {
     let mut update = registry_to_acp_update(registry);
-    update.available_commands.retain(|cmd| {
-        !crate::slash_commands::builtin::Builtin::is_reserved(cmd.name.trim_start_matches('/'))
-    });
+    update
+        .available_commands
+        .retain(|cmd| !Builtin::is_reserved(cmd.name.trim_start_matches('/')));
     append_builtins(&mut update, host);
     update
 }
@@ -234,7 +177,6 @@ mod tests {
 
     #[test]
     fn command_without_subcommands_omits_the_field() {
-        use crate::slash_commands::builtin::Builtin;
         let mut registry = SlashCommandRegistry::new();
         registry.register(make_command("review", "Review changes", Some("[scope]")));
         registry.register(make_command("help", "Show help", None));
@@ -251,25 +193,6 @@ mod tests {
                 cmd.name
             );
         }
-    }
-
-    #[test]
-    fn descriptor_writes_subcommands_when_given() {
-        let meta = descriptor_meta(
-            querymt_agent_core::events::SlashCommandSource::Builtin,
-            SlashCommandEffect::Action,
-            ArgumentsNeed::Required,
-            &[AcceptedSubmission::Prompt],
-            &[Subcommand {
-                name: "list",
-                description: "List things",
-            }],
-        );
-        let value = serde_json::to_value(meta).unwrap();
-        assert_eq!(
-            value["querymt"]["subcommands"],
-            serde_json::json!([{ "name": "list", "description": "List things" }])
-        );
     }
 
     #[test]

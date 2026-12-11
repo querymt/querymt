@@ -43,8 +43,8 @@ use crate::scope::{MeshScopeId, scoped_node_manager_for_peer};
 use crate::test_helpers::fixtures::remote_members_from_config;
 use crate::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
 use crate::{MeshRuntimeHandle, NodeId};
+use querymt_agent_core::delegation::roster::{MemberLocation, MemberOrigin};
 use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
-use querymt_agent_runtime::delegation::roster::{MemberLocation, MemberOrigin};
 
 fn random_peer_id() -> libp2p::PeerId {
     libp2p::identity::Keypair::generate_ed25519()

@@ -271,5 +271,5 @@ pub(crate) fn protocol_plans_with_body(
             fingerprint: format!("fp-{id}"),
         },
     );
-    crate::dotagents::DotagentsSubAgentPlans::from_manifest(&manifest)
+    crate::dotagents::plans_from_manifest(&manifest)
 }

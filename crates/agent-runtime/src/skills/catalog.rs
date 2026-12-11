@@ -5,9 +5,9 @@
 //! the `mcp` switch and the approval mode. A [`SkillTool`](super::SkillTool)
 //! is a cheap value bound to one session and turn on top of a catalog.
 
+use crate::config::SkillPermissions;
 use crate::config::{SkillsConfig, ToolSpec};
 use crate::skills::discovery::{self, SkillScanOptions, SkillScanReport};
-use crate::skills::permissions::SkillPermissions;
 use crate::skills::registry::SkillRegistry;
 use crate::skills::tool::SkillTool;
 use crate::skills::types::{Skill, SkillInventoryEntry, SkillProblem, SkillSource};

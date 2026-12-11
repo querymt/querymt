@@ -11,8 +11,8 @@ use crate::routing::{
 };
 use crate::{GetNodeInfo, MeshHandle, NodeInfo, PeerEvent, RemoteNodeManager};
 use kameo::actor::{ActorRef, Spawn};
+use querymt_agent_core::delegation::roster::AgentId;
 use querymt_agent_runtime::agent::LocalAgentHandle;
-use querymt_agent_runtime::delegation::roster::AgentId;
 use querymt_agent_runtime::extension::{MemberMesh, MeshAttach, PeerRouting, RoutingTable};
 use std::sync::Arc;
 

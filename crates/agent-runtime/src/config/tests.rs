@@ -1294,7 +1294,7 @@ UnknownEvent = []
     assert!(validation.is_err());
     let err = validation.unwrap_err();
     assert!(
-        matches!(err, crate::hooks::HookConfigError::UnsupportedEvents(ref keys) if keys == "UnknownEvent"),
+        matches!(err, crate::config::HookConfigError::UnsupportedEvents(ref keys) if keys == "UnknownEvent"),
         "unexpected error: {err}"
     );
     assert!(err.to_string().contains("unsupported hook event"));

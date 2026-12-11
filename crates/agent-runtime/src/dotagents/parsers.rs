@@ -1326,7 +1326,7 @@ mod tests {
 
         let mut manifest = DotagentsManifest::default();
         manifest.agents.insert(agent.id.clone(), agent);
-        let plans = super::super::subagent::DotagentsSubAgentPlans::from_manifest(&manifest);
+        let plans = super::super::subagent::plans_from_manifest(&manifest);
         let plan = plans.plans.get("a").unwrap();
         assert_eq!(
             plan.diagnostics[0].code,

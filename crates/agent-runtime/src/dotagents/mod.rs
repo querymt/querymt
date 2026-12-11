@@ -36,7 +36,6 @@ mod parsers;
 mod reconcile;
 mod settings;
 mod subagent;
-mod target_registry;
 mod tasks;
 
 pub use adapters::{
@@ -135,6 +134,9 @@ fn lexical_normalize_path(path: &std::path::Path) -> std::path::PathBuf {
 
     normalized
 }
+pub use crate::delegation::protocol_targets::{
+    DotagentsTargetMerge, merge_protocol_targets, protocol_layer_collision,
+};
 pub use merge::{DotagentsLayerContent, insert_unique, merge_layers, normalize_id, source_of};
 pub use options::{DotagentsLoadOptions, DotagentsSkillScan, DotagentsStrictness};
 pub use parsers::{
@@ -143,8 +145,10 @@ pub use parsers::{
     parse_prompt_document, parse_task_document,
 };
 pub use settings::DotagentsSettings;
-pub use subagent::{DotagentsSubAgentPlan, DotagentsSubAgentPlans, plan_agent as plan_sub_agent};
-pub use target_registry::{DotagentsTargetMerge, merge_protocol_targets, protocol_layer_collision};
+pub use subagent::{
+    DotagentsSubAgentPlan, DotagentsSubAgentPlans, plan_agent as plan_sub_agent,
+    plans_from_manifest,
+};
 pub use tasks::{
     DotagentsActivationDisposition, DotagentsActivationFacility, DotagentsAutomationBinding,
     DotagentsScheduleRecord, DotagentsStartupFire, DotagentsStartupPlan,

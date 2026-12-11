@@ -994,7 +994,7 @@ pub async fn build_delegate_handle_in(
         _ => None,
     };
     if let Some((command, env, timeout_sec)) = session_start_hook {
-        use crate::hooks::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+        use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
         let hooks = crate::hooks::Hooks::new(HooksConfig {
             enabled: true,
             bypass_trust: true,

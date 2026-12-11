@@ -3646,7 +3646,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
     let manifest = crate::dotagents::DotagentsLoader::new(options.clone())
         .load()
         .expect("manifest");
-    let plans = crate::dotagents::DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = crate::dotagents::plans_from_manifest(&manifest);
     let plan = plans.get("writer").expect("writer plan");
     assert_eq!(
         plan.mcp_servers

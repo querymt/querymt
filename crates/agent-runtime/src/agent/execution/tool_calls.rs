@@ -2524,12 +2524,8 @@ mod genai_trace_tests {
 
     #[tokio::test]
     async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span() {
-        use crate::skills::{
-            SkillCatalog,
-            permissions::{PermissionLevel, SkillPermissions},
-            registry::SkillRegistry,
-            types::SkillSource,
-        };
+        use crate::config::{PermissionLevel, SkillPermissions};
+        use crate::skills::{SkillCatalog, registry::SkillRegistry, types::SkillSource};
         use crate::tools::{Tool, ToolContext, ToolError, ToolRegistry};
         use querymt_agent_services::tools::trace_support::genai_trace::capture_info;
 

@@ -25,16 +25,14 @@
 //! - unknown model presets, unresolvable MCP references, and unsupported
 //!   `config.json` fields are diagnosed while leaving sibling targets intact.
 
-use super::adapters::{DotagentsLlmOverlay, select_model_overlay};
+use super::adapters::select_model_overlay;
 use super::diagnostics::{DotagentsDiagnostic, DotagentsDiagnosticCode};
-use super::layer::DotagentsSource;
 use super::manifest::{
     DotagentsAgent, DotagentsAgentConnectionType, DotagentsAgentRole, DotagentsManifest,
     DotagentsMcpServer,
 };
 use crate::config::McpServerConfig;
 use crate::delegation::AgentInfo;
-use std::collections::BTreeMap;
 
 /// Fields honored in an agent's adjacent `config.json`.
 ///
@@ -43,74 +41,27 @@ use std::collections::BTreeMap;
 const SUPPORTED_AGENT_CONFIG_FIELDS: &[&str] =
     &["model", "modelpreset", "tools", "mcpservers", "mcp"];
 
-/// A neutral, side-effect-free plan for one protocol sub-agent.
+// The plan types are in `config/` (`dotagents_plan.rs`), below delegation,
+// which reads them (design D1, task 8.3).
+pub use crate::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
+
+/// Convert every enabled, supported protocol agent profile.
 ///
-/// Constructing a plan never starts a runtime. Callers that decide to
-/// materialize the target use the plan's fields to build an agent handle
-/// through the normal QueryMT builders.
-#[derive(Debug, Clone)]
-pub struct DotagentsSubAgentPlan {
-    /// Stable normalized target ID used for registry registration and
-    /// collision resolution.
-    pub id: String,
-    /// Metadata advertised to delegation consumers.
-    pub info: AgentInfo,
-    /// The profile body, used as this target's agent-specific system prompt.
-    /// Frontmatter is already stripped by the parser.
-    pub system_prompt: String,
-    /// Selected model overlay, when `config.json` names a resolvable preset.
-    pub model: Option<DotagentsLlmOverlay>,
-    /// Requested tool names, when the profile restricts tools.
-    pub tools: Option<Vec<String>>,
-    /// MCP server configurations this target may attach, ordered by name.
-    ///
-    /// Only entries referenced by `config.json` (or all enabled manifest
-    /// servers when the profile does not restrict them) are included.
-    pub mcp_servers: Vec<McpServerConfig>,
-    /// Provenance of the profile that produced this plan.
-    pub source: DotagentsSource,
-    /// Diagnostics gathered while converting the profile.
-    pub diagnostics: Vec<DotagentsDiagnostic>,
-}
-
-/// The outcome of converting every protocol agent profile in a manifest.
-#[derive(Debug, Default, Clone)]
-pub struct DotagentsSubAgentPlans {
-    /// Plans keyed by normalized target ID, ordered by ID.
-    pub plans: BTreeMap<String, DotagentsSubAgentPlan>,
-    /// Diagnostics not attributable to a single skipped profile.
-    pub diagnostics: Vec<DotagentsDiagnostic>,
-}
-
-impl DotagentsSubAgentPlans {
-    /// Whether any plan was produced.
-    pub fn is_empty(&self) -> bool {
-        self.plans.is_empty()
-    }
-
-    /// Look up a plan by normalized ID.
-    pub fn get(&self, id: &str) -> Option<&DotagentsSubAgentPlan> {
-        self.plans.get(id)
-    }
-
-    /// Convert every enabled, supported protocol agent profile.
-    ///
-    /// Disabled and non-delegation roles are skipped. Each skipped or degraded
-    /// target contributes source-aware diagnostics; a profile that cannot be
-    /// converted never prevents sibling profiles from being planned.
-    pub fn from_manifest(manifest: &DotagentsManifest) -> Self {
-        let mut outcome = Self::default();
-        for agent in manifest.agents.values() {
-            match plan_agent(manifest, agent) {
-                Ok(Some(plan)) => {
-                    outcome.plans.insert(plan.id.clone(), plan);
-                }
-                Ok(None) => {}
-                Err(diagnostic) => outcome.diagnostics.push(diagnostic),
+/// Disabled and non-delegation roles are skipped. Each skipped or degraded
+/// target contributes source-aware diagnostics; a profile that cannot be
+/// converted never prevents sibling profiles from being planned.
+pub fn plans_from_manifest(manifest: &DotagentsManifest) -> DotagentsSubAgentPlans {
+    let mut outcome = DotagentsSubAgentPlans::default();
+    for agent in manifest.agents.values() {
+        match plan_agent(manifest, agent) {
+            Ok(Some(plan)) => {
+                outcome.plans.insert(plan.id.clone(), plan);
             }
+            Ok(None) => {}
+            Err(diagnostic) => outcome.diagnostics.push(diagnostic),
         }
-        outcome
     }
+    outcome
 }
 
 /// Convert a single protocol agent profile into a neutral plan.

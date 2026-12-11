@@ -209,7 +209,8 @@ pub mod fixtures {
         remotes: &[querymt_agent_runtime::config::RemoteAgentConfig],
         peers: &[querymt_agent_runtime::config::MeshPeerConfig],
     ) -> anyhow::Result<Vec<querymt_agent_runtime::delegation::roster::Member>> {
-        use querymt_agent_runtime::delegation::roster::{Member, MemberAgent, MemberOrigin};
+        use querymt_agent_core::delegation::roster::MemberOrigin;
+        use querymt_agent_runtime::delegation::roster::{Member, MemberAgent};
         Ok(
             crate::remote_setup::remote_members_from_config(remotes, peers)?
                 .into_iter()

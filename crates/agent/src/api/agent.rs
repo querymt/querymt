@@ -1023,7 +1023,7 @@ impl AgentBuilder {
         }
         let protocol_plans = dotagents_manifest
             .as_ref()
-            .map(crate::dotagents::DotagentsSubAgentPlans::from_manifest);
+            .map(crate::dotagents::plans_from_manifest);
         let skills_for_members = self.skills_config.clone();
 
         // Workspace service: an injected instance wins; otherwise build one from

@@ -1,7 +1,7 @@
 use crate::agent::core::{McpToolState, ToolConfig, ToolPolicy};
+use crate::config::PermissionLevel;
 use crate::skills::catalog::SkillCatalog;
 use crate::skills::mcp::McpSkill;
-use crate::skills::permissions::PermissionLevel;
 use crate::tools::{QuestionOption, Tool, ToolContext, ToolError};
 use async_trait::async_trait;
 use querymt::chat::ToolResultPart;
@@ -675,9 +675,9 @@ impl Tool for SkillTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SkillPermissions;
     use crate::skills::catalog::SkillCatalog;
     use crate::skills::discovery::{SkillScanOptions, SkillScanReport};
-    use crate::skills::permissions::SkillPermissions;
     use crate::skills::registry::SkillRegistry;
     use crate::skills::types::{Skill, SkillMetadata, SkillSource};
     use std::collections::HashMap;

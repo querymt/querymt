@@ -249,6 +249,7 @@ impl LocalAgentHandle {
             location: match change.location {
                 crate::delegation::roster::MemberLocation::Local => "local",
                 crate::delegation::roster::MemberLocation::Remote => "remote",
+                _ => unreachable!("MemberLocation has two variants"),
             }
             .to_string(),
             generation: change.generation.get(),

@@ -3,7 +3,7 @@ use super::engine::{
     StopRequest,
 };
 use super::schema;
-use crate::hooks::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
 use crate::hooks::schema::{
     PermissionRequestCommandOutputWire, PreCompactionCommandOutputWire,
     PreDelegationCommandOutputWire, PreToolUseCommandInput, StopCommandOutputWire,

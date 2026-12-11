@@ -1,4 +1,3 @@
-pub mod config;
 pub mod engine;
 pub mod error;
 pub mod output_parser;
@@ -8,9 +7,9 @@ pub mod schema;
 #[cfg(test)]
 mod tests;
 
-pub use config::{
-    HookCommandConfig, HookEventConfig, HookHandlerConfig, HookMcpToolConfig, HooksConfig,
-    MatcherGroupConfig,
+pub use crate::config::{
+    HookCommandConfig, HookConfigError, HookEventConfig, HookHandlerConfig, HookMcpToolConfig,
+    HooksConfig, MatcherGroupConfig,
 };
 pub use engine::{
     ContextHookRequest, ContextHookResult, DelegationFailureRequest, DelegationFailureResult,
@@ -23,7 +22,7 @@ pub use engine::{
     StopResult, SubagentChangeRequest, SubagentChangeResult, SummarySource, UpdatedDelegation,
     UserPromptSubmitRequest, UserPromptSubmitResult,
 };
-pub use error::{HookConfigError, HookError};
+pub use error::HookError;
 
 pub fn permission_mode_label(mode: crate::agent::core::AgentMode) -> &'static str {
     match mode {

@@ -70,6 +70,27 @@
   extensions' `start`; `querymt_agent::extensions()` lists the extensions of a
   build and `querymt_agent::local_handle_with_schedules` gives a handle with its
   `Schedules`.
+- **BREAKING (Rust API, `querymt-agent`): hook, skill, dotagents plan and
+  built-in command types moved below their features.** `DotagentsSubAgentPlans::from_manifest` is the
+  function `querymt_agent::dotagents::plans_from_manifest`; the plan types
+  (`DotagentsSubAgentPlan`, `DotagentsSubAgentPlans`, `DotagentsLlmOverlay`)
+  are in `querymt_agent::config` and still re-exported from
+  `querymt_agent::dotagents`. The modules `querymt_agent::hooks::config`
+  and `querymt_agent::skills::permissions` are removed: the hook configuration
+  types and `HookConfigError` are in `querymt_agent::config` (and re-exported
+  from `querymt_agent::hooks`), `SkillPermissions` and `PermissionLevel` in
+  `querymt_agent::config` (and re-exported from `querymt_agent::skills`). The
+  roster data types (`AgentId`, `AgentInfo`, `RemoteMember`, `MemberOrigin`,
+  `MemberLocation`, `RosterError`) and `CapabilityRequirement` are defined in
+  `querymt-agent-core` (`delegation::roster`, `delegation::capability`); their
+  `querymt_agent::delegation` paths are unchanged. The built-in commands
+  (`/compact`, `/worktree`) and the catalog descriptor (`AcceptedSubmission`,
+  `Subcommand`, `descriptor_meta`, `ArgumentsNeed`) are defined in
+  `querymt-agent-core` (`slash::builtin`, `slash::descriptor`); their
+  `querymt_agent::slash_commands::{builtin, acp, types}` paths are unchanged.
+  `impl From<BuiltinError> for agent_client_protocol::Error` is removed (both
+  types are now foreign to the runtime): convert through `AgentError`, which
+  gives the same error.
 - **BREAKING (ACP, `querymt/capabilities`): the report is built from the
   registered features.** `methods` now also lists the eight
   `querymt/worktree/{create,list,status,result,publish,remove,recover,archive}`

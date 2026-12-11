@@ -1,3 +1,8 @@
+pub use crate::config::SlashCommandScriptsConfig;
+use crate::config::default_script_timeout_ms;
+// Defined in `querymt-agent-core` (DEV-65); re-exported so the public path
+// `querymt_agent::slash_commands::types::ArgumentsNeed` keeps resolving.
+pub use querymt_agent_core::slash::descriptor::ArgumentsNeed;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -44,30 +49,6 @@ impl SlashCommand {
                 ArgumentsNeed::None
             }
         })
-    }
-}
-
-/// How much input a command needs, as declared by `arguments:` in its
-/// frontmatter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ArgumentsNeed {
-    /// The command takes no input.
-    None,
-    /// The command works with or without input.
-    Optional,
-    /// The command is meant to be sent with input.
-    Required,
-}
-
-impl ArgumentsNeed {
-    /// The wire value of the catalog descriptor's `input` field.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ArgumentsNeed::None => "none",
-            ArgumentsNeed::Optional => "optional",
-            ArgumentsNeed::Required => "required",
-        }
     }
 }
 
@@ -161,40 +142,11 @@ pub enum ScriptMode {
     GeneratePrompt,
 }
 
-/// Configuration for script execution (all off by default).
-#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SlashCommandScriptsConfig {
-    /// Enable script-backed commands.
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// Allow Python scripts.
-    #[serde(default = "crate::slash_commands::types::default_true_val")]
-    pub allow_python: bool,
-
-    /// Allow JavaScript scripts.
-    #[serde(default = "crate::slash_commands::types::default_true_val")]
-    pub allow_javascript: bool,
-
-    /// Default timeout for script execution.
-    #[serde(default = "default_script_timeout_ms")]
-    pub timeout_ms: u64,
-}
-
 /// A diagnostic produced during discovery (invalid file, missing field, etc.).
 #[derive(Debug, Clone)]
 pub struct SlashCommandDiagnostic {
     pub path: PathBuf,
     pub message: String,
-}
-
-fn default_script_timeout_ms() -> u64 {
-    1000
-}
-
-fn default_true_val() -> bool {
-    true
 }
 
 /// Metadata parsed from YAML frontmatter of a command `.md` file.

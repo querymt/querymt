@@ -535,7 +535,7 @@ pub(crate) trait RemoteSessionsInternalExt {
     /// now, not when the member was listed; a failure names the peer.
     async fn remote_member_node(
         &self,
-        member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+        member: &querymt_agent_core::delegation::roster::RemoteMember,
     ) -> Result<
         (
             String,
@@ -549,7 +549,7 @@ pub(crate) trait RemoteSessionsInternalExt {
     /// events are then relayed into this runtime's event stream.
     async fn open_remote_delegation_session(
         &self,
-        member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+        member: &querymt_agent_core::delegation::roster::RemoteMember,
         cwd: Option<String>,
     ) -> Result<
         (
@@ -561,7 +561,7 @@ pub(crate) trait RemoteSessionsInternalExt {
     /// Sets lifecycle state of a session owned by a remote member's node.
     async fn set_remote_member_session_lifecycle(
         &self,
-        member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+        member: &querymt_agent_core::delegation::roster::RemoteMember,
         session_id: &str,
         patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
     ) -> querymt_agent_runtime::session::error::SessionResult<
@@ -1000,7 +1000,7 @@ impl RemoteSessionsInternalExt for LocalAgentHandle {
 
     async fn remote_member_node(
         &self,
-        member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+        member: &querymt_agent_core::delegation::roster::RemoteMember,
     ) -> Result<
         (
             String,
@@ -1037,7 +1037,7 @@ impl RemoteSessionsInternalExt for LocalAgentHandle {
 
     async fn open_remote_delegation_session(
         &self,
-        member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+        member: &querymt_agent_core::delegation::roster::RemoteMember,
         cwd: Option<String>,
     ) -> Result<
         (
@@ -1078,7 +1078,7 @@ impl RemoteSessionsInternalExt for LocalAgentHandle {
 
     async fn set_remote_member_session_lifecycle(
         &self,
-        member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+        member: &querymt_agent_core::delegation::roster::RemoteMember,
         session_id: &str,
         patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
     ) -> querymt_agent_runtime::session::error::SessionResult<

@@ -22,6 +22,7 @@ pub mod protocol;
 pub mod run_lease_path;
 pub mod session;
 pub mod session_control;
+pub mod slash;
 pub mod stage;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

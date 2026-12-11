@@ -202,14 +202,14 @@ impl LocalAgentHandle {
     ///   it expands prompts with; an idle one re-resolves from its checkout.
     ///   A session whose profile cannot be loaded, or that is bookmarked as
     ///   living on a mesh peer (whose commands are not visible here), has none.
-    /// - Built-ins come from [`Builtin`](crate::slash_commands::builtin::Builtin)
+    /// - Built-ins come from [`Builtin`](querymt_agent_core::slash::builtin::Builtin)
     ///   filtered by what the host can run. `/compact` is always present.
     #[doc(hidden)]
     pub async fn slash_command_catalog(
         &self,
         session_id: &str,
     ) -> crate::acp::protocol::SessionNotification {
-        use crate::slash_commands::builtin::{Builtin, BuiltinHost};
+        use querymt_agent_core::slash::builtin::{Builtin, BuiltinHost};
 
         // Hosted on another node whether or not an attachment is installed:
         // a session opened while its owner was unreachable has none.
@@ -258,7 +258,7 @@ impl LocalAgentHandle {
     fn catalog_notification(
         session_id: &str,
         mut update: crate::acp::protocol::AvailableCommandsUpdate,
-        host: crate::slash_commands::builtin::BuiltinHost,
+        host: querymt_agent_core::slash::builtin::BuiltinHost,
     ) -> crate::acp::protocol::SessionNotification {
         crate::slash_commands::acp::append_builtins(&mut update, host);
         crate::acp::protocol::SessionNotification::new(

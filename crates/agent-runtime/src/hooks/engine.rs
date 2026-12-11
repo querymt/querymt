@@ -1,4 +1,4 @@
-use crate::hooks::config::{
+use crate::config::{
     HookCommandConfig, HookEventConfig, HookHandlerConfig, HookMcpToolConfig, HooksConfig,
 };
 use crate::hooks::error::HookError;
