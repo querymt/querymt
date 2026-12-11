@@ -18,7 +18,7 @@
 use crate::session_gateway::SessionGateway;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
-use querymt_agent_runtime::acp::protocol::PromptRequest;
+use querymt_agent_core::protocol::PromptRequest;
 use querymt_agent_runtime::agent::core::AgentMode;
 use querymt_agent_runtime::agent::messages;
 use querymt_agent_runtime::agent::session_control::SessionModelSelection;

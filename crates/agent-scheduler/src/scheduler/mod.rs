@@ -2200,10 +2200,8 @@ mod unit_tests {
             _session_id: &str,
             _bookmark: RemoteSessionBookmark,
             _window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
-        ) -> Result<
-            querymt_agent_runtime::acp::protocol::LoadSessionResponse,
-            agent_client_protocol::Error,
-        > {
+        ) -> Result<querymt_agent_core::protocol::LoadSessionResponse, agent_client_protocol::Error>
+        {
             Err(agent_client_protocol::Error::internal_error().data("no mesh"))
         }
 
@@ -2242,13 +2240,13 @@ mod unit_tests {
             local: futures_util::future::BoxFuture<
                 'static,
                 Result<
-                    querymt_agent_runtime::api::sessions::AcpSessionListPage,
-                    querymt_agent_runtime::api::sessions::AcpSessionListError,
+                    querymt_agent_runtime::session::acp_listing::AcpSessionListPage,
+                    querymt_agent_runtime::session::acp_listing::AcpSessionListError,
                 >,
             >,
         ) -> Result<
-            querymt_agent_runtime::api::sessions::AcpSessionListPage,
-            querymt_agent_runtime::api::sessions::AcpSessionListError,
+            querymt_agent_runtime::session::acp_listing::AcpSessionListPage,
+            querymt_agent_runtime::session::acp_listing::AcpSessionListError,
         > {
             local.await
         }
@@ -2256,7 +2254,7 @@ mod unit_tests {
         async fn remote_lifecycles(
             &self,
             _runtime: &LocalAgentHandle,
-            _summaries: &[querymt_agent_runtime::api::sessions::SessionSummary],
+            _summaries: &[querymt_agent_protocol_types::session::listing::SessionSummary],
         ) -> std::collections::HashMap<
             String,
             Option<querymt_agent_runtime::session::lifecycle::SessionLifecycle>,
@@ -2268,14 +2266,14 @@ mod unit_tests {
             &self,
             _runtime: &LocalAgentHandle,
             _session_store: &Arc<dyn querymt_agent_runtime::session::store::SessionStore>,
-            _groups: &mut Vec<querymt_agent_runtime::api::sessions::SessionGroup>,
+            _groups: &mut Vec<querymt_agent_protocol_types::session::listing::SessionGroup>,
         ) {
         }
 
         async fn merge_remote_live(
             &self,
             _runtime: &LocalAgentHandle,
-            _groups: &mut Vec<querymt_agent_runtime::api::sessions::SessionGroup>,
+            _groups: &mut Vec<querymt_agent_protocol_types::session::listing::SessionGroup>,
         ) {
         }
 
@@ -2316,11 +2314,9 @@ mod unit_tests {
             &self,
             _runtime: &LocalAgentHandle,
             _node_id: &str,
-            _request: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-        ) -> Result<
-            querymt_agent_runtime::acp::protocol::ForkSessionResponse,
-            agent_client_protocol::Error,
-        > {
+            _request: querymt_agent_core::protocol::ForkSessionRequest,
+        ) -> Result<querymt_agent_core::protocol::ForkSessionResponse, agent_client_protocol::Error>
+        {
             Err(agent_client_protocol::Error::internal_error().data("no mesh"))
         }
 
@@ -2329,10 +2325,8 @@ mod unit_tests {
             _runtime: &LocalAgentHandle,
             _session_id: &str,
             _bookmark: RemoteSessionBookmark,
-        ) -> Result<
-            querymt_agent_runtime::acp::protocol::ResumeSessionResponse,
-            agent_client_protocol::Error,
-        > {
+        ) -> Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>
+        {
             Err(agent_client_protocol::Error::internal_error().data("no mesh"))
         }
 

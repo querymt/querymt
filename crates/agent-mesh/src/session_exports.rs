@@ -188,11 +188,9 @@ mod tests {
         let runtime = MeshRuntimeHandle::from(mesh.clone());
         let prepared = handle
             .session_materializer
-            .prepare_new_session(
-                querymt_agent_runtime::acp::protocol::NewSessionRequest::new(
-                    std::path::PathBuf::new(),
-                ),
-            )
+            .prepare_new_session(querymt_agent_core::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
             .await
             .unwrap();
         let id = &prepared.session_id;
@@ -308,11 +306,9 @@ mod tests {
         let mesh = get_test_mesh().await;
         let prepared = handle
             .session_materializer
-            .prepare_new_session(
-                querymt_agent_runtime::acp::protocol::NewSessionRequest::new(
-                    std::path::PathBuf::new(),
-                ),
-            )
+            .prepare_new_session(querymt_agent_core::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
             .await
             .unwrap();
         let id = prepared.session_id.clone();

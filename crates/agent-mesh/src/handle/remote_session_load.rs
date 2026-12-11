@@ -188,7 +188,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     ) -> Result<
         Option<(
             serde_json::Value,
-            Vec<querymt_agent_runtime::acp::protocol::SessionConfigOption>,
+            Vec<querymt_agent_core::protocol::SessionConfigOption>,
         )>,
         agent_client_protocol::Error,
     >;
@@ -198,7 +198,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     async fn last_known_config_options(
         &self,
         session_id: &str,
-    ) -> Vec<querymt_agent_runtime::acp::protocol::SessionConfigOption>;
+    ) -> Vec<querymt_agent_core::protocol::SessionConfigOption>;
     /// [`Self::build_remote_attach_snapshot_with_budget`] for a session
     /// whose bookmark the caller already holds.
     async fn build_remote_snapshot(
@@ -613,7 +613,7 @@ impl RemoteSessionLoadInternalExt for LocalAgentHandle {
     ) -> Result<
         Option<(
             serde_json::Value,
-            Vec<querymt_agent_runtime::acp::protocol::SessionConfigOption>,
+            Vec<querymt_agent_core::protocol::SessionConfigOption>,
         )>,
         agent_client_protocol::Error,
     > {
@@ -645,7 +645,7 @@ impl RemoteSessionLoadInternalExt for LocalAgentHandle {
     async fn last_known_config_options(
         &self,
         session_id: &str,
-    ) -> Vec<querymt_agent_runtime::acp::protocol::SessionConfigOption> {
+    ) -> Vec<querymt_agent_core::protocol::SessionConfigOption> {
         use querymt_agent_runtime::session::config_projection::SessionConfigProjection;
         let bookmark = match self
             .config
@@ -909,7 +909,7 @@ impl RemoteSessionLoadInternalExt for LocalAgentHandle {
                 .await?;
             let mut meta = serde_json::Map::new();
             meta.insert(
-                querymt_agent_runtime::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.into(),
+                querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.into(),
                 opened.snapshot,
             );
             meta.insert("location".into(), serde_json::json!("remote"));
@@ -925,7 +925,7 @@ impl RemoteSessionLoadInternalExt for LocalAgentHandle {
             );
             match serde_json::to_value(attachment) {
                 Ok(value) => {
-                    meta.entry(querymt_agent_runtime::acp::shared::QUERYMT_META_NAMESPACE)
+                    meta.entry(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)
                         .or_insert_with(|| serde_json::json!({}))
                         .as_object_mut()
                         .map(|querymt| querymt.insert("remoteAttachment".into(), value));
@@ -958,7 +958,7 @@ pub(crate) struct OpenedRemoteSession {
     /// The owner's profile binding; `None` when the owner did not answer.
     pub(crate) profile: Option<Option<crate::RemoteSessionProfile>>,
     /// The owner's configuration; empty when it was unavailable.
-    pub(crate) config_options: Vec<querymt_agent_runtime::acp::protocol::SessionConfigOption>,
+    pub(crate) config_options: Vec<querymt_agent_core::protocol::SessionConfigOption>,
     /// Whether the owner's attachment is installed.
     pub(crate) attachment: RemoteAttachment,
 }
@@ -1049,7 +1049,7 @@ pub(crate) type NodeManagerRef = kameo::actor::RemoteActorRef<crate::RemoteNodeM
 type OpenedRemoteLoad = (
     serde_json::Value,
     Option<Option<crate::RemoteSessionProfile>>,
-    Vec<querymt_agent_runtime::acp::protocol::SessionConfigOption>,
+    Vec<querymt_agent_core::protocol::SessionConfigOption>,
 );
 
 /// Why loading a connected remote session failed.

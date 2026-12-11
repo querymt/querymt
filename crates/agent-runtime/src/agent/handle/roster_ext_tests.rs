@@ -1,7 +1,7 @@
 //! `querymt/agents/list|add|remove` (spec: agent-roster).
 
 use super::*;
-use crate::delegation::root_tests::root_over;
+use crate::delegation::root_fixtures::root_over;
 use crate::delegation::roster::AgentId;
 use crate::test_utils::MockLlmProvider;
 use serde_json::{Value, json};
@@ -229,7 +229,7 @@ fn root_vars_with_token() -> (crate::template::TemplateVars, &'static str, &'sta
 
 #[tokio::test]
 async fn protocol_profile_cannot_read_config_vars() {
-    use crate::delegation::root_tests::{protocol_plans_with_body, root_over_with_vars};
+    use crate::delegation::root_fixtures::{protocol_plans_with_body, root_over_with_vars};
     use crate::delegation::template_vars_tests::new_session_system;
 
     let (vars, _name, value) = root_vars_with_token();
@@ -270,7 +270,7 @@ async fn protocol_profile_cannot_read_config_vars() {
 
 #[tokio::test]
 async fn client_added_agent_cannot_read_config_vars() {
-    use crate::delegation::root_tests::root_over_with_vars;
+    use crate::delegation::root_fixtures::root_over_with_vars;
     use crate::delegation::template_vars_tests::new_session_system;
 
     let (vars, _name, value) = root_vars_with_token();

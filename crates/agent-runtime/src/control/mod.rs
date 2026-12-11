@@ -1,7 +1,9 @@
 pub mod capabilities;
+#[cfg(test)]
+mod capabilities_baseline_tests;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
-pub mod capabilities_baseline_tests;
+pub mod capabilities_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub mod capabilities_ownership;
 pub mod delegate_models;

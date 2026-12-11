@@ -141,12 +141,10 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
             let owner = crate::extension::handle_with_mesh(config.clone());
             owner.set_mesh(mesh.clone());
             owner
-                .load_session(
-                    querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
-                        parent_id.clone(),
-                        std::path::PathBuf::new(),
-                    ),
-                )
+                .load_session(querymt_agent_core::protocol::LoadSessionRequest::new(
+                    parent_id.clone(),
+                    std::path::PathBuf::new(),
+                ))
                 .await
                 .unwrap();
             let expected = owner
@@ -205,17 +203,15 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                 .unwrap();
             let loaded = viewer
                 .handle
-                .load_session(
-                    querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
-                        parent_id.clone(),
-                        std::path::PathBuf::new(),
-                    ),
-                )
+                .load_session(querymt_agent_core::protocol::LoadSessionRequest::new(
+                    parent_id.clone(),
+                    std::path::PathBuf::new(),
+                ))
                 .await
                 .unwrap();
             let attached = viewer
                 .handle
-                .ext_method(querymt_agent_runtime::acp::protocol::ExtRequest::new(
+                .ext_method(querymt_agent_core::protocol::ExtRequest::new(
                     "querymt/remote/attachSession",
                     Arc::from(
                         serde_json::value::to_raw_value(

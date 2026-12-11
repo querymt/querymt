@@ -382,7 +382,7 @@ impl IsolatedSessionSpawner for WorktreeSpawner<'_> {
         name: Option<String>,
     ) -> Result<String, WorktreeOpError> {
         let meta = serde_json::Map::from_iter([(
-            crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+            querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
             serde_json::json!({ crate::worktree::SESSION_WORKSPACE_META_KEY: session_workspace }),
         )]);
         let response = self

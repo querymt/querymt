@@ -1,7 +1,9 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use typeshare::typeshare;
 
-use crate::delegation::{DelegateModelOverride, DelegateReasoningEffort};
+use querymt_agent_core::delegation::model_overrides::{
+    DelegateModelOverride, DelegateReasoningEffort,
+};
 
 pub const DELEGATE_MODELS_VERSION: u32 = 1;
 /// Distinct from ACP `InvalidParams` (`-32602`) so clients can refresh-and-retry.

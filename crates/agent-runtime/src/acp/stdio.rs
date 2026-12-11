@@ -871,7 +871,7 @@ async fn forward_stdio_event(
             Ok(params) => {
                 bridge
                     .notify_ext(crate::acp::protocol::ExtNotification::new(
-                        crate::acp::shared::QMT_NOTIFICATION_RUNTIME_CHANGED,
+                        querymt_agent_protocol_types::names::QMT_NOTIFICATION_RUNTIME_CHANGED,
                         Arc::from(params),
                     ))
                     .await
@@ -887,14 +887,12 @@ async fn forward_stdio_event(
             .map(Arc::from)
             .map_err(acp::Error::into_internal_error);
         match params {
-            Ok(params) => {
-                bridge
-                    .notify_ext(crate::acp::protocol::ExtNotification::new(
-                        crate::acp::shared::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED,
-                        params,
-                    ))
-                    .await
-            }
+            Ok(params) => bridge
+                .notify_ext(crate::acp::protocol::ExtNotification::new(
+                    querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED,
+                    params,
+                ))
+                .await,
             Err(error) => Err(error),
         }
     } else if let querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
@@ -915,7 +913,7 @@ async fn forward_stdio_event(
             Ok(params) => {
                 bridge
                     .notify_ext(crate::acp::protocol::ExtNotification::new(
-                        crate::acp::shared::QMT_NOTIFICATION_MCP_AUTH_REQUIRED,
+                        querymt_agent_protocol_types::names::QMT_NOTIFICATION_MCP_AUTH_REQUIRED,
                         Arc::from(params),
                     ))
                     .await
@@ -928,7 +926,7 @@ async fn forward_stdio_event(
             Ok(params) => {
                 bridge
                     .notify_ext(crate::acp::protocol::ExtNotification::new(
-                        crate::acp::shared::QMT_NOTIFICATION_TOOLS_CHANGED,
+                        querymt_agent_protocol_types::names::QMT_NOTIFICATION_TOOLS_CHANGED,
                         Arc::from(params),
                     ))
                     .await
@@ -1262,7 +1260,7 @@ async fn forward_mesh_access_updates(
         match updates.recv().await {
             Ok(notification)
                 if notification.method.as_ref()
-                    == crate::acp::shared::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED =>
+                    == querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED =>
             {
                 if bridge.notify_ext(notification).await.is_err() {
                     break;
@@ -1748,7 +1746,7 @@ mod stdio_tests {
     #[tokio::test]
     async fn stdio_forwards_mesh_invalidation_after_lag_without_forwarding_unrelated_updates() {
         use crate::acp::protocol::ExtNotification;
-        use crate::acp::shared::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED;
+        use querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED;
         use serde_json::{json, value::to_raw_value};
 
         let (updates, subscription) = tokio::sync::broadcast::channel(2);

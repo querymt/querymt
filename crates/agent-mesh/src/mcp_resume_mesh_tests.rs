@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use querymt_agent_runtime::send_agent::SendAgent as _;
 
-use querymt_agent_runtime::acp::protocol::ResumeSessionResponse;
+use querymt_agent_core::protocol::ResumeSessionResponse;
 use querymt_agent_runtime::agent::handle::mcp_resume_tests::{
     Rig, pids, skipped, stdio, tools_request,
 };
@@ -58,7 +58,7 @@ async fn attached_remote_session() -> (Rig, Rig, String) {
     });
     viewer
         .handle
-        .ext_method(querymt_agent_runtime::acp::protocol::ExtRequest::new(
+        .ext_method(querymt_agent_core::protocol::ExtRequest::new(
             "querymt/remote/attachSession",
             Arc::from(serde_json::value::RawValue::from_string(params.to_string()).unwrap()),
         ))

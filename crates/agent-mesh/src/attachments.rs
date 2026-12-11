@@ -727,7 +727,7 @@ async fn cleanup_attachment_parts(parts: RemoteAttachmentCleanupParts<'_>, notif
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::agent::session_registry::tests::RegistryFixture;
+    use querymt_agent_runtime::agent::session_registry::fixtures::RegistryFixture;
 
     #[test]
     fn select_relay_scope_uses_preferred_scope_when_present() {

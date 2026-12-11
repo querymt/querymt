@@ -147,7 +147,7 @@ pub(crate) struct SchedulesChanged;
 
 impl querymt_agent_runtime::extension::Notification for SchedulesChanged {
     const NAME: &'static str =
-        querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_SCHEDULES_CHANGED;
+        querymt_agent_protocol_types::names::QMT_NOTIFICATION_SCHEDULES_CHANGED;
     type Payload = crate::schedules::SchedulesChangedNotification;
 }
 

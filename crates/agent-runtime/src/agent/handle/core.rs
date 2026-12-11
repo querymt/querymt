@@ -27,7 +27,7 @@ pub(super) fn with_skipped_list(
     }
     let map = meta.get_or_insert_with(serde_json::Map::new);
     let namespace = map
-        .entry(crate::acp::shared::QUERYMT_META_NAMESPACE.to_string())
+        .entry(querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string())
         .or_insert_with(|| serde_json::json!({}));
     if let (Some(namespace), Ok(value)) = (namespace.as_object_mut(), serde_json::to_value(skipped))
     {
@@ -907,7 +907,7 @@ impl LocalAgentHandle {
         }
         let meta = (!namespace.is_empty()).then(|| {
             serde_json::Map::from_iter([(
-                crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+                querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
                 serde_json::Value::Object(namespace),
             )])
         });
@@ -981,7 +981,7 @@ impl LocalAgentHandle {
                 .await?
                 .unwrap_or_default();
             let namespace = meta
-                .entry(crate::acp::shared::QUERYMT_META_NAMESPACE.to_string())
+                .entry(querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string())
                 .or_insert_with(|| serde_json::json!({}));
             if let Some(namespace) = namespace.as_object_mut() {
                 namespace.insert("sessionAccess".to_string(), reason.access_meta());
@@ -1218,7 +1218,7 @@ impl LocalAgentHandle {
             })?;
             probe.log_finished("local_load", session_id, &snapshot);
             meta.insert(
-                crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_string(),
+                querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_string(),
                 snapshot,
             );
         }
@@ -1238,7 +1238,7 @@ impl LocalAgentHandle {
                 .map_err(|err| Error::internal_error().data(err.to_string()))?
         {
             meta.insert(
-                crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+                querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
                 serde_json::json!({
                     crate::worktree::SESSION_WORKSPACE_META_KEY: binding.disclosure(),
                 }),

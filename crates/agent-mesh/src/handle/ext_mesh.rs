@@ -561,7 +561,7 @@ mod access {
         let params = json!({"version": 1, "peer_id": peer.to_string(), "direction": direction, "reason": reason.as_str()});
         if let Ok(params) = serde_json::value::to_raw_value(&params) {
             let _ = sender.send(ExtNotification::new(
-                querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED,
+                querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED,
                 Arc::from(params),
             ));
         }
@@ -1059,7 +1059,7 @@ mod access {
                 loop {
                     let update = updates.recv().await.unwrap();
                     if update.method.as_ref()
-                        != querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+                        != querymt_agent_protocol_types::names::QMT_NOTIFICATION_MODELS_CHANGED
                     {
                         break update;
                     }

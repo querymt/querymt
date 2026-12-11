@@ -8,7 +8,7 @@ use crate::handle::ext_remote::ExtRemoteInternalExt as _;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::mesh_provider::SessionProviderMeshInternalExt as _;
 use crate::session_exports::ExportedSessions;
-use querymt_agent_runtime::acp::protocol::Error;
+use querymt_agent_core::protocol::Error;
 use querymt_agent_runtime::agent::LocalAgentHandle;
 use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionFactory, ExtensionId,
@@ -59,23 +59,23 @@ fn access(h: &LocalAgentHandle) -> bool {
 
 announced!(
     MeshNodesChanged,
-    querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_NODES_CHANGED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_NODES_CHANGED
 );
 announced!(
     MeshJoined,
-    querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_JOINED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_JOINED
 );
 announced!(
     MeshLeft,
-    querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_LEFT
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_LEFT
 );
 announced!(
     MeshPeerExpired,
-    querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_PEER_EXPIRED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_EXPIRED
 );
 announced!(
     MeshPeerAccessChanged,
-    querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED
 );
 
 /// The factories of the mesh's extensions, in install order: the composition

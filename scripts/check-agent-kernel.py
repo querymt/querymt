@@ -75,6 +75,7 @@ KERNEL_INCLUDE = [
     "acp/trace_context.rs",
     "control/tool_inventory.rs",
     "control/notifications.rs",
+    "control/delegate_models.rs",
     # The kernel half of agent/handle/ (design D3).
     *[
         f"agent/handle/{name}.rs"

@@ -4,7 +4,7 @@
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_sessions::RemoteSessionsExt as _;
 use querymt_agent_runtime::agent::core::SessionRuntime;
-use querymt_agent_runtime::agent::handle::session_operation::tests::{
+use querymt_agent_runtime::agent::handle::session_operation::fixtures::{
     bookmark, failure, handle_with_real_storage_and,
 };
 

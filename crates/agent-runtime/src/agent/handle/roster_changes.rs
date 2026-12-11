@@ -275,7 +275,7 @@ impl LocalAgentHandle {
         profile_id: Option<&str>,
     ) {
         self.notify_all_clients(
-            crate::acp::shared::QMT_NOTIFICATION_AGENTS_CHANGED,
+            querymt_agent_protocol_types::names::QMT_NOTIFICATION_AGENTS_CHANGED,
             &RosterChanged::of(change, profile_id),
         )
         .await;

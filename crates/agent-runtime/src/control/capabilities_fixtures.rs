@@ -1,0 +1,470 @@
+//! The twelve states in which the `querymt/capabilities` answer is recorded
+//! (task 1.4, compared by the golden test of task 3.5), and the `#[ignore]`d
+//! generator that writes `openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities/`.
+//!
+//! A case is a build (`a`: mesh feature, no mesh running; `b`: mesh feature, a
+//! LAN mesh with an access store; `c`: no mesh feature) and a state (with and
+//! without a workspace service, with and without profiles). One process holds
+//! one mesh (kameo has one global swarm), so every case is its own test and
+//! the generator is run with nextest, which starts a process for each test.
+
+use crate::acp::protocol::ExtRequest;
+use crate::agent::LocalAgentHandle;
+use crate::agent::agent_config_builder::AgentConfigBuilder;
+use crate::profile_host::{
+    ProfileMetadata, ProfileRuntimeHost, ProfileRuntimeView, SessionProfileBinding,
+};
+use crate::send_agent::SendAgent;
+use crate::session::backend::StorageBackend;
+use crate::session::sqlite_storage::SqliteStorage;
+use crate::test_utils::helpers::empty_plugin_registry;
+use querymt::LLMParams;
+use std::sync::Arc;
+
+/// The state a case is built in.
+#[derive(Clone, Copy, Debug)]
+pub struct State {
+    pub workspace: bool,
+    pub profiles: bool,
+}
+
+impl State {
+    pub const ALL: [(&'static str, State); 4] = [
+        (
+            "plain",
+            State {
+                workspace: false,
+                profiles: false,
+            },
+        ),
+        (
+            "workspace",
+            State {
+                workspace: true,
+                profiles: false,
+            },
+        ),
+        (
+            "profiles",
+            State {
+                workspace: false,
+                profiles: true,
+            },
+        ),
+        (
+            "workspace-profiles",
+            State {
+                workspace: true,
+                profiles: true,
+            },
+        ),
+    ];
+}
+
+/// A profile host that only has to exist: the report reads whether there is one.
+struct StubProfiles;
+
+#[async_trait::async_trait]
+impl ProfileRuntimeHost for StubProfiles {
+    async fn list_profiles(&self) -> anyhow::Result<Vec<ProfileMetadata>> {
+        Ok(Vec::new())
+    }
+    async fn active_profile_id(&self) -> String {
+        "stub".into()
+    }
+    async fn set_active_profile(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn active_runtime(&self) -> anyhow::Result<Arc<ProfileRuntimeView>> {
+        anyhow::bail!("stub profile host")
+    }
+    async fn runtime_for_profile(&self, _: &str) -> anyhow::Result<Arc<ProfileRuntimeView>> {
+        anyhow::bail!("stub profile host")
+    }
+    async fn bind_session_to_runtime(
+        &self,
+        _: &str,
+        _: &ProfileRuntimeView,
+    ) -> anyhow::Result<SessionProfileBinding> {
+        anyhow::bail!("stub profile host")
+    }
+    async fn set_session_binding(&self, _: &str, _: SessionProfileBinding) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn session_binding(&self, _: &str) -> Option<SessionProfileBinding> {
+        None
+    }
+    async fn adopt_unbound_session(
+        &self,
+        _: &str,
+    ) -> anyhow::Result<Option<SessionProfileBinding>> {
+        Ok(None)
+    }
+    async fn materialized_runtimes(&self) -> Vec<Arc<ProfileRuntimeView>> {
+        Vec::new()
+    }
+    async fn mcp_servers(&self) -> Vec<(String, crate::config::McpServerConfig)> {
+        Vec::new()
+    }
+    async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
+        Vec::new()
+    }
+    fn set_mesh_handle(&self, _: Arc<dyn crate::extension::MeshAttach>) {}
+    async fn set_mesh(&self, _: Arc<dyn crate::extension::MeshAttach>) {}
+    async fn forget_session_binding(&self, _: &str) -> Option<SessionProfileBinding> {
+        None
+    }
+    async fn shutdown(&self) {}
+}
+
+/// A handle in `state`, with the fixtures it owns.
+pub struct Case {
+    pub handle: LocalAgentHandle,
+    _dir: tempfile::TempDir,
+    _workspace_root: Option<tempfile::TempDir>,
+}
+
+impl Case {
+    pub async fn new(state: State) -> Self {
+        Self::new_with(state, LocalAgentHandle::from_config).await
+    }
+
+    /// A case whose handle `make` builds from the configuration, as a
+    /// composition with extensions does.
+    pub async fn new_with(
+        state: State,
+        make: impl FnOnce(Arc<crate::agent::AgentConfig>) -> LocalAgentHandle,
+    ) -> Self {
+        let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
+        let storage = Arc::new(
+            SqliteStorage::connect(":memory:".into())
+                .await
+                .expect("in-memory sqlite"),
+        );
+        let mut builder = AgentConfigBuilder::new(
+            Arc::new(registry),
+            storage.clone(),
+            LLMParams::new().provider("mock").model("mock"),
+        );
+        let mut workspace_root = None;
+        if state.workspace {
+            let root = tempfile::TempDir::new().expect("workspace storage root");
+            builder =
+                builder.with_workspace_service(Arc::new(crate::worktree::WorkspaceService::new(
+                    Arc::new(crate::worktree::GixRepoOps::new()),
+                    storage
+                        .workspace_repository()
+                        .expect("sqlite storage exposes a workspace repository"),
+                    root.path(),
+                )));
+            workspace_root = Some(root);
+        }
+        // The mesh's extensions are part of a build with the mesh.
+        let handle = make(Arc::new(builder.build()));
+        if state.profiles {
+            handle.set_profiles(Arc::new(StubProfiles));
+        }
+        Self {
+            handle,
+            _dir: dir,
+            _workspace_root: workspace_root,
+        }
+    }
+
+    /// A directory that lives as long as the case.
+    pub fn dir(&self) -> &std::path::Path {
+        self._dir.path()
+    }
+
+    /// The `querymt/capabilities` answer as a client reads it.
+    pub async fn report(&self) -> serde_json::Value {
+        let response = self
+            .handle
+            .ext_method(ExtRequest::new(
+                "querymt/capabilities",
+                Arc::from(serde_json::value::RawValue::from_string("{}".into()).unwrap()),
+            ))
+            .await
+            .expect("capabilities");
+        serde_json::from_str(response.0.get()).expect("capabilities json")
+    }
+}
+
+/// The baseline file of a case.
+pub fn baseline_path(build: &str, state: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(
+            "../../openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities",
+        )
+        .join(format!("{build}-{state}.json"))
+}
+
+/// Writes the answer of one case. Run it with
+/// `cargo nextest run -p querymt-agent-runtime --lib --features <set>
+/// --run-ignored only -E 'test(/capabilities_baseline_tests::generate_/)'`
+/// (tasks.md 1.4); only `#[ignore]` keeps other runs from writing.
+pub fn write(build: &str, state: &str, report: &serde_json::Value) {
+    let path = baseline_path(build, state);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut text = serde_json::to_string_pretty(report).unwrap();
+    text.push('\n');
+    std::fs::write(&path, text).unwrap();
+}
+
+pub fn names(report: &serde_json::Value, list: &str) -> Vec<String> {
+    report[list]
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|name| name.as_str().expect("name").to_owned())
+        .collect()
+}
+
+pub const WORKTREE_METHODS: [&str; 10] = [
+    "create", "list", "status", "result", "publish", "merge", "handoff", "remove", "recover",
+    "archive",
+];
+
+pub const PROFILE_METHODS: [&str; 3] = [
+    "querymt/profiles",
+    "querymt/session/setDelegateModel",
+    "querymt/session/delegateModels",
+];
+
+/// The parameters `listed_method_is_served` calls a method with. They are
+/// valid for the method (they parse into its parameter type) and cannot do
+/// harm: ids that name nothing, empty provider names, no network. `None`
+/// means the table has no entry, which fails the test for a listed method.
+pub fn fixture_params(method: &str) -> Option<&'static str> {
+    const SESSION: &str = r#"{"session_id":"no-such-session"}"#;
+    Some(match method {
+        "querymt/capabilities"
+        | "querymt/models"
+        | "querymt/refreshModels"
+        | "querymt/updatePlugins"
+        | "querymt/auth/status"
+        | "querymt/auth/account"
+        | "querymt/agents/list"
+        | "querymt/profiles"
+        | "querymt/mesh/status"
+        | "querymt/mesh/nodes"
+        | "querymt/mesh/listInvites"
+        | "querymt/schedules/list"
+        | "querymt/elicitation/listPendingSessions" => "{}",
+        "querymt/modelInfo" => r#"{"models":[]}"#,
+        "querymt/recipes/preview" => r#"{"reference":"no-such-recipe"}"#,
+        "querymt/recipes/add" => r#"{"reference":"no-such-recipe","digest":"sha256:0"}"#,
+        "querymt/recipes/trustProvider" => r#"{"artifact":"no-such-artifact"}"#,
+        "querymt/recipes/get"
+        | "querymt/recipes/remove"
+        | "querymt/recipes/download"
+        | "querymt/recipes/cancelDownload" => r#"{"id":"no-such-recipe"}"#,
+        "querymt/auth/start" | "querymt/auth/logout" | "querymt/auth/clearApiToken" => {
+            r#"{"provider":""}"#
+        }
+        "querymt/auth/complete" => r#"{"flow_id":"no-such-flow","response":""}"#,
+        "querymt/auth/setApiToken" => r#"{"provider":"","api_key":""}"#,
+        "querymt/auth/setMethod" => r#"{"provider":"","method":""}"#,
+        "querymt/schedules/create" => {
+            r#"{"session_id":"no-such-session","prompt":"p","trigger":{"type":"interval","seconds":60}}"#
+        }
+        "querymt/schedules/get"
+        | "querymt/schedules/pause"
+        | "querymt/schedules/resume"
+        | "querymt/schedules/trigger"
+        | "querymt/schedules/delete" => r#"{"schedule_public_id":"no-such-schedule"}"#,
+        "querymt/elicitation/attachSession" => r#"{"session_id":"no-such-session"}"#,
+        "querymt/agents/add" => {
+            r#"{"agent":{"kind":"local","id":"no-such-agent","provider":"mock","model":"mock"}}"#
+        }
+        "querymt/agents/remove" => r#"{"id":"no-such-agent"}"#,
+        "querymt/profile/agents" | "querymt/profile/setActive" => {
+            r#"{"profile_id":"no-such-profile"}"#
+        }
+        "querymt/session/setDelegateModel" => {
+            r#"{"session_id":"no-such-session","agent_id":"a","model_id":null}"#
+        }
+        "querymt/session/setLifecycle" => r#"{"session_id":"no-such-session","resolved":true}"#,
+        "querymt/session/setPinned" => r#"{"session_id":"no-such-session","pinned":true}"#,
+        "querymt/session/setTitle" => r#"{"sessionId":"no-such-session","title":"t"}"#,
+        "querymt/session/steer" | "querymt/session/queue" => {
+            r#"{"session_id":"no-such-session","prompt":[{"type":"text","text":"p"}]}"#
+        }
+        "querymt/session/discardQueuedInput" => {
+            r#"{"session_id":"no-such-session","input_id":"no-such-input"}"#
+        }
+        "querymt/session/undo" => r#"{"session_id":"no-such-session","message_id":"m"}"#,
+        "querymt/session/history" => r#"{"sessionId":"no-such-session","before":"0"}"#,
+        "querymt/session/lookup" => r#"{"sessionIds":["no-such-session"]}"#,
+        "querymt/session/toolContent" => {
+            r#"{"sessionId":"no-such-session","toolCallId":"t","part":"result"}"#
+        }
+        "querymt/session/runtimeState"
+        | "querymt/session/tools"
+        | "querymt/session/redo"
+        | "querymt/session/undoStack"
+        | "querymt/session/getLifecycle"
+        | "querymt/session/delegateModels" => SESSION,
+        "querymt/remote/attachSession" | "querymt/remote/dismissSession" => {
+            r#"{"node_id":"no-such-node","session_id":"no-such-session"}"#
+        }
+        "querymt/remote/sessions" => r#"{"node_id":"no-such-node"}"#,
+        "querymt/remote/createSession" => r#"{"node_id":"no-such-node"}"#,
+        "querymt/mesh/join" | "querymt/mesh/inspectInvite" => r#"{"invite":""}"#,
+        "querymt/mesh/createInvite" => r#"{"label":"fixture"}"#,
+        "querymt/mesh/revokeInvite" => r#"{"invite_id":"no-such-invite"}"#,
+        "querymt/mesh/leave" => r#"{"mesh_id":"no-such-mesh"}"#,
+        "querymt/mesh/providerAccountUsage" => {
+            r#"{"node_id":"no-such-node","provider_id":"p","model_id":"m"}"#
+        }
+        "querymt/mesh/getPeerAccess" => {
+            r#"{"version":1,"peer_id":"12D3KooWQDD3JakKFzkvAncKFoNPjkKD1DMsTiMYwwJDPui63p5h"}"#
+        }
+        "querymt/mesh/setPeerAccess" => {
+            r#"{"version":1,"peer_id":"12D3KooWQDD3JakKFzkvAncKFoNPjkKD1DMsTiMYwwJDPui63p5h","expected_revision":"00000000-0000-0000-0000-000000000000","grant":{"mode":"none"}}"#
+        }
+        "querymt/mesh/clearPeerAccess" => {
+            r#"{"version":1,"peer_id":"12D3KooWQDD3JakKFzkvAncKFoNPjkKD1DMsTiMYwwJDPui63p5h","expected_revision":"00000000-0000-0000-0000-000000000000"}"#
+        }
+        "querymt/mesh/setPeerQuota" => {
+            r#"{"version":1,"peer_id":"12D3KooWQDD3JakKFzkvAncKFoNPjkKD1DMsTiMYwwJDPui63p5h","expected_revision":"00000000-0000-0000-0000-000000000000","scope":{"provider_id":"p"},"operation":"update","limit":{"kind":"unlimited"}}"#
+        }
+        "querymt/mesh/resetPeerQuota" => {
+            r#"{"version":1,"peer_id":"12D3KooWQDD3JakKFzkvAncKFoNPjkKD1DMsTiMYwwJDPui63p5h","expected_revision":"00000000-0000-0000-0000-000000000000","scope":{"provider_id":"p"}}"#
+        }
+        "querymt/worktree/create" => r#"{"cwd":"/no/such/directory"}"#,
+        "querymt/worktree/status" | "querymt/worktree/result" => {
+            r#"{"workspace_id":"no-such-workspace"}"#
+        }
+        name if name.starts_with("querymt/worktree/") => SESSION,
+        _ => return None,
+    })
+}
+
+/// Every method `case` lists is served by its registered handler.
+pub async fn assert_every_listed_method_is_served(case: &Case) {
+    let mut listed = case.handle.listed_extension_methods();
+    // A floor against an empty router: 55 without the mesh feature since the
+    // seven schedule methods left with the scheduler package (task 3.11).
+    assert!(listed.len() > 50, "{} methods listed", listed.len());
+    // Leaving the mesh goes last: the other methods are asked while it is up.
+    listed.sort_by_key(|name| *name == "querymt/mesh/leave");
+    let empty = querymt_agent_core::type_map::TypeMap::new();
+    for name in listed {
+        let params = fixture_params(name)
+            .unwrap_or_else(|| panic!("listed method {name} has no entry in fixture_params"));
+        let raw = serde_json::value::RawValue::from_string(params.to_owned())
+            .unwrap_or_else(|e| panic!("{name}: fixture is not JSON: {e}"));
+        let before = case.handle.extension_handler_calls(name);
+        let answer = case.handle.call_extension_method(name, &raw, &empty).await;
+        if let Err(error) = &answer {
+            assert_ne!(
+                error.code,
+                crate::acp::protocol::Error::method_not_found().code,
+                "{name} answered method-not-found"
+            );
+        }
+        let after = case.handle.extension_handler_calls(name);
+        assert_eq!(
+            after,
+            before + 1,
+            "the handler of {name} was not reached (answer: {answer:?})"
+        );
+    }
+}
+
+/// Covers agent-extensions / Report is otherwise unchanged. The report of
+/// `state_name` in build `build` ("a": mesh feature, no mesh running; "b":
+/// mesh feature with a LAN mesh and an access store; "c": no mesh feature)
+/// against `baseline/capabilities/<build>-<state_name>.json`.
+///
+/// Every field but the two lists is equal. The lists are compared as sets
+/// (the report lists in registration order since task 3.4) and differ only
+/// as the spec accepts: the eight worktree methods that were served and not
+/// listed (with a workspace service), `querymt/updatePlugins` (with the
+/// plugin loaders), and, in build "c", the `querymt/mesh/` notifications that
+/// a build without the mesh feature does not list (task 3.6).
+///
+/// The kernel's composition holds no extracted package: the items of each row
+/// of `capabilities_ownership::EXTRACTED` (today the scheduler) are taken out of
+/// the baseline, and the full composition checks them against the same files in
+/// `crates/agent/tests/it/capabilities_golden.rs` (task 3.15).
+pub(crate) async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
+    let state = State::ALL
+        .iter()
+        .find(|(name, _)| *name == state_name)
+        .expect("state")
+        .1;
+    let case = Case::new(state).await;
+    assert_case_report_is_otherwise_unchanged(&case, state, build, state_name).await;
+}
+
+/// The same comparison for a case a composition built.
+pub async fn assert_case_report_is_otherwise_unchanged(
+    case: &Case,
+    state: State,
+    build: &str,
+    state_name: &str,
+) {
+    use std::collections::BTreeSet;
+    let mut report = case.report().await;
+
+    let path = baseline_path(build, state_name);
+    let mut baseline: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("baseline file"))
+            .expect("baseline json");
+    let label = format!("{build}-{state_name}");
+    super::capabilities_ownership::without_extracted(&mut baseline);
+
+    let mut accepted_methods: BTreeSet<String> = BTreeSet::new();
+    if state.workspace {
+        accepted_methods.extend(
+            WORKTREE_METHODS
+                .iter()
+                .filter(|m| !matches!(**m, "handoff" | "merge"))
+                .map(|m| format!("querymt/worktree/{m}")),
+        );
+    }
+    if cfg!(feature = "plugin-loaders") {
+        accepted_methods.insert("querymt/updatePlugins".to_owned());
+    }
+
+    for list in ["methods", "notifications"] {
+        let listed = names(&report, list);
+        let now: BTreeSet<String> = listed.iter().cloned().collect();
+        assert_eq!(now.len(), listed.len(), "{label} {list} lists a name twice");
+        let before: BTreeSet<String> = names(&baseline, list).into_iter().collect();
+        let removed: Vec<_> = before
+            .difference(&now)
+            .filter(|name| {
+                !(build == "c" && list == "notifications" && name.starts_with("querymt/mesh/"))
+            })
+            .collect();
+        assert!(removed.is_empty(), "{label} {list} lost {removed:?}");
+        let added: Vec<_> = now
+            .difference(&before)
+            .filter(|name| list == "methods" && accepted_methods.contains(*name))
+            .collect();
+        let unexpected: Vec<_> = now
+            .difference(&before)
+            .filter(|name| !added.contains(name))
+            .collect();
+        assert!(
+            unexpected.is_empty(),
+            "{label} {list} gained {unexpected:?}"
+        );
+        if list == "methods" {
+            // Everything that is accepted is also listed: the differences
+            // are the whole set, not a subset of it.
+            let missing: Vec<_> = accepted_methods.difference(&now).collect();
+            assert!(missing.is_empty(), "{label} does not list {missing:?}");
+        }
+    }
+
+    for value in [&mut report, &mut baseline] {
+        let object = value.as_object_mut().expect("report object");
+        object.remove("methods");
+        object.remove("notifications");
+    }
+    assert_eq!(report, baseline, "{label}");
+}

@@ -373,7 +373,7 @@ pub async fn join(
         // Every client, the stdio one too, as a leave is announced.
         agent
             .notify_all_clients(
-                querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_JOINED,
+                querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_JOINED,
                 &querymt_agent_runtime::control::notifications::MeshJoinedNotification {
                     peer_id: response.peer_id.clone(),
                     transport: "iroh".to_string(),
@@ -449,7 +449,7 @@ pub async fn leave(
                 .unwrap_or_default();
             agent
                 .notify_all_clients(
-                    querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_LEFT,
+                    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_LEFT,
                     &querymt_agent_runtime::control::notifications::MeshLeftNotification {
                         peer_id,
                         mesh_id: request.mesh_id.clone(),
@@ -934,7 +934,7 @@ mod tests {
         while let Ok(update) = updates.try_recv() {
             assert_ne!(
                 update.method.as_ref(),
-                querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_JOINED,
+                querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_JOINED,
                 "an idempotent join announces no join"
             );
         }
@@ -1121,7 +1121,7 @@ mod tests {
             loop {
                 let update = other_client.recv().await.unwrap();
                 if update.method.as_ref()
-                    == querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_LEFT
+                    == querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_LEFT
                 {
                     break update;
                 }
@@ -1380,7 +1380,7 @@ mod tests {
         while let Ok(update) = updates.try_recv() {
             assert_ne!(
                 update.method.as_ref(),
-                querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_LEFT,
+                querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_LEFT,
                 "only `left: true` announces a leave"
             );
         }
@@ -1591,7 +1591,7 @@ mod tests {
             loop {
                 let update = other_client.recv().await.unwrap();
                 if update.method.as_ref()
-                    == querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MESH_LEFT
+                    == querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_LEFT
                 {
                     break update;
                 }

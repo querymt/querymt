@@ -465,9 +465,10 @@ impl SessionRegistry {
 //  Tests
 // ══════════════════════════════════════════════════════════════════════════
 
+/// The registry fixture of this module's tests, shared with the packages that
+/// test their own session endpoints against a registry.
 #[cfg(any(test, feature = "test-support"))]
-#[allow(dead_code, unused_imports)]
-pub mod tests {
+pub mod fixtures {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::ToolPolicy;
@@ -482,8 +483,6 @@ pub mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
     use tokio::sync::Mutex;
-
-    // ── Fixture ──────────────────────────────────────────────────────────────
 
     pub struct RegistryFixture {
         pub registry: SessionRegistry,
@@ -553,6 +552,26 @@ pub mod tests {
             SessionActor::spawn(actor)
         }
     }
+}
+
+#[cfg(test)]
+#[allow(dead_code, unused_imports)]
+mod tests {
+    use super::fixtures::RegistryFixture;
+    use super::*;
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::agent::core::ToolPolicy;
+    use crate::agent::session_actor::SessionActor;
+
+    use crate::test_utils::{
+        MockLlmProvider, MockSessionStore, SharedLlmProvider, TestProviderFactory, mock_llm_config,
+        mock_plugin_registry, mock_session,
+    };
+    use kameo::actor::Spawn;
+    use querymt::LLMParams;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
 
     fn local(actor: kameo::actor::ActorRef<SessionActor>) -> Arc<dyn SessionEndpoint> {
         Arc::new(LocalSession::new("test-session", actor))

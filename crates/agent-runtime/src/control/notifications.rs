@@ -75,7 +75,7 @@ pub(crate) fn session_plans_changed_notification(
         })
         .ok()?;
     Some(crate::acp::protocol::ExtNotification::new(
-        crate::acp::shared::QMT_NOTIFICATION_SESSION_PLANS_CHANGED,
+        querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PLANS_CHANGED,
         std::sync::Arc::from(raw),
     ))
 }
@@ -240,14 +240,20 @@ pub(crate) async fn announce_model_catalog_updates(
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Closed) => {
                     notifier
-                        .notify(crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED, &params)
+                        .notify(
+                            querymt_agent_protocol_types::names::QMT_NOTIFICATION_MODELS_CHANGED,
+                            &params,
+                        )
                         .await;
                     return;
                 }
             }
         }
         notifier
-            .notify(crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED, &params)
+            .notify(
+                querymt_agent_protocol_types::names::QMT_NOTIFICATION_MODELS_CHANGED,
+                &params,
+            )
             .await;
     }
 }
@@ -258,7 +264,7 @@ pub(crate) async fn emit_session_pins_changed_notification(
 ) {
     agent
         .notify_all_clients(
-            crate::acp::shared::QMT_NOTIFICATION_SESSION_PINS_CHANGED,
+            querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PINS_CHANGED,
             &serde_json::json!({ "session_id": session_id }),
         )
         .await;

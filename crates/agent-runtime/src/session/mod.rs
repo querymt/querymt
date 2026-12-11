@@ -69,6 +69,7 @@ pub use repository::ScheduleRepository;
 
 // Projection stores
 pub use querymt_agent_services::session::{history_window, remote_sync, turns};
+pub mod acp_listing;
 pub mod config_projection;
 pub mod load_snapshot;
 

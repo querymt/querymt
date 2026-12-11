@@ -1392,7 +1392,7 @@ mod node_manager_tests {
         set_grant(PeerGrant::Full);
         // The wire prompt has no authority field: the owner builds the authority
         // from the authenticated peer, so no payload can carry one.
-        let prompt = Prompt::new(querymt_agent_runtime::acp::protocol::PromptRequest::new(
+        let prompt = Prompt::new(querymt_agent_core::protocol::PromptRequest::new(
             id.clone(),
             vec![],
         ));
@@ -1694,11 +1694,9 @@ mod node_manager_tests {
         let (handle, mesh, peer, _dir) = owner_runtime_on_guarded_mesh().await;
         let prepared = handle
             .session_materializer
-            .prepare_new_session(
-                querymt_agent_runtime::acp::protocol::NewSessionRequest::new(
-                    std::path::PathBuf::new(),
-                ),
-            )
+            .prepare_new_session(querymt_agent_core::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
             .await
             .unwrap();
         let id = prepared.session_id.clone();
@@ -1743,8 +1741,8 @@ mod node_manager_tests {
         let PreparedSessionResult::Prepared(reloaded) = handle
             .session_materializer
             .prepare_resume_session(
-                querymt_agent_runtime::acp::protocol::ResumeSessionRequest::new(
-                    querymt_agent_runtime::acp::protocol::SessionId::from(id.clone()),
+                querymt_agent_core::protocol::ResumeSessionRequest::new(
+                    querymt_agent_core::protocol::SessionId::from(id.clone()),
                     std::path::PathBuf::new(),
                 ),
                 Some(&handle.registry),
@@ -1808,11 +1806,9 @@ mod node_manager_tests {
 
         let prepared = handle
             .session_materializer
-            .prepare_new_session(
-                querymt_agent_runtime::acp::protocol::NewSessionRequest::new(
-                    std::path::PathBuf::new(),
-                ),
-            )
+            .prepare_new_session(querymt_agent_core::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
             .await
             .unwrap();
         let id = prepared.session_id.clone();
@@ -1879,11 +1875,9 @@ mod node_manager_tests {
     ) {
         let prepared = handle
             .session_materializer
-            .prepare_new_session(
-                querymt_agent_runtime::acp::protocol::NewSessionRequest::new(
-                    std::path::PathBuf::new(),
-                ),
-            )
+            .prepare_new_session(querymt_agent_core::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
             .await
             .unwrap();
         querymt_agent_runtime::agent::session_registry::register_prepared_session(
@@ -2584,7 +2578,7 @@ mod node_manager_tests {
             // The prompt as a build from before this change sends it: the old
             // message id, with a payload of that build's form.
             let prompt = querymt_agent_runtime::agent::messages::Prompt::new(
-                querymt_agent_runtime::acp::protocol::PromptRequest::new(
+                querymt_agent_core::protocol::PromptRequest::new(
                     owner.id.clone(),
                     vec!["hello".into()],
                 ),
@@ -2592,7 +2586,7 @@ mod node_manager_tests {
             // That build's envelope: `ForSession { session_id, message: Prompt { req } }`.
             #[derive(serde::Serialize)]
             struct OldPrompt<'a> {
-                req: &'a querymt_agent_runtime::acp::protocol::PromptRequest,
+                req: &'a querymt_agent_core::protocol::PromptRequest,
             }
             #[derive(serde::Serialize)]
             struct ForSession<'a> {
@@ -2663,7 +2657,7 @@ mod node_manager_tests {
             let release = owner.hold_the_session().await;
 
             let prompt = owner.request(&Prompt::new(
-                querymt_agent_runtime::acp::protocol::PromptRequest::new(
+                querymt_agent_core::protocol::PromptRequest::new(
                     owner.id.clone(),
                     vec!["queued prompt".into()],
                 ),
@@ -3754,7 +3748,7 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn guarded_full_peer_can_recover_and_resolve_its_own_remote_approval() {
-        use querymt_agent_runtime::acp::protocol::{
+        use querymt_agent_core::protocol::{
             PermissionOption, PermissionOptionKind, RequestPermissionRequest, ToolCallUpdate,
             ToolCallUpdateFields,
         };

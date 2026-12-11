@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use querymt_agent_runtime::acp::protocol::{Error, ExtRequest};
+use querymt_agent_core::protocol::{Error, ExtRequest};
 use querymt_agent_runtime::agent::LocalAgentHandle;
-use querymt_agent_runtime::delegation::root_tests::root_over_with_extensions;
+use querymt_agent_runtime::delegation::root_fixtures::root_over_with_extensions;
 use querymt_agent_runtime::send_agent::SendAgent as _;
 use querymt_agent_runtime::test_utils::{MockLlmProvider, UndoTestFixture};
 use serde_json::{Value, json};

@@ -3822,7 +3822,7 @@ mod worktree_binding_tests {
             .meta
             .as_ref()
             .expect("isolated fork discloses workspace meta");
-        meta[crate::acp::shared::QUERYMT_META_NAMESPACE]
+        meta[querymt_agent_core::meta::QUERYMT_META_NAMESPACE]
             [crate::worktree::SESSION_WORKSPACE_META_KEY]
             .clone()
     }

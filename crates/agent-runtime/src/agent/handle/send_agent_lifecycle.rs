@@ -47,7 +47,7 @@ impl LocalAgentHandle {
         let mut meta = self.build_delegation_meta().unwrap_or_default();
         if let Some(workspace) = self.workspace_capability().await {
             meta.insert(
-                crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+                querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
                 serde_json::json!({ "workspace": workspace }),
             );
         }

@@ -2,9 +2,8 @@
 //! The profile host that binds it implements the mesh methods of
 //! `ProfileRuntimeHost`, which profiles move out of the host (task 7.9).
 
-use super::session_operation::tests::{
-    handle_with_real_storage, stored_session_that_is_not_loaded,
-};
+use super::session_operation::fixtures::handle_with_real_storage;
+use super::session_operation::tests::stored_session_that_is_not_loaded;
 use super::*;
 
 /// A profile host that binds every session to the delegate `missing` of

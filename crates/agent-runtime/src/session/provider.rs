@@ -1941,9 +1941,10 @@ impl<'a> ProviderRequest<'a> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[allow(dead_code, unused_imports)]
-pub mod tests {
+mod tests {
+    use super::fixtures::{InvalidConfigFactory, MockProvider};
     use super::*;
     use querymt::chat::{ChatCall, ChatOutput, ChatRole, FinishReason};
     use querymt::completion::{CompletionRequest, CompletionResponse};
@@ -2147,129 +2148,6 @@ pub mod tests {
 
         assert_eq!(handle.llm_config().unwrap().id, 2);
         assert_eq!(handle.provider_node_id.as_deref(), Some("node-b"));
-    }
-
-    /// Mock LLM provider for testing
-    pub struct MockProvider {
-        response_text: String,
-        window: Option<std::num::NonZeroU64>,
-    }
-
-    impl Default for MockProvider {
-        fn default() -> Self {
-            Self::new()
-        }
-    }
-
-    impl MockProvider {
-        pub fn new() -> Self {
-            Self {
-                response_text: "Mock response".to_string(),
-                window: None,
-            }
-        }
-
-        #[allow(dead_code)]
-        pub fn with_response(response: String) -> Self {
-            Self {
-                response_text: response,
-                window: None,
-            }
-        }
-
-        /// A provider that reports a context window of `window` tokens.
-        pub fn with_context_window(mut self, window: u64) -> Self {
-            self.window = std::num::NonZeroU64::new(window);
-            self
-        }
-    }
-
-    // ChatOutput projection source for tests
-    #[derive(Debug)]
-    struct MockChatResponse {
-        content: String,
-    }
-
-    impl std::fmt::Display for MockChatResponse {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{}", self.content)
-        }
-    }
-
-    impl From<MockChatResponse> for ChatOutput {
-        fn from(response: MockChatResponse) -> Self {
-            ChatOutput::from_projections(
-                None,
-                Some(response.content),
-                None,
-                None,
-                Some(FinishReason::Stop),
-            )
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl querymt::chat::ChatProvider for MockProvider {
-        fn capabilities(&self) -> querymt::chat::ChatCapabilities {
-            match self.window {
-                Some(window) => querymt::chat::ChatCapabilities::NONE.with_context_window(window),
-                None => querymt::chat::ChatCapabilities::NONE,
-            }
-        }
-
-        async fn chat(&self, _call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
-            Ok(MockChatResponse {
-                content: self.response_text.clone(),
-            }
-            .into())
-        }
-
-        async fn chat_stream(
-            &self,
-            _call: &ChatCall<'_>,
-        ) -> Result<querymt::chat::ChatStream, LLMError> {
-            let (_tx, rx) = mpsc::channel(1);
-            Ok(Box::pin(ReceiverStream::new(rx)))
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl querymt::completion::CompletionProvider for MockProvider {
-        async fn complete(&self, _req: &CompletionRequest) -> Result<CompletionResponse, LLMError> {
-            Err(LLMError::NotImplemented("Not implemented".into()))
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl querymt::embedding::EmbeddingProvider for MockProvider {
-        async fn embed(&self, _input: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
-            Err(LLMError::NotImplemented("Not implemented".into()))
-        }
-    }
-
-    impl LLMProvider for MockProvider {}
-
-    pub struct InvalidConfigFactory;
-
-    impl LLMProviderFactory for InvalidConfigFactory {
-        fn name(&self) -> &str {
-            "invalid-config"
-        }
-
-        fn config_schema(&self) -> String {
-            "{}".into()
-        }
-
-        fn from_config(&self, _cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
-            Err(LLMError::InvalidRequest("bad provider config".into()))
-        }
-
-        fn list_models<'a>(
-            &'a self,
-            _cfg: &str,
-        ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
     }
 
     /// Provider that only reports a prompt-cache declaration.
@@ -2863,5 +2741,141 @@ pub mod tests {
         assert!(is_non_billable_oauth_provider("codex"));
         assert!(is_non_billable_oauth_provider("kimi-code"));
         assert!(!is_non_billable_oauth_provider("openai"));
+    }
+}
+
+/// Mock providers of this module's tests, shared with the packages that test their own
+/// provider routes against a real `SessionProvider`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixtures {
+    use super::*;
+    use querymt::chat::{ChatCall, ChatOutput, FinishReason};
+    use querymt::completion::{CompletionRequest, CompletionResponse};
+    use querymt::error::LLMError;
+    use querymt::plugin::LLMProviderFactory;
+    use tokio::sync::mpsc;
+    use tokio_stream::wrappers::ReceiverStream;
+
+    /// Mock LLM provider for testing
+    pub struct MockProvider {
+        response_text: String,
+        window: Option<std::num::NonZeroU64>,
+    }
+
+    impl Default for MockProvider {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl MockProvider {
+        pub fn new() -> Self {
+            Self {
+                response_text: "Mock response".to_string(),
+                window: None,
+            }
+        }
+
+        #[allow(dead_code)]
+        pub fn with_response(response: String) -> Self {
+            Self {
+                response_text: response,
+                window: None,
+            }
+        }
+
+        /// A provider that reports a context window of `window` tokens.
+        pub fn with_context_window(mut self, window: u64) -> Self {
+            self.window = std::num::NonZeroU64::new(window);
+            self
+        }
+    }
+
+    // ChatOutput projection source for tests
+    #[derive(Debug)]
+    struct MockChatResponse {
+        content: String,
+    }
+
+    impl std::fmt::Display for MockChatResponse {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.content)
+        }
+    }
+
+    impl From<MockChatResponse> for ChatOutput {
+        fn from(response: MockChatResponse) -> Self {
+            ChatOutput::from_projections(
+                None,
+                Some(response.content),
+                None,
+                None,
+                Some(FinishReason::Stop),
+            )
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl querymt::chat::ChatProvider for MockProvider {
+        fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+            match self.window {
+                Some(window) => querymt::chat::ChatCapabilities::NONE.with_context_window(window),
+                None => querymt::chat::ChatCapabilities::NONE,
+            }
+        }
+
+        async fn chat(&self, _call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+            Ok(MockChatResponse {
+                content: self.response_text.clone(),
+            }
+            .into())
+        }
+
+        async fn chat_stream(
+            &self,
+            _call: &ChatCall<'_>,
+        ) -> Result<querymt::chat::ChatStream, LLMError> {
+            let (_tx, rx) = mpsc::channel(1);
+            Ok(Box::pin(ReceiverStream::new(rx)))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl querymt::completion::CompletionProvider for MockProvider {
+        async fn complete(&self, _req: &CompletionRequest) -> Result<CompletionResponse, LLMError> {
+            Err(LLMError::NotImplemented("Not implemented".into()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl querymt::embedding::EmbeddingProvider for MockProvider {
+        async fn embed(&self, _input: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
+            Err(LLMError::NotImplemented("Not implemented".into()))
+        }
+    }
+
+    impl LLMProvider for MockProvider {}
+
+    pub struct InvalidConfigFactory;
+
+    impl LLMProviderFactory for InvalidConfigFactory {
+        fn name(&self) -> &str {
+            "invalid-config"
+        }
+
+        fn config_schema(&self) -> String {
+            "{}".into()
+        }
+
+        fn from_config(&self, _cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+            Err(LLMError::InvalidRequest("bad provider config".into()))
+        }
+
+        fn list_models<'a>(
+            &'a self,
+            _cfg: &str,
+        ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
     }
 }

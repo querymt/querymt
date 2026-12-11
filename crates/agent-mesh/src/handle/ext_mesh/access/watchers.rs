@@ -11,7 +11,8 @@ use tokio::sync::broadcast;
 
 use super::{Catalog, local_catalog, notify, notify_peer};
 use crate::{RemoteNodeManager, node_manager::PeerAccessInvalidated};
-use querymt_agent_runtime::{acp::protocol::ExtNotification, model_inventory::ModelInventory};
+use querymt_agent_core::protocol::ExtNotification;
+use querymt_agent_runtime::model_inventory::ModelInventory;
 
 pub(super) fn spawn(
     store: &Arc<dyn QuotaStore>,

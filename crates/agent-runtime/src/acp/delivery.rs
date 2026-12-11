@@ -42,7 +42,7 @@ pub(crate) fn with_event_tip(mut response: PromptResponse, tip: i64) -> PromptRe
     if tip > 0 {
         let meta = response.meta.get_or_insert_with(Meta::new);
         let namespace = meta
-            .entry(crate::acp::shared::QUERYMT_META_NAMESPACE.to_string())
+            .entry(querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string())
             .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
         if let Some(namespace) = namespace.as_object_mut() {
             namespace.insert(EVENT_TIP_META_KEY.to_string(), serde_json::json!(tip));
@@ -59,7 +59,7 @@ pub const MESSAGE_ID_META_KEY: &str = "messageId";
 pub(crate) fn with_message_id(mut response: PromptResponse, message_id: &str) -> PromptResponse {
     let meta = response.meta.get_or_insert_with(Meta::new);
     let namespace = meta
-        .entry(crate::acp::shared::QUERYMT_META_NAMESPACE.to_string())
+        .entry(querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string())
         .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
     if let Some(namespace) = namespace.as_object_mut() {
         namespace.insert(
@@ -76,11 +76,11 @@ pub(crate) fn with_message_id(mut response: PromptResponse, message_id: &str) ->
 pub fn take_event_tip(response: &mut PromptResponse) -> Option<i64> {
     let meta = response.meta.as_mut()?;
     let namespace = meta
-        .get_mut(crate::acp::shared::QUERYMT_META_NAMESPACE)?
+        .get_mut(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)?
         .as_object_mut()?;
     let tip = namespace.remove(EVENT_TIP_META_KEY)?.as_i64();
     if namespace.is_empty() {
-        meta.remove(crate::acp::shared::QUERYMT_META_NAMESPACE);
+        meta.remove(querymt_agent_core::meta::QUERYMT_META_NAMESPACE);
     }
     if meta.is_empty() {
         response.meta = None;

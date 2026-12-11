@@ -12,7 +12,7 @@ pub mod remote_sessions;
 
 // What the files of this module take from the handle's namespace.
 use anyhow::Result;
-use querymt_agent_runtime::acp::protocol::{
+use querymt_agent_core::protocol::{
     Error, ExtNotification, ExtRequest, ExtResponse, LoadSessionResponse, ResumeSessionResponse,
     SessionConfigOption,
 };

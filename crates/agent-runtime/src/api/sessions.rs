@@ -98,58 +98,13 @@ pub struct ListSessionsOptions {
     pub remote: RemoteSessionMode,
 }
 
-/// Explicit transport connectivity for a remote session (plan §12).
-///
-/// Local sessions carry no transport connectivity and omit the field. The
-/// legacy `attached` flag remains and is derived from this state
-/// (`attached = connection_state == connected`) for compatibility.
-#[typeshare]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RemoteSessionConnectionState {
-    Connecting,
-    Connected,
-    Disconnected,
-}
-
-#[typeshare]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionSummary {
-    pub session_id: String,
-    pub name: Option<String>,
-    pub cwd: Option<String>,
-    pub title: Option<String>,
-    pub created_at: Option<String>,
-    pub updated_at: Option<String>,
-    pub parent_session_id: Option<String>,
-    pub fork_origin: Option<String>,
-    pub session_kind: Option<String>,
-    pub has_children: bool,
-    #[typeshare(serialized_as = "number")]
-    pub fork_count: u64,
-    pub node: Option<String>,
-    pub node_id: Option<String>,
-    pub attached: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection_state: Option<RemoteSessionConnectionState>,
-    pub runtime_state: Option<String>,
-    /// Managed-workspace view; absent for local sessions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<crate::session::projection::SessionWorkspaceView>,
-}
-
-#[typeshare]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionGroup {
-    pub cwd: Option<String>,
-    pub sessions: Vec<SessionSummary>,
-    pub latest_activity: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[typeshare(serialized_as = "number")]
-    pub total_count: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
+pub use crate::session::acp_listing::{
+    AcpSessionListError, AcpSessionListPage, AcpSessionSource, insert_acp_lifecycle_meta,
+    normalize_group_cwd,
+};
+pub use querymt_agent_protocol_types::session::listing::{
+    RemoteSessionConnectionState, SessionGroup, SessionSummary,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionListPage {
@@ -158,30 +113,10 @@ pub struct SessionListPage {
     pub total_count: u64,
 }
 
-#[derive(Debug, Clone)]
-pub struct AcpSessionListPage {
-    pub sessions: Vec<SessionInfo>,
-    pub next_cursor: Option<String>,
-    /// Local query total, plus matches examined in the current bounded remote page.
-    /// ACP responses omit this count; remote traversal uses `next_cursor` instead.
-    pub total_count: u64,
-}
-
 /// Rows per global (non-workspace) ACP list page. Large catalogs need fewer round trips;
 /// workspace-scoped pages stay small because they load incrementally.
 #[doc(hidden)]
 pub const ACP_GLOBAL_PAGE_SIZE: usize = 250;
-
-/// Which listing a `session/list` request reads. `All` is the legacy chained listing
-/// (local pages, then remote pages behind `remote:` cursors); `Local` and `Remote`
-/// let a client walk both independently and in parallel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AcpSessionSource {
-    #[default]
-    All,
-    Local,
-    Remote,
-}
 
 /// `_meta.querymt.sessionSource` (also accepted at the top level of the meta).
 fn acp_session_source_from_meta(
@@ -191,7 +126,7 @@ fn acp_session_source_from_meta(
         return Ok(AcpSessionSource::All);
     };
     let value = meta
-        .get(crate::acp::shared::QUERYMT_META_NAMESPACE)
+        .get(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)
         .and_then(|querymt| querymt.get("sessionSource"))
         .or_else(|| meta.get("sessionSource"));
     let Some(value) = value else {
@@ -203,16 +138,6 @@ fn acp_session_source_from_meta(
         Some("remote") => Ok(AcpSessionSource::Remote),
         _ => Err(anyhow!("invalid _meta.querymt.sessionSource: {value}").into()),
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum AcpSessionListError {
-    #[error("invalid session list cursor")]
-    InvalidCursor,
-    #[error("mesh access denied")]
-    MeshAccessDenied,
-    #[error(transparent)]
-    Backend(#[from] anyhow::Error),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1097,33 +1022,6 @@ impl AgentSessions {
     }
 }
 
-impl From<crate::session::projection::SessionGroup> for SessionGroup {
-    fn from(group: crate::session::projection::SessionGroup) -> Self {
-        Self {
-            cwd: group.cwd,
-            sessions: group.sessions.into_iter().map(Into::into).collect(),
-            latest_activity: group.latest_activity.and_then(|t| t.format(&Rfc3339).ok()),
-            total_count: group.total_count.map(|v| v as u64),
-            next_cursor: group.next_cursor,
-        }
-    }
-}
-
-pub fn insert_acp_lifecycle_meta(meta: &mut Meta, lifecycle: &SessionLifecycle) {
-    let namespace = meta
-        .entry("querymt")
-        .or_insert_with(|| serde_json::json!({}));
-    if !namespace.is_object() {
-        *namespace = serde_json::json!({});
-    }
-    if let Some(namespace) = namespace.as_object_mut() {
-        namespace.insert(
-            "lifecycle".into(),
-            serde_json::to_value(lifecycle).expect("serialize lifecycle metadata"),
-        );
-    }
-}
-
 fn insert_acp_pin_meta(meta: &mut Meta, pin: &crate::session::store::SessionPin) {
     let namespace = meta
         .entry("querymt")
@@ -1160,7 +1058,7 @@ fn acp_session_scope_from_meta(meta: Option<&Meta>) -> SessionScope {
 /// for symmetry with `sessionScope`), if a non-empty string.
 fn acp_parent_session_id_from_meta(meta: Option<&Meta>) -> Option<String> {
     let meta = meta?;
-    meta.get(crate::acp::shared::QUERYMT_META_NAMESPACE)
+    meta.get(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)
         .and_then(|querymt| querymt.get("parentSessionId"))
         .or_else(|| meta.get("parentSessionId"))
         .and_then(serde_json::Value::as_str)
@@ -1211,7 +1109,7 @@ fn session_list_item_to_acp_info(item: SessionListItem) -> SessionInfo {
         let mut querymt = serde_json::Map::new();
         querymt.insert("workspace".to_string(), workspace.to_meta());
         meta.insert(
-            crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+            querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
             querymt.into(),
         );
     }
@@ -1226,39 +1124,6 @@ fn session_list_item_to_acp_info(item: SessionListItem) -> SessionInfo {
     }
     info.meta = Some(meta);
     info
-}
-
-impl From<SessionListItem> for SessionSummary {
-    fn from(value: SessionListItem) -> Self {
-        Self {
-            session_id: value.session_id,
-            name: value.name,
-            cwd: value.cwd,
-            title: value.title,
-            created_at: value.created_at.and_then(|t| t.format(&Rfc3339).ok()),
-            updated_at: value.updated_at.and_then(|t| t.format(&Rfc3339).ok()),
-            parent_session_id: value.parent_session_id,
-            fork_origin: value.fork_origin,
-            session_kind: value.session_kind,
-            has_children: value.has_children,
-            fork_count: value.fork_count as u64,
-            node: None,
-            node_id: None,
-            attached: None,
-            connection_state: None,
-            runtime_state: None,
-            workspace: value.workspace,
-        }
-    }
-}
-
-pub fn normalize_group_cwd(cwd: String) -> String {
-    let path = std::path::Path::new(&cwd);
-    if path.is_absolute() {
-        path.components().collect::<PathBuf>().display().to_string()
-    } else {
-        cwd
-    }
 }
 
 #[cfg(test)]

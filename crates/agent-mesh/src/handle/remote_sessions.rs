@@ -406,10 +406,7 @@ pub(crate) trait RemoteSessionsInternalExt {
         bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
     ) -> futures_util::future::BoxFuture<
         'a,
-        Result<
-            querymt_agent_runtime::acp::protocol::ResumeSessionResponse,
-            agent_client_protocol::Error,
-        >,
+        Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>,
     >;
     /// Ask a remote node manager over the protocol negotiated with its node.
     async fn ask_node_manager<M, T>(
@@ -443,7 +440,7 @@ pub(crate) trait RemoteSessionsInternalExt {
         request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
     ) -> Result<querymt_agent_runtime::control::delegate_models::DelegateAssignmentsInfo, Error>;
     fn qualify_owner_model(
-        model: &mut Option<querymt_agent_runtime::delegation::DelegateModelOverride>,
+        model: &mut Option<querymt_agent_core::delegation::model_overrides::DelegateModelOverride>,
         node_id: &str,
         viewer: Option<&str>,
     );
@@ -527,11 +524,8 @@ pub(crate) trait RemoteSessionsInternalExt {
     async fn fork_remote_hosted_session(
         &self,
         node_id: &str,
-        req: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-    ) -> Result<
-        querymt_agent_runtime::acp::protocol::ForkSessionResponse,
-        agent_client_protocol::Error,
-    >;
+        req: querymt_agent_core::protocol::ForkSessionRequest,
+    ) -> Result<querymt_agent_core::protocol::ForkSessionResponse, agent_client_protocol::Error>;
     async fn detach_remote_session_attachment(
         &self,
         session_id: &str,
@@ -582,10 +576,7 @@ impl RemoteSessionsInternalExt for LocalAgentHandle {
         bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
     ) -> futures_util::future::BoxFuture<
         'a,
-        Result<
-            querymt_agent_runtime::acp::protocol::ResumeSessionResponse,
-            agent_client_protocol::Error,
-        >,
+        Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>,
     > {
         use querymt_agent_runtime::agent::handle::session_operation::{
             ReplayRule, SessionOperation, SessionOperationError,
@@ -695,7 +686,7 @@ impl RemoteSessionsInternalExt for LocalAgentHandle {
     }
 
     fn qualify_owner_model(
-        model: &mut Option<querymt_agent_runtime::delegation::DelegateModelOverride>,
+        model: &mut Option<querymt_agent_core::delegation::model_overrides::DelegateModelOverride>,
         node_id: &str,
         viewer: Option<&str>,
     ) {
@@ -850,11 +841,9 @@ impl RemoteSessionsInternalExt for LocalAgentHandle {
     async fn fork_remote_hosted_session(
         &self,
         node_id: &str,
-        req: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-    ) -> Result<
-        querymt_agent_runtime::acp::protocol::ForkSessionResponse,
-        agent_client_protocol::Error,
-    > {
+        req: querymt_agent_core::protocol::ForkSessionRequest,
+    ) -> Result<querymt_agent_core::protocol::ForkSessionResponse, agent_client_protocol::Error>
+    {
         use super::remote_connect::{
             RemoteConnectOptions, RemoteConnectReason, RemoteReplacePolicy,
         };
@@ -987,7 +976,9 @@ impl RemoteSessionsInternalExt for LocalAgentHandle {
             .save_remote_session_bookmark(&bookmark)
             .await
             .map_err(|error| unrecorded(error.to_string()))?;
-        Ok(querymt_agent_runtime::acp::protocol::ForkSessionResponse::new(forked_session_id))
+        Ok(querymt_agent_core::protocol::ForkSessionResponse::new(
+            forked_session_id,
+        ))
     }
 
     async fn detach_remote_session_attachment(
@@ -1123,10 +1114,12 @@ mod tests {
             (Some("B"), Some("B")),
             (Some("C"), Some("C")),
         ] {
-            let mut model = Some(querymt_agent_runtime::delegation::DelegateModelOverride {
-                model_id: "provider/model".into(),
-                node_id: reported.map(str::to_owned),
-            });
+            let mut model = Some(
+                querymt_agent_core::delegation::model_overrides::DelegateModelOverride {
+                    model_id: "provider/model".into(),
+                    node_id: reported.map(str::to_owned),
+                },
+            );
             LocalAgentHandle::qualify_owner_model(&mut model, "B", Some("A"));
             assert_eq!(model.unwrap().node_id.as_deref(), expected);
         }

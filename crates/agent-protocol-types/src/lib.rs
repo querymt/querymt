@@ -13,6 +13,7 @@ pub mod delegation_update;
 pub mod elicitation;
 pub mod events;
 pub mod hash;
+pub mod names;
 pub mod protocol;
 pub mod replay;
 pub mod runtime_status;

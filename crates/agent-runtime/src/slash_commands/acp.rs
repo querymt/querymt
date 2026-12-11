@@ -58,7 +58,7 @@ pub fn descriptor_meta(
             .collect();
     }
     Meta::from_iter([(
-        crate::acp::shared::QUERYMT_META_NAMESPACE.to_owned(),
+        querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_owned(),
         descriptor,
     )])
 }

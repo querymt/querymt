@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, SessionLimits};
 use querymt_agent_core::model::AgentMessage;
-use querymt_agent_runtime::acp::protocol::{Error as AcpError, PromptRequest, PromptResponse};
+use querymt_agent_core::protocol::{Error as AcpError, PromptRequest, PromptResponse};
 use querymt_agent_runtime::agent::core::AgentMode;
 use querymt_agent_runtime::agent::file_proxy::{
     FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse,

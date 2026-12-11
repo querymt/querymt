@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use querymt_agent_runtime::acp::protocol::ExtRequest;
-use querymt_agent_runtime::control::capabilities_baseline_tests::{
+use querymt_agent_core::protocol::ExtRequest;
+use querymt_agent_runtime::control::capabilities_fixtures::{
     Case, PROFILE_METHODS, State, assert_case_report_is_otherwise_unchanged,
     assert_every_listed_method_is_served, names, write,
 };

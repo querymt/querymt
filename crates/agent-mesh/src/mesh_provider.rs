@@ -359,7 +359,7 @@ mod tests {
     use super::*;
     use querymt::LLMParams;
     use querymt::plugin::host::PluginRegistry;
-    use querymt_agent_runtime::session::provider::tests::{InvalidConfigFactory, MockProvider};
+    use querymt_agent_runtime::session::provider::fixtures::{InvalidConfigFactory, MockProvider};
 
     fn snapshot_of(provider: MockProvider) -> ProviderSnapshot {
         ProviderSnapshot {

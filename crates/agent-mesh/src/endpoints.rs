@@ -20,21 +20,20 @@ use crate::{MeshHandle, NodeId};
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
-use querymt_agent_runtime::acp::protocol::LoadSessionResponse;
-use querymt_agent_runtime::acp::protocol::{
+use querymt_agent_core::protocol::LoadSessionResponse;
+use querymt_agent_core::protocol::{
     ForkSessionRequest, ForkSessionResponse, ResumeSessionResponse,
 };
+use querymt_agent_protocol_types::session::listing::{SessionGroup, SessionSummary};
 use querymt_agent_runtime::agent::LocalAgentHandle;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-use querymt_agent_runtime::api::sessions::{
-    AcpSessionListError, AcpSessionListPage, SessionGroup, SessionSummary,
-};
 use querymt_agent_runtime::delegation::roster::RemoteMember;
 use querymt_agent_runtime::error::AgentError;
 use querymt_agent_runtime::extension::{
     AcpRemoteQuery, ConnectedRemoteSession, DeleteHold, EndpointResolver, InstalledEndpoint,
     NewRemoteSchedule, RemoteSessionConnectError, ScheduleAction, SessionEndpoint,
 };
+use querymt_agent_runtime::session::acp_listing::{AcpSessionListError, AcpSessionListPage};
 use querymt_agent_runtime::session::domain_schedule::Schedule;
 use querymt_agent_runtime::session::error::SessionError;
 use querymt_agent_runtime::session::history_window::LoadWindow;

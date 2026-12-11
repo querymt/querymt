@@ -11,13 +11,16 @@ use crate::handle::remote_sessions::RemoteSessionsInternalExt as _;
 use anyhow::anyhow;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
-use querymt_agent_runtime::acp::protocol::{Meta, SessionId, SessionInfo};
-use querymt_agent_runtime::agent::LocalAgentHandle;
-use querymt_agent_runtime::api::sessions::{
-    AcpSessionListError, AcpSessionListPage, AcpSessionSource, RemoteSessionConnectionState,
-    SessionGroup, SessionSummary, insert_acp_lifecycle_meta, normalize_group_cwd,
+use querymt_agent_core::protocol::{Meta, SessionId, SessionInfo};
+use querymt_agent_protocol_types::session::listing::{
+    RemoteSessionConnectionState, SessionGroup, SessionSummary,
 };
+use querymt_agent_runtime::agent::LocalAgentHandle;
 use querymt_agent_runtime::extension::AcpRemoteQuery;
+use querymt_agent_runtime::session::acp_listing::{
+    AcpSessionListError, AcpSessionListPage, AcpSessionSource, insert_acp_lifecycle_meta,
+    normalize_group_cwd,
+};
 use querymt_agent_runtime::session::domain::ForkOrigin;
 use querymt_agent_runtime::session::lifecycle::{SessionLifecycle, SessionLifecycleFilter};
 use querymt_agent_runtime::session::projection::SessionScope;

@@ -27,7 +27,9 @@ pub(crate) mod handoff_tests;
 mod member_tests;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
-pub mod root_tests;
+pub mod root_fixtures;
+#[cfg(test)]
+mod root_tests;
 #[cfg(test)]
 mod startup_span_tests;
 #[cfg(test)]

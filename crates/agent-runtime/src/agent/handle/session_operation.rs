@@ -585,20 +585,20 @@ impl LocalAgentHandle {
     }
 }
 
+/// Helpers of this module's tests, shared with the packages that test their own
+/// session operations against a real handle.
 #[cfg(any(test, feature = "test-support"))]
-#[allow(dead_code, unused_imports)]
-pub mod tests {
+pub mod fixtures {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
-    use crate::agent::core::{SessionRuntime, ToolPolicy};
-    use crate::agent::session_actor::SessionActor;
-    use crate::session::backend::StorageBackend;
+    use crate::agent::core::ToolPolicy;
+
     use crate::session::sqlite_storage::SqliteStorage;
     use crate::session::store::RemoteSessionBookmark;
     use crate::test_utils::{
         MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
     };
-    use kameo::actor::Spawn;
+
     use querymt::LLMParams;
     use querymt_remote::{DeliveryCertainty, RemoteTransportFailureKind};
     use std::sync::Arc;
@@ -656,6 +656,28 @@ pub mod tests {
             fork_origin: None,
         }
     }
+}
+
+#[cfg(test)]
+#[allow(dead_code, unused_imports)]
+pub mod tests {
+    use super::fixtures::{
+        bookmark, failure, handle_with_real_storage, handle_with_real_storage_and,
+    };
+    use super::*;
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::agent::core::{SessionRuntime, ToolPolicy};
+    use crate::agent::session_actor::SessionActor;
+    use crate::session::backend::StorageBackend;
+    use crate::session::sqlite_storage::SqliteStorage;
+    use crate::session::store::RemoteSessionBookmark;
+    use crate::test_utils::{
+        MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
+    };
+    use kameo::actor::Spawn;
+    use querymt::LLMParams;
+    use querymt_remote::{DeliveryCertainty, RemoteTransportFailureKind};
+    use std::sync::Arc;
 
     #[test]
     fn retry_after_actor_replacement_requires_receipt_only_for_ambiguous_keyed_input() {

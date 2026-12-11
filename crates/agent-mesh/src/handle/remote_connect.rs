@@ -3397,7 +3397,7 @@ mod tests {
     }
 
     fn option_value(
-        options: &[querymt_agent_runtime::acp::protocol::SessionConfigOption],
+        options: &[querymt_agent_core::protocol::SessionConfigOption],
         id: &str,
     ) -> String {
         let options = serde_json::to_value(options).expect("serialize options");
@@ -3413,8 +3413,8 @@ mod tests {
         fixture: &RestartingOwner,
         config_id: &str,
         value: &str,
-    ) -> querymt_agent_runtime::acp::protocol::SetSessionConfigOptionRequest {
-        querymt_agent_runtime::acp::protocol::SetSessionConfigOptionRequest::new(
+    ) -> querymt_agent_core::protocol::SetSessionConfigOptionRequest {
+        querymt_agent_core::protocol::SetSessionConfigOptionRequest::new(
             fixture.session_id.clone(),
             config_id.to_string(),
             value,
@@ -3500,7 +3500,7 @@ mod tests {
 
         SendAgent::set_session_model(
             &*fixture.viewer,
-            querymt_agent_runtime::acp::protocol::SetSessionModelRequest::new(
+            querymt_agent_core::protocol::SetSessionModelRequest::new(
                 fixture.session_id.clone(),
                 model.clone(),
             ),
@@ -3551,7 +3551,7 @@ mod tests {
         let fixture = RestartingOwner::attached().await;
         let error = SendAgent::set_session_config_option(
             &*fixture.viewer,
-            querymt_agent_runtime::acp::protocol::SetSessionConfigOptionRequest::new(
+            querymt_agent_core::protocol::SetSessionConfigOptionRequest::new(
                 "no-such-session",
                 "reasoning_effort",
                 "high",
@@ -3608,7 +3608,7 @@ mod tests {
         let raw = serde_json::value::RawValue::from_string(params.to_string()).unwrap();
         let response = SendAgent::ext_method(
             &*fixture.viewer,
-            querymt_agent_runtime::acp::protocol::ExtRequest::new(method, raw.into()),
+            querymt_agent_core::protocol::ExtRequest::new(method, raw.into()),
         )
         .await
         .unwrap_or_else(|error| panic!("{method}: {error:?}"));
@@ -3773,7 +3773,7 @@ mod tests {
         };
 
         fn catalog_names(
-            notification: &querymt_agent_runtime::acp::protocol::SessionNotification,
+            notification: &querymt_agent_core::protocol::SessionNotification,
         ) -> Vec<String> {
             serde_json::to_value(notification).expect("serialize catalog")["update"]
                 ["availableCommands"]
@@ -3934,10 +3934,10 @@ mod tests {
         // cannot be reached.
         let mut meta = serde_json::Map::new();
         meta.insert(
-            querymt_agent_runtime::acp::shared::QUERYMT_META_NAMESPACE.into(),
+            querymt_agent_core::meta::QUERYMT_META_NAMESPACE.into(),
             serde_json::json!({ "loadWindow": {} }),
         );
-        let request = querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
+        let request = querymt_agent_core::protocol::LoadSessionRequest::new(
             fixture.session_id.clone(),
             std::path::PathBuf::new(),
         )
@@ -3977,11 +3977,11 @@ mod tests {
 
     async fn load_response(
         fixture: &RestartingOwner,
-    ) -> querymt_agent_runtime::acp::protocol::LoadSessionResponse {
+    ) -> querymt_agent_core::protocol::LoadSessionResponse {
         use querymt_agent_runtime::send_agent::SendAgent;
         SendAgent::load_session(
             &*fixture.viewer,
-            querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
+            querymt_agent_core::protocol::LoadSessionRequest::new(
                 fixture.session_id.clone(),
                 std::path::PathBuf::new(),
             ),
@@ -3992,12 +3992,12 @@ mod tests {
 
     /// `_meta.querymt.remoteAttachment` of a load response.
     fn remote_attachment(
-        response: &querymt_agent_runtime::acp::protocol::LoadSessionResponse,
+        response: &querymt_agent_core::protocol::LoadSessionResponse,
     ) -> Option<serde_json::Value> {
         response
             .meta
             .as_ref()?
-            .get(querymt_agent_runtime::acp::shared::QUERYMT_META_NAMESPACE)?
+            .get(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)?
             .get("remoteAttachment")
             .cloned()
     }
@@ -4030,7 +4030,7 @@ mod tests {
         assert_eq!(state["reason"], "owner_unreachable");
         assert_eq!(state["nodeId"], fixture.mesh.peer_id().to_string());
         let snapshot = &response.meta.as_ref().unwrap()
-            [querymt_agent_runtime::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY];
+            [querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY];
         assert_eq!(snapshot["history"]["stale"], true, "{snapshot}");
         fixture.clean_up().await;
     }
@@ -4071,12 +4071,10 @@ mod tests {
             .await
             .unwrap();
         let response = handle
-            .load_session(
-                querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
-                    session.session().public_id.clone(),
-                    tmp.path().to_owned(),
-                ),
-            )
+            .load_session(querymt_agent_core::protocol::LoadSessionRequest::new(
+                session.session().public_id.clone(),
+                tmp.path().to_owned(),
+            ))
             .await
             .unwrap();
 
@@ -4184,7 +4182,7 @@ mod tests {
         let state = remote_attachment(&response).expect("a remote load reports its attachment");
         assert_eq!(state["state"], "attached", "{state}");
         let snapshot = &response.meta.as_ref().unwrap()
-            [querymt_agent_runtime::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY];
+            [querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY];
         assert_eq!(snapshot["history"]["stale"], true, "{snapshot}");
         fixture.installed().await;
         fixture.clean_up().await;
@@ -4404,8 +4402,8 @@ mod tests {
         let PreparedSessionResult::Prepared(prepared) = owner
             .session_materializer
             .prepare_resume_session(
-                querymt_agent_runtime::acp::protocol::ResumeSessionRequest::new(
-                    querymt_agent_runtime::acp::protocol::SessionId::from(session_id.to_owned()),
+                querymt_agent_core::protocol::ResumeSessionRequest::new(
+                    querymt_agent_core::protocol::SessionId::from(session_id.to_owned()),
                     std::path::PathBuf::new(),
                 ),
                 Some(&owner.registry),
@@ -4790,7 +4788,7 @@ mod tests {
             .unwrap();
         let session_id = &session.session().public_id;
         let request = || {
-            querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
+            querymt_agent_core::protocol::LoadSessionRequest::new(
                 session_id.clone(),
                 tmp.path().to_owned(),
             )

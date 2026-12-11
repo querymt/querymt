@@ -19,6 +19,7 @@ test-support = []
 [dependencies]
 querymt-agent-runtime = { path = "../agent-runtime" }
 querymt-agent-core = { path = "../agent-core" }
+querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 agent-client-protocol.workspace = true
 async-trait.workspace = true
 futures-util = "0.3"

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use querymt_agent_runtime::agent::LocalAgentHandle;
-use querymt_agent_runtime::delegation::root_tests::{protocol_plans, root_over_with_extensions};
+use querymt_agent_runtime::delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 
 async fn root_with_members(
@@ -91,7 +91,7 @@ async fn open_session(
         String,
         std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
     ),
-    querymt_agent_runtime::acp::protocol::Error,
+    querymt_agent_core::protocol::Error,
 > {
     let roster = root.config.roster().expect("roster").clone();
     let member = roster
@@ -360,11 +360,10 @@ async fn delegated_remote_session_is_not_listed_as_a_user_session() {
     );
 
     // Owner listing, as `session/list` with `remoteNodeIds` does.
-    let request: querymt_agent_runtime::acp::protocol::ListSessionsRequest =
-        serde_json::from_value(
-            serde_json::json!({"_meta": {"remoteNodeIds": [node_id], "session_scope": "root"}}),
-        )
-        .unwrap();
+    let request: querymt_agent_core::protocol::ListSessionsRequest = serde_json::from_value(
+        serde_json::json!({"_meta": {"remoteNodeIds": [node_id], "session_scope": "root"}}),
+    )
+    .unwrap();
     let page = sessions
         .list_for_acp(request)
         .await
@@ -495,7 +494,7 @@ async fn remote_member_activity_reaches_the_parents_client() {
 #[tokio::test]
 async fn remote_member_interaction_reaches_the_user() {
     use querymt_agent_core::events::AgentEventKind;
-    use querymt_agent_runtime::acp::protocol::{
+    use querymt_agent_core::protocol::{
         PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionRequest,
         ToolCallId, ToolCallUpdate, ToolCallUpdateFields,
     };

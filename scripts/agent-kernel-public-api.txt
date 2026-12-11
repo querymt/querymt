@@ -824,6 +824,57 @@ chat_session.rs: fn trait ChatSessionExt::on_tool_call
 chat_session.rs: fn trait ChatSessionExt::on_tool_complete
 chat_session.rs: trait ChatSession
 chat_session.rs: trait ChatSessionExt
+control/delegate_models.rs: const DELEGATE_ASSIGNMENT_CONFLICT_ACP_CODE
+control/delegate_models.rs: const DELEGATE_MODELS_VERSION
+control/delegate_models.rs: enum DelegateAssignmentSource
+control/delegate_models.rs: enum OptionalNullable
+control/delegate_models.rs: field struct DelegateAssignmentInfo::agent_id
+control/delegate_models.rs: field struct DelegateAssignmentInfo::configured_default_model_id
+control/delegate_models.rs: field struct DelegateAssignmentInfo::description
+control/delegate_models.rs: field struct DelegateAssignmentInfo::model
+control/delegate_models.rs: field struct DelegateAssignmentInfo::name
+control/delegate_models.rs: field struct DelegateAssignmentInfo::reasoning_effort
+control/delegate_models.rs: field struct DelegateAssignmentInfo::source
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::assignments
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::durable
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::editable
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::orphaned_overrides
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::profile_id
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::reasoning_effort_supported
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::revision
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::session_id
+control/delegate_models.rs: field struct DelegateAssignmentsInfo::version
+control/delegate_models.rs: field struct DelegateModelsChangedNotification::revision
+control/delegate_models.rs: field struct DelegateModelsChangedNotification::session_id
+control/delegate_models.rs: field struct DelegateModelsChangedNotification::version
+control/delegate_models.rs: field struct DelegateModelsRequest::session_id
+control/delegate_models.rs: field struct OrphanedDelegateAssignment::agent_id
+control/delegate_models.rs: field struct OrphanedDelegateAssignment::model
+control/delegate_models.rs: field struct OrphanedDelegateAssignment::reasoning_effort
+control/delegate_models.rs: field struct SetDelegateModelRequest::agent_id
+control/delegate_models.rs: field struct SetDelegateModelRequest::expected_revision
+control/delegate_models.rs: field struct SetDelegateModelRequest::model_id
+control/delegate_models.rs: field struct SetDelegateModelRequest::node_id
+control/delegate_models.rs: field struct SetDelegateModelRequest::reasoning_effort
+control/delegate_models.rs: field struct SetDelegateModelRequest::session_id
+control/delegate_models.rs: field struct SetDelegateModelResponse::agent_id
+control/delegate_models.rs: field struct SetDelegateModelResponse::durable
+control/delegate_models.rs: field struct SetDelegateModelResponse::model
+control/delegate_models.rs: field struct SetDelegateModelResponse::reasoning_effort
+control/delegate_models.rs: field struct SetDelegateModelResponse::reasoning_effort_supported
+control/delegate_models.rs: field struct SetDelegateModelResponse::revision
+control/delegate_models.rs: field struct SetDelegateModelResponse::session_id
+control/delegate_models.rs: field struct SetDelegateModelResponse::version
+control/delegate_models.rs: fn impl  OptionalNullable<T>::as_update
+control/delegate_models.rs: fn impl  OptionalNullable<T>::is_missing
+control/delegate_models.rs: struct DelegateAssignmentInfo
+control/delegate_models.rs: struct DelegateAssignmentsInfo
+control/delegate_models.rs: struct DelegateModelsChangedNotification
+control/delegate_models.rs: struct DelegateModelsRequest
+control/delegate_models.rs: struct OrphanedDelegateAssignment
+control/delegate_models.rs: struct RequiredNullable
+control/delegate_models.rs: struct SetDelegateModelRequest
+control/delegate_models.rs: struct SetDelegateModelResponse
 control/notifications.rs: const MCP_AUTH_REQUIRED_VERSION
 control/notifications.rs: const MODELS_CHANGED_REASON_REFRESH_COMPLETED
 control/notifications.rs: field struct McpAuthRequiredNotification::error
@@ -1592,6 +1643,14 @@ send_agent.rs: fn trait SendAgent::set_session_config_option
 send_agent.rs: fn trait SendAgent::set_session_mode
 send_agent.rs: fn trait SendAgent::set_session_model
 send_agent.rs: trait SendAgent
+session/acp_listing.rs: enum AcpSessionListError
+session/acp_listing.rs: enum AcpSessionSource
+session/acp_listing.rs: field struct AcpSessionListPage::next_cursor
+session/acp_listing.rs: field struct AcpSessionListPage::sessions
+session/acp_listing.rs: field struct AcpSessionListPage::total_count
+session/acp_listing.rs: fn insert_acp_lifecycle_meta
+session/acp_listing.rs: fn normalize_group_cwd
+session/acp_listing.rs: struct AcpSessionListPage
 session/backend/db_path.rs: const QMT_SESSIONS_DB_ENV
 session/backend/db_path.rs: fn default_agent_db_path
 session/backend/db_path.rs: fn resolve_agent_db_path
@@ -1630,6 +1689,7 @@ session/load_snapshot.rs: use querymt_agent_core::stream_cursor::{StreamCursor, 
 session/load_snapshot.rs: use querymt_agent_protocol_types::session::load_snapshot::SessionLoadSnapshot
 session/local_copy.rs: enum StoredCopy
 session/local_copy.rs: fn remove_stored_copy
+session/mod.rs: mod acp_listing
 session/mod.rs: mod backend
 session/mod.rs: mod compaction
 session/mod.rs: mod config_projection

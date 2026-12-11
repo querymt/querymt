@@ -1,7 +1,7 @@
 //! The mappings of errors that travel between nodes (design D9): what the
 //! kernel's `AgentError` does not need to know.
 
-use querymt_agent_runtime::acp::protocol::Error as AcpError;
+use querymt_agent_core::protocol::Error as AcpError;
 use querymt_agent_runtime::error::AgentError;
 
 /// Whether an owner refused a request because of the caller's mesh access.
@@ -36,7 +36,7 @@ pub(crate) fn from_fork_error(error: AcpError) -> AgentError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::acp::protocol::ErrorCode;
+    use querymt_agent_core::protocol::ErrorCode;
 
     #[test]
     fn owner_fork_errors_keep_their_code_unless_internal() {

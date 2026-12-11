@@ -1098,7 +1098,7 @@ fn queued_load_meta(events: Option<Vec<Value>>) -> serde_json::Map<String, Value
         snapshot["audit"] = json!({ "events": events });
     }
     serde_json::Map::from_iter([(
-        crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_owned(),
+        querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_owned(),
         snapshot,
     )])
 }
@@ -1259,7 +1259,7 @@ async fn full_load_of_a_queued_delegation_then_cancel_clears_the_stage() {
     .await
     .unwrap();
     let meta = serde_json::Map::from_iter([(
-        crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_owned(),
+        querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_owned(),
         serde_json::to_value(&snapshot).unwrap(),
     )]);
     let view = super::snapshot_view::LoadSnapshotView::from_meta(Some(&meta)).unwrap();

@@ -234,13 +234,12 @@ mod remote_paths {
         let session_id = actor.id().to_string();
         let error = querymt_agent_runtime::agent::local_endpoint::prompt_with_authority(
             reference.as_ref(),
-            querymt_agent_runtime::acp::protocol::PromptRequest::new(session_id, vec![]),
+            querymt_agent_core::protocol::PromptRequest::new(session_id, vec![]),
             &authority,
         )
         .await
         .unwrap_err();
-        let expected: querymt_agent_runtime::acp::protocol::Error =
-            AgentError::MeshAccessDenied.into();
+        let expected: querymt_agent_core::protocol::Error = AgentError::MeshAccessDenied.into();
         assert_eq!(error.code, expected.code);
         local.shutdown_with_timeout(TIMEOUT, TIMEOUT).await.unwrap();
     }
@@ -552,7 +551,7 @@ mod incompatible_build {
     use crate::actor_ref::translate_failure_for_test;
     use crate::remote_call::CallTimeouts;
     use kameo::error::RemoteSendError;
-    use querymt_agent_runtime::acp::protocol::Error as AcpError;
+    use querymt_agent_core::protocol::Error as AcpError;
     use querymt_remote::request_timeout::RemoteAskFailure;
     use std::time::Duration;
 

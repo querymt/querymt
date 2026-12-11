@@ -837,7 +837,7 @@ mod remote_impl {
     /// The error a `SessionHost` reports for a session it claims and cannot
     /// serve, as an internal error with one line of text: the host's message
     /// (`data.message` where it gives one), not the pretty-printed ACP data.
-    fn host_error(error: &querymt_agent_runtime::acp::protocol::Error) -> AgentError {
+    fn host_error(error: &querymt_agent_core::protocol::Error) -> AgentError {
         let message = error
             .data
             .as_ref()
@@ -850,16 +850,15 @@ mod remote_impl {
     #[cfg(test)]
     #[test]
     fn host_error_keeps_one_line_of_the_hosts_message() {
-        let error =
-            querymt_agent_runtime::acp::protocol::Error::internal_error().data(serde_json::json!({
-                "message": "Failed to load profile 'alpha': not found",
-                "profileId": "alpha",
-            }));
+        let error = querymt_agent_core::protocol::Error::internal_error().data(serde_json::json!({
+            "message": "Failed to load profile 'alpha': not found",
+            "profileId": "alpha",
+        }));
         assert!(matches!(
             host_error(&error),
             AgentError::Internal(text) if text == "Failed to load profile 'alpha': not found"
         ));
-        let bare = querymt_agent_runtime::acp::protocol::Error::invalid_params();
+        let bare = querymt_agent_core::protocol::Error::invalid_params();
         assert!(matches!(
             host_error(&bare),
             AgentError::Internal(text) if text == bare.message
@@ -1173,8 +1172,8 @@ mod remote_impl {
             // ── Phase 1: Prepare (NO lock held) ─────────────────────────────
             // Initialize MCP, spawn actor for EXISTING session.
             // This is the heavy work that should NOT hold the registry lock.
-            let req = querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
-                querymt_agent_runtime::acp::protocol::SessionId::from(session_id.clone()),
+            let req = querymt_agent_core::protocol::LoadSessionRequest::new(
+                querymt_agent_core::protocol::SessionId::from(session_id.clone()),
                 cwd_path.clone().unwrap_or_default(),
             );
 
@@ -1653,8 +1652,8 @@ mod remote_impl {
                             .map_err(|e| AgentError::Internal(e.to_string()))?
                     }
                     None => {
-                        let mut fork_request = querymt_agent_runtime::acp::protocol::ForkSessionRequest::new(
-                            querymt_agent_runtime::acp::protocol::SessionId::from(msg.source_session_id.clone()),
+                        let mut fork_request = querymt_agent_core::protocol::ForkSessionRequest::new(
+                            querymt_agent_core::protocol::SessionId::from(msg.source_session_id.clone()),
                             session.cwd.clone().unwrap_or_default(),
                         );
                         if let Some(cursor_id) = &msg.cursor_id {
