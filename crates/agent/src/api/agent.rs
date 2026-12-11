@@ -1014,9 +1014,12 @@ impl AgentBuilder {
             && !mesh.remote_agents().is_empty()
             && let MeshSpec::Toml(cfg) = mesh.spec_for_internal_use()
         {
+            use crate::delegation::roster::{Member, MemberAgent, MemberOrigin};
             let members =
                 crate::agent::remote::remote_members_from_config(mesh.remote_agents(), &cfg.peers)?;
-            preregistered.extend(members);
+            preregistered.extend(members.into_iter().map(|(info, remote)| {
+                Member::built(info, MemberOrigin::Config, MemberAgent::Remote(remote))
+            }));
         }
         let protocol_plans = dotagents_manifest
             .as_ref()

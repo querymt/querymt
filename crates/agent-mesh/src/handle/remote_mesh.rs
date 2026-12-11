@@ -682,7 +682,7 @@ impl RemoteMeshInternalExt for LocalAgentHandle {
 
         let mut rx = mesh.subscribe_peer_events();
         let cache = Arc::clone(&self.remote_state().node_cache);
-        let model_inventory = self.model_inventory().clone();
+        let model_inventory = self.local_models();
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {

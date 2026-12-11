@@ -152,6 +152,26 @@ ALLOWED = {
 }
 DEFAULT_ALLOWED = {"kernel", "config"}
 
+# Named exceptions (design D1, deviations.md DEV-59 (f), user decision f1 of
+# 2026-12-16; tasks 11.6, 7.9, 9.6). An exception covers the references of one
+# source file into a set of definition files, pinned at a total that may only go
+# down: a total above the pin, or a reference from any other file, is a
+# violation. Task 7.9 removes the entry when it cuts the profile-host calls, and
+# 9.6 moves the profile handlers. No new profile-host call from the mesh before.
+# The pin is checked on production code; --include-tests does not check it.
+EXCEPTIONS = [
+    {
+        "name": "mesh node_manager -> profile host (7.9, 9.6)",
+        "edge": ("mesh", "root"),
+        "src": "crates/agent-mesh/src/node_manager.rs",
+        "dst": [
+            "crates/agent-runtime/src/profile_host.rs",
+            "crates/agent-runtime/src/agent/handle/ext_profiles.rs",
+        ],
+        "pinned": 25,
+    },
+]
+
 
 def load_kernel_lists():
     """KERNEL_INCLUDE / KERNEL_EXCLUDE of check-agent-kernel.py (design D1 kernel row)."""
@@ -311,6 +331,7 @@ def main():
     edges = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     lines = collections.defaultdict(list)
     modules = collections.Counter()
+    modules_pair = collections.Counter()
     for crate, idx in loaded:
         for doc in idx.documents:
             rel = f"{crate}/{doc.relative_path}"
@@ -342,9 +363,26 @@ def main():
                     continue
                 name = split_symbol(sym)[1]
                 edges[(src_pkg, dst_pkg)][(rel, dst)][name] += 1
-                lines[(src_pkg, dst_pkg)].append((rel, occ_line(occ) + 1, name))
+                lines[(src_pkg, dst_pkg)].append((rel, occ_line(occ) + 1, name, dst))
                 if sym.endswith("/"):
                     modules[(src_pkg, dst_pkg)] += 1
+                    modules_pair[(rel, dst)] += 1
+
+    # Named exceptions: take the pinned file pairs out of the violations.
+    exception_rows = []
+    for ex in EXCEPTIONS:
+        edge = ex["edge"]
+        pairs = edges.get(edge, {})
+        count = 0
+        for key in [k for k in pairs if k[0] == ex["src"] and k[1] in ex["dst"]]:
+            count += sum(pairs[key].values())
+            modules[edge] -= modules_pair[key]
+            del pairs[key]
+        lines[edge] = [l for l in lines.get(edge, []) if not (l[0] == ex["src"] and l[3] in ex["dst"])]
+        if not pairs:
+            edges.pop(edge, None)
+        over = count > ex["pinned"] and not args.include_tests
+        exception_rows.append((ex, count, over))
 
     def allowed(src, dst):
         if src in ALLOWED and ALLOWED[src] is None:
@@ -376,11 +414,19 @@ def main():
             top = ", ".join(f"{s.rstrip('/').rsplit('/', 1)[-1]}x{k}" for s, k in syms.most_common(args.top))
             print(f"    {n:5}  {a} -> {b}\n           {top}")
         if args.verbose:
-            for f, ln, name in sorted(lines[(src, dst)]):
+            for f, ln, name, _ in sorted(lines[(src, dst)]):
                 print(f"      {f}:{ln} {name}")
     print(f"\nreferences without a D1 edge: {violations}")
 
     failed = False
+    for ex, count, over in exception_rows:
+        print(f"exception: {ex['name']}: {ex['edge'][0]}->{ex['edge'][1]} {count} references "
+              f"(pinned at {ex['pinned']}, may only go down; {ex['src']} -> {', '.join(ex['dst'])})")
+        if over:
+            print(f"FAIL: exception '{ex['name']}' has {count} references, above its pin of {ex['pinned']}")
+            failed = True
+        elif count < ex["pinned"] and not args.include_tests:
+            print(f"      note: lower the pin of '{ex['name']}' to {count}")
     for pattern in args.expect_zero:
         for src, dst, total, _, ok in rows:
             if fnmatch.fnmatch(f"{src}->{dst}", pattern) and not ok and total:

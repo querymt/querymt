@@ -43,6 +43,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 tempfile = "3.0"
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
+querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }

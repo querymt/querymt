@@ -18,8 +18,7 @@ use querymt_agent_mesh::node_manager::{
     GetNodeInfo, ListRemoteSchedules, ListRemoteSchedulesResponse, ListRemoteSessions,
     PauseRemoteSchedule, RemoteNodeManager, ResumeRemoteSchedule, ResumeRemoteSession, TestPeer,
 };
-use querymt_agent_mesh::test_helpers::fixtures::{self, get_test_mesh};
-use querymt_agent_mesh::tests::test_agent_config;
+use querymt_agent_mesh::test_helpers::fixtures::{self, get_test_mesh, test_agent_config};
 use querymt_agent_runtime::agent::agent_config::AgentConfig;
 use querymt_agent_runtime::agent::core::SessionRuntime;
 use querymt_agent_runtime::agent::session_actor::SessionActor;
@@ -126,7 +125,6 @@ async fn spawn_test_node_manager_with_mesh()
     let schedules = Arc::new(Schedules::from_env(&ExtensionEnv {
         config: config.clone(),
         registry: registry.clone(),
-        models: querymt_agent_runtime::model_inventory::ModelInventory::new(config.clone()),
         state: Arc::default(),
     }));
     let nm = RemoteNodeManager::new(
@@ -281,7 +279,7 @@ async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_schedu
         peer_access::{GrantStore, PeerGrant, PeerGrantKey},
     };
 
-    let (config, _plugins) = querymt_agent_mesh::tests::test_agent_config().await;
+    let (config, _plugins) = test_agent_config().await;
     let session = config
         .provider
         .history_store()
@@ -292,7 +290,6 @@ async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_schedu
     let schedules = Arc::new(Schedules::from_env(&ExtensionEnv {
         config: config.clone(),
         registry: registry.clone(),
-        models: querymt_agent_runtime::model_inventory::ModelInventory::new(config.clone()),
         state: Arc::default(),
     }));
     let slot = schedules.slot().clone();

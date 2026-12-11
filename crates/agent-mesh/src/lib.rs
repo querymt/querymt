@@ -58,9 +58,8 @@ pub mod session_gateway;
 
 pub mod wire;
 
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub mod tests;
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod actor_ref_tests;

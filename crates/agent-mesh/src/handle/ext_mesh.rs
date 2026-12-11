@@ -407,9 +407,7 @@ mod access {
 
     type Catalog = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
-    fn local_catalog(
-        inventory: &querymt_agent_runtime::model_inventory::ModelInventory,
-    ) -> Catalog {
+    fn local_catalog(inventory: &dyn querymt_agent_runtime::extension::LocalModels) -> Catalog {
         let mut catalog = Catalog::new();
         for entry in inventory.local_snapshot_entries_blocking() {
             catalog
@@ -484,7 +482,7 @@ mod access {
         use querymt_remote::mesh_ingress::{InboundAccess, PeerRequest};
 
         let notifications = handle.ext_notifications.clone();
-        let inventory = handle.model_inventory().clone();
+        let inventory = handle.local_models();
         watchers::spawn(&store, actor, &inventory, &notifications, mesh);
         account_usage::register(router, actor, handle, store.clone());
 
@@ -512,7 +510,7 @@ mod access {
                         .access_snapshot(peer.key(), now)
                         .await
                         .map_err(|_| AgentError::MeshNotBootstrapped)?;
-                    let cargo_catalog = local_catalog(&inventory);
+                    let cargo_catalog = local_catalog(inventory.as_ref());
                     let effective = match &state.grant {
                         PeerGrant::None => return Ok(MeshPeerIncomingAccess::Denied),
                         PeerGrant::Full => MeshPeerEffectiveAccess {
@@ -902,7 +900,7 @@ mod access {
         };
         if req.method.as_ref() == "querymt/mesh/getPeerAccess" {
             let mut catalog = Vec::new();
-            for (provider_id, models) in local_catalog(agent.model_inventory()) {
+            for (provider_id, models) in local_catalog(agent.local_models().as_ref()) {
                 catalog.push(MeshShareableProvider {
                     provider_id,
                     models: models

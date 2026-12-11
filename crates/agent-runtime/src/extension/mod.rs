@@ -155,6 +155,7 @@ mod error;
 mod ids;
 mod installed;
 mod lifecycle;
+mod local_models;
 mod member_installer;
 mod model_selection;
 mod model_source;
@@ -187,12 +188,14 @@ pub use env::{ExtensionEnv, ExtensionFactory, MemberExtensions};
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;
+pub use local_models::LocalModels;
 pub use member_installer::MemberInstaller;
 pub use model_selection::{
     ModelBinding, ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
 };
 pub use model_source::{
-    ModelSource, RefreshBudget, RemoteModelAvailability, SourceRefresh, SourcedModel,
+    ModelSource, RefreshBudget, RemoteModelAvailability, RemoteModelEnumerator, SourceRefresh,
+    SourcedModel,
 };
 pub use ports::{Ports, PortsMut};
 pub use provider_route::ProviderRoute;

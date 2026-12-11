@@ -39,8 +39,8 @@ async fn root_with_members_and_storage(
 }
 
 use crate::handle::remote_mesh::RemoteMeshExt as _;
-use crate::remote_setup::remote_members_from_config;
 use crate::scope::{MeshScopeId, scoped_node_manager_for_peer};
+use crate::test_helpers::fixtures::remote_members_from_config;
 use crate::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
 use crate::{MeshRuntimeHandle, NodeId};
 use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};

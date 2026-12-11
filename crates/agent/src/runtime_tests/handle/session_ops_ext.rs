@@ -338,10 +338,10 @@ async fn reconcile_on_stop_of_unloaded_session_closes_orphaned_run() {
         .await
         .expect("create local session")
         .public_id;
-    crate::session::run_reconcile::tests::seed(
+    crate::session::run_reconcile::fixtures::seed(
         &f.storage,
         &session_id,
-        crate::session::run_reconcile::tests::started("orphan"),
+        crate::session::run_reconcile::fixtures::started("orphan"),
     )
     .await;
 

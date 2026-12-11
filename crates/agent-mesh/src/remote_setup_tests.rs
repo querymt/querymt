@@ -1,10 +1,10 @@
 #![cfg(test)]
 
-use super::remote_setup::{
-    remote_members_from_config, spawn_and_register_local_mesh_actors_with_name,
-};
+use super::remote_setup::spawn_and_register_local_mesh_actors_with_name;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
-use crate::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
+use crate::test_helpers::fixtures::{
+    NodeManagerFixture, get_test_mesh, remote_members_from_config,
+};
 use crate::{MeshRuntimeHandle, MeshScopeId, NodeId};
 use querymt::LLMParams;
 use querymt_agent_runtime::agent::LocalAgentHandle;

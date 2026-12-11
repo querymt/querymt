@@ -1,4 +1,3 @@
-#![cfg_attr(not(test), allow(unused_imports, dead_code))]
 //! Tests for remote session support: Arc<dyn SessionEndpoint>, SessionRegistry,
 //! RemoteNodeManager, EventRelayActor, and EventForwarder.
 //!
@@ -12,59 +11,20 @@ use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventOrigin};
 use querymt_agent_runtime::agent::agent_config::AgentConfig;
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::{AgentMode, SessionRuntime};
 use querymt_agent_runtime::agent::session_actor::SessionActor;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
 use querymt_agent_runtime::extension::SessionEndpoint;
 use querymt_agent_runtime::session::backend::StorageBackend;
-use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-use querymt_agent_runtime::test_utils::{
-    MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
-};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tempfile::TempDir;
-use tokio::sync::Mutex;
+
+use crate::test_helpers::fixtures::test_agent_config;
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  Test helpers
 // ═══════════════════════════════════════════════════════════════════════════
-
-/// Build a minimal `AgentConfig` suitable for unit tests that don't need LLM calls.
-///
-/// Returns `(Arc<AgentConfig>, TempDir)` — the `TempDir` must be kept alive for
-/// the duration of the test.
-#[doc(hidden)]
-pub async fn test_agent_config() -> (Arc<AgentConfig>, TempDir) {
-    let mut provider = MockLlmProvider::new();
-    provider.expect_chat_with_tools().returning(|_, _| {
-        Ok(
-            querymt_agent_runtime::test_utils::MockChatResponse::text_only(
-                "scheduled fixture reply",
-            )
-            .into(),
-        )
-    });
-    let provider = Arc::new(Mutex::new(provider));
-    let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider {
-        inner: provider,
-        tools: vec![].into_boxed_slice(),
-    }));
-    let (registry, temp_dir) = mock_plugin_registry(factory).expect("create plugin registry");
-    let plugin_registry = Arc::new(registry);
-
-    let storage = Arc::new(
-        SqliteStorage::connect(":memory:".into())
-            .await
-            .expect("create sqlite storage"),
-    );
-    let llm = LLMParams::new().provider("mock").model("mock");
-
-    let builder = AgentConfigBuilder::new(plugin_registry, storage.clone(), llm);
-    let config = Arc::new(builder.build());
-    (config, temp_dir)
-}
 
 /// Persist and spawn a `SessionActor` with default runtime.
 async fn spawn_test_session_with_id(

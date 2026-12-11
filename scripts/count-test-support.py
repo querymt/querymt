@@ -19,10 +19,27 @@ import re
 import sys
 from pathlib import Path
 
+# Named exceptions of task 11.8 (deviations.md DEV-60, user decision (a) of
+# 2026-12-16): gated modules that still hold tests, pinned at today's size. The
+# script fails when one of them grows in lines or in tests (it may shrink), and
+# prints them as exceptions. Key: (declaring file suffix, module name).
+# delegation_loop_tests and handoff_tests are split when they move in 8.3,
+# mcp_resume_tests when its mesh user is next touched.
+PINNED = {
+    ("agent/mod.rs", "delegation_loop_tests"): (3269, 40),
+    ("delegation/mod.rs", "handoff_tests"): (2175, 32),
+    ("agent/handle/mod.rs", "mcp_resume_tests"): (1975, 36),
+}
+
 GATE = re.compile(r'#\[cfg\((?:any\(test, feature = "test-support"\)|feature = "test-support")\)\]')
 MOD = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?mod\s+(\w+)\s*(;|\{)")
 TEST = re.compile(r"#\[(?:tokio::)?test\b")
 ITEM = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|enum|impl|trait|const|static|use|type)\b")
+
+
+def is_test_fn(line):
+    """A `#[test]` attribute, not a mention of it in a comment."""
+    return bool(TEST.search(line)) and not line.lstrip().startswith("//")
 
 
 def brace_end(lines, start):
@@ -99,6 +116,7 @@ def feature_lines(lines):
 def main():
     roots = [Path(a) for a in sys.argv[1:]] or [Path("crates/agent-runtime/src")]
     violations = 0
+    exceptions = 0
     module_lines = 0
     item_lines = 0
     for root in roots:
@@ -119,7 +137,7 @@ def main():
                     end = brace_end(lines, j)
                     body, _ = feature_lines(lines[i : end + 1])
                     n = len(body)
-                    tests = sum(1 for line in body if TEST.search(line))
+                    tests = sum(1 for line in body if is_test_fn(line))
                     kind = "inline"
                     i = end + 1
                 elif m:
@@ -148,7 +166,7 @@ def main():
                             excluded.add(f.parent / f"{s}.rs")
                             excluded.add(f.parent / s / "mod.rs")
                         n += len(body)
-                        tests += sum(1 for line in body if TEST.search(line))
+                        tests += sum(1 for line in body if is_test_fn(line))
                     kind = "file"
                     i = j + 1
                 elif ITEM.match(lines[j]):
@@ -161,10 +179,20 @@ def main():
                     continue
                 module_lines += n
                 flag = "  <-- has tests" if tests else ""
-                if tests:
+                pin = next((v for (suffix, name), v in PINNED.items()
+                            if name == m.group(1) and path.as_posix().endswith(suffix)), None)
+                if tests and pin:
+                    if n > pin[0] or tests > pin[1]:
+                        flag = f"  <-- EXCEPTION GREW (pinned {pin[0]} lines, {pin[1]} tests)"
+                        violations += 1
+                    else:
+                        flag = f"  <-- exception (pinned {pin[0]} lines, {pin[1]} tests; may not grow)"
+                        exceptions += 1
+                elif tests:
                     violations += 1
                 print(f"{n:6} lines {tests:4} tests  {kind:6} {path}:{i if kind == 'file' else i - n + 1}  mod {m.group(1)}{flag}")
-    print(f"gated modules: {module_lines} lines; gated single items: {item_lines} lines; modules with tests: {violations}")
+    print(f"gated modules: {module_lines} lines; gated single items: {item_lines} lines; "
+          f"modules with tests: {violations} (+ {exceptions} pinned exceptions)")
     return 1 if violations else 0
 
 

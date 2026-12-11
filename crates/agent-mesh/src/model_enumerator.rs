@@ -1,7 +1,8 @@
 //! The models of the peers of a mesh, listed for the model registry.
 
 use crate::MeshHandle;
-use querymt_agent_runtime::model_registry::{ModelEntry, RemoteModelEnumerator};
+use querymt_agent_protocol_types::models::ModelEntry;
+use querymt_agent_runtime::extension::RemoteModelEnumerator;
 
 // ── Remote enumerator ─────────────────────────────────────────────────────────
 

@@ -2,6 +2,8 @@ use async_trait::async_trait;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use querymt_agent_protocol_types::models::ModelEntry;
+
 /// Latest catalog reachability of a node, not its provider credentials or
 /// inference health.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -177,4 +179,11 @@ pub trait ModelSource: Send + Sync {
     /// One pass over the source's nodes within `budget`. `None`: the epoch
     /// changed during the pass, so the pass is no answer.
     async fn refresh(&self, budget: RefreshBudget) -> Option<SourceRefresh>;
+}
+
+/// The models of the peers of a mesh, listed by the mesh (design D2).
+#[async_trait::async_trait]
+pub trait RemoteModelEnumerator: Send + Sync {
+    /// The models that the peers offer now.
+    async fn enumerate(&self) -> Vec<ModelEntry>;
 }

@@ -12,9 +12,7 @@ use crate::scope::{
 use anyhow::Result;
 use querymt_agent_runtime::config::RemoteAgentConfig;
 use querymt_agent_runtime::delegation::AgentInfo;
-use querymt_agent_runtime::delegation::roster::{
-    AgentId, Member, MemberAgent, MemberOrigin, RemoteMember,
-};
+use querymt_agent_runtime::delegation::roster::{AgentId, RemoteMember};
 use querymt_remote::{MeshRuntimeHandle, ProviderShare};
 use std::sync::Arc;
 
@@ -105,7 +103,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
     mesh: &crate::MeshHandle,
     node_name: Option<String>,
 ) -> LocalMeshActorRefs {
-    let _ = handle.model_inventory().ensure_local_refresh().await;
+    handle.local_models().ensure_local_refresh().await;
     use crate::RemoteNodeManager;
     use kameo::actor::Spawn;
 
@@ -137,7 +135,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
         crate::provider_host_backend::provider_backend_from_config(handle.config.clone());
     let catalog = crate::provider_catalog_backend::AgentProviderCatalogBackend::new(
         handle.config.clone(),
-        handle.model_inventory().clone(),
+        handle.local_models(),
         mesh.peer_id().to_string(),
         node_name,
     );
@@ -147,14 +145,16 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
     }
 }
 
-/// Builds the members for `[[remote_agents]]` without contacting any peer: a
-/// member is listed whether or not its peer is reachable, and the node is
-/// resolved when a delegation needs it. The owner id in a configured peer
-/// address (`/p2p/<id>`) is kept as a fallback for that resolution.
+/// The data of the members for `[[remote_agents]]`, without contacting any
+/// peer: a member is listed whether or not its peer is reachable, and the node
+/// is resolved when a delegation needs it. The owner id in a configured peer
+/// address (`/p2p/<id>`) is kept as a fallback for that resolution. The caller
+/// makes the members (`Member::built(info, MemberOrigin::Config,
+/// MemberAgent::Remote(remote))`), in this order.
 pub fn remote_members_from_config(
     remotes: &[RemoteAgentConfig],
     peers: &[querymt_agent_runtime::config::MeshPeerConfig],
-) -> Result<Vec<Member>> {
+) -> Result<Vec<(AgentInfo, RemoteMember)>> {
     use libp2p::multiaddr::Protocol;
 
     let peer_map: std::collections::HashMap<&str, &str> = peers
@@ -190,11 +190,7 @@ pub fn remote_members_from_config(
             required_capabilities: vec![],
             meta: None,
         };
-        members.push(Member::built(
-            info,
-            MemberOrigin::Config,
-            MemberAgent::Remote(RemoteMember::new(remote.peer.clone(), node_id)),
-        ));
+        members.push((info, RemoteMember::new(remote.peer.clone(), node_id)));
     }
     Ok(members)
 }

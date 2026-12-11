@@ -2457,7 +2457,7 @@ mod remote_impl {
             peer_access::{GrantStore, PeerGrant, PeerGrantKey},
         };
 
-        let (config, _plugins) = crate::tests::test_agent_config().await;
+        let (config, _plugins) = crate::test_helpers::fixtures::test_agent_config().await;
         let session_id = config
             .provider
             .history_store()

@@ -2,7 +2,7 @@
 use crate::agent::remote::node_manager::{
     CreateRemoteSession, GetRemoteSessionProfile, ListRemoteSessions, RemoteNodeManager,
 };
-use crate::agent::remote::tests::test_agent_config;
+use crate::agent::remote::test_helpers::fixtures::test_agent_config;
 use crate::agent::session_registry::SessionRegistry;
 use crate::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,

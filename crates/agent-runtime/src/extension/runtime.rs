@@ -59,10 +59,17 @@ impl LocalAgentHandle {
         // The registry calls the observers from now on; the runtime has no
         // session yet (see `from_config_with`).
         let observers = installed.ports.session_observers().to_vec();
+        let sources = installed.ports.model_sources().to_vec();
         self.extensions
             .set(installed)
             .map_err(|_| InstallError::AlreadyInstalled)?;
         self.session_observers.extend(&observers);
+        // The inventory lists the models of the sources after the local
+        // ones, in list order (design D2, D6): the list port is the one way
+        // a source is registered.
+        for source in sources {
+            self.model_inventory().add_source(source);
+        }
         Ok(())
     }
 

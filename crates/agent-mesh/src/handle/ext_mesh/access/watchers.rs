@@ -12,12 +12,12 @@ use tokio::sync::broadcast;
 use super::{Catalog, local_catalog, notify, notify_peer};
 use crate::{RemoteNodeManager, node_manager::PeerAccessInvalidated};
 use querymt_agent_core::protocol::ExtNotification;
-use querymt_agent_runtime::model_inventory::ModelInventory;
+use querymt_agent_runtime::extension::LocalModels;
 
 pub(super) fn spawn(
     store: &Arc<dyn QuotaStore>,
     actor: &ActorRef<RemoteNodeManager>,
-    inventory: &ModelInventory,
+    inventory: &Arc<dyn LocalModels>,
     notifications: &broadcast::Sender<ExtNotification>,
     mesh: &MeshHandle,
 ) {
@@ -33,7 +33,7 @@ pub(super) fn spawn(
         }
     });
     let mut catalog_updates = inventory.subscribe_updates();
-    let mut previous_catalog = local_catalog(inventory);
+    let mut previous_catalog = local_catalog(inventory.as_ref());
     tokio::spawn({
         let actor = actor.downgrade();
         let notifications = notifications.clone();
@@ -49,7 +49,7 @@ pub(super) fn spawn(
                     () = &mut stopped => break,
                     update = catalog_updates.recv() => if matches!(update, Err(broadcast::error::RecvError::Closed)) { break; },
                 }
-                let current = local_catalog(&inventory);
+                let current = local_catalog(inventory.as_ref());
                 if current == previous_catalog {
                     continue;
                 }

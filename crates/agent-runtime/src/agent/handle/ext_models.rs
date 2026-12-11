@@ -29,6 +29,52 @@ impl Models {
     }
 }
 
+/// The models extension's answer to the [`LocalModels`] port: the inventory
+/// and the account service of the node.
+pub struct LocalModelsPort {
+    inventory: crate::model_inventory::ModelInventory,
+    accounts: crate::auth::service::OAuthService,
+}
+
+impl LocalModelsPort {
+    pub fn new(
+        inventory: crate::model_inventory::ModelInventory,
+        accounts: crate::auth::service::OAuthService,
+    ) -> Self {
+        Self {
+            inventory,
+            accounts,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::extension::LocalModels for LocalModelsPort {
+    fn local_snapshot_entries_blocking(&self) -> Vec<crate::model_registry::ModelEntry> {
+        self.inventory.local_snapshot_entries_blocking()
+    }
+
+    async fn ensure_local_refresh(&self) {
+        let _ = self.inventory.ensure_local_refresh().await;
+    }
+
+    fn subscribe_updates(&self) -> tokio::sync::broadcast::Receiver<u64> {
+        self.inventory.subscribe_updates()
+    }
+
+    async fn invalidate_remote(&self) {
+        self.inventory.invalidate_remote().await;
+    }
+
+    async fn provider_accounts(
+        &self,
+        provider: Option<&str>,
+        refresh: bool,
+    ) -> Result<Vec<crate::auth::service::ProviderAccountStatus>, String> {
+        self.accounts.provider_accounts(provider, refresh).await
+    }
+}
+
 pub(crate) struct ModelsList;
 
 impl Method for ModelsList {

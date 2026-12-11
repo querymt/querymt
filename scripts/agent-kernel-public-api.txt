@@ -331,6 +331,7 @@ agent/handle/core.rs: fn impl LocalAgentHandle::from_config_with
 agent/handle/core.rs: fn impl LocalAgentHandle::is_shutdown
 agent/handle/core.rs: fn impl LocalAgentHandle::load_session
 agent/handle/core.rs: fn impl LocalAgentHandle::local_members
+agent/handle/core.rs: fn impl LocalAgentHandle::local_models
 agent/handle/core.rs: fn impl LocalAgentHandle::model_inventory
 agent/handle/core.rs: fn impl LocalAgentHandle::new_session
 agent/handle/core.rs: fn impl LocalAgentHandle::notify_all_clients
@@ -1116,7 +1117,6 @@ extension/endpoint_resolver.rs: struct NewRemoteSchedule
 extension/endpoint_resolver.rs: trait DeleteHold
 extension/endpoint_resolver.rs: trait EndpointResolver
 extension/env.rs: field struct ExtensionEnv::config
-extension/env.rs: field struct ExtensionEnv::models
 extension/env.rs: field struct ExtensionEnv::registry
 extension/env.rs: field struct ExtensionEnv::state
 extension/env.rs: fn impl ExtensionEnv::endpoints
@@ -1137,6 +1137,12 @@ extension/installed.rs: fn impl InstalledExtensions::start
 extension/installed.rs: fn impl InstalledExtensions::start_order
 extension/installed.rs: fn impl InstalledExtensions::stop
 extension/installed.rs: struct InstalledExtensions
+extension/local_models.rs: fn trait LocalModels::ensure_local_refresh
+extension/local_models.rs: fn trait LocalModels::invalidate_remote
+extension/local_models.rs: fn trait LocalModels::local_snapshot_entries_blocking
+extension/local_models.rs: fn trait LocalModels::provider_accounts
+extension/local_models.rs: fn trait LocalModels::subscribe_updates
+extension/local_models.rs: trait LocalModels
 extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: use builder::AgentRuntimeBuilder
@@ -1148,6 +1154,7 @@ extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory, MemberExtensions}
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
+extension/mod.rs: use local_models::LocalModels
 extension/mod.rs: use member_installer::MemberInstaller
 extension/mod.rs: use model_selection::{
 extension/mod.rs: use model_source::{
@@ -1213,10 +1220,12 @@ extension/model_source.rs: fn trait ModelSource::epoch
 extension/model_source.rs: fn trait ModelSource::force_refresh
 extension/model_source.rs: fn trait ModelSource::refresh
 extension/model_source.rs: fn trait ModelSource::withdrawals
+extension/model_source.rs: fn trait RemoteModelEnumerator::enumerate
 extension/model_source.rs: struct RefreshBudget
 extension/model_source.rs: struct SourceRefresh
 extension/model_source.rs: struct SourcedModel
 extension/model_source.rs: trait ModelSource
+extension/model_source.rs: trait RemoteModelEnumerator
 extension/ports.rs: fn impl Ports::endpoint_resolver
 extension/ports.rs: fn impl Ports::member_installers
 extension/ports.rs: fn impl Ports::model_selection

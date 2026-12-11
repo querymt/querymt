@@ -3,7 +3,6 @@ use super::endpoint_resolver::EndpointResolver;
 use super::state::RuntimeState;
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::session_registry::SessionRegistry;
-use crate::model_inventory::ModelInventory;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -15,8 +14,6 @@ pub struct ExtensionEnv {
     pub config: Arc<AgentConfig>,
     /// The sessions of the runtime.
     pub registry: Arc<Mutex<SessionRegistry>>,
-    /// The model inventory of the runtime, which a model source is added to.
-    pub models: ModelInventory,
     /// The state extensions keep in the runtime (see [`RuntimeState`]).
     pub state: Arc<RuntimeState>,
 }

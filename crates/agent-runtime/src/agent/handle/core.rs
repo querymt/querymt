@@ -91,7 +91,6 @@ impl LocalAgentHandle {
         let env = crate::extension::ExtensionEnv {
             config: handle.config.clone(),
             registry: handle.registry.clone(),
-            models: handle.feature_state.models.inventory().clone(),
             state: handle.feature_state.state.clone(),
         };
         // In order: a factory sees what the ones before it set in the state.
@@ -703,6 +702,16 @@ impl LocalAgentHandle {
     /// Its state belongs to the `Models` extension.
     pub fn model_inventory(&self) -> &crate::model_inventory::ModelInventory {
         self.feature_state.models.inventory()
+    }
+
+    /// The port through which an extension that serves this node's models
+    /// (the mesh) reaches the inventory and the account service. Provided by
+    /// the `Models` extension.
+    pub fn local_models(&self) -> Arc<dyn crate::extension::LocalModels> {
+        Arc::new(super::ext_models::LocalModelsPort::new(
+            self.feature_state.models.inventory().clone(),
+            self.feature_state.auth.oauth().clone(),
+        ))
     }
 
     /// The shared OAuth service for all auth operations across UI and ACP

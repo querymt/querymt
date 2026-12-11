@@ -201,7 +201,7 @@ fn open_tool_calls(events: &[DurableEvent]) -> Vec<(String, String)> {
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 #[allow(dead_code, unused_imports)]
-pub mod tests {
+pub mod fixtures {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::ToolPolicy;
@@ -210,8 +210,6 @@ pub mod tests {
     use crate::session::sqlite_storage::SqliteStorage;
     use crate::session::store::SessionStore as _;
     use std::sync::Arc;
-
-    const SID: &str = "01a17c4b-3b1f-72d2-99e1-16024ff942d5";
 
     pub(crate) struct Fixture {
         pub config: Arc<AgentConfig>,
@@ -304,6 +302,20 @@ pub mod tests {
             })
             .count()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::*;
+    use super::*;
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::session::backend::StorageBackend;
+    use crate::session::projection::NewDurableEvent;
+    use crate::session::sqlite_storage::SqliteStorage;
+    use crate::session::store::SessionStore as _;
+    use std::sync::Arc;
+
+    const SID: &str = "01a17c4b-3b1f-72d2-99e1-16024ff942d5";
 
     #[tokio::test]
     async fn orphan_is_closed_once_and_repeat_is_noop() {

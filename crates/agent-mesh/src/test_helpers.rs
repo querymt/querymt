@@ -153,7 +153,7 @@ pub mod fixtures {
     static TEST_MESH: OnceCell<querymt_remote::MeshRuntimeHandle> = OnceCell::const_new();
     static TEST_CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-    fn ensure_remote_test_config_dir() -> &'static PathBuf {
+    pub(super) fn ensure_remote_test_config_dir() -> &'static PathBuf {
         TEST_CONFIG_DIR.get_or_init(|| {
             let config_dir = tempfile::tempdir()
                 .expect("failed to create temp dir for remote test config")
@@ -166,14 +166,60 @@ pub mod fixtures {
         })
     }
 
-    /// Return the process-wide test mesh, bootstrapping it on first call.
+    /// Build a minimal `AgentConfig` suitable for unit tests that don't need LLM calls.
     ///
-    /// All tests share the same `MeshHandle`. Use unique DHT names per test
-    /// (e.g. via `uuid::Uuid::now_v7()`) to prevent cross-test interference.
-    ///
-    /// The mesh swarm event loop is pinned to a dedicated long-lived runtime
-    /// (`MESH_RUNTIME`) so it survives the teardown of individual per-test
-    /// runtimes created by `#[tokio::test]`.
+    /// Returns `(Arc<AgentConfig>, TempDir)` — the `TempDir` must be kept alive for
+    /// the duration of the test.
+    pub async fn test_agent_config() -> (Arc<AgentConfig>, TempDir) {
+        use querymt_agent_runtime::test_utils::{
+            MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
+        };
+        let mut provider = MockLlmProvider::new();
+        provider.expect_chat_with_tools().returning(|_, _| {
+            Ok(
+                querymt_agent_runtime::test_utils::MockChatResponse::text_only(
+                    "scheduled fixture reply",
+                )
+                .into(),
+            )
+        });
+        let provider = Arc::new(Mutex::new(provider));
+        let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider {
+            inner: provider,
+            tools: vec![].into_boxed_slice(),
+        }));
+        let (registry, temp_dir) = mock_plugin_registry(factory).expect("create plugin registry");
+        let plugin_registry = Arc::new(registry);
+
+        let storage = Arc::new(
+            SqliteStorage::connect(":memory:".into())
+                .await
+                .expect("create sqlite storage"),
+        );
+        let llm = LLMParams::new().provider("mock").model("mock");
+
+        let builder = AgentConfigBuilder::new(plugin_registry, storage.clone(), llm);
+        let config = Arc::new(builder.build());
+        (config, temp_dir)
+    }
+
+    /// The members `[[remote_agents]]` make, as the composition root wraps the
+    /// data of `remote_members_from_config` (`api/agent.rs` of `querymt-agent`).
+    pub fn remote_members_from_config(
+        remotes: &[querymt_agent_runtime::config::RemoteAgentConfig],
+        peers: &[querymt_agent_runtime::config::MeshPeerConfig],
+    ) -> anyhow::Result<Vec<querymt_agent_runtime::delegation::roster::Member>> {
+        use querymt_agent_runtime::delegation::roster::{Member, MemberAgent, MemberOrigin};
+        Ok(
+            crate::remote_setup::remote_members_from_config(remotes, peers)?
+                .into_iter()
+                .map(|(info, remote)| {
+                    Member::built(info, MemberOrigin::Config, MemberAgent::Remote(remote))
+                })
+                .collect(),
+        )
+    }
+
     pub fn random_node_id() -> String {
         NodeId::from_peer_id(
             libp2p::identity::Keypair::generate_ed25519()
@@ -188,6 +234,14 @@ pub mod fixtures {
         TEST_MESH.get().map(|runtime| runtime.as_mesh_handle())
     }
 
+    /// Return the process-wide test mesh, bootstrapping it on first call.
+    ///
+    /// All tests share the same `MeshHandle`. Use unique DHT names per test
+    /// (e.g. via `uuid::Uuid::now_v7()`) to prevent cross-test interference.
+    ///
+    /// The mesh swarm event loop is pinned to a dedicated long-lived runtime
+    /// (`MESH_RUNTIME`) so it survives the teardown of individual per-test
+    /// runtimes created by `#[tokio::test]`.
     pub async fn get_test_mesh() -> &'static MeshHandle {
         TEST_MESH
             .get_or_init(|| async {
@@ -986,6 +1040,11 @@ pub mod fixtures {
             Self { beta, mesh }
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::ensure_remote_test_config_dir;
 
     #[test]
     fn remote_test_config_dir_overrides_mesh_state_path() {

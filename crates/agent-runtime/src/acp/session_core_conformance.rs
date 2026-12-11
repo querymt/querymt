@@ -74,7 +74,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
     events: &[AgentEvent],
     live_from: Option<usize>,
 ) -> (String, Value, Value, Vec<AgentEvent>) {
-    let fixture = crate::session::run_reconcile::tests::fixture().await;
+    let fixture = crate::session::run_reconcile::fixtures::fixture().await;
     let sid = fixture
         .storage
         .create_session(None, None, None, None)
@@ -97,7 +97,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
         let mut kind = event.kind.clone();
         // Attempts are charged to the session that journals them.
         querymt_agent_session_core::testing::charge_to_session(&mut kind, &sid);
-        crate::session::run_reconcile::tests::seed(&fixture.storage, &sid, kind).await;
+        crate::session::run_reconcile::fixtures::seed(&fixture.storage, &sid, kind).await;
     }
     if let Some(from) = live_from {
         let tail = events.len().saturating_sub(from);

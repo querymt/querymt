@@ -1,8 +1,9 @@
 //! A model grant authorizes a limited projection, not the local account payload.
 use super::*;
 use crate::RemoteNodeManager;
-use querymt_agent_runtime::auth::service::{ProviderAccountState, ProviderAccountStatus};
+use querymt_agent_protocol_types::models::{ProviderAccountState, ProviderAccountStatus};
 use querymt_agent_runtime::error::AgentError;
+use querymt_agent_runtime::extension::LocalModels;
 use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
 use querymt_remote::peer_access::quota::QuotaStore;
 use std::time::Duration;
@@ -28,7 +29,7 @@ struct Usage {
 }
 
 impl GetProviderAccountUsage {
-    fn listed(&self, inventory: &querymt_agent_runtime::model_inventory::ModelInventory) -> bool {
+    fn listed(&self, inventory: &dyn LocalModels) -> bool {
         self.model_id != "*"
             && inventory
                 .local_snapshot_entries_blocking()
@@ -39,7 +40,7 @@ impl GetProviderAccountUsage {
     async fn guarded_read(
         &self,
         key: &PeerGrantKey,
-        inventory: &querymt_agent_runtime::model_inventory::ModelInventory,
+        inventory: &dyn LocalModels,
         store: &dyn QuotaStore,
         fetch: impl std::future::Future<Output = Option<ProviderAccountStatus>>,
     ) -> Option<Usage> {
@@ -105,13 +106,13 @@ pub(super) fn register(
     store: Arc<dyn QuotaStore>,
 ) {
     let config = agent.config.clone();
-    let accounts = agent.oauth_service().clone();
-    let inventory = agent.model_inventory().clone();
+    // The inventory and the account service are one port.
+    let local = agent.local_models();
     router.register::<RemoteNodeManager, GetProviderAccountUsage, _, _, _, _>(
         actor.id(),
         InboundAccess::PeerAccess,
         move |peer: PeerRequest, request: GetProviderAccountUsage| {
-            let (accounts, store, inventory) = (accounts.clone(), store.clone(), inventory.clone());
+            let (local, store) = (local.clone(), store.clone());
             let binding_matches =
                 same_account_binding(config.provider.initial_params(), &request.provider_id);
             async move {
@@ -120,8 +121,8 @@ pub(super) fn register(
                         return None;
                     }
                     request
-                        .guarded_read(peer.key(), &inventory, store.as_ref(), async {
-                            accounts
+                        .guarded_read(peer.key(), local.as_ref(), store.as_ref(), async {
+                            local
                                 .provider_accounts(Some(&request.provider_id), false)
                                 .await
                                 .ok()?
@@ -196,6 +197,8 @@ mod tests {
         let agent = crate::extension::handle_with_mesh(config);
         let inventory = agent.model_inventory();
         inventory.ensure_local_refresh().await.wait().await;
+        let local = agent.local_models();
+        let inventory = local.as_ref();
         let store = querymt_remote::MeshAccessStore::new(
             querymt_remote::MeshStateStore::shared(&dir.path().join("policy.json")).unwrap(),
         );

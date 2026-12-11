@@ -127,13 +127,12 @@ impl Mesh {
             .get_or_init(|| Self::new(&handle.config))
     }
 
-    /// What the factory does for the runtime of `env`: the model source, the
-    /// resolver for the extensions after it, the task that marks attachments
-    /// unverified after a lost connection, and the release on shutdown.
+    /// What the factory does for the runtime of `env`: the resolver for the
+    /// extensions after it, the task that marks attachments unverified after
+    /// a lost connection, and the release on shutdown. The model source is
+    /// registered by `install` through the list port.
     fn from_env(env: &ExtensionEnv) -> Arc<Self> {
         let mesh = env.state.get_or_init(|| Self::new(&env.config));
-        // The inventory lists the models of the peers through the port.
-        env.models.add_source(mesh.models.clone());
         env.state.set_endpoints(mesh.endpoints.clone());
         mesh.remote.spawn_disconnect_task(env.registry.clone());
         env.state.on_shutdown(|handle| handle.clear_mesh());

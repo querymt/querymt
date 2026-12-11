@@ -440,7 +440,7 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_reconciles_orphaned_run_unless_lease_is_held() {
-        use crate::session::run_reconcile::tests::{fixture, seed, started};
+        use crate::session::run_reconcile::fixtures::{fixture, seed, started};
         use querymt_agent_core::events::AgentEventKind;
 
         let f = fixture().await;
@@ -766,11 +766,11 @@ mod tests {
     /// stores the prompt message `prompt-{i}`. All journal events and messages
     /// share `timestamp` when given.
     async fn session_with_runs(
-        f: &crate::session::run_reconcile::tests::Fixture,
+        f: &crate::session::run_reconcile::fixtures::Fixture,
         runs: usize,
         timestamp: Option<i64>,
     ) -> String {
-        use crate::session::run_reconcile::tests::seed;
+        use crate::session::run_reconcile::fixtures::seed;
         use querymt::chat::ChatRole;
         use querymt_agent_core::events::AgentEventKind;
         use querymt_agent_core::model::{AgentMessage, MessagePart};
@@ -854,12 +854,12 @@ mod tests {
     /// holds the expansion.
     #[tokio::test]
     async fn load_snapshot_keeps_the_record_of_a_prompt_command() {
-        use crate::session::run_reconcile::tests::seed;
+        use crate::session::run_reconcile::fixtures::seed;
         use querymt_agent_core::events::{
             AgentEventKind, SlashCommandEffect, SlashCommandRecord, SlashCommandSource,
         };
 
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = f
             .storage
             .create_session(None, None, None, None)
@@ -932,7 +932,7 @@ mod tests {
     }
 
     async fn windowed(
-        f: &crate::session::run_reconcile::tests::Fixture,
+        f: &crate::session::run_reconcile::fixtures::Fixture,
         sid: &str,
         max_turns: usize,
     ) -> SessionLoadSnapshot {
@@ -952,7 +952,7 @@ mod tests {
 
     #[tokio::test]
     async fn full_load_includes_every_prompt() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 30, None).await;
         let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
@@ -995,7 +995,7 @@ mod tests {
 
     #[tokio::test]
     async fn full_snapshot_carries_the_cursors_history_replay_announces() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 5, None).await;
         let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
@@ -1014,7 +1014,7 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_carries_the_windows_cursors() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 30, None).await;
         let snapshot = windowed(&f, &sid, 3).await;
         let in_window: Vec<String> = super::prompt_message_ids(&snapshot.audit.events)
@@ -1031,7 +1031,7 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_without_history_has_no_cursor_key() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 0, None).await;
         let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
@@ -1042,8 +1042,8 @@ mod tests {
     }
 
     /// Add a model selection and one request with usage to a session.
-    async fn seed_usage(f: &crate::session::run_reconcile::tests::Fixture, sid: &str) {
-        use crate::session::run_reconcile::tests::seed;
+    async fn seed_usage(f: &crate::session::run_reconcile::fixtures::Fixture, sid: &str) {
+        use crate::session::run_reconcile::fixtures::seed;
         use querymt_agent_core::events::{AgentEventKind, ExecutionMetrics};
 
         seed(
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[tokio::test]
     async fn load_without_a_window_has_a_summary() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 3, None).await;
         seed_usage(&f, &sid).await;
         let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
@@ -1107,7 +1107,7 @@ mod tests {
 
     #[tokio::test]
     async fn same_summary_with_and_without_a_window() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 3, None).await;
         seed_usage(&f, &sid).await;
         let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
@@ -1123,7 +1123,7 @@ mod tests {
 
     #[tokio::test]
     async fn windowed_load_includes_only_window_prompts() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 30, None).await;
         let snapshot = windowed(&f, &sid, 20).await;
         assert!(!snapshot.history.as_ref().unwrap().complete);
@@ -1136,14 +1136,14 @@ mod tests {
     /// structured records of the prompts in its window.
     #[tokio::test]
     async fn windowed_load_of_a_fork_includes_inherited_prompt_records() {
-        use crate::session::run_reconcile::tests::seed;
+        use crate::session::run_reconcile::fixtures::seed;
         use querymt::chat::ChatRole;
         use querymt_agent_core::events::AgentEventKind;
         use querymt_agent_core::model::{AgentMessage, MessagePart};
         use querymt_agent_core::session::domain::ForkOrigin;
         use querymt_agent_core::session::store::SessionStore;
 
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = f
             .storage
             .create_session(None, None, None, None)
@@ -1232,7 +1232,7 @@ mod tests {
 
     #[tokio::test]
     async fn windowed_load_of_a_short_session_includes_every_prompt() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 5, None).await;
         let snapshot = windowed(&f, &sid, 20).await;
         assert!(snapshot.history.as_ref().unwrap().complete);
@@ -1242,7 +1242,7 @@ mod tests {
 
     #[tokio::test]
     async fn window_first_prompt_shares_a_second_with_an_older_prompt() {
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         // Every event and prompt is stored in the same second; a one-turn
         // window holds only the last run.
         let sid = session_with_runs(&f, 3, Some(5_000)).await;
@@ -1256,7 +1256,7 @@ mod tests {
         use querymt::chat::ChatRole;
         use querymt_agent_core::model::{AgentMessage, MessagePart};
 
-        let f = crate::session::run_reconcile::tests::fixture().await;
+        let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 3, None).await;
         f.storage
             .add_message(

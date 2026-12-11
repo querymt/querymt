@@ -10,11 +10,10 @@ use crate::session::error::SessionError;
 use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
 use querymt::error::LLMError;
 use querymt::plugin::{AccountReport, ProviderAccount};
-use serde::{Deserialize, Serialize};
+pub use querymt_agent_protocol_types::models::{ProviderAccountState, ProviderAccountStatus};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use typeshare::typeshare;
 
 /// How long `ok` and `unsupported` entries are served from the cache.
 const ACCOUNT_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -23,41 +22,19 @@ const ACCOUNT_FAILURE_TTL: Duration = Duration::from_secs(10);
 /// Bound on the account request itself, not credential resolution.
 const ACCOUNT_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Outcome of one provider's account query.
-#[typeshare]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderAccountState {
-    /// The provider reported a snapshot.
-    Ok,
-    /// This provider, or its credential, has no account data.
-    Unsupported,
-    /// No usable credential.
-    Unauthenticated,
-    /// The query failed; `error` says why.
-    Error,
+/// The constructors and the cache rule of [`ProviderAccountStatus`], which
+/// is plain data in `querymt-agent-protocol-types`: an extension trait, since
+/// the type is not this crate's.
+trait ProviderAccountStatusExt: Sized {
+    fn new(provider: &str, status: ProviderAccountState) -> Self;
+    fn ok(provider: &str, account: ProviderAccount) -> Self;
+    fn unsupported(provider: &str) -> Self;
+    fn unauthenticated(provider: &str, error: Option<String>) -> Self;
+    fn failed(provider: &str, error: String) -> Self;
+    fn cache_ttl(&self) -> Duration;
 }
 
-/// Account entry for one provider in the `querymt/auth/account` response.
-#[typeshare]
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ProviderAccountStatus {
-    pub provider: String,
-    pub status: ProviderAccountState,
-    /// The snapshot; present only for `ok`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account: Option<ProviderAccount>,
-    /// Unix seconds of the underlying fetch; present for `ok` and `unsupported`.
-    #[typeshare(serialized_as = "Option<number>")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fetched_at: Option<i64>,
-    /// Why the query failed or the credential is unusable. Never contains the
-    /// credential, the request path or query, or the response body.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-impl ProviderAccountStatus {
+impl ProviderAccountStatusExt for ProviderAccountStatus {
     fn new(provider: &str, status: ProviderAccountState) -> Self {
         Self {
             provider: provider.to_string(),

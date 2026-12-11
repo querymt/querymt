@@ -2957,7 +2957,7 @@ mod worktree_binding_tests {
             .expect("session prepares")
             .session_id
             .clone();
-        crate::session::run_reconcile::tests::seed(
+        crate::session::run_reconcile::fixtures::seed(
             &fx.storage,
             &session_id,
             querymt_agent_core::events::AgentEventKind::RunStarted {

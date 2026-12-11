@@ -622,7 +622,7 @@ impl OAuthService {
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 #[allow(dead_code, unused_imports)]
-pub mod tests {
+pub mod fixtures {
     use super::*;
     pub use crate::mcp_auth::test_support::MemoryBackend;
     use axum::{
@@ -634,11 +634,11 @@ pub mod tests {
     #[derive(Default)]
     pub struct AuthServer {
         pub base: String,
-        registrations: parking_lot::Mutex<Vec<serde_json::Value>>,
+        pub(super) registrations: parking_lot::Mutex<Vec<serde_json::Value>>,
         /// `scope` of token responses; omitted when `None`.
         pub token_scope: parking_lot::Mutex<Option<String>>,
         /// Refuse every OAuth request with 403.
-        refuse: std::sync::atomic::AtomicBool,
+        pub(super) refuse: std::sync::atomic::AtomicBool,
     }
 
     /// Like IBKR: OAuth endpoints answer 403 to requests without a
@@ -741,7 +741,7 @@ pub mod tests {
         state
     }
 
-    fn free_port() -> u16 {
+    pub(super) fn free_port() -> u16 {
         std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -749,7 +749,7 @@ pub mod tests {
             .port()
     }
 
-    async fn service(
+    pub(super) async fn service(
         server: &AuthServer,
         backend: &Arc<MemoryBackend>,
         port: u16,
@@ -777,7 +777,7 @@ pub mod tests {
         (svc, url)
     }
 
-    fn state_of(url: &str) -> String {
+    pub(super) fn state_of(url: &str) -> String {
         url::Url::parse(url)
             .unwrap()
             .query_pairs()
@@ -794,7 +794,7 @@ pub mod tests {
         format!("code=abc&state={}&iss={iss}", state_of(authorization_url))
     }
 
-    async fn hit_callback(port: u16, query: &str) {
+    pub(super) async fn hit_callback(port: u16, query: &str) {
         for _ in 0..100 {
             if let Ok(r) = reqwest::get(format!("http://127.0.0.1:{port}/callback?{query}")).await
                 && r.status().is_success()
@@ -806,7 +806,7 @@ pub mod tests {
         panic!("loopback listener never answered");
     }
 
-    async fn wait_for_credentials(backend: &MemoryBackend) -> String {
+    pub(super) async fn wait_for_credentials(backend: &MemoryBackend) -> String {
         for _ in 0..100 {
             if let Some(v) = backend.0.lock().get("mcp-oauth:linear").cloned() {
                 return v;
@@ -822,6 +822,12 @@ pub mod tests {
             .find(|s| s.provider == provider)
             .and_then(|s| s.oauth_status.clone())
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::*;
+    use super::*;
 
     #[tokio::test]
     async fn unknown_or_non_oauth_server_is_rejected() {
