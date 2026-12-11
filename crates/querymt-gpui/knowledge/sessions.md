@@ -121,8 +121,9 @@ GPUI panics on re-entrant entity updates, so:
   not store is gone after a reload. A `/compact` is shown by its compaction divider, not by
   a command row, once the agent answers.
 - The overlay holds client-only state the core leaves out: notices anchored to turn ids,
-  load/history errors, modes, access, tool content fetches and steer/queue inputs the agent
-  has not confirmed yet.
+  load/history errors, modes, access, tool content fetches, steer/queue inputs the agent
+  has not confirmed yet, and why a prompt sent here failed (`failures`, with the cards
+  dismissed in `dismissed_failures`).
 - **Background hydration.** A `session/load` response over `HYDRATE_BYTES` (256 KiB) is
   decoded on `cx.background_executor()` (native only; wasm hydrates inline). While it runs
   `flush` leaves the queue alone, so live inputs apply after the load, in order.
@@ -153,9 +154,13 @@ GPUI panics on re-entrant entity updates, so:
   `Overlay::failures` by client prompt id *before* `PromptFailed`, so the failed prompt's
   row is `ItemKind::Failure` (one card: title by kind, the provider's words, the raw error
   behind Details, Retry, Dismiss, Copy, Copy with details) instead of a red notice; the core
-  keeps the summary as the prompt's error. `retry_failed` sends the prompt's content again
-  as it was (the agent has no retry of its own; it retries the provider before failing)
-  and `dismiss_failure` hides the card, re-projecting only its turn. Failures are
+  keeps the summary as the prompt's error. The projection finds the record by the entry's
+  `client_prompt_id`: the agent's echo replaces the pending row without it, and the core's
+  `prompt_failed` gives the failed entry its id back, so a prompt the provider refused
+  after the echo (the usual case) has its card too. `retry_failed` sends the prompt's
+  content again as it was (the agent has no retry of its own; it retries the provider
+  before failing); without a connection it keeps the card and adds "The agent is not
+  connected.". `dismiss_failure` hides the card, re-projecting only its turn. Failures are
   client-only: after a reload the prompt shows its plain note.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
@@ -269,7 +274,7 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` (with its decoded `reply`) and its `CommandState`, `ToolCall` with its `view()` and `args()`; `command()` is the shell command, an argument vector's program and arguments each quoted as one shell word), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
 | `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load` and guarding load titles against newer patches; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`, `calls_with_trees`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`), failed prompts' records (`record_failure`, `failure`, `dismiss_failure`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
 | `../src/session/patch.rs` | `TurnPatch`: the patch text of each file a turn changed (`diffy`), line anchors and the unanchored marker, and the composition of successive edits of one file; UI-free. |
 | `../src/session/ansi.rs` | `StyledText`: terminal output without escape sequences, with colour and style runs; carriage returns and erase-line applied to a line of cells (a carriage return with nothing after it on its line changes nothing); UI-free (`anstyle-parse`). |
 | `../src/session/failure.rs` | `PromptFailure`: a failed `session/prompt` read from its error (`data.kind` → title, the provider's own `message`, provider, model, `retryable`; an error without data by its words), the prompt's content for Retry, and what Copy and Copy with details put on the clipboard (the raw `{code, message, data}` indented). UI-free. |

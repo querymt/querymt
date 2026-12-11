@@ -227,12 +227,8 @@ row names the pattern and path: the footer is the tool's summary (`search_said`)
 options as words after `·` (`search_options`: include glob, file
 type, literal, ignore case, word, context lines, `max N`), and "Copy pattern" (a search icon)
 before "Copy result"; a search that found nothing shows `empty_state`, a dim `SearchX` icon and "No
-results found" centred where the hits would be), glob and `ls` (empty: `FolderSearch`, "No files
-found"; glob's `(0 matches)` is an empty path list, not text). A cut result is not a problem:
-the parser keeps it as `truncated` and drops the word from the summary text (`summary_of`; the
-`find_references` "Results capped" line is the flag too), and the search and file-list footers say
-"truncated" only in developer mode, in the footer's dim colour, never the warning colour
-path lists, the `index` outline, and the shell, read, fetch, skill and delegate cards (the delegate
+results found" centred where the hits would be), glob and `ls` path lists (empty: `FolderSearch`,
+"No files found"; glob's `(0 matches)` is an empty path list, not text), the `index` outline, and the shell, read, fetch, skill and delegate cards (the delegate
 card, `render_delegate_content`, shows the objective and, under a dim "Expected output" label, the
 brief's `expected_output` before "Show details"; the rest of the brief stays behind it), and the
 `question` card (`is_question`, `question_card`), like the Inbox's submitted card: per question
@@ -243,7 +239,12 @@ and "Copy result". Its row's subtitle is the answers (`question::row_summary`: `
 Header: "typed"`), else the headers. A declined or cancelled question (the agent fails the call)
 is the user's choice, not an error: a dim `CircleOff` status and "declined" / "cancelled" on the
 row instead of the warning triangle, and every option shown unchecked; while it waits the row says
-"waiting for you". Every other
+"waiting for you". A collapsed work group's warning count counts what its rows warn about
+(`needs_attention`): a refused acceptance, not a declined question. A cut search or file list is
+not a problem: the parser keeps it as `truncated` and drops the word from the summary text
+(`summary_of`; the `find_references` "Results capped" line is the flag too), and the search and
+file-list footers say "truncated" only in developer mode, in the footer's dim colour, never the
+warning colour. Every other
 call (MCP and other generic tools, failed calls without a card that shows errors) gets the generic
 card, `tool_card` (`../src/ui/session_view/tool_cards.rs`), built like the shell card. Its heading
 (`card_heading("›", …)`, as the shell's `$` and search's `/`) is the input laid out as JSON
@@ -270,7 +271,9 @@ session (`child_pill`, the delegate row's `link_pill`), the short result commit,
 (`AcceptView::row_note`: "N files", "already in …", or in the warning colour "conflict",
 "refused", "nothing to accept", which also turn the status into the warning triangle,
 `needs_attention`). Without a known delegation the subtitle is the short commit. Collapsed, a
-conflict or refusal shows its reason under the row (`accept_preview`). Its card (`accept_card`) has
+conflict or refusal shows its reason under the row (`accept_preview`; of a refusal, the first
+line). A refusal's message keeps every line of a hook's output (`AcceptView::parse`: the lines
+after the first that are neither a changed path nor the worktree's), and the card shows it whole. Its card (`accept_card`) has
 no arguments heading: the outcome line (`outcome_icon` instead of a chip: a green commit icon with
 the new commit on its branch and parent; a dim check for "already integrated as"; a warning icon
 and word for a conflict, refusal or nothing to accept), the worktree's archive and removal at its
@@ -793,7 +796,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
 | `../src/ui/session_view.rs` | Session page, header title and actions, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
-| `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards, the shell card, ANSI colour mapping, `SessionPane::sync_result_trees`, and the `/worktree` reply cards (`reply_card`). |
+| `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`). |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme); `SessionPane::sync_diff_cards`. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
