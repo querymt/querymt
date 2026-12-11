@@ -185,34 +185,30 @@ impl LocalAgentHandle {
         id: AgentId,
         remote: RemoteAgentConfig,
     ) -> Result<Member, RosterError> {
-        #[cfg(feature = "remote")]
-        {
-            use crate::delegation::AgentInfo;
-            use crate::delegation::roster::RemoteMember;
+        use crate::delegation::AgentInfo;
+        use crate::delegation::roster::RemoteMember;
 
-            if self.mesh().is_none() {
-                return Err(RosterError::MeshRequired);
-            }
-            let info = AgentInfo {
-                isolation: Default::default(),
-                id,
-                name: remote.name,
-                description: remote.description,
-                capabilities: remote.capabilities,
-                required_capabilities: vec![],
-                meta: None,
-            };
-            Ok(Member::built(
-                info,
-                MemberOrigin::Runtime,
-                MemberAgent::Remote(RemoteMember::new(remote.peer, None)),
-            ))
-        }
-        #[cfg(not(feature = "remote"))]
+        if !self
+            .ports()
+            .endpoint_resolver()
+            .is_some_and(|endpoints| endpoints.mesh_active())
         {
-            let _ = (id, remote);
-            Err(RosterError::MeshRequired)
+            return Err(RosterError::MeshRequired);
         }
+        let info = AgentInfo {
+            isolation: Default::default(),
+            id,
+            name: remote.name,
+            description: remote.description,
+            capabilities: remote.capabilities,
+            required_capabilities: vec![],
+            meta: None,
+        };
+        Ok(Member::built(
+            info,
+            MemberOrigin::Runtime,
+            MemberAgent::Remote(RemoteMember::new(remote.peer, None)),
+        ))
     }
 
     /// Sends `querymt/agents/changed` to every connected client: the

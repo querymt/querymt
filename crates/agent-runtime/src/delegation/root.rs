@@ -5,8 +5,6 @@
 //! builds the handle and, when enabled, starts the delegation service on it.
 
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
-#[cfg(feature = "remote")]
-use super::roster::AgentId;
 use super::roster::{AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot};
 use crate::agent::LocalAgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
@@ -27,14 +25,6 @@ use std::sync::Arc;
 
 /// Builds a middleware driver once the root's configuration exists.
 pub type MiddlewareFactory = Box<dyn FnOnce(&LocalAgentHandle) -> Arc<dyn Middleware> + Send>;
-
-/// A delegate whose LLM calls run on a mesh peer.
-#[cfg(feature = "remote")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerRoute {
-    pub delegate: AgentId,
-    pub peer: String,
-}
 
 /// Everything `build_root` needs besides the root's own builder: the members
 /// of the roster, the settings of the delegation service and the middleware
@@ -61,10 +51,12 @@ pub struct RootParts {
     pub middleware_entries: Vec<MiddlewareEntry>,
     /// The extensions the composition root adds to the root's runtime.
     pub extensions: Vec<crate::extension::ExtensionFactory>,
-    #[cfg(feature = "remote")]
-    pub peer_delegates: Vec<PeerRoute>,
-    #[cfg(feature = "remote")]
-    pub mesh: Option<crate::agent::remote::MeshHandle>,
+    /// The mesh that members built by delegation join, when the runtime has
+    /// one (design D2: the mesh's contribution, built by the composition root).
+    pub member_mesh: Option<Arc<dyn crate::extension::MemberMesh>>,
+    /// The routing of delegates that run on a peer: its table and tools. Used
+    /// only when delegation is enabled.
+    pub peer_routing: Option<crate::extension::PeerRouting>,
 }
 
 /// The one rule for whether a runtime delegates: the flag is on and the root's
@@ -133,8 +125,7 @@ pub async fn build_root(
         storage.clone(),
         builder.event_fanout(),
     );
-    #[cfg(feature = "remote")]
-    member_ctx.set_mesh(parts.mesh.clone());
+    member_ctx.set_member_mesh(parts.member_mesh.clone());
     let roster = build_roster(member_ctx, &mut parts, enabled)?;
     let delegation = parts;
 
@@ -148,21 +139,13 @@ pub async fn build_root(
         ));
     }
 
-    #[cfg(feature = "remote")]
     let routing = if enabled {
-        setup_peer_routing(&delegation.peer_delegates, delegation.mesh.as_ref()).await
+        delegation.peer_routing.clone()
     } else {
         None
     };
-    #[cfg(feature = "remote")]
     if let Some(routing) = &routing {
-        use crate::agent::builtin_tools::{RouteDelegationToPeerTool, UseRemoteProviderTool};
-        builder.extend_tool_registry([
-            Arc::new(RouteDelegationToPeerTool::new(routing.actor.clone()))
-                as Arc<dyn crate::tools::Tool>,
-            Arc::new(UseRemoteProviderTool::new(routing.actor.clone()))
-                as Arc<dyn crate::tools::Tool>,
-        ]);
+        builder.extend_tool_registry(routing.tools.iter().cloned());
     }
 
     // Programmatic middleware factories see a temporary handle on the config
@@ -209,9 +192,8 @@ pub async fn build_root(
         if let Some(service) = config.workspace_service() {
             orchestrator = orchestrator.with_workspace_service(service);
         }
-        #[cfg(feature = "remote")]
         if let Some(routing) = &routing {
-            orchestrator = orchestrator.with_routing_snapshot(routing.snapshot.clone());
+            orchestrator = orchestrator.with_routing_table(routing.table.clone());
         }
         if let Some(profile_id) = delegation.profile_id {
             orchestrator = orchestrator.with_profile_id(profile_id);
@@ -219,11 +201,6 @@ pub async fn build_root(
         let orchestrator = Arc::new(orchestrator);
         let listener = orchestrator.start_listening(config.event_sink.fanout());
         handle.install_delegation_service(orchestrator, listener);
-    }
-
-    #[cfg(feature = "remote")]
-    if let (Some(routing), Some(mesh)) = (routing, delegation.mesh) {
-        spawn_peer_event_resolver(routing.actor, mesh, delegation.peer_delegates);
     }
 
     Ok(handle)
@@ -255,163 +232,4 @@ async fn build_summarizer(
             None
         }
     }
-}
-
-/// The routing actor for delegates that run on a peer, and the snapshot the
-/// delegation service reads at delegation time.
-#[cfg(feature = "remote")]
-struct PeerRouting {
-    pub actor: kameo::actor::ActorRef<crate::agent::remote::routing::RoutingActor>,
-    pub snapshot: crate::agent::remote::RoutingSnapshotHandle,
-}
-
-/// Creates the routing actor when any delegate has a `peer`, and fills its
-/// routes. Peers already visible in the mesh are resolved at once; the rest are
-/// resolved by [`spawn_peer_event_resolver`] when they appear.
-#[cfg(feature = "remote")]
-async fn setup_peer_routing(
-    peer_delegates: &[PeerRoute],
-    mesh: Option<&crate::agent::remote::MeshHandle>,
-) -> Option<PeerRouting> {
-    use crate::agent::remote::routing::{
-        ResolvePeer, RouteTarget, RoutingActor, SetProviderTarget, new_routing_snapshot_handle,
-    };
-    use kameo::actor::Spawn;
-
-    if peer_delegates.is_empty() {
-        return None;
-    }
-    let snapshot = new_routing_snapshot_handle();
-    let actor = RoutingActor::spawn(RoutingActor::new(snapshot.clone()));
-
-    for PeerRoute {
-        delegate: delegate_id,
-        peer: peer_name,
-    } in peer_delegates
-    {
-        if let Err(e) = actor
-            .ask(SetProviderTarget {
-                agent_id: delegate_id.to_string(),
-                target: RouteTarget::Peer(peer_name.clone()),
-            })
-            .await
-        {
-            log::warn!("RoutingActor: failed to set provider route for '{delegate_id}': {e:?}");
-        }
-
-        let Some(mesh) = mesh else { continue };
-        if let Some(node_id) = mesh.resolve_peer_node_id(peer_name).await {
-            log::info!(
-                "peer_delegate '{delegate_id}': resolved peer '{peer_name}' → node_id={node_id} (routing table)"
-            );
-            if let Err(e) = actor
-                .ask(ResolvePeer {
-                    peer_name: peer_name.clone(),
-                    node_id: node_id.to_string(),
-                })
-                .await
-            {
-                log::warn!("RoutingActor: failed to resolve peer '{peer_name}': {e:?}");
-            }
-        } else {
-            log::warn!(
-                "peer_delegate '{delegate_id}': peer '{peer_name}' not found in mesh at build time. \
-                 Will be resolved eagerly on PeerEvent::Discovered."
-            );
-        }
-    }
-    Some(PeerRouting { actor, snapshot })
-}
-
-/// Keeps the routing table current: resolves peers as they are discovered and
-/// forgets them when they expire.
-#[cfg(feature = "remote")]
-fn spawn_peer_event_resolver(
-    actor: kameo::actor::ActorRef<crate::agent::remote::routing::RoutingActor>,
-    mesh: crate::agent::remote::MeshHandle,
-    peer_delegates: Vec<PeerRoute>,
-) {
-    tokio::spawn(async move {
-        use crate::agent::remote::routing::{ResolvePeer, UnresolvePeer};
-        use crate::agent::remote::{GetNodeInfo, PeerEvent, RemoteNodeManager};
-        let mut rx = mesh.subscribe_peer_events();
-        loop {
-            match rx.recv().await {
-                Ok(PeerEvent::Discovered(peer_id)) => {
-                    let mut node_manager = None;
-                    for scope in mesh.active_scopes() {
-                        let per_peer_name =
-                            crate::agent::remote::scope::scoped_node_manager_for_peer(
-                                &scope,
-                                &peer_id.to_string(),
-                            );
-                        if let Ok(Some(nm)) =
-                            mesh.lookup_actor::<RemoteNodeManager>(&per_peer_name).await
-                        {
-                            node_manager = Some(nm);
-                            break;
-                        }
-                    }
-                    let Some(node_manager) = node_manager else {
-                        continue;
-                    };
-                    let node_info = match querymt_remote::request_timeout::ask::<
-                        _,
-                        _,
-                        crate::agent::remote::NodeInfo,
-                        crate::error::AgentError,
-                    >(
-                        &mesh,
-                        &node_manager,
-                        &GetNodeInfo,
-                        std::time::Duration::from_secs(3),
-                        std::time::Duration::from_secs(3),
-                    )
-                    .await
-                    {
-                        Ok(info) => info,
-                        Err(e) => {
-                            log::debug!(
-                                "RoutingActor PeerEvent handler: GetNodeInfo failed for {peer_id}: {e}"
-                            );
-                            continue;
-                        }
-                    };
-                    for PeerRoute {
-                        peer: peer_name, ..
-                    } in &peer_delegates
-                    {
-                        if node_info.hostname == *peer_name
-                            && let Err(e) = actor
-                                .ask(ResolvePeer {
-                                    peer_name: peer_name.clone(),
-                                    node_id: node_info.node_id.to_string(),
-                                })
-                                .await
-                        {
-                            log::warn!("RoutingActor PeerEvent handler: ResolvePeer failed: {e:?}");
-                        }
-                    }
-                }
-                Ok(PeerEvent::Expired(peer_id)) => {
-                    let node_id = peer_id.to_string();
-                    if let Err(e) = actor
-                        .ask(UnresolvePeer {
-                            node_id: node_id.clone(),
-                        })
-                        .await
-                    {
-                        log::warn!(
-                            "RoutingActor PeerEvent handler: UnresolvePeer failed for {node_id}: {e:?}"
-                        );
-                    }
-                }
-                Ok(_) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    log::warn!("RoutingActor PeerEvent handler: lagged, skipped {n} events");
-                }
-            }
-        }
-    });
 }

@@ -248,10 +248,10 @@ pub trait ProfileRuntimeHost: Send + Sync {
     /// Ids and settings of the listed profiles that enable managed
     /// worktrees, read from the catalog without building runtimes.
     async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)>;
-    #[cfg(feature = "remote")]
-    fn set_mesh_handle(&self, mesh: crate::agent::remote::MeshHandle);
-    #[cfg(feature = "remote")]
-    async fn set_mesh(&self, mesh: crate::agent::remote::MeshHandle);
+    /// The mesh that profile runtimes built from now on join.
+    fn set_mesh_handle(&self, mesh: std::sync::Arc<dyn crate::extension::MeshAttach>);
+    /// The mesh that every profile runtime joins, built or not yet.
+    async fn set_mesh(&self, mesh: std::sync::Arc<dyn crate::extension::MeshAttach>);
     async fn forget_session_binding(&self, session_id: &str) -> Option<SessionProfileBinding>;
     async fn shutdown(&self);
 }

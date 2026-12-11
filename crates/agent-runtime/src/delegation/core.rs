@@ -383,7 +383,7 @@ pub struct DelegationOrchestrator {
     delegate_model_overrides: super::DelegateModelOverrideStore,
     profile_id: Option<String>,
     /// Optional routing snapshot for per-agent routing decisions.
-    routing_snapshot: Option<crate::agent::remote::RoutingSnapshotHandle>,
+    routing_table: Option<Arc<dyn crate::extension::RoutingTable>>,
     /// Workspace service for isolated delegation. `None` disables isolated
     /// execution: delegates resolving to `isolated` fail closed instead of
     /// silently sharing the parent's checkout.
@@ -423,7 +423,7 @@ impl DelegationOrchestrator {
             delegation_summarizer: None,
             delegate_model_overrides: super::DelegateModelOverrideStore::default(),
             profile_id: None,
-            routing_snapshot: None,
+            routing_table: None,
             workspace_service: None,
             budget_pricing: None,
             budget_cap_usd: None,
@@ -477,11 +477,8 @@ impl DelegationOrchestrator {
     /// delegation sessions and write `provider_node_id` from the routing policy
     /// to the session's DB row.
     #[must_use]
-    pub fn with_routing_snapshot(
-        mut self,
-        snapshot: crate::agent::remote::RoutingSnapshotHandle,
-    ) -> Self {
-        self.routing_snapshot = Some(snapshot);
+    pub fn with_routing_table(mut self, table: Arc<dyn crate::extension::RoutingTable>) -> Self {
+        self.routing_table = Some(table);
         self
     }
 
@@ -845,7 +842,7 @@ impl DelegationOrchestrator {
                 let slots = self.slots.clone();
                 let delegation_summarizer = self.delegation_summarizer.clone();
                 let delegate_model_overrides = self.delegate_model_overrides.clone();
-                let routing_snapshot = self.routing_snapshot.clone();
+                let routing_table = self.routing_table.clone();
                 let profile_id = self.profile_id.clone();
                 let parent_session_id = session_id.to_string();
                 let parent_session_id_for_insert = parent_session_id.clone();
@@ -902,7 +899,7 @@ impl DelegationOrchestrator {
                             delegation_summarizer,
                             delegate_model_overrides,
                             profile_id,
-                            routing_snapshot,
+                            routing_table,
                             progress: progress_for_spawn,
                             workspace_service,
                             batch_id,
@@ -1109,7 +1106,7 @@ struct DelegationContext {
     delegation_summarizer: Option<Arc<super::summarizer::DelegationSummarizer>>,
     delegate_model_overrides: super::DelegateModelOverrideStore,
     profile_id: Option<String>,
-    routing_snapshot: Option<crate::agent::remote::RoutingSnapshotHandle>,
+    routing_table: Option<Arc<dyn crate::extension::RoutingTable>>,
     progress: Arc<DelegationProgress>,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     batch_id: Option<String>,
@@ -1170,17 +1167,13 @@ async fn teardown_failed_delegate_session(
 /// This creates sessions via `AgentHandle::create_delegation_session()`. History and
 /// planning context are exchanged via kameo messages (`GetHistory`,
 /// `SetPlanningContext`), so this path works for both local and remote sessions.
-#[cfg(feature = "remote")]
 fn resolve_delegate_provider_node(
+    endpoints: &dyn crate::extension::EndpointResolver,
     override_node_id: Option<&str>,
     routed_node_id: Option<String>,
 ) -> Result<Option<String>, String> {
     match override_node_id {
-        Some(node_id) => crate::agent::remote::NodeId::parse(node_id)
-            .map(|node_id| Some(node_id.to_string()))
-            .map_err(|err| {
-                format!("Invalid provider node '{node_id}' for delegate model override: {err}")
-            }),
+        Some(node_id) => endpoints.parse_provider_node(node_id).map(Some),
         None => Ok(routed_node_id),
     }
 }
@@ -1309,7 +1302,7 @@ fn execute_delegation(
         child_session_id = tracing::field::Empty,
         is_remote = tracing::field::Empty,
         has_summarizer = ctx.delegation_summarizer.is_some(),
-        has_routing = ctx.routing_snapshot.is_some(),
+        has_routing = ctx.routing_table.is_some(),
     )
 )]
 async fn execute_delegation_unboxed(
@@ -1334,7 +1327,7 @@ async fn execute_delegation_unboxed(
             if matches!(authority, TurnAuthority::External(_)) {
                 // These optional operations cannot inherit the caller's model
                 // or process authority.
-                ctx.routing_snapshot = None;
+                ctx.routing_table = None;
                 ctx.delegation_summarizer = None;
                 ctx.config.run_verification = false;
             }
@@ -1767,7 +1760,7 @@ async fn execute_delegation_inner_unboxed(
     delegation: Delegation,
     cancel_token: CancellationToken,
     authority: &TurnAuthority,
-    _restricted: bool,
+    restricted: bool,
 ) -> RunEnd {
     let delegation_id = delegation.public_id.clone();
     let mut planning_context_additions = String::new();
@@ -1922,7 +1915,7 @@ async fn execute_delegation_inner_unboxed(
         // untouched and nothing is allocated.
         (true, Some(service)) if ctx.handoff_from.is_some() => {
             let source = ctx.handoff_from.as_deref().unwrap_or_default();
-            let refusal = if _restricted {
+            let refusal = if restricted {
                 Some(
                     "handoff_unavailable: a restricted mesh delegation cannot take over a worktree"
                         .to_string(),
@@ -2095,8 +2088,7 @@ async fn execute_delegation_inner_unboxed(
     // task that creates it (see `spawn_workspace_session`).
     let mut route_persisted = false;
     let (child_session_id, session_ref) = match async {
-        #[cfg(feature = "remote")]
-        if _restricted {
+        if restricted {
             let member = target.as_local().ok_or_else(|| {
                 crate::acp::protocol::Error::from(crate::error::AgentError::MeshAccessDenied)
             })?;
@@ -2254,43 +2246,33 @@ async fn execute_delegation_inner_unboxed(
     //     When provider_target = Peer(name) and the peer is resolved,
     //     write the node_id to the session's DB row so SessionProvider
     //     constructs a MeshChatProvider for this session.
-    #[cfg(feature = "remote")]
     let mut routed_provider_node_id: Option<String> = None;
-    if let Some(ref snap_handle) = ctx.routing_snapshot {
+    if let Some(ref table) = ctx.routing_table {
         let routing_span = tracing::info_span!(
             "delegation.apply_routing",
             provider_node_id = tracing::field::Empty,
         );
         async {
-            let snap = snap_handle.load();
-            if let Some(policy) = snap.get(&delegation.target_agent_id) {
-                use crate::agent::remote::routing::RouteTarget;
-                if let RouteTarget::Peer(_) = &policy.provider_target
-                    && let Some(ref node_id) = policy.resolved_provider_node_id
+            if let Some(node_id) = table.resolved_provider_node(&delegation.target_agent_id) {
+                tracing::Span::current().record("provider_node_id", node_id.as_str());
+                routed_provider_node_id = Some(node_id.clone());
+                if ctx
+                    .store
+                    .set_session_provider_node_id(&child_session_id, Some(node_id.as_str()))
+                    .await
+                    .is_err()
                 {
-                    tracing::Span::current().record("provider_node_id", node_id.as_str());
-                    #[cfg(feature = "remote")]
-                    {
-                        routed_provider_node_id = Some(node_id.clone());
-                    }
-                    if ctx
-                        .store
-                        .set_session_provider_node_id(&child_session_id, Some(node_id.as_str()))
-                        .await
-                        .is_err()
-                    {
-                        warn!(
-                            "execute_delegation: failed to set provider_node_id='{}' \
+                    warn!(
+                        "execute_delegation: failed to set provider_node_id='{}' \
                                  on session {} from routing table",
-                            node_id, child_session_id
-                        );
-                    } else {
-                        debug!(
-                            "execute_delegation: set provider_node_id='{}' on session {} \
+                        node_id, child_session_id
+                    );
+                } else {
+                    debug!(
+                        "execute_delegation: set provider_node_id='{}' on session {} \
                                  for agent '{}' from routing table",
-                            node_id, child_session_id, delegation.target_agent_id
-                        );
-                    }
+                        node_id, child_session_id, delegation.target_agent_id
+                    );
                 }
             }
         }
@@ -2323,11 +2305,15 @@ async fn execute_delegation_inner_unboxed(
         }
     };
     if let Some(model_override) = route_overrides.model {
-        #[cfg(feature = "remote")]
-        let provider_node_id = match resolve_delegate_provider_node(
-            model_override.node_id.as_deref(),
-            routed_provider_node_id,
-        ) {
+        let provider_node_id = match ctx.delegator.ports().endpoint_resolver() {
+            None => Ok(None),
+            Some(endpoints) => resolve_delegate_provider_node(
+                endpoints.as_ref(),
+                model_override.node_id.as_deref(),
+                routed_provider_node_id,
+            ),
+        };
+        let provider_node_id = match provider_node_id {
             Ok(provider_node_id) => provider_node_id,
             Err(error_message) => {
                 teardown_failed_delegate_session(
@@ -2340,8 +2326,6 @@ async fn execute_delegation_inner_unboxed(
                 return RunEnd::Failed(Failure::reported(error_message, effective_cwd.clone()));
             }
         };
-        #[cfg(not(feature = "remote"))]
-        let provider_node_id = None;
         let model_selection = crate::agent::session_control::SessionModelSelection {
             model_id: model_override.model_id.clone(),
             provider_node_id,
@@ -4022,12 +4006,17 @@ mod tests {
     }
 
     #[cfg(feature = "remote")]
+    fn test_endpoints() -> crate::agent::remote::endpoints::MeshEndpoints {
+        crate::agent::remote::endpoints::MeshEndpoints::new(tokio::sync::watch::channel(None).0)
+    }
+
+    #[cfg(feature = "remote")]
     #[test]
     fn model_override_preserves_routed_provider_node_when_unspecified() {
         let routed_node_id = random_provider_node_id();
 
         assert_eq!(
-            resolve_delegate_provider_node(None, Some(routed_node_id.clone())),
+            resolve_delegate_provider_node(&test_endpoints(), None, Some(routed_node_id.clone())),
             Ok(Some(routed_node_id))
         );
     }
@@ -4039,7 +4028,11 @@ mod tests {
         let routed_node_id = random_provider_node_id();
 
         assert_eq!(
-            resolve_delegate_provider_node(Some(explicit_node_id.as_str()), Some(routed_node_id),),
+            resolve_delegate_provider_node(
+                &test_endpoints(),
+                Some(explicit_node_id.as_str()),
+                Some(routed_node_id),
+            ),
             Ok(Some(explicit_node_id))
         );
     }
@@ -4048,6 +4041,7 @@ mod tests {
     #[test]
     fn model_override_rejects_invalid_explicit_provider_node() {
         let error = resolve_delegate_provider_node(
+            &test_endpoints(),
             Some("not-a-provider-node"),
             Some(random_provider_node_id()),
         )

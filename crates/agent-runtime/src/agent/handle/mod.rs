@@ -16,12 +16,14 @@ pub(crate) mod ext_recipes;
 pub(crate) mod ext_remote;
 pub(crate) mod ext_roster;
 pub(crate) mod ext_session_history;
+pub use ext_session_history::HistorySource;
 pub(crate) mod ext_session_ops;
 pub(crate) mod ext_worktree_ops;
 #[cfg(test)]
 mod mcp_resume_tests;
 pub(crate) mod model_registry;
 pub(crate) mod remote_connect;
+pub(crate) mod remote_history;
 pub(crate) mod remote_mesh;
 pub(crate) mod remote_nodes;
 pub(crate) mod remote_session_load;

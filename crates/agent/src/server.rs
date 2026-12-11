@@ -54,7 +54,9 @@ impl AgentServer {
     pub fn with_profiles(mut self, profiles: ProfileRuntimeHandle) -> Self {
         #[cfg(feature = "remote")]
         if let Some(mesh) = self.agent.mesh() {
-            profiles.set_mesh_handle(mesh);
+            profiles.set_mesh_handle(Arc::new(crate::agent::remote::peer_routing::MeshMembers(
+                mesh,
+            )));
         }
         self.agent.set_profiles(profiles.clone());
         self.profiles = Some(profiles);

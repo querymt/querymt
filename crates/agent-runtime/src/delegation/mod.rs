@@ -15,8 +15,6 @@ pub use model_overrides::{
 };
 
 // Re-export summarizer
-#[cfg(feature = "remote")]
-pub use root::PeerRoute;
 pub use root::{RootParts, build_root, delegation_enabled};
 pub use summarizer::DelegationSummarizer;
 

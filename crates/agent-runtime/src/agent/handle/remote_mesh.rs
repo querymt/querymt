@@ -92,7 +92,9 @@ impl LocalAgentHandle {
         self.set_mesh_local(mesh.clone());
         if let Some(roster) = self.config.roster() {
             // Members built from now on join the mesh as they are built.
-            roster.context().set_mesh(Some(mesh.clone()));
+            roster.context().set_member_mesh(Some(Arc::new(
+                crate::agent::remote::peer_routing::MeshMembers(mesh.clone()),
+            )));
         }
         for local in self.local_members() {
             local.set_mesh_local(mesh.clone());
@@ -129,7 +131,7 @@ impl LocalAgentHandle {
     pub fn clear_mesh(&self) {
         self.clear_mesh_local();
         if let Some(roster) = self.config.roster() {
-            roster.context().set_mesh(None);
+            roster.context().set_member_mesh(None);
         }
         for local in self.local_members() {
             local.clear_mesh_local();

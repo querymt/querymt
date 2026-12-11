@@ -174,10 +174,8 @@ async fn root_over_parts(
             middleware_factories: vec![],
             middleware_entries: vec![],
             extensions: vec![],
-            #[cfg(feature = "remote")]
-            peer_delegates: vec![],
-            #[cfg(feature = "remote")]
-            mesh: None,
+            member_mesh: None,
+            peer_routing: None,
         },
     )
     .await

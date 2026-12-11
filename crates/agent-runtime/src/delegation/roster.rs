@@ -162,14 +162,12 @@ pub enum MemberLocation {
 /// A member that runs on another mesh node. It holds no connection: the node
 /// is resolved when a delegation needs it, so a member can be listed while its
 /// peer is unreachable.
-#[cfg(feature = "remote")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteMember {
     peer: String,
     node_id: Option<String>,
 }
 
-#[cfg(feature = "remote")]
 impl RemoteMember {
     /// `peer` is the mesh peer label; `node_id` is the owner learned from the
     /// configured peer address, used when the mesh cannot resolve `peer`.
@@ -193,7 +191,6 @@ impl RemoteMember {
 #[derive(Clone)]
 pub enum MemberAgent {
     Local(Arc<LocalAgentHandle>),
-    #[cfg(feature = "remote")]
     Remote(RemoteMember),
 }
 
@@ -202,7 +199,6 @@ impl MemberAgent {
     pub fn as_local(&self) -> Option<&Arc<LocalAgentHandle>> {
         match self {
             Self::Local(handle) => Some(handle),
-            #[cfg(feature = "remote")]
             Self::Remote(_) => None,
         }
     }
@@ -210,7 +206,6 @@ impl MemberAgent {
     pub fn location(&self) -> MemberLocation {
         match self {
             Self::Local(_) => MemberLocation::Local,
-            #[cfg(feature = "remote")]
             Self::Remote(_) => MemberLocation::Remote,
         }
     }
@@ -219,14 +214,12 @@ impl MemberAgent {
     pub fn supports_local_workspaces(&self) -> bool {
         match self {
             Self::Local(handle) => handle.supports_local_workspaces(),
-            #[cfg(feature = "remote")]
             Self::Remote(_) => false,
         }
     }
 
     /// Opens a session for a delegation. `root` is the runtime that owns the
     /// delegation: a remote member's session is attached through it.
-    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
     pub async fn create_delegation_session(
         &self,
         root: &LocalAgentHandle,
@@ -239,8 +232,10 @@ impl MemberAgent {
                     .create_delegation_session(cwd, parent_session_id)
                     .await
             }
-            #[cfg(feature = "remote")]
-            Self::Remote(member) => root.open_remote_delegation_session(member, cwd).await,
+            Self::Remote(member) => match root.ports().endpoint_resolver() {
+                Some(endpoints) => endpoints.open_delegation_session(root, member, cwd).await,
+                None => Err(AcpError::invalid_request().data("remote delegation requires a mesh")),
+            },
         }
     }
 
@@ -256,7 +251,6 @@ impl MemberAgent {
                     .create_isolated_delegation_session(workspace, parent_session_id)
                     .await
             }
-            #[cfg(feature = "remote")]
             Self::Remote(_) => Err(AcpError::invalid_request()
                 .data("isolated delegation requires local workspace execution")),
         }
@@ -278,14 +272,12 @@ impl MemberAgent {
                     .create_handoff_delegation_session(workspace, parent_session_id, pending, seed)
                     .await
             }
-            #[cfg(feature = "remote")]
             Self::Remote(_) => Err(AcpError::invalid_request()
                 .data("delegation handoff requires local workspace execution")),
         }
     }
 
     /// Sets persisted lifecycle state without loading the session actor.
-    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
     pub async fn set_session_lifecycle(
         &self,
         root: &LocalAgentHandle,
@@ -294,11 +286,16 @@ impl MemberAgent {
     ) -> crate::session::error::SessionResult<crate::session::lifecycle::SessionLifecycle> {
         match self {
             Self::Local(handle) => handle.set_session_lifecycle(session_id, patch).await,
-            #[cfg(feature = "remote")]
-            Self::Remote(member) => {
-                root.set_remote_member_session_lifecycle(member, session_id, patch)
-                    .await
-            }
+            Self::Remote(member) => match root.ports().endpoint_resolver() {
+                Some(endpoints) => {
+                    endpoints
+                        .set_member_session_lifecycle(root, member, session_id, patch)
+                        .await
+                }
+                None => Err(crate::session::error::SessionError::InvalidOperation(
+                    "remote delegation requires a mesh".into(),
+                )),
+            },
         }
     }
 }

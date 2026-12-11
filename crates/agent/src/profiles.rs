@@ -776,8 +776,7 @@ pub struct ProfileRuntimeManager<C = Arc<dyn ProfileCatalog>> {
     /// an older read can neither put back a profile a newer one dropped nor
     /// publish its list over a newer one.
     mcp_read: Mutex<()>,
-    #[cfg(feature = "remote")]
-    mesh: StdMutex<Option<crate::agent::remote::MeshHandle>>,
+    mesh: StdMutex<Option<Arc<dyn querymt_agent_runtime::extension::MeshAttach>>>,
 }
 
 impl<C> ProfileRuntimeManager<C>
@@ -817,7 +816,6 @@ where
             oauth_servers_read: AtomicBool::new(false),
             catalog_mcp_servers: StdMutex::new(BTreeMap::new()),
             mcp_read: Mutex::new(()),
-            #[cfg(feature = "remote")]
             mesh: StdMutex::new(None),
         }
     }
@@ -942,9 +940,8 @@ where
                         )
                         .await?,
                     );
-                    #[cfg(feature = "remote")]
                     if let Some(mesh) = self.mesh_handle() {
-                        runtime.agent().handle().set_mesh(mesh);
+                        mesh.attach(&runtime.agent().handle());
                     }
                     Ok::<_, anyhow::Error>(runtime)
                 })
@@ -1355,11 +1352,16 @@ where
 
     #[cfg(feature = "remote")]
     pub fn set_mesh_handle(&self, mesh: crate::agent::remote::MeshHandle) {
+        self.set_mesh_attach(Arc::new(crate::agent::remote::peer_routing::MeshMembers(
+            mesh,
+        )));
+    }
+
+    fn set_mesh_attach(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
         *self.mesh.lock().expect("profile mesh mutex poisoned") = Some(mesh);
     }
 
-    #[cfg(feature = "remote")]
-    fn mesh_handle(&self) -> Option<crate::agent::remote::MeshHandle> {
+    fn mesh_handle(&self) -> Option<Arc<dyn querymt_agent_runtime::extension::MeshAttach>> {
         self.mesh
             .lock()
             .expect("profile mesh mutex poisoned")
@@ -1368,9 +1370,16 @@ where
 
     #[cfg(feature = "remote")]
     pub async fn set_mesh(&self, mesh: crate::agent::remote::MeshHandle) {
-        self.set_mesh_handle(mesh.clone());
+        self.set_mesh_attached(Arc::new(crate::agent::remote::peer_routing::MeshMembers(
+            mesh,
+        )))
+        .await;
+    }
+
+    async fn set_mesh_attached(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
+        self.set_mesh_attach(mesh.clone());
         for runtime in self.runtimes.lock().await.values() {
-            runtime.agent().handle().set_mesh(mesh.clone());
+            mesh.attach(&runtime.agent().handle());
         }
     }
 
@@ -1481,14 +1490,12 @@ where
         ProfileRuntimeManager::workspace_profiles(self).await
     }
 
-    #[cfg(feature = "remote")]
-    fn set_mesh_handle(&self, mesh: crate::agent::remote::MeshHandle) {
-        ProfileRuntimeManager::set_mesh_handle(self, mesh)
+    fn set_mesh_handle(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
+        self.set_mesh_attach(mesh);
     }
 
-    #[cfg(feature = "remote")]
-    async fn set_mesh(&self, mesh: crate::agent::remote::MeshHandle) {
-        ProfileRuntimeManager::set_mesh(self, mesh).await
+    async fn set_mesh(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
+        self.set_mesh_attached(mesh).await;
     }
 
     async fn forget_session_binding(&self, session_id: &str) -> Option<SessionProfileBinding> {
@@ -1545,7 +1552,6 @@ impl ProfileRuntimeManager<Arc<dyn ProfileCatalog>> {
             oauth_servers_read: AtomicBool::new(false),
             catalog_mcp_servers: StdMutex::new(BTreeMap::new()),
             mcp_read: Mutex::new(()),
-            #[cfg(feature = "remote")]
             mesh: StdMutex::new(None),
         }
     }

@@ -21,8 +21,12 @@ pub mod event_relay;
 pub mod identity;
 #[cfg(feature = "remote")]
 pub mod invite;
+#[cfg(feature = "remote")]
+pub(crate) mod model_enumerator;
 pub mod node_id;
 pub mod node_manager;
+#[cfg(feature = "remote")]
+pub mod peer_routing;
 #[cfg(feature = "remote")]
 pub mod qr;
 pub mod routing;

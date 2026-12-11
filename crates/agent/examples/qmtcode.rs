@@ -760,7 +760,11 @@ async fn run(
                 register_mesh_actors(&runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
                 if let Some(manager) = runner.profiles() {
-                    manager.set_mesh(mesh).await;
+                    manager
+                        .set_mesh(std::sync::Arc::new(
+                            querymt_agent::agent::remote::peer_routing::MeshMembers(mesh),
+                        ))
+                        .await;
                 }
                 mesh_runtime = Some(runtime);
             }
@@ -935,7 +939,11 @@ async fn run(
                 register_mesh_actors(&runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
                 if let Some(manager) = runner.profiles() {
-                    manager.set_mesh(mesh).await;
+                    manager
+                        .set_mesh(std::sync::Arc::new(
+                            querymt_agent::agent::remote::peer_routing::MeshMembers(mesh),
+                        ))
+                        .await;
                 }
                 mesh_runtime = Some(runtime);
             }

@@ -91,26 +91,6 @@ impl LocalAgentHandle {
     }
 
     #[cfg(feature = "remote")]
-    pub(crate) async fn delegate_session_owner(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<String>, Error> {
-        let store = self.config.provider.history_store();
-        match crate::session::location::resolve_session_location(store.as_ref(), session_id.trim())
-            .await
-            .map_err(Error::into_internal_error)?
-        {
-            crate::session::location::SessionLocation::Remote { bookmark } => {
-                Ok(Some(bookmark.node_id))
-            }
-            crate::session::location::SessionLocation::Conflict { .. } => {
-                Err(Error::invalid_params().data("session location conflict"))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    #[cfg(feature = "remote")]
     pub(crate) async fn remote_profiles(&self, node_id: &str) -> Result<serde_json::Value, Error> {
         let manager = self.find_node_manager(node_id).await?;
         let mut response = self

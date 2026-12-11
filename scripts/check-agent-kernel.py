@@ -37,6 +37,7 @@ Standard library only (Python 3.9+).
 """
 import argparse
 import json
+import fnmatch
 import re
 import sys
 from pathlib import Path
@@ -155,6 +156,27 @@ MESH_REFERENCES = [
     r"\b(?:handle|super)::remote_(?:connect|mesh|nodes|sessions|session_load)\b",
     r"\bquerymt_remote::(?:MeshHandle|MeshRuntimeHandle|MeshAccessStore|MeshStateStore|MeshScopeId|release_session_stream_receivers)\b",
     r"\b(?:MeshHandle|MeshRuntimeHandle|MeshEndpoints|RemoteState|RemoteNodeManager)\b",
+]
+
+# The mesh files of design D1 (task 6.3 widened the scan to every other file of
+# the runtime; they are the files task 6.4 moves). Patterns as for KERNEL_INCLUDE.
+MESH_FILES = [
+    "agent/remote/**",
+    "agent/handle/remote_connect.rs",
+    "agent/handle/remote_history.rs",
+    "agent/handle/remote_mesh.rs",
+    "agent/handle/remote_nodes.rs",
+    "agent/handle/remote_session_load.rs",
+    "agent/handle/remote_sessions.rs",
+    "agent/handle/ext_mesh.rs",
+    "agent/handle/ext_mesh/**",
+    "agent/handle/ext_remote.rs",
+    "agent/builtin_tools/route_delegation_to_peer.rs",
+    "agent/builtin_tools/use_remote_provider.rs",
+    "control/mesh.rs",
+    "control/remote.rs",
+    "api/mesh.rs",
+    "api/mesh/**",
 ]
 
 TEST_FILE = re.compile(r"(^|/)(tests|[^/]*_tests?)\.rs$")
@@ -545,9 +567,14 @@ def mesh_references(root: Path):
     """Every production line of a kernel file that names the mesh in place."""
     found = []
     regexes = [re.compile(p) for p in MESH_REFERENCES]
-    # `model_inventory.rs` belongs to the providers package (design D1), but its
-    # remote listing is the mesh's (task 6.1), so it is scanned too.
-    files = kernel_files(root) + [("model_inventory.rs", root / KERNEL_SRC / "model_inventory.rs")]
+    # Every file of the runtime that is not a mesh file (task 6.3).
+    src = root / KERNEL_SRC
+    files = []
+    for path in sorted(src.rglob("*.rs")):
+        rel = path.relative_to(src).as_posix()
+        if TEST_FILE.search(rel) or any(fnmatch.fnmatch(rel, pattern) for pattern in MESH_FILES):
+            continue
+        files.append((rel, path))
     for rel, path in files:
         production = production_lines(rel, path.read_text(encoding="utf-8"))
         # Matched on code only: comments are stripped, string literals are

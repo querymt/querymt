@@ -8,6 +8,7 @@ use crate::agent::session_registry::SessionRegistry;
 use crate::api::sessions::{
     AcpSessionListError, AcpSessionListPage, AcpSessionSource, SessionGroup, SessionSummary,
 };
+use crate::delegation::roster::RemoteMember;
 use crate::error::AgentError;
 use crate::session::domain_schedule::{Schedule, ScheduleTrigger};
 use crate::session::error::SessionError;
@@ -310,6 +311,168 @@ pub trait EndpointResolver: Send + Sync + 'static {
         runtime: &LocalAgentHandle,
         session_id: &str,
     ) -> Box<dyn DeleteHold>;
+
+    /// Opens a session for a delegation to a member on another node; the
+    /// session is attached through `runtime`, which owns the delegation.
+    ///
+    /// # Errors
+    ///
+    /// The peer cannot be resolved or refuses the session.
+    async fn open_delegation_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        member: &RemoteMember,
+        cwd: Option<String>,
+    ) -> Result<(String, Arc<dyn SessionEndpoint>), agent_client_protocol::Error>;
+
+    /// Sets the persisted lifecycle of a delegation session that lives on the
+    /// node of a remote member, without loading its actor.
+    ///
+    /// # Errors
+    ///
+    /// The member's node cannot be reached or refuses.
+    async fn set_member_session_lifecycle(
+        &self,
+        runtime: &LocalAgentHandle,
+        member: &RemoteMember,
+        session_id: &str,
+        patch: SessionLifecyclePatch,
+    ) -> Result<SessionLifecycle, SessionError>;
+
+    /// Checks the provider node a delegate model override names and returns
+    /// its canonical form.
+    ///
+    /// # Errors
+    ///
+    /// The text of the failure, which delegation reports to its parent.
+    fn parse_provider_node(&self, node: &str) -> Result<String, String>;
+
+    /// The glance of the session `id` that the node `owner_node_id` owns;
+    /// `None` when that node does not answer in time or is not the owner the
+    /// local store records.
+    ///
+    /// # Errors
+    ///
+    /// The local store cannot be read.
+    async fn remote_reference_glance(
+        &self,
+        runtime: &LocalAgentHandle,
+        id: &str,
+        owner_node_id: &str,
+    ) -> Result<
+        Option<querymt_agent_protocol_types::session::reference::SessionGlance>,
+        agent_client_protocol::Error,
+    >;
+
+    /// Reads the page before `position` of a remote session's history,
+    /// transferring the uncovered part of its range first. Returns the page
+    /// and the deadline the transfer keeps.
+    ///
+    /// # Errors
+    ///
+    /// The owner refuses, cannot be reached or the transfer times out.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the runtime that owns the stores, the session, its bookmark and source, and the page: one call of the history handler"
+    )]
+    async fn read_remote_history_page(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        bookmark: &RemoteSessionBookmark,
+        source: &crate::agent::handle::ext_session_history::HistorySource,
+        position: i64,
+        epoch: u64,
+        window: &crate::session::history_window::LoadWindow,
+    ) -> Result<
+        (
+            crate::session::history_window::WindowRead,
+            Option<tokio::time::Instant>,
+        ),
+        agent_client_protocol::Error,
+    >;
+
+    /// Makes the whole history of a remote session local.
+    ///
+    /// # Errors
+    ///
+    /// The owner refuses, cannot be reached or the transfer times out.
+    async fn ensure_remote_history_complete(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        bookmark: &RemoteSessionBookmark,
+    ) -> Result<(), agent_client_protocol::Error>;
+
+    /// The records of the prompts in `events`, read from the owner until
+    /// `deadline`; nothing is stored locally.
+    ///
+    /// # Errors
+    ///
+    /// The owner denies access.
+    async fn remote_prompt_records(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        events: &[querymt_agent_core::events::AgentEvent],
+        deadline: tokio::time::Instant,
+    ) -> Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError>;
+
+    /// The events of a remote session for history restore and replay, read
+    /// from the local journal after the sync barrier; `None` when the session
+    /// is not a remote session with a bookmark.
+    ///
+    /// # Errors
+    ///
+    /// The journal cannot be read.
+    async fn remote_session_events(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        session_ref: &Arc<dyn SessionEndpoint>,
+    ) -> Result<Option<Vec<querymt_agent_core::events::AgentEvent>>, AgentError>;
+
+    /// The profiles of the node `node_id` (`querymt/profiles` with a node).
+    ///
+    /// # Errors
+    ///
+    /// The node cannot be reached or refuses.
+    async fn remote_profiles(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+    ) -> Result<serde_json::Value, agent_client_protocol::Error>;
+
+    /// The delegate model assignments of a session that the node `node_id`
+    /// owns, as seen from this node.
+    ///
+    /// # Errors
+    ///
+    /// The node cannot be reached or refuses.
+    async fn remote_delegate_models(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        request: crate::control::delegate_models::DelegateModelsRequest,
+    ) -> Result<
+        crate::control::delegate_models::DelegateAssignmentsInfo,
+        agent_client_protocol::Error,
+    >;
+
+    /// Sets a delegate model of a session that the node `node_id` owns.
+    ///
+    /// # Errors
+    ///
+    /// The node cannot be reached or refuses.
+    async fn remote_set_delegate_model(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        request: crate::control::delegate_models::SetDelegateModelRequest,
+    ) -> Result<
+        crate::control::delegate_models::SetDelegateModelResponse,
+        agent_client_protocol::Error,
+    >;
 }
 
 /// What a permanent delete holds of the mesh's state for its session.

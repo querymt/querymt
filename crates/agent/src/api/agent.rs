@@ -198,7 +198,7 @@ pub struct AgentBuilder {
     mesh_identity_file: Option<PathBuf>,
     /// Delegates whose LLM calls run on a mesh peer.
     #[cfg(feature = "remote")]
-    pub(super) peer_delegates: Vec<crate::delegation::PeerRoute>,
+    pub(super) peer_delegates: Vec<crate::agent::remote::peer_routing::PeerRoute>,
     /// Override: maximum execution steps (forwarded to AgentConfigBuilder).
     max_steps_override: Option<usize>,
     /// Override: maximum prompt bytes (forwarded to AgentConfigBuilder).
@@ -381,10 +381,11 @@ impl AgentBuilder {
                 .with_profile_dir(profile_dir.map(std::path::Path::to_path_buf));
             #[cfg(feature = "remote")]
             if let Some(peer) = delegate.peer {
-                self.peer_delegates.push(crate::delegation::PeerRoute {
-                    delegate: spec.id.clone(),
-                    peer,
-                });
+                self.peer_delegates
+                    .push(crate::agent::remote::peer_routing::PeerRoute {
+                        delegate: spec.id.clone(),
+                        peer,
+                    });
             }
             self.delegates.push(spec);
         }
@@ -1178,6 +1179,24 @@ impl AgentBuilder {
         // all assembled by the runtime's one root builder.
         let members = std::mem::take(&mut self.delegates);
         let (extensions, schedules) = crate::extensions();
+        // The mesh's part of delegation: the members' mesh and the routing of
+        // delegates that run on a peer (built only when delegation is on).
+        #[cfg(feature = "remote")]
+        let (member_mesh, peer_routing) = {
+            use crate::agent::remote::peer_routing::{MeshMembers, setup_peer_routing};
+            let member_mesh = mesh_handle.clone().map(|mesh| {
+                Arc::new(MeshMembers(mesh)) as Arc<dyn querymt_agent_runtime::extension::MemberMesh>
+            });
+            let peer_routing = if crate::delegation::delegation_enabled(
+                self.delegation_enabled,
+                builder.tool_config(),
+            ) {
+                setup_peer_routing(&self.peer_delegates, mesh_handle.as_ref()).await
+            } else {
+                None
+            };
+            (member_mesh, peer_routing)
+        };
         let handle = crate::delegation::build_root(
             builder,
             crate::delegation::RootParts {
@@ -1201,9 +1220,13 @@ impl AgentBuilder {
                 middleware_entries: std::mem::take(&mut self.middleware_entries),
                 extensions,
                 #[cfg(feature = "remote")]
-                peer_delegates: self.peer_delegates.clone(),
+                member_mesh,
+                #[cfg(not(feature = "remote"))]
+                member_mesh: None,
                 #[cfg(feature = "remote")]
-                mesh: mesh_handle.clone(),
+                peer_routing,
+                #[cfg(not(feature = "remote"))]
+                peer_routing: None,
             },
         )
         .await?;
@@ -1617,7 +1640,9 @@ impl Agent {
         let manager = profiles.manager();
         #[cfg(feature = "remote")]
         if let Some(mesh) = self.inner.mesh() {
-            manager.set_mesh_handle(mesh);
+            manager.set_mesh_handle(Arc::new(crate::agent::remote::peer_routing::MeshMembers(
+                mesh,
+            )));
         }
         self.inner.set_profiles(manager);
         self.profiles = Some(Arc::new(profiles));

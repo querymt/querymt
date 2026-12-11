@@ -362,6 +362,7 @@ agent/handle/mod.rs: mod runtime_observation
 agent/handle/mod.rs: struct LocalAgentHandle
 agent/handle/mod.rs: type ProfileRuntime
 agent/handle/mod.rs: type ProfileRuntimeSlot
+agent/handle/mod.rs: use ext_session_history::HistorySource
 agent/handle/runtime_observation.rs: field struct ProbePause::entered
 agent/handle/runtime_observation.rs: field struct ProbePause::release
 agent/handle/runtime_observation.rs: fn impl LocalAgentHandle::observe_session_runtimes
@@ -929,6 +930,15 @@ extension/contract.rs: fn trait Extension::start
 extension/contract.rs: fn trait Extension::stop
 extension/contract.rs: trait Extension
 extension/contract.rs: type WeakAgentRuntime
+extension/delegation_peers.rs: field struct PeerRouting::table
+extension/delegation_peers.rs: field struct PeerRouting::tools
+extension/delegation_peers.rs: fn trait MemberMesh::join
+extension/delegation_peers.rs: fn trait MeshAttach::attach
+extension/delegation_peers.rs: fn trait RoutingTable::resolved_provider_node
+extension/delegation_peers.rs: struct PeerRouting
+extension/delegation_peers.rs: trait MemberMesh
+extension/delegation_peers.rs: trait MeshAttach
+extension/delegation_peers.rs: trait RoutingTable
 extension/endpoint_connect.rs: enum RemoteConnectOutcome
 extension/endpoint_connect.rs: enum RemoteSessionConnectError
 extension/endpoint_connect.rs: field struct ConnectedRemoteSession::attachment_id
@@ -964,6 +974,7 @@ extension/endpoint_resolver.rs: fn trait DeleteHold::remove
 extension/endpoint_resolver.rs: fn trait EndpointResolver::apply_remote_schedule
 extension/endpoint_resolver.rs: fn trait EndpointResolver::connect_for_operation
 extension/endpoint_resolver.rs: fn trait EndpointResolver::create_remote_schedule
+extension/endpoint_resolver.rs: fn trait EndpointResolver::ensure_remote_history_complete
 extension/endpoint_resolver.rs: fn trait EndpointResolver::fork_remote_session
 extension/endpoint_resolver.rs: fn trait EndpointResolver::installed
 extension/endpoint_resolver.rs: fn trait EndpointResolver::list_remote_acp
@@ -974,13 +985,23 @@ extension/endpoint_resolver.rs: fn trait EndpointResolver::merge_remote_bookmark
 extension/endpoint_resolver.rs: fn trait EndpointResolver::merge_remote_live
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_active
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_changes
+extension/endpoint_resolver.rs: fn trait EndpointResolver::open_delegation_session
+extension/endpoint_resolver.rs: fn trait EndpointResolver::parse_provider_node
 extension/endpoint_resolver.rs: fn trait EndpointResolver::patch_remote_lifecycle
+extension/endpoint_resolver.rs: fn trait EndpointResolver::read_remote_history_page
 extension/endpoint_resolver.rs: fn trait EndpointResolver::reattach_from_bookmark
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_delegate_models
 extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_lifecycle
 extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_lifecycles
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_profiles
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_prompt_records
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_reference_glance
 extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_schedules
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_session_events
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_set_delegate_model
 extension/endpoint_resolver.rs: fn trait EndpointResolver::replace_failed
 extension/endpoint_resolver.rs: fn trait EndpointResolver::resume_remote_session
+extension/endpoint_resolver.rs: fn trait EndpointResolver::set_member_session_lifecycle
 extension/endpoint_resolver.rs: fn trait EndpointResolver::stop_remote_session
 extension/endpoint_resolver.rs: struct AcpRemoteQuery
 extension/endpoint_resolver.rs: struct InstalledEndpoint
@@ -1010,6 +1031,7 @@ extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
+extension/mod.rs: use delegation_peers::{MemberMesh, MeshAttach, PeerRouting, RoutingTable}
 extension/mod.rs: use endpoint_connect::{
 extension/mod.rs: use endpoint_resolver::{
 extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory}
@@ -1021,6 +1043,7 @@ extension/mod.rs: use model_selection::{
 extension/mod.rs: use model_source::{
 extension/mod.rs: use ports::{Ports, PortsMut}
 extension/mod.rs: use provider_route::ProviderRoute
+extension/mod.rs: use querymt_agent_protocol_types::session::reference::SessionGlance
 extension/mod.rs: use report::ReportParts
 extension/mod.rs: use router::{
 extension/mod.rs: use schedule_control::{ScheduleAction, ScheduleControl}

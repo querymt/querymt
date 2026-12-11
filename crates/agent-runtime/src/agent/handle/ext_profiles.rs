@@ -11,15 +11,12 @@ impl LocalAgentHandle {
         let parsed: Option<Request> = serde_json::from_str(req.params.get())
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;
         if let Some(node_id) = parsed.and_then(|request| request.node_id) {
-            #[cfg(feature = "remote")]
-            {
-                return ext_json_response(&self.remote_profiles(&node_id).await?);
-            }
-            #[cfg(not(feature = "remote"))]
-            {
-                let _ = node_id;
-                return Err(Error::method_not_found());
-            }
+            return match self.ports().endpoint_resolver() {
+                Some(endpoints) => {
+                    ext_json_response(&endpoints.remote_profiles(self, &node_id).await?)
+                }
+                None => Err(Error::method_not_found()),
+            };
         }
         ext_json_response(&self.profiles_response().await?)
     }
@@ -142,9 +139,14 @@ impl LocalAgentHandle {
 
         let parsed: DelegateModelsRequest = serde_json::from_str(req.params.get())
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;
-        #[cfg(feature = "remote")]
-        if let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await? {
-            return ext_json_response(&self.remote_delegate_models(&node_id, parsed).await?);
+        if let Some(endpoints) = self.ports().endpoint_resolver()
+            && let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await?
+        {
+            return ext_json_response(
+                &endpoints
+                    .remote_delegate_models(self, &node_id, parsed)
+                    .await?,
+            );
         }
         ext_json_response(&Self::owner_delegate_models(self.profiles().as_ref(), parsed).await?)
     }
@@ -311,9 +313,14 @@ impl LocalAgentHandle {
                     "message": format!("invalid setDelegateModel params: {e}"),
                 }))
             })?;
-        #[cfg(feature = "remote")]
-        if let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await? {
-            return ext_json_response(&self.remote_set_delegate_model(&node_id, parsed).await?);
+        if let Some(endpoints) = self.ports().endpoint_resolver()
+            && let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await?
+        {
+            return ext_json_response(
+                &endpoints
+                    .remote_set_delegate_model(self, &node_id, parsed)
+                    .await?,
+            );
         }
         ext_json_response(
             &Self::owner_set_delegate_model(self.profiles().as_ref(), self.mesh_node_id(), parsed)
@@ -425,8 +432,7 @@ impl LocalAgentHandle {
                         Error::invalid_params().data("node_id must be null or a non-empty string")
                     );
                 }
-                #[cfg(not(feature = "remote"))]
-                if node_id.is_some() {
+                if node_id.is_some() && profile_handle.ports().endpoint_resolver().is_none() {
                     return Err(Error::invalid_params().data(serde_json::json!({
                         "message": "node_id requires the remote feature",
                     })));
@@ -542,15 +548,26 @@ impl LocalAgentHandle {
         })
     }
 
+    async fn delegate_session_owner(&self, session_id: &str) -> Result<Option<String>, Error> {
+        let store = self.config.provider.history_store();
+        match crate::session::location::resolve_session_location(store.as_ref(), session_id.trim())
+            .await
+            .map_err(Error::into_internal_error)?
+        {
+            crate::session::location::SessionLocation::Remote { bookmark } => {
+                Ok(Some(bookmark.node_id))
+            }
+            crate::session::location::SessionLocation::Conflict { .. } => {
+                Err(Error::invalid_params().data("session location conflict"))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn mesh_node_id(&self) -> Option<String> {
-        #[cfg(feature = "remote")]
-        {
-            self.mesh().map(|mesh| mesh.peer_id().to_string())
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            None
-        }
+        self.ports()
+            .endpoint_resolver()
+            .and_then(|endpoints| endpoints.local_node_id())
     }
 
     async fn profiles_response(&self) -> Result<serde_json::Value, Error> {

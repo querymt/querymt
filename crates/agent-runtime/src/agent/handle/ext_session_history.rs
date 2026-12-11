@@ -71,13 +71,13 @@ struct SessionToolContentResponse {
     content: String,
 }
 
-struct HistorySource {
-    journal: Arc<dyn EventJournal>,
-    bookmark: Option<RemoteSessionBookmark>,
+pub struct HistorySource {
+    pub journal: Arc<dyn EventJournal>,
+    pub bookmark: Option<RemoteSessionBookmark>,
 }
 
 impl HistorySource {
-    fn node(&self) -> Option<&str> {
+    pub fn node(&self) -> Option<&str> {
         self.bookmark
             .as_ref()
             .map(|bookmark| bookmark.node_id.as_str())
@@ -101,7 +101,7 @@ fn session_not_found(session_id: &str) -> Error {
     )
 }
 
-fn history_changed(session_id: &str) -> Error {
+pub(crate) fn history_changed(session_id: &str) -> Error {
     coded_error(
         -32602,
         "history_changed",
@@ -114,7 +114,7 @@ fn history_changed(session_id: &str) -> Error {
     clippy::needless_pass_by_value,
     reason = "generic over `ToString`; callers pass errors by value from `map_err`"
 )]
-fn internal(session_id: &str, message: impl ToString) -> Error {
+pub(crate) fn internal(session_id: &str, message: impl ToString) -> Error {
     Error::internal_error().data(serde_json::json!({
         "message": message.to_string(),
         "sessionId": session_id,
@@ -162,7 +162,7 @@ impl LocalAgentHandle {
         })
     }
 
-    async fn history_epoch_of(
+    pub(crate) async fn history_epoch_of(
         &self,
         session_id: &str,
         source: &HistorySource,
@@ -280,57 +280,14 @@ impl LocalAgentHandle {
                 )
                 .await,
             )),
-            #[cfg(feature = "remote")]
-            ReferenceLocation::Remote { owner } => {
-                use crate::agent::remote::{
-                    MeshRuntimeHandle, RemoteNodeManager, node_manager::GetSessionGlance,
-                    scope::scoped_node_manager_for_peer,
-                };
-                let Some(mesh) = self.mesh() else {
-                    return Ok(None);
-                };
-                let Ok(peer) = owner.node_id.parse::<libp2p::PeerId>() else {
-                    return Ok(None);
-                };
-                let runtime = MeshRuntimeHandle::from(mesh.clone());
-                let found = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-                    for scope in runtime.active_scopes() {
-                        let name = scoped_node_manager_for_peer(&scope, &owner.node_id);
-                        if let Ok(Some(node)) = runtime
-                            .lookup_actor_no_retry::<RemoteNodeManager>(name)
-                            .await
-                            && node.id().peer_id() == Some(&peer)
-                        {
-                            return self
-                                .ask_node_manager::<_, Error>(
-                                    &node,
-                                    &GetSessionGlance {
-                                        session_id: id.to_owned(),
-                                    },
-                                )
-                                .await
-                                .ok()
-                                .flatten();
-                        }
-                    }
-                    None
-                })
-                .await
-                .ok()
-                .flatten();
-                if found.is_none() {
-                    return Ok(None);
+            ReferenceLocation::Remote { owner } => match self.ports().endpoint_resolver() {
+                Some(endpoints) => {
+                    endpoints
+                        .remote_reference_glance(self, id, &owner.node_id)
+                        .await
                 }
-                let store = self.config.provider.history_store();
-                let ownership = store
-                    .resolve_session_locations(&[id.to_owned()])
-                    .await
-                    .map_err(|error| internal(id, error))?;
-                use querymt_agent_core::session::location::SessionLocation;
-                Ok(matches!(ownership.get(id), Some(SessionLocation::Remote { bookmark }) if bookmark.node_id == owner.node_id).then_some(found).flatten())
-            }
-            #[cfg(not(feature = "remote"))]
-            ReferenceLocation::Remote { .. } => Ok(None),
+                None => Ok(None),
+            },
         }
     }
 
@@ -354,12 +311,13 @@ impl LocalAgentHandle {
         let window = parsed.load_window.unwrap_or_default().clamped();
 
         let (read, remote_deadline) = match source.bookmark.as_ref() {
-            #[cfg(feature = "remote")]
-            Some(bookmark) => {
-                self.read_remote_history_page(
-                    session_id, bookmark, &source, position, epoch, &window,
-                )
-                .await?
+            Some(bookmark) if self.ports().endpoint_resolver().is_some() => {
+                let endpoints = self.ports().endpoint_resolver().expect("checked above");
+                endpoints
+                    .read_remote_history_page(
+                        self, session_id, bookmark, &source, position, epoch, &window,
+                    )
+                    .await?
             }
             _ => (
                 read_window(
@@ -379,22 +337,19 @@ impl LocalAgentHandle {
         if self.history_epoch_of(session_id, &source).await? != token_epoch {
             return Err(history_changed(session_id));
         }
-        #[cfg(feature = "remote")]
-        let user_prompts = match remote_deadline {
-            Some(deadline) if tokio::time::Instant::now() < deadline => Some(
-                self.remote_prompt_records_for(
-                    session_id,
-                    &read.events,
-                    deadline.min(tokio::time::Instant::now() + std::time::Duration::from_secs(10)),
-                )
-                .await?,
+        let user_prompts = match (remote_deadline, self.ports().endpoint_resolver()) {
+            (Some(deadline), Some(endpoints)) if tokio::time::Instant::now() < deadline => Some(
+                endpoints
+                    .remote_prompt_records(
+                        self,
+                        session_id,
+                        &read.events,
+                        deadline
+                            .min(tokio::time::Instant::now() + std::time::Duration::from_secs(10)),
+                    )
+                    .await?,
             ),
             _ => None,
-        };
-        #[cfg(not(feature = "remote"))]
-        let user_prompts = {
-            let _ = remote_deadline;
-            None
         };
         // Always with compaction cursors; the transport narrows them to the
         // connection's capabilities (`acp::shared::scope_cursor_updates`).
@@ -408,178 +363,6 @@ impl LocalAgentHandle {
         })
     }
 
-    /// Read the page before `position` of a remote session, transferring the
-    /// uncovered part of its range first (the window never spans a gap).
-    #[cfg(feature = "remote")]
-    async fn read_remote_history_page(
-        &self,
-        session_id: &str,
-        bookmark: &RemoteSessionBookmark,
-        source: &HistorySource,
-        position: i64,
-        epoch: u64,
-        window: &LoadWindow,
-    ) -> Result<
-        (
-            crate::session::history_window::WindowRead,
-            Option<tokio::time::Instant>,
-        ),
-        Error,
-    > {
-        use crate::agent::remote::event_backfill::WINDOW_CHUNK_EVENTS;
-        let (sync, deadline) = self.remote_history_sync(session_id, bookmark).await?;
-        let state = sync.state().clone();
-        let mut span = WINDOW_CHUNK_EVENTS as i64;
-        loop {
-            let read = read_window(
-                source.journal.as_ref(),
-                session_id,
-                source.node(),
-                Some(position),
-                epoch,
-                window,
-            )
-            .await
-            .map_err(|error| internal(session_id, error))?;
-            let end = position - 1;
-            let needed_start = if read.history.complete {
-                1
-            } else {
-                read.events.first().map_or(position, |event| event.seq)
-            };
-            if end < 1 || needed_start > end || state.is_covered(needed_start, end) {
-                if state.history_denied() {
-                    return Err(crate::error::AgentError::MeshAccessDenied.into());
-                }
-                return Ok((read, Some(deadline)));
-            }
-            let start = (position - span).max(1);
-            let fetched = tokio::time::timeout_at(deadline, sync.ensure_covered(start, end)).await;
-            match fetched {
-                Ok(Ok(())) => {}
-                Ok(Err(crate::error::AgentError::MeshAccessDenied)) => {
-                    state.note_history_denial();
-                    return Err(crate::error::AgentError::MeshAccessDenied.into());
-                }
-                Ok(Err(error)) => {
-                    if self.history_epoch_of(session_id, source).await? != epoch {
-                        return Err(history_changed(session_id));
-                    }
-                    return Err(transfer_failed(session_id, error.to_string()));
-                }
-                Err(_) => {
-                    return Err(transfer_failed(
-                        session_id,
-                        "history transfer timed out".into(),
-                    ));
-                }
-            }
-            // Re-read: the window may now start earlier than first estimated.
-            span += WINDOW_CHUNK_EVENTS as i64;
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    async fn remote_history_sync(
-        &self,
-        session_id: &str,
-        bookmark: &RemoteSessionBookmark,
-    ) -> Result<
-        (
-            crate::agent::remote::event_backfill::RemoteSync,
-            tokio::time::Instant,
-        ),
-        Error,
-    > {
-        use super::remote_connect::RemoteConnectReason;
-        let connected = self
-            .ensure_remote_session_connected(
-                session_id,
-                Some(&bookmark.node_id),
-                RemoteConnectReason::Open,
-            )
-            .await
-            .map_err(|error| error.to_acp_error())?;
-        let state = self
-            .config
-            .event_sink
-            .remote_sync(session_id, &bookmark.node_id);
-        // The sync below uses this same state: the authorization recorded in
-        // it is the one the transfer checks.
-        let sync_state = state.clone();
-        // The authorization is the first call through a reused attachment;
-        // a dead one is replaced once (within the same budget).
-        let authorize = async move {
-            use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
-            self.with_remote_attachment(
-                session_id,
-                SessionOperation::Read,
-                ReplayRule::Always,
-                false,
-                Some(connected),
-                |resolved| {
-                    let state = state.clone();
-                    async move { Self::authorize_remote_history(&state, &resolved.session_ref).await }
-                },
-            )
-            .await
-            .map(|((), resolved)| resolved)
-            .map_err(SessionOperationError::into_acp_error)
-        };
-        let (connected, deadline) = authorize_before_history_transfer(
-            session_id,
-            super::remote_session_load::remote_transfer_budget(),
-            authorize,
-        )
-        .await?;
-        let sync = crate::agent::remote::event_backfill::RemoteSync::with_state(
-            self.config.event_sink.clone(),
-            sync_state,
-            connected.session_ref,
-            &bookmark.peer_label,
-        );
-        Ok((sync, deadline))
-    }
-
-    /// Make a remote session's whole history local (tool calls may sit
-    /// anywhere in it).
-    #[cfg(feature = "remote")]
-    async fn ensure_remote_history_complete(
-        &self,
-        session_id: &str,
-        bookmark: &RemoteSessionBookmark,
-    ) -> Result<(), Error> {
-        let (sync, deadline) = self.remote_history_sync(session_id, bookmark).await?;
-        let state = sync.state().clone();
-        state
-            .hydrate()
-            .await
-            .map_err(|error| internal(session_id, error))?;
-        let work = async {
-            if state.tip() == 0 && !state.has_data() {
-                sync.open(false).await?;
-            }
-            let tip = state.tip();
-            if tip > 0 {
-                sync.ensure_covered(1, tip).await?;
-            }
-            Ok::<(), crate::error::AgentError>(())
-        };
-        match tokio::time::timeout_at(deadline, work).await {
-            Ok(Ok(())) if !state.history_denied() => Ok(()),
-            Ok(Ok(())) => Err(crate::error::AgentError::MeshAccessDenied.into()),
-            Ok(Err(crate::error::AgentError::MeshAccessDenied)) => {
-                state.note_history_denial();
-                Err(crate::error::AgentError::MeshAccessDenied.into())
-            }
-            Ok(Err(error)) => Err(transfer_failed(session_id, error.to_string())),
-            Err(_) => Err(transfer_failed(
-                session_id,
-                "history transfer timed out".into(),
-            )),
-        }
-    }
-
     pub(super) async fn handle_ext_session_tool_content(
         &self,
         req: ExtRequest,
@@ -587,9 +370,11 @@ impl LocalAgentHandle {
         let parsed: SessionToolContentRequest = parse_request(&req)?;
         let session_id = parsed.session_id.as_str();
         let source = self.history_source(session_id).await?;
-        #[cfg(feature = "remote")]
-        if let Some(bookmark) = source.bookmark.as_ref() {
-            self.ensure_remote_history_complete(session_id, bookmark)
+        if let (Some(bookmark), Some(endpoints)) =
+            (source.bookmark.as_ref(), self.ports().endpoint_resolver())
+        {
+            endpoints
+                .ensure_remote_history_complete(self, session_id, bookmark)
                 .await?;
         }
         let content = find_tool_content(
@@ -619,49 +404,4 @@ impl LocalAgentHandle {
             content,
         })
     }
-}
-
-/// Run `authorization` within the history transfer budget; returns its value
-/// and the deadline the transfer itself must keep.
-#[cfg(feature = "remote")]
-async fn authorize_before_history_transfer<T>(
-    session_id: &str,
-    budget: std::time::Duration,
-    authorization: impl Future<Output = Result<T, Error>>,
-) -> Result<(T, tokio::time::Instant), Error> {
-    let deadline = tokio::time::Instant::now() + budget;
-    let value = tokio::time::timeout_at(deadline, authorization)
-        .await
-        .map_err(|_| transfer_failed(session_id, "history authorization timed out".into()))??;
-    Ok((value, deadline))
-}
-
-#[cfg(all(test, feature = "remote"))]
-#[tokio::test(start_paused = true)]
-async fn history_transfer_deadline_includes_authorization_time() {
-    use std::time::Duration;
-    use tokio::time::{Instant, sleep, timeout_at};
-
-    let start = Instant::now();
-    let ((), deadline) =
-        authorize_before_history_transfer("session", Duration::from_secs(10), async {
-            sleep(Duration::from_secs(6)).await;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert!(
-        timeout_at(deadline, sleep(Duration::from_secs(5)))
-            .await
-            .is_err()
-    );
-    assert_eq!(Instant::now(), start + Duration::from_secs(10));
-}
-
-#[cfg(feature = "remote")]
-fn transfer_failed(session_id: &str, message: String) -> Error {
-    Error::from(crate::error::AgentError::RemoteTransferFailed {
-        session_id: session_id.to_string(),
-        message,
-    })
 }

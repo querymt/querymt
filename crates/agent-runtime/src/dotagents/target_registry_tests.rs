@@ -179,13 +179,10 @@ async fn protocol_target_is_built_on_first_delegation() {
     let snapshot = roster.snapshot();
     assert_eq!(snapshot.built_local().count(), 0);
 
-    #[cfg(feature = "remote")]
     let MemberAgent::Local(first) = roster.resolve(snapshot.get("a").unwrap()).expect("builds")
     else {
         panic!("local member");
     };
-    #[cfg(not(feature = "remote"))]
-    let MemberAgent::Local(first) = roster.resolve(snapshot.get("a").unwrap()).expect("builds");
     assert_eq!(roster.snapshot().built_local().count(), 1);
     assert!(!snapshot.get("b").unwrap().is_built());
 
@@ -193,7 +190,6 @@ async fn protocol_target_is_built_on_first_delegation() {
     for _ in 0..3 {
         match roster.resolve(snapshot.get("a").unwrap()).unwrap() {
             MemberAgent::Local(again) => assert!(Arc::ptr_eq(&first, &again)),
-            #[cfg(feature = "remote")]
             _ => panic!("local member"),
         }
     }

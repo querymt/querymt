@@ -5131,7 +5131,7 @@ model = "gpt-4"
             let builder = Agent::lower_quorum_config(config).unwrap();
             assert_eq!(
                 builder.peer_delegates,
-                vec![crate::delegation::PeerRoute {
+                vec![crate::agent::remote::peer_routing::PeerRoute {
                     delegate: crate::delegation::roster::AgentId::try_from("coder").unwrap(),
                     peer: "gpu-node".to_string(),
                 }]

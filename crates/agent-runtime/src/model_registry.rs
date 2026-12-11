@@ -137,6 +137,13 @@ pub struct RecipeDownloadState {
     pub bytes_total: Option<u64>,
 }
 
+/// The models of the peers of a mesh, listed by the mesh (design D2).
+#[async_trait::async_trait]
+pub trait RemoteModelEnumerator: Send + Sync {
+    /// The models that the peers offer now.
+    async fn enumerate(&self) -> Vec<ModelEntry>;
+}
+
 /// Shared model registry with dual moka caches.
 ///
 /// Used by UI, ACP, and `RemoteNodeManager` for model enumeration.
@@ -193,28 +200,22 @@ impl ModelRegistry {
 
     /// Local + remote mesh models. This is the default for UI + ACP.
     ///
-    /// `mesh` is `None` in local-only mode or when the remote feature is disabled.
+    /// `mesh` is `None` in local-only mode or when there is no mesh.
     pub async fn get_all_models(
         &self,
         config: &AgentConfig,
-        #[cfg(feature = "remote")] mesh: Option<&crate::agent::remote::MeshHandle>,
+        mesh: Option<&dyn RemoteModelEnumerator>,
     ) -> Vec<ModelEntry> {
         let local = self.get_local_models(config).await;
 
-        #[cfg(feature = "remote")]
         let remote = if let Some(mesh) = mesh {
-            let mesh = mesh.clone();
             self.remote_cache
-                .try_get_with((), async {
-                    Ok::<_, String>(enumerate_remote_models(&mesh).await)
-                })
+                .try_get_with((), async { Ok::<_, String>(mesh.enumerate().await) })
                 .await
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
-        #[cfg(not(feature = "remote"))]
-        let remote: Vec<ModelEntry> = Vec::new();
 
         let mut all = local;
         all.extend(remote);
@@ -236,18 +237,10 @@ impl ModelRegistry {
     pub async fn refresh_all(
         &self,
         config: &AgentConfig,
-        #[cfg(feature = "remote")] mesh: Option<&crate::agent::remote::MeshHandle>,
+        mesh: Option<&dyn RemoteModelEnumerator>,
     ) -> Vec<ModelEntry> {
         self.invalidate_all().await;
-
-        #[cfg(feature = "remote")]
-        {
-            self.get_all_models(config, mesh).await
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            self.get_all_models(config).await
-        }
+        self.get_all_models(config, mesh).await
     }
 }
 
@@ -570,93 +563,6 @@ fn dedupe_models(models: Vec<ModelEntry>) -> Vec<ModelEntry> {
         .filter(|(_, model)| seen.insert(model.id.clone()))
         .map(|(_, model)| model)
         .collect()
-}
-
-// ── Remote enumerator ─────────────────────────────────────────────────────────
-
-/// Shared remote enumerator used by UI + ACP.
-#[cfg(feature = "remote")]
-async fn enumerate_remote_models(mesh: &crate::agent::remote::MeshHandle) -> Vec<ModelEntry> {
-    use querymt_remote::request_timeout::ask;
-    use querymt_remote::{GetProviderCatalog, ProviderCatalogActor, scoped_provider_catalog};
-
-    let mut all_remote = Vec::new();
-    let mut seen_peers = std::collections::HashSet::new();
-
-    for scope in mesh.active_scopes() {
-        for peer_id in mesh.route_peer_ids() {
-            if !seen_peers.insert(peer_id) {
-                continue;
-            }
-
-            let catalog_name = scoped_provider_catalog(&scope, &peer_id);
-            let Ok(Some(catalog_ref)) = mesh
-                .lookup_actor::<ProviderCatalogActor>(catalog_name)
-                .await
-            else {
-                continue;
-            };
-
-            if catalog_ref.id().peer_id() != Some(&peer_id) {
-                continue;
-            }
-            let snapshot = match ask::<_, _, querymt_remote::ProviderCatalogSnapshot, String>(
-                mesh,
-                &catalog_ref,
-                &GetProviderCatalog,
-                std::time::Duration::from_secs(10),
-                std::time::Duration::from_secs(10),
-            )
-            .await
-            {
-                Ok(snapshot) => snapshot,
-                Err(e) => {
-                    log::warn!(
-                        "enumerate_remote_models: GetProviderCatalog failed for '{}': {}",
-                        peer_id,
-                        e
-                    );
-                    continue;
-                }
-            };
-
-            let node_id = peer_id.to_string();
-
-            log::debug!(
-                "enumerate_remote_models: got {} models from node '{}' ({})",
-                snapshot.providers.len(),
-                snapshot.node.node_label.as_deref().unwrap_or("unknown"),
-                node_id
-            );
-
-            for m in snapshot.providers {
-                let model = m.model.unwrap_or_else(|| "*".to_string());
-                let provider = m.provider;
-                all_remote.push(ModelEntry {
-                    id: format!("{}/{}", provider, model),
-                    label: m.label.unwrap_or_else(|| {
-                        if model == "*" {
-                            format!("{} (all models)", provider)
-                        } else {
-                            model.clone()
-                        }
-                    }),
-                    source: "catalog".to_string(),
-                    provider,
-                    model,
-                    node_id: Some(node_id.clone()),
-                    node_label: snapshot.node.node_label.clone(),
-                    family: m.family,
-                    quant: m.quant,
-                    recipe: None,
-                    default_recipe: None,
-                    takes_recipes: false,
-                });
-            }
-        }
-    }
-
-    all_remote
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

@@ -2351,6 +2351,128 @@ mod unit_tests {
         ) -> Box<dyn querymt_agent_runtime::extension::DeleteHold> {
             Box::new(NoHold)
         }
+
+        async fn open_delegation_session(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+            _cwd: Option<String>,
+        ) -> Result<(String, Arc<dyn SessionEndpoint>), agent_client_protocol::Error> {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
+        }
+
+        async fn set_member_session_lifecycle(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _member: &querymt_agent_runtime::delegation::roster::RemoteMember,
+            _session_id: &str,
+            _patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+        ) -> Result<
+            querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+            querymt_agent_runtime::session::error::SessionError,
+        > {
+            Err(
+                querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                    "no mesh".into(),
+                ),
+            )
+        }
+
+        async fn remote_profiles(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+        ) -> Result<serde_json::Value, agent_client_protocol::Error> {
+            Err(agent_client_protocol::Error::method_not_found())
+        }
+
+        async fn remote_delegate_models(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
+        ) -> Result<
+            querymt_agent_runtime::control::delegate_models::DelegateAssignmentsInfo,
+            agent_client_protocol::Error,
+        > {
+            Err(agent_client_protocol::Error::method_not_found())
+        }
+
+        async fn remote_set_delegate_model(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _request: querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
+        ) -> Result<
+            querymt_agent_runtime::control::delegate_models::SetDelegateModelResponse,
+            agent_client_protocol::Error,
+        > {
+            Err(agent_client_protocol::Error::method_not_found())
+        }
+
+        async fn remote_reference_glance(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _id: &str,
+            _owner_node_id: &str,
+        ) -> Result<
+            Option<querymt_agent_runtime::extension::SessionGlance>,
+            agent_client_protocol::Error,
+        > {
+            Ok(None)
+        }
+
+        async fn read_remote_history_page(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            _bookmark: &RemoteSessionBookmark,
+            _source: &querymt_agent_runtime::agent::handle::HistorySource,
+            _position: i64,
+            _epoch: u64,
+            _window: &querymt_agent_runtime::session::history_window::LoadWindow,
+        ) -> Result<
+            (
+                querymt_agent_runtime::session::history_window::WindowRead,
+                Option<tokio::time::Instant>,
+            ),
+            agent_client_protocol::Error,
+        > {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
+        }
+
+        async fn ensure_remote_history_complete(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            _bookmark: &RemoteSessionBookmark,
+        ) -> Result<(), agent_client_protocol::Error> {
+            Ok(())
+        }
+
+        async fn remote_prompt_records(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            _events: &[querymt_agent_core::events::AgentEvent],
+            _deadline: tokio::time::Instant,
+        ) -> Result<Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>, AgentError>
+        {
+            Ok(Vec::new())
+        }
+
+        async fn remote_session_events(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            _session_ref: &Arc<dyn SessionEndpoint>,
+        ) -> Result<Option<Vec<querymt_agent_core::events::AgentEvent>>, AgentError> {
+            Ok(None)
+        }
+
+        fn parse_provider_node(&self, node: &str) -> Result<String, String> {
+            Err(format!("no mesh for provider node '{node}'"))
+        }
     }
 
     /// A delete that holds nothing of a mesh.

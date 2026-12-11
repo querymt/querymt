@@ -604,15 +604,14 @@ pub(crate) async fn session_events(
     session_id: &str,
     session_ref: &std::sync::Arc<dyn crate::extension::SessionEndpoint>,
 ) -> Result<Vec<AgentEvent>, Error> {
-    #[cfg(feature = "remote")]
-    if let Some(events) = agent
-        .remote_session_events_from_journal(session_id, session_ref)
-        .await
-        .map_err(Error::from)?
+    if let Some(endpoints) = agent.ports().endpoint_resolver()
+        && let Some(events) = endpoints
+            .remote_session_events(agent, session_id, session_ref)
+            .await
+            .map_err(Error::from)?
     {
         return Ok(events);
     }
-    let _ = (agent, session_id);
     session_ref.get_event_stream().await
 }
 

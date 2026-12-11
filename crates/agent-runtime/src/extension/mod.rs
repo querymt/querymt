@@ -147,6 +147,7 @@
 
 mod builder;
 mod contract;
+mod delegation_peers;
 mod endpoint_connect;
 mod endpoint_resolver;
 mod env;
@@ -173,6 +174,7 @@ mod turn_principal;
 
 pub use builder::AgentRuntimeBuilder;
 pub use contract::{After, Extension, WeakAgentRuntime};
+pub use delegation_peers::{MemberMesh, MeshAttach, PeerRouting, RoutingTable};
 pub use endpoint_connect::{
     ConnectedRemoteSession, RemoteConnectOutcome, RemoteSessionConnectError,
 };
@@ -192,6 +194,8 @@ pub use model_source::{
 };
 pub use ports::{Ports, PortsMut};
 pub use provider_route::ProviderRoute;
+/// The glance of a session, which `EndpointResolver::remote_reference_glance` answers.
+pub use querymt_agent_protocol_types::session::reference::SessionGlance;
 pub use report::ReportParts;
 pub use router::{
     CallCx, Method, MethodHandler, MethodRegistration, MethodScope, Notification, Notifier,

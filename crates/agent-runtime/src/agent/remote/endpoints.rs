@@ -15,6 +15,7 @@ use crate::agent::remote::session_listing;
 use crate::agent::remote::{MeshHandle, NodeId};
 use crate::agent::session_registry::SessionRegistry;
 use crate::api::sessions::{AcpSessionListError, AcpSessionListPage, SessionGroup, SessionSummary};
+use crate::delegation::roster::RemoteMember;
 use crate::error::AgentError;
 use crate::extension::{
     AcpRemoteQuery, ConnectedRemoteSession, DeleteHold, EndpointResolver, InstalledEndpoint,
@@ -365,6 +366,134 @@ impl EndpointResolver for MeshEndpoints {
             gate: Some(runtime.lock_remote_connect(session_id).await),
             attachment: None,
         })
+    }
+
+    async fn open_delegation_session(
+        &self,
+        runtime: &LocalAgentHandle,
+        member: &RemoteMember,
+        cwd: Option<String>,
+    ) -> Result<(String, Arc<dyn SessionEndpoint>), agent_client_protocol::Error> {
+        runtime.open_remote_delegation_session(member, cwd).await
+    }
+
+    async fn set_member_session_lifecycle(
+        &self,
+        runtime: &LocalAgentHandle,
+        member: &RemoteMember,
+        session_id: &str,
+        patch: SessionLifecyclePatch,
+    ) -> Result<SessionLifecycle, SessionError> {
+        runtime
+            .set_remote_member_session_lifecycle(member, session_id, patch)
+            .await
+    }
+
+    async fn remote_profiles(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+    ) -> Result<serde_json::Value, agent_client_protocol::Error> {
+        runtime.remote_profiles(node_id).await
+    }
+
+    async fn remote_delegate_models(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        request: crate::control::delegate_models::DelegateModelsRequest,
+    ) -> Result<
+        crate::control::delegate_models::DelegateAssignmentsInfo,
+        agent_client_protocol::Error,
+    > {
+        runtime.remote_delegate_models(node_id, request).await
+    }
+
+    async fn remote_set_delegate_model(
+        &self,
+        runtime: &LocalAgentHandle,
+        node_id: &str,
+        request: crate::control::delegate_models::SetDelegateModelRequest,
+    ) -> Result<
+        crate::control::delegate_models::SetDelegateModelResponse,
+        agent_client_protocol::Error,
+    > {
+        runtime.remote_set_delegate_model(node_id, request).await
+    }
+
+    async fn remote_reference_glance(
+        &self,
+        runtime: &LocalAgentHandle,
+        id: &str,
+        owner_node_id: &str,
+    ) -> Result<
+        Option<querymt_agent_protocol_types::session::reference::SessionGlance>,
+        agent_client_protocol::Error,
+    > {
+        runtime.remote_reference_glance(id, owner_node_id).await
+    }
+
+    async fn read_remote_history_page(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        bookmark: &RemoteSessionBookmark,
+        source: &crate::agent::handle::ext_session_history::HistorySource,
+        position: i64,
+        epoch: u64,
+        window: &crate::session::history_window::LoadWindow,
+    ) -> Result<
+        (
+            crate::session::history_window::WindowRead,
+            Option<tokio::time::Instant>,
+        ),
+        agent_client_protocol::Error,
+    > {
+        runtime
+            .read_remote_history_page(session_id, bookmark, source, position, epoch, window)
+            .await
+    }
+
+    async fn ensure_remote_history_complete(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        bookmark: &RemoteSessionBookmark,
+    ) -> Result<(), agent_client_protocol::Error> {
+        runtime
+            .ensure_remote_history_complete(session_id, bookmark)
+            .await
+    }
+
+    async fn remote_prompt_records(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        events: &[querymt_agent_core::events::AgentEvent],
+        deadline: tokio::time::Instant,
+    ) -> Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError> {
+        runtime
+            .remote_prompt_records_for(session_id, events, deadline)
+            .await
+    }
+
+    async fn remote_session_events(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_id: &str,
+        session_ref: &Arc<dyn SessionEndpoint>,
+    ) -> Result<Option<Vec<querymt_agent_core::events::AgentEvent>>, AgentError> {
+        runtime
+            .remote_session_events_from_journal(session_id, session_ref)
+            .await
+    }
+
+    fn parse_provider_node(&self, node: &str) -> Result<String, String> {
+        NodeId::parse(node)
+            .map(|node_id| node_id.to_string())
+            .map_err(|err| {
+                format!("Invalid provider node '{node}' for delegate model override: {err}")
+            })
     }
 }
 

@@ -400,8 +400,7 @@ pub(crate) struct MemberContext {
     /// The mesh every member joins when it is built. Set when the runtime
     /// joins a mesh, so a member built later (on first use, or added at
     /// runtime) joins it too.
-    #[cfg(feature = "remote")]
-    mesh: parking_lot::Mutex<Option<crate::agent::remote::MeshHandle>>,
+    member_mesh: parking_lot::Mutex<Option<Arc<dyn crate::extension::MemberMesh>>>,
 }
 
 impl MemberContext {
@@ -416,19 +415,16 @@ impl MemberContext {
             settings,
             storage,
             event_fanout,
-            #[cfg(feature = "remote")]
-            mesh: parking_lot::Mutex::new(None),
+            member_mesh: parking_lot::Mutex::new(None),
         }
     }
 
-    #[cfg(feature = "remote")]
-    pub(crate) fn set_mesh(&self, mesh: Option<crate::agent::remote::MeshHandle>) {
-        *self.mesh.lock() = mesh;
+    pub(crate) fn set_member_mesh(&self, mesh: Option<Arc<dyn crate::extension::MemberMesh>>) {
+        *self.member_mesh.lock() = mesh;
     }
 
-    #[cfg(feature = "remote")]
-    pub(crate) fn mesh(&self) -> Option<crate::agent::remote::MeshHandle> {
-        self.mesh.lock().clone()
+    pub(crate) fn member_mesh(&self) -> Option<Arc<dyn crate::extension::MemberMesh>> {
+        self.member_mesh.lock().clone()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -512,9 +508,8 @@ pub(crate) fn build_local_member(
         b.build(),
     )));
     handle.config.bind_owner_host(&handle);
-    #[cfg(feature = "remote")]
-    if let Some(mesh) = ctx.mesh() {
-        handle.set_mesh_local(mesh);
+    if let Some(mesh) = ctx.member_mesh() {
+        mesh.join(&handle);
     }
     Ok(handle)
 }
