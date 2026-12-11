@@ -111,7 +111,7 @@ impl LocalAgentHandle {
         self.config.provider.set_mesh(Some(mesh.clone()));
 
         // Propagate to the model inventory for remote model enumeration.
-        self.model_inventory().set_mesh(mesh.clone());
+        self.feature_state.mesh.models().set_mesh(mesh.clone());
         self.ensure_remote_node_cache_invalidation_task(&mesh);
     }
 
@@ -134,7 +134,7 @@ impl LocalAgentHandle {
             *current = None;
         }
         self.config.provider.set_mesh(None);
-        self.model_inventory().clear_mesh();
+        self.feature_state.mesh.models().clear_mesh();
     }
 
     /// The actor id of the gateway that serves the local session `session_id`

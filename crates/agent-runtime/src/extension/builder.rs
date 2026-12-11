@@ -194,7 +194,7 @@ mod tests {
     use crate::extension::{ExtensionError, InstallError as Err_};
     use crate::extension::{
         ForkPlan, ForkSource, LoadedSession, ModelSource, NewSession, Placement, SessionPlacement,
-        SourcedModel,
+        SourceRefresh, SourcedModel,
     };
     use async_trait::async_trait;
 
@@ -222,8 +222,18 @@ mod tests {
 
     #[async_trait]
     impl ModelSource for Source {
-        async fn models(&self) -> Vec<SourcedModel> {
-            vec![SourcedModel::local(self.0, "model")]
+        fn epoch(&self) -> u64 {
+            0
+        }
+        fn withdrawals(&self) -> u64 {
+            0
+        }
+        fn force_refresh(&self) {}
+        async fn refresh(&self, _: crate::extension::RefreshBudget) -> Option<SourceRefresh> {
+            Some(SourceRefresh::of(
+                0,
+                vec![SourcedModel::local(self.0, "model")],
+            ))
         }
     }
 
@@ -323,7 +333,20 @@ mod tests {
 
         let mut providers = Vec::new();
         for source in installed.ports().model_sources() {
-            providers.push(source.models().await.remove(0).provider);
+            let budget = crate::extension::RefreshBudget {
+                node_timeout: std::time::Duration::from_secs(1),
+                total_timeout: std::time::Duration::from_secs(1),
+                concurrency: 1,
+            };
+            providers.push(
+                source
+                    .refresh(budget)
+                    .await
+                    .unwrap()
+                    .models
+                    .remove(0)
+                    .provider,
+            );
         }
 
         assert_eq!(providers, ["first", "second", "third"]);

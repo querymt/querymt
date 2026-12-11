@@ -3002,19 +3002,21 @@ impl SessionActor {
 //    events so the SchedulerActor can correlate cycle outcomes.
 
 impl TurnAuthority {
+    /// The authority a stored origin runs under. A peer's turn needs the
+    /// provider route of the mesh; without one there is no peer to admit.
     pub(crate) async fn from_stored_origin(
         origin: crate::session::domain_schedule::ScheduleOrigin,
-        #[cfg(feature = "remote")] mesh: Option<&querymt_remote::MeshHandle>,
+        route: Option<Arc<dyn crate::extension::ProviderRoute>>,
     ) -> Result<TurnAuthority, AgentError> {
         use crate::session::domain_schedule::ScheduleOrigin;
         match origin {
             ScheduleOrigin::Local => Ok(TurnAuthority::Local),
-            #[cfg(feature = "remote")]
-            ScheduleOrigin::Peer { host, peer } => Ok(TurnAuthority::External(
-                super::remote::peer_turn::stored_principal(&host, &peer, mesh).await?,
-            )),
-            #[cfg(not(feature = "remote"))]
-            ScheduleOrigin::Peer { .. } => Err(AgentError::MeshAccessDenied),
+            ScheduleOrigin::Peer { host, peer } => match route {
+                Some(route) => Ok(TurnAuthority::External(
+                    route.stored_principal(&host, &peer).await?,
+                )),
+                None => Err(AgentError::MeshAccessDenied),
+            },
         }
     }
 }
@@ -3045,12 +3047,9 @@ impl Message<ScheduledPrompt> for SessionActor {
             self.session_id, msg.schedule_public_id
         );
 
-        #[cfg(feature = "remote")]
-        let current_mesh = self.config.provider.mesh_handle();
         let authority = match TurnAuthority::from_stored_origin(
             msg.origin.clone(),
-            #[cfg(feature = "remote")]
-            current_mesh.as_deref(),
+            self.config.provider.provider_route(),
         )
         .await
         {
@@ -3660,7 +3659,7 @@ async fn execute_prompt_inner_unboxed(
             || config
                 .middleware_drivers
                 .iter()
-                .any(|driver| !driver.supports_restricted_mesh()))
+                .any(|driver| !driver.supports_restricted_turns()))
     {
         return Err(AgentError::MeshAccessDenied);
     }
@@ -8650,7 +8649,7 @@ mod tests {
             peer: key.peer.to_string(),
         };
         // With the grant in place the schedule is admitted as the peer's.
-        TurnAuthority::from_stored_origin(origin.clone(), Some(&mesh))
+        crate::agent::remote::peer_turn::stored_authority(origin.clone(), Some(&mesh))
             .await
             .expect("authority")
             .check()

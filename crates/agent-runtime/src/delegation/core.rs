@@ -1381,12 +1381,9 @@ async fn admit_delegation(
 ) -> anyhow::Result<(TurnAuthority, bool)> {
     async {
         let origin = ctx.store.delegation_origin(&delegation.public_id).await?;
-        #[cfg(feature = "remote")]
-        let mesh = ctx.delegator.mesh();
         let authority = TurnAuthority::from_stored_origin(
             origin,
-            #[cfg(feature = "remote")]
-            mesh.as_ref(),
+            ctx.delegator.config.provider.provider_route(),
         )
         .await?;
         tracing::Span::current().record("authority", authority.origin_label());

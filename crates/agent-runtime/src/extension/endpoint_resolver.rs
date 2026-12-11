@@ -1,14 +1,21 @@
 use super::endpoint_connect::{ConnectedRemoteSession, RemoteSessionConnectError};
 use super::schedule_control::ScheduleAction;
 use super::session_endpoint::SessionEndpoint;
-use crate::acp::protocol::LoadSessionResponse;
+use crate::acp::protocol::{LoadSessionResponse, Meta};
 use crate::agent::LocalAgentHandle;
+use crate::api::sessions::{
+    AcpSessionListError, AcpSessionListPage, AcpSessionSource, SessionGroup, SessionSummary,
+};
 use crate::error::AgentError;
 use crate::session::domain_schedule::{Schedule, ScheduleTrigger};
 use crate::session::history_window::LoadWindow;
-use crate::session::store::RemoteSessionBookmark;
+use crate::session::lifecycle::{SessionLifecycle, SessionLifecycleFilter};
+use crate::session::projection::SessionScope;
+use crate::session::store::{RemoteSessionBookmark, SessionStore};
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The attachment installed for a session hosted on another node.
@@ -38,6 +45,27 @@ pub struct NewRemoteSchedule {
     pub max_cost_usd: Option<f64>,
     /// How often it fires at most.
     pub max_runs: Option<u32>,
+}
+
+/// What an ACP `session/list` request asks of the nodes other than this one.
+/// The kernel reads the request's filters; the resolver reads the rest of the
+/// meta (the nodes to list) and the cursor, which is its own format.
+#[derive(Debug, Clone)]
+pub struct AcpRemoteQuery {
+    /// `_meta.querymt.sessionSource`.
+    pub source: AcpSessionSource,
+    /// The request's meta.
+    pub meta: Option<Meta>,
+    /// The request's cursor.
+    pub cursor: Option<String>,
+    /// The requested working directory, normalized.
+    pub cwd: Option<String>,
+    /// The requested session scope.
+    pub scope: SessionScope,
+    /// The lifecycle filter.
+    pub lifecycle: SessionLifecycleFilter,
+    /// The request filters on pinned sessions.
+    pub pinned: bool,
 }
 
 /// Where sessions and schedules other than local ones can be reached (design
@@ -167,4 +195,42 @@ pub trait EndpointResolver: Send + Sync + 'static {
         schedule_public_id: String,
         action: ScheduleAction,
     ) -> Result<(), agent_client_protocol::Error>;
+
+    /// Answers an ACP `session/list` request. `local` lists this node's own
+    /// sessions; the resolver reads it when the request asks for them, and
+    /// adds the sessions of the nodes the request names. A request that
+    /// names no node and does not ask for the remote source is the local
+    /// page.
+    ///
+    /// # Errors
+    ///
+    /// An invalid cursor or filter combination, or an owner that cannot give
+    /// a lifecycle-filtered page.
+    async fn list_remote_acp(
+        &self,
+        runtime: &LocalAgentHandle,
+        query: AcpRemoteQuery,
+        local: BoxFuture<'static, Result<AcpSessionListPage, AcpSessionListError>>,
+    ) -> Result<AcpSessionListPage, AcpSessionListError>;
+
+    /// The lifecycle of each session of `summaries` that another node owns,
+    /// keyed by session id; `None` for a session whose owner did not answer
+    /// in time.
+    async fn remote_lifecycles(
+        &self,
+        runtime: &LocalAgentHandle,
+        summaries: &[SessionSummary],
+    ) -> HashMap<String, Option<SessionLifecycle>>;
+
+    /// Adds the sessions of other nodes the runtime knows from attachments
+    /// and bookmarks to `groups`.
+    async fn merge_remote_bookmarks(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_store: &Arc<dyn SessionStore>,
+        groups: &mut Vec<SessionGroup>,
+    );
+
+    /// Adds the sessions the connected nodes list now to `groups`.
+    async fn merge_remote_live(&self, runtime: &LocalAgentHandle, groups: &mut Vec<SessionGroup>);
 }

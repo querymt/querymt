@@ -216,6 +216,15 @@ impl ProviderRoute for MeshRoute {
             .await,
         )
     }
+
+    async fn stored_principal(
+        &self,
+        host: &str,
+        peer: &str,
+    ) -> Result<std::sync::Arc<dyn crate::extension::TurnPrincipal>, crate::error::AgentError> {
+        let mesh = self.state.handle();
+        crate::agent::remote::peer_turn::stored_principal(host, peer, mesh.as_deref()).await
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -464,7 +464,11 @@ impl LocalAgentHandle {
                 let config_options = self.last_known_config_options(session_id).await;
                 Ok(Some((snapshot, config_options)))
             }
-            Err(error) if AgentError::is_acp_mesh_access_denied(&error) => Err(error),
+            Err(error)
+                if crate::agent::remote::error_mapping::is_acp_mesh_access_denied(&error) =>
+            {
+                Err(error)
+            }
             Err(_) => Ok(None),
         }
     }

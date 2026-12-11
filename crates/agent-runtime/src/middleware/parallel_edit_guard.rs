@@ -213,7 +213,7 @@ impl Middleware for ParallelEditGuard {
         "ParallelEditGuard"
     }
 
-    fn supports_restricted_mesh(&self) -> bool {
+    fn supports_restricted_turns(&self) -> bool {
         true
     }
 

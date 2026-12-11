@@ -142,6 +142,21 @@ DISTINCTIVE_FN_WORDS = {
 # Progress words (design D15), counted case-insensitively as substrings.
 WORDS = ["mesh", "peer", "delegat", "worktree", "skill", "schedul", "dotagent", "hook", "recipe"]
 
+# References from the production code of a kernel file to the mesh, while the
+# mesh is still in place (design D1, task 6.1): its feature gate, its files
+# and the mesh items of `querymt-remote`. Test code is not scanned: the tests
+# that need the mesh move with their files in task 6.4. The count is held
+# against `references.mesh` of the allowance file, which only goes down, and is
+# zero when task 6.1 is done. Once the package `querymt-agent-mesh` exists, the
+# reference scan below covers it like every other package.
+MESH_REFERENCES = [
+    r'feature = "remote"',
+    r"\b(?:agent|super)::remote\b",
+    r"\b(?:handle|super)::remote_(?:connect|mesh|nodes|sessions|session_load)\b",
+    r"\bquerymt_remote::(?:MeshHandle|MeshRuntimeHandle|MeshAccessStore|MeshStateStore|MeshScopeId|release_session_stream_receivers|peer_access)\b",
+    r"\b(?:MeshHandle|MeshRuntimeHandle|MeshEndpoints|RemoteState|RemoteNodeManager)\b",
+]
+
 TEST_FILE = re.compile(r"(^|/)(tests|[^/]*_tests?)\.rs$")
 CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
 MOD_LINE = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s")
@@ -522,6 +537,24 @@ def reference_scan(root: Path, allowance):
     return errors, found
 
 
+def mesh_references(root: Path):
+    """Every production line of a kernel file that names the mesh in place."""
+    found = []
+    regexes = [re.compile(p) for p in MESH_REFERENCES]
+    # `model_inventory.rs` belongs to the providers package (design D1), but its
+    # remote listing is the mesh's (task 6.1), so it is scanned too.
+    files = kernel_files(root) + [("model_inventory.rs", root / KERNEL_SRC / "model_inventory.rs")]
+    for rel, path in files:
+        production = production_lines(rel, path.read_text(encoding="utf-8"))
+        # Matched on code only: comments are stripped, string literals are
+        # kept, so the gate `feature = "remote"` of a `cfg` is still seen.
+        code = strip_comments_outside_strings(production)
+        for number, (raw_line, code_line) in enumerate(zip(production, code), 1):
+            if any(r.search(code_line) for r in regexes):
+                found.append((rel, number, raw_line.strip()))
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=SCRIPTS.parent)
@@ -555,6 +588,20 @@ def main():
         elif count > limit:
             errors.append(f"word `{word}`: {count} occurrences exceed the allowance {limit}")
     errors.extend(check_edges(root, allowance))
+    mesh_refs = mesh_references(root)
+    mesh_limit = allowance.get("references", {}).get("mesh")
+    if mesh_limit is None:
+        errors.append("the allowance file has no `references.mesh`")
+    elif len(mesh_refs) > mesh_limit:
+        errors.append(
+            f"kernel-to-mesh references: {len(mesh_refs)} exceed the allowance {mesh_limit} "
+            f"(--verbose lists them)"
+        )
+    elif len(mesh_refs) < mesh_limit:
+        print(f"note: lower the allowance of `references.mesh` from {mesh_limit} to {len(mesh_refs)}")
+    if args.verbose:
+        for rel, number, text in mesh_refs:
+            print(f"mesh reference: {KERNEL_SRC}/{rel}:{number}: {text}", file=sys.stderr)
     scan_errors, scan_found = reference_scan(root, allowance)
     errors.extend(scan_errors)
     if args.verbose:

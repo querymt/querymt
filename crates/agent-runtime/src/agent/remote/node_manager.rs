@@ -1601,7 +1601,7 @@ mod remote_impl {
                 // the target rules, isolation and read-only checks agree.
                 // Client-facing refusals keep their ACP code and data, so the
                 // viewer reports what a local fork would.
-                let fork_error = AgentError::from_fork_error;
+                let fork_error = crate::agent::remote::error_mapping::from_fork_error;
                 materializer
                     .ensure_writable(&msg.source_session_id)
                     .await

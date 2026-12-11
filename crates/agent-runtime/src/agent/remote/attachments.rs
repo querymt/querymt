@@ -581,7 +581,7 @@ pub(crate) async fn prepare_remote_attachment(
         // An owner that refused the subscription holds nothing to
         // unsubscribe; only an uncertain outcome (timeout, transport) may
         // have left a forwarder behind.
-        let denied = AgentError::is_acp_mesh_access_denied(&error);
+        let denied = crate::agent::remote::error_mapping::is_acp_mesh_access_denied(&error);
         cleanup_attachment_parts(candidate.cleanup_parts(), !unavailable && !denied).await;
         candidate.armed = false;
         if denied {

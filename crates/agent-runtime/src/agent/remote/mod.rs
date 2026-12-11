@@ -60,7 +60,13 @@ pub(crate) mod remote_actor_impl;
 pub(crate) mod remote_call;
 
 #[cfg(feature = "remote")]
+pub(crate) mod error_mapping;
+#[cfg(feature = "remote")]
+pub(crate) mod model_source;
+#[cfg(feature = "remote")]
 pub(crate) mod session_exports;
+#[cfg(feature = "remote")]
+pub(crate) mod session_listing;
 
 #[cfg(feature = "remote")]
 pub mod session_gateway;

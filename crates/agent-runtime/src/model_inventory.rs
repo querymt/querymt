@@ -4,16 +4,14 @@
 //! immediately and refreshing data in the background.
 
 use arc_swap::ArcSwap;
-#[cfg(feature = "remote")]
-use futures_util::stream::StreamExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::agent::agent_config::AgentConfig;
+pub use crate::extension::RemoteModelAvailability;
+use crate::extension::{ModelSource, RefreshBudget, SourcedModel};
 use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
-#[cfg(feature = "remote")]
-use querymt_remote::MeshRuntimeHandle;
 
 /// Metadata about the current snapshot
 #[derive(Debug, Clone)]
@@ -35,15 +33,6 @@ pub struct SnapshotMeta {
     /// Local providers whose model listing failed in the last refresh:
     /// provider name -> error. Unconfigured providers are not listed.
     pub provider_errors: std::collections::BTreeMap<String, String>,
-}
-
-/// Latest catalog reachability, not provider credentials or inference health.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RemoteModelAvailability {
-    Available,
-    Unavailable,
-    Unknown,
 }
 
 #[derive(Default)]
@@ -197,19 +186,49 @@ struct ModelInventoryInner {
     refresh_state: Mutex<RefreshState>,
     /// Agent configuration
     config: Arc<AgentConfig>,
-    /// Optional mesh handle for remote operations
-    #[cfg(feature = "remote")]
-    mesh: parking_lot::RwLock<Option<MeshRuntimeHandle>>,
-    #[cfg(feature = "remote")]
-    remote_catalogs: parking_lot::Mutex<RemoteCatalogCache>,
-    #[cfg(feature = "remote")]
-    remote_epoch: std::sync::atomic::AtomicU64,
+    /// The model sources other than this node's own providers (the mesh's
+    /// peers), in contribution order. Each one owns what it knows of its
+    /// nodes; the inventory keeps only the published snapshot.
+    sources: parking_lot::RwLock<Vec<Arc<dyn ModelSource>>>,
+    /// The sum of the sources' `withdrawals` when the remote snapshot was
+    /// last checked against them. Held while the remote snapshot is checked
+    /// and replaced, so a reader never sees a withdrawal as handled while the
+    /// withdrawn snapshot is still published.
+    withdrawals_seen: parking_lot::Mutex<u64>,
     /// Inventory configuration
     inv_config: ModelInventoryConfig,
     /// Broadcast a monotonically-increasing version after every successful refresh cycle.
     /// Subscribers can use this to avoid polling `get_snapshot()` on a timer.
     update_version_tx: broadcast::Sender<u64>,
     update_version: std::sync::atomic::AtomicU64,
+}
+
+/// What one pass over the model sources found.
+struct RemoteSnapshotUpdate {
+    snapshot: RemoteModelSnapshot,
+    timeout_count: usize,
+    node_count: usize,
+    incomplete: bool,
+    /// Each source with the epoch its pass started under.
+    epochs: Vec<(Arc<dyn ModelSource>, u64)>,
+}
+
+/// The list entry of a model a source offers.
+fn entry_of(model: SourcedModel) -> ModelEntry {
+    ModelEntry {
+        id: model.id,
+        label: model.label,
+        source: model.source,
+        provider: model.provider,
+        model: model.model,
+        node_id: model.node_id,
+        node_label: model.node_label,
+        family: model.family,
+        quant: model.quant,
+        recipe: None,
+        default_recipe: None,
+        takes_recipes: false,
+    }
 }
 
 /// Main inventory service for non-blocking model listing.
@@ -219,190 +238,6 @@ struct ModelInventoryInner {
 /// refreshing a clone doesn't update the original instance.
 pub struct ModelInventory {
     inner: Arc<ModelInventoryInner>,
-}
-
-#[cfg(feature = "remote")]
-#[derive(Clone, Default)]
-struct RemoteRefreshResult {
-    catalogs: std::collections::HashMap<libp2p::PeerId, Vec<ModelEntry>>,
-    unavailable: std::collections::HashSet<libp2p::PeerId>,
-    timeout_count: usize,
-    node_count: usize,
-    incomplete: bool,
-}
-
-#[cfg(feature = "remote")]
-#[derive(Clone, Copy)]
-enum RemoteCatalogFailure {
-    TimedOut,
-    Unavailable,
-}
-
-#[cfg(feature = "remote")]
-#[derive(Default)]
-struct RemoteSnapshotUpdate {
-    snapshot: RemoteModelSnapshot,
-    timeout_count: usize,
-    node_count: usize,
-    incomplete: bool,
-    epoch: u64,
-}
-
-#[cfg(feature = "remote")]
-#[derive(Default)]
-struct RemoteCatalogCache {
-    scopes: Vec<querymt_remote::MeshScopeId>,
-    peers: std::collections::HashMap<libp2p::PeerId, CachedRemoteCatalog>,
-}
-
-#[cfg(feature = "remote")]
-struct CachedRemoteCatalog {
-    updated_at: Instant,
-    models: Vec<ModelEntry>,
-    availability: RemoteModelAvailability,
-}
-
-#[cfg(feature = "remote")]
-impl RemoteCatalogCache {
-    fn merge(
-        &mut self,
-        scopes: &[querymt_remote::MeshScopeId],
-        result: &RemoteRefreshResult,
-        now: Instant,
-    ) -> RemoteModelSnapshot {
-        if self.scopes != scopes {
-            self.peers.clear();
-            self.scopes = scopes.to_vec();
-        }
-        // A successful empty catalog withdraws that peer's models. Missing or failed
-        // queries retain the last good catalog for a bounded five-minute grace period.
-        self.peers.retain(|_, catalog| {
-            now.saturating_duration_since(catalog.updated_at) < Duration::from_secs(300)
-        });
-        for (peer, catalog) in &mut self.peers {
-            if result.unavailable.contains(peer)
-                || (!result.incomplete && !result.catalogs.contains_key(peer))
-            {
-                catalog.availability = RemoteModelAvailability::Unavailable;
-            } else if catalog.availability != RemoteModelAvailability::Unavailable {
-                // Incomplete discovery is not proof that an unqueried peer is down.
-                catalog.availability = RemoteModelAvailability::Unknown;
-            }
-        }
-        for (peer, models) in &result.catalogs {
-            self.peers.insert(
-                *peer,
-                CachedRemoteCatalog {
-                    updated_at: now,
-                    models: models.clone(),
-                    availability: RemoteModelAvailability::Available,
-                },
-            );
-        }
-        let mut peers: Vec<_> = self.peers.iter().collect();
-        peers.sort_by_key(|(peer, _)| **peer);
-        let mut snapshot = RemoteModelSnapshot::default();
-        for (peer, catalog) in peers {
-            snapshot
-                .availability
-                .insert(peer.to_string(), catalog.availability);
-            for model in &catalog.models {
-                if let Some(node_id) = &model.node_id {
-                    snapshot
-                        .availability
-                        .insert(node_id.clone(), catalog.availability);
-                }
-                snapshot.models.push(model.clone());
-            }
-        }
-        snapshot
-    }
-}
-
-#[cfg(feature = "remote")]
-type RemoteRefreshKey = (
-    libp2p::PeerId,
-    Vec<querymt_remote::MeshScopeId>,
-    Duration,
-    Duration,
-    usize,
-    u64,
-);
-
-#[cfg(feature = "remote")]
-fn shared_remote_refreshes()
--> &'static moka::future::Cache<RemoteRefreshKey, Arc<RemoteRefreshResult>> {
-    static CACHE: std::sync::OnceLock<
-        moka::future::Cache<RemoteRefreshKey, Arc<RemoteRefreshResult>>,
-    > = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| {
-        moka::future::Cache::builder()
-            .max_capacity(64)
-            .time_to_live(Duration::from_secs(1))
-            .build()
-    })
-}
-
-#[cfg(feature = "remote")]
-async fn collect_remote_catalogs<S, T, Q, F>(
-    discoveries: S,
-    query: Q,
-    concurrency: usize,
-    deadline: tokio::time::Instant,
-) -> RemoteRefreshResult
-where
-    S: futures_util::Stream<Item = Result<(libp2p::PeerId, T), RemoteCatalogFailure>>,
-    Q: Fn(libp2p::PeerId, T) -> F,
-    F: std::future::Future<Output = Result<Vec<ModelEntry>, RemoteCatalogFailure>>,
-{
-    futures_util::pin_mut!(discoveries);
-    let mut queries = futures_util::stream::FuturesUnordered::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut discovery_done = false;
-    let mut result = RemoteRefreshResult::default();
-    while !discovery_done || !queries.is_empty() {
-        tokio::select! {
-            biased;
-            _ = tokio::time::sleep_until(deadline) => {
-                result.timeout_count += queries.len() + usize::from(!discovery_done);
-                result.incomplete = true;
-                tracing::warn!(pending_nodes = queries.len(), discovery_incomplete = !discovery_done,
-                    "Remote model refresh reached its global deadline");
-                break;
-            }
-            Some((peer_id, outcome)) = queries.next(), if !queries.is_empty() => {
-                match outcome {
-                    Ok(models) => {
-                        result.unavailable.remove(&peer_id);
-                        result.catalogs.insert(peer_id, models);
-                    }
-                    Err(failure) => {
-                        result.incomplete = true;
-                        result.timeout_count += usize::from(matches!(failure, RemoteCatalogFailure::TimedOut));
-                    }
-                }
-            }
-            node = discoveries.next(), if !discovery_done && queries.len() < concurrency.max(1) => {
-                match node {
-                    Some(Ok((peer_id, node))) if seen.insert(peer_id) => {
-                        result.node_count += 1;
-                        // Failed or deadline-cancelled probes identify this peer, unlike discovery errors.
-                        result.unavailable.insert(peer_id);
-                        let future = query(peer_id, node);
-                        queries.push(async move { (peer_id, future.await) });
-                    }
-                    Some(Err(failure)) => {
-                        result.incomplete = true;
-                        result.timeout_count += usize::from(matches!(failure, RemoteCatalogFailure::TimedOut));
-                    }
-                    Some(Ok(_)) => {}
-                    None => { discovery_done = true; }
-                }
-            }
-        }
-    }
-    // Dropping the owned stream and query futures cancels outstanding work.
-    result
 }
 
 impl Clone for ModelInventory {
@@ -438,12 +273,8 @@ impl ModelInventory {
                     refresh_requested_after_current: false,
                 }),
                 config,
-                #[cfg(feature = "remote")]
-                mesh: parking_lot::RwLock::new(None),
-                #[cfg(feature = "remote")]
-                remote_catalogs: parking_lot::Mutex::new(RemoteCatalogCache::default()),
-                #[cfg(feature = "remote")]
-                remote_epoch: std::sync::atomic::AtomicU64::new(0),
+                sources: parking_lot::RwLock::new(Vec::new()),
+                withdrawals_seen: parking_lot::Mutex::new(0),
                 inv_config,
                 update_version_tx,
                 update_version: std::sync::atomic::AtomicU64::new(0),
@@ -451,40 +282,38 @@ impl ModelInventory {
         }
     }
 
-    /// Set the mesh handle for remote operations
-    #[cfg(feature = "remote")]
-    pub fn set_mesh<M>(&self, mesh: M)
-    where
-        M: Into<MeshRuntimeHandle>,
-    {
-        let mesh = mesh.into();
-        let mut current = self.inner.mesh.write();
-        if current
-            .as_ref()
-            .is_some_and(|previous| previous.peer_id() != mesh.peer_id())
-        {
-            self.inner.remote_catalogs.lock().peers.clear();
+    /// Adds a model source (design D6). Sources are asked in the order they
+    /// were added.
+    pub fn add_source(&self, source: Arc<dyn ModelSource>) {
+        self.inner.sources.write().push(source);
+    }
+
+    fn sources(&self) -> Vec<Arc<dyn ModelSource>> {
+        self.inner.sources.read().clone()
+    }
+
+    /// The sum of the sources' `withdrawals`.
+    fn withdrawals_total(&self) -> u64 {
+        self.inner
+            .sources
+            .read()
+            .iter()
+            .map(|source| source.withdrawals())
+            .sum()
+    }
+
+    /// The remote snapshot, dropped first when a source withdrew its models
+    /// (its mesh was left or replaced) since it was last looked at.
+    fn remote_snapshot(&self) -> Arc<RemoteModelSnapshot> {
+        let mut seen = self.inner.withdrawals_seen.lock();
+        let total = self.withdrawals_total();
+        if *seen != total {
+            *seen = total;
             self.inner
                 .remote_snapshot
                 .store(Arc::new(RemoteModelSnapshot::default()));
         }
-        self.inner
-            .remote_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        *current = Some(mesh);
-    }
-
-    #[cfg(feature = "remote")]
-    pub fn clear_mesh(&self) {
-        let mut current = self.inner.mesh.write();
-        self.inner
-            .remote_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        *current = None;
-        self.inner.remote_catalogs.lock().peers.clear();
-        self.inner
-            .remote_snapshot
-            .store(Arc::new(RemoteModelSnapshot::default()));
+        self.inner.remote_snapshot.load_full()
     }
 
     pub fn local_snapshot_entries_blocking(&self) -> Vec<ModelEntry> {
@@ -506,7 +335,7 @@ impl ModelInventory {
     )]
     pub async fn get_snapshot(&self) -> (Vec<ModelEntry>, SnapshotMeta) {
         let local = self.inner.local_snapshot.load_full();
-        let remote = self.inner.remote_snapshot.load_full();
+        let remote = self.remote_snapshot();
 
         let mut all = local.models.clone();
         all.extend(remote.models.iter().cloned());
@@ -529,6 +358,13 @@ impl ModelInventory {
         tracing::Span::current().record("refresh_in_progress", meta.refresh_in_progress);
 
         (all, meta)
+    }
+
+    /// Marks a remote refresh as running, so a test can read the snapshot
+    /// while nothing replaces it.
+    #[cfg(test)]
+    pub(crate) async fn hold_remote_refresh_for_test(&self) {
+        self.inner.refresh_state.lock().await.remote_refreshing = true;
     }
 
     fn is_stale(&self, state: &RefreshState) -> bool {
@@ -684,9 +520,8 @@ impl ModelInventory {
 
     /// Mark remote data stale and refresh without hiding last-known-good catalogs.
     pub async fn invalidate_remote(&self) {
-        #[cfg(feature = "remote")]
-        if let Some(mesh) = self.mesh() {
-            mesh.invalidate_catalog_refreshes();
+        for source in self.sources() {
+            source.force_refresh();
         }
         {
             let mut state = self.inner.refresh_state.lock().await;
@@ -702,9 +537,8 @@ impl ModelInventory {
 
     /// Invalidate all caches and trigger refresh
     pub async fn invalidate_all(&self) {
-        #[cfg(feature = "remote")]
-        if let Some(mesh) = self.mesh() {
-            mesh.invalidate_catalog_refreshes();
+        for source in self.sources() {
+            source.force_refresh();
         }
         self.store_local(LocalCatalog::default());
         self.inner
@@ -741,12 +575,6 @@ impl ModelInventory {
         self.inner.update_version_tx.subscribe()
     }
 
-    /// Get the current mesh handle (if any).
-    #[cfg(feature = "remote")]
-    pub fn mesh(&self) -> Option<MeshRuntimeHandle> {
-        self.inner.mesh.read().clone()
-    }
-
     #[tracing::instrument(
         name = "model_inventory.run_refresh",
         skip(self),
@@ -763,70 +591,54 @@ impl ModelInventory {
         let start = Instant::now();
 
         // Refresh local and remote concurrently
-        #[cfg(feature = "remote")]
-        {
-            let (local_result, remote_result) =
-                tokio::join!(self.refresh_local(), self.refresh_remote());
+        let (local_result, remote_result) =
+            tokio::join!(self.refresh_local(), self.refresh_remote());
 
-            // Update local snapshot
-            if let Ok(local_models) = local_result {
-                tracing::Span::current().record("local_model_count", local_models.models.len());
-                self.store_local(local_models);
+        // Update local snapshot
+        if let Ok(local_models) = local_result {
+            tracing::Span::current().record("local_model_count", local_models.models.len());
+            self.store_local(local_models);
 
-                // Update local timestamp on success
-                let mut state = self.inner.refresh_state.lock().await;
-                state.local_updated_at = Some(Instant::now());
-            }
-
-            // Update remote snapshot
-            if let Some(RemoteSnapshotUpdate {
-                snapshot,
-                timeout_count,
-                node_count,
-                incomplete,
-                epoch,
-            }) = remote_result
-            {
-                tracing::Span::current().record("remote_model_count", snapshot.models.len());
-                tracing::Span::current().record("remote_timeout_count", timeout_count);
-                tracing::Span::current().record("remote_node_count", node_count);
-                let mut state = self.inner.refresh_state.lock().await;
-                let _mesh_guard = self.inner.mesh.read();
-                if self
-                    .inner
-                    .remote_epoch
-                    .load(std::sync::atomic::Ordering::SeqCst)
-                    == epoch
-                {
-                    self.inner.remote_snapshot.store(Arc::new(snapshot));
-                    state.remote_timeout_count = timeout_count;
-                    state.remote_node_count = node_count;
-                    state.remote_updated_at = if incomplete {
-                        None
-                    } else {
-                        Some(Instant::now())
-                    };
-                }
-            }
+            // Update local timestamp on success
+            let mut state = self.inner.refresh_state.lock().await;
+            state.local_updated_at = Some(Instant::now());
         }
 
-        #[cfg(not(feature = "remote"))]
+        // Update remote snapshot
+        if let Some(RemoteSnapshotUpdate {
+            snapshot,
+            timeout_count,
+            node_count,
+            incomplete,
+            epochs,
+        }) = remote_result
         {
-            let local_start = Instant::now();
-            let local_result = self.refresh_local().await;
-            let local_duration = local_start.elapsed();
-
-            tracing::Span::current().record("local_duration_ms", local_duration.as_millis());
-
-            // Update local snapshot
-            if let Ok(local_models) = local_result {
-                tracing::Span::current().record("local_model_count", local_models.models.len());
-                self.store_local(local_models);
-
-                // Update local timestamp on success
-                let mut state = self.inner.refresh_state.lock().await;
-                state.local_updated_at = Some(Instant::now());
-                state.remote_updated_at = Some(Instant::now());
+            tracing::Span::current().record("remote_model_count", snapshot.models.len());
+            tracing::Span::current().record("remote_timeout_count", timeout_count);
+            tracing::Span::current().record("remote_node_count", node_count);
+            let mut state = self.inner.refresh_state.lock().await;
+            let mut seen = self.inner.withdrawals_seen.lock();
+            // Read before the epochs: a source moves its epoch before it
+            // counts a withdrawal, so a withdrawal counted here is one the
+            // epoch check below sees, and one counted after it is seen by the
+            // next read, which drops this snapshot.
+            let withdrawals = self.withdrawals_total();
+            // A source whose epoch moved since its pass started (its mesh was
+            // joined, replaced or left) gives no answer.
+            if epochs
+                .iter()
+                .all(|(source, epoch)| source.epoch() == *epoch)
+            {
+                *seen = withdrawals;
+                self.inner.remote_snapshot.store(Arc::new(snapshot));
+                drop(seen);
+                state.remote_timeout_count = timeout_count;
+                state.remote_node_count = node_count;
+                state.remote_updated_at = if incomplete {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
             }
         }
 
@@ -937,7 +749,8 @@ impl ModelInventory {
         let _ = state.refresh_done_tx.send(true);
     }
 
-    #[cfg(feature = "remote")]
+    /// One pass over the model sources. `None`: a source's epoch moved
+    /// during its pass, so the pass is no answer.
     #[tracing::instrument(
         name = "model_inventory.refresh_remote",
         skip(self),
@@ -950,211 +763,46 @@ impl ModelInventory {
     )]
     async fn refresh_remote(&self) -> Option<RemoteSnapshotUpdate> {
         let start = Instant::now();
-        let epoch = self
-            .inner
-            .remote_epoch
-            .load(std::sync::atomic::Ordering::SeqCst);
-        let Some(mesh) = self.mesh() else {
-            return Some(RemoteSnapshotUpdate {
-                epoch,
-                ..Default::default()
-            });
+        let budget = RefreshBudget {
+            node_timeout: self.inner.inv_config.remote_node_timeout,
+            total_timeout: self.inner.inv_config.remote_refresh_timeout,
+            concurrency: self.inner.inv_config.remote_concurrency,
         };
-        let scopes = mesh.active_scopes();
-        let key = self.remote_refresh_key(&mesh, scopes.clone());
-        // All local agents share one in-flight network pass and its short-lived result.
-        let result = shared_remote_refreshes()
-            .get_with(key, async {
-                Arc::new(self.query_remote_catalogs(&mesh, &scopes).await)
-            })
-            .await;
-        let current = self.inner.mesh.read();
-        if self
-            .inner
-            .remote_epoch
-            .load(std::sync::atomic::Ordering::SeqCst)
-            != epoch
-            || current
-                .as_ref()
-                .is_none_or(|current| current.active_scopes() != scopes)
-        {
-            return None;
+        // One deadline for the whole pass: each source gets what is left.
+        let deadline = Instant::now() + budget.total_timeout;
+        let mut update = RemoteSnapshotUpdate {
+            snapshot: RemoteModelSnapshot::default(),
+            timeout_count: 0,
+            node_count: 0,
+            incomplete: false,
+            epochs: Vec::new(),
+        };
+        for source in self.sources() {
+            let total_timeout = deadline.saturating_duration_since(Instant::now());
+            if total_timeout.is_zero() {
+                update.incomplete = true;
+                break;
+            }
+            let budget = RefreshBudget {
+                total_timeout,
+                ..budget
+            };
+            let refresh = source.refresh(budget).await?;
+            update.epochs.push((Arc::clone(&source), refresh.epoch));
+            update.timeout_count += refresh.timeout_count;
+            update.node_count += refresh.node_count;
+            update.incomplete |= !refresh.complete;
+            update.snapshot.availability.extend(refresh.availability);
+            update
+                .snapshot
+                .models
+                .extend(refresh.models.into_iter().map(entry_of));
         }
-        let mut cache = self.inner.remote_catalogs.lock();
-        let snapshot = cache.merge(&scopes, &result, Instant::now());
-        let retained = cache
-            .peers
-            .keys()
-            .any(|peer| !result.catalogs.contains_key(peer));
-        tracing::Span::current().record("timeout_count", result.timeout_count);
-        tracing::Span::current().record("node_count", result.node_count);
-        tracing::Span::current().record("model_count", snapshot.models.len());
+        tracing::Span::current().record("timeout_count", update.timeout_count);
+        tracing::Span::current().record("node_count", update.node_count);
+        tracing::Span::current().record("model_count", update.snapshot.models.len());
         tracing::Span::current().record("duration_ms", start.elapsed().as_millis());
-        Some(RemoteSnapshotUpdate {
-            snapshot,
-            timeout_count: result.timeout_count,
-            node_count: result.node_count,
-            incomplete: result.incomplete || retained,
-            epoch,
-        })
-    }
-
-    #[cfg(feature = "remote")]
-    fn remote_refresh_key(
-        &self,
-        mesh: &MeshRuntimeHandle,
-        scopes: Vec<querymt_remote::MeshScopeId>,
-    ) -> RemoteRefreshKey {
-        (
-            *mesh.peer_id(),
-            scopes,
-            self.inner.inv_config.remote_node_timeout,
-            self.inner.inv_config.remote_refresh_timeout,
-            self.inner.inv_config.remote_concurrency,
-            mesh.catalog_refresh_generation(),
-        )
-    }
-
-    #[cfg(feature = "remote")]
-    async fn query_remote_catalogs(
-        &self,
-        mesh: &MeshRuntimeHandle,
-        scopes: &[querymt_remote::MeshScopeId],
-    ) -> RemoteRefreshResult {
-        use crate::agent::remote::RemoteNodeManager;
-        let deadline = tokio::time::Instant::now() + self.inner.inv_config.remote_refresh_timeout;
-        let local_peer = *mesh.peer_id();
-        // Poll scopes concurrently and start bounded catalog queries as soon as a
-        // node is yielded, without waiting for DHT provider discovery to finish.
-        let discoveries = futures_util::stream::select_all(scopes.iter().map(|scope| {
-            let scope = scope.clone();
-            mesh.lookup_all_actors_scoped::<RemoteNodeManager>(&scope, "node_manager")
-                .filter_map(move |entry| {
-                    let node = match entry {
-                        Ok(node_ref) => node_ref
-                            .id()
-                            .peer_id()
-                            .copied()
-                            .filter(|peer| *peer != local_peer)
-                            .map(|peer| Ok((peer, scope.clone()))),
-                        Err(error) => {
-                            tracing::debug!(%scope, %error, "Remote node discovery failed");
-                            Some(Err(RemoteCatalogFailure::Unavailable))
-                        }
-                    };
-                    futures_util::future::ready(node)
-                })
-        }));
-        let node_timeout = self.inner.inv_config.remote_node_timeout;
-        collect_remote_catalogs(discoveries, |peer_id, discovered_scope| async move {
-            // Query the scope that actually advertised this node before trying
-            // other active scopes, so an unrelated DHT miss cannot consume its budget.
-            let peer_scopes: Vec<_> = std::iter::once(discovered_scope.clone())
-                .chain(scopes.iter().filter(|scope| **scope != discovered_scope).cloned()).collect();
-            let query = Self::query_peer_catalog(mesh, peer_id, &peer_scopes, node_timeout);
-            match tokio::time::timeout(node_timeout, query).await {
-                Ok(outcome) => outcome,
-                Err(_) => {
-                    tracing::warn!(%peer_id, timeout_ms = node_timeout.as_millis(), "Remote catalog query timed out");
-                    Err(RemoteCatalogFailure::TimedOut)
-                }
-            }
-        }, self.inner.inv_config.remote_concurrency, deadline).await
-    }
-
-    #[cfg(feature = "remote")]
-    async fn query_peer_catalog(
-        mesh: &MeshRuntimeHandle,
-        peer_id: libp2p::PeerId,
-        scopes: &[querymt_remote::MeshScopeId],
-        node_timeout: Duration,
-    ) -> Result<Vec<ModelEntry>, RemoteCatalogFailure> {
-        use querymt_remote::mesh_ingress::{SharingCallError, SharingRejection};
-        use querymt_remote::request_timeout::{SharingAskError, ask};
-        use querymt_remote::{GetProviderCatalog, ProviderCatalogActor, scoped_provider_catalog};
-        let node_id = peer_id.to_string();
-        let mut failure = RemoteCatalogFailure::Unavailable;
-        for scope in scopes {
-            let name = scoped_provider_catalog(scope, &peer_id);
-            let catalog = match mesh
-                .lookup_actor_no_retry_with_timeout::<ProviderCatalogActor>(name, node_timeout)
-                .await
-            {
-                Ok(Some(catalog)) => catalog,
-                Ok(None) => continue,
-                Err(error) => {
-                    if matches!(error, querymt_remote::RemoteLookupError::Timeout { .. }) {
-                        failure = RemoteCatalogFailure::TimedOut;
-                    }
-                    tracing::warn!(%peer_id, %scope, %error, "ProviderCatalog lookup failed");
-                    continue;
-                }
-            };
-            if catalog.id().peer_id() != Some(&peer_id) {
-                continue;
-            }
-            let snapshot = match ask::<_, _, querymt_remote::ProviderCatalogSnapshot, String>(
-                mesh.as_mesh_handle(),
-                &catalog,
-                &GetProviderCatalog,
-                node_timeout,
-                node_timeout,
-            )
-            .await
-            {
-                Ok(snapshot) => snapshot,
-                Err(SharingAskError::Sharing(SharingCallError::Rejected(
-                    SharingRejection::Denied | SharingRejection::Changed,
-                ))) => {
-                    // A denial withdraws the last known catalog, unlike an unreachable peer.
-                    return Ok(Vec::new());
-                }
-                Err(error) => {
-                    if matches!(
-                        error,
-                        SharingAskError::Actor(kameo::error::RemoteSendError::ReplyTimeout)
-                            | SharingAskError::Sharing(SharingCallError::Transport(
-                                libp2p::request_response::OutboundFailure::Timeout
-                            ))
-                    ) {
-                        failure = RemoteCatalogFailure::TimedOut;
-                    }
-                    tracing::warn!(%peer_id, %scope, %error, "GetProviderCatalog failed");
-                    continue;
-                }
-            };
-            let label = snapshot.node.node_label;
-            return Ok(snapshot
-                .providers
-                .into_iter()
-                .map(|entry| {
-                    let model = entry.model.unwrap_or_else(|| "*".to_string());
-                    let provider = entry.provider;
-                    ModelEntry {
-                        id: format!("{provider}/{model}"),
-                        label: entry.label.unwrap_or_else(|| {
-                            if model == "*" {
-                                format!("{provider} (all models)")
-                            } else {
-                                model.clone()
-                            }
-                        }),
-                        source: "catalog".into(),
-                        provider,
-                        model,
-                        node_id: Some(node_id.clone()),
-                        node_label: label.clone(),
-                        family: entry.family,
-                        quant: entry.quant,
-                        recipe: None,
-                        default_recipe: None,
-                        takes_recipes: false,
-                    }
-                })
-                .collect());
-        }
-        // Missing registration is not an authoritative empty catalog.
-        Err(failure)
+        Some(update)
     }
 }
 
@@ -1262,7 +910,6 @@ mod tests {
         Arc::new(builder.build())
     }
 
-    #[cfg(feature = "remote")]
     fn remote_model(name: &str) -> ModelEntry {
         ModelEntry {
             id: name.into(),
@@ -1280,341 +927,95 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "remote")]
-    fn test_peer() -> libp2p::PeerId {
-        libp2p::identity::Keypair::generate_ed25519()
-            .public()
-            .to_peer_id()
+    /// A source that has nothing to list and can withdraw its models.
+    #[derive(Default)]
+    struct WithdrawableSource {
+        withdrawals: std::sync::atomic::AtomicU64,
     }
 
-    #[cfg(feature = "remote")]
-    #[test]
-    fn remote_catalogs_preserve_failures_and_expire_withdrawals_per_peer() {
-        let mut cache = RemoteCatalogCache::default();
-        let a = test_peer();
-        let b = test_peer();
-        let scopes = vec![querymt_remote::MeshScopeId::lan_default()];
-        let now = Instant::now();
-        let first = RemoteRefreshResult {
-            catalogs: [(a, vec![remote_model("a")]), (b, vec![remote_model("b")])].into(),
-            ..Default::default()
-        };
-        assert_eq!(cache.merge(&scopes, &first, now).models.len(), 2);
-        let partial = RemoteRefreshResult {
-            catalogs: [(a, vec![remote_model("new-a")])].into(),
-            incomplete: true,
-            ..Default::default()
-        };
-        let models = cache
-            .merge(&scopes, &partial, now + Duration::from_secs(10))
-            .models;
-        assert_eq!(models.len(), 2);
-        assert!(models.iter().any(|model| model.id == "new-a"));
-        assert!(models.iter().any(|model| model.id == "b"));
-        let empty = RemoteRefreshResult {
-            catalogs: [(a, Vec::new())].into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            cache
-                .merge(&scopes, &empty, now + Duration::from_secs(20))
-                .models
-                .len(),
-            1
-        );
-        assert!(
-            cache
-                .merge(
-                    &scopes,
-                    &RemoteRefreshResult::default(),
-                    now + Duration::from_secs(301)
-                )
-                .models
-                .is_empty()
-        );
+    impl WithdrawableSource {
+        fn withdraw(&self) {
+            self.withdrawals
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 
-    #[cfg(feature = "remote")]
-    #[test]
-    fn empty_peer_catalog_retains_reachability_without_model_rows() {
-        let mut cache = RemoteCatalogCache::default();
-        let peer = test_peer();
-        let scopes = vec![querymt_remote::MeshScopeId::lan_default()];
-        let now = Instant::now();
-        let result = RemoteRefreshResult {
-            catalogs: [(peer, Vec::new())].into(),
-            ..Default::default()
-        };
-        let snapshot = cache.merge(&scopes, &result, now);
-        assert!(snapshot.models.is_empty());
+    #[async_trait::async_trait]
+    impl ModelSource for WithdrawableSource {
+        fn epoch(&self) -> u64 {
+            0
+        }
+        fn withdrawals(&self) -> u64 {
+            self.withdrawals.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn force_refresh(&self) {}
+        async fn refresh(&self, _: RefreshBudget) -> Option<crate::extension::SourceRefresh> {
+            Some(crate::extension::SourceRefresh::empty(0))
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_invalidation_keeps_snapshot_visible() {
+        let inventory = ModelInventory::new(make_test_config().await);
+        inventory
+            .inner
+            .remote_snapshot
+            .store(Arc::new(RemoteModelSnapshot {
+                models: vec![remote_model("retained")],
+                availability: [("peer".into(), RemoteModelAvailability::Unavailable)].into(),
+            }));
+        // Hold the refresh active so invalidation cannot finish a replacement pass.
+        inventory.hold_remote_refresh_for_test().await;
+        inventory.invalidate_remote().await;
+        let (models, meta) = inventory.get_snapshot().await;
+        assert_eq!(models[0].id, "retained");
         assert_eq!(
-            snapshot.availability[&peer.to_string()],
-            RemoteModelAvailability::Available
-        );
-        let snapshot = cache.merge(
-            &scopes,
-            &RemoteRefreshResult {
-                unavailable: [peer].into(),
-                incomplete: true,
-                ..Default::default()
-            },
-            now + Duration::from_secs(1),
-        );
-        assert!(snapshot.models.is_empty());
-        assert_eq!(
-            snapshot.availability[&peer.to_string()],
+            meta.remote_node_availability["peer"],
             RemoteModelAvailability::Unavailable
         );
-        let snapshot = cache.merge(&scopes, &result, now + Duration::from_secs(2));
-        assert_eq!(
-            snapshot.availability[&peer.to_string()],
-            RemoteModelAvailability::Available
-        );
+        assert!(meta.is_stale);
+        assert!(meta.refresh_in_progress);
     }
 
-    #[cfg(feature = "remote")]
-    #[test]
-    fn cached_availability_tracks_failure_partial_discovery_and_recovery_per_node() {
-        let mut cache = RemoteCatalogCache::default();
-        let a = test_peer();
-        let b = test_peer();
-        let scopes = vec![querymt_remote::MeshScopeId::lan_default()];
-        let now = Instant::now();
-        let model = |peer: libp2p::PeerId| ModelEntry {
-            node_id: Some(peer.to_string()),
-            ..remote_model("same-model")
-        };
-        let success = RemoteRefreshResult {
-            catalogs: [(a, vec![model(a)]), (b, vec![model(b)])].into(),
-            ..Default::default()
-        };
-        let snapshot = cache.merge(&scopes, &success, now);
-        assert!(
-            snapshot
-                .availability
-                .values()
-                .all(|status| *status == RemoteModelAvailability::Available)
-        );
-        let partial = RemoteRefreshResult {
-            catalogs: [(a, vec![model(a)])].into(),
-            incomplete: true,
-            ..Default::default()
-        };
-        let snapshot = cache.merge(&scopes, &partial, now + Duration::from_secs(1));
-        assert_eq!(
-            snapshot.availability[&a.to_string()],
-            RemoteModelAvailability::Available
-        );
-        assert_eq!(
-            snapshot.availability[&b.to_string()],
-            RemoteModelAvailability::Unknown
-        );
-        let failed = RemoteRefreshResult {
-            unavailable: [b].into(),
-            ..partial
-        };
-        let snapshot = cache.merge(&scopes, &failed, now + Duration::from_secs(2));
-        assert_eq!(snapshot.models.len(), 2, "failure retains the catalog");
-        assert_eq!(
-            snapshot.availability[&a.to_string()],
-            RemoteModelAvailability::Available
-        );
-        assert_eq!(
-            snapshot.availability[&b.to_string()],
-            RemoteModelAvailability::Unavailable
-        );
-        let snapshot = cache.merge(
-            &scopes,
-            &RemoteRefreshResult {
-                incomplete: true,
-                ..Default::default()
-            },
-            now + Duration::from_secs(3),
-        );
-        assert_eq!(
-            snapshot.availability[&b.to_string()],
-            RemoteModelAvailability::Unavailable,
-            "only a successful check restores a failed node"
-        );
-        let snapshot = cache.merge(&scopes, &success, now + Duration::from_secs(4));
-        assert_eq!(
-            snapshot.availability[&b.to_string()],
-            RemoteModelAvailability::Available
-        );
-        let snapshot = cache.merge(
-            &scopes,
-            &RemoteRefreshResult::default(),
-            now + Duration::from_secs(5),
-        );
-        assert_eq!(
-            snapshot.availability[&b.to_string()],
-            RemoteModelAvailability::Unavailable,
-            "complete discovery no longer finds the node"
-        );
-        let snapshot = cache.merge(
-            &scopes,
-            &RemoteRefreshResult::default(),
-            now + Duration::from_secs(305),
-        );
-        assert!(snapshot.models.is_empty());
-        assert!(snapshot.availability.is_empty());
-        cache.merge(&scopes, &success, now + Duration::from_secs(306));
-        let snapshot = cache.merge(
-            &[],
-            &RemoteRefreshResult::default(),
-            now + Duration::from_secs(307),
-        );
-        assert!(
-            snapshot.availability.is_empty(),
-            "leaving scopes drops availability too"
-        );
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn leaving_scope_drops_its_cached_catalogs() {
-        let mut cache = RemoteCatalogCache::default();
-        let scopes = vec![querymt_remote::MeshScopeId::Iroh {
-            mesh_id: "a".into(),
-        }];
-        let result = RemoteRefreshResult {
-            catalogs: [(test_peer(), vec![remote_model("a")])].into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            cache.merge(&scopes, &result, Instant::now()).models.len(),
-            1
-        );
-        assert!(
-            cache
-                .merge(&[], &RemoteRefreshResult::default(), Instant::now())
-                .models
-                .is_empty()
-        );
-    }
-
-    #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn global_deadline_counts_pending_nodes_and_cancels_queries() {
-        let a = test_peer();
-        let b = test_peer();
-        let c = test_peer();
-        let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
-        let discoveries =
-            futures_util::stream::iter([Ok((a, Some(sender))), Ok((b, None)), Ok((c, None))]);
-        let result = collect_remote_catalogs(
-            discoveries,
-            move |peer, sender| async move {
-                let _sender = sender;
-                if peer == b {
-                    return Ok(vec![remote_model("b")]);
-                }
-                futures_util::future::pending().await
-            },
-            4,
-            tokio::time::Instant::now() + Duration::from_millis(50),
-        )
-        .await;
-        assert_eq!(result.node_count, 3);
-        assert_eq!(result.catalogs.len(), 1);
-        assert_eq!(result.timeout_count, 2);
-        assert_eq!(result.unavailable, [a, c].into());
-        assert!(result.incomplete);
-        assert!(
-            receiver.await.is_err(),
-            "deadline must drop unfinished query futures"
-        );
+    async fn model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh() {
+        use crate::send_agent::SendAgent;
+        let handle = crate::LocalAgentHandle::from_config(make_test_config().await);
+        let inventory = handle.model_inventory();
+        let source = Arc::new(WithdrawableSource::default());
+        inventory.add_source(source.clone());
+        inventory
+            .inner
+            .remote_snapshot
+            .store(Arc::new(RemoteModelSnapshot {
+                models: vec![remote_model("retained")],
+                availability: [("peer".into(), RemoteModelAvailability::Unavailable)].into(),
+            }));
+        // Keep the refresh in-flight so both nonblocking endpoints read this exact snapshot.
+        inventory.hold_remote_refresh_for_test().await;
+        for method in ["querymt/models", "querymt/refreshModels"] {
+            let params = serde_json::value::RawValue::from_string("{}".into()).unwrap();
+            let response = handle
+                .ext_method(crate::acp::protocol::ExtRequest::new(
+                    method,
+                    Arc::from(params),
+                ))
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_str(response.0.get()).unwrap();
+            assert_eq!(value["models"][0]["node_id"], "peer");
+            assert_eq!(
+                value["meta"]["remote_node_availability"]["peer"],
+                "unavailable"
+            );
+        }
+        // The node leaves the mesh: its source withdraws the models.
+        source.withdraw();
+        let (models, meta) = inventory.get_snapshot().await;
+        assert!(models.is_empty());
+        assert!(meta.remote_node_availability.is_empty());
     }
 
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn catalog_failures_identify_only_queried_peers() {
-        let a = test_peer();
-        let b = test_peer();
-        let result = collect_remote_catalogs(
-            futures_util::stream::iter([
-                Ok((a, ())),
-                Err(RemoteCatalogFailure::Unavailable),
-                Ok((b, ())),
-            ]),
-            |peer, ()| async move {
-                if peer == a {
-                    Ok(vec![remote_model("healthy")])
-                } else {
-                    Err(RemoteCatalogFailure::Unavailable)
-                }
-            },
-            2,
-            tokio::time::Instant::now() + Duration::from_secs(1),
-        )
-        .await;
-        assert_eq!(result.unavailable, [b].into());
-        assert!(result.catalogs.contains_key(&a));
-        assert!(result.incomplete);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn slow_scope_discovery_does_not_starve_early_catalogs() {
-        let peer = test_peer();
-        // Each scope yields a healthy cached provider, then remains open until
-        // after the refresh deadline. They must not delay its catalog query.
-        let scopes = (0..4).map(|_| {
-            futures_util::stream::iter([Ok((peer, ()))]).chain(futures_util::stream::pending())
-        });
-        let discoveries = futures_util::stream::select_all(scopes);
-        let calls = std::sync::atomic::AtomicUsize::new(0);
-        let result = collect_remote_catalogs(
-            discoveries,
-            |_, ()| {
-                calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                futures_util::future::ready(Ok(vec![remote_model("early")]))
-            },
-            2,
-            tokio::time::Instant::now() + Duration::from_millis(50),
-        )
-        .await;
-        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(result.node_count, 1);
-        assert_eq!(result.catalogs[&peer][0].id, "early");
-        assert_eq!(
-            result.timeout_count, 1,
-            "unfinished discovery must be reported"
-        );
-        assert!(result.incomplete);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn catalog_pipeline_bounds_concurrency_and_deduplicates_peers() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let peers: Vec<_> = (0..6).map(|_| test_peer()).collect();
-        let discoveries = futures_util::stream::iter(
-            peers.iter().chain(peers.iter()).map(|peer| Ok((*peer, ()))),
-        );
-        let active = AtomicUsize::new(0);
-        let peak = AtomicUsize::new(0);
-        let result = collect_remote_catalogs(
-            discoveries,
-            |_, ()| async {
-                let current = active.fetch_add(1, Ordering::Relaxed) + 1;
-                peak.fetch_max(current, Ordering::Relaxed);
-                tokio::time::sleep(Duration::from_millis(5)).await;
-                active.fetch_sub(1, Ordering::Relaxed);
-                Ok(Vec::new())
-            },
-            2,
-            tokio::time::Instant::now() + Duration::from_secs(2),
-        )
-        .await;
-        assert_eq!(result.node_count, peers.len());
-        assert_eq!(result.catalogs.len(), peers.len());
-        assert_eq!(peak.load(Ordering::Relaxed), 2);
-        assert!(!result.incomplete);
-    }
-
-    /// `get_snapshot` is read on a timer by some clients, so its span is a
-    /// debug-level one: not exported at the default (info) level.
     #[tokio::test]
     async fn get_snapshot_span_is_exported_only_at_debug_level() {
         use querymt_agent_services::tools::trace_support::genai_trace::{
@@ -1661,145 +1062,6 @@ mod tests {
         assert_eq!(text("cache_hit").as_deref(), Some("true"));
         assert_eq!(text("refresh_in_progress").as_deref(), Some("false"));
         assert!(attr(span, "stale").is_some());
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn remote_invalidation_keeps_snapshot_visible() {
-        let inventory = ModelInventory::new(make_test_config().await);
-        inventory
-            .inner
-            .remote_snapshot
-            .store(Arc::new(RemoteModelSnapshot {
-                models: vec![remote_model("retained")],
-                availability: [("peer".into(), RemoteModelAvailability::Unavailable)].into(),
-            }));
-        // Hold the refresh active so invalidation cannot finish a replacement pass.
-        inventory.inner.refresh_state.lock().await.remote_refreshing = true;
-        inventory.invalidate_remote().await;
-        let (models, meta) = inventory.get_snapshot().await;
-        assert_eq!(models[0].id, "retained");
-        assert_eq!(
-            meta.remote_node_availability["peer"],
-            RemoteModelAvailability::Unavailable
-        );
-        assert!(meta.is_stale);
-        assert!(meta.refresh_in_progress);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh() {
-        use crate::send_agent::SendAgent;
-        let handle = crate::LocalAgentHandle::from_config(make_test_config().await);
-        let inventory = handle.model_inventory();
-        inventory
-            .inner
-            .remote_snapshot
-            .store(Arc::new(RemoteModelSnapshot {
-                models: vec![remote_model("retained")],
-                availability: [("peer".into(), RemoteModelAvailability::Unavailable)].into(),
-            }));
-        // Keep the refresh in-flight so both nonblocking endpoints read this exact snapshot.
-        inventory.inner.refresh_state.lock().await.remote_refreshing = true;
-        for method in ["querymt/models", "querymt/refreshModels"] {
-            let params = serde_json::value::RawValue::from_string("{}".into()).unwrap();
-            let response = handle
-                .ext_method(crate::acp::protocol::ExtRequest::new(
-                    method,
-                    Arc::from(params),
-                ))
-                .await
-                .unwrap();
-            let value: serde_json::Value = serde_json::from_str(response.0.get()).unwrap();
-            assert_eq!(value["models"][0]["node_id"], "peer");
-            assert_eq!(
-                value["meta"]["remote_node_availability"]["peer"],
-                "unavailable"
-            );
-        }
-        inventory.clear_mesh();
-        let (models, meta) = inventory.get_snapshot().await;
-        assert!(models.is_empty());
-        assert!(meta.remote_node_availability.is_empty());
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn remote_refresh_is_single_flight_across_inventories() {
-        let key = (
-            test_peer(),
-            vec![],
-            Duration::from_secs(5),
-            Duration::from_secs(30),
-            10,
-            0,
-        );
-        let count = std::sync::atomic::AtomicUsize::new(0);
-        let jobs = (0..20).map(|_| {
-            shared_remote_refreshes().get_with(key.clone(), async {
-                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                Arc::new(RemoteRefreshResult::default())
-            })
-        });
-        join_all(jobs).await;
-        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn invalidation_bypasses_completed_and_in_flight_refreshes() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
-        let config = make_test_config().await;
-        let first = ModelInventory::new(config.clone());
-        let second = ModelInventory::new(config);
-        first.set_mesh(mesh.clone());
-        second.set_mesh(mesh.clone());
-        let first_mesh = first.mesh().unwrap();
-        let second_mesh = second.mesh().unwrap();
-        // Exercise the real invalidation entry points without launching network I/O.
-        first.inner.refresh_state.lock().await.remote_refreshing = true;
-        let count = AtomicUsize::new(0);
-        for invalidate_while_running in [false, true] {
-            // Isolate each case from previous results and other process-wide mesh tests.
-            let scopes = vec![querymt_remote::MeshScopeId::Iroh {
-                mesh_id: uuid::Uuid::now_v7().to_string(),
-            }];
-            let old_key = first.remote_refresh_key(&first_mesh, scopes.clone());
-            let old = shared_remote_refreshes()
-                .get_with(old_key, async {
-                    if invalidate_while_running {
-                        first.invalidate_all().await;
-                    }
-                    Arc::new(RemoteRefreshResult::default())
-                })
-                .await;
-            if !invalidate_while_running {
-                first.invalidate_remote().await;
-            }
-            let second_key = second.remote_refresh_key(&second_mesh, scopes.clone());
-            let results = join_all((0..20).map(|_| {
-                shared_remote_refreshes().get_with(second_key.clone(), async {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                    Arc::new(RemoteRefreshResult::default())
-                })
-            }))
-            .await;
-            assert!(
-                results.iter().all(|result| !Arc::ptr_eq(result, &old)),
-                "invalidation must not reuse the completed pre-event result"
-            );
-            assert!(
-                results
-                    .iter()
-                    .all(|result| Arc::ptr_eq(result, &results[0]))
-            );
-        }
-        assert_eq!(count.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

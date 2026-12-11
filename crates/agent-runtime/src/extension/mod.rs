@@ -30,7 +30,7 @@
 //! use querymt_agent_runtime::acp::protocol::Error;
 //! use querymt_agent_runtime::extension::{
 //!     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, Handles, InstallError, Method,
-//!     ModelSource, Phase, SourcedModel, StageCx,
+//!     ModelSource, Phase, RefreshBudget, SourceRefresh, SourcedModel, StageCx,
 //! };
 //! use querymt_agent_runtime::LocalAgentHandle;
 //! use std::sync::Arc;
@@ -69,8 +69,11 @@
 //! // A port: the models this extension offers.
 //! #[async_trait]
 //! impl ModelSource for Example {
-//!     async fn models(&self) -> Vec<SourcedModel> {
-//!         vec![SourcedModel::local("example", "model-1")]
+//!     fn epoch(&self) -> u64 { 0 }
+//!     fn withdrawals(&self) -> u64 { 0 }
+//!     fn force_refresh(&self) {}
+//!     async fn refresh(&self, _: RefreshBudget) -> Option<SourceRefresh> {
+//!         Some(SourceRefresh::of(0, vec![SourcedModel::local("example", "model-1")]))
 //!     }
 //! }
 //!
@@ -173,7 +176,9 @@ pub use contract::{After, Extension, WeakAgentRuntime};
 pub use endpoint_connect::{
     ConnectedRemoteSession, RemoteConnectOutcome, RemoteSessionConnectError,
 };
-pub use endpoint_resolver::{EndpointResolver, InstalledEndpoint, NewRemoteSchedule};
+pub use endpoint_resolver::{
+    AcpRemoteQuery, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
+};
 pub use env::{ExtensionEnv, ExtensionFactory};
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
@@ -182,7 +187,9 @@ pub use member_installer::MemberInstaller;
 pub use model_selection::{
     ModelBinding, ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
 };
-pub use model_source::{ModelSource, SourcedModel};
+pub use model_source::{
+    ModelSource, RefreshBudget, RemoteModelAvailability, SourceRefresh, SourcedModel,
+};
 pub use ports::{Ports, PortsMut};
 pub use provider_route::ProviderRoute;
 pub use report::ReportParts;

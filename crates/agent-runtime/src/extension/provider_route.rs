@@ -1,7 +1,10 @@
+use super::turn_principal::TurnPrincipal;
+use crate::error::AgentError;
 use crate::session::error::SessionResult;
 use crate::session::provider::{ProviderRequest, ProviderSnapshot};
 use async_trait::async_trait;
 use querymt::error::LLMError;
+use std::sync::Arc;
 
 /// A provider that runs on another node (design D6). Single port, provided by
 /// the mesh.
@@ -44,4 +47,18 @@ pub trait ProviderRoute: Send + Sync + 'static {
         request: &ProviderRequest<'_>,
         local_error: &LLMError,
     ) -> Option<SessionResult<ProviderSnapshot>>;
+
+    /// The principal of the peer that a schedule or a delegation stored as
+    /// its origin (`host` is this node's identity at the time, `peer` the
+    /// caller), read against the mesh's current access state. A principal
+    /// that is no longer admitted is refused here or by its `check`.
+    ///
+    /// # Errors
+    ///
+    /// The peer's grant is gone or the mesh is not available.
+    async fn stored_principal(
+        &self,
+        host: &str,
+        peer: &str,
+    ) -> Result<Arc<dyn TurnPrincipal>, AgentError>;
 }

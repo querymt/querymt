@@ -2234,6 +2234,50 @@ mod unit_tests {
         ) -> Result<(), agent_client_protocol::Error> {
             Err(agent_client_protocol::Error::internal_error().data("no mesh"))
         }
+
+        async fn list_remote_acp(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _query: querymt_agent_runtime::extension::AcpRemoteQuery,
+            local: futures_util::future::BoxFuture<
+                'static,
+                Result<
+                    querymt_agent_runtime::api::sessions::AcpSessionListPage,
+                    querymt_agent_runtime::api::sessions::AcpSessionListError,
+                >,
+            >,
+        ) -> Result<
+            querymt_agent_runtime::api::sessions::AcpSessionListPage,
+            querymt_agent_runtime::api::sessions::AcpSessionListError,
+        > {
+            local.await
+        }
+
+        async fn remote_lifecycles(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _summaries: &[querymt_agent_runtime::api::sessions::SessionSummary],
+        ) -> std::collections::HashMap<
+            String,
+            Option<querymt_agent_runtime::session::lifecycle::SessionLifecycle>,
+        > {
+            std::collections::HashMap::new()
+        }
+
+        async fn merge_remote_bookmarks(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_store: &Arc<dyn querymt_agent_runtime::session::store::SessionStore>,
+            _groups: &mut Vec<querymt_agent_runtime::api::sessions::SessionGroup>,
+        ) {
+        }
+
+        async fn merge_remote_live(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _groups: &mut Vec<querymt_agent_runtime::api::sessions::SessionGroup>,
+        ) {
+        }
     }
 
     fn test_endpoints(_config: &Arc<AgentConfig>) -> Option<Arc<dyn EndpointResolver>> {

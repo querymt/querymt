@@ -881,6 +881,13 @@ extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::owner_unreacha
 extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::to_acp_error
 extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::transport_failure
 extension/endpoint_connect.rs: struct ConnectedRemoteSession
+extension/endpoint_resolver.rs: field struct AcpRemoteQuery::cursor
+extension/endpoint_resolver.rs: field struct AcpRemoteQuery::cwd
+extension/endpoint_resolver.rs: field struct AcpRemoteQuery::lifecycle
+extension/endpoint_resolver.rs: field struct AcpRemoteQuery::meta
+extension/endpoint_resolver.rs: field struct AcpRemoteQuery::pinned
+extension/endpoint_resolver.rs: field struct AcpRemoteQuery::scope
+extension/endpoint_resolver.rs: field struct AcpRemoteQuery::source
 extension/endpoint_resolver.rs: field struct InstalledEndpoint::attachment_id
 extension/endpoint_resolver.rs: field struct InstalledEndpoint::session_ref
 extension/endpoint_resolver.rs: field struct InstalledEndpoint::unverified
@@ -894,13 +901,18 @@ extension/endpoint_resolver.rs: fn trait EndpointResolver::apply_remote_schedule
 extension/endpoint_resolver.rs: fn trait EndpointResolver::connect_for_operation
 extension/endpoint_resolver.rs: fn trait EndpointResolver::create_remote_schedule
 extension/endpoint_resolver.rs: fn trait EndpointResolver::installed
+extension/endpoint_resolver.rs: fn trait EndpointResolver::list_remote_acp
 extension/endpoint_resolver.rs: fn trait EndpointResolver::load_remote_session
 extension/endpoint_resolver.rs: fn trait EndpointResolver::local_node_id
+extension/endpoint_resolver.rs: fn trait EndpointResolver::merge_remote_bookmarks
+extension/endpoint_resolver.rs: fn trait EndpointResolver::merge_remote_live
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_active
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_changes
 extension/endpoint_resolver.rs: fn trait EndpointResolver::reattach_from_bookmark
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_lifecycles
 extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_schedules
 extension/endpoint_resolver.rs: fn trait EndpointResolver::replace_failed
+extension/endpoint_resolver.rs: struct AcpRemoteQuery
 extension/endpoint_resolver.rs: struct InstalledEndpoint
 extension/endpoint_resolver.rs: struct NewRemoteSchedule
 extension/endpoint_resolver.rs: trait EndpointResolver
@@ -928,14 +940,14 @@ extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
 extension/mod.rs: use endpoint_connect::{
-extension/mod.rs: use endpoint_resolver::{EndpointResolver, InstalledEndpoint, NewRemoteSchedule}
+extension/mod.rs: use endpoint_resolver::{
 extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory}
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
 extension/mod.rs: use member_installer::MemberInstaller
 extension/mod.rs: use model_selection::{
-extension/mod.rs: use model_source::{ModelSource, SourcedModel}
+extension/mod.rs: use model_source::{
 extension/mod.rs: use ports::{Ports, PortsMut}
 extension/mod.rs: use provider_route::ProviderRoute
 extension/mod.rs: use report::ReportParts
@@ -967,12 +979,36 @@ extension/model_selection.rs: struct ModelBinding
 extension/model_selection.rs: struct ModelSelectionRequest
 extension/model_selection.rs: struct SelectionRejection
 extension/model_selection.rs: trait ModelSelection
+extension/model_source.rs: enum RemoteModelAvailability
+extension/model_source.rs: field struct RefreshBudget::concurrency
+extension/model_source.rs: field struct RefreshBudget::node_timeout
+extension/model_source.rs: field struct RefreshBudget::total_timeout
+extension/model_source.rs: field struct SourceRefresh::availability
+extension/model_source.rs: field struct SourceRefresh::complete
+extension/model_source.rs: field struct SourceRefresh::epoch
+extension/model_source.rs: field struct SourceRefresh::models
+extension/model_source.rs: field struct SourceRefresh::node_count
+extension/model_source.rs: field struct SourceRefresh::timeout_count
+extension/model_source.rs: field struct SourcedModel::family
+extension/model_source.rs: field struct SourcedModel::id
+extension/model_source.rs: field struct SourcedModel::label
 extension/model_source.rs: field struct SourcedModel::model
 extension/model_source.rs: field struct SourcedModel::node_id
 extension/model_source.rs: field struct SourcedModel::node_label
 extension/model_source.rs: field struct SourcedModel::provider
+extension/model_source.rs: field struct SourcedModel::quant
+extension/model_source.rs: field struct SourcedModel::source
+extension/model_source.rs: fn impl SourceRefresh::counted
+extension/model_source.rs: fn impl SourceRefresh::empty
+extension/model_source.rs: fn impl SourceRefresh::of
+extension/model_source.rs: fn impl SourceRefresh::with_availability
 extension/model_source.rs: fn impl SourcedModel::local
-extension/model_source.rs: fn trait ModelSource::models
+extension/model_source.rs: fn trait ModelSource::epoch
+extension/model_source.rs: fn trait ModelSource::force_refresh
+extension/model_source.rs: fn trait ModelSource::refresh
+extension/model_source.rs: fn trait ModelSource::withdrawals
+extension/model_source.rs: struct RefreshBudget
+extension/model_source.rs: struct SourceRefresh
 extension/model_source.rs: struct SourcedModel
 extension/model_source.rs: trait ModelSource
 extension/ports.rs: fn impl Ports::endpoint_resolver
@@ -1003,6 +1039,7 @@ extension/provider_route.rs: fn trait ProviderRoute::fallback
 extension/provider_route.rs: fn trait ProviderRoute::fallback_enabled
 extension/provider_route.rs: fn trait ProviderRoute::has_mesh
 extension/provider_route.rs: fn trait ProviderRoute::is_local_node
+extension/provider_route.rs: fn trait ProviderRoute::stored_principal
 extension/provider_route.rs: trait ProviderRoute
 extension/report.rs: field struct ReportParts::agent
 extension/report.rs: field struct ReportParts::elicitation_recovery
@@ -1255,7 +1292,7 @@ middleware/middleware_driver.rs: fn trait Middleware::budget_pricing
 middleware/middleware_driver.rs: fn trait Middleware::fallback_context_tokens
 middleware/middleware_driver.rs: fn trait Middleware::limits
 middleware/middleware_driver.rs: fn trait Middleware::name
-middleware/middleware_driver.rs: fn trait Middleware::supports_restricted_mesh
+middleware/middleware_driver.rs: fn trait Middleware::supports_restricted_turns
 middleware/middleware_driver.rs: fn trait TurnMiddleware::on_after_llm
 middleware/middleware_driver.rs: fn trait TurnMiddleware::on_prepared_tool_calls
 middleware/middleware_driver.rs: fn trait TurnMiddleware::on_step_start
@@ -1479,6 +1516,7 @@ session/provider.rs: fn impl SessionHandle::llm_config
 session/provider.rs: fn impl SessionHandle::new
 session/provider.rs: fn impl SessionHandle::provider
 session/provider.rs: fn impl SessionHandle::session
+session/provider.rs: fn impl SessionHandle::with_principal
 session/provider.rs: fn impl SessionProvider::build_provider
 session/provider.rs: fn impl SessionProvider::build_provider_for_session
 session/provider.rs: fn impl SessionProvider::cache_ttl_secs

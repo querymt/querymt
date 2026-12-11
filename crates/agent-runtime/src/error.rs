@@ -385,16 +385,6 @@ fn provider_error_metadata(error: &LLMErrorPayload) -> (Option<ProviderErrorKind
 }
 
 impl AgentError {
-    #[cfg(feature = "remote")]
-    pub(crate) fn is_acp_mesh_access_denied(error: &AcpError) -> bool {
-        error
-            .data
-            .as_ref()
-            .and_then(|data| data.get("code"))
-            .and_then(serde_json::Value::as_str)
-            == Some("mesh_access_denied")
-    }
-
     /// Wrap a classified remote transport failure.
     pub fn from_transport_failure(failure: RemoteTransportFailure) -> Self {
         Self::RemoteTransport(failure)
@@ -472,26 +462,6 @@ impl AgentError {
     pub(crate) fn is_session_control_revision_conflict(&self) -> bool {
         matches!(self, Self::SessionControlRevisionConflict { .. })
     }
-
-    /// An owner's failed `session/fork`, as it travels to the viewer.
-    ///
-    /// A client-facing refusal (an invalid target or option `-32602`, a
-    /// read-only source `-32600`) keeps its code, message and data, so the
-    /// viewer reports what a local fork would. An internal error stays
-    /// internal.
-    #[cfg(feature = "remote")]
-    pub(crate) fn from_fork_error(error: AcpError) -> Self {
-        let code: i32 = error.code.into();
-        if code == -32603 {
-            AgentError::Internal(error.to_string())
-        } else {
-            AgentError::ForkRejected {
-                code,
-                message: error.message,
-                data: error.data,
-            }
-        }
-    }
 }
 
 impl From<crate::session::error::SessionError> for AgentError {
@@ -551,39 +521,6 @@ mod tests {
         assert_eq!(error.code, ErrorCode::INVALID_REQUEST);
         assert_eq!(error.message, owner_error.message);
         assert_eq!(error.data, owner_error.data);
-    }
-
-    #[cfg(feature = "remote")]
-    #[test]
-    fn owner_fork_errors_keep_their_code_unless_internal() {
-        use crate::agent::session_materializer::ReadOnlyReason;
-
-        for reason in [
-            ReadOnlyReason::OwnerTransferred {
-                owner: "successor".to_string(),
-            },
-            ReadOnlyReason::WorkspaceArchived {
-                workspace_id: "w1".to_string(),
-            },
-        ] {
-            let local = reason.error("s1");
-            let viewer: AcpError = AgentError::from_fork_error(local.clone()).into();
-            assert_eq!(viewer.code, ErrorCode::INVALID_REQUEST, "{reason:?}");
-            assert_eq!(viewer.message, local.message);
-            assert_eq!(viewer.data, local.data);
-            assert_eq!(viewer.data.as_ref().unwrap()["code"], reason.code());
-        }
-
-        let options = AcpError::invalid_params().data(serde_json::json!({
-            "code": "invalid_options",
-            "message": "forking a managed session requires an independent worktree",
-        }));
-        let viewer: AcpError = AgentError::from_fork_error(options.clone()).into();
-        assert_eq!(viewer.code, ErrorCode::INVALID_PARAMS);
-        assert_eq!(viewer.data, options.data);
-
-        let internal = AgentError::from_fork_error(AcpError::internal_error().data("disk"));
-        assert!(matches!(internal, AgentError::Internal(_)), "{internal:?}");
     }
 
     #[test]

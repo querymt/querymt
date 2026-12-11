@@ -1179,10 +1179,11 @@ impl SessionHandle {
     }
 
     /// The handle for a turn `principal` asked for. Never reuses a provider
-    /// built outside this turn's route and metering.
-    // Called by the principals of the mesh; no principal exists without it.
-    #[allow(dead_code)]
-    pub(crate) fn with_principal(
+    /// built outside this turn's route and metering. `TurnPrincipal::admit_session`
+    /// calls it, so it is part of the principal contract and not of the
+    /// kernel's private surface (design D6).
+    #[must_use]
+    pub fn with_principal(
         mut self,
         principal: Arc<dyn crate::extension::TurnPrincipal>,
         context_fallback: Option<usize>,
@@ -2566,6 +2567,13 @@ pub mod tests {
                 output_caps: None,
                 reasoning_effort: None,
             }))
+        }
+        async fn stored_principal(
+            &self,
+            _host: &str,
+            _peer: &str,
+        ) -> Result<Arc<dyn crate::extension::TurnPrincipal>, crate::error::AgentError> {
+            Err(crate::error::AgentError::MeshAccessDenied)
         }
     }
 

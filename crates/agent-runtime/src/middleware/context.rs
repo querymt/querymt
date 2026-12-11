@@ -106,7 +106,7 @@ impl Middleware for ContextMiddleware {
         Some(self.config.fallback_max_tokens)
     }
 
-    fn supports_restricted_mesh(&self) -> bool {
+    fn supports_restricted_turns(&self) -> bool {
         true
     }
 

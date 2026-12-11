@@ -271,9 +271,10 @@ pub trait Middleware: Send + Sync {
         None
     }
 
-    /// Whether this driver can run without filesystem, tool, or auxiliary
-    /// provider authority. Unclassified drivers are not run for Custom peers.
-    fn supports_restricted_mesh(&self) -> bool {
+    /// Whether this driver can run on a restricted turn (the turn's
+    /// `TurnPolicy::restricted`: no filesystem, tool, or auxiliary provider
+    /// authority). Unclassified drivers are not run for Custom peers.
+    fn supports_restricted_turns(&self) -> bool {
         false
     }
 

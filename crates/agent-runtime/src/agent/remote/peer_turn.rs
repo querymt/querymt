@@ -297,6 +297,23 @@ pub(crate) async fn stored_principal(
     Ok(Arc::new(PeerTurn::from_stored(host, peer, mesh).await?))
 }
 
+/// The authority of a stored origin against an explicit mesh, for the tests
+/// whose mesh is not the provider's.
+#[cfg(test)]
+pub(crate) async fn stored_authority(
+    origin: crate::session::domain_schedule::ScheduleOrigin,
+    mesh: Option<&querymt_remote::MeshHandle>,
+) -> Result<crate::agent::session_actor::TurnAuthority, AgentError> {
+    use crate::agent::session_actor::TurnAuthority;
+    use crate::session::domain_schedule::ScheduleOrigin;
+    match origin {
+        ScheduleOrigin::Local => Ok(TurnAuthority::Local),
+        ScheduleOrigin::Peer { host, peer } => Ok(TurnAuthority::External(
+            stored_principal(&host, &peer, mesh).await?,
+        )),
+    }
+}
+
 /// What a peer's interaction request keeps from authorization to the check
 /// after it took the session's interaction lock.
 struct PeerInteractionCheck {

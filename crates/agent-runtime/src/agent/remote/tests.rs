@@ -4162,15 +4162,17 @@ mod node_manager_tests {
                     .replace_grant(&key, current.revision, grant)
                     .await
                     .unwrap();
-                let TurnAuthority::External(peer) = TurnAuthority::from_stored_origin(
-                    ScheduleOrigin::Peer {
-                        host: key.host.to_string(),
-                        peer: key.peer.to_string(),
-                    },
-                    Some(&mesh),
-                )
-                .await
-                .unwrap() else {
+                let TurnAuthority::External(peer) =
+                    crate::agent::remote::peer_turn::stored_authority(
+                        ScheduleOrigin::Peer {
+                            host: key.host.to_string(),
+                            peer: key.peer.to_string(),
+                        },
+                        Some(&mesh),
+                    )
+                    .await
+                    .unwrap()
+                else {
                     panic!("expected a peer turn");
                 };
                 peer
@@ -4642,7 +4644,7 @@ mod node_manager_tests {
         .await
         .unwrap();
         assert!(stored.pass().is_none());
-        let TurnAuthority::External(peer) = TurnAuthority::from_stored_origin(
+        let TurnAuthority::External(peer) = crate::agent::remote::peer_turn::stored_authority(
             ScheduleOrigin::Peer {
                 host: fixture.key.host.to_string(),
                 peer: fixture.key.peer.to_string(),

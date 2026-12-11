@@ -140,7 +140,7 @@ impl Middleware for LimitsMiddleware {
             .flatten()
     }
 
-    fn supports_restricted_mesh(&self) -> bool {
+    fn supports_restricted_turns(&self) -> bool {
         true
     }
 

@@ -7,17 +7,22 @@ use crate::agent::LocalAgentHandle;
 use crate::agent::handle::remote_connect::{
     RemoteConnectOptions, RemoteConnectReason, RemoteReplacePolicy,
 };
+use crate::agent::remote::session_listing;
 use crate::agent::remote::{MeshHandle, NodeId};
+use crate::api::sessions::{AcpSessionListError, AcpSessionListPage, SessionGroup, SessionSummary};
 use crate::error::AgentError;
 use crate::extension::{
-    ConnectedRemoteSession, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
+    AcpRemoteQuery, ConnectedRemoteSession, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
     RemoteSessionConnectError, ScheduleAction, SessionEndpoint,
 };
 use crate::session::domain_schedule::Schedule;
 use crate::session::history_window::LoadWindow;
-use crate::session::store::RemoteSessionBookmark;
+use crate::session::lifecycle::SessionLifecycle;
+use crate::session::store::{RemoteSessionBookmark, SessionStore};
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -220,5 +225,35 @@ impl EndpointResolver for MeshEndpoints {
                     .await
             }
         }
+    }
+
+    async fn list_remote_acp(
+        &self,
+        runtime: &LocalAgentHandle,
+        query: AcpRemoteQuery,
+        local: BoxFuture<'static, Result<AcpSessionListPage, AcpSessionListError>>,
+    ) -> Result<AcpSessionListPage, AcpSessionListError> {
+        session_listing::list_remote_acp(runtime, query, local).await
+    }
+
+    async fn remote_lifecycles(
+        &self,
+        runtime: &LocalAgentHandle,
+        summaries: &[SessionSummary],
+    ) -> HashMap<String, Option<SessionLifecycle>> {
+        session_listing::remote_lifecycles(runtime, summaries).await
+    }
+
+    async fn merge_remote_bookmarks(
+        &self,
+        runtime: &LocalAgentHandle,
+        session_store: &Arc<dyn SessionStore>,
+        groups: &mut Vec<SessionGroup>,
+    ) {
+        session_listing::merge_remote_bookmarks(runtime, session_store, groups).await;
+    }
+
+    async fn merge_remote_live(&self, runtime: &LocalAgentHandle, groups: &mut Vec<SessionGroup>) {
+        session_listing::merge_remote_live(runtime, groups).await;
     }
 }

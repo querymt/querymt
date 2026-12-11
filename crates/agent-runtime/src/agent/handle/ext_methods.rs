@@ -89,12 +89,17 @@ impl FeatureState {
     ) -> Self {
         #[cfg(not(feature = "remote"))]
         let _ = config;
+        #[cfg(feature = "remote")]
+        let mesh = Arc::new(Mesh::new(config));
+        // The inventory lists the models of the peers through the port.
+        #[cfg(feature = "remote")]
+        model_inventory.add_source(mesh.models().clone());
         Self {
             auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
             models: Arc::new(super::ext_models::Models::new(model_inventory)),
             recipes: Arc::new(super::ext_recipes::Recipes::new()),
             #[cfg(feature = "remote")]
-            mesh: Arc::new(Mesh::new(config)),
+            mesh,
         }
     }
 }
@@ -131,19 +136,12 @@ pub(super) fn with_profiles_or_mesh(h: &LocalAgentHandle) -> bool {
     h.profiles().is_some() || mesh_running(h)
 }
 
-/// Whether a mesh is running. Design D4 has the profiles predicate ask an
-/// `EndpointResolver` that is present and active; task 3.9 limited the
-/// resolver to the scheduler, so this is recorded for the 3.13 report.
+/// Whether a mesh is running: an `EndpointResolver` is present and active
+/// (design D4).
 fn mesh_running(h: &LocalAgentHandle) -> bool {
-    #[cfg(feature = "remote")]
-    {
-        h.mesh().is_some()
-    }
-    #[cfg(not(feature = "remote"))]
-    {
-        let _ = h;
-        false
-    }
+    h.ports()
+        .endpoint_resolver()
+        .is_some_and(|endpoints| endpoints.mesh_active())
 }
 
 pub(super) fn with_workspace_service(h: &LocalAgentHandle) -> bool {
@@ -568,6 +566,8 @@ mod mesh_ext {
         /// The route to providers on other nodes, which the provider shares
         /// with its clones.
         route: Option<Arc<dyn crate::extension::ProviderRoute>>,
+        /// The models of the peers, which the model inventory asks.
+        models: Arc<crate::agent::remote::model_source::MeshModelSource>,
     }
 
     impl Mesh {
@@ -580,7 +580,13 @@ mod mesh_ext {
                 exports: Arc::default(),
                 remote: Arc::default(),
                 route: config.provider.provider_route(),
+                models: Arc::default(),
             }
+        }
+
+        /// The models of the peers.
+        pub(crate) fn models(&self) -> &Arc<crate::agent::remote::model_source::MeshModelSource> {
+            &self.models
         }
 
         /// The state about sessions hosted on other nodes.
@@ -678,6 +684,7 @@ mod mesh_ext {
                 b.ports().provider_route(route)?;
             }
             b.ports().session_observer(self.exports.clone());
+            b.ports().model_source(self.models.clone());
             b.method::<MeshStatus, _, _>(&self, serve_mesh_status)
                 .when(always);
             b.method::<MeshJoin, _, _>(&self, serve_mesh_join)

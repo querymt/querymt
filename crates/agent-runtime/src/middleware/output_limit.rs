@@ -168,7 +168,7 @@ impl Middleware for OutputLimitRecoveryMiddleware {
         "OutputLimitRecoveryMiddleware"
     }
 
-    fn supports_restricted_mesh(&self) -> bool {
+    fn supports_restricted_turns(&self) -> bool {
         true
     }
 
