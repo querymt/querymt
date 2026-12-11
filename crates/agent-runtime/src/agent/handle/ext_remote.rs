@@ -54,10 +54,10 @@ impl LocalAgentHandle {
         session_id: &'a str,
         handoff: Option<crate::agent::remote::node_manager::SessionHandoff>,
         window: Option<crate::session::history_window::LoadWindow>,
-        node_manager: Option<super::model_registry::NodeManagerRef>,
+        node_manager: Option<super::remote_session_load::NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<
         'a,
-        Result<super::model_registry::OpenedRemoteSession, Error>,
+        Result<super::remote_session_load::OpenedRemoteSession, Error>,
     > {
         self.open_remote_session(
             session_id,

@@ -200,7 +200,7 @@ impl LocalAgentHandle {
                     let is_peer_alive = mesh.is_peer_alive(&pid);
                     if Self::should_skip_stale_dht_record(scope, is_peer_alive) {
                         let key = format!("peer:{pid}");
-                        self.remote_node_cache.by_label.write().remove(&key);
+                        self.remote_state().node_cache.by_label.write().remove(&key);
                         log::warn!(
                             "list_remote_nodes: skipping stale DHT record for peer {pid} \
                          (is_peer_alive=false, scope=iroh, dht_name='{}')",

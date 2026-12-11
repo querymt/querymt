@@ -4,7 +4,7 @@ impl LocalAgentHandle {
     #[doc(hidden)]
     pub async fn session_reasoning_effort(
         &self,
-        session_ref: &crate::agent::remote::SessionActorRef,
+        session_ref: &std::sync::Arc<dyn crate::extension::SessionEndpoint>,
         session_id: &str,
     ) -> Option<querymt::chat::ReasoningEffort> {
         match session_ref.get_reasoning_effort().await {

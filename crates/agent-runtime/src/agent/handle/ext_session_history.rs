@@ -528,7 +528,7 @@ impl LocalAgentHandle {
         };
         let (connected, deadline) = authorize_before_history_transfer(
             session_id,
-            super::model_registry::remote_transfer_budget(),
+            super::remote_session_load::remote_transfer_budget(),
             authorize,
         )
         .await?;

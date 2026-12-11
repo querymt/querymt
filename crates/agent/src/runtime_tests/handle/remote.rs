@@ -61,7 +61,7 @@ async fn test_remote_node_cache_expires_stale_entries() {
     let f = HandleFixture::new().await;
     let cache_key = "peer:test-peer".to_string();
 
-    f.handle.remote_node_cache.by_label.write().insert(
+    f.handle.remote_node_cache().by_label.write().insert(
         cache_key.clone(),
         CachedNodeEntry::Ready {
             info: crate::agent::remote::NodeInfo {
@@ -82,7 +82,7 @@ async fn test_remote_node_cache_expires_stale_entries() {
     assert!(expired.is_none());
     assert!(
         !f.handle
-            .remote_node_cache
+            .remote_node_cache()
             .by_label
             .read()
             .contains_key(&cache_key)
@@ -132,7 +132,7 @@ async fn test_remote_node_negative_cache_marks_and_expires_unreachable_entries()
     assert!(!f.handle.is_remote_node_temporarily_unreachable(&cache_key));
     assert!(
         !f.handle
-            .remote_node_cache
+            .remote_node_cache()
             .by_label
             .read()
             .contains_key(&cache_key)

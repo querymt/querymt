@@ -2057,6 +2057,8 @@ async fn a_panicking_scheduled_run_emits_scheduled_failed() {
 
     let cycle_run = querymt_agent_core::model::TurnId::new();
     actor
+        .local()
+        .expect("a local session")
         .tell_scheduled_prompt(crate::agent::messages::ScheduledPrompt {
             schedule_public_id: "schedule-1".into(),
             turn_id: cycle_run,

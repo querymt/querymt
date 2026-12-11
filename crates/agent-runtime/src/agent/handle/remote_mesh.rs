@@ -16,6 +16,61 @@ impl LocalAgentHandle {
         self.mesh.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// What the mesh extension keeps about sessions hosted on other nodes.
+    #[cfg(feature = "remote")]
+    pub(crate) fn remote_state(&self) -> &Arc<crate::agent::remote::attachments::RemoteState> {
+        self.feature_state.mesh.remote()
+    }
+
+    /// The snapshot of the attachment of `session_id` (tests).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) async fn test_remote_attachment(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::agent::remote::attachments::RemoteAttachmentSnapshot> {
+        let registry = self.registry.lock().await;
+        self.remote_state()
+            .attachments()
+            .snapshot(&registry, session_id)
+    }
+
+    /// The generation of the attachment of `session_id` (tests).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) async fn test_remote_attachment_id(&self, session_id: &str) -> Option<u64> {
+        let _registry = self.registry.lock().await;
+        self.remote_state().attachments().attachment_id(session_id)
+    }
+
+    /// Takes the attachment of `session_id` out of the registry (tests).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) async fn test_take_remote_attachment(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::agent::remote::attachments::InstalledRemoteAttachment> {
+        let mut registry = self.registry.lock().await;
+        self.remote_state()
+            .attachments()
+            .take(&mut registry, session_id)
+    }
+
+    /// Marks the attachments of `node` unverified (tests).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) async fn test_mark_remote_attachments_unverified(
+        &self,
+        node: Option<&str>,
+    ) -> usize {
+        let registry = self.registry.lock().await;
+        self.remote_state()
+            .attachments()
+            .mark_unverified(&registry, node)
+    }
+
+    /// The cache of node metadata by label.
+    #[cfg(feature = "remote")]
+    pub fn remote_node_cache(&self) -> &Arc<RemoteNodeMetadataCache> {
+        &self.remote_state().node_cache
+    }
+
     /// Activate the mesh by storing the `MeshHandle` returned by remote mesh bootstrap.
     ///
     /// Also propagates into `config.provider` so that sessions created by a
@@ -89,7 +144,8 @@ impl LocalAgentHandle {
         self.registry
             .lock()
             .await
-            .local_session(session_id)
+            .get(session_id)
+            .and_then(|session| session.local())
             .and_then(|session| session.ext::<crate::agent::remote::session_gateway::GatewaySlot>())
             .and_then(|slot| slot.get())
             .map(|gateway| gateway.id())
@@ -172,7 +228,7 @@ impl LocalAgentHandle {
         let mesh = runtime.as_mesh_handle().clone();
         let refs = self.local_mesh_refs(&mesh).await;
         let exports = Arc::clone(self.feature_state.mesh.exports());
-        let gates = self.mesh_join_gates.clone();
+        let gates = self.remote_state().join_gates.clone();
         let scope = scope.clone();
         let label = scope.to_string();
         tokio::spawn(async move {
@@ -264,7 +320,7 @@ impl LocalAgentHandle {
         self.publish_held_mesh_scopes(None).await?;
         let refs = self.local_mesh_refs(&mesh).await;
         let exports = Arc::clone(self.feature_state.mesh.exports());
-        let gates = self.mesh_join_gates.clone();
+        let gates = self.remote_state().join_gates.clone();
         let task_mesh = mesh.clone();
         let task_mesh_id = mesh_id.clone();
         let already_joined = tokio::spawn(async move {
@@ -327,7 +383,7 @@ impl LocalAgentHandle {
         let Some(mesh) = self.mesh() else {
             return Ok(crate::api::MeshLeaveOutcome::default());
         };
-        let gates = self.mesh_join_gates.clone();
+        let gates = self.remote_state().join_gates.clone();
         let mesh_id = mesh_id.to_owned();
         let label = mesh_id.clone();
         tokio::spawn(async move {
@@ -349,7 +405,7 @@ impl LocalAgentHandle {
         if pending.is_empty() {
             return;
         }
-        let gates = self.mesh_join_gates.clone();
+        let gates = self.remote_state().join_gates.clone();
         let mesh = mesh.clone();
         let _ = tokio::spawn(async move {
             for mesh_id in pending {
@@ -443,7 +499,7 @@ impl LocalAgentHandle {
     #[cfg(feature = "remote")]
     #[doc(hidden)]
     pub fn mark_cached_remote_node_unreachable(&self, cache_key: String, ttl: std::time::Duration) {
-        self.remote_node_cache.by_label.write().insert(
+        self.remote_state().node_cache.by_label.write().insert(
             cache_key,
             CachedNodeEntry::Unreachable {
                 expires_at: std::time::Instant::now() + ttl,
@@ -471,7 +527,8 @@ impl LocalAgentHandle {
     ) -> Option<crate::agent::remote::NodeInfo> {
         let now = std::time::Instant::now();
         if let Some(entry) = self
-            .remote_node_cache
+            .remote_state()
+            .node_cache
             .by_label
             .read()
             .get(cache_key)
@@ -495,7 +552,8 @@ impl LocalAgentHandle {
     pub fn is_remote_node_temporarily_unreachable(&self, cache_key: &str) -> bool {
         let now = std::time::Instant::now();
         if let Some(entry) = self
-            .remote_node_cache
+            .remote_state()
+            .node_cache
             .by_label
             .read()
             .get(cache_key)
@@ -514,7 +572,7 @@ impl LocalAgentHandle {
     #[cfg(feature = "remote")]
     fn prune_expired_remote_node_cache_entry(&self, cache_key: &str) {
         let now = std::time::Instant::now();
-        let mut guard = self.remote_node_cache.by_label.write();
+        let mut guard = self.remote_state().node_cache.by_label.write();
         match guard.get(cache_key) {
             Some(CachedNodeEntry::Ready { expires_at, .. }) if *expires_at <= now => {
                 guard.remove(cache_key);
@@ -533,7 +591,7 @@ impl LocalAgentHandle {
         info: crate::agent::remote::NodeInfo,
     ) {
         let ttl = Self::remote_node_cache_ttl();
-        self.remote_node_cache.by_label.write().insert(
+        self.remote_state().node_cache.by_label.write().insert(
             cache_key,
             CachedNodeEntry::Ready {
                 info,
@@ -550,6 +608,7 @@ impl LocalAgentHandle {
     #[cfg(feature = "remote")]
     pub(super) fn ensure_attachment_watch_task(&self, mesh: &crate::agent::remote::MeshHandle) {
         if self
+            .remote_state()
             .attachment_watch_started
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
@@ -559,7 +618,7 @@ impl LocalAgentHandle {
         tokio::spawn(watch_attachments(
             mesh.subscribe_peer_events(),
             Arc::clone(&self.registry),
-            Arc::clone(&self.attachment_watch_started),
+            Arc::clone(self.remote_state()),
         ));
     }
 
@@ -569,7 +628,8 @@ impl LocalAgentHandle {
         mesh: &crate::agent::remote::MeshHandle,
     ) {
         if self
-            .remote_node_cache
+            .remote_state()
+            .node_cache
             .invalidation_task_started
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
@@ -578,7 +638,7 @@ impl LocalAgentHandle {
         }
 
         let mut rx = mesh.subscribe_peer_events();
-        let cache = Arc::clone(&self.remote_node_cache);
+        let cache = Arc::clone(&self.remote_state().node_cache);
         let model_inventory = self.model_inventory().clone();
         tokio::spawn(async move {
             loop {
@@ -750,8 +810,9 @@ async fn forget_left_mesh_peers(
 pub(super) async fn watch_attachments(
     mut rx: tokio::sync::broadcast::Receiver<crate::agent::remote::mesh::PeerEvent>,
     registry: Arc<tokio::sync::Mutex<crate::agent::session_registry::SessionRegistry>>,
-    started: Arc<std::sync::atomic::AtomicBool>,
+    state: Arc<crate::agent::remote::attachments::RemoteState>,
 ) {
+    let started = Arc::clone(&state.attachment_watch_started);
     loop {
         let node = match rx.recv().await {
             Ok(crate::agent::remote::mesh::PeerEvent::Expired(peer_id)) => {
@@ -764,10 +825,12 @@ pub(super) async fn watch_attachments(
                 break;
             }
         };
-        let marked = registry
-            .lock()
-            .await
-            .mark_remote_attachments_unverified(node.as_deref());
+        let marked = {
+            let registry = registry.lock().await;
+            state
+                .attachments()
+                .mark_unverified(&registry, node.as_deref())
+        };
         if marked > 0 {
             tracing::info!(
                 node = node.as_deref().unwrap_or("all"),

@@ -1288,14 +1288,8 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
     );
     assert_eq!(attached["config_options"][0]["id"], "mode");
     assert_eq!(attached["config_options"][0]["currentValue"], "plan");
-    let attachment_id = f
-        .handle
-        .registry
-        .lock()
-        .await
-        .remote_attachment(&created.session_id)
-        .expect("remote attachment")
-        .attachment_id;
+    let attachment_id =
+        installed_attachment_id(&f.handle, &created.session_id, "remote attachment").await;
 
     let resumed = SendAgent::resume_session(
         &f.handle,
@@ -1333,13 +1327,7 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
     assert_eq!(json["configOptions"][0]["id"], "mode");
     assert_eq!(json["configOptions"][0]["currentValue"], "plan");
     assert_eq!(
-        f.handle
-            .registry
-            .lock()
-            .await
-            .remote_attachment(&created.session_id)
-            .expect("attachment after load")
-            .attachment_id,
+        installed_attachment_id(&f.handle, &created.session_id, "attachment after load").await,
         attachment_id
     );
 
@@ -1386,13 +1374,7 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
         Some("review")
     );
     assert_eq!(
-        f.handle
-            .registry
-            .lock()
-            .await
-            .remote_attachment(&created.session_id)
-            .expect("attachment after reload")
-            .attachment_id,
+        installed_attachment_id(&f.handle, &created.session_id, "attachment after reload").await,
         attachment_id
     );
     let reattached = ext_method_json(
@@ -2283,12 +2265,10 @@ async fn owner_and_viewer_with_image_prompts(
         runtime,
     ));
     actor.wait_for_startup().await;
-    viewer
-        .handle
-        .registry
-        .lock()
-        .await
-        .insert(session_id.clone(), actor);
+    viewer.handle.registry.lock().await.insert(
+        session_id.clone(),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor),
+    );
     (owner, viewer, session_id, message_ids)
 }
 
@@ -2662,4 +2642,16 @@ async fn session_fork_of_a_remote_hosted_source_is_forked_by_the_owner() {
     );
     assert_eq!(owner_sessions().await, sessions_before, "no owner fork");
     assert_eq!(bookmarks().await, bookmarks_before, "no viewer bookmark");
+}
+
+/// The generation of the attachment the mesh installed for `session_id`.
+async fn installed_attachment_id(handle: &LocalAgentHandle, session_id: &str, what: &str) -> u64 {
+    handle
+        .ports()
+        .endpoint_resolver()
+        .expect("the mesh resolves endpoints")
+        .installed(handle, session_id)
+        .await
+        .expect(what)
+        .attachment_id
 }

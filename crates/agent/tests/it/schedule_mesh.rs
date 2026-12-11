@@ -117,7 +117,10 @@ async fn spawn_test_node_manager_with_mesh()
     let mut registry = SessionRegistry::new(config.clone());
     // As the agent handle does: sessions the node manager materializes are
     // exported on the mesh when registered, before their handoff is sent.
-    registry.set_mesh(Some(mesh.clone()));
+    querymt_agent_runtime::agent::remote::test_helpers::set_registry_mesh(
+        &mut registry,
+        Some(mesh.clone()),
+    );
     let registry = Arc::new(Mutex::new(registry));
     // The node manager reaches schedules through the scheduler extension's port.
     let schedules = Arc::new(Schedules::from_env(&ExtensionEnv {

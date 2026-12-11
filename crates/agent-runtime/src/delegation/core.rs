@@ -46,7 +46,7 @@ struct DelegationChild {
     target: MemberAgent,
     session_id: String,
     /// The child's actor, to stop its turn when the delegation is cancelled.
-    session: crate::agent::remote::SessionActorRef,
+    session: std::sync::Arc<dyn crate::extension::SessionEndpoint>,
     /// The root that owns the delegation. Weak: a running delegation must not
     /// keep an abandoned runtime alive.
     root: std::sync::Weak<crate::agent::LocalAgentHandle>,
@@ -1150,7 +1150,7 @@ struct DelegationFailureContext<'a> {
 async fn teardown_failed_delegate_session(
     target: &MemberAgent,
     child_session_id: &str,
-    session_ref: &crate::agent::remote::SessionActorRef,
+    session_ref: &std::sync::Arc<dyn crate::extension::SessionEndpoint>,
     bridge_connection_id: Option<&Arc<str>>,
 ) {
     if let (Some(target), Some(connection_id)) = (target.as_local(), bridge_connection_id) {
@@ -2568,7 +2568,11 @@ async fn execute_delegation_inner_unboxed(
     };
 
     let prompt_result = match prompt_or_stop(
-        session_ref.prompt_with_authority(prompt_req, authority),
+        crate::agent::local_endpoint::prompt_with_authority(
+            session_ref.as_ref(),
+            prompt_req,
+            authority,
+        ),
         stop,
     )
     .await
@@ -3137,7 +3141,13 @@ impl DelegateRoute {
 /// done.
 async fn spawn_workspace_session(
     session: WorkspaceSession,
-) -> Result<(String, crate::agent::remote::SessionActorRef), crate::acp::protocol::Error> {
+) -> Result<
+    (
+        String,
+        std::sync::Arc<dyn crate::extension::SessionEndpoint>,
+    ),
+    crate::acp::protocol::Error,
+> {
     // Taken before the spawn, with no await between them: a terminal step that
     // finds the lock free knows no creation is under way.
     let creating = Arc::clone(&session.progress.creation).lock_owned().await;

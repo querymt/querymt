@@ -12,7 +12,6 @@ use crate::acp::protocol::{
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::{AgentMode, ClientState};
 use crate::agent::handle::*;
-use crate::agent::remote::SessionActorRef;
 use crate::agent::session_materializer::{PreparedSessionResult, SessionMaterializer};
 use crate::agent::session_registry::SessionRegistry;
 use crate::event_fanout::EventFanout;
@@ -362,11 +361,10 @@ async fn register_bound_test_session(f: &HandleFixture, session_id: &str, profil
     );
     let actor_ref = SessionActor::spawn(actor);
     actor_ref.wait_for_startup().await;
-    profile_handle
-        .registry
-        .lock()
-        .await
-        .insert(session_id.to_string(), actor_ref);
+    profile_handle.registry.lock().await.insert(
+        session_id.to_string(),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref),
+    );
 }
 
 async fn register_test_session(f: &HandleFixture, session_id: &str) {
@@ -381,11 +379,10 @@ async fn register_test_session(f: &HandleFixture, session_id: &str) {
     );
     let actor_ref = SessionActor::spawn(actor);
     actor_ref.wait_for_startup().await;
-    f.handle
-        .registry
-        .lock()
-        .await
-        .insert(session_id.to_string(), actor_ref);
+    f.handle.registry.lock().await.insert(
+        session_id.to_string(),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref),
+    );
 }
 
 async fn profile_config_options(

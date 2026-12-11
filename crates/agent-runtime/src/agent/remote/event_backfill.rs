@@ -24,7 +24,7 @@ use crate::session::remote_sync::{Claim, EpochCheck, RemoteSyncState, SyncGuard}
 use querymt_agent_core::events::{AgentEventKind, EventOrigin};
 use querymt_agent_services::event_sink::EventSink;
 
-use super::actor_ref::SessionActorRef;
+use crate::extension::SessionEndpoint;
 
 /// Fetch durable events the live relay missed (a gap in the host's
 /// `session_seq`) from the host and persist/publish them in host order.
@@ -45,7 +45,7 @@ use super::actor_ref::SessionActorRef;
 /// Returns the highest source sequence now persisted.
 pub(crate) async fn recover_source_gap(
     event_sink: &EventSink,
-    session_ref: &SessionActorRef,
+    session_ref: &Arc<dyn SessionEndpoint>,
     state: &Arc<RemoteSyncState>,
     peer_label: &str,
     after_source_seq: i64,
@@ -195,7 +195,7 @@ struct Applied {
 #[derive(Clone)]
 pub(crate) struct RemoteSync {
     sink: Arc<EventSink>,
-    session_ref: SessionActorRef,
+    session_ref: Arc<dyn SessionEndpoint>,
     session_id: String,
     node_id: String,
     peer_label: String,
@@ -206,7 +206,7 @@ pub(crate) struct RemoteSync {
 impl RemoteSync {
     pub(crate) fn new(
         sink: Arc<EventSink>,
-        session_ref: SessionActorRef,
+        session_ref: Arc<dyn SessionEndpoint>,
         session_id: &str,
         node_id: &str,
         peer_label: &str,
@@ -221,7 +221,7 @@ impl RemoteSync {
     pub(crate) fn with_state(
         sink: Arc<EventSink>,
         state: Arc<RemoteSyncState>,
-        session_ref: SessionActorRef,
+        session_ref: Arc<dyn SessionEndpoint>,
         peer_label: &str,
     ) -> Self {
         let session_id = state.session_id();

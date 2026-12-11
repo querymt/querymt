@@ -1,4 +1,3 @@
-use super::SessionActorRef;
 use crate::agent::messages;
 use crate::error::AgentError;
 use agent_client_protocol::ErrorCode;
@@ -17,7 +16,7 @@ fn local_prompt_handler_error_preserves_structured_provider_data() {
         }),
     });
 
-    let acp = SessionActorRef::map_local_prompt_send_error(error);
+    let acp = crate::agent::local_endpoint::map_local_prompt_send_error(error);
 
     assert_eq!(acp.code, ErrorCode::new(-32010));
     assert_eq!(
@@ -41,7 +40,7 @@ fn local_prompt_handler_error_preserves_structured_provider_data() {
 fn local_prompt_transport_error_remains_internal() {
     let error = kameo::error::SendError::<messages::Prompt, AgentError>::ActorStopped;
 
-    let acp = SessionActorRef::map_local_prompt_send_error(error);
+    let acp = crate::agent::local_endpoint::map_local_prompt_send_error(error);
 
     assert_eq!(acp.code, ErrorCode::INTERNAL_ERROR);
     assert!(acp.message.contains("actor stopped"));
@@ -49,7 +48,6 @@ fn local_prompt_transport_error_remains_internal() {
 
 #[cfg(feature = "remote")]
 mod remote_paths {
-    use super::SessionActorRef;
     use crate::agent::remote::RemoteSession;
     use crate::agent::{
         core::{AgentMode, McpToolState, SessionRuntime},
@@ -60,6 +58,7 @@ mod remote_paths {
         },
         session_actor::SessionActor,
     };
+    use crate::extension::SessionEndpoint;
     use kameo::{
         actor::{ActorId, ActorRef, Spawn},
         remote::{
@@ -155,7 +154,11 @@ mod remote_paths {
             .expect("session registered");
         mesh.deregister_actor(&dht_name);
         let reference = crate::agent::remote::test_helpers::fixtures::with_test_mesh(
-            SessionActorRef::remote(actor, dht_name.clone(), session_id.clone()),
+            std::sync::Arc::new(crate::agent::remote::RemoteSession::new(
+                actor,
+                dht_name.clone(),
+                session_id.clone(),
+            )),
         )
         .await;
         assert!(reference.is_remote());
@@ -193,7 +196,7 @@ mod remote_paths {
             Err(FileProxyError::ReadError(_))
         ));
 
-        SessionActorRef::from(local)
+        crate::agent::local_endpoint::test_endpoint(local)
             .shutdown_with_timeout(TIMEOUT, TIMEOUT)
             .await
             .expect("owner stops the session");
@@ -214,11 +217,11 @@ mod remote_paths {
         let mesh = get_test_mesh().await;
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
-        let local = SessionActorRef::from(workspace_session(&fixture, &workspace).await);
-        let SessionActorRef::Local(actor) = &local else {
-            unreachable!()
-        };
-        let reference = SessionActorRef::Remote(RemoteSession {
+        let local = crate::agent::local_endpoint::test_endpoint(
+            workspace_session(&fixture, &workspace).await,
+        );
+        let actor = local.local().expect("a local session").actor();
+        let reference = std::sync::Arc::new(RemoteSession {
             actor_ref: serve_session(mesh, actor, SESSION_ID)
                 .into_remote_ref()
                 .await,
@@ -236,13 +239,13 @@ mod remote_paths {
         let authority =
             PeerTurn::test_authority(querymt_remote::peer_access::PeerGrant::Full, store);
         let session_id = actor.id().to_string();
-        let error = reference
-            .prompt_with_authority(
-                crate::acp::protocol::PromptRequest::new(session_id, vec![]),
-                &authority,
-            )
-            .await
-            .unwrap_err();
+        let error = crate::agent::local_endpoint::prompt_with_authority(
+            reference.as_ref(),
+            crate::acp::protocol::PromptRequest::new(session_id, vec![]),
+            &authority,
+        )
+        .await
+        .unwrap_err();
         let expected: crate::acp::protocol::Error = AgentError::MeshAccessDenied.into();
         assert_eq!(error.code, expected.code);
         local.shutdown_with_timeout(TIMEOUT, TIMEOUT).await.unwrap();
@@ -256,12 +259,10 @@ mod remote_paths {
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
         let (actor, session_id) = workspace_session_with_id(&fixture, &workspace).await;
-        let local = SessionActorRef::from(actor);
-        let SessionActorRef::Local(actor) = &local else {
-            unreachable!()
-        };
+        let local = crate::agent::local_endpoint::test_endpoint(actor);
+        let actor = local.local().expect("a local session").actor();
         let node_id = mesh.peer_id().to_string();
-        let reference = SessionActorRef::Remote(RemoteSession {
+        let reference = std::sync::Arc::new(RemoteSession {
             actor_ref: serve_session(mesh, actor, &session_id)
                 .into_remote_ref()
                 .await,
@@ -445,7 +446,7 @@ mod remote_paths {
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
         let actor = workspace_session(&fixture, &workspace).await;
-        let local = SessionActorRef::from(actor.clone());
+        let local = crate::agent::local_endpoint::test_endpoint(actor.clone());
         let index = local.get_file_index().await.unwrap();
         assert!(
             index.files.iter().any(|entry| entry.path == ".local-note"),

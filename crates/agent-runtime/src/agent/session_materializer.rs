@@ -24,12 +24,12 @@ use crate::acp::protocol::{
 };
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::SessionRuntime;
-use crate::agent::remote::SessionActorRef;
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_mcp::{
     ConnectedMcpPeer, SessionMaterializationKind, SessionMcpAttachmentContext,
 };
 use crate::agent::session_registry::{SessionMaterialization, SessionRegistry};
+use crate::extension::SessionEndpoint;
 use crate::worktree::{WorkspaceBinding, WorkspaceService};
 use kameo::actor::{ActorRef, Spawn};
 use querymt_agent_core::events::AgentEventKind;
@@ -108,7 +108,7 @@ pub struct PreparedSession {
 
 pub enum PreparedSessionResult {
     Prepared(PreparedSession),
-    AlreadyRegistered(SessionActorRef),
+    AlreadyRegistered(Arc<dyn SessionEndpoint>),
 }
 
 /// A validated fork isolation plan, resolved entirely BEFORE any

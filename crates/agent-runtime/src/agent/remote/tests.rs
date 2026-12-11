@@ -1,5 +1,5 @@
 #![cfg_attr(not(test), allow(unused_imports, dead_code))]
-//! Tests for remote session support: SessionActorRef, SessionRegistry,
+//! Tests for remote session support: Arc<dyn SessionEndpoint>, SessionRegistry,
 //! RemoteNodeManager, EventRelayActor, and EventForwarder.
 //!
 //! These tests exercise the local-variant code paths end-to-end without
@@ -10,9 +10,9 @@
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::{AgentMode, SessionRuntime};
-use crate::agent::remote::SessionActorRef;
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_registry::SessionRegistry;
+use crate::extension::SessionEndpoint;
 #[cfg(feature = "remote")]
 use crate::session::backend::StorageBackend;
 use crate::session::sqlite_storage::SqliteStorage;
@@ -67,7 +67,16 @@ pub async fn test_agent_config() -> (Arc<AgentConfig>, TempDir) {
 async fn spawn_test_session_with_id(
     config: Arc<AgentConfig>,
     session_id: &str,
-) -> (SessionActorRef, String) {
+) -> (Arc<dyn SessionEndpoint>, String) {
+    let (actor, id) = spawn_test_actor_with_id(config, session_id).await;
+    (crate::agent::local_endpoint::test_endpoint(actor), id)
+}
+
+/// Persist and spawn a `SessionActor` with default runtime.
+async fn spawn_test_actor_with_id(
+    config: Arc<AgentConfig>,
+    session_id: &str,
+) -> (kameo::actor::ActorRef<SessionActor>, String) {
     let store = config.provider.history_store();
     let session = store
         .create_session(Some(session_id.to_string()), None, None, None)
@@ -90,15 +99,18 @@ async fn spawn_test_session_with_id(
     let actor = SessionActor::new(config, public_id.clone(), runtime);
     let actor_ref = SessionActor::spawn(actor);
     actor_ref.wait_for_startup().await;
-    (SessionActorRef::Local(actor_ref), public_id)
+    (actor_ref, public_id)
 }
 
-async fn spawn_test_session(config: Arc<AgentConfig>, session_id: &str) -> SessionActorRef {
+async fn spawn_test_session(
+    config: Arc<AgentConfig>,
+    session_id: &str,
+) -> Arc<dyn SessionEndpoint> {
     spawn_test_session_with_id(config, session_id).await.0
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-//  SessionActorRef — Local variant
+//  Arc<dyn SessionEndpoint> — Local variant
 // ═══════════════════════════════════════════════════════════════════════════
 
 #[tokio::test]
@@ -189,11 +201,9 @@ async fn test_local_ref_mode_model_bindings_are_session_scoped() {
         HashMap::new(),
         crate::agent::core::McpToolState::empty(),
     );
-    let resumed = SessionActorRef::Local(SessionActor::spawn(SessionActor::new(
-        config,
-        first_session_id,
-        runtime,
-    )));
+    let resumed = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(
+        SessionActor::new(config, first_session_id, runtime),
+    ));
 
     let resumed_plan = resumed
         .get_session_control()
@@ -244,7 +254,7 @@ async fn stale_actor_rebases_mode_after_revision_conflict() {
         .expect("initialize control state");
     assert_eq!(initial.revision, 1);
 
-    let stale = SessionActorRef::Local(SessionActor::spawn(
+    let stale = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(
         SessionActor::new(
             config.clone(),
             session_id.clone(),
@@ -291,7 +301,7 @@ async fn stale_actor_rebases_model_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = SessionActorRef::Local(SessionActor::spawn(
+    let stale = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(
         SessionActor::new(
             config,
             session_id,
@@ -336,7 +346,7 @@ async fn stale_actor_rebases_reasoning_effort_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = SessionActorRef::Local(SessionActor::spawn(
+    let stale = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(
         SessionActor::new(
             config.clone(),
             session_id.clone(),
@@ -384,7 +394,7 @@ async fn stale_actor_rebases_llm_config_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = SessionActorRef::Local(SessionActor::spawn(
+    let stale = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(
         SessionActor::new(
             config.clone(),
             session_id.clone(),
@@ -448,7 +458,7 @@ async fn stale_actor_keeps_explicit_llm_config_effort_after_revision_conflict() 
         .await
         .expect("initialize control state");
 
-    let stale = SessionActorRef::Local(SessionActor::spawn(
+    let stale = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(
         SessionActor::new(
             config.clone(),
             session_id.clone(),
@@ -1070,7 +1080,7 @@ mod node_manager_tests {
         let mut registry = SessionRegistry::new(config.clone());
         // As the agent handle does: sessions the node manager materializes are
         // exported on the mesh when registered, before their handoff is sent.
-        registry.set_mesh(Some(mesh.clone()));
+        crate::agent::remote::test_helpers::set_registry_mesh(&mut registry, Some(mesh.clone()));
         let registry = Arc::new(Mutex::new(registry));
         let nm = RemoteNodeManager::new(
             config.clone(),
@@ -1551,11 +1561,7 @@ mod node_manager_tests {
             .replace_grant(&key, initial.revision, PeerGrant::Full)
             .await
             .unwrap();
-        let (SessionActorRef::Local(session), _) =
-            spawn_test_session_with_id(config, session_id).await
-        else {
-            panic!("expected local fixture");
-        };
+        let (session, _) = spawn_test_actor_with_id(config, session_id).await;
         crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, session_id);
         (mesh, session, peer, dir)
     }
@@ -1601,7 +1607,7 @@ mod node_manager_tests {
                 .await,
         );
         // The refusal runs no handler: the actor saw no message at all.
-        let status = SessionActorRef::Local(session.clone())
+        let status = crate::agent::local_endpoint::test_endpoint(session.clone())
             .get_runtime_status()
             .await
             .unwrap();
@@ -1618,7 +1624,7 @@ mod node_manager_tests {
 
         let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
-        let local = SessionActorRef::Local(session.clone());
+        let local = crate::agent::local_endpoint::test_endpoint(session.clone());
         let before = local.get_mode().await.unwrap();
         assert_ne!(before, AgentMode::Plan);
         not_delivered_actor_not_running(
@@ -1996,7 +2002,10 @@ mod node_manager_tests {
             "{response:?}"
         );
         assert_eq!(
-            SessionActorRef::Local(session).get_mode().await.unwrap(),
+            crate::agent::local_endpoint::test_endpoint(session)
+                .get_mode()
+                .await
+                .unwrap(),
             AgentMode::Plan
         );
     }
@@ -2050,7 +2059,7 @@ mod node_manager_tests {
 
         let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
-        let local = SessionActorRef::Local(session.clone());
+        let local = crate::agent::local_endpoint::test_endpoint(session.clone());
         let before = local.get_mode().await.unwrap();
         // The bare message, without the session id the owner requires.
         let legacy = || SwarmRequest::Ask {
@@ -2102,13 +2111,9 @@ mod node_manager_tests {
             )
             .await
             .unwrap();
-        let (SessionActorRef::Local(session), id) =
-            spawn_test_session_with_id(config.clone(), "stopped-owner-actor").await
-        else {
-            panic!("expected local fixture");
-        };
+        let (session, id) = spawn_test_actor_with_id(config.clone(), "stopped-owner-actor").await;
         crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
-        let holder = SessionActorRef::Remote(crate::agent::remote::actor_ref::RemoteSession {
+        let holder = std::sync::Arc::new(crate::agent::remote::actor_ref::RemoteSession {
             actor_ref: crate::agent::remote::test_helpers::fixtures::gateway_ref(&session).await,
             peer_label: "owner".into(),
             remote_node_id: Some(peer.to_string()),
@@ -2177,23 +2182,18 @@ mod node_manager_tests {
                 .replace_grant(&key, initial.revision, grant.clone())
                 .await
                 .unwrap();
-            let (SessionActorRef::Local(session), id) =
-                spawn_test_session_with_id(owner.clone(), name).await
-            else {
-                panic!("expected local fixture");
-            };
+            let (session, id) = spawn_test_actor_with_id(owner.clone(), name).await;
             crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
             let (viewer_config, viewer_dir) = test_agent_config().await;
             let viewer = crate::agent::handle::LocalAgentHandle::from_config(viewer_config);
-            let session_ref =
-                SessionActorRef::Remote(crate::agent::remote::actor_ref::RemoteSession {
-                    actor_ref: crate::agent::remote::test_helpers::fixtures::gateway_ref(&session)
-                        .await,
-                    peer_label: "owner".into(),
-                    remote_node_id: Some(peer.to_string()),
-                    mesh: Some(Arc::new(mesh.clone())),
-                    session_id: id.clone(),
-                });
+            let session_ref = std::sync::Arc::new(crate::agent::remote::actor_ref::RemoteSession {
+                actor_ref: crate::agent::remote::test_helpers::fixtures::gateway_ref(&session)
+                    .await,
+                peer_label: "owner".into(),
+                remote_node_id: Some(peer.to_string()),
+                mesh: Some(Arc::new(mesh.clone())),
+                session_id: id.clone(),
+            });
             let connected = ConnectedRemoteSession {
                 session_ref,
                 attachment_id: 1,
@@ -2410,11 +2410,7 @@ mod node_manager_tests {
                     .replace_grant(&key, initial.revision, grant)
                     .await
                     .unwrap();
-                let (SessionActorRef::Local(session), id) =
-                    spawn_test_session_with_id(config.clone(), id).await
-                else {
-                    panic!("expected local fixture");
-                };
+                let (session, id) = spawn_test_actor_with_id(config.clone(), id).await;
                 serve_session_with_events(
                     &mesh,
                     &session,
@@ -2429,7 +2425,7 @@ mod node_manager_tests {
                         Some(peer.to_string()),
                         None,
                     )
-                    .with_gap_source(SessionActorRef::Local(session.clone())),
+                    .with_gap_source(crate::agent::local_endpoint::test_endpoint(session.clone())),
                 );
                 register_session_relay(mesh.inbound_router(), &relay, peer, &id);
                 let relay_ref = relay.clone().into_remote_ref().await;
@@ -3042,23 +3038,8 @@ mod node_manager_tests {
             let session_ref = spawn_test_session(config.clone(), "test-events-1").await;
             // A local session has no relay subscription: its events are on this
             // node's fanout already. The gateway of the owner serves peers.
-            let relay = EventRelayActor::spawn(EventRelayActor::new(
-                config.event_sink.clone(),
-                "test-events-1".into(),
-                "viewer".into(),
-                None,
-                None,
-            ));
-            let relay_ref = relay.clone().into_remote_ref().await;
-            session_ref
-                .subscribe_events_direct(42, relay_ref, "event_relay::test-events-1::local".into())
-                .await
-                .expect_err("a local session is not subscribed through a relay");
-            session_ref
-                .unsubscribe_events(42, "event_relay::test-events-1::local".to_string())
-                .await
-                .expect("unsubscribe_events");
-            relay.kill();
+            assert!(!session_ref.is_remote());
+            assert!(session_ref.local().is_some());
         }
 
         #[tokio::test]
@@ -3094,11 +3075,8 @@ mod node_manager_tests {
                 .replace_grant(&key, initial.revision, grant.clone())
                 .await
                 .unwrap();
-            let (SessionActorRef::Local(session), id) =
-                spawn_test_session_with_id(config.clone(), "revision-bound-relay").await
-            else {
-                panic!("expected local fixture");
-            };
+            let (session, id) =
+                spawn_test_actor_with_id(config.clone(), "revision-bound-relay").await;
             crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
                 &owner_mesh,
                 &session,
@@ -3114,7 +3092,7 @@ mod node_manager_tests {
                     Some(peer.to_string()),
                     None,
                 )
-                .with_gap_source(SessionActorRef::Local(session.clone())),
+                .with_gap_source(crate::agent::local_endpoint::test_endpoint(session.clone())),
             );
             register_session_relay(ingress, &relay, peer, &id);
             let relay_ref = relay.into_remote_ref().await;
@@ -3664,11 +3642,7 @@ mod node_manager_tests {
         let router = mesh.inbound_router();
         let (manager, _, _manager_dir) = spawn_test_node_manager_no_mesh().await;
         RemoteNodeManager::register_guarded_discovery(router, mesh.quota_store().clone(), &manager);
-        let (SessionActorRef::Local(session), id) =
-            spawn_test_session_with_id(config, "route-coverage").await
-        else {
-            panic!("expected local fixture");
-        };
+        let (session, id) = spawn_test_actor_with_id(config, "route-coverage").await;
         crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
 
         for (actor, actor_id, expected) in [
@@ -3978,16 +3952,14 @@ mod node_manager_tests {
             .get(&created.session_id)
             .unwrap()
             .clone();
-        assert!(
-            matches!(session, crate::agent::SessionActorRef::Local(_)),
-            "expected a local owner actor"
-        );
+        assert!(session.local().is_some(), "expected a local owner actor");
         // The registry exported the session: its gateway is what a peer addresses.
         let gateway = handle
             .registry
             .lock()
             .await
-            .local_session(&created.session_id)
+            .get(&created.session_id)
+            .and_then(|session| session.local())
             .and_then(|local| local.ext::<crate::agent::remote::session_gateway::GatewaySlot>())
             .and_then(|slot| slot.get())
             .expect("the exported session has a gateway");
@@ -4728,11 +4700,7 @@ mod node_manager_tests {
             )
             .await
             .unwrap();
-        let (SessionActorRef::Local(session), id) =
-            spawn_test_session_with_id(config, "peer-model-selection").await
-        else {
-            panic!("expected local fixture");
-        };
+        let (session, id) = spawn_test_actor_with_id(config, "peer-model-selection").await;
         crate::agent::remote::test_helpers::fixtures::serve_session(&mesh, &session, &id);
         let select = |node: Option<String>| {
             session_ask_for(
@@ -5363,11 +5331,11 @@ mod node_manager_tests {
         };
 
         let paged = crate::agent::remote::test_helpers::fixtures::with_test_mesh(
-            crate::agent::remote::SessionActorRef::remote(
+            std::sync::Arc::new(crate::agent::remote::RemoteSession::new(
                 session_ref,
                 "test-peer".into(),
                 resp.session_id.clone(),
-            ),
+            )),
         )
         .await
         .get_event_stream()
@@ -5536,13 +5504,13 @@ mod node_manager_tests {
             SessionHandoff::NoAttachPath => panic!("expected attachable handoff in mesh test"),
         };
         assert!(
-            crate::agent::remote::test_helpers::fixtures::with_test_mesh(
-                crate::agent::remote::SessionActorRef::remote(
+            crate::agent::remote::test_helpers::fixtures::with_test_mesh(std::sync::Arc::new(
+                crate::agent::remote::RemoteSession::new(
                     session_ref,
                     "test-peer".into(),
                     resp.session_id.clone(),
                 )
-            )
+            ))
             .await
             .get_mode()
             .await
@@ -5562,7 +5530,7 @@ mod node_manager_tests {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-//  SessionActorRef identification edge cases
+//  Arc<dyn SessionEndpoint> identification edge cases
 // ═══════════════════════════════════════════════════════════════════════════
 
 #[tokio::test]
@@ -5578,7 +5546,8 @@ async fn test_from_actor_ref_into_local() {
     actor_ref.wait_for_startup().await;
 
     // Test the From<ActorRef<SessionActor>> conversion
-    let session_ref: SessionActorRef = actor_ref.into();
+    let session_ref: Arc<dyn SessionEndpoint> =
+        crate::agent::local_endpoint::test_endpoint(actor_ref);
     assert!(!session_ref.is_remote());
     assert_eq!(session_ref.node_label(), "local");
 }
@@ -5596,7 +5565,7 @@ async fn test_session_actor_ref_clone() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-//  SessionRegistry — interaction with SessionActorRef
+//  SessionRegistry — interaction with Arc<dyn SessionEndpoint>
 // ═══════════════════════════════════════════════════════════════════════════
 
 #[tokio::test]
@@ -5629,8 +5598,10 @@ async fn test_registry_insert_via_actor_ref() {
     actor_ref.wait_for_startup().await;
 
     let mut registry = SessionRegistry::new(config);
-    // insert() accepts `impl Into<SessionActorRef>`, including bare ActorRef
-    registry.insert("raw-actor".to_string(), actor_ref);
+    registry.insert(
+        "raw-actor".to_string(),
+        crate::agent::local_endpoint::test_endpoint(actor_ref),
+    );
 
     let stored = registry.get("raw-actor").expect("should exist");
     assert!(!stored.is_remote());

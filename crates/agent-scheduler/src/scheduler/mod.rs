@@ -1213,7 +1213,7 @@ impl SchedulerActor {
         // terminal event of the cycle (its run's, or the timeout's) names it.
         let turn_id = querymt_agent_core::model::TurnId::new();
 
-        // Look up SessionActorRef from registry
+        // Look up the session's endpoint in the registry
         let session_actor_ref = {
             let registry = self.session_registry.lock().await;
             registry.get(&schedule.session_public_id).cloned()
@@ -1277,7 +1277,20 @@ impl SchedulerActor {
             origin: schedule.config.origin.clone(),
         };
 
-        match actor_ref.tell_scheduled_prompt(scheduled_prompt).await {
+        // A scheduled prompt fires into a session of this node only.
+        let sent = match actor_ref.local() {
+            Some(session) => session.tell_scheduled_prompt(scheduled_prompt).await,
+            None => {
+                warn!(
+                    "SchedulerActor: schedule {} names session {}, which another node hosts",
+                    schedule_public_id, schedule.session_public_id
+                );
+                Err(querymt_agent_runtime::error::AgentError::Internal(
+                    "ScheduledPrompt cannot be sent to remote sessions".to_string(),
+                ))
+            }
+        };
+        match sent {
             Ok(()) => {
                 self.metrics.fires_total += 1;
                 info!(
@@ -2114,11 +2127,19 @@ fn event_kind_name(kind: &AgentEventKind) -> String {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    use querymt_agent_runtime::agent::LocalAgentHandle;
+    use querymt_agent_runtime::error::AgentError;
+    use querymt_agent_runtime::extension::{
+        ConnectedRemoteSession, InstalledEndpoint, NewRemoteSchedule, RemoteSessionConnectError,
+        SessionEndpoint,
+    };
+    use querymt_agent_runtime::session::store::RemoteSessionBookmark;
 
     /// A resolver whose mesh is never active, with no change to report. The
     /// kernel's own resolver is the mesh's; the scheduler does not know it.
     struct NoMesh;
 
+    #[async_trait::async_trait]
     impl EndpointResolver for NoMesh {
         fn mesh_active(&self) -> bool {
             false
@@ -2126,6 +2147,92 @@ mod unit_tests {
 
         fn mesh_changes(&self) -> BoxStream<'static, bool> {
             futures_util::stream::pending().boxed()
+        }
+
+        fn local_node_id(&self) -> Option<String> {
+            None
+        }
+
+        async fn installed(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+        ) -> Option<InstalledEndpoint> {
+            None
+        }
+
+        async fn connect_for_operation(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            node_id: &str,
+        ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
+            Err(RemoteSessionConnectError::MeshUnavailable {
+                node_id: node_id.to_string(),
+            })
+        }
+
+        async fn replace_failed(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            _attachment_id: u64,
+            node_id: Option<&str>,
+            _windowed: bool,
+            _deadline: Option<tokio::time::Instant>,
+        ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
+            Err(RemoteSessionConnectError::MeshUnavailable {
+                node_id: node_id.unwrap_or_default().to_string(),
+            })
+        }
+
+        async fn reattach_from_bookmark(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _bookmark: &RemoteSessionBookmark,
+        ) -> Result<Arc<dyn SessionEndpoint>, AgentError> {
+            Err(AgentError::Internal("no mesh".to_string()))
+        }
+
+        async fn load_remote_session(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _session_id: &str,
+            _bookmark: RemoteSessionBookmark,
+            _window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        ) -> Result<
+            querymt_agent_runtime::acp::protocol::LoadSessionResponse,
+            agent_client_protocol::Error,
+        > {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
+        }
+
+        async fn create_remote_schedule(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _request: NewRemoteSchedule,
+        ) -> Result<String, agent_client_protocol::Error> {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
+        }
+
+        async fn remote_schedules(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _session_id: Option<String>,
+        ) -> Result<Vec<Schedule>, agent_client_protocol::Error> {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
+        }
+
+        async fn apply_remote_schedule(
+            &self,
+            _runtime: &LocalAgentHandle,
+            _node_id: &str,
+            _schedule_public_id: String,
+            _action: ScheduleAction,
+        ) -> Result<(), agent_client_protocol::Error> {
+            Err(agent_client_protocol::Error::internal_error().data("no mesh"))
         }
     }
 

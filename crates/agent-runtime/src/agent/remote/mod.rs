@@ -1,19 +1,14 @@
-//! Remote actor support for cross-machine session management.
-//!
-//! This module provides `SessionActorRef`, a location-transparent handle to a
-//! `SessionActor` that works identically whether the actor is local or on a
-//! remote machine in the kameo mesh.
-//!
-//! ## Feature gating
-//!
-//! The `Remote` variant of `SessionActorRef` and all libp2p/mesh functionality
-//! are gated behind the `remote` cargo feature. Without it, only the `Local`
-//! variant exists, and this module simply re-exports a thin wrapper around
-//! `ActorRef<SessionActor>`.
+//! The mesh: remote sessions (`RemoteSession`, a `SessionEndpoint` over the
+//! wire messages), the session gateway that serves local sessions to peers,
+//! and the mesh's other services. All of it is gated behind the `remote`
+//! cargo feature.
 
+#[cfg(feature = "remote")]
 pub mod actor_ref;
 #[cfg(feature = "remote")]
 pub(crate) mod admission;
+#[cfg(feature = "remote")]
+pub(crate) mod attachments;
 pub mod dht_name;
 #[cfg(feature = "remote")]
 pub(crate) mod endpoints;
@@ -80,6 +75,9 @@ pub mod tests;
 #[cfg(test)]
 mod actor_ref_tests;
 
+#[cfg(all(test, feature = "remote"))]
+mod session_operation;
+
 // ── Test modules (remote feature) ────────────────────────────────────────────
 
 #[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
@@ -112,7 +110,6 @@ mod provider_host_responsiveness_tests;
 
 #[cfg(feature = "remote")]
 pub use actor_ref::RemoteSession;
-pub use actor_ref::SessionActorRef;
 #[cfg(feature = "remote")]
 pub use cached_transport::{CachedDynMeshTransport, CachedMeshTransport};
 pub use event_forwarder::EventForwarder;

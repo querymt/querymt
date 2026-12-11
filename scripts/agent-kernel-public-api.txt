@@ -374,6 +374,10 @@ agent/handle/session_control.rs: fn impl LocalAgentHandle::terminate_for_delete
 agent/handle/session_control.rs: fn impl LocalAgentHandle::unload_session_if_idle
 agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::get_session_lifecycle_unloaded
 agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::patch_session_lifecycle_unloaded
+agent/local_endpoint.rs: fn impl LocalSession::runtime
+agent/local_endpoint.rs: fn impl LocalSession::tell_scheduled_prompt
+agent/local_endpoint.rs: fn impl LocalSession::tool_inventory
+agent/local_endpoint.rs: fn test_endpoint
 agent/local_session.rs: enum LocalCallError
 agent/local_session.rs: enum UnknownOutcome
 agent/local_session.rs: field struct CallTimeouts::mailbox
@@ -613,15 +617,6 @@ agent/session_mcp.rs: struct ConnectedMcpPeer
 agent/session_mcp.rs: struct NoopSessionMcpAttachmentSource
 agent/session_mcp.rs: struct SessionMcpAttachmentContext
 agent/session_mcp.rs: trait SessionMcpAttachmentSource
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::attachment_id
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::matched_scope
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::node_id
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::outages
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::peer_label
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::relay_dht_name
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::remote_actor_id
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::session_ref
-agent/session_registry.rs: field struct RemoteAttachmentSnapshot::unverified
 agent/session_registry.rs: field struct SessionMaterialization::actor_ref
 agent/session_registry.rs: field struct SessionMaterialization::runtime
 agent/session_registry.rs: field struct SessionRegistry::config
@@ -636,14 +631,10 @@ agent/session_registry.rs: fn impl SessionRegistry::list_sessions
 agent/session_registry.rs: fn impl SessionRegistry::local_actor_ref
 agent/session_registry.rs: fn impl SessionRegistry::new
 agent/session_registry.rs: fn impl SessionRegistry::register_prepared_session
-agent/session_registry.rs: fn impl SessionRegistry::remote_attachment
-agent/session_registry.rs: fn impl SessionRegistry::remote_attachment_id
 agent/session_registry.rs: fn impl SessionRegistry::remote_sessions
 agent/session_registry.rs: fn impl SessionRegistry::remove
 agent/session_registry.rs: fn impl SessionRegistry::session_ids
-agent/session_registry.rs: fn impl SessionRegistry::set_mesh
 agent/session_registry.rs: fn mode_state
-agent/session_registry.rs: struct RemoteAttachmentSnapshot
 agent/session_registry.rs: struct SessionMaterialization
 agent/session_registry.rs: struct SessionRegistry
 agent/snapshots.rs: enum SnapshotState
@@ -877,8 +868,41 @@ extension/contract.rs: fn trait Extension::start
 extension/contract.rs: fn trait Extension::stop
 extension/contract.rs: trait Extension
 extension/contract.rs: type WeakAgentRuntime
+extension/endpoint_connect.rs: enum RemoteConnectOutcome
+extension/endpoint_connect.rs: enum RemoteSessionConnectError
+extension/endpoint_connect.rs: field struct ConnectedRemoteSession::attachment_id
+extension/endpoint_connect.rs: field struct ConnectedRemoteSession::bookmark
+extension/endpoint_connect.rs: field struct ConnectedRemoteSession::outcome
+extension/endpoint_connect.rs: field struct ConnectedRemoteSession::session_ref
+extension/endpoint_connect.rs: fn impl RemoteConnectOutcome::as_str
+extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::code
+extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::is_retriable
+extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::owner_unreachable
+extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::to_acp_error
+extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::transport_failure
+extension/endpoint_connect.rs: struct ConnectedRemoteSession
+extension/endpoint_resolver.rs: field struct InstalledEndpoint::attachment_id
+extension/endpoint_resolver.rs: field struct InstalledEndpoint::session_ref
+extension/endpoint_resolver.rs: field struct InstalledEndpoint::unverified
+extension/endpoint_resolver.rs: field struct NewRemoteSchedule::max_cost_usd
+extension/endpoint_resolver.rs: field struct NewRemoteSchedule::max_runs
+extension/endpoint_resolver.rs: field struct NewRemoteSchedule::max_steps
+extension/endpoint_resolver.rs: field struct NewRemoteSchedule::prompt
+extension/endpoint_resolver.rs: field struct NewRemoteSchedule::session_id
+extension/endpoint_resolver.rs: field struct NewRemoteSchedule::trigger
+extension/endpoint_resolver.rs: fn trait EndpointResolver::apply_remote_schedule
+extension/endpoint_resolver.rs: fn trait EndpointResolver::connect_for_operation
+extension/endpoint_resolver.rs: fn trait EndpointResolver::create_remote_schedule
+extension/endpoint_resolver.rs: fn trait EndpointResolver::installed
+extension/endpoint_resolver.rs: fn trait EndpointResolver::load_remote_session
+extension/endpoint_resolver.rs: fn trait EndpointResolver::local_node_id
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_active
 extension/endpoint_resolver.rs: fn trait EndpointResolver::mesh_changes
+extension/endpoint_resolver.rs: fn trait EndpointResolver::reattach_from_bookmark
+extension/endpoint_resolver.rs: fn trait EndpointResolver::remote_schedules
+extension/endpoint_resolver.rs: fn trait EndpointResolver::replace_failed
+extension/endpoint_resolver.rs: struct InstalledEndpoint
+extension/endpoint_resolver.rs: struct NewRemoteSchedule
 extension/endpoint_resolver.rs: trait EndpointResolver
 extension/env.rs: field struct ExtensionEnv::config
 extension/env.rs: field struct ExtensionEnv::endpoints
@@ -903,7 +927,8 @@ extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
-extension/mod.rs: use endpoint_resolver::EndpointResolver
+extension/mod.rs: use endpoint_connect::{
+extension/mod.rs: use endpoint_resolver::{EndpointResolver, InstalledEndpoint, NewRemoteSchedule}
 extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory}
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
@@ -916,6 +941,7 @@ extension/mod.rs: use provider_route::ProviderRoute
 extension/mod.rs: use report::ReportParts
 extension/mod.rs: use router::{
 extension/mod.rs: use schedule_control::{ScheduleAction, ScheduleControl}
+extension/mod.rs: use session_endpoint::{RemoteActorKey, SessionEndpoint}
 extension/mod.rs: use session_host::{HostedSession, SessionHost}
 extension/mod.rs: use session_observer::SessionObserver
 extension/mod.rs: use session_placement::{
@@ -1031,6 +1057,52 @@ extension/schedule_control.rs: fn trait ScheduleControl::pause
 extension/schedule_control.rs: fn trait ScheduleControl::resume
 extension/schedule_control.rs: fn trait ScheduleControl::trigger
 extension/schedule_control.rs: trait ScheduleControl
+extension/session_endpoint.rs: field struct RemoteActorKey::actor
+extension/session_endpoint.rs: field struct RemoteActorKey::node
+extension/session_endpoint.rs: field struct RemoteActorKey::peer
+extension/session_endpoint.rs: fn trait SessionEndpoint::cancel
+extension/session_endpoint.rs: fn trait SessionEndpoint::check_history_access
+extension/session_endpoint.rs: fn trait SessionEndpoint::claim_interaction_delivery
+extension/session_endpoint.rs: fn trait SessionEndpoint::discard_queued_input
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_event_stream
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_event_stream_chunk
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_file_index
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_history
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_llm_config
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_mode
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_reasoning_effort
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_runtime_status
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_runtime_status_with_timeout
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_session_control
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_session_limits
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_user_prompts
+extension/session_endpoint.rs: fn trait SessionEndpoint::is_remote
+extension/session_endpoint.rs: fn trait SessionEndpoint::list_pending_interactions
+extension/session_endpoint.rs: fn trait SessionEndpoint::local
+extension/session_endpoint.rs: fn trait SessionEndpoint::node_label
+extension/session_endpoint.rs: fn trait SessionEndpoint::prompt
+extension/session_endpoint.rs: fn trait SessionEndpoint::prompt_agent
+extension/session_endpoint.rs: fn trait SessionEndpoint::queue
+extension/session_endpoint.rs: fn trait SessionEndpoint::read_remote_file
+extension/session_endpoint.rs: fn trait SessionEndpoint::redo
+extension/session_endpoint.rs: fn trait SessionEndpoint::remote_actor
+extension/session_endpoint.rs: fn trait SessionEndpoint::remote_node_id
+extension/session_endpoint.rs: fn trait SessionEndpoint::resolve_interaction
+extension/session_endpoint.rs: fn trait SessionEndpoint::session_delivery_barrier
+extension/session_endpoint.rs: fn trait SessionEndpoint::session_id
+extension/session_endpoint.rs: fn trait SessionEndpoint::set_llm_config
+extension/session_endpoint.rs: fn trait SessionEndpoint::set_mode
+extension/session_endpoint.rs: fn trait SessionEndpoint::set_planning_context
+extension/session_endpoint.rs: fn trait SessionEndpoint::set_reasoning_effort
+extension/session_endpoint.rs: fn trait SessionEndpoint::set_session_model
+extension/session_endpoint.rs: fn trait SessionEndpoint::shutdown
+extension/session_endpoint.rs: fn trait SessionEndpoint::shutdown_for_delete
+extension/session_endpoint.rs: fn trait SessionEndpoint::shutdown_with_timeout
+extension/session_endpoint.rs: fn trait SessionEndpoint::steer
+extension/session_endpoint.rs: fn trait SessionEndpoint::submit_input
+extension/session_endpoint.rs: fn trait SessionEndpoint::undo
+extension/session_endpoint.rs: struct RemoteActorKey
+extension/session_endpoint.rs: trait SessionEndpoint
 extension/session_host.rs: field struct HostedSession::agent_id
 extension/session_host.rs: field struct HostedSession::profile_id
 extension/session_host.rs: field struct HostedSession::runtime

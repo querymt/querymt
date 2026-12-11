@@ -218,13 +218,13 @@ mod node_manager_extended_tests {
 #[cfg(all(test, feature = "remote"))]
 mod remote_session_lifecycle_integration_tests {
     use crate::agent::core::AgentMode;
-    use crate::agent::remote::SessionActorRef;
     use crate::agent::remote::node_manager::SessionHandoff;
     use crate::agent::remote::node_manager::{
         CreateRemoteSession, ForkRemoteSession, GetNodeInfo, ListRemoteSessions,
         StopRemoteSessionRuntime,
     };
     use crate::agent::remote::test_helpers::fixtures::{TwoNodeFixture, get_test_mesh};
+    use crate::extension::SessionEndpoint;
     use querymt::chat::ChatRole;
     use querymt_agent_core::model::{AgentMessage, MessagePart};
     use std::future::Future;
@@ -555,10 +555,12 @@ mod remote_session_lifecycle_integration_tests {
         };
         let mode = within_timeout(
             "forked child get_mode",
-            crate::agent::remote::test_helpers::fixtures::with_test_mesh(SessionActorRef::remote(
-                session_ref,
-                "beta".to_string(),
-                child.session_id.clone(),
+            crate::agent::remote::test_helpers::fixtures::with_test_mesh(std::sync::Arc::new(
+                crate::agent::remote::RemoteSession::new(
+                    session_ref,
+                    "beta".to_string(),
+                    child.session_id.clone(),
+                ),
             ))
             .await
             .get_mode(),
@@ -886,7 +888,7 @@ mod remote_session_lifecycle_integration_tests {
         .expect("session lookup")
         .expect("session not in DHT");
 
-        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
+        let session_ref = std::sync::Arc::new(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
@@ -955,7 +957,7 @@ mod remote_session_lifecycle_integration_tests {
         .expect("lookup")
         .expect("not found");
 
-        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
+        let session_ref = std::sync::Arc::new(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
@@ -1065,7 +1067,7 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
+        let session_ref = std::sync::Arc::new(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
@@ -1140,7 +1142,7 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
+        let session_ref = std::sync::Arc::new(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,

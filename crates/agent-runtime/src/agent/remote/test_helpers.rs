@@ -60,6 +60,23 @@ pub async fn seed_loopback_peer_run(
 
 #[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
 #[doc(hidden)]
+/// For a registry that no runtime handle owns (a node manager fixture): serves
+/// the local sessions of `registry`, now and later, on `mesh`, as the mesh
+/// extension of a handle does. A handle sets its mesh through its extension.
+pub fn set_registry_mesh(
+    registry: &mut crate::agent::session_registry::SessionRegistry,
+    mesh: Option<crate::agent::remote::MeshHandle>,
+) {
+    use crate::extension::SessionObserver;
+    let exports =
+        std::sync::Arc::new(crate::agent::remote::session_exports::ExportedSessions::default());
+    exports.lock().set_mesh(mesh);
+    for session in registry.local_sessions() {
+        exports.session_registered(session);
+    }
+    registry.observers().extend(&[exports]);
+}
+
 pub mod fixtures {
     use crate::agent::agent_config::AgentConfig;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
@@ -288,15 +305,11 @@ pub mod fixtures {
 
     /// Give a remote session reference the test mesh to send on.
     pub async fn with_test_mesh(
-        reference: crate::agent::remote::SessionActorRef,
-    ) -> crate::agent::remote::SessionActorRef {
-        match reference {
-            crate::agent::remote::SessionActorRef::Remote(mut remote) => {
-                remote.mesh = Some(Arc::new(get_test_mesh().await.clone()));
-                crate::agent::remote::SessionActorRef::Remote(remote)
-            }
-            other => other,
-        }
+        reference: std::sync::Arc<crate::agent::remote::RemoteSession>,
+    ) -> std::sync::Arc<crate::agent::remote::RemoteSession> {
+        let mut remote = std::sync::Arc::unwrap_or_clone(reference);
+        remote.mesh = Some(Arc::new(get_test_mesh().await.clone()));
+        std::sync::Arc::new(remote)
     }
 
     /// Serve a node manager of this process through the mesh's inbound router,
@@ -421,20 +434,18 @@ pub mod fixtures {
         actor: &ActorRef<crate::agent::session_actor::SessionActor>,
         session_id: &str,
         events: std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>,
-    ) -> crate::agent::remote::actor_ref::SessionActorRef {
+    ) -> std::sync::Arc<crate::agent::remote::RemoteSession> {
         let mesh = get_test_mesh().await;
         let actor_ref = serve_session_with_events(mesh, actor, session_id, Some(events))
             .into_remote_ref()
             .await;
-        crate::agent::remote::actor_ref::SessionActorRef::Remote(
-            crate::agent::remote::actor_ref::RemoteSession {
-                actor_ref,
-                peer_label: "test".to_string(),
-                remote_node_id: None,
-                mesh: Some(std::sync::Arc::new(mesh.clone())),
-                session_id: session_id.to_string(),
-            },
-        )
+        std::sync::Arc::new(crate::agent::remote::actor_ref::RemoteSession {
+            actor_ref,
+            peer_label: "test".to_string(),
+            remote_node_id: None,
+            mesh: Some(std::sync::Arc::new(mesh.clone())),
+            session_id: session_id.to_string(),
+        })
     }
 
     /// The id of the gateway that serves `actor`, which a request addresses.
@@ -790,7 +801,7 @@ pub mod fixtures {
             let mesh = get_test_mesh().await;
             let f = AgentConfigFixture::new().await;
             let registry = Arc::new(Mutex::new(SessionRegistry::new(f.config.clone())));
-            registry.lock().await.set_mesh(Some(mesh.clone()));
+            super::set_registry_mesh(&mut *registry.lock().await, Some(mesh.clone()));
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
                 registry.clone(),
@@ -835,7 +846,7 @@ pub mod fixtures {
             let mesh = get_test_mesh().await;
             let f = AgentConfigFixture::new().await;
             let registry = Arc::new(Mutex::new(SessionRegistry::new(f.config.clone())));
-            registry.lock().await.set_mesh(Some(mesh.clone()));
+            super::set_registry_mesh(&mut *registry.lock().await, Some(mesh.clone()));
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
                 registry.clone(),

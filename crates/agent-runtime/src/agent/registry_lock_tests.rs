@@ -145,7 +145,10 @@ mod tests {
 
         // Measure insertion time (this is what register_prepared_session does internally)
         let start = Instant::now();
-        registry.insert("test-session".to_string(), actor_ref);
+        registry.insert(
+            "test-session".to_string(),
+            crate::agent::local_endpoint::test_endpoint(actor_ref),
+        );
         let insert_time = start.elapsed();
 
         // Should complete in microseconds
@@ -175,7 +178,10 @@ mod tests {
             let actor_ref = spawn_test_actor(&registry, &session_id);
 
             let start = Instant::now();
-            registry.insert(session_id, actor_ref);
+            registry.insert(
+                session_id,
+                crate::agent::local_endpoint::test_endpoint(actor_ref),
+            );
             total_insert_time += start.elapsed();
         }
 
@@ -241,7 +247,10 @@ mod tests {
 
         // Insert a session first
         let actor_ref = spawn_test_actor(&registry, "test-session");
-        registry.insert("test-session".to_string(), actor_ref);
+        registry.insert(
+            "test-session".to_string(),
+            crate::agent::local_endpoint::test_endpoint(actor_ref),
+        );
         assert_eq!(registry.len(), 1);
 
         // Measure removal time
@@ -272,7 +281,10 @@ mod tests {
         for i in 0..5 {
             let session_id = format!("session-{}", i);
             let actor_ref = spawn_test_actor(&registry, &session_id);
-            registry.insert(session_id, actor_ref);
+            registry.insert(
+                session_id,
+                crate::agent::local_endpoint::test_endpoint(actor_ref),
+            );
         }
 
         // Measure lookup time

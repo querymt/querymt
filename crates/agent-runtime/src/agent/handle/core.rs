@@ -135,52 +135,9 @@ impl LocalAgentHandle {
     }
 
     fn new_in_place(config: Arc<AgentConfig>) -> Self {
-        #[cfg(feature = "remote")]
-        let (remote_disconnect_tx, mut remote_disconnect_rx) =
-            tokio::sync::mpsc::unbounded_channel();
-        #[cfg(feature = "remote")]
-        let mut registry_inner = SessionRegistry::new(config.clone());
-        #[cfg(not(feature = "remote"))]
         let registry_inner = SessionRegistry::new(config.clone());
-        #[cfg(feature = "remote")]
-        registry_inner.set_remote_disconnect_tx(remote_disconnect_tx);
         let session_observers = registry_inner.observers();
         let registry = Arc::new(Mutex::new(registry_inner));
-        #[cfg(feature = "remote")]
-        {
-            let registry = registry.clone();
-            tokio::spawn(async move {
-                while let Some(disconnect) = remote_disconnect_rx.recv().await {
-                    let attachment = {
-                        let mut registry = registry.lock().await;
-                        registry.invalidate_remote_attachment_if_current(
-                            &disconnect.session_id,
-                            disconnect.relay_actor_id,
-                        )
-                    };
-                    let matched = attachment.is_some();
-                    let remote_actor_id = attachment
-                        .as_ref()
-                        .map(|value| value.remote_actor_id)
-                        .unwrap_or(0);
-                    log::info!(
-                        "remote disconnect: session_id={} node_id={} attachment_id={} remote_actor_id={} reason={} matched_current={}",
-                        disconnect.session_id,
-                        disconnect.remote_node_id.as_deref().unwrap_or(""),
-                        disconnect.relay_actor_id,
-                        remote_actor_id,
-                        disconnect.reason,
-                        matched,
-                    );
-                    if let Some(attachment) = attachment {
-                        crate::agent::session_registry::cleanup_installed_remote_attachment(
-                            attachment, false,
-                        )
-                        .await;
-                    }
-                }
-            });
-        }
         let session_materializer = Arc::new(SessionMaterializer::new(config.clone()));
         let model_inventory = crate::model_inventory::ModelInventory::new(config.clone());
         let (ext_notifications, _) = broadcast::channel(64);
@@ -215,6 +172,11 @@ impl LocalAgentHandle {
             .unwrap_or_else(|error| error.into_inner());
         let feature_state =
             super::ext_methods::FeatureState::new(model_inventory, oauth_service, &config);
+        #[cfg(feature = "remote")]
+        feature_state
+            .mesh
+            .remote()
+            .spawn_disconnect_task(registry.clone());
         Self {
             config,
             registry,
@@ -233,16 +195,6 @@ impl LocalAgentHandle {
             local_mesh_node_name: StdMutex::new(None),
             #[cfg(feature = "remote")]
             mesh_identity_file: StdMutex::new(None),
-            #[cfg(feature = "remote")]
-            remote_node_cache: Arc::new(RemoteNodeMetadataCache::new()),
-            #[cfg(feature = "remote")]
-            remote_connect_gates: Default::default(),
-            #[cfg(feature = "remote")]
-            remote_connect_cooldowns: Default::default(),
-            #[cfg(feature = "remote")]
-            mesh_join_gates: Default::default(),
-            #[cfg(feature = "remote")]
-            attachment_watch_started: Default::default(),
             feature_state,
             profiles,
             delegation_service: parking_lot::Mutex::new(None),
@@ -551,35 +503,6 @@ impl LocalAgentHandle {
         )
     }
 
-    /// Configuration is read from the attached owner, never this node's profile.
-    ///
-    /// A load passes the attachment its snapshot is built through, so both
-    /// reads start from the same attachment and a replacement of a stale one is
-    /// shared (the connect coordinator reuses a newer generation). `windowed`
-    /// is the load's, so a replacement made by this read does not start a
-    /// full-history transfer under a windowed load.
-    #[cfg(feature = "remote")]
-    pub(crate) async fn remote_session_config_options(
-        &self,
-        session_id: &str,
-        connected: Option<super::remote_connect::ConnectedRemoteSession>,
-        windowed: bool,
-    ) -> Result<Vec<SessionConfigOption>, Error> {
-        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
-        let (state, _) = self
-            .with_remote_attachment(
-                session_id,
-                SessionOperation::Read,
-                ReplayRule::Always,
-                windowed,
-                connected,
-                |resolved| async move { resolved.session_ref.get_session_control().await },
-            )
-            .await
-            .map_err(SessionOperationError::into_acp_error)?;
-        Ok(Self::remote_config_options(&state))
-    }
-
     /// Configuration options of an owner's session control state.
     pub(crate) fn remote_config_options(
         state: &crate::agent::session_control::SessionControlState,
@@ -595,7 +518,6 @@ impl LocalAgentHandle {
     /// The bookmark of a session another node owns, or `None` for a local or
     /// unknown session. A session that is both local and bookmarked is
     /// rejected: load, resume and fork must not pick one of the two.
-    #[cfg(feature = "remote")]
     pub(crate) async fn remote_owner_bookmark(
         &self,
         session_id: &str,
@@ -620,77 +542,6 @@ impl LocalAgentHandle {
             })));
         }
         Ok(Some(bookmark))
-    }
-
-    /// `session/load` of a session another node owns.
-    #[cfg(feature = "remote")]
-    fn load_bookmarked_remote_session<'a>(
-        &'a self,
-        session_id: &'a str,
-        bookmark: crate::session::store::RemoteSessionBookmark,
-        window: Option<crate::session::history_window::LoadWindow>,
-    ) -> futures_util::future::BoxFuture<'a, Result<LoadSessionResponse, Error>> {
-        use crate::agent::handle::remote_connect::{RemoteConnectOptions, RemoteConnectReason};
-        Box::pin(async move {
-            let opened = self
-                .open_remote_session(
-                    session_id,
-                    &bookmark.node_id,
-                    RemoteConnectOptions {
-                        node_hint: Some(&bookmark.node_id),
-                        peer_label: None,
-                        preferred_scope: None,
-                        reason: RemoteConnectReason::Open,
-                        replace: RemoteConnectReason::Open.default_replace_policy(),
-                        handoff: None,
-                        windowed: window.is_some(),
-                        fork_origin: None,
-                    },
-                    window,
-                    None,
-                )
-                .await?;
-            let mut meta = serde_json::Map::new();
-            meta.insert(
-                crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.into(),
-                opened.snapshot,
-            );
-            meta.insert("location".into(), serde_json::json!("remote"));
-            meta.insert("nodeId".into(), serde_json::json!(bookmark.node_id));
-            meta.insert("nodeLabel".into(), serde_json::json!(bookmark.peer_label));
-            meta.insert("cwd".into(), serde_json::json!(bookmark.cwd));
-            meta.insert("title".into(), serde_json::json!(bookmark.title));
-            // Next to the session access state the app reads under `querymt`.
-            let attachment = crate::agent::handle::model_registry::RemoteAttachmentMeta::new(
-                opened.attachment,
-                bookmark.node_id.clone(),
-                (!bookmark.peer_label.is_empty()).then(|| bookmark.peer_label.clone()),
-            );
-            match serde_json::to_value(attachment) {
-                Ok(value) => {
-                    meta.entry(crate::acp::shared::QUERYMT_META_NAMESPACE)
-                        .or_insert_with(|| serde_json::json!({}))
-                        .as_object_mut()
-                        .map(|querymt| querymt.insert("remoteAttachment".into(), value));
-                }
-                Err(error) => {
-                    tracing::warn!(session_id, %error, "could not serialize remote attachment state");
-                }
-            }
-            if let Some(profile) = opened.profile {
-                meta.insert(
-                    "profileId".into(),
-                    serde_json::json!(profile.as_ref().map(|value| &value.profile_id)),
-                );
-                meta.insert(
-                    "profileLabel".into(),
-                    serde_json::json!(profile.as_ref().map(|value| &value.profile_label)),
-                );
-            }
-            Ok(LoadSessionResponse::new()
-                .config_options(opened.config_options)
-                .meta(meta))
-        })
     }
 
     /// Acquire the registry lock with tracing for wait and hold durations.
@@ -1132,10 +983,11 @@ impl LocalAgentHandle {
         // Resolve durable remote ownership before profile routing or local
         // materialization. A bookmark lookup is local I/O; mesh recovery is
         // only attempted when this ID is actually remote.
-        #[cfg(feature = "remote")]
-        if let Some(bookmark) = self.remote_owner_bookmark(&session_id).await? {
-            return self
-                .load_bookmarked_remote_session(&session_id, bookmark, load_window)
+        if let Some(endpoints) = self.ports().endpoint_resolver().cloned()
+            && let Some(bookmark) = self.remote_owner_bookmark(&session_id).await?
+        {
+            return endpoints
+                .load_remote_session(self, &session_id, bookmark, load_window)
                 .await;
         }
 

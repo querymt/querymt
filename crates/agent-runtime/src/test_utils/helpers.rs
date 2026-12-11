@@ -597,7 +597,10 @@ impl UndoTestFixture {
         let actor_ref = SessionActor::spawn(actor);
 
         let mut registry = self.handle.registry.lock().await;
-        registry.insert(session_id.to_string(), actor_ref);
+        registry.insert(
+            session_id.to_string(),
+            crate::agent::local_endpoint::test_endpoint(actor_ref),
+        );
         workspace_cell
     }
 

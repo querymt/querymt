@@ -54,7 +54,7 @@ pub struct EventRelayActor {
     /// Running count of RelayedEvent messages received — used for loop diagnosis.
     received: u64,
     /// Host session used to fetch events the live relay missed.
-    gap_source: Option<super::actor_ref::SessionActorRef>,
+    gap_source: Option<std::sync::Arc<dyn crate::extension::SessionEndpoint>>,
     /// Highest host `session_seq` relayed so far (`0` = none yet).
     last_session_seq: i64,
     /// Highest host journal sequence persisted through this relay (`0` = unknown).
@@ -149,7 +149,7 @@ impl EventRelayActor {
     /// in the host's `session_seq`.
     pub(crate) fn with_gap_source(
         mut self,
-        session_ref: super::actor_ref::SessionActorRef,
+        session_ref: std::sync::Arc<dyn crate::extension::SessionEndpoint>,
     ) -> Self {
         self.gap_source = Some(session_ref);
         self

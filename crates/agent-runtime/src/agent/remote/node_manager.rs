@@ -935,7 +935,7 @@ mod remote_impl {
         async fn live_session(
             &self,
             session_id: &str,
-        ) -> Option<crate::agent::remote::SessionActorRef> {
+        ) -> Option<std::sync::Arc<dyn crate::extension::SessionEndpoint>> {
             for host in self.session_hosts.iter() {
                 if let Some(hosted) = host.resolve_loaded(session_id).await {
                     return hosted
@@ -1085,7 +1085,8 @@ mod remote_impl {
             let gateway = registry
                 .lock()
                 .await
-                .local_session(session_id)
+                .get(session_id)
+                .and_then(|session| session.local())
                 .and_then(|session| session.ext::<GatewaySlot>())
                 .and_then(|slot| slot.get());
             let Some(gateway) = gateway else {
@@ -1144,8 +1145,10 @@ mod remote_impl {
             // ── Idempotency check ───────────────────────────────────────────
             // After acquiring the per-session lock, check whether another
             // caller already materialized this session.
-            if let Some(crate::agent::remote::SessionActorRef::Local(existing)) =
-                crate::agent::session_registry::live_session(&registry, &session_id).await
+            if let Some(existing) =
+                crate::agent::session_registry::live_session(&registry, &session_id)
+                    .await
+                    .and_then(|session| session.local().map(|local| local.actor().clone()))
             {
                 return Ok(self
                     .handoff_for_local_actor(&registry, &session_id, existing)
@@ -1181,10 +1184,9 @@ mod remote_impl {
                     session_ref,
                 ) => (
                     None,
-                    match session_ref {
-                        crate::agent::remote::SessionActorRef::Local(actor_ref) => actor_ref,
-                        #[cfg(feature = "remote")]
-                        crate::agent::remote::SessionActorRef::Remote { .. } => {
+                    match session_ref.local() {
+                        Some(local) => local.actor().clone(),
+                        None => {
                             return Err(AgentError::Internal(format!(
                                 "Session {} was registered without a local actor",
                                 session_id
@@ -2006,13 +2008,9 @@ mod remote_impl {
 
                     let (actor_id, runtime_state) = match registry_live.get(&session.public_id) {
                         Some(session_ref) => {
-                            let aid = match session_ref {
-                                crate::agent::remote::SessionActorRef::Local(ar) => {
-                                    ar.id().sequence_id()
-                                }
-                                #[cfg(feature = "remote")]
-                                crate::agent::remote::SessionActorRef::Remote { .. } => 0,
-                            };
+                            let aid = session_ref
+                                .local()
+                                .map_or(0, |local| local.actor().id().sequence_id());
                             let state = match session_ref
                                 .get_runtime_status_with_timeout(
                                     std::time::Duration::from_millis(200),
@@ -2295,12 +2293,9 @@ mod remote_impl {
                     let title = owned_session_title(store.as_ref(), &session).await;
                     let (actor_id, runtime_state) = match registry_live.get(&session_id) {
                         Some(session_ref) => {
-                            let actor_id = match session_ref {
-                                crate::agent::remote::SessionActorRef::Local(actor_ref) => {
-                                    actor_ref.id().sequence_id()
-                                }
-                                crate::agent::remote::SessionActorRef::Remote { .. } => 0,
-                            };
+                            let actor_id = session_ref
+                                .local()
+                                .map_or(0, |local| local.actor().id().sequence_id());
                             let runtime_state = match session_ref
                                 .get_runtime_status_with_timeout(
                                     std::time::Duration::from_millis(200),
@@ -2483,10 +2478,10 @@ mod remote_impl {
             TurnAuthority::Local,
         );
         let session = SessionActor::spawn(session);
-        registry
-            .lock()
-            .await
-            .insert(session_id.clone(), session.clone());
+        registry.lock().await.insert(
+            session_id.clone(),
+            crate::agent::local_endpoint::test_endpoint(session.clone()),
+        );
 
         let dir = tempfile::tempdir().unwrap();
         let grants = Arc::new(MeshAccessStore::new(
@@ -2616,8 +2611,6 @@ mod remote_impl {
             msg: StopRemoteSessionRuntime,
             peer: Option<&Arc<PeerTurn>>,
         ) -> Result<(), AgentError> {
-            use crate::agent::remote::SessionActorRef;
-
             // Bound shutdown latency so stop requests cannot hang forever
             // if an actor is unresponsive.
             const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -2638,10 +2631,10 @@ mod remote_impl {
             };
             tracing::Span::current().record("found", true);
 
-            let actor = match session_ref {
-                SessionActorRef::Local(actor) => actor,
+            let actor = match session_ref.local() {
+                Some(local) => local.actor().clone(),
                 // An owner registry holds local actors; drop anything else.
-                SessionActorRef::Remote { .. } => {
+                None => {
                     registry.lock().await.remove(&msg.session_id);
                     return Ok(());
                 }

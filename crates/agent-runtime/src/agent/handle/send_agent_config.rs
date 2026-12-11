@@ -1,8 +1,8 @@
 use super::utils::format_prefixed_error_chain;
 use super::*;
-use crate::agent::remote::SessionActorRef;
 use crate::agent::session_control::{SessionControlTransition, SessionModelSelection};
 use crate::error::AgentError;
+use crate::extension::SessionEndpoint;
 
 /// A change to a session's control state, applied to whichever actor owns the
 /// session: the local one, or the one on the owner node of a remote session.
@@ -86,7 +86,7 @@ impl ControlChange {
     /// unless the request names another one.
     async fn send(
         &self,
-        session_ref: &SessionActorRef,
+        session_ref: &Arc<dyn SessionEndpoint>,
         local_node: Option<&str>,
     ) -> Result<SessionControlTransition, AgentError> {
         match self {

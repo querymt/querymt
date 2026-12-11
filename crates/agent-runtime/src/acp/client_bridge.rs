@@ -7,10 +7,10 @@
 //! ## Role
 //!
 //! Sessions hold **no** bridge. Prompts carry no bridge, session actors store
-//! none, and remote sessions are reached through `SessionActorRef` only. User
+//! none, and remote sessions are reached through `Arc<dyn SessionEndpoint>` only. User
 //! interactions (tool permission, form elicitation) are session-owned pending
 //! interactions announced by durable events and answered through
-//! `SessionActorRef` messages; see `crate::elicitation`. Session code never
+//! `Arc<dyn SessionEndpoint>` messages; see `crate::elicitation`. Session code never
 //! produces `RequestPermission`, `Elicit` or `WorkspaceQuery` messages.
 //!
 //! What flows through the queue:

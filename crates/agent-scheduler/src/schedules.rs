@@ -1,6 +1,7 @@
 use crate::ext::Schedules;
 use agent_client_protocol::Error;
 use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::extension::{NewRemoteSchedule, ScheduleAction};
 use querymt_agent_runtime::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
@@ -133,19 +134,19 @@ async fn emit_schedule_changed_notification(
     ext.notify_changed(&notification).await;
 }
 
-#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn create_schedule(
     ext: &Schedules,
     agent: &LocalAgentHandle,
     request: CreateScheduleControlRequest,
 ) -> Result<ScheduleInfo, Error> {
-    #[cfg(feature = "remote")]
-    if let Some(node_id) = request.node_id.clone() {
-        let nm_ref = agent.find_node_manager(&node_id).await?;
-        let response = agent
+    if let (Some(node_id), Some(endpoints)) =
+        (request.node_id.clone(), agent.ports().endpoint_resolver())
+    {
+        let schedule_public_id = endpoints
             .create_remote_schedule(
-                &nm_ref,
-                querymt_agent_runtime::agent::remote::CreateRemoteSchedule {
+                agent,
+                &node_id,
+                NewRemoteSchedule {
                     session_id: request.session_id.clone(),
                     prompt: request.prompt,
                     trigger: request.trigger,
@@ -155,16 +156,15 @@ pub async fn create_schedule(
                 },
             )
             .await?;
-        let schedule = agent
-            .list_remote_schedules(&nm_ref, Some(request.session_id.clone()))
+        let schedule = endpoints
+            .remote_schedules(agent, &node_id, Some(request.session_id.clone()))
             .await?
-            .schedules
             .into_iter()
-            .find(|schedule| schedule.public_id == response.schedule_public_id)
+            .find(|schedule| schedule.public_id == schedule_public_id)
             .ok_or_else(|| {
                 Error::internal_error().data(serde_json::json!({
                     "error": "created remote schedule was not returned by the owning node",
-                    "schedulePublicId": response.schedule_public_id,
+                    "schedulePublicId": schedule_public_id,
                     "nodeId": node_id,
                 }))
             })?;
@@ -183,14 +183,16 @@ pub async fn create_schedule(
         return Ok(schedule_info);
     }
 
-    #[cfg(feature = "remote")]
-    if let Some(remote_node_id) = agent
-        .config
-        .provider
-        .history_store()
-        .get_session_provider_node_id(&request.session_id)
-        .await
-        .map_err(|e| Error::internal_error().data(serde_json::json!({"error": e.to_string()})))?
+    if agent.ports().endpoint_resolver().is_some()
+        && let Some(remote_node_id) = agent
+            .config
+            .provider
+            .history_store()
+            .get_session_provider_node_id(&request.session_id)
+            .await
+            .map_err(|e| {
+                Error::internal_error().data(serde_json::json!({"error": e.to_string()}))
+            })?
     {
         return Err(Error::invalid_params().data(serde_json::json!({
             "error": "Remote sessions require nodeId for schedule creation",
@@ -234,19 +236,17 @@ pub async fn create_schedule(
     Ok(schedule_info)
 }
 
-#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn get_schedule(
     ext: &Schedules,
     agent: &LocalAgentHandle,
     request: GetScheduleControlRequest,
 ) -> Result<ScheduleInfo, Error> {
-    #[cfg(feature = "remote")]
-    if let Some(node_id) = request.node_id.clone() {
-        let nm_ref = agent.find_node_manager(&node_id).await?;
-        let schedule = agent
-            .list_remote_schedules(&nm_ref, None)
+    if let (Some(node_id), Some(endpoints)) =
+        (request.node_id.clone(), agent.ports().endpoint_resolver())
+    {
+        let schedule = endpoints
+            .remote_schedules(agent, &node_id, None)
             .await?
-            .schedules
             .into_iter()
             .find(|schedule| schedule.public_id == request.schedule_public_id)
             .ok_or_else(|| {
@@ -268,19 +268,17 @@ pub async fn get_schedule(
     Ok(schedule_to_info(&schedule, None))
 }
 
-#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn list_schedules(
     ext: &Schedules,
     agent: &LocalAgentHandle,
     request: ListSchedulesControlRequest,
 ) -> Result<ScheduleListInfo, Error> {
-    #[cfg(feature = "remote")]
-    if let Some(node_id) = request.node_id.clone() {
-        let nm_ref = agent.find_node_manager(&node_id).await?;
-        let schedules = agent
-            .list_remote_schedules(&nm_ref, request.session_id.clone())
+    if let (Some(node_id), Some(endpoints)) =
+        (request.node_id.clone(), agent.ports().endpoint_resolver())
+    {
+        let schedules = endpoints
+            .remote_schedules(agent, &node_id, request.session_id.clone())
             .await?
-            .schedules
             .into_iter()
             .map(|schedule| schedule_to_info(&schedule, Some(&node_id)))
             .collect();
@@ -304,39 +302,30 @@ pub async fn list_schedules(
     })
 }
 
-#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 pub async fn schedule_action(
     ext: &Schedules,
     agent: &LocalAgentHandle,
     request: ScheduleActionControlRequest,
     action: &str,
 ) -> Result<ScheduleActionResult, Error> {
-    #[cfg(feature = "remote")]
-    if let Some(node_id) = request.node_id.clone() {
-        let nm_ref = agent.find_node_manager(&node_id).await?;
-        match action {
-            "pause" => {
-                agent
-                    .pause_remote_schedule(&nm_ref, request.schedule_public_id.clone())
-                    .await?
-            }
-            "resume" => {
-                agent
-                    .resume_remote_schedule(&nm_ref, request.schedule_public_id.clone())
-                    .await?
-            }
-            "trigger" => {
-                agent
-                    .trigger_remote_schedule(&nm_ref, request.schedule_public_id.clone())
-                    .await?
-            }
-            "delete" => {
-                agent
-                    .delete_remote_schedule(&nm_ref, request.schedule_public_id.clone())
-                    .await?
-            }
+    if let (Some(node_id), Some(endpoints)) =
+        (request.node_id.clone(), agent.ports().endpoint_resolver())
+    {
+        let remote_action = match action {
+            "pause" => ScheduleAction::Pause,
+            "resume" => ScheduleAction::Resume,
+            "trigger" => ScheduleAction::Trigger,
+            "delete" => ScheduleAction::Delete,
             _ => return Err(Error::method_not_found()),
-        }
+        };
+        endpoints
+            .apply_remote_schedule(
+                agent,
+                &node_id,
+                request.schedule_public_id.clone(),
+                remote_action,
+            )
+            .await?;
         let result = ScheduleActionResult {
             success: true,
             node_id: Some(node_id.clone()),

@@ -8,7 +8,7 @@ use super::AgentInfo;
 use super::member::{MemberBuildSpec, MemberContext, build_local_member};
 use crate::acp::protocol::Error as AcpError;
 use crate::agent::LocalAgentHandle;
-use crate::agent::remote::SessionActorRef;
+use crate::extension::SessionEndpoint;
 use arc_swap::ArcSwap;
 use once_cell::sync::OnceCell;
 use querymt::LLMParams;
@@ -232,7 +232,7 @@ impl MemberAgent {
         root: &LocalAgentHandle,
         cwd: Option<String>,
         parent_session_id: String,
-    ) -> Result<(String, SessionActorRef), AcpError> {
+    ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
             Self::Local(handle) => {
                 handle
@@ -249,7 +249,7 @@ impl MemberAgent {
         &self,
         workspace: crate::worktree::WorkspaceBinding,
         parent_session_id: String,
-    ) -> Result<(String, SessionActorRef), AcpError> {
+    ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
             Self::Local(handle) => {
                 handle
@@ -271,7 +271,7 @@ impl MemberAgent {
         parent_session_id: String,
         pending: crate::worktree::PendingHandoff,
         seed: Option<String>,
-    ) -> Result<(String, SessionActorRef), AcpError> {
+    ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
             Self::Local(handle) => {
                 handle

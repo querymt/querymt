@@ -337,7 +337,6 @@ impl LocalSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::remote::SessionActorRef;
     use crate::test_utils::TestAgent;
     use kameo::Actor;
     use kameo::actor::Spawn;
@@ -454,18 +453,17 @@ mod tests {
             .await
             .expect("a session is created");
         let session_id = response.session_id.to_string();
-        let actor = match fixture
+        let actor = fixture
             .handle
             .registry
             .lock()
             .await
             .get(&session_id)
             .expect("session is registered")
-        {
-            SessionActorRef::Local(actor) => actor.clone(),
-            #[cfg(feature = "remote")]
-            SessionActorRef::Remote(_) => panic!("a local session"),
-        };
+            .local()
+            .expect("a local session")
+            .actor()
+            .clone();
         let session = LocalSession::new(session_id.clone(), actor);
         assert_eq!(session.session_id(), session_id);
         assert!(session.ext::<CountDrops>().is_none());

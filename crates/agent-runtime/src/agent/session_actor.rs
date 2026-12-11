@@ -5604,11 +5604,10 @@ mod tests {
         };
         let root = f.lease_root();
         let observer = crate::agent::LocalAgentHandle::from_config(f.config.clone());
-        observer
-            .registry
-            .lock()
-            .await
-            .insert(f._session_id.clone(), f.actor_ref.clone());
+        observer.registry.lock().await.insert(
+            f._session_id.clone(),
+            crate::agent::local_endpoint::test_endpoint(f.actor_ref.clone()),
+        );
         let observed = observer
             .observe_session_runtimes(std::slice::from_ref(&f._session_id))
             .await
@@ -5852,7 +5851,7 @@ mod tests {
         fn sync(&self) -> crate::agent::remote::event_backfill::RemoteSync {
             crate::agent::remote::event_backfill::RemoteSync::new(
                 self.sink.clone(),
-                crate::agent::remote::SessionActorRef::from(self.owner.actor_ref.clone()),
+                crate::agent::local_endpoint::test_endpoint(self.owner.actor_ref.clone()),
                 "test-session",
                 "node-a",
                 "peer-a",
@@ -5948,7 +5947,7 @@ mod tests {
         ));
         let resumed = crate::agent::remote::event_backfill::RemoteSync::new(
             restarted,
-            crate::agent::remote::SessionActorRef::from(rig.owner.actor_ref.clone()),
+            crate::agent::local_endpoint::test_endpoint(rig.owner.actor_ref.clone()),
             "test-session",
             "node-a",
             "peer-a",
@@ -6135,7 +6134,7 @@ mod tests {
         ));
         let fresh = crate::agent::remote::event_backfill::RemoteSync::new(
             restarted,
-            crate::agent::remote::SessionActorRef::from(rig.owner.actor_ref.clone()),
+            crate::agent::local_endpoint::test_endpoint(rig.owner.actor_ref.clone()),
             "test-session",
             "node-a",
             "peer-a",
@@ -6174,7 +6173,7 @@ mod tests {
             journal.clone(),
             fanout,
         ));
-        let session_ref = crate::agent::remote::SessionActorRef::from(fixture.actor_ref.clone());
+        let session_ref = crate::agent::local_endpoint::test_endpoint(fixture.actor_ref.clone());
 
         // Cursorless legacy rows remain stored, but the complete host snapshot
         // supersedes them in the remote read model without guessed identities.
@@ -6325,7 +6324,7 @@ mod tests {
             Some("node-a".to_string()),
             None,
         )
-        .with_gap_source(crate::agent::remote::SessionActorRef::from(
+        .with_gap_source(crate::agent::local_endpoint::test_endpoint(
             host.actor_ref.clone(),
         ));
         let relay_ref = <EventRelayActor as kameo::actor::Spawn>::spawn(relay);
@@ -6417,7 +6416,7 @@ mod tests {
             Some("node-a".to_string()),
             None,
         )
-        .with_gap_source(crate::agent::remote::SessionActorRef::from(
+        .with_gap_source(crate::agent::local_endpoint::test_endpoint(
             host.actor_ref.clone(),
         ));
         let relay_ref = <EventRelayActor as kameo::actor::Spawn>::spawn(relay);

@@ -531,7 +531,13 @@ mod remote_members {
     async fn open_session(
         root: &LocalAgentHandle,
         id: &str,
-    ) -> Result<(String, crate::agent::remote::SessionActorRef), crate::acp::protocol::Error> {
+    ) -> Result<
+        (
+            String,
+            std::sync::Arc<dyn crate::extension::SessionEndpoint>,
+        ),
+        crate::acp::protocol::Error,
+    > {
         let roster = root.config.roster().expect("roster").clone();
         let member = roster
             .snapshot()
@@ -859,7 +865,11 @@ mod remote_members {
             bookmark.fork_origin,
             Some(crate::session::domain::ForkOrigin::Delegation)
         );
-        let error = match root.reattach_from_bookmark(&bookmark).await {
+        let resolver = root
+            .ports()
+            .endpoint_resolver()
+            .expect("the mesh resolves endpoints");
+        let error = match resolver.reattach_from_bookmark(&root, &bookmark).await {
             Ok(_) => panic!("a delegated session must not be reattached at startup"),
             Err(error) => error,
         };

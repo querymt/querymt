@@ -772,8 +772,9 @@ mod event_relay_mesh_tests {
             .expect("remote session");
 
         let mut registry = crate::agent::session_registry::SessionRegistry::new(fixture.config);
-        let first = crate::agent::session_registry::prepare_remote_attachment(
-            registry.remote_attachment_prepare_context(),
+        let state = crate::agent::remote::attachments::RemoteState::default();
+        let first = crate::agent::remote::attachments::prepare_remote_attachment(
+            state.prepare_context(&registry),
             session_id.clone(),
             remote_ref.clone(),
             "peer".to_string(),
@@ -784,10 +785,15 @@ mod event_relay_mesh_tests {
         .await
         .expect("prepare first");
         let first_id = first.attachment_id();
-        assert!(registry.install_remote_attachment(first, None).is_ok());
+        assert!(
+            state
+                .attachments()
+                .install(&mut registry, first, None)
+                .is_ok()
+        );
 
-        let second = crate::agent::session_registry::prepare_remote_attachment(
-            registry.remote_attachment_prepare_context(),
+        let second = crate::agent::remote::attachments::prepare_remote_attachment(
+            state.prepare_context(&registry),
             session_id.clone(),
             remote_ref.clone(),
             "peer".to_string(),
@@ -798,15 +804,23 @@ mod event_relay_mesh_tests {
         .await
         .expect("prepare second");
         let second_id = second.attachment_id();
-        assert_eq!(registry.remote_attachment_id(&session_id), Some(first_id));
-        let replacement = registry.install_remote_attachment(second, Some(first_id));
+        assert_eq!(
+            state.attachments().attachment_id(&session_id),
+            Some(first_id)
+        );
+        let replacement = state
+            .attachments()
+            .install(&mut registry, second, Some(first_id));
         assert!(replacement.is_ok(), "matching replacement commit");
         let old = replacement.ok().flatten().expect("old attachment returned");
         assert_eq!(old.attachment_id, first_id);
-        assert_eq!(registry.remote_attachment_id(&session_id), Some(second_id));
+        assert_eq!(
+            state.attachments().attachment_id(&session_id),
+            Some(second_id)
+        );
 
-        let stale = crate::agent::session_registry::prepare_remote_attachment(
-            registry.remote_attachment_prepare_context(),
+        let stale = crate::agent::remote::attachments::prepare_remote_attachment(
+            state.prepare_context(&registry),
             session_id.clone(),
             remote_ref,
             "peer".to_string(),
@@ -816,16 +830,24 @@ mod event_relay_mesh_tests {
         )
         .await
         .expect("prepare stale candidate");
-        let stale_commit = registry.install_remote_attachment(stale, Some(first_id));
+        let stale_commit = state
+            .attachments()
+            .install(&mut registry, stale, Some(first_id));
         assert!(stale_commit.is_err(), "stale commit must be rejected");
         let (stale, conflict) = *stale_commit.err().unwrap();
         assert_eq!(conflict.current_attachment_id, Some(second_id));
-        assert_eq!(registry.remote_attachment_id(&session_id), Some(second_id));
+        assert_eq!(
+            state.attachments().attachment_id(&session_id),
+            Some(second_id)
+        );
 
-        crate::agent::session_registry::abort_prepared_remote_attachment(stale).await;
-        crate::agent::session_registry::cleanup_installed_remote_attachment(old, true).await;
-        let current = registry.take_remote_attachment(&session_id).unwrap();
-        crate::agent::session_registry::cleanup_installed_remote_attachment(current, true).await;
+        crate::agent::remote::attachments::abort_prepared_remote_attachment(stale).await;
+        crate::agent::remote::attachments::cleanup_installed_remote_attachment(old, true).await;
+        let current = state
+            .attachments()
+            .take(&mut registry, &session_id)
+            .unwrap();
+        crate::agent::remote::attachments::cleanup_installed_remote_attachment(current, true).await;
     }
 
     /// An owner connection that ends after a candidate's health check, while
@@ -870,9 +892,10 @@ mod event_relay_mesh_tests {
             .expect("remote session");
 
         let mut registry = crate::agent::session_registry::SessionRegistry::new(fixture.config);
+        let state = crate::agent::remote::attachments::RemoteState::default();
         let prepare = |registry: &crate::agent::session_registry::SessionRegistry| {
-            crate::agent::session_registry::prepare_remote_attachment(
-                registry.remote_attachment_prepare_context(),
+            crate::agent::remote::attachments::prepare_remote_attachment(
+                state.prepare_context(registry),
                 session_id.clone(),
                 remote_ref.clone(),
                 "peer".to_string(),
@@ -884,30 +907,51 @@ mod event_relay_mesh_tests {
 
         // The connection is lost after the epoch was read, with nothing installed.
         let mut lost = prepare(&registry).await.expect("prepare lost candidate");
-        lost.observe_outages(registry.outage_epoch());
-        assert_eq!(registry.mark_remote_attachments_unverified(None), 0);
+        lost.observe_outages(state.attachments().outage_epoch());
+        assert_eq!(state.attachments().mark_unverified(&registry, None), 0);
         let lost_id = lost.attachment_id();
-        assert!(registry.install_remote_attachment(lost, None).is_ok());
-        let installed = registry.remote_attachment(&session_id).unwrap();
+        assert!(
+            state
+                .attachments()
+                .install(&mut registry, lost, None)
+                .is_ok()
+        );
+        let installed = state
+            .attachments()
+            .snapshot(&registry, &session_id)
+            .unwrap();
         assert_eq!(installed.attachment_id, lost_id);
         assert!(installed.unverified, "the loss must keep the mark");
         assert_eq!(installed.outages, 1);
 
         // A loss recorded before preparation began does not mark the next one.
         let mut calm = prepare(&registry).await.expect("prepare calm candidate");
-        calm.observe_outages(registry.outage_epoch());
+        calm.observe_outages(state.attachments().outage_epoch());
         let calm_id = calm.attachment_id();
-        let old = registry
-            .install_remote_attachment(calm, Some(lost_id))
+        let old = state
+            .attachments()
+            .install(&mut registry, calm, Some(lost_id))
             .ok()
             .flatten()
             .expect("old attachment returned");
-        assert!(!registry.remote_attachment(&session_id).unwrap().unverified);
-        assert_eq!(registry.remote_attachment_id(&session_id), Some(calm_id));
+        assert!(
+            !state
+                .attachments()
+                .snapshot(&registry, &session_id)
+                .unwrap()
+                .unverified
+        );
+        assert_eq!(
+            state.attachments().attachment_id(&session_id),
+            Some(calm_id)
+        );
 
-        crate::agent::session_registry::cleanup_installed_remote_attachment(old, true).await;
-        let current = registry.take_remote_attachment(&session_id).unwrap();
-        crate::agent::session_registry::cleanup_installed_remote_attachment(current, true).await;
+        crate::agent::remote::attachments::cleanup_installed_remote_attachment(old, true).await;
+        let current = state
+            .attachments()
+            .take(&mut registry, &session_id)
+            .unwrap();
+        crate::agent::remote::attachments::cleanup_installed_remote_attachment(current, true).await;
     }
 
     // ── F.7 — Detach lifecycle (unsubscribe on remove) ───────────────────────
@@ -967,9 +1011,10 @@ mod event_relay_mesh_tests {
             .expect("session not in DHT");
 
         // --- local side: attach via registry ---
+        let state = crate::agent::remote::attachments::RemoteState::default();
         let mut registry = crate::agent::session_registry::SessionRegistry::new(f.config.clone());
-        let context = registry.remote_attachment_prepare_context();
-        let prepared = crate::agent::session_registry::prepare_remote_attachment(
+        let context = state.prepare_context(&registry);
+        let prepared = crate::agent::remote::attachments::prepare_remote_attachment(
             context,
             session_id.clone(),
             remote_session,
@@ -981,7 +1026,10 @@ mod event_relay_mesh_tests {
         .await
         .expect("prepare remote attachment");
         assert!(
-            registry.install_remote_attachment(prepared, None).is_ok(),
+            state
+                .attachments()
+                .install(&mut registry, prepared, None)
+                .is_ok(),
             "install remote attachment"
         );
 
@@ -1036,10 +1084,12 @@ mod event_relay_mesh_tests {
         assert!(flowing, "events should flow through relay before detach");
 
         // --- detach ---
-        let attachment = registry
-            .take_remote_attachment(&session_id)
+        let attachment = state
+            .attachments()
+            .take(&mut registry, &session_id)
             .expect("installed attachment");
-        crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true).await;
+        crate::agent::remote::attachments::cleanup_installed_remote_attachment(attachment, true)
+            .await;
 
         // After detach the session should be removed from the registry
         assert!(

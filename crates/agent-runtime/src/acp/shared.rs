@@ -602,7 +602,7 @@ pub(crate) async fn send_recovered_delegations(
 pub(crate) async fn session_events(
     agent: &AgentHandle,
     session_id: &str,
-    session_ref: &crate::agent::remote::SessionActorRef,
+    session_ref: &std::sync::Arc<dyn crate::extension::SessionEndpoint>,
 ) -> Result<Vec<AgentEvent>, Error> {
     #[cfg(feature = "remote")]
     if let Some(events) = agent

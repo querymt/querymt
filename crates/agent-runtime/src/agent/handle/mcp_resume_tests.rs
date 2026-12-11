@@ -16,8 +16,8 @@ use crate::acp::protocol::{
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::SessionRuntime;
-use crate::agent::remote::SessionActorRef;
 use crate::config::McpServerConfig;
+use crate::extension::SessionEndpoint;
 use crate::send_agent::SendAgent;
 use async_trait::async_trait;
 use parking_lot::Mutex;
@@ -448,7 +448,7 @@ impl Rig {
             .await
     }
 
-    async fn session_ref(&self, session: &str) -> SessionActorRef {
+    async fn session_ref(&self, session: &str) -> Arc<dyn SessionEndpoint> {
         crate::agent::session_registry::live_session(&self.handle.registry, session)
             .await
             .expect("the session runs")
@@ -457,6 +457,8 @@ impl Rig {
     async fn runtime(&self, session: &str) -> Arc<SessionRuntime> {
         self.session_ref(session)
             .await
+            .local()
+            .expect("a local session")
             .runtime()
             .await
             .expect("runtime")
@@ -539,12 +541,8 @@ fn skipped(response: &ResumeSessionResponse) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-fn actor_id(session_ref: &SessionActorRef) -> kameo::actor::ActorId {
-    match session_ref {
-        SessionActorRef::Local(actor) => actor.id(),
-        #[cfg(feature = "remote")]
-        _ => panic!("remote"),
-    }
+fn actor_id(session_ref: &Arc<dyn SessionEndpoint>) -> kameo::actor::ActorId {
+    session_ref.local().expect("a local session").actor().id()
 }
 
 // ── session-mcp-servers scenarios ───────────────────────────────────────
@@ -1605,12 +1603,14 @@ mod tools_changed {
             tools_changed_for(&mut client, &session).is_empty(),
             "the first turn has no previous set"
         );
-        #[cfg(feature = "remote")]
-        let SessionActorRef::Local(actor) = rig.session_ref(&session).await else {
+        let Some(actor) = rig
+            .session_ref(&session)
+            .await
+            .local()
+            .map(|local| local.actor().clone())
+        else {
             panic!("a local session");
         };
-        #[cfg(not(feature = "remote"))]
-        let SessionActorRef::Local(actor) = rig.session_ref(&session).await;
         actor
             .ask(crate::agent::messages::SetDeniedTools {
                 tools: vec!["shell".parse().unwrap()],
@@ -1736,7 +1736,12 @@ mod remote_hosted {
         let owned = crate::agent::session_registry::live_session(&owner.handle.registry, &session)
             .await
             .expect("the session runs on its node");
-        let runtime = owned.runtime().await.expect("owner runtime");
+        let runtime = owned
+            .local()
+            .expect("a local session")
+            .runtime()
+            .await
+            .expect("owner runtime");
         assert!(runtime.mcp_servers.client().is_empty());
         assert!(runtime.mcp_tool_state.load().servers.is_empty());
     }
@@ -1805,6 +1810,8 @@ mod inventory {
     async fn inventory(rig: &Rig, session: &str) -> ToolInventoryResponse {
         rig.session_ref(session)
             .await
+            .local()
+            .expect("a local session")
             .tool_inventory()
             .await
             .expect("inventory")

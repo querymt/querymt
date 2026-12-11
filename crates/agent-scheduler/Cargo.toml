@@ -13,8 +13,6 @@ name = "querymt_agent_scheduler"
 path = "src/lib.rs"
 
 [features]
-# Peer schedules and schedules of other nodes; forwards to the kernel's mesh feature.
-remote = ["querymt-agent-runtime/remote"]
 # Test access to the running scheduler's slot, for the tests of other packages.
 test-support = []
 

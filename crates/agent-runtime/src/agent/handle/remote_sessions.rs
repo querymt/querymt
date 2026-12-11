@@ -372,7 +372,7 @@ impl LocalAgentHandle {
         &self,
         node_id: &str,
         session_id: &str,
-        node_manager: Option<super::model_registry::NodeManagerRef>,
+        node_manager: Option<super::remote_session_load::NodeManagerRef>,
     ) -> Option<Option<crate::agent::remote::RemoteSessionProfile>> {
         use crate::agent::remote::GetRemoteSessionProfile;
         // Missing metadata must not block loading a healthy remote session.
@@ -644,7 +644,8 @@ impl LocalAgentHandle {
         peer_label: String,
         preferred_scope: Option<crate::agent::remote::scope::MeshScopeId>,
         remote_node_id: Option<String>,
-    ) -> Result<crate::agent::remote::SessionActorRef, crate::error::AgentError> {
+    ) -> Result<std::sync::Arc<dyn crate::extension::SessionEndpoint>, crate::error::AgentError>
+    {
         let node_id = remote_node_id
             .or_else(|| remote_ref.id().peer_id().map(|peer| peer.to_string()))
             .ok_or_else(|| {
@@ -677,13 +678,16 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
         notify_remote: bool,
-    ) -> Option<crate::agent::remote::SessionActorRef> {
+    ) -> Option<std::sync::Arc<dyn crate::extension::SessionEndpoint>> {
         let attachment = {
             let mut registry = self.registry.lock().await;
-            registry.take_remote_attachment(session_id)
+            self.remote_state()
+                .attachments()
+                .take(&mut registry, session_id)
         }?;
-        let session_ref = attachment.session_ref.clone();
-        crate::agent::session_registry::cleanup_installed_remote_attachment(
+        let session_ref: std::sync::Arc<dyn crate::extension::SessionEndpoint> =
+            attachment.remote.clone();
+        crate::agent::remote::attachments::cleanup_installed_remote_attachment(
             attachment,
             notify_remote,
         )
@@ -837,7 +841,13 @@ impl LocalAgentHandle {
         &self,
         member: &crate::delegation::roster::RemoteMember,
         cwd: Option<String>,
-    ) -> Result<(String, crate::agent::remote::SessionActorRef), agent_client_protocol::Error> {
+    ) -> Result<
+        (
+            String,
+            std::sync::Arc<dyn crate::extension::SessionEndpoint>,
+        ),
+        agent_client_protocol::Error,
+    > {
         use super::remote_connect::{RemoteConnectOptions, RemoteConnectReason};
 
         let (node_id, node_manager) = self.remote_member_node(member).await?;

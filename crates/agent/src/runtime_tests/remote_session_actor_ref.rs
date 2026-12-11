@@ -1,11 +1,11 @@
-//! Module E — `SessionActorRef::Remote` variant tests.
+//! Module E — `RemoteSession` (the remote `SessionEndpoint`) tests.
 //!
-//! Exercises every method on `SessionActorRef::Remote` by:
+//! Exercises every method on `RemoteSession` by:
 //! 1. Bootstrapping the shared test mesh.
 //! 2. Spawning a `SessionActor` locally.
 //! 3. Registering it in the DHT under `"session::test-{uuid}"`.
 //! 4. Resolving it back via `RemoteActorRef::lookup`.
-//! 5. Wrapping in `SessionActorRef::Remote { actor_ref, peer_label }`.
+//! 5. Wrapping in `RemoteSession { actor_ref, peer_label, .. }`.
 //! 6. Asserting behaviour.
 
 #[cfg(all(test, feature = "remote"))]
@@ -17,17 +17,20 @@ mod session_actor_ref_remote_tests {
     use querymt::LLMParams;
 
     use crate::agent::core::{AgentMode, SessionRuntime};
-    use crate::agent::remote::SessionActorRef;
     use crate::agent::remote::test_helpers::fixtures::{AgentConfigFixture, get_test_mesh};
     use crate::agent::session_actor::SessionActor;
+    use querymt_agent_runtime::extension::SessionEndpoint;
 
-    /// Set up a remote `SessionActorRef` for one test.
+    /// Set up a remote `std::sync::Arc<crate::agent::remote::RemoteSession>` for one test.
     ///
-    /// Returns `(SessionActorRef::Remote, uuid_string)`.  Keeps the local
+    /// Returns `(RemoteSession, local actor ref)`.  Keeps the local
     /// `SessionActor` alive via the returned `ActorRef`.
     async fn remote_session_ref(
         label: &str,
-    ) -> (SessionActorRef, kameo::actor::ActorRef<SessionActor>) {
+    ) -> (
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
+        kameo::actor::ActorRef<SessionActor>,
+    ) {
         let (session_ref, local_ref, _config, _session_id) =
             remote_session_ref_with_host(label).await;
         (session_ref, local_ref)
@@ -38,7 +41,7 @@ mod session_actor_ref_remote_tests {
     async fn remote_session_ref_with_host(
         label: &str,
     ) -> (
-        SessionActorRef,
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
         std::sync::Arc<crate::agent::agent_config::AgentConfig>,
         String,
@@ -52,7 +55,7 @@ mod session_actor_ref_remote_tests {
     async fn remote_session_ref_with_storage(
         label: &str,
     ) -> (
-        SessionActorRef,
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
         std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
         String,
@@ -70,7 +73,7 @@ mod session_actor_ref_remote_tests {
         config: std::sync::Arc<crate::agent::agent_config::AgentConfig>,
         model: &str,
     ) -> (
-        SessionActorRef,
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
         std::sync::Arc<crate::agent::agent_config::AgentConfig>,
         String,
@@ -128,13 +131,14 @@ mod session_actor_ref_remote_tests {
         .expect("DHT lookup succeeded")
         .unwrap_or_else(|| panic!("session '{}' not found in DHT", dht_name));
 
-        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
-            actor_ref: remote_ref,
-            peer_label: label.to_string(),
-            remote_node_id: Some(mesh.peer_id().to_string()),
-            mesh: Some(std::sync::Arc::new(mesh.clone())),
-            session_id: session_id.clone(),
-        });
+        let session_ref: std::sync::Arc<crate::agent::remote::RemoteSession> =
+            std::sync::Arc::new(crate::agent::remote::RemoteSession {
+                actor_ref: remote_ref,
+                peer_label: label.to_string(),
+                remote_node_id: Some(mesh.peer_id().to_string()),
+                mesh: Some(std::sync::Arc::new(mesh.clone())),
+                session_id: session_id.clone(),
+            });
 
         (session_ref, local_ref, host_config, session_id)
     }
@@ -209,11 +213,10 @@ mod session_actor_ref_remote_tests {
         let mesh = get_test_mesh().await;
         fixture.handle.set_mesh(mesh.clone());
         let owner_handle = crate::local_handle(owner_config.clone());
-        owner_handle
-            .registry
-            .lock()
-            .await
-            .insert(sid.clone(), SessionActorRef::Local(local.clone()));
+        owner_handle.registry.lock().await.insert(
+            sid.clone(),
+            crate::agent::local_endpoint::test_endpoint(local.clone()),
+        );
         let manager = crate::agent::remote::RemoteNodeManager::spawn(
             crate::agent::remote::RemoteNodeManager::new(
                 owner_config.clone(),

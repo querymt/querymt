@@ -38,7 +38,9 @@ set -euo pipefail
 
 AGENT_FEATURES="dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
 RUNTIME_FEATURES="remote,oauth,plugin-loaders,api"
-SCHEDULER_FEATURES="remote"
+# The scheduler has no mesh feature of its own (task 5.4); its tests build
+# runtimes with the mesh, so they enable the runtime's (t-scheduler).
+SCHEDULER_FEATURES="querymt-agent-runtime/remote"
 
 PKGS="protocol core index knowledge sqlite services runtime scheduler agent"
 
@@ -117,7 +119,7 @@ done
 features=""
 if hit agent; then features="$(qualify querymt-agent "$AGENT_FEATURES")"; fi
 if hit runtime; then features+="${features:+,}$(qualify querymt-agent-runtime "$RUNTIME_FEATURES")"; fi
-if hit scheduler; then features+="${features:+,}$(qualify querymt-agent-scheduler "$SCHEDULER_FEATURES")"; fi
+if hit scheduler; then features+="${features:+,}$SCHEDULER_FEATURES"; fi
 feature_flag=""
 if [[ -n $features ]]; then feature_flag="--features $features"; fi
 

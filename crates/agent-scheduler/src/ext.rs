@@ -324,12 +324,10 @@ impl Extension for Schedules {
         let _ = self.notifier.set(b.notification::<SchedulesChanged>());
         b.report(|parts, rt| {
             parts.features.schedules = true;
-            #[cfg(feature = "remote")]
-            {
-                parts.features.remote_schedules = rt.mesh().is_some();
-            }
-            #[cfg(not(feature = "remote"))]
-            let _ = rt;
+            parts.features.remote_schedules = rt
+                .ports()
+                .endpoint_resolver()
+                .is_some_and(|endpoints| endpoints.mesh_active());
         });
         Ok(())
     }

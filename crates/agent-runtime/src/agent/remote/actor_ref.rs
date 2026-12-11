@@ -1,21 +1,19 @@
-//! `SessionActorRef` — location-transparent reference to a `SessionActor`.
+//! `RemoteSession`: a session served by an actor on another node, as a
+//! [`SessionEndpoint`] over the wire messages (`wire::*`; design D9).
 //!
-//! Every place that currently holds `ActorRef<SessionActor>` switches to
-//! `SessionActorRef`. For the `Local` variant, each method delegates to
-//! `actor_ref.ask(msg).await`. For the `Remote` variant (behind the `remote`
-//! feature), each method delegates to `remote_ref.ask(&msg).await`.
+//! The kernel reaches sessions through `Arc<dyn SessionEndpoint>`; this is the
+//! mesh's implementation of it. The operations that only a session on another
+//! node has (event subscription, attachment verification) are inherent
+//! methods here.
 
 use crate::acp::protocol::{Error as AcpError, PromptRequest, PromptResponse};
 use crate::agent::core::AgentMode;
 use crate::agent::file_proxy::{FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse};
+use crate::agent::local_session::LocalSession;
 use crate::agent::messages;
-#[cfg(feature = "remote")]
 use crate::agent::remote::remote_actor_impl::WireError;
-#[cfg(feature = "remote")]
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
-#[cfg(feature = "remote")]
 use crate::agent::remote::session_gateway::SessionGateway;
-#[cfg(feature = "remote")]
 use crate::agent::remote::wire::{self, ToWire, WireMessage};
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_control::{
@@ -23,37 +21,22 @@ use crate::agent::session_control::{
 };
 use crate::agent::undo::{RedoResult, UndoError, UndoResult};
 use crate::error::AgentError;
+use crate::extension::{RemoteActorKey, SessionEndpoint};
 use crate::session::store::LLMConfig;
-use kameo::actor::ActorRef;
+use async_trait::async_trait;
 use querymt::chat::ReasoningEffort;
-use querymt_agent_core::events::SessionLimits;
+use querymt_agent_core::events::{AgentEvent, SessionLimits};
 use querymt_agent_core::model::AgentMessage;
 use std::time::Duration;
-
-/// Location-transparent reference to a `SessionActor`.
-///
-/// Wraps either a local `ActorRef<SessionActor>` or (with the `remote` feature)
-/// a `RemoteActorRef<SessionGateway>`. All public methods have identical signatures
-/// regardless of variant — the transport is an implementation detail.
-#[derive(Clone, Debug)]
-pub enum SessionActorRef {
-    /// Actor lives in this process.
-    Local(ActorRef<SessionActor>),
-
-    /// Actor lives on a remote node in the kameo mesh.
-    #[cfg(feature = "remote")]
-    Remote(RemoteSession),
-}
 
 /// The error type a session route returns on the wire for message `M`: what
 /// the holder decodes. It differs from the reply's own error type for replies
 /// that cannot fail, whose routes still report a stopped actor or a refused
 /// session as a typed [`AgentError`].
-#[cfg(feature = "remote")]
 type WireOf<M> = <<<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error as WireError>::Wire;
 
 /// A session served by an actor on another node.
-#[cfg(feature = "remote")]
+
 #[derive(Clone, Debug)]
 pub struct RemoteSession {
     pub actor_ref: kameo::actor::RemoteActorRef<SessionGateway>,
@@ -68,7 +51,6 @@ pub struct RemoteSession {
     pub session_id: String,
 }
 
-#[cfg(feature = "remote")]
 impl RemoteSession {
     /// The owner's node, for error messages.
     pub(crate) fn node(&self) -> &str {
@@ -196,7 +178,6 @@ impl RemoteSession {
 
 /// The node of a session model that is neither the session host nor this node.
 /// Only such a model needs a model pass: the host reaches the others directly.
-#[cfg(feature = "remote")]
 pub(crate) fn third_node(
     host: &libp2p::PeerId,
     own: &libp2p::PeerId,
@@ -208,7 +189,6 @@ pub(crate) fn third_node(
 
 /// Sign the pass for the session `session_id` hosted by `host`, whose model is
 /// on `node`, with this node's mesh identity.
-#[cfg(feature = "remote")]
 pub(crate) fn sign_owner_pass(
     keypair: &libp2p::identity::Keypair,
     host: &libp2p::PeerId,
@@ -236,7 +216,6 @@ pub(crate) fn sign_owner_pass(
 /// A mismatch of the message id (`ProtocolMismatch`) means the owner's node
 /// runs an incompatible build: it is reported as such, whatever the request.
 /// Nothing is remembered about the node, so the next request is sent as usual.
-#[cfg(feature = "remote")]
 fn translate_failure<E, T>(
     node: &str,
     message_id: &str,
@@ -280,7 +259,7 @@ where
     }
 }
 
-#[cfg(all(feature = "remote", test))]
+#[cfg(test)]
 pub(super) fn translate_failure_for_test<E, T>(
     node: &str,
     timeouts: CallTimeouts,
@@ -293,158 +272,29 @@ where
     translate_failure(node, "querymt::Test", timeouts, failure)
 }
 
-impl From<ActorRef<SessionActor>> for SessionActorRef {
-    fn from(actor_ref: ActorRef<SessionActor>) -> Self {
-        Self::Local(actor_ref)
-    }
-}
+impl RemoteSession {
+    const CONTROL: CallTimeouts = CallTimeouts::uniform(Duration::from_secs(10));
+    /// Controls that may wait for the owner's provider or filesystem.
+    const SLOW_CONTROL: CallTimeouts =
+        CallTimeouts::new(Duration::from_secs(10), Duration::from_secs(30));
+    const PROMPT: CallTimeouts =
+        CallTimeouts::new(Duration::from_secs(10), Duration::from_secs(600));
+    const HISTORY: CallTimeouts = CallTimeouts::uniform(Duration::from_secs(60));
+    const IO: CallTimeouts = CallTimeouts::uniform(Duration::from_secs(30));
 
-#[cfg(feature = "remote")]
-impl SessionActorRef {
-    /// Create a remote session actor reference.
-    pub fn remote(
+    /// A session served by `actor_ref` on another node, without a transport
+    /// (a bare reference, for tests).
+    pub fn new(
         actor_ref: kameo::actor::RemoteActorRef<SessionGateway>,
         peer_label: String,
         session_id: String,
     ) -> Self {
-        Self::Remote(RemoteSession {
+        Self {
             actor_ref,
             peer_label,
             remote_node_id: None,
             mesh: None,
             session_id,
-        })
-    }
-
-    /// Check the current grant without transferring history before serving a cached read.
-    pub(crate) async fn check_history_access(&self) -> Result<(), AgentError> {
-        if self.is_remote() {
-            // Past any real sequence: the owner answers with an empty chunk,
-            // or refuses the history read.
-            self.get_event_stream_chunk(messages::GetEventStreamChunk {
-                after_source_seq: Some(i64::MAX),
-                before_source_seq: None,
-                tail: false,
-                max_events: 1,
-                max_bytes: messages::MAX_EVENT_STREAM_CHUNK_BYTES,
-            })
-            .await?;
-        }
-        Ok(())
-    }
-}
-
-// ── Identification ───────────────────────────────────────────────────────
-
-impl SessionActorRef {
-    /// Whether this reference points to a remote actor.
-    pub fn is_remote(&self) -> bool {
-        match self {
-            Self::Local(_) => false,
-            #[cfg(feature = "remote")]
-            Self::Remote(_) => true,
-        }
-    }
-
-    /// Human-readable label for the node hosting this session.
-    pub fn node_label(&self) -> &str {
-        match self {
-            Self::Local(_) => "local",
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => &remote.peer_label,
-        }
-    }
-
-    #[cfg(feature = "remote")]
-    pub fn remote_node_id(&self) -> Option<&str> {
-        match self {
-            Self::Remote(remote) => remote.remote_node_id.as_deref(),
-            Self::Local(_) => None,
-        }
-    }
-}
-
-// ── Message dispatch ─────────────────────────────────────────────────────
-//
-// Each method mirrors an `actor_ref.ask(Msg)` or `actor_ref.tell(Msg)` call.
-// For the Local variant we forward directly. For Remote, we forward through
-// the kameo remote transport.
-//
-// Error handling: remote `RemoteSendError` transport variants are classified into
-// `AgentError::RemoteTransport` (see `querymt_remote::classify_remote_send_error`)
-// so the operation layer can make safe retry decisions from the failure kind and
-// delivery certainty; remote handler errors pass through unchanged. Local
-// `SendError` failures are in-process and keep mapping to `AgentError::RemoteActor`.
-
-impl SessionActorRef {
-    #[cfg(feature = "remote")]
-    const CONTROL: CallTimeouts = CallTimeouts::uniform(Duration::from_secs(10));
-    /// Controls that may wait for the owner's provider or filesystem.
-    #[cfg(feature = "remote")]
-    const SLOW_CONTROL: CallTimeouts =
-        CallTimeouts::new(Duration::from_secs(10), Duration::from_secs(30));
-    #[cfg(feature = "remote")]
-    const PROMPT: CallTimeouts =
-        CallTimeouts::new(Duration::from_secs(10), Duration::from_secs(600));
-    #[cfg(feature = "remote")]
-    const HISTORY: CallTimeouts = CallTimeouts::uniform(Duration::from_secs(60));
-    #[cfg(feature = "remote")]
-    const IO: CallTimeouts = CallTimeouts::uniform(Duration::from_secs(30));
-
-    #[cfg(test)]
-    pub(super) fn map_local_prompt_send_error(
-        error: kameo::error::SendError<messages::Prompt, AgentError>,
-    ) -> AcpError {
-        AcpError::from(Self::map_local_agent_send_error(error))
-    }
-
-    fn map_local_agent_send_error<M>(error: kameo::error::SendError<M, AgentError>) -> AgentError {
-        match error {
-            kameo::error::SendError::HandlerError(err) => err,
-            other => AgentError::RemoteActor(other.to_string()),
-        }
-    }
-
-    /// Send a prompt to the session and wait for completion.
-    #[tracing::instrument(
-        name = "remote.session_ref.prompt",
-        skip(self, req),
-        fields(
-            is_remote = self.is_remote(),
-            peer_label = %self.node_label(),
-            timed_out = tracing::field::Empty,
-        )
-    )]
-    pub async fn prompt_agent(&self, req: PromptRequest) -> Result<PromptResponse, AgentError> {
-        #[cfg(feature = "remote")]
-        let pass = self.pass_for_owner_turn(&req.session_id.to_string()).await;
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::Prompt::new(req))
-                .await
-                .map_err(Self::map_local_agent_send_error),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                // Reply loss stays ambiguous (`delivery=unknown`); a prompt must
-                // never be auto-replayed after such a failure.
-                remote
-                    .ask_as(
-                        wire::Prompt {
-                            session_id: remote.session_id.clone(),
-                            req,
-                            pass,
-                        },
-                        Self::PROMPT,
-                    )
-                    .await
-                    .inspect_err(|error: &AgentError| {
-                        let timed_out = error.transport_failure().is_some_and(|failure| {
-                            failure.kind == querymt_remote::RemoteTransportFailureKind::ReplyTimeout
-                        });
-                        tracing::Span::current().record("timed_out", timed_out);
-                    })
-            }
         }
     }
 
@@ -456,17 +306,9 @@ impl SessionActorRef {
     /// This is only reachable from the owner's prompt and input paths. A turn
     /// that runs under a peer's authority is refused before it reaches a remote
     /// session (`prompt_with_authority`), so a node issues no pass for a peer.
-    #[cfg(feature = "remote")]
     async fn pass_for_owner_turn(&self, session_id: &str) -> Option<querymt_remote::ModelPass> {
-        let Self::Remote(RemoteSession {
-            actor_ref,
-            mesh: Some(mesh),
-            ..
-        }) = self
-        else {
-            return None;
-        };
-        let actor_id = actor_ref.id();
+        let mesh = self.mesh.as_deref()?;
+        let actor_id = self.actor_ref.id();
         let host = actor_id.peer_id()?;
         let binding = self.get_session_control().await.ok()?.effective_model;
         let node = third_node(host, mesh.peer_id(), &binding)?;
@@ -485,733 +327,18 @@ impl SessionActorRef {
         sign_owner_pass(mesh.keypair(), host, &node, &binding, session_id)
     }
 
-    pub(crate) async fn prompt_with_authority(
-        &self,
-        req: PromptRequest,
-        authority: &crate::agent::session_actor::TurnAuthority,
-    ) -> Result<PromptResponse, AcpError> {
-        #[cfg(feature = "remote")]
-        if let crate::agent::session_actor::TurnAuthority::External(_) = authority {
-            let Self::Local(actor) = self else {
-                return Err(AcpError::from(AgentError::MeshAccessDenied));
-            };
-            let mut message = messages::Prompt::new(req);
-            message.authority = authority.clone();
-            return actor
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error)
-                .map_err(AcpError::from);
-        }
-        let _ = authority;
-        self.prompt(req).await
-    }
-
-    pub async fn prompt(&self, req: PromptRequest) -> Result<PromptResponse, AcpError> {
-        self.prompt_agent(req).await.map_err(AcpError::from)
-    }
-
-    pub async fn submit_input(
-        &self,
-        input: messages::SubmitInput,
-    ) -> Result<messages::SubmitInputResult, AgentError> {
-        #[cfg(feature = "remote")]
-        let pass = self.pass_for_owner_turn(&input.session_id).await;
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::SubmitSessionInput::new(input))
-                .await
-                .map_err(Self::map_local_agent_send_error),
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                remote
-                    .ask_as(
-                        wire::SubmitInput {
-                            session_id: remote.session_id.clone(),
-                            input,
-                            pass,
-                        },
-                        Self::CONTROL,
-                    )
-                    .await
-            }
-        }
-    }
-
-    /// Ask an interaction message.
-    #[cfg(feature = "remote")]
-    async fn ask_interaction<M, R>(&self, message: M) -> Result<R, AgentError>
-    where
-        SessionActor: kameo::message::Message<M, Reply = Result<R, AgentError>>,
-        M: ToWire,
-        M::Wire: serde::Serialize + Send + Sync + 'static,
-        SessionGateway: kameo::remote::RemoteMessage<M::Wire>,
-        R: serde::de::DeserializeOwned + Send + 'static,
-    {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-            Self::Remote(remote) => remote.ask(message, Self::CONTROL).await,
-        }
-    }
-
-    /// Snapshot this session's pending interactions (see
-    /// [`messages::ListPendingInteractions`]).
-    pub async fn list_pending_interactions(
-        &self,
-        assign_authority: Option<String>,
-    ) -> Result<Vec<crate::elicitation::PendingElicitationSnapshot>, AgentError> {
-        let message = messages::ListPendingInteractions { assign_authority };
-        #[cfg(feature = "remote")]
-        return self.ask_interaction(message).await;
-        #[cfg(not(feature = "remote"))]
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-        }
-    }
-
-    /// Claim delivery of pending interactions for a connection (see
-    /// [`messages::ClaimInteractionDelivery`]).
-    pub async fn claim_interaction_delivery(
-        &self,
-        interaction_id: Option<String>,
-        connection_id: String,
-        authority: Option<String>,
-    ) -> Result<Vec<crate::elicitation::ClaimedElicitationDelivery>, AgentError> {
-        let message = messages::ClaimInteractionDelivery {
-            interaction_id,
-            connection_id,
-            authority,
-        };
-        #[cfg(feature = "remote")]
-        return self.ask_interaction(message).await;
-        #[cfg(not(feature = "remote"))]
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-        }
-    }
-
-    /// Resolve a pending interaction (see [`messages::ResolveInteraction`]).
-    pub async fn resolve_interaction(
-        &self,
-        interaction_id: String,
-        connection_id: String,
-        delivery_generation: Option<u64>,
-        response: crate::elicitation::ElicitationResponse,
-    ) -> Result<crate::elicitation::ElicitationResolution, AgentError> {
-        let message = messages::ResolveInteraction {
-            interaction_id,
-            connection_id,
-            delivery_generation,
-            response,
-        };
-        #[cfg(feature = "remote")]
-        return self.ask_interaction(message).await;
-        #[cfg(not(feature = "remote"))]
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-        }
-    }
-
-    pub async fn discard_queued_input(
-        &self,
-        input_id: String,
-    ) -> Result<messages::DiscardQueuedInputResult, AgentError> {
-        let message = messages::DiscardQueuedInput::new(input_id);
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::CONTROL).await,
-        }
-    }
-
-    pub async fn steer(
-        &self,
-        session_id: String,
-        expected_run_id: String,
-        prompt: Vec<crate::acp::protocol::ContentBlock>,
-    ) -> Result<messages::SubmitInputResult, AgentError> {
-        self.submit_input(messages::SubmitInput {
-            session_id,
-            client_input_id: None,
-            expected_run_id: Some(expected_run_id),
-            delivery: messages::InputDelivery::Steer,
-            prompt,
-        })
-        .await
-    }
-
-    pub async fn queue(
-        &self,
-        session_id: String,
-        prompt: Vec<crate::acp::protocol::ContentBlock>,
-    ) -> Result<messages::SubmitInputResult, AgentError> {
-        self.submit_input(messages::SubmitInput {
-            session_id,
-            client_input_id: None,
-            expected_run_id: None,
-            delivery: messages::InputDelivery::Queue,
-            prompt,
-        })
-        .await
-    }
-
-    /// Cancel the running turn. Local cancellation is fire-and-forget; a
-    /// remote owner acknowledges it so a refusal is not silently lost.
-    pub async fn cancel(&self) -> Result<(), AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .tell(messages::Cancel)
-                .await
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(messages::Cancel, Self::CONTROL).await,
-        }
-    }
-
-    /// Set the agent mode for this session.
-    pub async fn set_mode(&self, mode: AgentMode) -> Result<SessionControlTransition, AgentError> {
-        let message = messages::SetMode { mode };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::SLOW_CONTROL).await,
-        }
-    }
-
-    /// Get the current agent mode.
-    pub async fn get_mode(&self) -> Result<AgentMode, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetMode)
-                .await
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(messages::GetMode, Self::CONTROL).await,
-        }
-    }
-
-    /// Set the reasoning effort for this session.
-    /// Pass `None` to clear the override and restore model/provider defaults.
-    pub async fn set_reasoning_effort(
-        &self,
-        effort: Option<ReasoningEffort>,
-    ) -> Result<SessionControlTransition, AgentError> {
-        let message = messages::SetReasoningEffort { effort };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::CONTROL).await,
-        }
-    }
-
-    /// Get the complete authoritative session control state.
-    pub async fn get_session_control(&self) -> Result<SessionControlState, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetSessionControl)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(messages::GetSessionControl, Self::CONTROL).await,
-        }
-    }
-
-    /// Apply a complete LLM configuration through the same atomic control path.
-    pub async fn set_llm_config(
-        &self,
-        config: querymt::LLMParams,
-        provider_node_id: Option<String>,
-    ) -> Result<(), AgentError> {
-        let message = messages::SetLlmConfig {
-            config,
-            provider_node_id,
-        };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::SLOW_CONTROL).await,
-        }
-    }
-
-    /// Get the current reasoning effort.
-    pub async fn get_reasoning_effort(&self) -> Result<Option<ReasoningEffort>, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetReasoningEffort)
-                .await
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                remote
-                    .ask(messages::GetReasoningEffort, Self::CONTROL)
-                    .await
-            }
-        }
-    }
-
-    /// Undo filesystem changes back to a specific message.
-    ///
-    /// For remote sessions the handler runs on the owner, where the
-    /// filesystem lives.
-    pub async fn undo(&self, message_id: String) -> Result<UndoResult, UndoError> {
-        let message = messages::Undo { message_id };
-        match self {
-            Self::Local(actor_ref) => actor_ref.ask(message).await.map_err(|e| match e {
-                kameo::error::SendError::HandlerError(error) => error,
-                error => UndoError::ActorSend(error.to_string()),
-            }),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::SLOW_CONTROL).await,
-        }
-    }
-
-    /// Redo: restore to pre-undo state.
-    ///
-    /// For remote sessions the handler runs on the owner, where the
-    /// filesystem lives.
-    pub async fn redo(&self) -> Result<RedoResult, UndoError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref.ask(messages::Redo).await.map_err(|e| match e {
-                kameo::error::SendError::HandlerError(error) => error,
-                error => UndoError::ActorSend(error.to_string()),
-            }),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(messages::Redo, Self::SLOW_CONTROL).await,
-        }
-    }
-
-    /// Set the effective model and remember it for the current session mode.
-    pub async fn set_session_model(
-        &self,
-        selection: SessionModelSelection,
-    ) -> Result<SessionControlTransition, AgentError> {
-        let message = messages::SetSessionModel { selection };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::SLOW_CONTROL).await,
-        }
-    }
-
-    /// Get session history. Works for both local and remote sessions.
-    #[tracing::instrument(
-        name = "remote.session_ref.get_history",
-        skip(self),
-        fields(is_remote = self.is_remote(), peer_label = %self.node_label())
-    )]
-    pub async fn get_history(&self) -> Result<Vec<AgentMessage>, AcpError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetHistory)
-                .await
-                .map_err(|e| AcpError::from(AgentError::RemoteActor(e.to_string()))),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote
-                .ask::<_, AgentError>(messages::GetHistory, Self::HISTORY)
-                .await
-                .map_err(AcpError::from),
-        }
-    }
-
-    /// Structured user prompt records of this session, optionally restricted
-    /// to `message_ids`.
-    #[tracing::instrument(
-        name = "remote.session_ref.get_user_prompts",
-        skip(self, message_ids),
-        fields(is_remote = self.is_remote(), peer_label = %self.node_label())
-    )]
-    pub async fn get_user_prompts(
-        &self,
-        message_ids: Option<Vec<String>>,
-    ) -> Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError> {
-        let request = messages::GetUserPrompts { message_ids };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(request)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(request, Self::HISTORY).await,
-        }
-    }
-
-    /// Get the full durable event stream for this session.
-    ///
-    /// Returns all persisted `AgentEvent` entries, ordered by sequence number.
-    /// Used to replay remote session history on first attach.
-    #[tracing::instrument(
-        name = "remote.session_ref.get_event_stream",
-        skip(self),
-        fields(is_remote = self.is_remote(), peer_label = %self.node_label())
-    )]
-    pub async fn get_event_stream(
-        &self,
-    ) -> Result<Vec<querymt_agent_core::events::AgentEvent>, AcpError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetEventStream)
-                .await
-                .map_err(|e| AcpError::from(AgentError::RemoteActor(e.to_string()))),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                let invalid =
-                    || AcpError::from(AgentError::Internal("invalid history chunk".into()));
-                let mut events = Vec::new();
-                let mut after = 0;
-                // Fix the boundary on the first chunk, rather than chasing
-                // events the owner writes meanwhile.
-                let mut boundary: Option<i64> = None;
-                // An undo on the owner rewrites history and bumps the epoch:
-                // chunks of two epochs must not be joined into one history.
-                let mut epoch: Option<u64> = None;
-                loop {
-                    let chunk = self
-                        .get_event_stream_chunk(messages::GetEventStreamChunk {
-                            after_source_seq: Some(after),
-                            before_source_seq: boundary.map(|tip| tip.saturating_add(1)),
-                            tail: false,
-                            max_events: messages::MAX_EVENT_STREAM_CHUNK_EVENTS,
-                            max_bytes: messages::MAX_EVENT_STREAM_CHUNK_BYTES,
-                        })
-                        .await
-                        .map_err(AcpError::from)?;
-                    if *epoch.get_or_insert(chunk.history_epoch) != chunk.history_epoch {
-                        return Err(AcpError::from(AgentError::Internal(
-                            "remote history was rewritten during the transfer".into(),
-                        )));
-                    }
-                    let tip = *boundary.get_or_insert(chunk.latest_source_seq);
-                    let mut previous = after;
-                    for event in &chunk.events {
-                        if event.seq <= previous || event.session_id != remote.session_id {
-                            return Err(invalid());
-                        }
-                        previous = event.seq;
-                    }
-                    let advanced = previous > after;
-                    events.extend(chunk.events.into_iter().filter(|event| event.seq <= tip));
-                    if !advanced || previous >= tip || !chunk.has_more {
-                        return Ok(events);
-                    }
-                    after = previous;
-                }
-            }
-        }
-    }
-
-    /// Get one size-bounded chunk of the durable event stream: the only
-    /// history message between nodes. An owner that does not serve it runs an
-    /// incompatible build, which fails as such.
-    #[tracing::instrument(
-        name = "remote.session_ref.get_event_stream_chunk",
-        skip(self, request),
-        fields(is_remote = self.is_remote(), peer_label = %self.node_label())
-    )]
-    pub async fn get_event_stream_chunk(
-        &self,
-        request: messages::GetEventStreamChunk,
-    ) -> Result<messages::EventStreamChunk, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(request)
-                .await
-                .map_err(Self::map_local_agent_send_error),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                let chunk: messages::EventStreamChunk =
-                    remote.ask::<_, AgentError>(request, Self::HISTORY).await?;
-                crate::agent::load_telemetry::record_mesh_history_request(chunk.events.len());
-                Ok(chunk)
-            }
-        }
-    }
-
-    /// Get current LLM config for this session.
-    pub async fn get_llm_config(&self) -> Result<Option<LLMConfig>, AcpError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetLlmConfig)
-                .await
-                .map_err(|e| AcpError::from(AgentError::RemoteActor(e.to_string()))),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote
-                .ask::<_, AgentError>(messages::GetLlmConfig, Self::CONTROL)
-                .await
-                .map_err(AcpError::from),
-        }
-    }
-
-    /// Get session limits.
-    pub async fn get_session_limits(&self) -> Result<Option<SessionLimits>, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetSessionLimits)
-                .await
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(messages::GetSessionLimits, Self::CONTROL).await,
-        }
-    }
-
-    /// Query current runtime status for stop orchestration.
-    pub async fn get_runtime_status(&self) -> Result<messages::SessionRuntimeStatus, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetRuntimeStatus)
-                .await
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(messages::GetRuntimeStatus, Self::CONTROL).await,
-        }
-    }
-
-    pub(crate) async fn session_delivery_barrier(
-        &self,
-    ) -> Result<messages::SessionDeliveryObservation, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::SessionDeliveryBarrier)
-                .await
-                .map_err(|error| AgentError::RemoteActor(error.to_string())),
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                remote
-                    .ask(messages::SessionDeliveryBarrier, Self::CONTROL)
-                    .await
-            }
-        }
-    }
-
-    /// Query current runtime status with bounded mailbox and reply timeouts.
-    pub async fn get_runtime_status_with_timeout(
-        &self,
-        mailbox_timeout: Duration,
-        reply_timeout: Duration,
-    ) -> Result<messages::SessionRuntimeStatus, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetRuntimeStatus)
-                .mailbox_timeout(mailbox_timeout)
-                .reply_timeout(reply_timeout)
-                .send()
-                .await
-                .map_err(|e| match e {
-                    kameo::error::SendError::HandlerError(err) => match err {},
-                    kameo::error::SendError::Timeout(_) => AgentError::SessionTimeout {
-                        details: format!(
-                            "GetRuntimeStatus timed out (mailbox={}ms, reply={}ms)",
-                            mailbox_timeout.as_millis(),
-                            reply_timeout.as_millis()
-                        ),
-                    },
-                    other => AgentError::RemoteActor(other.to_string()),
-                }),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                remote
-                    .ask(
-                        messages::GetRuntimeStatus,
-                        CallTimeouts::new(mailbox_timeout, reply_timeout),
-                    )
-                    .await
-            }
-        }
-    }
-
-    /// The runtime of a local session actor. A remote actor has none here.
-    pub async fn runtime(
-        &self,
-    ) -> Result<std::sync::Arc<crate::agent::core::SessionRuntime>, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetRuntime)
-                .await
-                .map(|reply| reply.0)
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(_) => Err(AgentError::Internal(
-                "the runtime of a session hosted on another node is not available".into(),
-            )),
-        }
-    }
-
-    /// The tool inventory of a local session actor. A remote actor has none
-    /// here.
-    pub async fn tool_inventory(
-        &self,
-    ) -> Result<crate::control::tool_inventory::ToolInventoryResponse, AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetToolInventory)
-                .await
-                .map(|reply| reply.0)
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(_) => Err(AgentError::Internal(
-                "the tools of a session hosted on another node cannot be read".into(),
-            )),
-        }
-    }
-
-    /// Shutdown this session actor gracefully (local only for now).
-    pub async fn shutdown(&self) -> Result<(), AgentError> {
-        match self {
-            Self::Local(actor_ref) => {
-                actor_ref
-                    .tell(messages::Shutdown)
-                    .await
-                    .map_err(|e| AgentError::RemoteActor(e.to_string()))?;
-                actor_ref
-                    .wait_for_shutdown_result()
-                    .await
-                    .map(|_| ())
-                    .map_err(|e| AgentError::RemoteActor(e.to_string()))
-            }
-
-            #[cfg(feature = "remote")]
-            Self::Remote(_) => {
-                log::warn!("shutdown called on remote SessionActorRef — not yet supported");
-                Ok(())
-            }
-        }
-    }
-
-    /// Stop this session actor for a permanent delete and wait until the
-    /// tasks of its runs (cancelled by the stop) have ended, so none of them
-    /// writes an event after the session's journal is deleted. A run task
-    /// still running after `run_wait` is aborted and then awaited. Remote
-    /// references are not stopped here (as [`Self::shutdown`]).
-    pub async fn shutdown_for_delete(&self, run_wait: Duration) -> Result<(), AgentError> {
-        match self {
-            Self::Local(actor_ref) => {
-                let messages::RunTasks(tasks) = actor_ref
-                    .ask(messages::ShutdownForDelete)
-                    .await
-                    .map_err(|e| {
-                        // The actor stopped before handing its run tasks
-                        // over: they cannot be awaited here; the deleted
-                        // session's stream rejects whatever they still emit.
-                        log::warn!("session actor did not hand over its runs for delete: {e}");
-                        AgentError::RemoteActor(e.to_string())
-                    })?;
-                let stopped = actor_ref
-                    .wait_for_shutdown_result()
-                    .await
-                    .map(|_| ())
-                    .map_err(|e| AgentError::RemoteActor(e.to_string()));
-                let deadline = tokio::time::Instant::now() + run_wait;
-                for mut task in tasks {
-                    if tokio::time::timeout_at(deadline, &mut task).await.is_err() {
-                        log::warn!("run task did not end after cancellation; aborting it");
-                        task.abort();
-                        let _ = task.await;
-                    }
-                }
-                stopped
-            }
-
-            #[cfg(feature = "remote")]
-            Self::Remote(_) => {
-                log::warn!("shutdown_for_delete called on remote SessionActorRef — not supported");
-                Ok(())
-            }
-        }
-    }
-
-    /// Shutdown this session actor gracefully with a bounded wait for local shutdown.
-    pub async fn shutdown_with_timeout(
-        &self,
-        mailbox_timeout: Duration,
-        reply_timeout: Duration,
-    ) -> Result<(), AgentError> {
-        match self {
-            Self::Local(actor_ref) => {
-                actor_ref
-                    .tell(messages::Shutdown)
-                    .mailbox_timeout(mailbox_timeout)
-                    .send()
-                    .await
-                    .map_err(|e| AgentError::RemoteActor(e.to_string()))?;
-                tokio::time::timeout(reply_timeout, actor_ref.wait_for_shutdown_result())
-                    .await
-                    .map_err(|_| AgentError::SessionTimeout {
-                        details: format!(
-                            "Shutdown timed out waiting for actor stop (reply={}ms)",
-                            reply_timeout.as_millis()
-                        ),
-                    })?
-                    .map(|_| ())
-                    .map_err(|e| AgentError::RemoteActor(e.to_string()))
-            }
-
-            #[cfg(feature = "remote")]
-            Self::Remote(_) => {
-                log::warn!(
-                    "shutdown_with_timeout called on remote SessionActorRef — not yet supported"
-                );
-                Ok(())
-            }
-        }
-    }
-
     /// Subscribe a relay of this node to the live events of this session, with
     /// a direct reference to the relay (the owner's gateway installs the
-    /// delivery). Only a session on another node is subscribed this way: a
-    /// local session's events are already on this node's fanout.
+    /// delivery).
     ///
     /// `relay_dht_name` is the peer-scoped name of the relay, which with the
     /// relay's actor id identifies the subscription.
-    #[cfg(feature = "remote")]
     #[tracing::instrument(
         name = "remote.session_ref.subscribe_events",
         skip(self, relay_ref),
         fields(
-            is_remote = self.is_remote(),
-            peer_label = %self.node_label(),
+            is_remote = true,
+            peer_label = %self.peer_label,
             relay_actor_id,
             relay_dht_name = %relay_dht_name,
         )
@@ -1222,182 +349,431 @@ impl SessionActorRef {
         relay_ref: kameo::actor::RemoteActorRef<crate::agent::remote::EventRelayActor>,
         relay_dht_name: String,
     ) -> Result<(), AcpError> {
-        match self {
-            Self::Local(_) => Err(AcpError::from(AgentError::RemoteActor(
-                "a local session is not subscribed through an event relay".to_string(),
-            ))),
-            Self::Remote(remote) => remote
-                .ask_gateway::<_, (), AgentError>(
-                    wire::Subscribe {
-                        session_id: remote.session_id.clone(),
-                        relay_actor_id,
-                        relay_ref,
-                        relay_dht_name,
-                    },
-                    Self::CONTROL,
-                )
-                .await
-                .map_err(AcpError::from),
-        }
+        self.ask_gateway::<_, (), AgentError>(
+            wire::Subscribe {
+                session_id: self.session_id.clone(),
+                relay_actor_id,
+                relay_ref,
+                relay_dht_name,
+            },
+            Self::CONTROL,
+        )
+        .await
+        .map_err(AcpError::from)
     }
 
-    /// Set planning context on a delegate session.
-    ///
-    /// Injects the parent session's planning summary into this session's system prompt.
-    /// Used by the delegation orchestrator to provide context without requiring direct
-    /// access to the child's `SessionStore`.
-    pub async fn set_planning_context(&self, summary: String) -> Result<(), AcpError> {
-        let message = messages::SetPlanningContext { summary };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(|e| AcpError::from(AgentError::RemoteActor(e.to_string())))?,
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote
-                .ask::<_, AgentError>(message, Self::CONTROL)
-                .await
-                .map_err(AcpError::from)?,
-        }
-        Ok(())
-    }
-
-    /// Unsubscribe from events (remove event forwarder). A local session has
-    /// no relay subscription, so there is nothing to remove.
+    /// Unsubscribe from events (remove the event forwarder on the owner).
     pub async fn unsubscribe_events(
         &self,
         relay_actor_id: u64,
         relay_dht_name: String,
     ) -> Result<(), AcpError> {
-        match self {
-            Self::Local(_) => {
-                let _ = (relay_actor_id, relay_dht_name);
-                Ok(())
-            }
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote
-                .ask_gateway::<_, (), AgentError>(
-                    wire::Unsubscribe {
-                        session_id: remote.session_id.clone(),
-                        relay_actor_id,
-                        relay_dht_name,
-                    },
-                    Self::CONTROL,
-                )
-                .await
-                .map_err(AcpError::from),
-        }
+        self.ask_gateway::<_, (), AgentError>(
+            wire::Unsubscribe {
+                session_id: self.session_id.clone(),
+                relay_actor_id,
+                relay_dht_name,
+            },
+            Self::CONTROL,
+        )
+        .await
+        .map_err(AcpError::from)
     }
 
     /// Ask the owner whether the relay `(relay_actor_id, relay_dht_name)` of
-    /// this node is still subscribed to the session's events. A local session
-    /// has no relay subscription: it answers "not subscribed".
-    #[cfg(feature = "remote")]
+    /// this node is still subscribed to the session's events.
     pub async fn verify_attachment(
         &self,
         relay_actor_id: u64,
         relay_dht_name: String,
     ) -> Result<messages::AttachmentStatus, AgentError> {
-        match self {
-            Self::Local(_) => Ok(messages::AttachmentStatus { subscribed: false }),
-            Self::Remote(remote) => {
-                remote
-                    .ask_gateway(
-                        wire::VerifyAttachment {
-                            session_id: remote.session_id.clone(),
-                            relay_actor_id,
-                            relay_dht_name,
-                        },
-                        Self::CONTROL,
-                    )
-                    .await
+        self.ask_gateway(
+            wire::VerifyAttachment {
+                session_id: self.session_id.clone(),
+                relay_actor_id,
+                relay_dht_name,
+            },
+            Self::CONTROL,
+        )
+        .await
+    }
+}
+
+#[async_trait]
+impl SessionEndpoint for RemoteSession {
+    fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    fn local(&self) -> Option<&LocalSession> {
+        None
+    }
+
+    fn node_label(&self) -> &str {
+        &self.peer_label
+    }
+
+    fn remote_node_id(&self) -> Option<&str> {
+        self.remote_node_id.as_deref()
+    }
+
+    fn remote_actor(&self) -> Option<RemoteActorKey> {
+        let id = self.actor_ref.id();
+        Some(RemoteActorKey {
+            peer: id.peer_id().map(ToString::to_string),
+            actor: id.sequence_id(),
+            node: self.remote_node_id.clone(),
+        })
+    }
+
+    #[tracing::instrument(
+        name = "remote.session_ref.prompt",
+        skip(self, req),
+        fields(
+            is_remote = true,
+            peer_label = %self.peer_label,
+            timed_out = tracing::field::Empty,
+        )
+    )]
+    async fn prompt_agent(&self, req: PromptRequest) -> Result<PromptResponse, AgentError> {
+        let pass = self.pass_for_owner_turn(&req.session_id.to_string()).await;
+        // Reply loss stays ambiguous (`delivery=unknown`); a prompt must
+        // never be auto-replayed after such a failure.
+        self.ask_as(
+            wire::Prompt {
+                session_id: self.session_id.clone(),
+                req,
+                pass,
+            },
+            Self::PROMPT,
+        )
+        .await
+        .inspect_err(|error: &AgentError| {
+            let timed_out = error.transport_failure().is_some_and(|failure| {
+                failure.kind == querymt_remote::RemoteTransportFailureKind::ReplyTimeout
+            });
+            tracing::Span::current().record("timed_out", timed_out);
+        })
+    }
+
+    async fn submit_input(
+        &self,
+        input: messages::SubmitInput,
+    ) -> Result<messages::SubmitInputResult, AgentError> {
+        let pass = self.pass_for_owner_turn(&input.session_id).await;
+        self.ask_as(
+            wire::SubmitInput {
+                session_id: self.session_id.clone(),
+                input,
+                pass,
+            },
+            Self::CONTROL,
+        )
+        .await
+    }
+
+    async fn discard_queued_input(
+        &self,
+        input_id: String,
+    ) -> Result<messages::DiscardQueuedInputResult, AgentError> {
+        self.ask(messages::DiscardQueuedInput::new(input_id), Self::CONTROL)
+            .await
+    }
+
+    /// A remote owner acknowledges the cancellation, so a refusal is not
+    /// silently lost.
+    async fn cancel(&self) -> Result<(), AgentError> {
+        self.ask(messages::Cancel, Self::CONTROL).await
+    }
+
+    async fn list_pending_interactions(
+        &self,
+        assign_authority: Option<String>,
+    ) -> Result<Vec<crate::elicitation::PendingElicitationSnapshot>, AgentError> {
+        self.ask(
+            messages::ListPendingInteractions { assign_authority },
+            Self::CONTROL,
+        )
+        .await
+    }
+
+    async fn claim_interaction_delivery(
+        &self,
+        interaction_id: Option<String>,
+        connection_id: String,
+        authority: Option<String>,
+    ) -> Result<Vec<crate::elicitation::ClaimedElicitationDelivery>, AgentError> {
+        self.ask(
+            messages::ClaimInteractionDelivery {
+                interaction_id,
+                connection_id,
+                authority,
+            },
+            Self::CONTROL,
+        )
+        .await
+    }
+
+    async fn resolve_interaction(
+        &self,
+        interaction_id: String,
+        connection_id: String,
+        delivery_generation: Option<u64>,
+        response: crate::elicitation::ElicitationResponse,
+    ) -> Result<crate::elicitation::ElicitationResolution, AgentError> {
+        self.ask(
+            messages::ResolveInteraction {
+                interaction_id,
+                connection_id,
+                delivery_generation,
+                response,
+            },
+            Self::CONTROL,
+        )
+        .await
+    }
+
+    async fn set_mode(&self, mode: AgentMode) -> Result<SessionControlTransition, AgentError> {
+        self.ask(messages::SetMode { mode }, Self::SLOW_CONTROL)
+            .await
+    }
+
+    async fn get_mode(&self) -> Result<AgentMode, AgentError> {
+        self.ask(messages::GetMode, Self::CONTROL).await
+    }
+
+    async fn set_reasoning_effort(
+        &self,
+        effort: Option<ReasoningEffort>,
+    ) -> Result<SessionControlTransition, AgentError> {
+        self.ask(messages::SetReasoningEffort { effort }, Self::CONTROL)
+            .await
+    }
+
+    async fn get_reasoning_effort(&self) -> Result<Option<ReasoningEffort>, AgentError> {
+        self.ask(messages::GetReasoningEffort, Self::CONTROL).await
+    }
+
+    async fn get_session_control(&self) -> Result<SessionControlState, AgentError> {
+        self.ask(messages::GetSessionControl, Self::CONTROL).await
+    }
+
+    async fn set_llm_config(
+        &self,
+        config: querymt::LLMParams,
+        provider_node_id: Option<String>,
+    ) -> Result<(), AgentError> {
+        self.ask(
+            messages::SetLlmConfig {
+                config,
+                provider_node_id,
+            },
+            Self::SLOW_CONTROL,
+        )
+        .await
+    }
+
+    async fn set_session_model(
+        &self,
+        selection: SessionModelSelection,
+    ) -> Result<SessionControlTransition, AgentError> {
+        self.ask(messages::SetSessionModel { selection }, Self::SLOW_CONTROL)
+            .await
+    }
+
+    /// The handler runs on the owner, where the filesystem lives.
+    async fn undo(&self, message_id: String) -> Result<UndoResult, UndoError> {
+        self.ask(messages::Undo { message_id }, Self::SLOW_CONTROL)
+            .await
+    }
+
+    /// The handler runs on the owner, where the filesystem lives.
+    async fn redo(&self) -> Result<RedoResult, UndoError> {
+        self.ask(messages::Redo, Self::SLOW_CONTROL).await
+    }
+
+    #[tracing::instrument(
+        name = "remote.session_ref.get_history",
+        skip(self),
+        fields(is_remote = true, peer_label = %self.peer_label)
+    )]
+    async fn get_history(&self) -> Result<Vec<AgentMessage>, AcpError> {
+        self.ask::<_, AgentError>(messages::GetHistory, Self::HISTORY)
+            .await
+            .map_err(AcpError::from)
+    }
+
+    #[tracing::instrument(
+        name = "remote.session_ref.get_user_prompts",
+        skip(self, message_ids),
+        fields(is_remote = true, peer_label = %self.peer_label)
+    )]
+    async fn get_user_prompts(
+        &self,
+        message_ids: Option<Vec<String>>,
+    ) -> Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError> {
+        self.ask(messages::GetUserPrompts { message_ids }, Self::HISTORY)
+            .await
+    }
+
+    #[tracing::instrument(
+        name = "remote.session_ref.get_event_stream",
+        skip(self),
+        fields(is_remote = true, peer_label = %self.peer_label)
+    )]
+    async fn get_event_stream(&self) -> Result<Vec<AgentEvent>, AcpError> {
+        let invalid = || AcpError::from(AgentError::Internal("invalid history chunk".into()));
+        let mut events = Vec::new();
+        let mut after = 0;
+        // Fix the boundary on the first chunk, rather than chasing events the
+        // owner writes meanwhile.
+        let mut boundary: Option<i64> = None;
+        // An undo on the owner rewrites history and bumps the epoch: chunks of
+        // two epochs must not be joined into one history.
+        let mut epoch: Option<u64> = None;
+        loop {
+            let chunk = self
+                .get_event_stream_chunk(messages::GetEventStreamChunk {
+                    after_source_seq: Some(after),
+                    before_source_seq: boundary.map(|tip| tip.saturating_add(1)),
+                    tail: false,
+                    max_events: messages::MAX_EVENT_STREAM_CHUNK_EVENTS,
+                    max_bytes: messages::MAX_EVENT_STREAM_CHUNK_BYTES,
+                })
+                .await
+                .map_err(AcpError::from)?;
+            if *epoch.get_or_insert(chunk.history_epoch) != chunk.history_epoch {
+                return Err(AcpError::from(AgentError::Internal(
+                    "remote history was rewritten during the transfer".into(),
+                )));
             }
+            let tip = *boundary.get_or_insert(chunk.latest_source_seq);
+            let mut previous = after;
+            for event in &chunk.events {
+                if event.seq <= previous || event.session_id != self.session_id {
+                    return Err(invalid());
+                }
+                previous = event.seq;
+            }
+            let advanced = previous > after;
+            events.extend(chunk.events.into_iter().filter(|event| event.seq <= tip));
+            if !advanced || previous >= tip || !chunk.has_more {
+                return Ok(events);
+            }
+            after = previous;
         }
     }
 
-    /// Get the file index from this session's workspace.
-    ///
-    /// Works for both local and remote sessions. For remote sessions the handler
-    /// reads the workspace index on the remote node and returns it over the mesh.
+    /// The only history message between nodes. An owner that does not serve
+    /// it runs an incompatible build, which fails as such.
+    #[tracing::instrument(
+        name = "remote.session_ref.get_event_stream_chunk",
+        skip(self, request),
+        fields(is_remote = true, peer_label = %self.peer_label)
+    )]
+    async fn get_event_stream_chunk(
+        &self,
+        request: messages::GetEventStreamChunk,
+    ) -> Result<messages::EventStreamChunk, AgentError> {
+        let chunk: messages::EventStreamChunk =
+            self.ask::<_, AgentError>(request, Self::HISTORY).await?;
+        crate::agent::load_telemetry::record_mesh_history_request(chunk.events.len());
+        Ok(chunk)
+    }
+
+    async fn get_llm_config(&self) -> Result<Option<LLMConfig>, AcpError> {
+        self.ask::<_, AgentError>(messages::GetLlmConfig, Self::CONTROL)
+            .await
+            .map_err(AcpError::from)
+    }
+
+    async fn get_session_limits(&self) -> Result<Option<SessionLimits>, AgentError> {
+        self.ask(messages::GetSessionLimits, Self::CONTROL).await
+    }
+
+    async fn get_runtime_status(&self) -> Result<messages::SessionRuntimeStatus, AgentError> {
+        self.ask(messages::GetRuntimeStatus, Self::CONTROL).await
+    }
+
+    async fn get_runtime_status_with_timeout(
+        &self,
+        mailbox_timeout: Duration,
+        reply_timeout: Duration,
+    ) -> Result<messages::SessionRuntimeStatus, AgentError> {
+        self.ask(
+            messages::GetRuntimeStatus,
+            CallTimeouts::new(mailbox_timeout, reply_timeout),
+        )
+        .await
+    }
+
+    async fn session_delivery_barrier(
+        &self,
+    ) -> Result<messages::SessionDeliveryObservation, AgentError> {
+        self.ask(messages::SessionDeliveryBarrier, Self::CONTROL)
+            .await
+    }
+
+    async fn set_planning_context(&self, summary: String) -> Result<(), AcpError> {
+        self.ask::<_, AgentError>(messages::SetPlanningContext { summary }, Self::CONTROL)
+            .await
+            .map_err(AcpError::from)?;
+        Ok(())
+    }
+
     #[tracing::instrument(
         name = "remote.session_ref.get_file_index",
         skip(self),
-        fields(is_remote = self.is_remote(), peer_label = %self.node_label())
+        fields(is_remote = true, peer_label = %self.peer_label)
     )]
-    pub async fn get_file_index(&self) -> Result<GetFileIndexResponse, FileProxyError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(messages::GetFileIndex)
-                .await
-                .map_err(|e| FileProxyError::ActorSend(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(messages::GetFileIndex, Self::IO).await,
-        }
+    async fn get_file_index(&self) -> Result<GetFileIndexResponse, FileProxyError> {
+        self.ask(messages::GetFileIndex, Self::IO).await
     }
 
-    /// Read a file or directory on this session's node.
-    ///
-    /// Works for both local and remote sessions. For remote sessions the handler
-    /// reads from the remote filesystem and returns content over the mesh.
     #[tracing::instrument(
         name = "remote.session_ref.read_remote_file",
         skip(self),
         fields(
-            is_remote = self.is_remote(),
-            peer_label = %self.node_label(),
+            is_remote = true,
+            peer_label = %self.peer_label,
             path = %path,
             offset,
             limit,
         )
     )]
-    pub async fn read_remote_file(
+    async fn read_remote_file(
         &self,
         path: String,
         offset: usize,
         limit: usize,
     ) -> Result<ReadRemoteFileResponse, FileProxyError> {
-        let message = messages::ReadRemoteFile {
-            path,
-            offset,
-            limit,
-        };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(|e| FileProxyError::ActorSend(e.to_string())),
-
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => remote.ask(message, Self::IO).await,
-        }
+        self.ask(
+            messages::ReadRemoteFile {
+                path,
+                offset,
+                limit,
+            },
+            Self::IO,
+        )
+        .await
     }
 
-    /// Send a scheduled prompt to this session (local only).
-    ///
-    /// Scheduled execution is always local to the scheduler leader node.
-    /// Remote sessions cannot receive `ScheduledPrompt` messages.
-    pub async fn tell_scheduled_prompt(
-        &self,
-        msg: messages::ScheduledPrompt,
-    ) -> Result<(), AgentError> {
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .tell(msg)
-                .await
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
+    async fn shutdown(&self) -> Result<(), AgentError> {
+        log::warn!("shutdown called on a remote session — not yet supported");
+        Ok(())
+    }
 
-            #[cfg(feature = "remote")]
-            Self::Remote(_) => {
-                log::warn!(
-                    "tell_scheduled_prompt called on remote SessionActorRef — not supported"
-                );
-                Err(AgentError::Internal(
-                    "ScheduledPrompt cannot be sent to remote sessions".to_string(),
-                ))
-            }
-        }
+    async fn shutdown_for_delete(&self, _run_wait: Duration) -> Result<(), AgentError> {
+        log::warn!("shutdown_for_delete called on a remote session — not supported");
+        Ok(())
+    }
+
+    async fn shutdown_with_timeout(
+        &self,
+        _mailbox_timeout: Duration,
+        _reply_timeout: Duration,
+    ) -> Result<(), AgentError> {
+        log::warn!("shutdown_with_timeout called on a remote session — not yet supported");
+        Ok(())
     }
 }

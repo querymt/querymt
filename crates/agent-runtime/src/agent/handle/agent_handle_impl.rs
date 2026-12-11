@@ -9,7 +9,7 @@ impl LocalAgentHandle {
         &self,
         cwd: Option<String>,
         parent_session_id: String,
-    ) -> std::result::Result<(String, SessionActorRef), Error> {
+    ) -> std::result::Result<(String, Arc<dyn SessionEndpoint>), Error> {
         let cwd_path = cwd.map(std::path::PathBuf::from).unwrap_or_default();
         let mut meta = serde_json::Map::new();
         meta.insert(
@@ -40,7 +40,7 @@ impl LocalAgentHandle {
         &self,
         parent_session_id: String,
         authority: &crate::agent::session_actor::TurnAuthority,
-    ) -> Result<(String, SessionActorRef), Error> {
+    ) -> Result<(String, Arc<dyn SessionEndpoint>), Error> {
         if !self.supports_confined_delegation() {
             return Err(Error::from(crate::error::AgentError::MeshAccessDenied));
         }
@@ -93,7 +93,7 @@ impl LocalAgentHandle {
         &self,
         workspace: crate::worktree::WorkspaceBinding,
         parent_session_id: String,
-    ) -> std::result::Result<(String, SessionActorRef), Error> {
+    ) -> std::result::Result<(String, Arc<dyn SessionEndpoint>), Error> {
         self.create_delegation_session_in_workspace(
             PreallocatedWorkspace::Fresh(workspace),
             parent_session_id,
@@ -113,7 +113,7 @@ impl LocalAgentHandle {
         parent_session_id: String,
         pending: crate::worktree::PendingHandoff,
         seed: Option<String>,
-    ) -> std::result::Result<(String, SessionActorRef), Error> {
+    ) -> std::result::Result<(String, Arc<dyn SessionEndpoint>), Error> {
         self.create_delegation_session_in_workspace(
             PreallocatedWorkspace::Handoff {
                 binding: workspace,
@@ -129,7 +129,7 @@ impl LocalAgentHandle {
         &self,
         workspace: PreallocatedWorkspace,
         parent_session_id: String,
-    ) -> std::result::Result<(String, SessionActorRef), Error> {
+    ) -> std::result::Result<(String, Arc<dyn SessionEndpoint>), Error> {
         let cwd = match &workspace {
             PreallocatedWorkspace::Fresh(binding) => binding.effective_cwd.clone(),
             PreallocatedWorkspace::Handoff { binding, .. } => binding.effective_cwd.clone(),
@@ -280,7 +280,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(row.cwd.is_none());
-        let SessionActorRef::Local(actor) = session_ref else {
+        let Some(actor) = session_ref.local().map(|local| local.actor().clone()) else {
             panic!("expected local child");
         };
         actor.kill();

@@ -27,6 +27,8 @@ pub(crate) mod model_registry;
 pub(crate) mod remote_connect;
 pub(crate) mod remote_mesh;
 pub(crate) mod remote_nodes;
+#[cfg(feature = "remote")]
+pub(crate) mod remote_session_load;
 pub(crate) mod remote_sessions;
 pub(crate) mod roster_changes;
 #[cfg(test)]
@@ -40,6 +42,8 @@ pub(crate) mod session_config;
 pub(crate) mod session_control;
 pub(crate) mod session_lifecycle;
 pub(crate) mod session_operation;
+#[cfg(test)]
+mod session_operation_delegate_tests;
 pub(crate) mod utils;
 
 pub(crate) use self::session_control::SessionHost;
@@ -55,11 +59,11 @@ use crate::acp::protocol::{
 };
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::{AgentMode, ClientState};
-use crate::agent::remote::SessionActorRef;
 use crate::agent::session_materializer::{
     PreallocatedWorkspace, PreparedSessionResult, SessionMaterializer,
 };
 use crate::agent::session_registry::SessionRegistry;
+use crate::extension::SessionEndpoint;
 use crate::middleware::CompositeDriver;
 use crate::profile_host::ProfileRuntimeHost;
 use crate::send_agent::SendAgent;
@@ -111,7 +115,7 @@ pub struct RemoteNodeMetadataCache {
 
 #[cfg(feature = "remote")]
 impl RemoteNodeMetadataCache {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             by_label: parking_lot::RwLock::new(std::collections::HashMap::new()),
             invalidation_task_started: AtomicBool::new(false),
@@ -163,27 +167,6 @@ pub struct LocalAgentHandle {
     /// be read from the file a start would use.
     #[cfg(feature = "remote")]
     mesh_identity_file: StdMutex<Option<std::path::PathBuf>>,
-
-    #[cfg(feature = "remote")]
-    pub remote_node_cache: Arc<RemoteNodeMetadataCache>,
-
-    /// Per-session single-flight gates for the remote connection coordinator
-    /// (`remote_connect`). Kept independent of the registry mutex so recovery
-    /// never holds registry state across network work (plan §2).
-    #[cfg(feature = "remote")]
-    pub(crate) remote_connect_gates: remote_connect::RemoteConnectGateMap,
-    #[cfg(feature = "remote")]
-    pub(crate) remote_connect_cooldowns: remote_connect::RemoteConnectCooldownMap,
-    /// Per-mesh single-flight gates for `join_mesh_invite`: a second join of
-    /// the same mesh (a client retrying after its own timeout) waits for the
-    /// first and then finds the mesh joined, instead of spending the invite
-    /// again.
-    #[cfg(feature = "remote")]
-    pub(crate) mesh_join_gates: remote_connect::RemoteConnectGateMap,
-    /// Whether the task that marks attachments unverified after a lost
-    /// connection is running.
-    #[cfg(feature = "remote")]
-    pub(crate) attachment_watch_started: Arc<std::sync::atomic::AtomicBool>,
 
     /// The state of the features that serve extension methods: the model
     /// inventory (`Models`), the recipe download (`Recipes`), the OAuth

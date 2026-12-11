@@ -433,11 +433,11 @@ async fn all_registries(agent: &crate::agent::LocalAgentHandle) -> Vec<SharedReg
     registries
 }
 
-/// The `SessionActorRef` that owns `session_id`, wherever the session runs.
+/// The `Arc<dyn SessionEndpoint>` that owns `session_id`, wherever the session runs.
 async fn find_session_ref(
     agent: &crate::agent::LocalAgentHandle,
     session_id: &str,
-) -> Option<crate::agent::SessionActorRef> {
+) -> Option<std::sync::Arc<dyn crate::extension::SessionEndpoint>> {
     for registry in all_registries(agent).await {
         if let Some(session_ref) = registry.lock().await.get(session_id) {
             return Some(session_ref.clone());
@@ -450,7 +450,10 @@ async fn find_session_ref(
 /// the host maps, which are read directly where a whole-agent scan is needed.
 async fn remote_session_refs(
     agent: &crate::agent::LocalAgentHandle,
-) -> Vec<(String, crate::agent::SessionActorRef)> {
+) -> Vec<(
+    String,
+    std::sync::Arc<dyn crate::extension::SessionEndpoint>,
+)> {
     let mut seen = HashSet::new();
     let mut refs = Vec::new();
     for registry in all_registries(agent).await {

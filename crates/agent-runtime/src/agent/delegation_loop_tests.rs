@@ -693,11 +693,10 @@ async fn delegate_session_inherits_parent_connection_bridge() {
         parent_runtime,
     );
     let parent_actor = crate::agent::SessionActor::spawn(parent_actor);
-    bridge_handle
-        .registry
-        .lock()
-        .await
-        .insert(harness.env.session_id.clone(), parent_actor);
+    bridge_handle.registry.lock().await.insert(
+        harness.env.session_id.clone(),
+        crate::agent::local_endpoint::test_endpoint(parent_actor),
+    );
     let (bridge_tx, _bridge_rx) = tokio::sync::mpsc::channel(4);
     let bridge = crate::acp::client_bridge::ClientBridgeSender::for_connection(bridge_tx, "conn");
     bridge_handle
@@ -720,12 +719,9 @@ async fn delegate_session_inherits_parent_connection_bridge() {
         .get(&child_session_id)
         .cloned()
         .expect("child actor");
-    #[cfg(feature = "remote")]
-    let crate::agent::remote::SessionActorRef::Local(child) = child else {
+    let Some(child) = child.local().map(|local| local.actor().clone()) else {
         panic!("expected local child actor");
     };
-    #[cfg(not(feature = "remote"))]
-    let crate::agent::remote::SessionActorRef::Local(child) = child;
     let routed_child = target
         .config
         .session_bridges
@@ -773,11 +769,10 @@ async fn delegate_setup_failure_removes_inherited_bridge_route() {
             crate::agent::core::McpToolState::empty(),
         ),
     ));
-    bridge_handle
-        .registry
-        .lock()
-        .await
-        .insert(harness.env.session_id.clone(), parent_actor);
+    bridge_handle.registry.lock().await.insert(
+        harness.env.session_id.clone(),
+        crate::agent::local_endpoint::test_endpoint(parent_actor),
+    );
     let (bridge_tx, _bridge_rx) = tokio::sync::mpsc::channel(4);
     bridge_handle
         .set_session_bridge(

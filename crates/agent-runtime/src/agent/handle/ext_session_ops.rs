@@ -326,12 +326,12 @@ impl LocalAgentHandle {
                 parsed.session_id
             )));
         };
-        if session.is_remote() {
+        let Some(local) = session.local() else {
             return Err(not_found(
                 "the tools of sessions hosted on another node cannot be read".to_string(),
             ));
-        }
-        let inventory = session.tool_inventory().await.map_err(Error::from)?;
+        };
+        let inventory = local.tool_inventory().await.map_err(Error::from)?;
         ext_json_response(&inventory)
     }
 

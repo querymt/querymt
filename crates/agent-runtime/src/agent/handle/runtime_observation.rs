@@ -9,7 +9,7 @@ use std::time::Duration;
 
 const OBSERVATION_BUDGET: Duration = Duration::from_secs(2);
 const OBSERVATION_CONCURRENCY: usize = 16;
-type ActorMap = HashMap<String, SessionActorRef>;
+type ActorMap = HashMap<String, Arc<dyn SessionEndpoint>>;
 type ProfileActors = HashMap<(String, Option<String>), ActorMap>;
 
 // Observation probes must not mistake one another for execution owners. Stripes

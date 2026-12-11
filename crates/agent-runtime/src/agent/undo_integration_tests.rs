@@ -1673,11 +1673,10 @@ async fn test_undo_without_snapshot_backend_reports_unavailable_backend() -> Res
     );
     let actor = SessionActor::new(handle.config.clone(), child_id.clone(), runtime);
     let actor_ref = SessionActor::spawn(actor);
-    handle
-        .registry
-        .lock()
-        .await
-        .insert(child_id.clone(), actor_ref);
+    handle.registry.lock().await.insert(
+        child_id.clone(),
+        crate::agent::local_endpoint::test_endpoint(actor_ref),
+    );
 
     let child_history = fixture
         .storage
@@ -2875,8 +2874,8 @@ mod todo_rewind {
 #[cfg(feature = "remote")]
 #[tokio::test]
 async fn undo_on_a_session_owned_by_another_node() -> Result<()> {
-    use crate::agent::remote::SessionActorRef;
     use crate::agent::remote::test_helpers::fixtures::remote_session_over_test_mesh;
+    use crate::extension::SessionEndpoint;
 
     // The owner: a session with a recorded turn, one file changed by it.
     let owner = UndoTestFixture::new().await?;
@@ -2894,14 +2893,15 @@ async fn undo_on_a_session_owned_by_another_node() -> Result<()> {
     assert_eq!(owner.read_file("test.txt")?, "modified");
 
     // The attaching agent reaches the session through the owner's gateway.
-    let SessionActorRef::Local(actor) = owner
+    let Some(actor) = owner
         .handle
         .registry
         .lock()
         .await
         .get(&session_id)
         .expect("the session is registered")
-        .clone()
+        .local()
+        .map(|local| local.actor().clone())
     else {
         panic!("the owner's session is local");
     };

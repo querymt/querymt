@@ -1013,7 +1013,7 @@ mod tests {
         let agent = std::sync::Arc::new(agent);
         // Stands for the first join, still in flight.
         let first = crate::agent::handle::remote_connect::RemoteConnectGate::acquire(
-            &agent.mesh_join_gates,
+            &agent.remote_state().join_gates,
             &mesh_id,
         )
         .await;

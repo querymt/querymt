@@ -252,7 +252,13 @@ impl LocalAgentHandle {
     async fn resume_session_in_runtime(
         &self,
         req: ResumeSessionRequest,
-    ) -> Result<(SessionActorRef, Vec<crate::agent::core::SkippedMcpServer>), Error> {
+    ) -> Result<
+        (
+            Arc<dyn SessionEndpoint>,
+            Vec<crate::agent::core::SkippedMcpServer>,
+        ),
+        Error,
+    > {
         let session_id = req.session_id.to_string();
         // The per-session guard is held from before the live-session check to
         // the answer: a concurrent load, resume or delete of this session
@@ -305,17 +311,17 @@ impl LocalAgentHandle {
     async fn replace_client_mcp_servers(
         &self,
         session_id: &str,
-        session_ref: &SessionActorRef,
+        session_ref: &Arc<dyn SessionEndpoint>,
         requested: Vec<crate::acp::protocol::McpServer>,
     ) -> Result<(), Error> {
         use crate::agent::mcp_server_change::{
             apply_server_change, idle_only_error, plan_for_runtime,
         };
         // A session hosted on another node is not changed from here.
-        if session_ref.is_remote() {
+        let Some(local) = session_ref.local() else {
             return Ok(());
-        }
-        let runtime = session_ref.runtime().await.map_err(Error::from)?;
+        };
+        let runtime = local.runtime().await.map_err(Error::from)?;
         let plan = plan_for_runtime(&runtime, &requested);
         if plan.is_empty() {
             return Ok(());
@@ -474,11 +480,12 @@ impl LocalAgentHandle {
         // Still under both locks, so this is the deleted session's entry:
         // a load or attach of a new session with this id waits for them.
         #[cfg(feature = "remote")]
-        let attachment = self
-            .registry
-            .lock()
-            .await
-            .take_remote_attachment_or_remove(session_id);
+        let attachment = {
+            let mut registry = self.registry.lock().await;
+            self.remote_state()
+                .attachments()
+                .take_or_remove(&mut registry, session_id)
+        };
         #[cfg(not(feature = "remote"))]
         self.registry.lock().await.remove(session_id);
         #[cfg(feature = "remote")]
@@ -487,8 +494,10 @@ impl LocalAgentHandle {
         // The taken attachment is owned here; releasing it needs no lock.
         #[cfg(feature = "remote")]
         if let Some(attachment) = attachment {
-            crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true)
-                .await;
+            crate::agent::remote::attachments::cleanup_installed_remote_attachment(
+                attachment, true,
+            )
+            .await;
         }
         if pins {
             crate::control::notifications::emit_session_pins_changed_notification(self, session_id)
@@ -559,9 +568,12 @@ impl LocalAgentHandle {
 
 /// The servers a local session currently skips; none for a remote session.
 async fn skipped_servers_of(
-    session_ref: &SessionActorRef,
+    session_ref: &Arc<dyn SessionEndpoint>,
 ) -> Vec<crate::agent::core::SkippedMcpServer> {
-    match session_ref.runtime().await {
+    let Some(local) = session_ref.local() else {
+        return Vec::new();
+    };
+    match local.runtime().await {
         Ok(runtime) => runtime.mcp_tool_state.skipped_servers(),
         Err(_) => Vec::new(),
     }

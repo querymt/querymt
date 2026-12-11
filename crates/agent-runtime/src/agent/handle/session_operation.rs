@@ -1,14 +1,12 @@
 use super::*;
 use crate::agent::undo::UndoError;
 use crate::error::AgentError;
+use crate::extension::{ConnectedRemoteSession, RemoteConnectOutcome, RemoteSessionConnectError};
 use futures_util::future::BoxFuture;
-#[cfg(feature = "remote")]
 use querymt_remote::RemoteTransportFailure;
 use tracing::Instrument;
 
-/// Replay safety feeds the recovery of a stale attachment, which only exists
-/// with the `remote` feature.
-#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+/// Replay safety feeds the recovery of a stale attachment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionOperationSafety {
     Idempotent,
@@ -32,7 +30,7 @@ pub(crate) enum SessionOperation {
     Redo,
     /// A read of the session (load, resume, history, configuration). Only
     /// the remote load paths use it.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    #[allow(dead_code, reason = "constructed by the mesh's remote load paths")]
     Read,
 }
 
@@ -53,7 +51,6 @@ impl SessionOperation {
         }
     }
 
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub(crate) fn safety(self) -> SessionOperationSafety {
         match self {
             Self::DiscardQueuedInput | Self::Read => SessionOperationSafety::Idempotent,
@@ -70,7 +67,6 @@ impl SessionOperation {
         }
     }
 
-    #[cfg(feature = "remote")]
     fn can_retry_after_recovery(self, failure: &RemoteTransportFailure, same_actor: bool) -> bool {
         self.can_retry(failure)
             && (failure.proven_not_delivered()
@@ -78,7 +74,6 @@ impl SessionOperation {
                 || same_actor)
     }
 
-    #[cfg(feature = "remote")]
     fn can_retry(self, failure: &RemoteTransportFailure) -> bool {
         failure.is_retryable_kind()
             && (matches!(
@@ -89,7 +84,6 @@ impl SessionOperation {
 }
 
 /// Whether a request that failed through a replaced attachment is repeated.
-#[cfg(feature = "remote")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReplayRule {
     /// Loads and reads: always repeated once on the replacement.
@@ -101,18 +95,16 @@ pub(crate) enum ReplayRule {
 
 #[derive(Clone)]
 pub(crate) struct ResolvedSession {
-    pub(crate) session_ref: SessionActorRef,
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) session_ref: Arc<dyn SessionEndpoint>,
     pub(crate) attachment_id: Option<u64>,
     /// The connection result of a remote attachment: how it was obtained and
     /// the durable bookmark. `None` for a local session.
-    #[cfg(feature = "remote")]
-    pub(crate) connected: Option<remote_connect::ConnectedRemoteSession>,
+    #[allow(dead_code, reason = "read by the mesh's remote load paths")]
+    pub(crate) connected: Option<ConnectedRemoteSession>,
 }
 
-#[cfg(feature = "remote")]
 impl ResolvedSession {
-    fn from_connected(connected: remote_connect::ConnectedRemoteSession) -> Self {
+    fn from_connected(connected: ConnectedRemoteSession) -> Self {
         Self {
             session_ref: connected.session_ref.clone(),
             attachment_id: Some(connected.attachment_id),
@@ -141,14 +133,11 @@ pub(crate) enum SessionOperationError {
     /// lookup's own error is reported unchanged, keeping its class.
     Local(Error),
     /// The session is hosted on another node, which this build cannot reach.
-    #[cfg(not(feature = "remote"))]
     RemoteUnsupported {
         session_id: String,
     },
-    #[cfg(feature = "remote")]
-    Connect(remote_connect::RemoteSessionConnectError),
+    Connect(RemoteSessionConnectError),
     Failed(AgentError),
-    #[cfg(feature = "remote")]
     OutcomeUnknown {
         session_id: String,
         operation: SessionOperation,
@@ -157,7 +146,6 @@ pub(crate) enum SessionOperationError {
 }
 
 impl SessionOperationError {
-    #[cfg(feature = "remote")]
     fn after_retry(
         session_id: &str,
         operation: SessionOperation,
@@ -209,27 +197,22 @@ impl SessionOperationError {
                 "Session ID exists both locally and remotely: {session_id}"
             )),
             Self::Storage { message, .. } => UndoError::Store(message),
-            #[cfg(not(feature = "remote"))]
             Self::RemoteUnsupported { .. } => {
                 UndoError::Other("remote sessions require the remote feature".to_string())
             }
-            #[cfg(feature = "remote")]
             Self::Connect(error) => UndoError::Other(error.to_string()),
             Self::Failed(AgentError::MeshAccessDenied) => UndoError::AccessDenied,
             Self::Failed(AgentError::RemoteTransport(failure)) => UndoError::Transport(failure),
             Self::Failed(error) => UndoError::Other(error.to_string()),
-            #[cfg(feature = "remote")]
             Self::OutcomeUnknown { failure, .. } => UndoError::Transport(failure),
         }
     }
 
     pub(crate) fn into_acp_error(self) -> Error {
         match self {
-            #[cfg(feature = "remote")]
             Self::Connect(error) => error.to_acp_error(),
             Self::Failed(error) => Error::from(error),
             Self::NotLoaded(error) | Self::Local(error) => error,
-            #[cfg(not(feature = "remote"))]
             Self::RemoteUnsupported { session_id } => {
                 Error::invalid_params().data(serde_json::json!({
                     "category": "session_operation",
@@ -259,7 +242,6 @@ impl SessionOperationError {
                 "session_id": session_id,
                 "message": message,
             })),
-            #[cfg(feature = "remote")]
             Self::OutcomeUnknown {
                 session_id,
                 operation,
@@ -279,40 +261,29 @@ impl SessionOperationError {
 
 impl LocalAgentHandle {
     /// This node's mesh id, or `None` when the agent is not on a mesh (always
-    /// the case in a build without the `remote` feature).
+    /// the case without an `EndpointResolver`).
     pub(crate) fn local_mesh_node_id(&self) -> Option<String> {
-        #[cfg(feature = "remote")]
-        {
-            self.mesh()
-                .map(|mesh| crate::agent::remote::NodeId::from_peer_id(*mesh.peer_id()).to_string())
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            None
-        }
+        self.ports()
+            .endpoint_resolver()
+            .and_then(|endpoints| endpoints.local_node_id())
     }
 
     /// Whether `session_id` is hosted on another node: an attachment to its
     /// owner is installed, or it is bookmarked as remote with no attachment
     /// (its owner was unreachable when it was opened). Always `false` without
-    /// the `remote` feature. A session that is both local and bookmarked is a
+    /// an `EndpointResolver`. A session that is both local and bookmarked is a
     /// conflict, not a remote session.
     pub(crate) async fn is_remote_session(&self, session_id: &str) -> bool {
-        #[cfg(feature = "remote")]
-        {
-            if matches!(
-                self.local_session_ref(session_id).await,
-                Ok(session_ref) if session_ref.is_remote()
-            ) {
-                return true;
-            }
-            matches!(self.remote_owner_bookmark(session_id).await, Ok(Some(_)))
+        if self.ports().endpoint_resolver().is_none() {
+            return false;
         }
-        #[cfg(not(feature = "remote"))]
-        {
-            let _ = session_id;
-            false
+        if matches!(
+            self.local_session_ref(session_id).await,
+            Ok(session_ref) if session_ref.is_remote()
+        ) {
+            return true;
         }
+        matches!(self.remote_owner_bookmark(session_id).await, Ok(Some(_)))
     }
 
     pub(crate) async fn session_ref_for_operation(
@@ -349,7 +320,6 @@ impl LocalAgentHandle {
                         LocalSessionLookup::Live(session_ref) => Ok(ResolvedSession {
                             session_ref,
                             attachment_id: None,
-                            #[cfg(feature = "remote")]
                             connected: None,
                         }),
                         LocalSessionLookup::NotLoaded(error) => {
@@ -357,48 +327,33 @@ impl LocalAgentHandle {
                         }
                     }
                 }
-                #[cfg(not(feature = "remote"))]
-                SessionLocation::Remote { .. } => Err(SessionOperationError::RemoteUnsupported {
-                    session_id: session_id.to_string(),
-                }),
-                #[cfg(feature = "remote")]
                 SessionLocation::Remote { bookmark } => {
-                    let installed = {
-                        let registry = self.registry.lock().await;
-                        registry.remote_attachment(session_id)
+                    let Some(endpoints) = self.ports().endpoint_resolver() else {
+                        return Err(SessionOperationError::RemoteUnsupported {
+                            session_id: session_id.to_string(),
+                        });
                     };
+                    let installed = endpoints.installed(self, session_id).await;
                     // An attachment whose connection to the owner was lost is
                     // verified by the connect coordinator before use.
-                    if let Some(snapshot) = installed.filter(|snapshot| !snapshot.unverified) {
-                        tracing::Span::current().record("attachment_id", snapshot.attachment_id);
-                        return Ok(ResolvedSession::from_connected(
-                            remote_connect::ConnectedRemoteSession {
-                                session_ref: snapshot.session_ref,
-                                attachment_id: snapshot.attachment_id,
-                                bookmark: Some(bookmark),
-                                outcome: remote_connect::RemoteConnectOutcome::Reused,
-                            },
-                        ));
+                    if let Some(installed) = installed.filter(|installed| !installed.unverified) {
+                        tracing::Span::current().record("attachment_id", installed.attachment_id);
+                        return Ok(ResolvedSession::from_connected(ConnectedRemoteSession {
+                            session_ref: installed.session_ref,
+                            attachment_id: installed.attachment_id,
+                            bookmark: Some(bookmark),
+                            outcome: RemoteConnectOutcome::Reused,
+                        }));
                     }
-                    self.connect_remote_session(
-                        session_id,
-                        remote_connect::RemoteConnectOptions {
-                            node_hint: Some(&bookmark.node_id),
-                            peer_label: None,
-                            preferred_scope: None,
-                            reason: remote_connect::RemoteConnectReason::OperationRecovery,
-                            replace: remote_connect::RemoteReplacePolicy::ReuseIfPresent,
-                            handoff: None,
-                            windowed: false,
-                            fork_origin: None,
-                        },
-                    )
-                    .await
-                    .map(|connected| {
-                        tracing::Span::current().record("attachment_id", connected.attachment_id);
-                        ResolvedSession::from_connected(connected)
-                    })
-                    .map_err(SessionOperationError::Connect)
+                    endpoints
+                        .connect_for_operation(self, session_id, &bookmark.node_id)
+                        .await
+                        .map(|connected| {
+                            tracing::Span::current()
+                                .record("attachment_id", connected.attachment_id);
+                            ResolvedSession::from_connected(connected)
+                        })
+                        .map_err(SessionOperationError::Connect)
                 }
                 // Not in the store: a live local actor still counts (a session
                 // registered without a stored row), anything else is unknown.
@@ -406,7 +361,6 @@ impl LocalAgentHandle {
                     Ok(session_ref) => Ok(ResolvedSession {
                         session_ref,
                         attachment_id: None,
-                        #[cfg(feature = "remote")]
                         connected: None,
                     }),
                     Err(_) => Err(SessionOperationError::NotFound {
@@ -428,14 +382,13 @@ impl LocalAgentHandle {
     /// attachment is replaced once and `call` repeated once on the
     /// replacement if `replay` allows it. A second failure is returned. Returns
     /// the value and the attachment it was obtained through.
-    #[cfg(feature = "remote")]
     pub(crate) async fn with_remote_attachment<T, F, Fut>(
         &self,
         session_id: &str,
         operation: SessionOperation,
         replay: ReplayRule,
         windowed: bool,
-        initial: Option<remote_connect::ConnectedRemoteSession>,
+        initial: Option<ConnectedRemoteSession>,
         call: F,
     ) -> Result<(T, ResolvedSession), SessionOperationError>
     where
@@ -453,7 +406,6 @@ impl LocalAgentHandle {
     /// gate included), so a caller with its own budget does not spend a second
     /// one on recovery. A replacement that runs out of time fails as a connect
     /// timeout.
-    #[cfg(feature = "remote")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn with_remote_attachment_until<T, F, Fut>(
         &self,
@@ -461,7 +413,7 @@ impl LocalAgentHandle {
         operation: SessionOperation,
         replay: ReplayRule,
         windowed: bool,
-        initial: Option<remote_connect::ConnectedRemoteSession>,
+        initial: Option<ConnectedRemoteSession>,
         deadline: Option<tokio::time::Instant>,
         mut call: F,
     ) -> Result<(T, ResolvedSession), SessionOperationError>
@@ -484,6 +436,9 @@ impl LocalAgentHandle {
             return Err(SessionOperationError::Failed(error));
         };
         let Some(attachment_id) = resolved.attachment_id else {
+            return Err(SessionOperationError::Failed(error));
+        };
+        let Some(endpoints) = self.ports().endpoint_resolver() else {
             return Err(SessionOperationError::Failed(error));
         };
         if !failure.is_retryable_kind() {
@@ -510,8 +465,9 @@ impl LocalAgentHandle {
                  replacing it",
                 operation.as_str(),
             );
-            let recovered = self
-                .replace_failed_remote_attachment(
+            let recovered = endpoints
+                .replace_failed(
+                    self,
                     session_id,
                     attachment_id,
                     resolved.session_ref.remote_node_id(),
@@ -533,15 +489,14 @@ impl LocalAgentHandle {
                 })?;
 
             // Only ambiguous keyed submissions depend on an actor-local receipt.
-            let same_remote_actor = match (&resolved.session_ref, &recovered.session_ref) {
-                (SessionActorRef::Remote(failed), SessionActorRef::Remote(recovered)) => {
-                    failed.actor_ref.id().peer_id() == recovered.actor_ref.id().peer_id()
-                        && failed.actor_ref.id().sequence_id()
-                            == recovered.actor_ref.id().sequence_id()
-                        && failed.remote_node_id == recovered.remote_node_id
-                }
-                _ => false,
-            };
+            let same_remote_actor =
+                match (
+                    resolved.session_ref.remote_actor(),
+                    recovered.session_ref.remote_actor(),
+                ) {
+                    (Some(failed), Some(recovered)) => failed == recovered,
+                    _ => false,
+                };
             if replay == ReplayRule::PerOperation
                 && !operation.can_retry_after_recovery(&failure, same_remote_actor)
             {
@@ -589,10 +544,9 @@ impl LocalAgentHandle {
 
     /// The shared path of a session operation, built in every configuration:
     /// resolves the session (a remote bookmark is connected on demand) and
-    /// runs `invoke` on its actor. With the `remote` feature it is
-    /// [`Self::with_remote_attachment`] and decides replay per operation;
-    /// without it a remote bookmark is reported as unsupported and `invoke`
-    /// runs once on a local session.
+    /// runs `invoke` on its actor through [`Self::with_remote_attachment`],
+    /// which decides replay per operation; a remote bookmark with no
+    /// `EndpointResolver` is reported as unsupported.
     ///
     /// `invoke` returns a boxed future rather than being an `AsyncFnMut`: the
     /// callers are `SendAgent` methods under `#[async_trait]`, whose futures
@@ -605,46 +559,34 @@ impl LocalAgentHandle {
         invoke: F,
     ) -> Result<T, SessionOperationError>
     where
-        F: for<'a> FnMut(&'a SessionActorRef) -> BoxFuture<'a, Result<T, AgentError>> + Send,
+        F: for<'a> FnMut(&'a Arc<dyn SessionEndpoint>) -> BoxFuture<'a, Result<T, AgentError>>
+            + Send,
     {
-        #[cfg(feature = "remote")]
-        {
-            // The engine's closure owns what it runs on, while `invoke` borrows
-            // its session reference: the borrow lives inside the future, and
-            // `invoke` is shared through a lock held only while the future is
-            // built.
-            let invoke = std::sync::Mutex::new(invoke);
-            let invoke = &invoke;
-            self.with_remote_attachment(
-                session_id,
-                operation,
-                ReplayRule::PerOperation,
-                false,
-                None,
-                move |resolved: ResolvedSession| async move {
-                    let session_ref = resolved.session_ref;
-                    let call = invoke.lock().expect("invoke lock poisoned")(&session_ref);
-                    call.await
-                },
-            )
-            .await
-            .map(|(value, _)| value)
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            let mut invoke = invoke;
-            let resolved = self
-                .session_ref_for_operation(session_id, operation)
-                .await?;
-            invoke(&resolved.session_ref)
-                .await
-                .map_err(SessionOperationError::Failed)
-        }
+        // The engine's closure owns what it runs on, while `invoke` borrows
+        // its session reference: the borrow lives inside the future, and
+        // `invoke` is shared through a lock held only while the future is
+        // built.
+        let invoke = std::sync::Mutex::new(invoke);
+        let invoke = &invoke;
+        self.with_remote_attachment(
+            session_id,
+            operation,
+            ReplayRule::PerOperation,
+            false,
+            None,
+            move |resolved: ResolvedSession| async move {
+                let session_ref = resolved.session_ref;
+                let call = invoke.lock().expect("invoke lock poisoned")(&session_ref);
+                call.await
+            },
+        )
+        .await
+        .map(|(value, _)| value)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::agent) mod tests {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::{SessionRuntime, ToolPolicy};
@@ -657,20 +599,18 @@ mod tests {
     };
     use kameo::actor::Spawn;
     use querymt::LLMParams;
-    #[cfg(feature = "remote")]
     use querymt_remote::{DeliveryCertainty, RemoteTransportFailureKind};
     use std::sync::Arc;
 
-    #[cfg(feature = "remote")]
-    fn failure(
+    pub(in crate::agent) fn failure(
         kind: RemoteTransportFailureKind,
         delivery: DeliveryCertainty,
     ) -> RemoteTransportFailure {
         RemoteTransportFailure::new(kind, delivery, "test")
     }
 
-    async fn handle_with_real_storage() -> (LocalAgentHandle, Arc<SqliteStorage>, tempfile::TempDir)
-    {
+    pub(in crate::agent) async fn handle_with_real_storage()
+    -> (LocalAgentHandle, Arc<SqliteStorage>, tempfile::TempDir) {
         let provider = Arc::new(tokio::sync::Mutex::new(MockLlmProvider::new()));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -695,7 +635,7 @@ mod tests {
         (LocalAgentHandle::from_config(config), storage, temp_dir)
     }
 
-    fn bookmark(session_id: &str) -> RemoteSessionBookmark {
+    pub(in crate::agent) fn bookmark(session_id: &str) -> RemoteSessionBookmark {
         RemoteSessionBookmark {
             session_id: session_id.to_string(),
             node_id: "node-offline".to_string(),
@@ -707,7 +647,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "remote")]
     #[test]
     fn retry_after_actor_replacement_requires_receipt_only_for_ambiguous_keyed_input() {
         let unknown = failure(
@@ -733,176 +672,6 @@ mod tests {
                 .can_retry_after_recovery(&unknown, true)
         );
         assert!(!SessionOperation::LegacyPrompt.can_retry_after_recovery(&unknown, true));
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn remote_recovery_retries_idempotent_operation_after_actor_replacement() {
-        assert_actor_replacement_retry(
-            SessionOperation::DiscardQueuedInput,
-            DeliveryCertainty::Unknown,
-            true,
-        )
-        .await;
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn remote_recovery_retries_not_delivered_operation_after_actor_replacement() {
-        assert_actor_replacement_retry(
-            SessionOperation::LegacyPrompt,
-            DeliveryCertainty::NotDelivered,
-            true,
-        )
-        .await;
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn remote_recovery_does_not_replay_ambiguous_input_after_actor_replacement() {
-        assert_actor_replacement_retry(
-            SessionOperation::SubmitInput { has_key: true },
-            DeliveryCertainty::Unknown,
-            false,
-        )
-        .await;
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn remote_recovery_repeated_actor_replacements_do_not_stall_idle_mesh() {
-        tokio::time::timeout(std::time::Duration::from_secs(20), async {
-            for _ in 0..3 {
-                assert_actor_replacement_retry(
-                    SessionOperation::DiscardQueuedInput,
-                    DeliveryCertainty::Unknown,
-                    true,
-                )
-                .await;
-                assert_actor_replacement_retry(
-                    SessionOperation::LegacyPrompt,
-                    DeliveryCertainty::NotDelivered,
-                    true,
-                )
-                .await;
-                assert_actor_replacement_retry(
-                    SessionOperation::SubmitInput { has_key: true },
-                    DeliveryCertainty::Unknown,
-                    false,
-                )
-                .await;
-            }
-        })
-        .await
-        .expect("repeated replacements must not require network activity to wake the mesh");
-    }
-
-    #[cfg(feature = "remote")]
-    async fn assert_actor_replacement_retry(
-        operation: SessionOperation,
-        certainty: DeliveryCertainty,
-        should_retry: bool,
-    ) {
-        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
-            .await
-            .clone();
-        let (handle, _storage, _tmp) = handle_with_real_storage().await;
-        let handle = Arc::new(handle);
-        let (host, _host_storage, _host_tmp) = handle_with_real_storage().await;
-        handle.set_mesh(mesh.clone());
-        let id = format!("operation-replacement-{}", uuid::Uuid::now_v7());
-        let make_actor = || {
-            SessionActor::spawn(
-                SessionActor::new(
-                    host.config.clone(),
-                    id.clone(),
-                    SessionRuntime::new(
-                        None,
-                        Default::default(),
-                        crate::agent::core::McpToolState::empty(),
-                    ),
-                )
-                .with_mesh(Some(mesh.clone())),
-            )
-        };
-        let original = make_actor();
-        let replacement = make_actor();
-        // Each actor is served through a gateway with its routes on the mesh.
-        original.wait_for_startup().await;
-        replacement.wait_for_startup().await;
-        for actor in [&original, &replacement] {
-            crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
-                &mesh,
-                actor,
-                &id,
-                Some(host.config.event_sink.fanout().clone()),
-            );
-        }
-        let replacement_remote =
-            crate::agent::remote::test_helpers::fixtures::gateway_ref(&replacement).await;
-        handle
-            .attach_remote_session(
-                id.clone(),
-                crate::agent::remote::test_helpers::fixtures::gateway_ref(&original).await,
-                "test-peer".into(),
-                None,
-                Some(mesh.peer_id().to_string()),
-            )
-            .await
-            .unwrap();
-        let mut attempts = 0;
-        let result = handle
-            .execute_session_operation(&id, operation, |sr| {
-                attempts += 1;
-                let attempt = attempts;
-                let sr = sr.clone();
-                let mesh = mesh.clone();
-                let handle = handle.clone();
-                let replacement = replacement.clone();
-                let id = id.clone();
-                Box::pin(async move {
-                    if attempt == 1 {
-                        // A concurrent recovery installs a new actor before
-                        // the old in-flight operation reports its failure.
-                        handle
-                            .attach_remote_session(
-                                id,
-                                crate::agent::remote::test_helpers::fixtures::gateway_ref(
-                                    &replacement,
-                                )
-                                .await,
-                                "test-peer".into(),
-                                None,
-                                Some(mesh.peer_id().to_string()),
-                            )
-                            .await
-                            .map_err(|e| AgentError::Internal(e.to_string()))?;
-                        return Err(AgentError::from_transport_failure(failure(
-                            RemoteTransportFailureKind::ConnectionClosed,
-                            certainty,
-                        )));
-                    }
-                    sr.get_mode().await
-                })
-            })
-            .await;
-        if should_retry {
-            assert!(result.is_ok(), "{result:?}");
-            assert_eq!(attempts, 2);
-        } else {
-            assert!(matches!(
-                result,
-                Err(SessionOperationError::OutcomeUnknown { .. })
-            ));
-            assert_eq!(attempts, 1);
-        }
-        let installed = handle.registry.lock().await.get(&id).cloned().unwrap();
-        match installed {
-            SessionActorRef::Remote(remote) => {
-                assert_eq!(remote.actor_ref.id(), replacement_remote.id())
-            }
-            _ => panic!("recovery created a local replacement"),
-        }
     }
 
     #[test]
@@ -937,7 +706,6 @@ mod tests {
         assert_eq!(SessionOperation::Redo.as_str(), "redo");
     }
 
-    #[cfg(feature = "remote")]
     #[test]
     fn retry_policy_rejects_ambiguous_non_idempotent_and_protocol_failures() {
         assert!(!SessionOperation::LegacyPrompt.can_retry(&failure(
@@ -987,11 +755,10 @@ mod tests {
                 crate::agent::core::McpToolState::empty(),
             ),
         ));
-        handle
-            .registry
-            .lock()
-            .await
-            .insert(session.public_id.clone(), actor.clone());
+        handle.registry.lock().await.insert(
+            session.public_id.clone(),
+            crate::agent::local_endpoint::test_endpoint(actor.clone()),
+        );
 
         let resolved = handle
             .session_ref_for_operation(&session.public_id, SessionOperation::DiscardQueuedInput)
@@ -999,41 +766,6 @@ mod tests {
             .expect("resolve local session");
         assert!(!resolved.session_ref.is_remote());
         assert_eq!(resolved.attachment_id, None);
-    }
-
-    #[cfg(feature = "remote")]
-    #[tokio::test]
-    async fn offline_bookmark_recovers_without_local_substitution() {
-        let (handle, storage, _temp) = handle_with_real_storage().await;
-        let session_id = "remote-offline";
-        storage
-            .session_store()
-            .save_remote_session_bookmark(&bookmark(session_id))
-            .await
-            .expect("save bookmark");
-
-        let error = handle
-            .session_ref_for_operation(session_id, SessionOperation::DiscardQueuedInput)
-            .await
-            .err()
-            .expect("offline node must fail recovery");
-        assert!(matches!(error, SessionOperationError::Connect(_)));
-        assert!(
-            storage
-                .session_store()
-                .get_session(session_id)
-                .await
-                .expect("local lookup")
-                .is_none()
-        );
-        assert!(
-            storage
-                .session_store()
-                .get_remote_session_bookmark(session_id)
-                .await
-                .expect("bookmark lookup")
-                .is_some()
-        );
     }
 
     #[tokio::test]
@@ -1060,7 +792,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "remote")]
     #[test]
     fn final_retry_preserves_ambiguity_from_either_attempt() {
         for (first, retry, unknown) in [
@@ -1102,7 +833,9 @@ mod tests {
 
     /// A session stored on this agent that no actor serves: created in the
     /// store, never loaded.
-    async fn stored_session_that_is_not_loaded(handle: &LocalAgentHandle) -> String {
+    pub(in crate::agent::handle) async fn stored_session_that_is_not_loaded(
+        handle: &LocalAgentHandle,
+    ) -> String {
         handle
             .config
             .provider
@@ -1175,139 +908,6 @@ mod tests {
         .expect("cancel of a stored, unloaded session succeeds without effect");
     }
 
-    /// A profile host that binds every session to the delegate `missing` of
-    /// its one runtime, which has no such delegate.
-    struct BoundToMissingDelegate {
-        view: Arc<crate::profile_host::ProfileRuntimeView>,
-    }
-
-    impl BoundToMissingDelegate {
-        fn binding(&self) -> crate::profile_host::SessionProfileBinding {
-            crate::profile_host::SessionProfileBinding {
-                agent_id: Some("missing".into()),
-                ..self.view.session_binding()
-            }
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl crate::profile_host::ProfileRuntimeHost for BoundToMissingDelegate {
-        async fn list_profiles(&self) -> anyhow::Result<Vec<crate::profile_host::ProfileMetadata>> {
-            Ok(vec![self.view.metadata.clone()])
-        }
-        async fn active_profile_id(&self) -> String {
-            self.view.metadata.id.clone()
-        }
-        async fn set_active_profile(&self, _: &str) -> anyhow::Result<()> {
-            Ok(())
-        }
-        async fn active_runtime(
-            &self,
-        ) -> anyhow::Result<Arc<crate::profile_host::ProfileRuntimeView>> {
-            Ok(self.view.clone())
-        }
-        async fn runtime_for_profile(
-            &self,
-            _: &str,
-        ) -> anyhow::Result<Arc<crate::profile_host::ProfileRuntimeView>> {
-            Ok(self.view.clone())
-        }
-        async fn bind_session_to_runtime(
-            &self,
-            _: &str,
-            _: &crate::profile_host::ProfileRuntimeView,
-        ) -> anyhow::Result<crate::profile_host::SessionProfileBinding> {
-            Ok(self.binding())
-        }
-        async fn set_session_binding(
-            &self,
-            _: &str,
-            _: crate::profile_host::SessionProfileBinding,
-        ) -> anyhow::Result<()> {
-            Ok(())
-        }
-        async fn session_binding(
-            &self,
-            _: &str,
-        ) -> Option<crate::profile_host::SessionProfileBinding> {
-            Some(self.binding())
-        }
-        async fn adopt_unbound_session(
-            &self,
-            _: &str,
-        ) -> anyhow::Result<Option<crate::profile_host::SessionProfileBinding>> {
-            Ok(None)
-        }
-        async fn materialized_runtimes(&self) -> Vec<Arc<crate::profile_host::ProfileRuntimeView>> {
-            vec![self.view.clone()]
-        }
-        async fn mcp_servers(&self) -> Vec<(String, crate::config::McpServerConfig)> {
-            Vec::new()
-        }
-        async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
-            Vec::new()
-        }
-        #[cfg(feature = "remote")]
-        fn set_mesh_handle(&self, _: crate::agent::remote::MeshHandle) {}
-        #[cfg(feature = "remote")]
-        async fn set_mesh(&self, _: crate::agent::remote::MeshHandle) {}
-        async fn forget_session_binding(
-            &self,
-            _: &str,
-        ) -> Option<crate::profile_host::SessionProfileBinding> {
-            None
-        }
-        async fn shutdown(&self) {}
-    }
-
-    /// A binding that cannot be resolved is not an unloaded session: cancel
-    /// reports it instead of succeeding without effect.
-    #[tokio::test]
-    async fn cancel_for_a_session_bound_to_an_unknown_delegate_fails() {
-        use crate::send_agent::SendAgent;
-
-        let (handle, _storage, _temp) = handle_with_real_storage().await;
-        let (runtime, _runtime_storage, _runtime_temp) = handle_with_real_storage().await;
-        let view = Arc::new(crate::profile_host::ProfileRuntimeView {
-            metadata: crate::profile_host::ProfileMetadata {
-                id: "alpha".into(),
-                name: "alpha".into(),
-                description: None,
-                tags: Vec::new(),
-                source: crate::profile_host::ProfileSource::Embedded {
-                    key: "alpha".into(),
-                },
-                config_kind: None,
-                fingerprint: None,
-            },
-            handle: Arc::new(runtime),
-            provider_lock: None,
-        });
-        let host: crate::agent::handle::ProfileRuntime = Arc::new(BoundToMissingDelegate { view });
-        handle.profiles.store(Arc::new(Some(host)));
-        let session_id = stored_session_that_is_not_loaded(&handle).await;
-
-        let error = SendAgent::cancel(
-            &handle,
-            crate::acp::protocol::CancelNotification::new(session_id),
-        )
-        .await
-        .expect_err("a binding that cannot be resolved is reported");
-
-        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
-        let message = error
-            .data
-            .as_ref()
-            .and_then(|data| data.get("message"))
-            .and_then(serde_json::Value::as_str);
-        assert_eq!(
-            message,
-            Some("session is bound to an unknown delegate"),
-            "{error:?}"
-        );
-    }
-
-    #[cfg(not(feature = "remote"))]
     #[tokio::test]
     async fn prompt_for_an_unknown_session_without_mesh_support() {
         use crate::send_agent::SendAgent;
@@ -1328,10 +928,18 @@ mod tests {
         assert_eq!(code, Some("session_not_found"), "{error:?}");
     }
 
-    #[cfg(not(feature = "remote"))]
     #[tokio::test]
     async fn remote_bookmark_without_mesh_support_is_unsupported() {
         let (handle, storage, _temp) = handle_with_real_storage().await;
+        // A runtime whose composition has no mesh: nothing resolves endpoints.
+        let handle = LocalAgentHandle::from_config_uninstalled(handle.config.clone());
+        handle
+            .install_extensions(
+                crate::extension::AgentRuntimeBuilder::new()
+                    .build()
+                    .expect("an empty composition"),
+            )
+            .expect("a new runtime has no extensions");
         storage
             .session_store()
             .save_remote_session_bookmark(&bookmark("remote-bookmarked"))

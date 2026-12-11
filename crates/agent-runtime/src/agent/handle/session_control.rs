@@ -14,7 +14,7 @@ const DELETE_RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The result of looking a local session up in its runtime's registry.
 pub(crate) enum LocalSessionLookup {
     /// The session's actor is registered.
-    Live(SessionActorRef),
+    Live(Arc<dyn SessionEndpoint>),
     /// The session has no live actor (stored but not loaded): the
     /// invalid-params "unknown session" error a caller reports.
     NotLoaded(Error),
@@ -149,7 +149,10 @@ impl LocalAgentHandle {
     /// already built profile runtime or delegate. `None` when no actor is
     /// materialized. Unlike [`Self::bound_session_handle`], never builds a
     /// runtime or delegate.
-    pub(crate) async fn owned_session_ref(&self, session_id: &str) -> Option<SessionActorRef> {
+    pub(crate) async fn owned_session_ref(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<dyn SessionEndpoint>> {
         let own = self.registry.lock().await.get(session_id).cloned();
         if own.is_some() {
             return own;
@@ -182,7 +185,10 @@ impl LocalAgentHandle {
     /// for bound runtime") when no actor is registered for the session, and
     /// the binding lookup's error when the session's binding cannot be read.
     #[doc(hidden)]
-    pub async fn local_session_ref(&self, session_id: &str) -> Result<SessionActorRef, Error> {
+    pub async fn local_session_ref(
+        &self,
+        session_id: &str,
+    ) -> Result<Arc<dyn SessionEndpoint>, Error> {
         match self.lookup_local_session(session_id).await? {
             LocalSessionLookup::Live(session_ref) => Ok(session_ref),
             LocalSessionLookup::NotLoaded(error) => Err(error),
@@ -373,7 +379,10 @@ impl LocalAgentHandle {
     /// the session. Observe only: unlike [`Self::bound_session_handle`] it
     /// never builds a profile runtime or delegate (an unbuilt one holds no
     /// live actor), and never loads, resumes or starts a session.
-    pub(super) async fn running_session_ref(&self, session_id: &str) -> Option<SessionActorRef> {
+    pub(super) async fn running_session_ref(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<dyn SessionEndpoint>> {
         if let Some(session) = self.owned_session_ref(session_id).await {
             return Some(session);
         }

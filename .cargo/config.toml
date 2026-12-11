@@ -23,7 +23,7 @@
 [alias]
 t-agent = "nextest run -p querymt-agent --lib --tests --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
 t-runtime = "nextest run -p querymt-agent-runtime --lib --tests --features remote,oauth,plugin-loaders,api"
-t-scheduler = "nextest run -p querymt-agent-scheduler --lib --tests --features remote"
+t-scheduler = "nextest run -p querymt-agent-scheduler --lib --tests --features querymt-agent-runtime/remote"
 t-services = "nextest run -p querymt-agent-services --lib --tests"
 t-sqlite = "nextest run -p querymt-agent-sqlite --lib --tests"
 t-knowledge = "nextest run -p querymt-agent-knowledge --lib --tests"
@@ -39,7 +39,7 @@ r-gpui = "run -p querymt-gpui --release --"
 
 cl-agent = "clippy -p querymt-agent --all-targets --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote -- -D warnings"
 cl-runtime = "clippy -p querymt-agent-runtime --all-targets --features remote,oauth,plugin-loaders,api -- -D warnings"
-cl-scheduler = "clippy -p querymt-agent-scheduler --all-targets --features remote -- -D warnings"
+cl-scheduler = "clippy -p querymt-agent-scheduler --all-targets --features querymt-agent-runtime/remote -- -D warnings"
 cl-services = "clippy -p querymt-agent-services --all-targets -- -D warnings"
 cl-sqlite = "clippy -p querymt-agent-sqlite --all-targets -- -D warnings"
 cl-knowledge = "clippy -p querymt-agent-knowledge --all-targets -- -D warnings"

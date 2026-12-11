@@ -1292,7 +1292,10 @@ async fn register_profile_bound_delegate_session(
     f: &HandleFixture,
     runtime: &Arc<crate::profile_host::ProfileRuntimeView>,
     session_id: &str,
-) -> (Arc<LocalAgentHandle>, SessionActorRef) {
+) -> (
+    Arc<LocalAgentHandle>,
+    std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+) {
     let delegate_handle = runtime.delegate("coder").expect("coder delegate");
     let local_handle = &*delegate_handle;
     let actor = SessionActor::new(
@@ -1304,7 +1307,8 @@ async fn register_profile_bound_delegate_session(
             crate::agent::core::McpToolState::empty(),
         ),
     );
-    let actor_ref: SessionActorRef = SessionActor::spawn(actor).into();
+    let actor_ref =
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(actor));
     local_handle
         .registry
         .lock()
@@ -1851,7 +1855,7 @@ async fn test_reasoning_query_failure_falls_back_to_initial_config() {
             crate::agent::core::McpToolState::empty(),
         ),
     );
-    let session_ref = SessionActorRef::from(SessionActor::spawn(actor));
+    let session_ref = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(actor));
     session_ref.shutdown().await.expect("shutdown actor");
 
     assert_eq!(

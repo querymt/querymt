@@ -25,6 +25,7 @@ pub mod execution;
 pub mod file_proxy;
 pub mod handle;
 pub(crate) mod load_telemetry;
+pub mod local_endpoint;
 pub mod local_session;
 pub mod mcp;
 pub(crate) mod mcp_server_change;
@@ -59,7 +60,6 @@ pub use turn_control::{InputDelivery, SubmitInput, SubmitInputResult, TurnContro
 // Re-export kameo actor types
 pub use agent_config::AgentConfig;
 pub use handle::LocalAgentHandle;
-pub use remote::SessionActorRef;
 pub use session_actor::SessionActor;
 pub use session_control::{
     SessionControlState, SessionControlTransition, SessionModelBinding, SessionModelSelection,

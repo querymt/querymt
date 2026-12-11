@@ -144,6 +144,7 @@
 
 mod builder;
 mod contract;
+mod endpoint_connect;
 mod endpoint_resolver;
 mod env;
 mod error;
@@ -159,6 +160,7 @@ mod report;
 mod router;
 mod runtime;
 mod schedule_control;
+mod session_endpoint;
 mod session_host;
 mod session_observer;
 mod session_placement;
@@ -168,7 +170,10 @@ mod turn_principal;
 
 pub use builder::AgentRuntimeBuilder;
 pub use contract::{After, Extension, WeakAgentRuntime};
-pub use endpoint_resolver::EndpointResolver;
+pub use endpoint_connect::{
+    ConnectedRemoteSession, RemoteConnectOutcome, RemoteSessionConnectError,
+};
+pub use endpoint_resolver::{EndpointResolver, InstalledEndpoint, NewRemoteSchedule};
 pub use env::{ExtensionEnv, ExtensionFactory};
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
@@ -185,6 +190,7 @@ pub use router::{
     CallCx, Method, MethodHandler, MethodRegistration, MethodScope, Notification, Notifier,
 };
 pub use schedule_control::{ScheduleAction, ScheduleControl};
+pub use session_endpoint::{RemoteActorKey, SessionEndpoint};
 pub use session_host::{HostedSession, SessionHost};
 pub use session_observer::SessionObserver;
 pub use session_placement::{

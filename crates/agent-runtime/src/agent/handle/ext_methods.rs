@@ -562,6 +562,9 @@ mod mesh_ext {
         endpoints: Arc<crate::agent::remote::endpoints::MeshEndpoints>,
         /// The local sessions of the runtime and what is published of them.
         exports: Arc<ExportedSessions>,
+        /// What the mesh keeps about sessions hosted on other nodes: their
+        /// attachments, the connect gates and cooldowns, the node cache.
+        remote: Arc<crate::agent::remote::attachments::RemoteState>,
         /// The route to providers on other nodes, which the provider shares
         /// with its clones.
         route: Option<Arc<dyn crate::extension::ProviderRoute>>,
@@ -575,8 +578,14 @@ mod mesh_ext {
             Self {
                 endpoints: Arc::new(crate::agent::remote::endpoints::MeshEndpoints::new(mesh)),
                 exports: Arc::default(),
+                remote: Arc::default(),
                 route: config.provider.provider_route(),
             }
+        }
+
+        /// The state about sessions hosted on other nodes.
+        pub(crate) fn remote(&self) -> &Arc<crate::agent::remote::attachments::RemoteState> {
+            &self.remote
         }
 
         /// The sessions this node serves on its mesh.

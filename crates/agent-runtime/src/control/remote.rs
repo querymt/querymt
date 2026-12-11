@@ -121,7 +121,7 @@ fn default_attach() -> bool {
 fn remote_attach_info(
     session_id: String,
     node_id: String,
-    opened: crate::agent::handle::model_registry::OpenedRemoteSession,
+    opened: crate::agent::handle::remote_session_load::OpenedRemoteSession,
 ) -> RemoteSessionAttachInfo {
     let config_options = opened
         .config_options

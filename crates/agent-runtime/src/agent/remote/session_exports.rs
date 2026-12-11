@@ -327,7 +327,8 @@ mod tests {
             .registry
             .lock()
             .await
-            .local_session(&id)
+            .get(&id)
+            .and_then(|session| session.local())
             .and_then(|session| session.ext::<GatewaySlot>())
             .and_then(|slot| slot.get())
             .expect("the session has a gateway once the mesh is set");
