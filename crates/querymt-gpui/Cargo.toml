@@ -32,7 +32,7 @@ gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-pre
 # Standalone tool-output highlighting uses the same backend and features as the
 # component library, without depending on its private highlighting API.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
-two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+two-face = { version = "0.5.0", default-features = false, features = ["syntect-fancy"] }
 # Session reducer, from the same workspace: changes to it are tested against
 # this app in the same pull request (the tests replay its golden cases).
 querymt-agent-session-core = { path = "../agent-session-core" }
