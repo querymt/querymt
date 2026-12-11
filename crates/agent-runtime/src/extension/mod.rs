@@ -168,7 +168,10 @@ mod router;
 mod runtime;
 mod schedule_control;
 #[cfg(test)]
-pub(crate) mod scripted_stage_tests;
+mod scripted_stage_handler_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod scripted_stage_tests;
 mod session_endpoint;
 mod session_host;
 mod session_observer;

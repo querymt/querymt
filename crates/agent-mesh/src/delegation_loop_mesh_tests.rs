@@ -132,7 +132,7 @@ async fn custom_delegate_runs_on_host_under_its_stored_authority() {
 /// implement admission rules the peer's grant does not know.
 #[tokio::test]
 async fn peer_delegation_is_refused_when_the_member_runs_hooks() {
-    let harness = TestHarness::new(vec![], DelegateBehavior::SessionStartHookFails).await;
+    let harness = TestHarness::new(vec![], DelegateBehavior::SessionStartFails).await;
     let error = peer_delegation(&harness)
         .await
         .expect_err("a member with hooks refuses a peer's delegation");
@@ -145,17 +145,11 @@ async fn peer_delegation_is_refused_when_the_member_runs_hooks() {
 /// The same where the delegating root runs hooks.
 #[tokio::test]
 async fn peer_delegation_is_refused_when_the_root_runs_hooks() {
-    let hooks = querymt_agent_runtime::hooks::Hooks::new(
-        serde_json::from_value(serde_json::json!({
-            "enabled": true,
-            "session_start": [{"hooks": [{
-                "type": "command", "command": "printf '%s' '{}'", "timeout_sec": 5
-            }]}],
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let harness = TestHarness::new_with_hooks(DelegateBehavior::AlwaysOk, hooks).await;
+    use querymt_agent_runtime::extension::scripted_stage_tests::{
+        Stages, state_owner_rules_and_workspace_changes,
+    };
+    let stages = Stages::new(state_owner_rules_and_workspace_changes);
+    let harness = TestHarness::new_with_stages(DelegateBehavior::AlwaysOk, stages).await;
     let error = peer_delegation(&harness)
         .await
         .expect_err("a root with hooks refuses a peer's delegation");

@@ -167,7 +167,9 @@ mod restricted_turns_and_owner_hooks {
     use querymt_agent_runtime::agent::messages::Prompt;
     use querymt_agent_runtime::agent::session_actor::{SessionActor, TurnAuthority};
     use querymt_agent_runtime::error::AgentError;
-    use querymt_agent_runtime::hooks::Hooks;
+    use querymt_agent_runtime::extension::scripted_stage_tests::{
+        Stages, state_owner_rules_and_workspace_changes,
+    };
     use querymt_remote::{
         NodeId,
         peer_access::{GrantStore, GrantStoreError, PeerGrant, PeerGrantKey, PeerGrantState},
@@ -212,20 +214,13 @@ mod restricted_turns_and_owner_hooks {
         }
     }
 
-    fn enabled_hooks() -> Hooks {
-        Hooks::new(
-            serde_json::from_value(json!({
-                "enabled": true,
-                "pre_tool_use": [{"hooks": [{
-                    "type": "command", "command": "printf '%s' '{}'", "timeout_sec": 5
-                }]}],
-            }))
-            .unwrap(),
-        )
-        .unwrap()
+    /// The two predicates, as the hooks extension registers them when it is
+    /// enabled.
+    fn owner_rules() -> Stages {
+        Stages::new(state_owner_rules_and_workspace_changes)
     }
 
-    async fn config(hooks: Option<Hooks>) -> (Arc<AgentConfig>, tempfile::TempDir) {
+    async fn config() -> (AgentConfig, tempfile::TempDir) {
         let (plugins, dir) = querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
         let storage = Arc::new(
             querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
@@ -234,23 +229,24 @@ mod restricted_turns_and_owner_hooks {
             .await
             .unwrap(),
         );
-        let mut builder = AgentConfigBuilder::new(
+        let builder = AgentConfigBuilder::new(
             Arc::new(plugins),
             storage,
             querymt::LLMParams::new().provider("mock").model("mock"),
         );
-        if let Some(hooks) = hooks {
-            builder = builder.with_hooks(hooks);
-        }
-        (Arc::new(builder.build()), dir)
+        (builder.build(), dir)
     }
 
     fn authority() -> TurnAuthority {
         PeerTurn::test_authority(grant(), Arc::new(Restricted))
     }
 
-    async fn prompt_error_code(hooks: Option<Hooks>) -> Option<AgentError> {
-        let (config, _dir) = config(hooks).await;
+    async fn prompt_error_code(stages: Option<Stages>) -> Option<AgentError> {
+        let (mut config, _dir) = config().await;
+        if let Some(stages) = stages {
+            stages.apply(&mut config);
+        }
+        let config = Arc::new(config);
         let session = config
             .provider
             .create_session(None, None, &Default::default())
@@ -280,7 +276,7 @@ mod restricted_turns_and_owner_hooks {
     #[tokio::test]
     async fn restricted_prompt_turn_is_refused_while_owner_hooks_are_enabled() {
         assert!(matches!(
-            prompt_error_code(Some(enabled_hooks())).await,
+            prompt_error_code(Some(owner_rules())).await,
             Some(AgentError::MeshAccessDenied)
         ));
         // The refusal is the hooks': the same turn without them is admitted.
@@ -292,15 +288,18 @@ mod restricted_turns_and_owner_hooks {
 
     #[tokio::test]
     async fn confined_delegation_session_is_refused_while_owner_hooks_are_enabled() {
-        for (hooks, refused) in [(Some(enabled_hooks()), true), (None, false)] {
-            let (config, _dir) = config(hooks).await;
+        for (stages, refused) in [(Some(owner_rules()), true), (None, false)] {
+            let (config, _dir) = config().await;
             let parent = config
                 .provider
                 .history_store()
                 .create_session(None, None, None, None)
                 .await
                 .unwrap();
-            let handle = LocalAgentHandle::from_config(config);
+            let handle = LocalAgentHandle::from_config_with(
+                Arc::new(config),
+                stages.map(Stages::factories).unwrap_or_default(),
+            );
             let result = handle
                 .create_confined_delegation_session(parent.public_id, &authority())
                 .await;

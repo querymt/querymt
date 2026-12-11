@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use querymt_agent_runtime::AgentError;
 use querymt_agent_runtime::agent::execution::harness::{Fixture, text};
+use querymt_agent_runtime::extension::hook_stages::PreToolUseResult;
+use querymt_agent_runtime::extension::scripted_stage_tests::Stages;
 use querymt_agent_runtime::test_utils::mock_tool_call;
 use querymt_agent_runtime::tools::ToolRegistry;
 use querymt_remote::{
@@ -14,7 +16,6 @@ use querymt_remote::{
         ProviderGrant,
     },
 };
-use serde_json::json;
 use uuid::Uuid;
 
 use crate::peer_turn::PeerTurn;
@@ -71,7 +72,7 @@ fn is_mesh_access_denied(result: &Result<impl Sized, anyhow::Error>) -> bool {
 #[tokio::test]
 async fn custom_read_uses_confined_path_and_never_reaches_general_tools() {
     let fx = Fixture::new().await;
-    let mut config = fx.config(None);
+    let mut config = fx.config(Stages::none());
     let mut registry = ToolRegistry::new();
     registry.add(Arc::new(
         querymt_agent_runtime::tools::builtins::ReadTool::new(),
@@ -133,7 +134,7 @@ async fn custom_shell_offer_and_dispatch_follow_pinned_and_live_grants() {
     use querymt_agent_runtime::tools::builtins::ShellTool;
 
     let fx = Fixture::new().await;
-    let mut config = fx.config(None);
+    let mut config = fx.config(Stages::none());
     let mut registry = ToolRegistry::new();
     let shell = ShellTool::new();
     let shell_definition = shell.definition();
@@ -194,7 +195,7 @@ async fn custom_shell_offer_and_dispatch_follow_pinned_and_live_grants() {
 #[tokio::test]
 async fn downgraded_full_peer_cannot_dispatch_prepared_tool_or_run_a_new_hook() {
     let fx = Fixture::new().await;
-    let config = fx.config(Some(fx.hooks(json!({}))));
+    let config = fx.config(fx.hooks(PreToolUseResult::default()));
     let store = Arc::new(Store::default());
     store.set(PeerGrant::Full);
     let mut exec = fx.harness(config).await;

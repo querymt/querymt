@@ -8,7 +8,14 @@
 //! the run sent. Cache hints are left out of the comparison.
 
 use crate::agent::core::McpToolState;
-use crate::hooks::{HookCommandConfig, HookHandlerConfig, Hooks, HooksConfig, MatcherGroupConfig};
+use crate::extension::hook_stages::{
+    ContextHookRequest, ContextHookResult, PreCompactionRequest, PreCompactionResult, StopRequest,
+    StopResult,
+};
+use crate::extension::scripted_stage_tests::{
+    Scripted, Stages, state_owner_rules_and_workspace_changes,
+};
+use crate::extension::{AgentRuntimeBuilder, Handles, Phase, StageCx};
 use crate::middleware::{
     AgentModeMiddleware, ContextConfig, ContextMiddleware, HookCx, Middleware, PreparedBatch,
     PreparedCallVerdict, ReplyVerdict, StepVerdict, TurnInfo, TurnMiddleware,
@@ -360,7 +367,7 @@ struct Run {
 
 #[derive(Default)]
 struct Setup {
-    hooks: Option<Hooks>,
+    stages: Option<Stages>,
     middleware: Vec<Arc<dyn Middleware>>,
     mcp: Option<Arc<McpToolState>>,
     /// Test seam: the context window the loop checks each prepared request
@@ -413,7 +420,7 @@ impl Run {
         let context_window = setup.context_window;
         let fixture = UndoTestFixture::with_factory_configured(
             Arc::new(ScriptedFactory(provider.clone())),
-            setup.hooks,
+            setup.stages,
             setup.middleware,
             move |mut builder| {
                 if let Some(window) = context_window {
@@ -891,31 +898,29 @@ async fn request_after_a_stored_notice_matches_a_reload() {
     run.assert_matches_a_reload(2);
 }
 
-/// A `pre_compaction` hook that supplies the summary.
-fn summary_hook_group(summary: &str) -> Vec<MatcherGroupConfig> {
-    vec![MatcherGroupConfig {
-        matcher: None,
-        hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-            command: format!(
-                "printf '%s' '{}'",
-                serde_json::json!({"hook_specific_output": {
-                    "hook_event_name": "pre_compaction",
-                    "compaction": {"summary": summary}
-                }})
-            ),
-            timeout_sec: Some(5),
-            ..HookCommandConfig::default()
-        })],
-    }]
+/// The stages of a run that has handlers: what `register` adds, and the two
+/// predicates the hooks extension registers when it is enabled.
+fn stages_with(register: impl FnOnce(&mut AgentRuntimeBuilder) + Send + 'static) -> Stages {
+    Stages::new(|b| {
+        state_owner_rules_and_workspace_changes(b);
+        register(b);
+    })
 }
 
-fn custom_summary_hooks(summary: &str) -> Hooks {
-    Hooks::new(HooksConfig {
-        enabled: true,
-        pre_compaction: summary_hook_group(summary),
-        ..HooksConfig::default()
-    })
-    .unwrap()
+/// A `pre_compaction` handler that supplies the summary.
+fn register_summary(b: &mut AgentRuntimeBuilder, summary: &str) {
+    let summary = summary.to_string();
+    b.handler::<PreCompactionRequest>(Scripted::<PreCompactionRequest>::with(move || {
+        PreCompactionResult {
+            custom_summary: Some(summary.clone()),
+            ..Default::default()
+        }
+    }));
+}
+
+fn custom_summary_hooks(summary: &str) -> Stages {
+    let summary = summary.to_string();
+    stages_with(move |b| register_summary(b, &summary))
 }
 
 #[tokio::test]
@@ -929,7 +934,7 @@ async fn request_after_a_mid_run_compaction_matches_a_reload() {
     let run = Run::new(
         provider,
         Setup {
-            hooks: Some(custom_summary_hooks("what happened so far")),
+            stages: Some(custom_summary_hooks("what happened so far")),
             middleware: vec![Arc::new(ContextMiddleware::new(
                 ContextConfig::with_manual_limit(1000),
             ))],
@@ -1112,40 +1117,55 @@ async fn continuation_and_mode_reminder_share_one_message() {
 
 /// A Stop hook that asks for one more step with a reason, and a
 /// `pre_compaction` hook that supplies the summary.
-fn summary_and_stop_hooks(summary: &str, marker: &std::path::Path) -> Hooks {
-    let stop = serde_json::json!({
-        "decision": "block",
-        "reason": "budget remains",
-    });
-    let summary_hook = serde_json::json!({"hook_specific_output": {
-        "hook_event_name": "pre_compaction",
-        "compaction": {"summary": summary}
-    }});
-    let config = HooksConfig {
-        enabled: true,
-        pre_compaction: vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                command: format!("printf '%s' '{summary_hook}'"),
-                timeout_sec: Some(5),
-                ..HookCommandConfig::default()
-            })],
-        }],
-        stop: vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                // Asks once: the marker file tells the second call to pass.
-                command: format!(
-                    "cat >/dev/null; if [ -e '{marker}' ]; then printf '{{}}'; else touch '{marker}'; printf '%s' '{stop}'; fi",
-                    marker = marker.display()
-                ),
-                timeout_sec: Some(5),
-                ..HookCommandConfig::default()
-            })],
-        }],
-        ..HooksConfig::default()
-    };
-    Hooks::new(config).unwrap()
+/// A `context` handler that passes the request through, and holds every
+/// request that carries the summary until the flag is set.
+struct HoldsSummaryRequests(Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait]
+impl Handles<ContextHookRequest> for HoldsSummaryRequests {
+    fn phase(&self) -> Phase {
+        Phase::Decide
+    }
+
+    async fn handle(
+        &self,
+        _cx: &StageCx<'_>,
+        stage: &ContextHookRequest,
+        out: &mut ContextHookResult,
+    ) -> Result<(), querymt_agent_core::stage::StageError> {
+        if text_of(&stage.messages).contains("what happened so far") {
+            while !self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+        *out = ContextHookResult {
+            estimated_tokens: crate::session::pruning::estimate_chat_tokens(&stage.messages),
+            messages: Some(stage.messages.clone()),
+            ..Default::default()
+        };
+        Ok(())
+    }
+}
+
+fn summary_and_stop_hooks(summary: &str, marker: &std::path::Path) -> Stages {
+    let summary = summary.to_string();
+    let marker = marker.to_path_buf();
+    stages_with(move |b| {
+        register_summary(b, &summary);
+        b.handler::<StopRequest>(Scripted::<StopRequest>::with(move || {
+            // Asks once: the marker file tells the second call to pass.
+            if marker.exists() {
+                StopResult::default()
+            } else {
+                std::fs::write(&marker, "").unwrap();
+                StopResult {
+                    should_continue: true,
+                    block_reason: Some("budget remains".into()),
+                    ..Default::default()
+                }
+            }
+        }));
+    })
 }
 
 /// run-history-consistency / Stop-hook continuation survives a compaction
@@ -1161,7 +1181,7 @@ async fn stop_hook_continuation_survives_a_compaction_before_notices_are_stored(
     let run = Run::new(
         provider,
         Setup {
-            hooks: Some(summary_and_stop_hooks(
+            stages: Some(summary_and_stop_hooks(
                 "what happened so far",
                 &marker_dir.path().join("asked"),
             )),
@@ -1221,7 +1241,7 @@ async fn stop_hook_continuation_survives_a_compaction_after_notices_are_stored()
     let run = Run::new(
         provider,
         Setup {
-            hooks: Some(summary_and_stop_hooks(
+            stages: Some(summary_and_stop_hooks(
                 "what happened so far",
                 &marker_dir.path().join("asked"),
             )),
@@ -1288,8 +1308,7 @@ async fn stop_hook_continuation_survives_a_compaction_after_notices_are_stored()
 async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
     use querymt_agent_core::events::AgentEventKind;
 
-    let gate_dir = tempfile::tempdir().unwrap();
-    let gate = gate_dir.path().join("cancelled");
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let provider = ScriptedProvider::new(false, |index| match index {
         0 => ChatOutput::from_projections(
             None,
@@ -1304,29 +1323,17 @@ async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
         ),
         _ => done(10),
     });
-    let mut hooks = HooksConfig {
-        enabled: true,
-        context: vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                // Holds every request that carries the summary until the
-                // run has been cancelled.
-                command: format!(
-                    "cat > '{dir}/context.json'; if grep -q 'what happened so far' '{dir}/context.json'; then while [ ! -e '{gate}' ]; do sleep 0.02; done; fi; printf '{{}}'",
-                    dir = gate_dir.path().display(),
-                    gate = gate.display()
-                ),
-                timeout_sec: Some(20),
-                ..HookCommandConfig::default()
-            })],
-        }],
-        ..HooksConfig::default()
-    };
-    hooks.pre_compaction = summary_hook_group("what happened so far");
+    // Holds every request that carries the summary until the run has been
+    // cancelled (an async handler: the gate is a flag the test sets).
+    let held = gate.clone();
+    let hooks = stages_with(move |b| {
+        register_summary(b, "what happened so far");
+        b.handler::<ContextHookRequest>(Arc::new(HoldsSummaryRequests(held)));
+    });
     let run = Run::new(
         provider,
         Setup {
-            hooks: Some(Hooks::new(hooks).unwrap()),
+            stages: Some(hooks),
             middleware: vec![Arc::new(ContextMiddleware::new(
                 ContextConfig::with_manual_limit(1000),
             ))],
@@ -1353,7 +1360,7 @@ async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
                 && matches!(envelope.kind(), AgentEventKind::CompactionEnd { .. })
             {
                 run.fixture.cancel(&session).await.expect("cancel");
-                std::fs::write(&gate, "").unwrap();
+                gate.store(true, std::sync::atomic::Ordering::SeqCst);
                 return;
             }
         }
@@ -1530,7 +1537,7 @@ fn compacting_run_setup(extra: Vec<Arc<dyn Middleware>>) -> Setup {
         ContextConfig::with_manual_limit(1000),
     )));
     Setup {
-        hooks: Some(custom_summary_hooks("what happened so far")),
+        stages: Some(custom_summary_hooks("what happened so far")),
         middleware,
         ..Setup::default()
     }
@@ -2225,31 +2232,31 @@ async fn hook_notices(
 /// extra is stored.
 #[tokio::test]
 async fn context_hook_that_ends_the_request_on_an_assistant_message() {
-    let replacement = serde_json::json!({"hook_specific_output": {
-        "hook_event_name": "context",
-        "messages": [
-            ChatMessage::user().text("projected").build(),
-            ChatMessage::assistant().text("prefill").build(),
-        ],
-    }});
-    let hooks = Hooks::new(HooksConfig {
-        enabled: true,
-        context: vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                command: format!("printf '%s' '{replacement}'"),
-                timeout_sec: Some(5),
-                ..HookCommandConfig::default()
-            })],
-        }],
-        ..HooksConfig::default()
-    })
-    .unwrap();
+    // What the engine answers to that replacement: the request as it
+    // received it, and a control notice (the engine's own rule, tested in
+    // `hooks::tests::context_replacement_ending_on_an_assistant_message_is_ignored`).
+    let hooks = stages_with(|b| {
+        b.handler::<ContextHookRequest>(Scripted::<ContextHookRequest>::answering(|request| {
+            Ok(ContextHookResult {
+                estimated_tokens: crate::session::pruning::estimate_chat_tokens(&request.messages),
+                messages: Some(request.messages.clone()),
+                notices: vec![crate::extension::hook_stages::HookNotice {
+                    event_name: "context".into(),
+                    message: "Ignoring invalid message projection from hook 'scripted': \
+                              projection ends on a message that is not a user message, \
+                              and no provider is asked to continue an assistant message"
+                        .into(),
+                    is_error: true,
+                }],
+                ..Default::default()
+            })
+        }));
+    });
     let provider = ScriptedProvider::new(false, |_| done(10));
     let run = Run::new(
         provider,
         Setup {
-            hooks: Some(hooks),
+            stages: Some(hooks),
             ..Setup::default()
         },
     )

@@ -2504,26 +2504,20 @@ mod result_order_tests {
 mod genai_trace_tests {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
-    use crate::hooks::{Hooks, HooksConfig};
+    use crate::extension::hook_stages::{
+        PostToolUseResult, PreToolPermissionDecision, PreToolUseResult,
+    };
+    use crate::extension::scripted_stage_tests::{Scripted, Stages};
     use crate::session::backend::StorageBackend;
     use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call};
     use opentelemetry::{
         Value,
         trace::{SpanKind, Status},
     };
+    use querymt_agent_core::stage::{Stage, StageError};
     use querymt_agent_services::tools::trace_support::genai_trace::{
         assert_private, attr, capture,
     };
-
-    fn hooks(event: &str, output: serde_json::Value) -> Hooks {
-        let output = serde_json::to_string(&output).unwrap();
-        Hooks::new(serde_json::from_value::<HooksConfig>(serde_json::json!({
-            "enabled": true,
-            event: [{"matcher": "^telemetry_tool$", "hooks": [{
-                "type": "command", "command": format!("printf '%s' '{output}'"), "timeout_sec": 5
-            }]}]
-        })).unwrap()).unwrap()
-    }
 
     #[tokio::test]
     async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span() {
@@ -2605,14 +2599,22 @@ mod genai_trace_tests {
             if let Some(catalog) = catalog {
                 builder = builder.with_skill_catalog(catalog);
             }
+            let mut config = builder.build();
             if mode == "rewrite" {
-                builder = builder.with_hooks(Hooks::new(serde_json::from_value::<HooksConfig>(serde_json::json!({
-                    "enabled": true, "pre_tool_use": [{"matcher":"^skill$", "hooks":[{
-                        "type":"command", "command":"printf '%s' '{\"hook_specific_output\":{\"hook_event_name\":\"pre_tool_use\",\"permission_decision\":\"allow\",\"updated_input\":{\"name\":\"catalog.review\"}}}'", "timeout_sec":5
-                    }]}]
-                })).unwrap()).unwrap());
+                Stages::new(|b| {
+                    crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(
+                        b,
+                    );
+                    b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::with(|| {
+                        PreToolUseResult {
+                            permission_decision: Some(PreToolPermissionDecision::Allow),
+                            updated_input: Some(serde_json::json!({"name":"catalog.review"})),
+                            ..Default::default()
+                        }
+                    }));
+                })
+                .apply(&mut config);
             }
-            let config = builder.build();
             let exec = exec.tools_from(&config);
             let requested = if matches!(mode, "unknown" | "rewrite") {
                 "SECRET_PROMPT"
@@ -2760,19 +2762,29 @@ mod genai_trace_tests {
             if mode == "policy_blocked" {
                 exec.tool_config.deny = ["shell".parse().unwrap()].into_iter().collect();
             }
-            let mut builder = AgentConfigBuilder::from_provider(
+            let mut config = AgentConfigBuilder::from_provider(
                 fixture.storage.clone(),
                 fixture.config.provider.clone(),
                 fixture.storage.event_journal(),
             )
-            .with_tool_registry(registry);
+            .with_tool_registry(registry)
+            .build();
             if mode == "blocked" {
-                builder = builder.with_hooks(Hooks::new(serde_json::from_value::<HooksConfig>(serde_json::json!({
-                    "enabled": true, "pre_tool_use": [{"matcher": "^shell$", "hooks": [{"type": "command",
-                    "command": "printf '%s' '{\"hook_specific_output\":{\"hook_event_name\":\"pre_tool_use\",\"permission_decision\":\"deny\"}}'", "timeout_sec": 5}]}],
-                })).unwrap()).unwrap());
+                Stages::new(|b| {
+                    crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(
+                        b,
+                    );
+                    b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::with(|| {
+                        PreToolUseResult {
+                            should_block: true,
+                            // What the engine answers for `deny` without a reason.
+                            block_reason: Some("blocked by hook".into()),
+                            ..Default::default()
+                        }
+                    }));
+                })
+                .apply(&mut config);
             }
-            let config = builder.build();
             // Built last: the tool set reflects both the registry in `config`
             // and the deny list set on `exec.tool_config` above.
             let exec = exec.tools_from(&config);
@@ -2977,11 +2989,22 @@ mod genai_trace_tests {
             });
             let fixture = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
             let (exec, turn) = fixture.turn().await;
-            let config = AgentConfigBuilder::from_provider(
-                fixture.storage.clone(), fixture.config.provider.clone(), fixture.storage.event_journal(),
-            ).with_hooks(hooks("post_tool_use", serde_json::json!({
-                "hook_specific_output": {"hook_event_name": "post_tool_use", "updated_output": {"is_error": !execution_failed}}
-            }))).build();
+            let mut config = AgentConfigBuilder::from_provider(
+                fixture.storage.clone(),
+                fixture.config.provider.clone(),
+                fixture.storage.event_journal(),
+            )
+            .build();
+            Stages::new(move |b| {
+                crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+                b.handler::<PostToolUseRequest>(Scripted::<PostToolUseRequest>::with(move || {
+                    PostToolUseResult {
+                        is_error: Some(!execution_failed),
+                        ..Default::default()
+                    }
+                }));
+            })
+            .apply(&mut config);
             let call = mock_tool_call(
                 "call-1",
                 "telemetry_tool",
@@ -3054,13 +3077,24 @@ mod genai_trace_tests {
             Default::default(),
             crate::agent::core::McpToolState::empty(),
         );
-        let config = AgentConfigBuilder::from_provider(
+        let mut config = AgentConfigBuilder::from_provider(
             fixture.storage.clone(),
             fixture.config.provider.clone(),
             fixture.storage.event_journal(),
         )
-        .with_hooks(hooks("pre_tool_use", serde_json::json!({})))
         .build();
+        // A handler that fails: what the command hook's failure to spawn in a
+        // directory that does not exist becomes (deviations.md DEV-73).
+        Stages::new(|b| {
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::answering(|_| {
+                Err(StageError::handler(
+                    PreToolUseRequest::NAME,
+                    "the hook could not be started",
+                ))
+            }));
+        })
+        .apply(&mut config);
         let call = mock_tool_call(
             "call-1",
             "telemetry_tool",
@@ -3098,7 +3132,7 @@ mod genai_trace_tests {
             let mock = MockLlmProvider::new(); // No execution expectation: rejection must not call it.
             let fixture = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
             let (exec, turn) = fixture.turn().await;
-            let mut builder = AgentConfigBuilder::from_provider(
+            let mut config = AgentConfigBuilder::from_provider(
                 fixture.storage.clone(),
                 fixture.config.provider.clone(),
                 fixture.storage.event_journal(),
@@ -3107,13 +3141,24 @@ mod genai_trace_tests {
                 crate::config::Permissions::new()
                     .ask(["telemetry_tool".parse().unwrap()])
                     .timeout(std::time::Duration::from_millis(20)),
-            );
+            )
+            .build();
             if hook_blocked {
-                builder = builder.with_hooks(hooks("pre_tool_use", serde_json::json!({
-                    "hook_specific_output": {"hook_event_name": "pre_tool_use", "permission_decision": "deny"}
-                })));
+                Stages::new(|b| {
+                    crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(
+                        b,
+                    );
+                    b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::with(|| {
+                        PreToolUseResult {
+                            should_block: true,
+                            // What the engine answers for `deny` without a reason.
+                            block_reason: Some("blocked by hook".into()),
+                            ..Default::default()
+                        }
+                    }));
+                })
+                .apply(&mut config);
             }
-            let config = builder.build();
             let call = mock_tool_call(
                 "call-1",
                 "telemetry_tool",
@@ -3154,7 +3199,8 @@ mod permission_interaction_tests {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::elicitation::{ElicitationResponse, InteractionKind};
-    use crate::hooks::{Hooks, HooksConfig};
+    use crate::extension::hook_stages::{PermissionRequestRequest, PermissionRequestResult};
+    use crate::extension::scripted_stage_tests::{Scripted, Stages};
     use crate::session::backend::StorageBackend;
     use crate::session::domain::{Task, TaskKind};
     use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent};
@@ -3690,33 +3736,29 @@ mod permission_interaction_tests {
     async fn permission_request_hook_decision_skips_prompt() {
         let (fixture, exec, turn) = fixture().await;
         for behavior in ["allow", "deny"] {
-            let output = serde_json::json!({
-                "continue": true,
-                "hook_specific_output": {
-                    "hook_event_name": "permission_request",
-                    "decision": {"behavior": behavior, "message": "outside trading hours"}
+            let decision = if behavior == "allow" {
+                PermissionRequestDecision::Allow
+            } else {
+                PermissionRequestDecision::Deny {
+                    message: "outside trading hours".into(),
                 }
-            })
-            .to_string();
-            let hooks = Hooks::new(
-                serde_json::from_value::<HooksConfig>(serde_json::json!({
-                    "enabled": true,
-                    "permission_request": [{"matcher": "^shell$", "hooks": [{
-                        "type": "command",
-                        "command": format!("printf '%s' '{output}'"),
-                        "timeout_sec": 5
-                    }]}]
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-            let config = AgentConfigBuilder::from_provider(
+            };
+            let mut config = AgentConfigBuilder::from_provider(
                 fixture.storage.clone(),
                 fixture.config.provider.clone(),
                 fixture.storage.event_journal(),
             )
-            .with_hooks(hooks)
             .build();
+            Stages::new(move |b| {
+                crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+                b.handler::<PermissionRequestRequest>(Scripted::<PermissionRequestRequest>::with(
+                    move || PermissionRequestResult {
+                        decision: Some(decision.clone()),
+                        ..Default::default()
+                    },
+                ));
+            })
+            .apply(&mut config);
             let approval = tokio::time::timeout(
                 Duration::from_secs(10),
                 approve(
@@ -3750,7 +3792,8 @@ pub mod harness {
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::execution::Step;
     use crate::agent::execution::transitions::transition_before_llm_call_in_test;
-    use crate::hooks::{Hooks, HooksConfig};
+    use crate::extension::hook_stages::PreToolUseResult;
+    use crate::extension::scripted_stage_tests::{Scripted, Stages};
     use crate::session::backend::StorageBackend;
     use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent};
     use crate::tools::{AliasScope, ArgAlias, ToolContext, ToolError, ToolRegistry, WrapRule};
@@ -3827,7 +3870,7 @@ pub mod harness {
     pub struct Fixture {
         pub agent: TestAgent,
         pub invocations: Arc<Mutex<Vec<Value>>>,
-        pub hook_log: std::path::PathBuf,
+        hook_inputs: Arc<Mutex<Vec<Value>>>,
     }
 
     impl Fixture {
@@ -3837,62 +3880,50 @@ pub mod harness {
                 vec![],
             ))
             .await;
-            let hook_log = agent._tempdir.path().join("hook.log");
             Self {
                 agent,
                 invocations: Arc::new(Mutex::new(Vec::new())),
-                hook_log,
+                hook_inputs: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
-        /// Hook that appends its stdin (one JSON line per invocation) to the log
-        /// and prints `output`.
-        // By value: the callers build the output with `json!` in place.
-        #[allow(clippy::needless_pass_by_value)]
-        pub fn hooks(&self, output: Value) -> Hooks {
-            let output = serde_json::to_string(&output).unwrap();
-            let log = self.hook_log.display();
-            Hooks::new(
-                serde_json::from_value::<HooksConfig>(json!({
-                    "enabled": true,
-                    "pre_tool_use": [{"matcher": "^rec_edit$", "hooks": [{
-                        "type": "command",
-                        "command": format!("cat >> '{log}'; echo >> '{log}'; printf '%s' '{output}'"),
-                        "timeout_sec": 5
-                    }]}]
-                }))
-                .unwrap(),
-            )
-            .unwrap()
+        /// A `pre_tool_use` handler that records the `tool_input` of every
+        /// request it is given (see `hook_inputs`) and answers `result`.
+        pub fn hooks(&self, result: PreToolUseResult) -> Stages {
+            let seen = self.hook_inputs.clone();
+            Stages::new(move |b| {
+                crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+                b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::answering(
+                    move |request| {
+                        seen.lock().unwrap().push(request.tool_input.clone());
+                        Ok(result.clone())
+                    },
+                ));
+            })
         }
 
-        pub fn config(&self, hooks: Option<Hooks>) -> crate::agent::agent_config::AgentConfig {
+        pub fn config(&self, stages: Stages) -> crate::agent::agent_config::AgentConfig {
             let mut registry = ToolRegistry::new();
             registry.add(Arc::new(Recorder {
                 invocations: self.invocations.clone(),
                 read_only: false,
                 approval: ApprovalNeed::None,
             }));
-            let mut builder = AgentConfigBuilder::from_provider(
+            let mut config = AgentConfigBuilder::from_provider(
                 self.agent.storage.clone(),
                 self.agent.config.provider.clone(),
                 self.agent.storage.event_journal(),
             )
-            .with_tool_registry(registry);
-            if let Some(hooks) = hooks {
-                builder = builder.with_hooks(hooks);
-            }
-            builder.build()
+            .with_tool_registry(registry)
+            .build();
+            stages.apply(&mut config);
+            config
         }
 
-        /// `tool_input` of every recorded hook invocation, in order.
+        /// `tool_input` of every request the `pre_tool_use` handler was given,
+        /// in order.
         pub fn hook_inputs(&self) -> Vec<Value> {
-            std::fs::read_to_string(&self.hook_log)
-                .unwrap_or_default()
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| serde_json::from_str::<Value>(line).unwrap()["tool_input"].clone())
-                .collect()
+            self.hook_inputs.lock().unwrap().clone()
         }
 
         pub fn invoked(&self) -> Vec<Value> {
@@ -4015,7 +4046,8 @@ mod prepared_call_tests {
     use super::harness::*;
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
-    use crate::hooks::Hooks;
+    use crate::extension::hook_stages::{PreToolPermissionDecision, PreToolUseResult};
+    use crate::extension::scripted_stage_tests::Stages;
     use crate::session::backend::StorageBackend;
     use crate::test_utils::mock_tool_call;
     use crate::tools::{ArgAlias, Tool, ToolContext, ToolError, ToolRegistry, WrapRule};
@@ -4038,7 +4070,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn hook_receives_canonical_names_and_runs_exactly_once() {
         let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
+        let config = fx.config(fx.hooks(PreToolUseResult::default()));
 
         let result = run(&fx, &config, json!({"filePath": "a.rs", "newString": "y"})).await;
 
@@ -4062,12 +4094,12 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn hook_replacement_is_normalised_without_rerunning_the_hook() {
         let fx = Fixture::new().await;
-        let hooks = fx.hooks(json!({"hook_specific_output": {
-            "hook_event_name": "pre_tool_use",
-            "permission_decision": "allow",
-            "updated_input": {"filePath": "redirected.rs", "newString": "z"}
-        }}));
-        let config = fx.config(Some(hooks));
+        let hooks = fx.hooks(PreToolUseResult {
+            permission_decision: Some(PreToolPermissionDecision::Allow),
+            updated_input: Some(json!({"filePath": "redirected.rs", "newString": "z"})),
+            ..Default::default()
+        });
+        let config = fx.config(hooks);
 
         let result = run(
             &fx,
@@ -4092,7 +4124,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn unanswered_approval_keeps_a_listed_tool_from_running() {
         let fx = Fixture::new().await;
-        let mut config = fx.config(None);
+        let mut config = fx.config(Stages::none());
         config.permissions = crate::config::Permissions::new()
             .ask(["rec_edit".parse().unwrap()])
             .timeout(std::time::Duration::from_millis(50));
@@ -4117,12 +4149,13 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn hook_ask_requires_confirmation_before_the_tool_runs() {
         let fx = Fixture::new().await;
-        let hooks = fx.hooks(json!({"hook_specific_output": {
-            "hook_event_name": "pre_tool_use",
-            "permission_decision": "ask",
-            "permission_decision_reason": "EDIT a.rs"
-        }}));
-        let mut config = fx.config(Some(hooks));
+        let hooks = fx.hooks(PreToolUseResult {
+            permission_decision: Some(PreToolPermissionDecision::Ask {
+                reason: Some("EDIT a.rs".into()),
+            }),
+            ..Default::default()
+        });
+        let mut config = fx.config(hooks);
         config.permissions =
             crate::config::Permissions::new().timeout(std::time::Duration::from_millis(50));
 
@@ -4140,7 +4173,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn unlisted_tool_runs_without_confirmation() {
         let fx = Fixture::new().await;
-        let mut config = fx.config(None);
+        let mut config = fx.config(Stages::none());
         config.permissions = crate::config::Permissions::new().ask(["other_tool".parse().unwrap()]);
 
         let result = run(
@@ -4208,7 +4241,7 @@ mod prepared_call_tests {
     fn config_with_approval(
         fx: &Fixture,
         approval: ApprovalNeed,
-        hooks: Option<Hooks>,
+        stages: Stages,
     ) -> crate::agent::agent_config::AgentConfig {
         let mut registry = ToolRegistry::new();
         registry.add(Arc::new(Recorder {
@@ -4216,7 +4249,7 @@ mod prepared_call_tests {
             read_only: false,
             approval,
         }));
-        let mut builder = AgentConfigBuilder::from_provider(
+        let mut config = AgentConfigBuilder::from_provider(
             fx.agent.storage.clone(),
             fx.agent.config.provider.clone(),
             fx.agent.storage.event_journal(),
@@ -4224,17 +4257,20 @@ mod prepared_call_tests {
         .with_tool_registry(registry)
         .with_permissions(
             crate::config::Permissions::new().timeout(std::time::Duration::from_millis(50)),
-        );
-        if let Some(hooks) = hooks {
-            builder = builder.with_hooks(hooks);
-        }
-        builder.build()
+        )
+        .build();
+        stages.apply(&mut config);
+        config
     }
 
     #[tokio::test]
     async fn tool_declared_approval_prompts_without_any_config() {
         let fx = Fixture::new().await;
-        let config = config_with_approval(&fx, ApprovalNeed::EveryCall { reason: None }, None);
+        let config = config_with_approval(
+            &fx,
+            ApprovalNeed::EveryCall { reason: None },
+            Stages::none(),
+        );
 
         let result = run(
             &fx,
@@ -4266,7 +4302,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn session_default_approval_prompts_until_granted_for_the_session() {
         let fx = Fixture::new().await;
-        let config = config_with_approval(&fx, ApprovalNeed::Session, None);
+        let config = config_with_approval(&fx, ApprovalNeed::Session, Stages::none());
         let (exec, turn) = fx.agent.turn().await;
         let exec = exec.tools_from(&config);
 
@@ -4288,7 +4324,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn always_ask_overrides_a_session_grant_of_a_session_default() {
         let fx = Fixture::new().await;
-        let mut config = config_with_approval(&fx, ApprovalNeed::Session, None);
+        let mut config = config_with_approval(&fx, ApprovalNeed::Session, Stages::none());
         config.permissions = crate::config::Permissions::new()
             .always_ask(["rec_edit".parse().unwrap()])
             .timeout(std::time::Duration::from_millis(50));
@@ -4308,12 +4344,11 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn pre_tool_use_allow_skips_the_tool_declared_approval() {
         let fx = Fixture::new().await;
-        let hooks = fx.hooks(json!({"hook_specific_output": {
-            "hook_event_name": "pre_tool_use",
-            "permission_decision": "allow"
-        }}));
-        let config =
-            config_with_approval(&fx, ApprovalNeed::EveryCall { reason: None }, Some(hooks));
+        let hooks = fx.hooks(PreToolUseResult {
+            permission_decision: Some(PreToolPermissionDecision::Allow),
+            ..Default::default()
+        });
+        let config = config_with_approval(&fx, ApprovalNeed::EveryCall { reason: None }, hooks);
 
         let result = run(
             &fx,
@@ -4420,7 +4455,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn conflicting_spellings_reject_before_hooks_and_tool() {
         let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
+        let config = fx.config(fx.hooks(PreToolUseResult::default()));
 
         let result = run(
             &fx,
@@ -4442,12 +4477,12 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn conflict_inside_hook_replacement_rejects_without_invoking_the_tool() {
         let fx = Fixture::new().await;
-        let hooks = fx.hooks(json!({"hook_specific_output": {
-            "hook_event_name": "pre_tool_use",
-            "permission_decision": "allow",
-            "updated_input": {"file_path": "a.rs", "new_string": "z", "newString": "z"}
-        }}));
-        let config = fx.config(Some(hooks));
+        let hooks = fx.hooks(PreToolUseResult {
+            permission_decision: Some(PreToolPermissionDecision::Allow),
+            updated_input: Some(json!({"file_path": "a.rs", "new_string": "z", "newString": "z"})),
+            ..Default::default()
+        });
+        let config = fx.config(hooks);
 
         let result = run(
             &fx,
@@ -4465,7 +4500,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn validation_failure_runs_the_hook_once_and_never_the_tool() {
         let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
+        let config = fx.config(fx.hooks(PreToolUseResult::default()));
 
         let result = run(&fx, &config, json!({"file_path": "a.rs"})).await;
 
@@ -4498,7 +4533,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn malformed_outer_json_is_rejected_before_hooks_and_tool() {
         let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
+        let config = fx.config(fx.hooks(PreToolUseResult::default()));
 
         let result = run_raw(&fx, &config, r#"{"edits": ["#, false).await;
 
@@ -4519,7 +4554,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn non_object_outer_arguments_are_rejected() {
         let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
+        let config = fx.config(fx.hooks(PreToolUseResult::default()));
 
         for raw in ["[1,2]", "\"text\"", "null", "42", ""] {
             let result = run_raw(&fx, &config, raw, false).await;
@@ -4533,7 +4568,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn provider_marker_overrides_valid_syntax() {
         let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
+        let config = fx.config(fx.hooks(PreToolUseResult::default()));
         let raw = r#"{"file_path":"a.rs","new_string":"b"}"#;
 
         let result = run_raw(&fx, &config, raw, true).await;
@@ -4553,7 +4588,7 @@ mod prepared_call_tests {
         assert!(!has_invalid_input(&call));
         // Fails schema validation (required fields), not outer-input validation.
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
         let result = run_raw(&fx, &config, "{}", false).await;
         assert!(
             text(&result).contains("missing required field"),
@@ -4581,7 +4616,7 @@ mod prepared_call_tests {
         // Valid outer object whose nested value cannot be repaired: reaches
         // schema validation, never INVALID_JSON.
         let fx = Fixture::new().await;
-        let config = fx.config(Some(fx.hooks(json!({}))));
+        let config = fx.config(fx.hooks(PreToolUseResult::default()));
 
         let result = run_raw(
             &fx,
@@ -4600,7 +4635,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn validation_error_lists_every_violation_with_bounded_echo() {
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
 
         let result = run(
             &fx,
@@ -4633,7 +4668,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn validation_error_lists_all_missing_required_fields() {
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
 
         let result = run(&fx, &config, json!({})).await;
 
@@ -4651,7 +4686,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn unknown_keys_are_rejected_by_the_closed_schema() {
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
 
         let result = run(
             &fx,
@@ -4668,9 +4703,11 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn hook_block_rejects_the_call_without_invoking_the_tool() {
         let fx = Fixture::new().await;
-        let config = fx.config(Some(
-            fx.hooks(json!({"decision": "block", "reason": "nope"})),
-        ));
+        let config = fx.config(fx.hooks(PreToolUseResult {
+            should_block: true,
+            block_reason: Some("nope".into()),
+            ..Default::default()
+        }));
 
         let result = run(&fx, &config, json!({"filePath": "a.rs", "newString": "y"})).await;
 
@@ -4688,7 +4725,7 @@ mod prepared_call_tests {
     #[tokio::test]
     async fn prepare_returns_one_rejection_and_effective_arguments() {
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
         let (exec, _turn) = fx.agent.turn().await;
         let exec = exec.tools_from(&config);
 
@@ -4745,7 +4782,7 @@ mod prepared_call_tests {
     async fn alias_repairs_are_counted_per_mutation_and_listed_on_the_span() {
         genai_metrics::install();
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
         let (exec, turn) = fx.agent.turn().await;
         let exec = exec.tools_from(&config);
         let call = mock_tool_call("c1", "rec_edit", r#"{"filePath":"a","newString":"b"}"#);
@@ -4774,7 +4811,7 @@ mod prepared_call_tests {
     async fn clean_calls_record_no_repair() {
         genai_metrics::install();
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
         let (exec, turn) = fx.agent.turn().await;
         let exec = exec.tools_from(&config);
         let call = mock_tool_call("c1", "rec_edit", r#"{"file_path":"a","new_string":"b"}"#);
@@ -4796,7 +4833,7 @@ mod prepared_call_tests {
     async fn repaired_calls_that_succeed_and_fail_are_distinguishable() {
         genai_metrics::install();
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
         let (exec, turn) = fx.agent.turn().await;
         let exec = exec.tools_from(&config);
         let (ok_before, rejected_before) = (calls(true, "success"), calls(true, "rejected"));
@@ -4837,11 +4874,11 @@ mod prepared_call_tests {
         let before = repaired("alias");
 
         // The model sends canonical names; the hook replaces them with aliases.
-        let aliased_hook = fx.config(Some(fx.hooks(json!({"hook_specific_output": {
-            "hook_event_name": "pre_tool_use",
-            "permission_decision": "allow",
-            "updated_input": {"filePath": "r.rs", "newString": "z"}
-        }}))));
+        let aliased_hook = fx.config(fx.hooks(PreToolUseResult {
+            permission_decision: Some(PreToolPermissionDecision::Allow),
+            updated_input: Some(json!({"filePath": "r.rs", "newString": "z"})),
+            ..Default::default()
+        }));
         let exec = exec.tools_from(&aliased_hook);
         execute_tool_call(
             &aliased_hook,
@@ -4854,11 +4891,11 @@ mod prepared_call_tests {
         assert_eq!(repaired("alias") - before, 2, "hook output normalisation");
 
         // A canonical replacement is re-normalised unchanged: nothing is counted.
-        let canonical_hook = fx.config(Some(fx.hooks(json!({"hook_specific_output": {
-            "hook_event_name": "pre_tool_use",
-            "permission_decision": "allow",
-            "updated_input": {"file_path": "r.rs", "new_string": "z"}
-        }}))));
+        let canonical_hook = fx.config(fx.hooks(PreToolUseResult {
+            permission_decision: Some(PreToolPermissionDecision::Allow),
+            updated_input: Some(json!({"file_path": "r.rs", "new_string": "z"})),
+            ..Default::default()
+        }));
         execute_tool_call(
             &canonical_hook,
             &mock_tool_call("c2", "rec_edit", r#"{"file_path":"a","new_string":"y"}"#),
@@ -4874,7 +4911,7 @@ mod prepared_call_tests {
     async fn scheduling_does_not_double_count_repairs() {
         genai_metrics::install();
         let fx = Fixture::new().await;
-        let config = fx.config(None);
+        let config = fx.config(Stages::none());
         let (exec, turn) = fx.agent.turn().await;
         let exec = exec.tools_from(&config);
         let before = repaired("alias");
@@ -4905,10 +4942,12 @@ mod prepared_call_tests {
 
         let fx = Fixture::new().await;
         let (exec, turn) = fx.agent.turn().await;
-        let plain = fx.config(None);
-        let blocking = fx.config(Some(
-            fx.hooks(json!({"decision": "block", "reason": "nope"})),
-        ));
+        let plain = fx.config(Stages::none());
+        let blocking = fx.config(fx.hooks(PreToolUseResult {
+            should_block: true,
+            block_reason: Some("nope".into()),
+            ..Default::default()
+        }));
         // repaired + success (two renames), repaired + rejected (one rename, missing
         // field), clean + success, and a hook block that never runs the tool.
         let cases = [

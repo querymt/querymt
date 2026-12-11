@@ -153,6 +153,7 @@ use crate::agent::LocalAgentHandle as AgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::SnapshotPolicy;
 use crate::delegation::AgentInfo;
+use crate::extension::scripted_stage_tests::Stages;
 use crate::middleware::{ToolCall, ToolFunction};
 use crate::session::backend::StorageBackend;
 use crate::session::domain::ForkOrigin;
@@ -329,7 +330,7 @@ impl UndoTestFixture {
     /// Creates a new test fixture with snapshot support enabled.
     pub async fn new() -> Result<Self> {
         let (registry, config_dir) = empty_plugin_registry()?;
-        Self::with_registry(registry, config_dir, None, Vec::new()).await
+        Self::with_registry(registry, config_dir, Vec::new()).await
     }
 
     /// Creates a fixture whose LLM is `provider`, so prompts run end to end
@@ -339,7 +340,7 @@ impl UndoTestFixture {
     ) -> Result<Self> {
         let (registry, config_dir) =
             mock_plugin_registry(Arc::new(TestProviderFactory::new(provider)))?;
-        Self::with_registry(registry, config_dir, None, Vec::new()).await
+        Self::with_registry(registry, config_dir, Vec::new()).await
     }
 
     /// Like [`Self::with_provider`], with `middleware` installed on the agent,
@@ -350,7 +351,7 @@ impl UndoTestFixture {
     ) -> Result<Self> {
         let (registry, config_dir) =
             mock_plugin_registry(Arc::new(TestProviderFactory::new(provider)))?;
-        Self::with_registry(registry, config_dir, None, middleware).await
+        Self::with_registry(registry, config_dir, middleware).await
     }
 
     /// Index the worktree as it is now.
@@ -395,13 +396,14 @@ impl UndoTestFixture {
     }
 
     /// A fixture whose LLM is built by `factory` (a provider that is not a
-    /// [`SharedLlmProvider`]), with `hooks` and `middleware` installed.
+    /// [`SharedLlmProvider`]), with scripted `stages` and `middleware`
+    /// installed.
     pub(crate) async fn with_factory(
         factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
-        hooks: Option<crate::hooks::Hooks>,
+        stages: Option<Stages>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
     ) -> Result<Self> {
-        Self::with_factory_configured(factory, hooks, middleware, |builder| builder).await
+        Self::with_factory_configured(factory, stages, middleware, |builder| builder).await
     }
 
     /// [`Self::with_factory`] with `configure` applied to the agent's builder
@@ -409,23 +411,35 @@ impl UndoTestFixture {
     /// repository knowledge).
     pub(crate) async fn with_factory_configured(
         factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
-        hooks: Option<crate::hooks::Hooks>,
+        stages: Option<Stages>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
         configure: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
     ) -> Result<Self> {
         let config_dir = TempDir::new()?;
         let registry = mock_plugin_registry_for(config_dir.path(), factory)?;
-        Self::build(registry, config_dir, hooks, middleware, None, configure).await
+        Self::build(
+            registry,
+            config_dir,
+            stages.unwrap_or_else(Stages::none),
+            middleware,
+            None,
+            configure,
+        )
+        .await
     }
 
-    /// Like [`Self::with_provider`], with `hooks` installed on the agent.
-    pub(crate) async fn with_provider_and_hooks(
+    /// Like [`Self::with_provider`], with the scripted `stages` installed on
+    /// the agent.
+    pub(crate) async fn with_provider_and_stages(
         provider: crate::test_utils::SharedLlmProvider,
-        hooks: crate::hooks::Hooks,
+        stages: Stages,
     ) -> Result<Self> {
         let (registry, config_dir) =
             mock_plugin_registry(Arc::new(TestProviderFactory::new(provider)))?;
-        Self::with_registry(registry, config_dir, Some(hooks), Vec::new()).await
+        Self::build(registry, config_dir, stages, Vec::new(), None, |builder| {
+            builder
+        })
+        .await
     }
 
     /// Like [`Self::with_provider`], with `commands` as the agent's user
@@ -439,7 +453,7 @@ impl UndoTestFixture {
         Self::build(
             registry,
             config_dir,
-            None,
+            Stages::none(),
             Vec::new(),
             Some(commands),
             |builder| builder,
@@ -450,19 +464,23 @@ impl UndoTestFixture {
     async fn with_registry(
         registry: PluginRegistry,
         config_dir: TempDir,
-        hooks: Option<crate::hooks::Hooks>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
     ) -> Result<Self> {
-        Self::build(registry, config_dir, hooks, middleware, None, |builder| {
-            builder
-        })
+        Self::build(
+            registry,
+            config_dir,
+            Stages::none(),
+            middleware,
+            None,
+            |builder| builder,
+        )
         .await
     }
 
     async fn build(
         registry: PluginRegistry,
         config_dir: TempDir,
-        hooks: Option<crate::hooks::Hooks>,
+        stages: Stages,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
         slash_commands: Option<crate::slash_commands::SlashCommandRegistry>,
         configure: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
@@ -482,9 +500,6 @@ impl UndoTestFixture {
         let mut builder = AgentConfigBuilder::new(registry, storage.clone(), llm)
             .with_snapshot_policy(SnapshotPolicy::Diff)
             .with_snapshot_backend(backend_arc);
-        if let Some(hooks) = hooks {
-            builder = builder.with_hooks(hooks);
-        }
         if !middleware.is_empty() {
             builder = builder.with_middlewares(middleware);
         }
@@ -494,7 +509,7 @@ impl UndoTestFixture {
         builder = configure(builder);
 
         let config = Arc::new(builder.build());
-        let handle = AgentHandle::from_config(config);
+        let handle = AgentHandle::from_config_with(config, stages.factories());
 
         Ok(Self {
             worktree,

@@ -7786,37 +7786,34 @@ mod tests {
 
     // ── one run id (session-run-lifecycle) ──────────────────────────────
 
-    /// A command hook for `event` that appends its stdin (one JSON object per
-    /// line) to `capture` and answers with an empty JSON object.
-    fn capturing_hooks(events: &[&str], capture: &std::path::Path) -> crate::hooks::Hooks {
-        let command = format!(
-            "cat >> '{path}'; printf '\\n' >> '{path}'; printf '%s' '{{}}'",
-            path = capture.display()
-        );
-        let mut config = serde_json::json!({"enabled": true});
-        for event in events {
-            config[event] = serde_json::json!([{"hooks": [{
-                "type": "command", "command": command, "timeout_sec": 5
-            }]}]);
-        }
-        crate::hooks::Hooks::new(serde_json::from_value(config).unwrap()).unwrap()
+    /// The stages of a fixture that has handlers: what `register` adds, and
+    /// the two predicates the hooks extension registers when it is enabled.
+    fn stages_with(
+        register: impl FnOnce(&mut crate::extension::AgentRuntimeBuilder) + Send + 'static,
+    ) -> crate::extension::scripted_stage_tests::Stages {
+        crate::extension::scripted_stage_tests::Stages::new(|b| {
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            register(b);
+        })
     }
 
-    fn captured_inputs(capture: &std::path::Path) -> Vec<serde_json::Value> {
-        std::fs::read_to_string(capture)
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| serde_json::from_str(line).expect("hook input is JSON"))
-            .collect()
-    }
-
-    fn hook_turn_ids(inputs: &[serde_json::Value], event: &str) -> Vec<String> {
-        inputs
-            .iter()
-            .filter(|input| input["hook_event_name"] == event)
-            .map(|input| input["turn_id"].as_str().unwrap_or_default().to_string())
-            .collect()
+    /// A handler of stage `S` that records its requests and answers the
+    /// default outcome, and the stages that carry it.
+    fn recording_stage<S>() -> (
+        Arc<crate::extension::scripted_stage_tests::Scripted<S>>,
+        crate::extension::scripted_stage_tests::Stages,
+    )
+    where
+        S: querymt_agent_core::stage::Stage + Clone,
+    {
+        let handler = crate::extension::scripted_stage_tests::Scripted::<S>::recording();
+        let installed = handler.clone();
+        (
+            handler,
+            stages_with(move |b| {
+                b.handler::<S>(installed);
+            }),
+        )
     }
 
     fn text_provider() -> crate::test_utils::SharedLlmProvider {
@@ -7861,11 +7858,17 @@ mod tests {
     #[tokio::test]
     async fn run_events_hooks_and_snapshot_records_share_the_run_id() {
         use crate::agent::undo_integration_tests::{bind_mock_llm, deleting_provider};
-        let capture_dir = tempfile::tempdir().unwrap();
-        let capture = capture_dir.path().join("hooks.jsonl");
-        let fixture = crate::test_utils::UndoTestFixture::with_provider_and_hooks(
+        use crate::extension::hook_stages::{PostToolUseRequest, PreToolUseRequest};
+        use crate::extension::scripted_stage_tests::Scripted;
+        let pre = Scripted::<PreToolUseRequest>::recording();
+        let post = Scripted::<PostToolUseRequest>::recording();
+        let (installed_pre, installed_post) = (pre.clone(), post.clone());
+        let fixture = crate::test_utils::UndoTestFixture::with_provider_and_stages(
             deleting_provider("notes.txt"),
-            capturing_hooks(&["pre_tool_use", "post_tool_use"], &capture),
+            stages_with(move |b| {
+                b.handler::<PreToolUseRequest>(installed_pre);
+                b.handler::<PostToolUseRequest>(installed_post);
+            }),
         )
         .await
         .unwrap();
@@ -7885,14 +7888,19 @@ mod tests {
         assert!(uuid::Uuid::parse_str(&run_id).is_ok(), "run id is a UUID");
 
         // Both hooks of one tool call carry the run's id.
-        let inputs = captured_inputs(&capture);
         assert_eq!(
-            hook_turn_ids(&inputs, "pre_tool_use"),
+            pre.seen()
+                .into_iter()
+                .map(|request| request.turn_id)
+                .collect::<Vec<_>>(),
             vec![run_id.clone()],
             "pre-tool-use hook turn_id"
         );
         assert_eq!(
-            hook_turn_ids(&inputs, "post_tool_use"),
+            post.seen()
+                .into_iter()
+                .map(|request| request.turn_id)
+                .collect::<Vec<_>>(),
             vec![run_id.clone()],
             "post-tool-use hook turn_id"
         );
@@ -7951,14 +7959,11 @@ mod tests {
 
     #[tokio::test]
     async fn hook_fired_inside_a_run_gets_the_runs_id() {
-        let capture_dir = tempfile::tempdir().unwrap();
-        let capture = capture_dir.path().join("hooks.jsonl");
-        let fixture = crate::test_utils::UndoTestFixture::with_provider_and_hooks(
-            text_provider(),
-            capturing_hooks(&["stop"], &capture),
-        )
-        .await
-        .unwrap();
+        let (stop, stages) = recording_stage::<crate::extension::hook_stages::StopRequest>();
+        let fixture =
+            crate::test_utils::UndoTestFixture::with_provider_and_stages(text_provider(), stages)
+                .await
+                .unwrap();
         let session = fixture.create_session().await.unwrap();
         crate::agent::undo_integration_tests::bind_mock_llm(&fixture, &session)
             .await
@@ -7971,20 +7976,22 @@ mod tests {
 
         let (started, _) = journal_run_ids(&fixture, &session).await;
         assert_eq!(started.len(), 1);
-        let stop_ids = hook_turn_ids(&captured_inputs(&capture), "stop");
+        let stop_ids: Vec<String> = stop
+            .seen()
+            .into_iter()
+            .map(|request| request.turn_id)
+            .collect();
         assert_eq!(stop_ids, vec![started[0].clone()], "stop hook turn_id");
     }
 
     #[tokio::test]
     async fn native_compact_hook_gets_that_prompts_run_id() {
-        let capture_dir = tempfile::tempdir().unwrap();
-        let capture = capture_dir.path().join("hooks.jsonl");
-        let fixture = crate::test_utils::UndoTestFixture::with_provider_and_hooks(
-            text_provider(),
-            capturing_hooks(&["pre_compaction"], &capture),
-        )
-        .await
-        .unwrap();
+        let (compaction, stages) =
+            recording_stage::<crate::extension::hook_stages::PreCompactionRequest>();
+        let fixture =
+            crate::test_utils::UndoTestFixture::with_provider_and_stages(text_provider(), stages)
+                .await
+                .unwrap();
         let session = fixture.create_session().await.unwrap();
         crate::agent::undo_integration_tests::bind_mock_llm(&fixture, &session)
             .await
@@ -8004,7 +8011,11 @@ mod tests {
 
         let (started, completed) = journal_run_ids(&fixture, &session).await;
         assert_eq!((started.len(), completed.len()), (2, 2), "{started:?}");
-        let ids = hook_turn_ids(&captured_inputs(&capture), "pre_compaction");
+        let ids: Vec<String> = compaction
+            .seen()
+            .into_iter()
+            .map(|request| request.turn_id)
+            .collect();
         assert_eq!(ids, vec![started[1].clone()], "compaction hook turn_id");
         assert_ne!(ids[0], started[0], "not the earlier prompt's run id");
     }
@@ -8361,17 +8372,19 @@ mod tests {
 
     #[tokio::test]
     async fn compact_blocked_by_a_hook_replies() {
-        let command =
-            "cat > /dev/null; printf '%s' '{\"decision\":\"block\",\"reason\":\"too risky\"}'";
-        let config = serde_json::json!({
-            "enabled": true,
-            "pre_compaction": [{"hooks": [{
-                "type": "command", "command": command, "timeout_sec": 5
-            }]}],
+        use crate::extension::hook_stages::{PreCompactionRequest, PreCompactionResult};
+        use crate::extension::scripted_stage_tests::Scripted;
+        let hooks = stages_with(|b| {
+            b.handler::<PreCompactionRequest>(Scripted::<PreCompactionRequest>::with(|| {
+                PreCompactionResult {
+                    should_block: true,
+                    block_reason: Some("too risky".into()),
+                    ..Default::default()
+                }
+            }));
         });
-        let hooks = crate::hooks::Hooks::new(serde_json::from_value(config).unwrap()).unwrap();
         let fixture =
-            crate::test_utils::UndoTestFixture::with_provider_and_hooks(text_provider(), hooks)
+            crate::test_utils::UndoTestFixture::with_provider_and_stages(text_provider(), hooks)
                 .await
                 .unwrap();
         let session = fixture.create_session().await.unwrap();

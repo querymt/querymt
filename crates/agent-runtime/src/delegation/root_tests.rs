@@ -993,22 +993,23 @@ mod stage_table {
         root.shutdown().await;
     }
 
-    /// Covers the block of a prompt by a hook through a root built by
+    /// Covers the block of a prompt by a handler through a root built by
     /// `build_root`: the turn raises through the table its config holds.
     #[tokio::test]
     async fn a_blocking_hook_blocks_the_prompt_of_a_root_built_by_build_root() {
-        let command = "cat > /dev/null; printf '%s' '{\"decision\":\"block\",\"reason\":\"no prompts today\"}'";
-        let hooks = crate::hooks::Hooks::new(
-            serde_json::from_value(serde_json::json!({
-                "enabled": true,
-                "user_prompt_submit": [{"hooks": [{
-                    "type": "command", "command": command, "timeout_sec": 5
-                }]}],
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        let (root, _dir, _storage) = root_over_parts_with_hooks(
+        use crate::extension::hook_stages::{UserPromptSubmitRequest, UserPromptSubmitResult};
+        use crate::extension::scripted_stage_tests::{Scripted, Stages};
+        let hooks = Stages::new(|b| {
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            b.handler::<UserPromptSubmitRequest>(Scripted::<UserPromptSubmitRequest>::with(|| {
+                UserPromptSubmitResult {
+                    should_block: true,
+                    block_reason: Some("no prompts today".into()),
+                    ..Default::default()
+                }
+            }));
+        });
+        let (root, _dir, _storage) = root_over_parts_with_stages(
             quiet_mock(),
             &[],
             None,

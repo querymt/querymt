@@ -21,6 +21,13 @@ use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::ToolPolicy;
 use crate::agent::execution::CycleOutcome;
 use crate::agent::execution::turn::{Turn, TurnEnv};
+use crate::extension::hook_stages::{
+    PostToolUseRequest, PostToolUseResult, PreToolPermissionDecision, PreToolUseRequest,
+    PreToolUseResult, StopRequest, StopResult,
+};
+use crate::extension::scripted_stage_tests::{
+    Scripted, Stages, state_owner_rules_and_workspace_changes,
+};
 use crate::session::backend::StorageBackend;
 use crate::session::domain::{Task, TaskKind, TaskStatus};
 use crate::session::provider::SessionHandle;
@@ -32,6 +39,7 @@ use crate::test_utils::{
     mock_querymt_tool_call, mock_session,
 };
 use crate::tools::{Tool as AgentTool, ToolContext, ToolError, ToolExecutionClass, ToolRegistry};
+use querymt_agent_core::HookContextContribution;
 use querymt_agent_core::events::AgentEventKind;
 
 // Mock implementations moved to crate::test_utils::mocks
@@ -287,27 +295,22 @@ impl TestHarness {
     }
 
     fn with_builtin_tools(&mut self, tools: Vec<Arc<dyn AgentTool>>) {
-        self.with_builtin_tools_and_hooks(tools, None);
+        self.with_builtin_tools_and_hooks(tools, Stages::none());
     }
 
-    fn with_builtin_tools_and_hooks(
-        &mut self,
-        tools: Vec<Arc<dyn AgentTool>>,
-        hooks: Option<crate::hooks::Hooks>,
-    ) {
+    fn with_builtin_tools_and_hooks(&mut self, tools: Vec<Arc<dyn AgentTool>>, stages: Stages) {
         let mut registry = ToolRegistry::new();
         registry.extend(tools);
-        let mut builder = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+        let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
             self.config.storage.clone(),
             self.config.provider.clone(),
             self.config.event_sink.journal().clone(),
         )
         .with_tool_policy(ToolPolicy::BuiltInOnly)
-        .with_tool_registry(registry);
-        if let Some(hooks) = hooks {
-            builder = builder.with_hooks(hooks);
-        }
-        self.config = Arc::new(builder.build());
+        .with_tool_registry(registry)
+        .build();
+        stages.apply(&mut config);
+        self.config = Arc::new(config);
         self.env.tool_config.policy = ToolPolicy::BuiltInOnly;
     }
 
@@ -551,43 +554,80 @@ fn path_tool(
     }
 }
 
-/// `pre_tool_use` hooks: `(tool name, shell command)`. Each command receives
-/// the hook input on stdin and must not print anything but a JSON object.
-fn pre_tool_hooks(entries: &[(&str, String)]) -> crate::hooks::Hooks {
-    let groups: Vec<serde_json::Value> = entries
+/// What a scripted `pre_tool_use` handler answers for one tool.
+type PreToolAnswer = Arc<dyn Fn(&PreToolUseRequest) -> PreToolUseResult + Send + Sync>;
+
+/// `pre_tool_use` handler answering per tool: `(tool name, answer)`. A call
+/// of another tool gets the stage's default outcome.
+fn pre_tool_hooks(entries: &[(&str, PreToolAnswer)]) -> Stages {
+    let entries: Vec<(String, PreToolAnswer)> = entries
         .iter()
-        .map(|(tool, command)| {
-            json!({"matcher": format!("^{tool}$"), "hooks": [{
-                "type": "command", "command": command, "timeout_sec": 5
-            }]})
-        })
+        .map(|(tool, answer)| ((*tool).to_string(), answer.clone()))
         .collect();
-    crate::hooks::Hooks::new(
-        serde_json::from_value::<crate::hooks::HooksConfig>(
-            json!({"enabled": true, "pre_tool_use": groups}),
-        )
-        .unwrap(),
-    )
-    .unwrap()
+    Stages::new(move |b| {
+        state_owner_rules_and_workspace_changes(b);
+        b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::answering(move |request| {
+            Ok(entries
+                .iter()
+                .find(|(tool, _)| *tool == request.tool_name)
+                .map(|(_, answer)| answer(request))
+                .unwrap_or_default())
+        }));
+    })
 }
 
-/// Hook command that rewrites the tool input to `{"path": target}`.
-fn redirect_hook(target: &std::path::Path) -> String {
-    let output = json!({"hook_specific_output": {
-        "hook_event_name": "pre_tool_use",
-        "permission_decision": "allow",
-        "updated_input": {"path": target.to_str().unwrap()}
-    }});
-    format!("cat >/dev/null; printf '%s' '{output}'")
+/// Answer that allows the call with `input` in place of the model's.
+fn rewrites_input(input: serde_json::Value) -> PreToolAnswer {
+    Arc::new(move |_| PreToolUseResult {
+        permission_decision: Some(PreToolPermissionDecision::Allow),
+        updated_input: Some(input.clone()),
+        ..Default::default()
+    })
 }
 
-/// Hook command that records `label` plus whether `marker` exists, in `log`.
-fn probe_hook(label: &str, marker: &std::path::Path, log: &std::path::Path) -> String {
-    format!(
-        "cat >/dev/null; if [ -f '{m}' ]; then echo '{label}:marker' >> '{l}'; else echo '{label}:no-marker' >> '{l}'; fi; printf '{{}}'",
-        m = marker.display(),
-        l = log.display(),
-    )
+/// Answer that rewrites the tool input to `{"path": target}`.
+fn redirect_hook(target: &std::path::Path) -> PreToolAnswer {
+    rewrites_input(json!({"path": target.to_str().unwrap()}))
+}
+
+/// Answer that records `label` plus whether `marker` exists, in `log`.
+fn probe_hook(label: &str, marker: &std::path::Path, log: &std::path::Path) -> PreToolAnswer {
+    let (label, marker, log) = (label.to_string(), marker.to_path_buf(), log.to_path_buf());
+    Arc::new(move |_| {
+        use std::io::Write;
+        let state = if marker.exists() {
+            "marker"
+        } else {
+            "no-marker"
+        };
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .unwrap();
+        writeln!(file, "{label}:{state}").unwrap();
+        PreToolUseResult::default()
+    })
+}
+
+/// `stop` handler answering `answer(request)`.
+fn stop_hooks(answer: impl Fn(&StopRequest) -> StopResult + Send + Sync + 'static) -> Stages {
+    Stages::new(move |b| {
+        state_owner_rules_and_workspace_changes(b);
+        b.handler::<StopRequest>(Scripted::<StopRequest>::answering(move |request| {
+            Ok(answer(request))
+        }));
+    })
+}
+
+/// What a `stop` hook that asks for another step with `context` answers.
+fn stop_continues(context: &str) -> StopResult {
+    StopResult {
+        should_continue: true,
+        block_reason: Some("budget remains".into()),
+        additional_contexts: vec![context.into()],
+        ..Default::default()
+    }
 }
 
 fn read_lines(path: &std::path::Path) -> Vec<String> {
@@ -765,38 +805,21 @@ async fn run_stop_hook_cap_case(
     // A provider tool keeps the request on the `chat_with_tools` path.
     let mut harness =
         TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
-    let output = json!({
-        "decision": "block",
-        "reason": "budget remains",
-        "hook_specific_output": {"hook_event_name": "stop", "additional_context": "keep going"}
-    });
-    let hooks = crate::hooks::Hooks::new(
-        serde_json::from_value::<crate::hooks::HooksConfig>(json!({
-            "enabled": true,
-            "stop": [{"hooks": [{
-                "type": "command",
-                "command": format!("cat >/dev/null; printf '%s' '{output}'"),
-                "timeout_sec": 5
-            }]}]
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let hooks = stop_hooks(|_| stop_continues("keep going"));
     let mut policy = harness.config.execution_policy.clone();
     if let Some(max) = max_stop_hook_continuations {
         policy.max_stop_hook_continuations = max;
     }
-    harness.config = Arc::new(
-        crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-            harness.config.storage.clone(),
-            harness.config.provider.clone(),
-            harness.config.event_sink.journal().clone(),
-        )
-        .with_tool_policy(ToolPolicy::ProviderOnly)
-        .with_execution_policy(policy)
-        .with_hooks(hooks)
-        .build(),
-    );
+    let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+        harness.config.storage.clone(),
+        harness.config.provider.clone(),
+        harness.config.event_sink.journal().clone(),
+    )
+    .with_tool_policy(ToolPolicy::ProviderOnly)
+    .with_execution_policy(policy)
+    .build();
+    hooks.apply(&mut config);
+    harness.config = Arc::new(config);
     harness
         .provider_mut()
         .await
@@ -831,38 +854,28 @@ async fn run_stop_hook_cap_case(
 async fn stop_hook_can_continue_after_unrecovered_token_limit_stop() {
     let mut harness =
         TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
-    let block = json!({
-        "decision": "block",
-        "reason": "budget remains",
-        "hook_specific_output": {"hook_event_name": "stop", "additional_context": "continue"}
-    });
     // Blocks only token-limit stops, so the normal end of turn completes.
-    let command = format!(
-        "if grep -q '\"stop_reason\":\"ModelTokenLimit\"'; then printf '%s' '{block}'; else printf '{{}}'; fi"
-    );
-    let hooks = crate::hooks::Hooks::new(
-        serde_json::from_value::<crate::hooks::HooksConfig>(json!({
-            "enabled": true,
-            "stop": [{"hooks": [{"type": "command", "command": command, "timeout_sec": 5}]}]
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let hooks = stop_hooks(|request| {
+        if request.stop_reason == "ModelTokenLimit" {
+            stop_continues("continue")
+        } else {
+            StopResult::default()
+        }
+    });
     let mut policy = harness.config.execution_policy.clone();
     // Middleware is never asked to recover, so the stop reaches the hook.
     policy.max_stop_recoveries = 0;
-    harness.config = Arc::new(
-        crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-            harness.config.storage.clone(),
-            harness.config.provider.clone(),
-            harness.config.event_sink.journal().clone(),
-        )
-        .with_tool_policy(ToolPolicy::ProviderOnly)
-        .with_execution_policy(policy)
-        .with_middleware(stop_then_recover(1))
-        .with_hooks(hooks)
-        .build(),
-    );
+    let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+        harness.config.storage.clone(),
+        harness.config.provider.clone(),
+        harness.config.event_sink.journal().clone(),
+    )
+    .with_tool_policy(ToolPolicy::ProviderOnly)
+    .with_execution_policy(policy)
+    .with_middleware(stop_then_recover(1))
+    .build();
+    hooks.apply(&mut config);
+    harness.config = Arc::new(config);
     harness
         .provider_mut()
         .await
@@ -882,34 +895,17 @@ async fn durable_prefix_is_stable_after_a_reload() {
 
     let mut harness =
         TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
-    let output = json!({
-        "decision": "block",
-        "reason": "budget remains",
-        "hook_specific_output": {"hook_event_name": "stop", "additional_context": "keep going"}
-    });
-    let hooks = crate::hooks::Hooks::new(
-        serde_json::from_value::<crate::hooks::HooksConfig>(json!({
-            "enabled": true,
-            "stop": [{"hooks": [{
-                "type": "command",
-                "command": format!("cat >/dev/null; printf '%s' '{output}'"),
-                "timeout_sec": 5
-            }]}]
-        }))
-        .unwrap(),
+    let hooks = stop_hooks(|_| stop_continues("keep going"));
+    let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+        harness.config.storage.clone(),
+        harness.config.provider.clone(),
+        harness.config.event_sink.journal().clone(),
     )
-    .unwrap();
-    harness.config = Arc::new(
-        crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-            harness.config.storage.clone(),
-            harness.config.provider.clone(),
-            harness.config.event_sink.journal().clone(),
-        )
-        .with_tool_policy(ToolPolicy::ProviderOnly)
-        .with_execution_policy(harness.config.execution_policy.clone())
-        .with_hooks(hooks)
-        .build(),
-    );
+    .with_tool_policy(ToolPolicy::ProviderOnly)
+    .with_execution_policy(harness.config.execution_policy.clone())
+    .build();
+    hooks.apply(&mut config);
+    harness.config = Arc::new(config);
     let sent: Arc<StdMutex<Vec<Vec<String>>>> = Arc::new(StdMutex::new(Vec::new()));
     let sent_for_mock = sent.clone();
     harness
@@ -2631,10 +2627,10 @@ async fn hook_redirected_disjoint_writes_never_run_concurrently() {
     let seen = second.seen_args.clone();
     harness.with_builtin_tools_and_hooks(
         vec![Arc::new(first), Arc::new(second)],
-        Some(pre_tool_hooks(&[
+        pre_tool_hooks(&[
             ("pw1", redirect_hook(&shared)),
             ("pw2", redirect_hook(&shared)),
-        ])),
+        ]),
     );
     let calls = vec![
         mock_querymt_tool_call(
@@ -2682,10 +2678,10 @@ async fn deny_guard_inspects_hook_redirected_targets() {
             Arc::new(path_tool("pw1", ToolExecutionClass::ParallelSafe, 0, &log)),
             Arc::new(path_tool("pw2", ToolExecutionClass::ParallelSafe, 0, &log)),
         ],
-        Some(pre_tool_hooks(&[
+        pre_tool_hooks(&[
             ("pw1", redirect_hook(&shared)),
             ("pw2", redirect_hook(&shared)),
-        ])),
+        ]),
     );
     let guard = Arc::new(crate::middleware::ParallelEditGuard::new(
         harness.config.tool_registry.clone(),
@@ -2748,10 +2744,10 @@ async fn hooks_of_calls_after_a_stateful_barrier_observe_its_effects() {
                 &log,
             )),
         ],
-        Some(pre_tool_hooks(&[
+        pre_tool_hooks(&[
             ("before", probe_hook("before", &marker, &hook_log)),
             ("after", probe_hook("after", &marker, &hook_log)),
-        ])),
+        ]),
     );
     let calls = vec![
         mock_querymt_tool_call("call-1", "before", "{}"),
@@ -2801,10 +2797,7 @@ async fn clarification_skips_later_calls_without_running_their_hooks() {
                 &log,
             )),
         ],
-        Some(pre_tool_hooks(&[(
-            "suffix",
-            probe_hook("suffix", &marker, &hook_log),
-        )])),
+        pre_tool_hooks(&[("suffix", probe_hook("suffix", &marker, &hook_log))]),
     );
     let calls = vec![
         mock_querymt_tool_call("call-q", "clarify", "{}"),
@@ -2844,10 +2837,7 @@ async fn cancellation_leaves_later_calls_unprepared_with_ordered_results() {
                 &log,
             )),
         ],
-        Some(pre_tool_hooks(&[(
-            "later",
-            probe_hook("later", &marker, &hook_log),
-        )])),
+        pre_tool_hooks(&[("later", probe_hook("later", &marker, &hook_log))]),
     );
     let calls = vec![
         mock_querymt_tool_call("call-1", "cancel", "{}"),
@@ -2883,21 +2873,14 @@ async fn raw_arguments_stay_in_history_while_execution_uses_effective_arguments(
     std::fs::write(&requested, "alpha\n").unwrap();
     std::fs::write(&redirected, "alpha\n").unwrap();
 
-    let hook_output = json!({"hook_specific_output": {
-        "hook_event_name": "pre_tool_use",
-        "permission_decision": "allow",
-        "updated_input": {
-            "filePath": redirected.to_str().unwrap(),
-            "oldString": "alpha",
-            "newString": "beta"
-        }
-    }});
+    let updated_input = json!({
+        "filePath": redirected.to_str().unwrap(),
+        "oldString": "alpha",
+        "newString": "beta"
+    });
     harness.with_builtin_tools_and_hooks(
         vec![Arc::new(crate::tools::builtins::EditTool::new())],
-        Some(pre_tool_hooks(&[(
-            "edit",
-            format!("cat >/dev/null; printf '%s' '{hook_output}'"),
-        )])),
+        pre_tool_hooks(&[("edit", rewrites_input(updated_input))]),
     );
     let mut events = harness.config.event_sink.fanout().subscribe();
 
@@ -3060,7 +3043,7 @@ mod repository_delivery {
             settings: &RepositoryKnowledgeSettings,
             tools: Vec<Arc<dyn AgentTool>>,
         ) {
-            self.with_repository_delivery_and_hooks(kb, settings, tools, None);
+            self.with_repository_delivery_and_hooks(kb, settings, tools, Stages::none());
         }
 
         fn with_repository_delivery_and_hooks(
@@ -3068,7 +3051,7 @@ mod repository_delivery {
             kb: &Kb,
             settings: &RepositoryKnowledgeSettings,
             tools: Vec<Arc<dyn AgentTool>>,
-            hooks: Option<crate::hooks::Hooks>,
+            stages: Stages,
         ) {
             let mut registry = ToolRegistry::new();
             registry.extend(tools);
@@ -3076,19 +3059,17 @@ mod repository_delivery {
                 settings,
                 kb.cache.path().join("config"),
             );
-            let mut builder =
-                crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-                    self.config.storage.clone(),
-                    self.config.provider.clone(),
-                    self.config.event_sink.journal().clone(),
-                )
-                .with_tool_policy(ToolPolicy::BuiltInOnly)
-                .with_tool_registry(registry)
-                .with_repository_knowledge(knowledge);
-            if let Some(hooks) = hooks {
-                builder = builder.with_hooks(hooks);
-            }
-            self.config = Arc::new(builder.build());
+            let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+                self.config.storage.clone(),
+                self.config.provider.clone(),
+                self.config.event_sink.journal().clone(),
+            )
+            .with_tool_policy(ToolPolicy::BuiltInOnly)
+            .with_tool_registry(registry)
+            .with_repository_knowledge(knowledge)
+            .build();
+            stages.apply(&mut config);
+            self.config = Arc::new(config);
             self.env.tool_config.policy = ToolPolicy::BuiltInOnly;
             self.env.runtime = crate::agent::core::SessionRuntime::new(
                 Some(kb.repo.path().to_path_buf()),
@@ -3216,24 +3197,19 @@ mod repository_delivery {
     #[tokio::test]
     async fn a_suppressing_post_tool_hook_prevents_enrichment() {
         let kb = kb();
-        let hooks = crate::hooks::Hooks::new(
-            serde_json::from_value::<crate::hooks::HooksConfig>(json!({
-                "enabled": true,
-                "post_tool_use": [{"matcher": "^index$", "hooks": [{
-                    "type": "command",
-                    "command": "cat >/dev/null; printf '%s' '{\"continue\":false,\"stop_reason\":\"hidden\"}'",
-                    "timeout_sec": 5
-                }]}]
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+        // What the engine answers to `{"continue":false,"stop_reason":"hidden"}`.
+        let hooks = post_index_hooks(PostToolUseResult {
+            content: Some(vec![ToolResultPart::text("hidden")]),
+            is_error: Some(true),
+            stop_reason: Some("hidden".into()),
+            ..Default::default()
+        });
         let mut harness = TestHarness::new(vec![], None).await;
         harness.with_repository_delivery_and_hooks(
             &kb,
             &settings(true, false),
             vec![Arc::new(crate::tools::builtins::IndexTool::new())],
-            Some(hooks),
+            hooks,
         );
         let calls = vec![mock_querymt_tool_call(
             "call-1",
@@ -3644,25 +3620,17 @@ mod repository_delivery {
     #[tokio::test]
     async fn a_redacting_post_tool_hook_prevents_enrichment() {
         let kb = kb();
-        let patch = r#"{"hook_specific_output":{"hook_event_name":"post_tool_use","updated_output":{"content":[{"type":"text","text":"redacted"}]}}}"#;
-        let hooks = crate::hooks::Hooks::new(
-            serde_json::from_value::<crate::hooks::HooksConfig>(json!({
-                "enabled": true,
-                "post_tool_use": [{"matcher": "^index$", "hooks": [{
-                    "type": "command",
-                    "command": format!("cat >/dev/null; printf '%s' '{patch}'"),
-                    "timeout_sec": 5
-                }]}]
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+        let hooks = post_index_hooks(PostToolUseResult {
+            content: Some(vec![ToolResultPart::text("redacted")]),
+            is_error: Some(false),
+            ..Default::default()
+        });
         let mut harness = TestHarness::new(vec![], None).await;
         harness.with_repository_delivery_and_hooks(
             &kb,
             &settings(true, false),
             vec![Arc::new(crate::tools::builtins::IndexTool::new())],
-            Some(hooks),
+            hooks,
         );
         let calls = vec![mock_querymt_tool_call(
             "call-1",
@@ -3677,24 +3645,33 @@ mod repository_delivery {
         assert!(out.contexts.is_empty(), "{:?}", out.contexts);
     }
 
-    fn foreign_context_hook(text: &str) -> crate::hooks::Hooks {
-        let out = json!({"hook_specific_output": {
-            "hook_event_name": "post_tool_use",
-            "additional_context": text,
-        }})
-        .to_string();
-        crate::hooks::Hooks::new(
-            serde_json::from_value::<crate::hooks::HooksConfig>(json!({
-                "enabled": true,
-                "post_tool_use": [{"matcher": "^index$", "hooks": [{
-                    "type": "command",
-                    "command": format!("cat >/dev/null; printf '%s' '{out}'"),
-                    "timeout_sec": 5
-                }]}]
-            }))
-            .unwrap(),
-        )
-        .unwrap()
+    /// A `post_tool_use` handler that answers `result` to calls of `index`.
+    fn post_index_hooks(result: PostToolUseResult) -> Stages {
+        Stages::new(move |b| {
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            b.handler::<PostToolUseRequest>(Scripted::<PostToolUseRequest>::answering(
+                move |request| {
+                    Ok(if request.tool_name == "index" {
+                        result.clone()
+                    } else {
+                        PostToolUseResult::default()
+                    })
+                },
+            ));
+        })
+    }
+
+    fn foreign_context_hook(text: &str) -> Stages {
+        post_index_hooks(PostToolUseResult {
+            additional_contexts: vec![text.into()],
+            context_contributions: vec![HookContextContribution {
+                event_name: "post_tool_use".into(),
+                handler_id: "foreign".into(),
+                tool_use_id: Some("call-1".into()),
+                content: text.into(),
+            }],
+            ..Default::default()
+        })
     }
 
     #[tokio::test]
@@ -3705,7 +3682,7 @@ mod repository_delivery {
             &kb,
             &settings(true, false),
             vec![Arc::new(crate::tools::builtins::IndexTool::new())],
-            Some(foreign_context_hook("foreign hook note")),
+            foreign_context_hook("foreign hook note"),
         );
         let calls = vec![mock_querymt_tool_call(
             "call-1",

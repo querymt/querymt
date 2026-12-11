@@ -1301,6 +1301,7 @@ extension/local_models.rs: trait LocalModels
 extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: mod hook_stages
+extension/mod.rs: mod scripted_stage_tests
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
 extension/mod.rs: use delegation_peers::{MemberMesh, MeshAttach, PeerRouting, RoutingTable}

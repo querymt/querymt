@@ -995,6 +995,36 @@ async fn context_replacement_that_drops_a_tool_change_is_ignored() {
     );
 }
 
+/// The engine's rule behind the kernel test
+/// `context_hook_that_ends_the_request_on_an_assistant_message`: a replacement
+/// that ends on an assistant message is ignored with a control notice.
+#[tokio::test]
+async fn context_replacement_ending_on_an_assistant_message_is_ignored() {
+    let stored = vec![querymt::chat::ChatMessage::user().text("run 0").build()];
+    let replacement = vec![
+        querymt::chat::ChatMessage::user().text("projected").build(),
+        querymt::chat::ChatMessage::assistant()
+            .text("prefill")
+            .build(),
+    ];
+
+    let result = run_context_replacement(stored.clone(), replacement).await;
+
+    assert_eq!(result.messages.unwrap(), stored);
+    assert!(
+        result
+            .notices
+            .iter()
+            .any(|notice| notice.event_name == "context"
+                && notice
+                    .message
+                    .contains("Ignoring invalid message projection")
+                && notice.message.contains("not a user message")),
+        "notices: {:?}",
+        result.notices
+    );
+}
+
 #[tokio::test]
 async fn context_replacement_that_keeps_the_tool_change_is_applied() {
     let stored = vec![
@@ -1132,6 +1162,29 @@ fn pre_request(tool: &str, server: Option<&str>, dir: &TempDir) -> PreToolUseReq
         tool_input: json!({}),
         tool_use_id: "tool1".into(),
     }
+}
+
+/// The engine's half of the kernel test
+/// `genai_pre_tool_hook_spawn_failure_is_not_tool_execution` (deviations.md
+/// DEV-73): a command hook that cannot be started (its working directory does
+/// not exist) fails the engine's run, which the hooks extension turns into
+/// the `StageError` the kernel test scripts.
+#[tokio::test]
+async fn a_command_hook_that_cannot_start_fails_the_run() {
+    let dir = TempDir::new().expect("tempdir");
+    let hooks = Hooks::new(HooksConfig {
+        enabled: true,
+        pre_tool_use: vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![command_hook("printf '{}'".into())],
+        }],
+        ..HooksConfig::default()
+    })
+    .unwrap();
+    let mut request = pre_request("telemetry_tool", None, &dir);
+    request.cwd = Some(dir.path().join("nonexistent-hook-cwd"));
+
+    assert!(hooks.run_pre_tool_use(request).await.is_err());
 }
 
 #[test]

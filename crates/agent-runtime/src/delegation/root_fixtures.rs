@@ -178,7 +178,7 @@ pub(crate) async fn root_over_parts_with(
     extensions: Vec<crate::extension::ExtensionFactory>,
     member_extensions: Option<crate::extension::MemberExtensions>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
-    root_over_parts_with_hooks(
+    root_over_parts_with_stages(
         mock,
         tools,
         protocol_plans,
@@ -188,14 +188,14 @@ pub(crate) async fn root_over_parts_with(
         knowledge,
         extensions,
         member_extensions,
-        crate::hooks::Hooks::disabled(),
+        crate::extension::scripted_stage_tests::Stages::none(),
     )
     .await
 }
 
-/// Like [`root_over_parts_with`], with the root's hooks.
+/// Like [`root_over_parts_with`], with scripted stage handlers on the root.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn root_over_parts_with_hooks(
+pub(crate) async fn root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],
     protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
@@ -203,10 +203,11 @@ pub(crate) async fn root_over_parts_with_hooks(
     helper: bool,
     template_vars: crate::template::TemplateVars,
     knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
-    extensions: Vec<crate::extension::ExtensionFactory>,
+    mut extensions: Vec<crate::extension::ExtensionFactory>,
     member_extensions: Option<crate::extension::MemberExtensions>,
-    hooks: crate::hooks::Hooks,
+    stages: crate::extension::scripted_stage_tests::Stages,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    extensions.extend(stages.factories());
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         mock,
         vec![],
@@ -219,7 +220,6 @@ pub(crate) async fn root_over_parts_with_hooks(
     let retrieval_usable = Arc::<std::sync::atomic::AtomicUsize>::default();
     let mut builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), llm.clone())
         .with_template_vars(template_vars)
-        .with_hooks(hooks)
         .with_repository_knowledge(knowledge.clone())
         .with_repository_retrieval_marker(retrieval_usable.clone());
     if !tools.is_empty() {

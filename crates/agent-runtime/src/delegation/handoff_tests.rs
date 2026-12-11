@@ -1336,7 +1336,7 @@ async fn delegate_successor_fails_to_start() {
 async fn delegate_successor_fails_after_its_actor_started() {
     let h = TestHarness::new_with_workspace_members(vec![
         member("coder", DelegateBehavior::AlwaysOk),
-        member("reviewer", DelegateBehavior::SessionStartHookFails),
+        member("reviewer", DelegateBehavior::SessionStartFails),
     ])
     .await;
     let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
@@ -1400,7 +1400,7 @@ async fn delegate_successor_fails_after_its_actor_started() {
 #[tokio::test]
 async fn failure_report_follows_the_worktrees_actual_state() {
     let h = TestHarness::new_with_workspace_members(vec![
-        member("coder", DelegateBehavior::SessionStartHookFails),
+        member("coder", DelegateBehavior::SessionStartFails),
         member("reviewer", DelegateBehavior::AlwaysOk),
     ])
     .await;
@@ -1702,31 +1702,16 @@ async fn a_fresh_delegation_cut_off_during_session_creation_is_cleaned_up() {
     }
 }
 
-/// A post-delegation hook that holds the delegation in its finishing phase
+/// A post-delegation handler that holds the delegation in its finishing phase
 /// (after the delegate's turn, before the result is published) until
 /// `release` exists; it creates `entered` when it starts.
-fn finishing_gate(entered: &std::path::Path, release: &std::path::Path) -> crate::hooks::Hooks {
-    use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
-    let (command, env) = crate::test_utils::delegation::file_gate_command(entered, release);
-    crate::hooks::Hooks::new(HooksConfig {
-        enabled: true,
-        bypass_trust: true,
-        post_delegation: vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(
-                crate::hooks::HookCommandConfig {
-                    id: None,
-                    command,
-                    timeout_sec: Some(60),
-                    status_message: None,
-                    additional_context_limit: None,
-                    env,
-                },
-            )],
-        }],
-        ..HooksConfig::default()
-    })
-    .expect("post-delegation hook")
+fn finishing_gate(
+    entered: &std::path::Path,
+    release: &std::path::Path,
+) -> crate::extension::scripted_stage_tests::Stages {
+    crate::test_utils::delegation::FileGate::<
+        querymt_agent_services::control::delegation_stages::PostDelegationRequest,
+    >::stages(entered, release)
 }
 
 /// After its delegate's turn the delegation still works in the checkout
@@ -1737,7 +1722,7 @@ async fn handoff_waits_for_a_finishing_delegation() {
     let gate = tempfile::TempDir::new().unwrap();
     let entered = gate.path().join("entered");
     let release = gate.path().join("release");
-    let h = TestHarness::new_with_workspace_members_and_hooks(
+    let h = TestHarness::new_with_workspace_members_and_stages(
         vec![
             member("coder", DelegateBehavior::AlwaysOk),
             member("reviewer", DelegateBehavior::AlwaysOk),
@@ -2078,30 +2063,18 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
 
 #[tokio::test]
 async fn handoff_is_disclosed_to_the_caller_and_hooks() {
-    use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
-    use crate::hooks::{HookCommandConfig, Hooks};
+    use crate::extension::scripted_stage_tests::{Scripted, Stages};
     use crate::test_utils::{MockChatResponse, mock_querymt_tool_call};
     use mockall::Sequence;
+    use querymt_agent_services::control::delegation_stages::PreDelegationRequest;
 
-    let capture = tempfile::TempDir::new().unwrap();
-    let input_path = capture.path().join("pre-delegation.json");
-    let hooks = Hooks::new(HooksConfig {
-        enabled: true,
-        pre_delegation: vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                id: None,
-                command: format!("cat > {}; printf '{{}}'", input_path.display()),
-                timeout_sec: Some(5),
-                status_message: None,
-                additional_context_limit: None,
-                env: Default::default(),
-            })],
-        }],
-        ..HooksConfig::default()
-    })
-    .unwrap();
-    let mut h = TestHarness::new_with_hooks(DelegateBehavior::AlwaysOk, hooks).await;
+    let pre_delegation = Scripted::<PreDelegationRequest>::recording();
+    let installed = pre_delegation.clone();
+    let hooks = Stages::new(move |b| {
+        crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+        b.handler::<PreDelegationRequest>(installed);
+    });
+    let mut h = TestHarness::new_with_stages(DelegateBehavior::AlwaysOk, hooks).await;
     let parent = h.env.session_id.clone();
     let mut events = h.config.subscribe_events();
 
@@ -2142,9 +2115,8 @@ async fn handoff_is_disclosed_to_the_caller_and_hooks() {
     h.run().await;
 
     // The hook input carries the request, read-only.
-    let input: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&input_path).expect("hook ran")).unwrap();
-    assert_eq!(input["handoff_from"], "del-coder");
+    let input = pre_delegation.seen().pop().expect("hook ran");
+    assert_eq!(input.handoff_from.as_deref(), Some("del-coder"));
 
     // The event carries it.
     let requested = tokio::time::timeout(WAIT, async {

@@ -90,11 +90,11 @@ pub enum DelegateBehavior {
     /// Delegate's execution is stopped by middleware (e.g. context threshold).
     /// This simulates a premature stop that should be treated as a delegation failure.
     StoppedByMiddleware,
-    /// The delegate's session-start hook fails, so a new delegate session is
-    /// created (and owns its workspace) but its finalization fails after the
-    /// actor started.
-    SessionStartHookFails,
-    /// The delegate's session-start hook creates `entered` and then waits
+    /// The delegate's session-start handler fails, so a new delegate session
+    /// is created (and owns its workspace) but its finalization fails after
+    /// the actor started.
+    SessionStartFails,
+    /// The delegate's session-start handler creates `entered` and then waits
     /// until `release` exists: the delegate's session creation (which owns
     /// its workspace by then) stays open for as long as the test wants. The
     /// delegate then completes.
@@ -214,25 +214,51 @@ impl querymt::plugin::LLMProviderFactory for ToolUpdatesFactory {
     }
 }
 
-/// A hook command that creates `entered` when it starts and returns `{}`
-/// once `release` exists, with the environment that names both. The paths
-/// travel in the environment, never in the command text, so no character of
-/// theirs can break the shell quoting.
-pub(crate) fn file_gate_command(
-    entered: &std::path::Path,
-    release: &std::path::Path,
-) -> (String, std::collections::BTreeMap<String, String>) {
-    (
-        r#"touch "$QMT_GATE_ENTERED"; while [ ! -f "$QMT_GATE_RELEASE" ]; do sleep 0.05; done; printf '{}'"#
-            .to_string(),
-        [
-            ("QMT_GATE_ENTERED", entered),
-            ("QMT_GATE_RELEASE", release),
-        ]
-        .into_iter()
-        .map(|(name, path)| (name.to_string(), path.display().to_string()))
-        .collect(),
-    )
+/// A handler of stage `S` that creates `entered` when it starts and answers
+/// the default outcome once `release` exists: it holds the stage's raiser for
+/// as long as the test wants.
+pub(crate) struct FileGate<S> {
+    entered: std::path::PathBuf,
+    release: std::path::PathBuf,
+    stage: std::marker::PhantomData<fn(&S)>,
+}
+
+impl<S: querymt_agent_core::stage::Stage + 'static> FileGate<S> {
+    /// The stages that carry a gate on `S`.
+    pub(crate) fn stages(
+        entered: &std::path::Path,
+        release: &std::path::Path,
+    ) -> crate::extension::scripted_stage_tests::Stages {
+        let gate = Arc::new(Self {
+            entered: entered.to_path_buf(),
+            release: release.to_path_buf(),
+            stage: std::marker::PhantomData,
+        });
+        crate::extension::scripted_stage_tests::Stages::new(move |b| {
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            b.handler::<S>(gate);
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl<S: querymt_agent_core::stage::Stage + 'static> crate::extension::Handles<S> for FileGate<S> {
+    fn phase(&self) -> crate::extension::Phase {
+        crate::extension::Phase::Decide
+    }
+
+    async fn handle(
+        &self,
+        _cx: &crate::extension::StageCx<'_>,
+        _stage: &S,
+        _out: &mut S::Outcome,
+    ) -> Result<(), querymt_agent_core::stage::StageError> {
+        std::fs::write(&self.entered, b"").expect("the gate file");
+        while !self.release.is_file() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Ok(())
+    }
 }
 
 /// The provider lock a [`TestHarness::new_with_watchdog_and_profile`] parent
@@ -314,13 +340,16 @@ impl TestHarness {
         Self::build(history, members, delegate_reasoning_effort, false, None).await
     }
 
-    /// A harness whose parent runs `hooks` (for example a `pre_delegation`
+    /// A harness whose parent runs `stages` (for example a `pre_delegation`
     /// command that records its input).
-    pub async fn new_with_hooks(behavior: DelegateBehavior, hooks: crate::hooks::Hooks) -> Self {
+    pub async fn new_with_stages(
+        behavior: DelegateBehavior,
+        stages: crate::extension::scripted_stage_tests::Stages,
+    ) -> Self {
         let members = ["agent", "agent1", "agent2"]
             .map(|id| (id.to_string(), behavior.clone(), None))
             .to_vec();
-        Self::build(vec![], members, None, false, Some(hooks)).await
+        Self::build(vec![], members, None, false, Some(stages)).await
     }
 
     /// A harness whose parent session runs in a real git repository and whose
@@ -340,13 +369,13 @@ impl TestHarness {
         Self::build(vec![], members, None, true, None).await
     }
 
-    /// [`Self::new_with_workspace_members`] whose root runs `hooks` (the
-    /// orchestrator's delegation hooks).
-    pub async fn new_with_workspace_members_and_hooks(
+    /// [`Self::new_with_workspace_members`] whose root runs `stages` (the
+    /// orchestrator's delegation stages).
+    pub async fn new_with_workspace_members_and_stages(
         members: Vec<HarnessMember>,
-        hooks: crate::hooks::Hooks,
+        stages: crate::extension::scripted_stage_tests::Stages,
     ) -> Self {
-        Self::build(vec![], members, None, true, Some(hooks)).await
+        Self::build(vec![], members, None, true, Some(stages)).await
     }
 
     /// A harness whose orchestrator runs `settings` and watches its delegates
@@ -399,14 +428,14 @@ impl TestHarness {
         members: Vec<HarnessMember>,
         delegate_reasoning_effort: Option<ReasoningEffort>,
         with_workspace: bool,
-        hooks: Option<crate::hooks::Hooks>,
+        stages: Option<crate::extension::scripted_stage_tests::Stages>,
     ) -> Self {
         Self::build_with(
             history,
             members,
             delegate_reasoning_effort,
             with_workspace,
-            hooks,
+            stages,
             None,
             None,
         )
@@ -418,7 +447,7 @@ impl TestHarness {
         members: Vec<HarnessMember>,
         delegate_reasoning_effort: Option<ReasoningEffort>,
         with_workspace: bool,
-        hooks: Option<crate::hooks::Hooks>,
+        stages: Option<crate::extension::scripted_stage_tests::Stages>,
         watchdog: Option<(
             crate::config::DelegationSettings,
             Option<std::time::Duration>,
@@ -549,13 +578,13 @@ impl TestHarness {
         if let Some(service) = &workspace_service {
             config_builder = config_builder.with_workspace_service(service.clone());
         }
-        if let Some(hooks) = hooks {
-            config_builder = config_builder.with_hooks(hooks);
-        }
         let config = Arc::new(config_builder.build());
 
         // The root handle owns its own session registry.
-        let delegator = Arc::new(crate::agent::LocalAgentHandle::from_config(config.clone()));
+        let delegator = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
+            config.clone(),
+            stages.map(|stages| stages.factories()).unwrap_or_default(),
+        ));
 
         let (settings, wait_timeout) = match watchdog {
             Some((settings, wait_timeout)) => (settings, Some(wait_timeout)),
@@ -803,7 +832,7 @@ pub async fn build_delegate_handle_in(
         let mut mock = delegate_provider.lock().await;
         match &behavior {
             DelegateBehavior::AlwaysOk
-            | DelegateBehavior::SessionStartHookFails
+            | DelegateBehavior::SessionStartFails
             | DelegateBehavior::SessionStartGate { .. } => {
                 mock.expect_chat()
                     .times(0..)
@@ -981,41 +1010,28 @@ pub async fn build_delegate_handle_in(
         builder = builder.with_middleware(always_stop());
     }
 
-    let session_start_hook = match &behavior {
-        DelegateBehavior::SessionStartHookFails => Some((
-            "echo 'injected session start failure' >&2; exit 1".to_string(),
-            Default::default(),
-            5,
-        )),
+    use crate::extension::hook_stages::SessionStartRequest;
+    let session_start_stages = match &behavior {
+        DelegateBehavior::SessionStartFails => {
+            Some(crate::extension::scripted_stage_tests::Stages::new(|b| {
+                crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+                b.handler::<SessionStartRequest>(
+                    crate::extension::scripted_stage_tests::Scripted::<SessionStartRequest>::answering(
+                        |_| {
+                            Err(querymt_agent_core::stage::StageError::handler(
+                                <SessionStartRequest as querymt_agent_core::stage::Stage>::NAME,
+                                "injected session start failure",
+                            ))
+                        },
+                    ),
+                );
+            }))
+        }
         DelegateBehavior::SessionStartGate { entered, release } => {
-            let (command, env) = file_gate_command(entered, release);
-            Some((command, env, 60))
+            Some(FileGate::<SessionStartRequest>::stages(entered, release))
         }
         _ => None,
     };
-    if let Some((command, env, timeout_sec)) = session_start_hook {
-        use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
-        let hooks = crate::hooks::Hooks::new(HooksConfig {
-            enabled: true,
-            bypass_trust: true,
-            session_start: vec![MatcherGroupConfig {
-                matcher: None,
-                hooks: vec![HookHandlerConfig::Command(
-                    crate::hooks::HookCommandConfig {
-                        id: None,
-                        command,
-                        timeout_sec: Some(timeout_sec),
-                        status_message: None,
-                        additional_context_limit: None,
-                        env,
-                    },
-                )],
-            }],
-            ..HooksConfig::default()
-        })
-        .expect("session start hook");
-        builder = builder.with_hooks(hooks);
-    }
 
     if matches!(
         behavior,
@@ -1057,7 +1073,12 @@ pub async fn build_delegate_handle_in(
     // Leak the TempDir so its contents survive the test
     std::mem::forget(delegate_temp_dir);
 
-    Arc::new(crate::agent::LocalAgentHandle::from_config(delegate_config))
+    Arc::new(crate::agent::LocalAgentHandle::from_config_with(
+        delegate_config,
+        session_start_stages
+            .map(|stages| stages.factories())
+            .unwrap_or_default(),
+    ))
 }
 
 pub fn agent_info(id: &str) -> AgentInfo {

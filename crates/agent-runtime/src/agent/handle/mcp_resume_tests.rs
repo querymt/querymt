@@ -865,6 +865,7 @@ async fn no_hook_runs_for_a_server_change() {
     let (on_start, on_end) = (start.clone(), end.clone());
     let install = move |config| {
         let hooks = ScriptedExtension::factory(move |b| {
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
             b.handler::<SessionStartRequest>(on_start);
             b.handler::<SessionEndRequest>(on_end);
         });
