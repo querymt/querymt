@@ -1699,6 +1699,48 @@ fn permission_options(need: &ApprovalNeed) -> Vec<crate::acp::protocol::Permissi
     options
 }
 
+/// `_meta.querymt` key of a permission request for `accept_delegation_result`
+/// holding what the acceptance would integrate:
+/// `{ resultCommit, changedPaths: [{ path, kind }] }`.
+const ACCEPT_REVIEW_META_KEY: &str = "acceptReview";
+
+/// What accepting the delegate result named by `args` would integrate, for
+/// the approval prompt. `None` for any other tool, without managed
+/// workspaces, or when the result cannot be reviewed (the acceptance then
+/// reports why).
+async fn accept_review(
+    config: &AgentConfig,
+    env: &TurnEnv,
+    tool: ToolRef<'_>,
+    args: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    if tool.server.is_some() || tool.name != "accept_delegation_result" {
+        return None;
+    }
+    let service = config.workspace_service()?;
+    let delegation_id = args.get("delegation_id")?.as_str()?;
+    let result_commit = args.get("result_commit")?.as_str()?;
+    let review = match service
+        .preview_acceptance(delegation_id, result_commit, &env.session_id)
+        .await
+    {
+        Ok(review) => review?,
+        Err(err) => {
+            log::debug!("no acceptance preview for {delegation_id}: {err}");
+            return None;
+        }
+    };
+    let paths: Vec<serde_json::Value> = review
+        .changed_paths
+        .iter()
+        .map(|c| serde_json::json!({ "path": c.path, "kind": c.kind.to_string() }))
+        .collect();
+    Some(serde_json::json!({
+        "resultCommit": review.result_commit,
+        "changedPaths": paths,
+    }))
+}
+
 /// Resolves after `timeout`, or never when there is none.
 async fn sleep_or_pending(timeout: Option<Duration>) {
     match timeout {
@@ -1850,11 +1892,12 @@ async fn prompt_user(
     // request. The ID also rides on the wire request so any client can key its
     // card by it and match it against the recovery pending set.
     let permission_id = uuid::Uuid::now_v7().to_string();
+    let mut querymt_meta = serde_json::json!({ "interaction_id": permission_id });
+    if let Some(review) = accept_review(config, env, tool, args).await {
+        querymt_meta[ACCEPT_REVIEW_META_KEY] = review;
+    }
     let mut request_meta = serde_json::Map::new();
-    request_meta.insert(
-        "querymt".to_string(),
-        serde_json::json!({ "interaction_id": permission_id }),
-    );
+    request_meta.insert("querymt".to_string(), querymt_meta);
 
     let request = RequestPermissionRequest::new(
         env.session_id.clone(),

@@ -120,6 +120,23 @@ pub fn short_sha(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
 
+/// A workspace error as a sentence about "the worktree": the agent nests
+/// the failed step and repeats the workspace id ("workspace <id> was
+/// archived but not removed: workspace <id> has …"), which the card already
+/// says.
+pub fn tidy_workspace_error(err: &str) -> String {
+    let mut text = err.trim();
+    while let Some(rest) = text.strip_prefix("workspace ")
+        && let Some((_, tail)) = rest.split_once(' ')
+    {
+        match tail.strip_prefix("was archived but not removed: ") {
+            Some(inner) => text = inner,
+            None => return format!("the worktree {tail}"),
+        }
+    }
+    text.to_owned()
+}
+
 impl WorktreeReply {
     /// The reply of any other command that is a JSON object or array: shown
     /// indented and coloured. `None` for any other text.
@@ -353,6 +370,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_workspace_error_names_the_worktree_once() {
+        assert_eq!(
+            tidy_workspace_error(
+                "workspace 01b7-c2 was archived but not removed: workspace 01b7-c2 has \
+                 unpreserved working state: untracked 1 (notes.txt)"
+            ),
+            "the worktree has unpreserved working state: untracked 1 (notes.txt)"
+        );
+        assert_eq!(tidy_workspace_error(" no owner host "), "no owner host");
+    }
 
     fn summary_json(branch: &str, lifecycle: &str) -> Value {
         json!({

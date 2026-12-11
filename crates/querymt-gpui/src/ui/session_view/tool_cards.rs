@@ -6,22 +6,22 @@
 //! `ToolCall::set_input`, `WorktreeReply::decode`). What is drawn here comes
 //! from `ToolCall::view()` and `ToolCall::args()`.
 
-use gpui_kit::component::alert::Alert;
 use gpui_kit::component::description_list::{DescriptionItem, DescriptionList};
-use gpui_kit::component::list::ListItem;
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
-use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 
 use super::*;
+use crate::session::accept::{AcceptView, Outcome};
 use crate::session::ansi::{AnsiColor, AnsiStyle, StyledText};
+use crate::session::fit::Fitted;
+use crate::session::question::{self, AnswersView, Choice};
 use crate::session::result_view::{
-    ArgValue, HitKind, JsonShape, JsonView, PathsView, ResultView, SearchView, ShellView, humanize,
+    HitKind, OutlineView, PathsView, ResultView, SearchView, ShellView, TextView,
 };
 use crate::session::worktree_reply::{
     ChangedPath, FollowUp, MergeReply, ResultEntry, ResultReply, Status, SummaryValue, Workspace,
-    WorktreeReply, short_sha,
+    WorktreeReply, short_sha, tidy_workspace_error,
 };
-use crate::ui::code::{HighlightedLines, language_for_path};
+use crate::ui::code::{HighlightedLines, language_for_path, runs_within};
 
 // ---------------------------------------------------------------- terminal
 
@@ -107,6 +107,31 @@ pub(super) fn ansi_line(text: &StyledText, ix: usize, p: &Palette) -> AnyElement
         .into_any_element()
 }
 
+/// Line `ix` of `text` cut at byte `at` into the part before it and the part
+/// from it, each in its colours and styles: a line whose wrapped rows
+/// continue under `at`. `None` when `at` is not inside the line.
+fn ansi_line_parts(
+    text: &StyledText,
+    ix: usize,
+    at: usize,
+    p: &Palette,
+) -> Option<(AnyElement, AnyElement)> {
+    let line = text.line(ix);
+    if at == 0 || at >= line.len() || !line.is_char_boundary(at) {
+        return None;
+    }
+    let runs = text.line_runs(ix);
+    let part = |range: Range<usize>| {
+        let styles = runs_within(&runs, range.clone())
+            .into_iter()
+            .map(|(r, style)| (r, ansi_highlight(&style, p)));
+        gpui_kit::StyledText::new(line[range].to_string())
+            .with_highlights(styles)
+            .into_any_element()
+    };
+    Some((part(0..at), part(at..line.len())))
+}
+
 // ------------------------------------------------------------------ blocks
 
 /// A framed block of text lines in the code face.
@@ -132,34 +157,6 @@ fn highlighted(
     (body, more_lines(key, lines.len(), max, rc))
 }
 
-/// `Parameters` / `Result` style header with a copy button.
-fn titled(
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    copy: String,
-    body: impl IntoElement,
-    p: &Palette,
-) -> Div {
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .justify_between()
-                .text_xs()
-                .font_semibold()
-                .text_color(p.dim)
-                .child(title.into())
-                .child(
-                    kit::icon_button(id, IconName::Copy, "Copy")
-                        .xsmall()
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                        }),
-                ),
-        )
-        .child(body)
-}
-
 /// A description list with one row per `(label, value)`.
 fn labelled(rows: Vec<(SharedString, AnyElement)>) -> DescriptionList {
     DescriptionList::horizontal()
@@ -179,379 +176,332 @@ fn mono_text(text: impl Into<SharedString>, rc: &RenderCtx) -> Div {
         .child(text.into())
 }
 
-// ---------------------------------------------------------------- dispatch
+// ----------------------------------------------------------------- generic
 
-/// Expanded content of a tool call without a dedicated card (design D2):
-/// the error first when it failed, the arguments, then the result in the
-/// view its shape got.
+/// Key of the wrap toggle of a generic card: present means its lines do not
+/// wrap. They wrap by default, each under its hang.
+pub(super) fn nowrap_key(id: &str) -> String {
+    format!("nowrap:{id}")
+}
+
+/// What a generic card shows of a result: JSON laid out to fit, or text.
+enum Shown<'a> {
+    Json(&'a Fitted),
+    Text(&'a TextView),
+}
+
+impl<'a> Shown<'a> {
+    /// `None` for a shape that has a card of its own (search hits, paths, an
+    /// outline, a patch, the shell's own envelope).
+    fn of(call: &'a ToolCall) -> Option<Self> {
+        match call.view() {
+            ResultView::Json(json) => Some(Shown::Json(&json.layout)),
+            ResultView::Shell(shell) => shell.json.as_ref().map(Shown::Json),
+            ResultView::Text(text) => Some(Shown::Text(text)),
+            _ => None,
+        }
+    }
+
+    fn line_count(&self) -> usize {
+        match self {
+            Shown::Json(fitted) => fitted.line_count(),
+            Shown::Text(text) => text.styled.line_count(),
+        }
+    }
+}
+
+/// Expanded card of a tool call without a card of its own (MCP and other
+/// generic tools), attached to its row like the shell card: the arguments
+/// head it after `›`, as a shell card's command after `$`, laid out as JSON;
+/// then the result as it came (JSON laid out to fit, text with its tab
+/// columns aligned and terminal colours); then the footer with the line
+/// count and size, wrap and "Copy result". Wrapped lines continue under
+/// their hang. A failed call keeps this order; its lines carry the shell
+/// card's stderr gutter.
 pub(super) fn tool_card(call: &ToolCall, rc: &RenderCtx) -> Div {
-    let p = &rc.p;
-    let args = args_rows(call, rc);
-    let result = if call.failed() {
-        error_block(call, rc)
-    } else {
-        result_card(call, rc)
-    };
-    let empty = args.is_none() && result.is_none();
-    // The error leads; a result follows the arguments.
-    let (first, last) = if call.failed() {
-        (result, args)
-    } else {
-        (args, result)
-    };
-    v_flex()
-        .gap_2()
-        .children(first)
-        .children(last)
-        .when(empty, |el| {
-            el.child(div().text_xs().text_color(p.dim).child(if call.running() {
+    let body = v_flex().w_full().children(args_heading(call, rc));
+    if call.output().trim().is_empty() {
+        return body.child(flat_note(
+            if call.running() {
                 "Running…"
             } else {
                 "No output."
-            }))
-        })
+            },
+            &rc.p,
+        ));
+    }
+    body.child(result_block(call, rc))
 }
 
-/// The arguments as labelled values; `None` without any.
-fn args_rows(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
-    let args = call.args();
-    if args.rows.is_empty() {
+/// The heading of a generic card: `›`, the input laid out as JSON (cut at
+/// the density's argument lines) and "Copy parameters", which copies all of
+/// it. `None` without arguments.
+fn args_heading(call: &ToolCall, rc: &RenderCtx) -> Option<Div> {
+    let fitted = &call.args().fitted;
+    if fitted.is_empty() {
         return None;
     }
-    let rows = args
-        .rows
-        .iter()
-        .map(|row| {
-            let key = format!("{}:arg:{}", call.id, row.label);
-            let value = match &row.value {
-                ArgValue::Inline(text) => mono_text(text.clone(), rc).into_any_element(),
-                ArgValue::Block { text, path } => {
-                    let lang = path.as_deref().and_then(language_for_path);
-                    let (body, more) =
-                        highlighted(&key, text, lang.as_deref(), rc.density.output_lines(), rc);
-                    v_flex()
-                        .child(framed(&rc.p, rc).child(body))
-                        .children(more)
-                        .into_any_element()
-                }
-                ArgValue::Json(text) => {
-                    let (body, more) =
-                        highlighted(&key, text, Some("json"), rc.density.output_lines(), rc);
-                    v_flex()
-                        .child(framed(&rc.p, rc).child(body))
-                        .children(more)
-                        .into_any_element()
-                }
-            };
-            (SharedString::from(row.label.clone()), value)
-        })
-        .collect();
-    // Copy puts the whole input on the clipboard, also what the line limits
-    // of the rows hide.
+    let p = &rc.p;
+    let id = &call.id;
+    let key = format!("{id}:args");
+    let max = rc.density.args_lines();
+    let lines = HighlightedLines::new(&fitted.text, Some("json"), &rc.syntax);
+    let shown = line_cap(&key, max, rc).min(lines.len());
     let copy = call
         .input
         .as_ref()
         .and_then(|input| serde_json::to_string_pretty(input).ok())
         .unwrap_or_default();
-    Some(
-        v_flex()
-            .gap_1()
-            .debug_selector(|| "tool-args".into())
+    Some(card_heading(
+        "›",
+        h_flex()
+            .items_start()
+            .gap_2()
             .child(
-                h_flex()
-                    .justify_between()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(rc.p.dim)
-                    .child("Parameters")
-                    .child(
-                        kit::icon_button(
-                            SharedString::from(format!("args-copy-{}", call.id)),
-                            IconName::Copy,
-                            "Copy parameters",
-                        )
-                        .xsmall()
-                        .debug_selector(|| "tool-args-copy".into())
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                        }),
-                    ),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    // Punctuation the theme leaves uncoloured stays quiet.
+                    .text_color(p.muted)
+                    .debug_selector(|| "tool-args".into())
+                    .children((0..shown).map(|ix| {
+                        let hang = fitted.hangs.get(ix).copied().unwrap_or(0);
+                        hung_line(lines.line_parts(ix, hang), || lines.line(ix))
+                    }))
+                    .children(args_more(&key, lines.len(), max, rc)),
             )
-            .child(labelled(rows))
-            .into_any_element(),
-    )
+            .child(
+                kit::icon_button(
+                    SharedString::from(format!("args-copy-{id}")),
+                    IconName::Copy,
+                    "Copy parameters",
+                )
+                .xsmall()
+                .debug_selector(|| "tool-args-copy".into())
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                }),
+            ),
+        p,
+        &rc.mono,
+        rc.mono_scale,
+    ))
 }
 
-/// The error of a failed call, in an error block. The error is its text, or
-/// the stdout then stderr of a shell envelope.
-fn error_block(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
-    let (parts, copy): (Vec<&StyledText>, String) = match call.view() {
-        ResultView::Text(text) => (vec![text], text.text.clone()),
-        ResultView::Shell(shell) => (vec![&shell.stdout, &shell.stderr], shell.copy_text()),
-        _ => return None,
-    };
-    let lines: Vec<(&StyledText, usize)> = parts
-        .into_iter()
-        .filter(|text| !text.is_empty())
-        .flat_map(|text| (0..text.line_count()).map(move |ix| (text, ix)))
-        .collect();
-    if lines.is_empty() {
+/// "… N more lines" after arguments cut at `max` lines, as one more line of
+/// them; "Show fewer lines" once they are all shown.
+fn args_more(key: &str, total: usize, max: usize, rc: &RenderCtx) -> Option<AnyElement> {
+    if total <= max {
         return None;
     }
-    let p = &rc.p;
-    let key = format!("{}:error", call.id);
-    let max = rc.density.output_lines();
-    let cap = line_cap(&key, max, rc);
-    let body = v_flex().w_full().text_color(p.danger).children(
-        lines
-            .iter()
-            .take(cap)
-            .map(|(text, ix)| ansi_line(text, *ix, p)),
-    );
+    let more = more_key(key);
+    let open = rc.expanded.contains(&more);
+    let weak = rc.weak.clone();
+    let hidden = total - max;
     Some(
-        titled(
-            SharedString::from(format!("cp-out-{}", call.id)),
-            "Error",
-            copy,
-            v_flex()
-                .child(
-                    framed(p, rc)
-                        .debug_selector(|| "tool-error".into())
-                        .border_color(p.danger.opacity(0.5))
-                        .child(body),
-                )
-                .children(more_lines(&key, lines.len(), max, rc)),
-            p,
-        )
-        .into_any_element(),
+        div()
+            .id(SharedString::from(format!("more-{key}")))
+            .debug_selector(|| "tool-args-more".into())
+            .cursor_pointer()
+            .font_weight(FontWeight::NORMAL)
+            .text_color(rc.p.dim)
+            .hover(|s| s.underline())
+            .child(if open {
+                "Show fewer lines".to_string()
+            } else {
+                format!("… {hidden} more {}", plural_lines(hidden))
+            })
+            .on_click(move |_, _, cx| toggle_expanded(&weak, more.clone(), cx))
+            .into_any_element(),
     )
 }
 
-/// The result in the card of its shape.
-fn result_card(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
+/// A line whose wrapped rows continue under its hang: `parts` is the line
+/// cut there. Without parts, `whole` (the line as one text).
+fn hung_line(
+    parts: Option<(AnyElement, AnyElement)>,
+    whole: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    match parts {
+        Some((head, rest)) => h_flex()
+            .w_full()
+            .items_start()
+            .child(div().flex_none().child(head))
+            .child(div().flex_1().min_w_0().child(rest))
+            .into_any_element(),
+        None => whole(),
+    }
+}
+
+/// The result of a generic card: its lines in a block as tall as the shell
+/// card's, "Show N more lines" past the density's limit, then the footer.
+fn result_block(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let id = &call.id;
-    let copy_id = SharedString::from(format!("cp-out-{id}"));
-    match call.view() {
-        ResultView::Text(text) => {
-            if text.is_empty() {
-                return None;
-            }
-            let max = rc.density.output_lines();
-            let cap = line_cap(id, max, rc);
-            let body = v_flex()
-                .w_full()
-                .children((0..text.line_count().min(cap)).map(|ix| ansi_line(text, ix, p)));
-            Some(
-                titled(
-                    copy_id,
-                    "Result",
-                    text.text.clone(),
-                    v_flex()
-                        .child(
-                            framed(p, rc)
-                                .debug_selector(|| "tool-text".into())
-                                .child(body),
-                        )
-                        .children(more_lines(id, text.line_count(), max, rc)),
-                    p,
-                )
-                .into_any_element(),
-            )
+    let wrapped = !rc.expanded.contains(&nowrap_key(id));
+    let max = rc.density.output_lines();
+    let shown = Shown::of(call);
+    let total = shown
+        .as_ref()
+        .map_or_else(|| call.output().lines().count(), Shown::line_count);
+    let cap = line_cap(id, max, rc).min(total);
+    let lines: Vec<AnyElement> = match &shown {
+        Some(Shown::Json(fitted)) => {
+            let lines = HighlightedLines::new(&fitted.text, Some("json"), &rc.syntax);
+            (0..cap)
+                .map(|ix| {
+                    let hang = fitted.hangs.get(ix).copied().unwrap_or(0);
+                    let parts = wrapped.then(|| lines.line_parts(ix, hang)).flatten();
+                    hung_line(parts, || lines.line(ix))
+                })
+                .collect()
         }
-        ResultView::Json(json) => Some(json_card(call, json, copy_id, rc)),
-        ResultView::Search(search) => Some(search_card(call, search, copy_id, rc)),
-        ResultView::Paths(paths) => Some(paths_card(call, paths, copy_id, rc)),
-        // The shell's envelope from a tool that is not the shell (an MCP
-        // tool, or kind `execute` under another name): the shell card's
-        // output, after the arguments.
-        ResultView::Shell(shell) => Some(shell_card(call, shell, rc).into_any_element()),
-        // A patch is attached to the header (`attaches_to_header`).
-        ResultView::Patch(_) => None,
-    }
-}
-
-// -------------------------------------------------------------------- JSON
-
-fn json_card(
-    call: &ToolCall,
-    json: &JsonView,
-    copy_id: SharedString,
-    rc: &RenderCtx,
-) -> AnyElement {
-    let p = &rc.p;
-    let body = match &json.shape {
-        JsonShape::Flat(pairs) => div()
-            .debug_selector(|| "json-flat".into())
-            .child(labelled(
-                pairs
-                    .iter()
-                    .map(|(k, v)| {
-                        (
-                            SharedString::from(humanize(k)),
-                            mono_text(v.clone(), rc).into_any_element(),
-                        )
-                    })
-                    .collect(),
-            ))
-            .into_any_element(),
-        JsonShape::Plain => {
-            let (body, more) = highlighted(
-                &call.id,
-                &json.pretty,
-                Some("json"),
-                rc.density.output_lines(),
-                rc,
-            );
-            v_flex()
-                .child(
-                    framed(p, rc)
-                        .debug_selector(|| "json-text".into())
-                        .child(body),
-                )
-                .children(more)
-                .into_any_element()
-        }
-        JsonShape::Tree(_) => {
-            let height = rc.mono_px(rc.density.read_block_h());
-            match rc.result_trees.get(&call.id) {
-                Some(state) => {
-                    let mono = rc.mono.clone();
-                    let size = rc.mono_px(12.);
-                    let text = p.text;
-                    let tree = tree(state, move |ix, entry, _, _, _| {
-                        ListItem::new(ix)
-                            .pl(rems(0.75 * entry.depth() as f32))
-                            .child(
-                                div()
-                                    .font_family(mono.clone())
-                                    .text_size(size)
-                                    .text_color(text)
-                                    .child(entry.item().label.clone()),
-                            )
-                    });
-                    div()
-                        .debug_selector(|| "json-tree".into())
-                        .w_full()
-                        .h(height)
-                        .child(tree)
-                        .into_any_element()
-                }
-                // The tree is made when the card expands; this frame has none.
-                None => div().w_full().h(height).into_any_element(),
-            }
-        }
-    };
-    titled(copy_id, "Result", json.pretty.clone(), body, p).into_any_element()
-}
-
-/// The tree items of a JSON value: top-level entries listed, nested ones
-/// collapsed. A container shows at most [`TREE_CHILDREN`] children.
-pub(super) fn tree_items(value: &serde_json::Value) -> Vec<TreeItem> {
-    use serde_json::Value;
-
-    const TREE_CHILDREN: usize = 1000;
-
-    fn node(id: String, key: &str, value: &Value) -> TreeItem {
-        match value {
-            Value::Object(map) => TreeItem::new(id.clone(), format!("{key} {{{}}}", map.len()))
-                .children(children(
-                    &id,
-                    map.iter().map(|(k, v)| (k.clone(), v)),
-                    map.len(),
-                ))
-                .expanded(false),
-            Value::Array(items) => TreeItem::new(id.clone(), format!("{key} [{}]", items.len()))
-                .children(children(
-                    &id,
-                    items.iter().enumerate().map(|(i, v)| (i.to_string(), v)),
-                    items.len(),
-                ))
-                .expanded(false),
-            leaf => TreeItem::new(
-                id,
-                format!("{key}: {}", crate::session::result_view::scalar_text(leaf)),
-            ),
-        }
-    }
-
-    fn children<'a>(
-        parent: &str,
-        entries: impl Iterator<Item = (String, &'a Value)>,
-        total: usize,
-    ) -> Vec<TreeItem> {
-        let mut out: Vec<TreeItem> = entries
-            .take(TREE_CHILDREN)
-            .map(|(k, v)| node(format!("{parent}/{k}"), &k, v))
-            .collect();
-        if total > TREE_CHILDREN {
-            out.push(TreeItem::new(
-                format!("{parent}/…"),
-                format!("… {} more", total - TREE_CHILDREN),
-            ));
-        }
-        out
-    }
-
-    match value {
-        Value::Object(map) => children("", map.iter().map(|(k, v)| (k.clone(), v)), map.len()),
-        Value::Array(items) => children(
-            "",
-            items.iter().enumerate().map(|(i, v)| (i.to_string(), v)),
-            items.len(),
-        ),
-        _ => Vec::new(),
-    }
-}
-
-impl SessionPane {
-    /// Keep a tree for every expanded call of the open session whose result
-    /// is large JSON, and drop the others: made on expand, dropped on
-    /// collapse or when the session changes (design D7).
-    pub(super) fn sync_result_trees(&mut self, cx: &mut Context<Self>) {
-        let session_key = self
-            .view(cx)
-            .map(|v| format!("{}/{}", v.agent_id, v.session_id))
-            .unwrap_or_default();
-        if self.result_trees_session != session_key {
-            self.result_trees_session = session_key;
-            self.result_trees.clear();
-            self.result_trees_from.clear();
-        }
-        let calls = match (&self.session, self.expanded.is_empty()) {
-            (Some(session), false) => session.read(cx).view.calls_with_trees(&self.expanded),
-            _ => Vec::new(),
-        };
-        // The tree of each expanded call, from the call as it is now: a
-        // changed call is built again with a new `uid`.
-        let sources: Vec<(String, u64, std::sync::Arc<serde_json::Value>)> = calls
-            .iter()
-            .filter_map(|call| match call.view() {
-                ResultView::Json(JsonView {
-                    shape: JsonShape::Tree(value),
-                    ..
-                }) => Some((call.id.clone(), call.uid, std::sync::Arc::clone(value))),
-                _ => None,
+        Some(Shown::Text(text)) => (0..cap)
+            .map(|ix| {
+                let hang = text.hangs.get(ix).copied().unwrap_or(0);
+                let parts = wrapped
+                    .then(|| ansi_line_parts(&text.styled, ix, hang, p))
+                    .flatten();
+                hung_line(parts, || ansi_line(&text.styled, ix, p))
             })
-            .collect();
-        // Drop collapsed calls, and calls rebuilt since.
-        self.result_trees_from.retain(|id, uid| {
-            sources
-                .iter()
-                .any(|(sid, suid, _)| sid == id && suid == uid)
-        });
-        let kept = &self.result_trees_from;
-        self.result_trees.retain(|id, _| kept.contains_key(id));
-        for (id, uid, value) in sources {
-            if self.result_trees.contains_key(&id) {
-                continue;
-            }
-            let items = tree_items(&value);
-            let state = cx.new(|cx| TreeState::new(cx).items(items));
-            self.result_trees.insert(id.clone(), state);
-            self.result_trees_from.insert(id, uid);
-        }
+            .collect(),
+        None => call
+            .output()
+            .lines()
+            .take(cap)
+            .map(|line| div().child(line.to_owned()).into_any_element())
+            .collect(),
+    };
+    let gutter = call.failed().then(|| p.danger.opacity(0.55));
+    let rows = lines.into_iter().map(|line| {
+        h_flex()
+            .items_stretch()
+            .gap_2()
+            .child(div().flex_none().w(px(2.)).when_some(gutter, |el, color| {
+                el.bg(color).debug_selector(|| "tool-error-gutter".into())
+            }))
+            .child(
+                div()
+                    .when(wrapped, |el| el.flex_1().min_w_0())
+                    .when(!wrapped, |el| el.flex_none().whitespace_nowrap())
+                    .child(line),
+            )
+    });
+    let json = matches!(shown, Some(Shown::Json(_)));
+    let block = flat_frame(p, &rc.mono, rc.mono_scale)
+        .debug_selector(|| "tool-result".into())
+        // JSON keeps the frame's muted base, so punctuation the theme leaves
+        // uncoloured stays quiet; text reads like a terminal's.
+        .when(!json, |el| el.text_color(p.text))
+        .children(rows);
+    v_flex()
+        .w_full()
+        .child(scroll_area(
+            format!("tool-out-{id}"),
+            rc.density.terminal_block_h(),
+            if wrapped {
+                ScrollbarAxis::Vertical
+            } else {
+                ScrollbarAxis::Both
+            },
+            block,
+            rc,
+        ))
+        .children(more_lines(id, total, max, rc))
+        .child(card_footer(call, total, wrapped, rc))
+        .into_any_element()
+}
+
+/// The footer of a generic card, over a rule like the shell card's: the
+/// line count and size, wrap, and "Copy result", the result exactly as it
+/// came.
+fn card_footer(call: &ToolCall, lines: usize, wrapped: bool, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let id = &call.id;
+    let (weak, key) = (rc.weak.clone(), nowrap_key(id));
+    let copy = call.output().to_owned();
+    h_flex()
+        .debug_selector(|| "tool-footer".into())
+        .w_full()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.dim)
+        .child(format!(
+            "{lines} {} · {}",
+            plural_lines(lines),
+            crate::util::human_size(call.output().len() as u64)
+        ))
+        .child(div().flex_1())
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("tool-wrap-{id}")),
+                IconName::TextWrap,
+                if wrapped {
+                    "Do not wrap lines"
+                } else {
+                    "Wrap lines"
+                },
+            )
+            .xsmall()
+            .selected(wrapped)
+            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
+        )
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("result-copy-{id}")),
+                IconName::Copy,
+                "Copy result",
+            )
+            .xsmall()
+            .debug_selector(|| "tool-copy".into())
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+            }),
+        )
+}
+
+/// How many lines a generic call's card shows of its result, for its row.
+/// `None` while the call runs or without a result.
+pub(super) fn result_meta(call: &ToolCall) -> Option<String> {
+    if call.running() || call.output().trim().is_empty() {
+        return None;
     }
+    let n = Shown::of(call).map_or_else(|| call.output().lines().count(), |s| s.line_count());
+    Some(format!("{n} {}", plural_lines(n)))
+}
+
+/// The first line of a failed generic call's error, under its collapsed row
+/// (where a failed shell call shows its last stderr line).
+pub(super) fn error_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
+    if !call.failed() {
+        return None;
+    }
+    let ResultView::Text(text) = call.view() else {
+        return None;
+    };
+    let line = (0..text.styled.line_count())
+        .map(|ix| text.styled.line(ix).trim())
+        .find(|line| !line.is_empty())?;
+    Some(preview_row(&call.id, line.to_owned(), rc))
+}
+
+/// One line under a collapsed row, in the error colour.
+fn preview_row(id: &str, text: String, rc: &RenderCtx) -> AnyElement {
+    let id = id.to_owned();
+    div()
+        .debug_selector(move || format!("tool-preview-{id}"))
+        .pl(px(36.))
+        .pr_2()
+        .truncate()
+        .text_xs()
+        .font_family(rc.mono.clone())
+        .text_color(rc.p.danger.opacity(0.85))
+        .child(text)
+        .into_any_element()
 }
 
 // ------------------------------------------------------------------ search
@@ -607,19 +557,179 @@ pub(super) fn literal_query(call: &ToolCall) -> Option<LiteralQuery> {
     })
 }
 
-fn search_card(
-    call: &ToolCall,
-    search: &SearchView,
-    copy_id: SharedString,
-    rc: &RenderCtx,
-) -> AnyElement {
+/// What marks a hit: the literal, or the regex the tool searched with.
+pub(super) enum HitMarker {
+    Literal(LiteralQuery),
+    Regex(regex::Regex),
+}
+
+impl HitMarker {
+    /// The marker of `call`'s search: its literal (design D6), else its
+    /// pattern compiled as the tool did (`case_insensitive`, `word_match`).
+    /// `None` without a pattern or when it does not compile here.
+    pub(super) fn of(call: &ToolCall) -> Option<Self> {
+        if let Some(literal) = literal_query(call) {
+            return Some(Self::Literal(literal));
+        }
+        let input = call.input.as_ref()?;
+        let pattern = input.get("pattern")?.as_str().filter(|p| !p.is_empty())?;
+        let flag = |name: &str| {
+            input
+                .get(name)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        let source = if flag("word_match") {
+            format!(r"\b(?:{pattern})\b")
+        } else {
+            pattern.to_owned()
+        };
+        regex::RegexBuilder::new(&source)
+            .case_insensitive(flag("case_insensitive"))
+            .size_limit(1 << 20)
+            .build()
+            .ok()
+            .map(Self::Regex)
+    }
+
+    /// Byte ranges of the matches in `line`; empty matches are skipped.
+    pub(super) fn ranges(&self, line: &str) -> Vec<Range<usize>> {
+        match self {
+            Self::Literal(q) => occurrences(line, &q.text, q.insensitive),
+            Self::Regex(re) => re
+                .find_iter(line)
+                .map(|m| m.range())
+                .filter(|r| !r.is_empty())
+                .collect(),
+        }
+    }
+}
+
+/// What a search asked for besides what its row shows (the pattern and the
+/// searched path): the pattern (or symbols) for "Copy pattern", and the
+/// options as words for the footer (include glob, file type, literal, ignore
+/// case, word, context lines, `max N`).
+pub(super) fn search_options(call: &ToolCall) -> (Option<String>, Vec<String>) {
+    let Some(input) = call.input.as_ref() else {
+        return (None, Vec::new());
+    };
+    let s = |key: &str| {
+        input
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let query = s("pattern")
+        .or_else(|| s("query"))
+        .map(str::to_owned)
+        .or_else(|| {
+            let symbols: Vec<&str> = input
+                .get("symbols")?
+                .as_array()?
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            (!symbols.is_empty()).then(|| symbols.join(", "))
+        });
+    let flag = |key: &str| {
+        input
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let count = |key: &str| {
+        input
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .filter(|n| *n > 0)
+    };
+    let mut options: Vec<String> = Vec::new();
+    options.extend(s("include").map(str::to_owned));
+    options.extend(s("file_type").map(str::to_owned));
+    for (key, label) in [
+        ("fixed_strings", "literal"),
+        ("case_insensitive", "ignore case"),
+        ("word_match", "word"),
+    ] {
+        if flag(key) {
+            options.push(label.to_owned());
+        }
+    }
+    let lines = |n: u64| if n == 1 { "line" } else { "lines" };
+    match (count("before_context"), count("after_context")) {
+        (Some(b), Some(a)) if a == b => options.push(format!("±{a} {}", lines(a))),
+        (b, a) => {
+            options.extend(b.map(|n| format!("−{n} {}", lines(n))));
+            options.extend(a.map(|n| format!("+{n} {}", lines(n))));
+        }
+    }
+    options.extend(count("max_results").map(|max| format!("max {max}")));
+    (query, options)
+}
+
+/// `file` as the workspace shows it: the tool prints paths under the searched
+/// directory, so that directory is put back in front (a searched file is
+/// printed from the working directory and left alone).
+pub(super) fn hit_path(file: &str, call: &ToolCall, cwd: &str) -> String {
+    let root = call
+        .input
+        .as_ref()
+        .and_then(|i| i.get("path"))
+        .and_then(serde_json::Value::as_str)
+        .map(|r| r.trim().trim_end_matches('/'))
+        .filter(|r| !r.is_empty() && *r != ".");
+    let joined = match root {
+        Some(root)
+            if !file.starts_with('/')
+                && !root.ends_with(file)
+                && !file.starts_with(&format!("{root}/")) =>
+        {
+            format!("{root}/{file}")
+        }
+        _ => file.to_owned(),
+    };
+    workspace_relative(&joined, cwd)
+}
+
+/// The whitespace every non-empty line of `texts` starts with, in bytes.
+pub(super) fn common_indent(texts: &[&str]) -> usize {
+    let mut lines = texts.iter().filter(|t| !t.trim().is_empty());
+    let Some(first) = lines.next() else {
+        return 0;
+    };
+    let indent = &first[..first.len() - first.trim_start().len()];
+    lines.fold(indent.len(), |n, line| {
+        line.bytes()
+            .zip(indent.bytes())
+            .take(n)
+            .take_while(|(a, b)| a == b)
+            .count()
+    })
+}
+
+/// Expanded search card, attached to its row like a shell card: one frame
+/// of hits grouped by file (shared indent removed, jumps between line
+/// numbers marked), then the tool's summary and the options. No heading: the
+/// row already names the pattern and the searched path.
+pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderCtx) -> Div {
     let p = &rc.p;
-    let query = literal_query(call);
+    let marker = HitMarker::of(call);
     let mark_bg = p.warn.opacity(0.3);
     let budget = line_cap(&call.id, rc.density.read_lines(), rc);
     let total: usize = search.files.iter().map(|f| f.hits.len()).sum();
     let mut left = budget;
-    let mut files = v_flex().gap_2().debug_selector(|| "search-hits".into());
+    let skip = |p: &Palette| {
+        div()
+            .w_full()
+            .pl(rems(0.4))
+            .text_color(p.dim.opacity(0.7))
+            .child("⋯")
+    };
+    let mut files = v_flex()
+        .w_full()
+        .gap_2()
+        .debug_selector(|| "search-hits".into());
     for (fi, file) in search.files.iter().enumerate() {
         if left == 0 {
             break;
@@ -631,8 +741,22 @@ fn search_card(
             .filter(|h| h.kind != HitKind::Gap)
             .map(|h| h.text.as_str())
             .collect();
+        // With context the lines are a snippet: keep their relative indent.
+        // Matches alone are scattered lines: each loses its own indent.
+        let context = shown.iter().any(|h| h.kind != HitKind::Match);
+        let indent = common_indent(&texts);
+        let dedented: Vec<&str> = texts
+            .iter()
+            .map(|t| {
+                if context {
+                    t.get(indent..).unwrap_or("")
+                } else {
+                    t.trim_start()
+                }
+            })
+            .collect();
         let lines = HighlightedLines::new(
-            &texts.join("\n"),
+            &dedented.join("\n"),
             language_for_path(&file.path).as_deref(),
             &rc.syntax,
         );
@@ -642,21 +766,24 @@ fn search_card(
             .max()
             .map_or(1, |n| n.to_string().len());
         let mut next = 0;
+        let mut previous: Option<u64> = None;
         let mut rows = v_flex().w_full();
         for hit in shown {
             if hit.kind == HitKind::Gap {
-                rows = rows.child(
-                    div()
-                        .w_full()
-                        .my_0p5()
-                        .border_t_1()
-                        .border_dashed()
-                        .border_color(p.border),
-                );
+                rows = rows.child(skip(p));
+                previous = None;
                 continue;
             }
-            let marks = match (&query, hit.kind == HitKind::Match) {
-                (Some(q), true) => occurrences(lines.line_text(next), &q.text, q.insensitive),
+            // Line numbers tell the jumps between bare matches.
+            if context
+                && let (Some(before), Some(line)) = (previous, hit.line)
+                && line > before + 1
+            {
+                rows = rows.child(skip(p));
+            }
+            previous = hit.line.or(previous);
+            let marks = match (&marker, hit.kind == HitKind::Match) {
+                (Some(m), true) => m.ranges(lines.line_text(next)),
                 _ => Vec::new(),
             };
             let line = lines.line_marked(next, &marks, Some(mark_bg));
@@ -666,13 +793,13 @@ fn search_card(
                 h_flex()
                     .w_full()
                     .items_start()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .flex_none()
                             .min_w(rems(0.65 * digits as f32))
                             .text_right()
-                            .text_color(p.dim)
+                            .text_color(if matched { p.muted } else { p.dim })
                             .child(hit.line.map(|n| n.to_string()).unwrap_or_default()),
                     )
                     .when_some(hit.label.clone(), |el, label| {
@@ -683,63 +810,329 @@ fn search_card(
                             .flex_1()
                             .min_w_0()
                             .text_color(if matched { p.text } else { p.muted })
+                            .when(!matched, |el| el.opacity(0.75))
                             .child(line),
                     ),
             );
         }
+        let path = hit_path(&file.path, call, &rc.cwd);
+        let (dir, name) = match path.rsplit_once('/') {
+            Some((dir, name)) => (format!("{dir}/"), name.to_owned()),
+            None => (String::new(), path.clone()),
+        };
         let count = file.matches();
         files = files.child(
             v_flex()
+                .w_full()
+                .gap_0p5()
+                .debug_selector(move || format!("search-file-{fi}"))
+                .when(fi > 0, |el| {
+                    el.pt_2().border_t_1().border_color(p.border.opacity(0.6))
+                })
                 .child(
                     h_flex()
+                        .w_full()
                         .gap_1p5()
-                        .text_xs()
-                        .child(kit::icon(IconName::FileCode, 13., p.dim))
+                        .child(kit::icon(file_icon(&name, false), 12., p.dim))
                         .child(
-                            div()
+                            h_flex()
+                                .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .font_family(rc.mono.clone())
-                                .text_color(p.text)
-                                .child(workspace_relative(&file.path, &rc.cwd)),
+                                .overflow_hidden()
+                                .child(div().min_w_0().truncate().text_color(p.dim).child(dir))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_semibold()
+                                        .text_color(p.text.opacity(0.88))
+                                        .child(name),
+                                ),
                         )
                         .child(div().flex_none().text_color(p.dim).child(format!(
                             "{count} {}",
                             if count == 1 { "match" } else { "matches" }
                         ))),
                 )
-                .child(
-                    framed(p, rc)
-                        .debug_selector(move || format!("search-file-{fi}"))
-                        .px_2()
-                        .py_1()
-                        .child(rows),
-                ),
+                .child(rows),
         );
     }
-    let summary = search.summary.clone();
-    titled(
-        copy_id,
-        "Result",
-        call.output().to_owned(),
-        v_flex()
-            .gap_1()
-            .child(files)
-            // The density's limit, expanded or not: `budget` only sets how
-            // many hits are drawn, so "Show fewer lines" stays once open.
-            .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
-            .when_some(summary, |el, s| {
-                el.child(
-                    div()
-                        .debug_selector(|| "search-summary".into())
-                        .text_xs()
-                        .text_color(if search.truncated { p.warn } else { p.dim })
-                        .child(s),
-                )
+    let block = if search.files.is_empty() {
+        empty_state(IconName::SearchX, "No results found", rc)
+    } else {
+        flat_frame(p, &rc.mono, rc.mono_scale).child(files)
+    };
+    let (query, options) = search_options(call);
+    let said = search_said(search, &options, rc.developer);
+    let summary = div()
+        .debug_selector(|| "search-summary".into())
+        .truncate()
+        .child(said);
+    let copy_pattern = query.map(|query| {
+        kit::icon_button(
+            SharedString::from(format!("search-copy-pattern-{}", call.id)),
+            IconName::Search,
+            "Copy pattern",
+        )
+        .xsmall()
+        .debug_selector(|| "search-copy-pattern".into())
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(query.clone())))
+        .into_any_element()
+    });
+    v_flex()
+        .w_full()
+        .child(block)
+        // The density's limit, expanded or not: `budget` only sets how many
+        // hits are drawn, so "Show fewer lines" stays once open.
+        .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
+        .child(attached_footer(call, summary, copy_pattern, rc))
+}
+
+/// The search footer's text: the tool's summary (else the file count),
+/// "truncated" for developers only (a cut is not a problem), then the
+/// options, joined by ` · `.
+pub(super) fn search_said(search: &SearchView, options: &[String], developer: bool) -> String {
+    let mut said = search.summary.clone().unwrap_or_else(|| {
+        let n = search.files.len();
+        format!("{n} {}", if n == 1 { "file" } else { "files" })
+    });
+    if search.truncated && developer {
+        said.push_str(" · truncated");
+    }
+    for option in options {
+        said.push_str(" · ");
+        said.push_str(option);
+    }
+    said
+}
+
+/// The body of a result card with nothing in it: a dim icon and a line,
+/// centred where the results would be.
+fn empty_state(icon: IconName, text: &'static str, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    h_flex()
+        .debug_selector(|| "empty-state".into())
+        .w_full()
+        .justify_center()
+        .gap_2()
+        .py_4()
+        .text_sm()
+        .text_color(p.dim)
+        .child(kit::icon(icon, 16., p.dim))
+        .child(text)
+}
+
+/// The last line of an attached result card (search, outline): the summary,
+/// any button of the card's own (`extra`), and "Copy result", over a rule
+/// like the shell card's footer.
+fn attached_footer(
+    call: &ToolCall,
+    summary: impl IntoElement,
+    extra: Option<AnyElement>,
+    rc: &RenderCtx,
+) -> Div {
+    let p = &rc.p;
+    let copy = call.output().to_owned();
+    h_flex()
+        .w_full()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.dim)
+        .child(div().flex_1().min_w_0().child(summary))
+        .children(extra)
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("result-copy-{}", call.id)),
+                IconName::Copy,
+                "Copy result",
+            )
+            .xsmall()
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
             }),
-        p,
-    )
-    .into_any_element()
+        )
+}
+
+// ----------------------------------------------------------------- outline
+
+/// Sections shown folded until opened: the least useful when scanning a file.
+const FOLDED_SECTIONS: [&str; 2] = ["imports", "tests"];
+
+/// `expanded` key of an outline section: set when it differs from its
+/// default (folded or open).
+fn outline_section_key(id: &str, section: &str) -> String {
+    format!("outline:{id}:{section}")
+}
+
+/// Expanded `index` card, attached to its row: the file with its language and
+/// length, then the sections, items coloured as code with their line ranges,
+/// children under a guide; imports and tests folded until opened.
+pub(super) fn outline_attached(call: &ToolCall, outline: &OutlineView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let lang = language_for_path(&outline.path)
+        .or_else(|| Some(outline.language.clone()).filter(|l| !l.is_empty()));
+    let budget = line_cap(&call.id, rc.density.read_lines(), rc);
+    let mut left = budget;
+    let mut total = 0;
+    // Every label coloured on its own (they are fragments that do not parse
+    // as one text), cached together. A trailing `{` says nothing in an
+    // outline and is dropped.
+    let labels: Vec<&str> = outline
+        .sections
+        .iter()
+        .flat_map(|s| &s.entries)
+        .map(|e| outline_label(&e.label))
+        .collect();
+    let lines = HighlightedLines::each_line(&labels, lang.as_deref(), &rc.syntax);
+    let mut first = 0;
+    let mut sections = v_flex()
+        .w_full()
+        .gap_1()
+        .debug_selector(|| "outline-sections".into());
+    for section in &outline.sections {
+        let key = outline_section_key(&call.id, &section.name);
+        let folded_by_default = FOLDED_SECTIONS.contains(&section.name.as_str());
+        let open = folded_by_default == rc.expanded.contains(&key);
+        let (weak, toggle) = (rc.weak.clone(), key.clone());
+        let name = section.name.clone();
+        let header = h_flex()
+            .id(SharedString::from(format!(
+                "outline-head-{}-{}",
+                call.id, section.name
+            )))
+            .debug_selector(move || format!("outline-section-{name}"))
+            .w_full()
+            .gap_1()
+            .cursor_pointer()
+            .text_color(p.dim)
+            .hover(|s| s.opacity(0.85))
+            .child(kit::icon(
+                if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                },
+                12.,
+                p.dim,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .child(section.name.to_uppercase()),
+            )
+            .child(
+                div().text_xs().opacity(0.7).child(
+                    section
+                        .entries
+                        .iter()
+                        .filter(|e| e.depth == 1)
+                        .count()
+                        .to_string(),
+                ),
+            )
+            .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx));
+        let mut block = v_flex().w_full().child(header);
+        let offset = first;
+        first += section.entries.len();
+        if open {
+            total += section.entries.len();
+            let shown = &section.entries[..section.entries.len().min(left)];
+            left -= shown.len();
+            let mut rows = v_flex().w_full().debug_selector({
+                let name = section.name.clone();
+                move || format!("outline-items-{name}")
+            });
+            for (ix, entry) in shown.iter().enumerate() {
+                let nested = entry.depth > 1;
+                let range = if entry.start == entry.end {
+                    entry.start.to_string()
+                } else {
+                    format!("{}–{}", entry.start, entry.end)
+                };
+                rows = rows.child(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .pl(rems(1.0))
+                        .children((1..entry.depth).map(|_| {
+                            div()
+                                .flex_none()
+                                .self_stretch()
+                                .w(rems(1.0))
+                                .border_l_1()
+                                .border_color(p.border)
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(p.text)
+                                .when(nested, |el| el.opacity(0.8))
+                                .child(lines.line(offset + ix)),
+                        )
+                        .child(div().flex_none().text_color(p.dim).child(range)),
+                );
+            }
+            block = block.child(rows);
+        }
+        sections = sections.child(block);
+    }
+    let items = outline.items();
+    let summary = div()
+        .debug_selector(|| "outline-summary".into())
+        .child(outline_summary(call, outline));
+    let body: AnyElement = if items == 0 {
+        flat_note("No items.", p).into_any_element()
+    } else {
+        flat_frame(p, &rc.mono, rc.mono_scale)
+            .child(sections)
+            .into_any_element()
+    };
+    v_flex()
+        .w_full()
+        .child(body)
+        // The density's limit over the items of the open sections.
+        .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
+        .child(attached_footer(call, summary, None, rc))
+}
+
+/// An outline label as shown: without a trailing `{`.
+fn outline_label(label: &str) -> &str {
+    label.strip_suffix('{').map_or(label, str::trim_end)
+}
+
+/// The outline footer's text: counts, then the language, the file's length
+/// and a `max_children_per_item` limit (the row already names the file).
+fn outline_summary(call: &ToolCall, outline: &OutlineView) -> String {
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = vec![
+        count(outline.sections.len(), "section", "sections"),
+        count(outline.items(), "item", "items"),
+    ];
+    if !outline.language.is_empty() {
+        parts.push(outline.language.clone());
+    }
+    let last = outline.last_line();
+    if last > 0 {
+        parts.push(format!("{last} lines"));
+    }
+    if let Some(max) = call
+        .input
+        .as_ref()
+        .and_then(|i| i.get("max_children_per_item"))
+        .and_then(serde_json::Value::as_u64)
+    {
+        parts.push(format!("max {max} children"));
+    }
+    parts.join(" · ")
 }
 
 // ------------------------------------------------------------------- paths
@@ -757,73 +1150,321 @@ pub(super) fn file_icon(path: &str, dir: bool) -> IconName {
     }
 }
 
-fn paths_card(
-    call: &ToolCall,
-    paths: &PathsView,
-    copy_id: SharedString,
-    rc: &RenderCtx,
-) -> AnyElement {
-    let p = &rc.p;
-    let max = rc.density.output_lines();
-    let cap = line_cap(&call.id, max, rc);
-    let mut list = v_flex().w_full().debug_selector(|| "path-list".into());
-    if let Some(root) = &paths.root {
-        list = list.child(
-            div()
-                .text_xs()
-                .font_family(rc.mono.clone())
-                .text_color(p.dim)
-                .child(workspace_relative(root, &rc.cwd)),
-        );
+/// A folder of a file list and the names under it, relative to the list's
+/// base (`dir` empty: the base itself).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct PathGroup {
+    pub dir: String,
+    /// Name, whether it is a folder, and the path as the tool printed it.
+    pub names: Vec<(String, bool, String)>,
+}
+
+/// The fixed folder a glob pattern starts with: everything before its first
+/// wildcard, up to the last `/` (`src/ui/**/*.rs` → `src/ui/`).
+fn pattern_base(pattern: &str) -> &str {
+    let fixed = pattern
+        .find(['*', '?', '[', '{'])
+        .map_or(pattern, |at| &pattern[..at]);
+    fixed.rfind('/').map_or("", |at| &fixed[..=at])
+}
+
+/// The folder every path is in, with its trailing `/`.
+fn common_dir<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
+    let mut paths = paths.into_iter();
+    let Some(first) = paths.next() else {
+        return String::new();
+    };
+    let mut common = first.rfind('/').map_or("", |at| &first[..=at]);
+    for path in paths {
+        while !path.starts_with(common) {
+            common = common[..common.len() - 1]
+                .rfind('/')
+                .map_or("", |at| &common[..=at]);
+        }
     }
-    for (ix, entry) in paths.entries.iter().take(cap).enumerate() {
-        let (dir, name) = match entry.path.rsplit_once('/') {
-            Some((dir, name)) => (format!("{dir}/"), name),
-            None => (String::new(), entry.path.as_str()),
-        };
-        list = list.child(
-            h_flex()
-                .id(SharedString::from(format!("path-{}-{ix}", call.id)))
-                .gap_1p5()
-                .pl(rems(1.0 * entry.depth as f32))
-                .font_family(rc.mono.clone())
-                .text_size(rc.mono_px(12.))
-                .child(kit::icon(file_icon(&entry.path, entry.dir), 13., p.dim))
-                .child(
+    common.to_owned()
+}
+
+/// A flat file list as a base folder (dropped from every path: the row shows
+/// it) and groups by folder, the base's own files first, then each folder by
+/// name; names sorted within a group.
+pub(super) fn group_paths(paths: &PathsView, pattern: Option<&str>) -> (String, Vec<PathGroup>) {
+    let from_pattern = pattern.map(pattern_base).unwrap_or("");
+    let base = if !from_pattern.is_empty()
+        && paths
+            .entries
+            .iter()
+            .all(|e| e.path.starts_with(from_pattern))
+    {
+        from_pattern.to_owned()
+    } else {
+        common_dir(paths.entries.iter().map(|e| e.path.as_str()))
+    };
+    let mut groups: std::collections::BTreeMap<String, Vec<(String, bool, String)>> =
+        std::collections::BTreeMap::new();
+    for entry in &paths.entries {
+        let rest = &entry.path[base.len()..];
+        let (dir, name) = rest.rsplit_once('/').unwrap_or(("", rest));
+        groups.entry(dir.to_owned()).or_default().push((
+            name.to_owned(),
+            entry.dir,
+            entry.path.clone(),
+        ));
+    }
+    let groups = groups
+        .into_iter()
+        .map(|(dir, mut names)| {
+            names.sort_by_cached_key(|(name, _, _)| name.to_lowercase());
+            PathGroup { dir, names }
+        })
+        .collect();
+    (base, groups)
+}
+
+/// `n` with its noun, `one` or `many`.
+fn counted_noun(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Expanded file-list card (`glob`, `ls`), attached to its row. A flat list
+/// drops the folder the row already shows and groups the rest by folder, the
+/// names in columns; an `ls` tree keeps its nesting. The count is in the
+/// footer.
+pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let tree = paths.root.is_some();
+    // A row of a flat list holds about three names. A tree has no line
+    // limit: its folds keep it short.
+    let max = rc.density.output_lines() * 3;
+    let mut left = line_cap(&call.id, max, rc);
+    let total = paths.entries.len();
+    let mut list = v_flex()
+        .w_full()
+        .gap_1()
+        .debug_selector(|| "path-list".into());
+    let mut folders = 0;
+    if tree {
+        let rows = visible_tree(paths, |key| {
+            rc.expanded.contains(&ls_open_key(&call.id, key))
+        });
+        for row in rows {
+            let entry = &paths.entries[row.ix];
+            let chevron: AnyElement = if entry.dir {
+                kit::icon(
+                    if row.open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    },
+                    12.,
+                    p.dim,
+                )
+                .into_any_element()
+            } else {
+                div().flex_none().w(px(12.)).into_any_element()
+            };
+            let key = row.key.clone();
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("path-{}-{}", call.id, row.ix)))
+                    .debug_selector({
+                        let key = row.key.clone();
+                        move || format!("ls-{key}")
+                    })
+                    .gap_1()
+                    .pl(rems(1.0 * entry.depth as f32))
+                    .child(chevron)
+                    .child(kit::icon(file_icon(&entry.path, entry.dir), 13., p.dim))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .pl_0p5()
+                            .text_color(if entry.dir { p.muted } else { p.text })
+                            .child(entry.path.clone()),
+                    )
+                    .when(entry.dir, |el| {
+                        let weak = rc.weak.clone();
+                        let toggle = ls_open_key(&call.id, &key);
+                        el.cursor_pointer()
+                            .hover(|s| s.opacity(0.85))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.dim)
+                                    .opacity(0.7)
+                                    .child(row.children.to_string()),
+                            )
+                            .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx))
+                    }),
+            );
+        }
+        folders = paths.entries.iter().filter(|e| e.dir).count();
+    } else {
+        let pattern = call
+            .input
+            .as_ref()
+            .and_then(|i| i.get("pattern"))
+            .and_then(serde_json::Value::as_str);
+        let (_, groups) = group_paths(paths, pattern);
+        // One width for every name, so the names line up in columns.
+        let widest = groups
+            .iter()
+            .flat_map(|g| &g.names)
+            .map(|(name, _, _)| name.chars().count())
+            .max()
+            .unwrap_or(0)
+            .clamp(8, 40);
+        let char_w = f32::from(rc.mono_px(12.)) * 0.62;
+        let cell_w = px(char_w * widest as f32 + f32::from(rc.mono_px(13.)) + 18.);
+        let mut ix = 0;
+        for group in &groups {
+            if left == 0 {
+                break;
+            }
+            let shown = &group.names[..group.names.len().min(left)];
+            left -= shown.len();
+            let nested = !group.dir.is_empty();
+            folders += usize::from(nested);
+            let mut names = h_flex()
+                .w_full()
+                .flex_wrap()
+                .when(nested, |el| el.pl(rems(1.25)));
+            for (name, dir, path) in shown {
+                let tip = hit_path(path, call, &rc.cwd);
+                names = names.child(
                     h_flex()
-                        .min_w_0()
-                        .child(div().flex_none().text_color(p.dim).child(dir))
+                        .id(SharedString::from(format!("path-{}-{ix}", call.id)))
+                        .flex_none()
+                        .w(cell_w)
+                        .gap_1p5()
+                        .pr_2()
+                        .child(kit::icon(file_icon(name, *dir), 13., p.dim))
                         .child(
                             div()
                                 .min_w_0()
                                 .truncate()
                                 .text_color(p.text)
-                                .child(name.to_owned()),
-                        ),
-                ),
-        );
+                                .child(name.clone()),
+                        )
+                        .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx)),
+                );
+                ix += 1;
+            }
+            let dir = group.dir.clone();
+            list = list.child(
+                v_flex()
+                    .w_full()
+                    .debug_selector(move || format!("path-group-{dir}"))
+                    .when(nested, |el| {
+                        el.child(
+                            h_flex()
+                                .gap_1p5()
+                                .text_color(p.dim)
+                                .child(kit::icon(IconName::Folder, 13., p.dim))
+                                .child(format!("{}/", group.dir))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .opacity(0.7)
+                                        .child(group.names.len().to_string()),
+                                ),
+                        )
+                    })
+                    .child(names),
+            );
+        }
     }
-    let summary = paths.summary.clone();
-    titled(
-        copy_id,
-        "Result",
-        call.output().to_owned(),
-        v_flex()
-            .gap_1()
+    // A tree lists its folders as entries; a flat list's folders are groups.
+    let files = if tree { total - folders } else { total };
+    let mut parts = vec![counted_noun(files, "file", "files")];
+    if folders > 0 {
+        parts.push(counted_noun(folders, "folder", "folders"));
+    }
+    // A tree stops at the tool's entry limit, which says nothing the user can
+    // act on; a cut glob list means a narrower pattern would show more.
+    // Not a problem either way: said only to developers, in the footer's
+    // colour.
+    if paths.truncated && !tree && rc.developer {
+        parts.push("truncated".into());
+    }
+    let summary = div()
+        .debug_selector(|| "path-summary".into())
+        .child(parts.join(" · "));
+    let body: AnyElement = if total == 0 {
+        empty_state(IconName::FolderSearch, "No files found", rc).into_any_element()
+    } else {
+        flat_frame(p, &rc.mono, rc.mono_scale)
+            .text_size(rc.mono_px(12.))
             .child(list)
-            .children(more_lines(&call.id, paths.entries.len(), max, rc))
-            .when_some(summary, |el, s| {
-                el.child(
-                    div()
-                        .debug_selector(|| "path-summary".into())
-                        .text_xs()
-                        .text_color(if paths.truncated { p.warn } else { p.dim })
-                        .child(s),
-                )
-            }),
-        p,
-    )
-    .into_any_element()
+            .into_any_element()
+    };
+    v_flex()
+        .w_full()
+        .child(body)
+        .children(
+            (!tree)
+                .then(|| more_lines(&call.id, total, max, rc))
+                .flatten(),
+        )
+        .child(attached_footer(call, summary, None, rc))
+}
+
+/// `expanded` key of an opened `ls` folder (folders start folded).
+fn ls_open_key(id: &str, folder: &str) -> String {
+    format!("ls:{id}:{folder}")
+}
+
+/// A row of an `ls` tree left visible by the folds.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TreeRow {
+    /// The entry's index in the listing.
+    pub ix: usize,
+    /// Its path from the listed folder (`assets/themes`): names repeat across
+    /// folders, this does not.
+    pub key: String,
+    /// Entries directly in it (a folder).
+    pub children: usize,
+    /// A folder that shows what is in it.
+    pub open: bool,
+}
+
+/// The rows of an `ls` tree that show, given which folders are `opened` (by
+/// key): folders start folded, and everything under a folded one is hidden.
+pub(super) fn visible_tree(paths: &PathsView, opened: impl Fn(&str) -> bool) -> Vec<TreeRow> {
+    let entries = &paths.entries;
+    let mut rows = Vec::new();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut hide_below: Option<usize> = None;
+    for (ix, entry) in entries.iter().enumerate() {
+        stack.truncate(entry.depth);
+        stack.push(&entry.path);
+        if hide_below.is_some_and(|d| entry.depth > d) {
+            continue;
+        }
+        hide_below = None;
+        let key = stack.join("/");
+        let children = if entry.dir {
+            entries[ix + 1..]
+                .iter()
+                .take_while(|e| e.depth > entry.depth)
+                .filter(|e| e.depth == entry.depth + 1)
+                .count()
+        } else {
+            0
+        };
+        let open = entry.dir && opened(&key);
+        if entry.dir && !open {
+            hide_below = Some(entry.depth);
+        }
+        rows.push(TreeRow {
+            ix,
+            key,
+            children,
+            open,
+        });
+    }
+    rows
 }
 
 // ------------------------------------------------------------------- shell
@@ -1091,19 +1732,7 @@ pub(super) fn shell_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElemen
     };
     let failed = call.failed() || shell.exit.is_some_and(|c| c != 0);
     let preview = shell.preview.clone().filter(|_| failed)?;
-    let id = call.id.clone();
-    Some(
-        div()
-            .debug_selector(move || format!("tool-preview-{id}"))
-            .pl(px(36.))
-            .pr_2()
-            .truncate()
-            .text_xs()
-            .font_family(rc.mono.clone())
-            .text_color(rc.p.danger.opacity(0.85))
-            .child(preview)
-            .into_any_element(),
-    )
+    Some(preview_row(&call.id, preview, rc))
 }
 
 // ---------------------------------------------------------------- worktree
@@ -1146,29 +1775,148 @@ fn changed_paths(paths: &[ChangedPath], rc: &RenderCtx) -> Option<Div> {
     if paths.is_empty() {
         return None;
     }
-    let p = &rc.p;
-    Some(v_flex().gap_0p5().children(paths.iter().map(|c| {
-        let tone = match c.kind.as_str() {
-            "added" => p.success,
-            "deleted" | "removed" => p.danger,
-            _ => p.muted,
-        };
-        h_flex()
-            .gap_2()
-            .child(file_row(&c.path, rc).flex_1())
-            .child(kit::tone_chip(c.kind.clone(), tone))
-    })))
+    Some(
+        v_flex()
+            .debug_selector(|| "changed-paths".into())
+            .gap_0p5()
+            .children(paths.iter().map(|c| change_row(c, rc))),
+    )
 }
 
-fn warnings(key: &str, warnings: &[String]) -> Vec<AnyElement> {
+/// A changed file as source control panels list it: its icon, the folder
+/// dim (cut first when the row is narrow) and the name bright, then the
+/// change as a letter in its colour (`A`, `M`, `D`).
+fn change_row(c: &ChangedPath, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let (dir, name) = kit::split_path(&c.path);
+    let (mark, tone) = kit::change_mark(&c.kind, p);
+    h_flex()
+        .gap_1p5()
+        .text_size(rc.mono_px(12.))
+        .font_family(rc.mono.clone())
+        .child(kit::icon(file_icon(&c.path, false), 13., p.dim))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .when(!dir.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.dim)
+                            .child(dir.to_owned()),
+                    )
+                })
+                .child(div().flex_none().text_color(p.text).child(name.to_owned())),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(rc.mono_px(12.))
+                .font_semibold()
+                .text_color(tone)
+                .child(mark),
+        )
+}
+
+fn warnings(key: &str, warnings: &[String], rc: &RenderCtx) -> Vec<AnyElement> {
     warnings
         .iter()
         .enumerate()
-        .map(|(ix, w)| {
-            Alert::warning(SharedString::from(format!("wt-warn-{key}-{ix}")), w.clone())
-                .into_any_element()
-        })
+        .map(|(ix, w)| note(format!("{key}:warn{ix}"), None, w.clone(), rc))
         .collect()
+}
+
+/// A warning inside a card, quiet so the result stays readable: a small
+/// triangle, the headline in the warning colour and the detail dim, on one
+/// line until clicked open (`toggle` in `expanded`; it must name the row, so
+/// the row's signature sees it).
+fn note(toggle: String, head: Option<&str>, detail: String, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
+    let open = rc.expanded.contains(&toggle);
+    let head = head.map(|h| format!("{h} ")).unwrap_or_default();
+    let text = format!("{head}{detail}");
+    let styles = (!head.is_empty()).then(|| {
+        (
+            0..head.len(),
+            HighlightStyle {
+                color: Some(p.warn),
+                ..Default::default()
+            },
+        )
+    });
+    // The copy button flashes a check, keyed off the note (and so the row).
+    let copy_key = format!("{toggle}#copy");
+    let copied = rc.copied.as_deref() == Some(copy_key.as_str());
+    let group = SharedString::from(format!("note-group-{toggle}"));
+    let (weak, copy_weak, copy_text) = (rc.weak.clone(), rc.weak.clone(), text.clone());
+    h_flex()
+        .group(group.clone())
+        .debug_selector(|| "card-note".into())
+        .w_full()
+        .items_start()
+        .gap_1()
+        .text_xs()
+        .text_color(p.muted)
+        .child(
+            h_flex()
+                .id(SharedString::from(format!("note-{toggle}")))
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .gap_1p5()
+                .cursor_pointer()
+                .child(div().flex_none().pt(px(2.)).child(kit::icon(
+                    IconName::TriangleAlert,
+                    12.,
+                    p.warn,
+                )))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!open, |el| el.truncate())
+                        .child(gpui_kit::StyledText::new(text).with_highlights(styles)),
+                )
+                .child(div().flex_none().pt(px(2.)).child(kit::icon(
+                    if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    },
+                    12.,
+                    p.dim,
+                )))
+                .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .when(copied, |el| el.visible())
+                .child(
+                    kit::icon_button(
+                        SharedString::from(format!("note-copy-{copy_key}")),
+                        if copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        if copied { "Copied" } else { "Copy message" },
+                    )
+                    .xsmall()
+                    .debug_selector(|| "card-note-copy".into())
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                        let key = copy_key.clone();
+                        let _ = copy_weak.update(cx, |this, cx| this.flash_copied(key, cx));
+                    }),
+                ),
+        )
+        .into_any_element()
 }
 
 fn entry_card(entry: &ResultEntry, rc: &RenderCtx) -> Div {
@@ -1308,7 +2056,7 @@ fn results_card(key: &str, r: &ResultReply, rc: &RenderCtx) -> AnyElement {
     v_flex()
         .debug_selector(|| "worktree-result".into())
         .gap_2()
-        .children(warnings(key, &r.warnings))
+        .children(warnings(key, &r.warnings, rc))
         .child(mono_text(r.branch.clone(), rc).font_semibold())
         .children(r.results.iter().map(|e| entry_card(e, rc)))
         .into_any_element()
@@ -1316,72 +2064,114 @@ fn results_card(key: &str, r: &ResultReply, rc: &RenderCtx) -> AnyElement {
 
 fn merge_card(key: &str, m: &MergeReply, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
+    let merged = m.outcome == "merged";
+    let outcome = h_flex()
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .gap_2()
+        .text_xs()
+        .child(outcome_icon(
+            if merged {
+                IconName::GitCommitHorizontal
+            } else {
+                IconName::CircleCheck
+            },
+            if merged { p.success } else { p.dim },
+        ))
+        .when(!merged, |el| {
+            el.child(div().text_color(p.dim).child(m.outcome.replace('_', " ")))
+        })
+        .when_some(m.commit.clone(), |el, sha| {
+            el.child(mono_text(short_sha(&sha), rc))
+        })
+        .when_some(m.branch.clone(), |el, b| {
+            el.child(div().text_color(p.dim).child("into"))
+                .child(mono_text(b, rc))
+        })
+        .child(div().text_color(p.dim).child(m.workspace_branch.clone()));
     v_flex()
         .debug_selector(|| "worktree-merge".into())
         .gap_2()
-        .children(warnings(key, &m.warnings))
         .child(
             h_flex()
-                .gap_2()
-                .child(kit::tone_chip(
-                    m.outcome.clone(),
-                    if m.outcome == "merged" {
-                        p.success
-                    } else {
-                        p.muted
-                    },
-                ))
-                .when_some(m.commit.clone(), |el, sha| {
-                    el.child(mono_text(short_sha(&sha), rc))
-                })
-                .when_some(m.branch.clone(), |el, b| {
-                    el.child(div().text_xs().text_color(p.dim).child("into"))
-                        .child(mono_text(b, rc))
-                })
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.dim)
-                        .child(m.workspace_branch.clone()),
-                ),
+                .items_start()
+                .gap_3()
+                .child(outcome)
+                .children(m.follow_up.as_ref().and_then(|f| follow_up_status(f, rc))),
         )
-        .children(m.follow_up.as_ref().map(|f| follow_up_row(key, f, rc)))
+        .children(
+            m.follow_up
+                .as_ref()
+                .and_then(|f| follow_up_note(key, f, rc)),
+        )
+        .children(warnings(key, &m.warnings, rc))
         .child(entry_card(&m.result, rc))
         .children(changed_paths(&m.changed_paths, rc).filter(|_| m.result.changed_paths.is_empty()))
         .into_any_element()
 }
 
-/// What became of the workspace after the merge, apart from the merge's
-/// outcome: archived and removed, each as it went, and why a step failed
-/// (for example removal after the archive).
-fn follow_up_row(key: &str, f: &FollowUp, rc: &RenderCtx) -> Div {
+/// The icon that opens an outcome line, where a chip said it before.
+fn outcome_icon(icon: IconName, tone: Hsla) -> Div {
+    div()
+        .flex_none()
+        .pt(px(1.))
+        .child(kit::icon(icon, 13., tone))
+}
+
+/// What became of the worktree after a merge or an acceptance, at the end
+/// of its outcome line: each step taken as a dim icon and word, a step that
+/// failed in the warning colour. `None` when nothing was done.
+fn follow_up_status(f: &FollowUp, rc: &RenderCtx) -> Option<Div> {
     let p = &rc.p;
-    let step = |done: bool, yes: &'static str, no: &'static str, tone: Hsla| {
-        if done {
-            kit::tone_chip(yes, tone)
-        } else {
-            kit::tone_chip(no, p.muted)
-        }
+    let failed = f.error.is_some();
+    if !f.archived && !f.removed && !failed {
+        return None;
+    }
+    let step = |icon: IconName, word: &'static str, tone: Hsla| {
+        h_flex()
+            .gap_1()
+            .text_color(tone)
+            .child(kit::icon(icon, 12., tone))
+            .child(word)
     };
-    v_flex()
-        .gap_1()
-        .debug_selector(|| "worktree-follow-up".into())
-        .child(
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .child(div().text_color(p.dim).child("Workspace"))
-                .child(step(f.archived, "archived", "not archived", p.success))
-                .child(step(f.removed, "removed", "not removed", p.success)),
-        )
-        .children(f.error.clone().map(|err| {
-            let what = if f.archived && !f.removed {
-                format!("Archived, but removal failed: {err}")
-            } else {
-                err
-            };
-            Alert::warning(SharedString::from(format!("wt-follow-{key}")), what)
-        }))
+    Some(
+        h_flex()
+            .debug_selector(|| "worktree-follow-up".into())
+            .flex_none()
+            .gap_3()
+            .text_xs()
+            .text_color(p.dim)
+            .child("worktree")
+            .when(f.archived, |el| {
+                el.child(step(IconName::Archive, "archived", p.dim))
+            })
+            .when(f.removed, |el| {
+                el.child(step(IconName::Trash, "removed", p.dim))
+            })
+            .when(failed && f.archived && !f.removed, |el| {
+                el.child(step(IconName::TriangleAlert, "not removed", p.warn))
+            })
+            .when(failed && !f.archived, |el| {
+                el.child(step(IconName::TriangleAlert, "kept", p.warn))
+            }),
+    )
+}
+
+/// Why a step after the merge failed, as a [`note`] under the outcome.
+fn follow_up_note(key: &str, f: &FollowUp, rc: &RenderCtx) -> Option<AnyElement> {
+    let err = f.error.as_deref()?;
+    let head = if f.archived && !f.removed {
+        "Not removed:"
+    } else {
+        "Worktree kept:"
+    };
+    Some(note(
+        format!("{key}:follow-up"),
+        Some(head),
+        tidy_workspace_error(err),
+        rc,
+    ))
 }
 
 fn summary_card(rows: &[crate::session::worktree_reply::SummaryRow], rc: &RenderCtx) -> AnyElement {
@@ -1406,6 +2196,388 @@ fn summary_card(rows: &[crate::session::worktree_reply::SummaryRow], rc: &Render
                 .collect(),
         ))
         .into_any_element()
+}
+
+// ------------------------------------------------------------------ accept
+
+/// Files of an acceptance listed before "N more files".
+const ACCEPT_FILES: usize = 8;
+
+/// Expanded card of `accept_delegation_result`: the outcome (the new commit
+/// on its branch, or why nothing was integrated), what became of the
+/// delegate's worktree, the files the commit changed (or the ones that
+/// blocked it), then a footer with their counts and "Copy result". The
+/// arguments are not repeated: the row names the delegation and the result.
+pub(super) fn accept_card(call: &ToolCall, view: &AcceptView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let key = call.id.as_str();
+    let dim = |text: &'static str| div().text_color(p.dim).child(text);
+    let said = |text: &'static str, tone: Hsla| div().text_color(tone).child(text);
+    let head = h_flex()
+        .debug_selector(|| "accept-outcome".into())
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .gap_2()
+        .text_xs();
+    let head = match &view.outcome {
+        Outcome::Integrated {
+            commit,
+            branch,
+            parent,
+        } => head
+            .child(outcome_icon(IconName::GitCommitHorizontal, p.success))
+            .child(mono_text(short_sha(commit), rc))
+            .child(dim("on"))
+            .child(mono_text(branch.clone(), rc))
+            .child(dim("parent"))
+            .child(mono_text(short_sha(parent), rc).text_color(p.muted)),
+        Outcome::AlreadyIntegrated { commit } => head
+            .child(outcome_icon(IconName::CircleCheck, p.dim))
+            .child(dim("already integrated as"))
+            .child(mono_text(short_sha(commit), rc)),
+        Outcome::NoChanges => head
+            .child(outcome_icon(IconName::CircleDashed, p.running))
+            .child(said("Nothing to accept", p.running))
+            .child(dim(
+                "The branch already has this change, or the delegate changed nothing.",
+            )),
+        Outcome::Conflicted { .. } => head
+            .child(outcome_icon(IconName::TriangleAlert, p.running))
+            .child(said("Conflict", p.running))
+            .child(dim(
+                "Earlier integrated work overlaps these files; nothing changed.",
+            )),
+        Outcome::Refused { code, message, .. } => head
+            .child(outcome_icon(IconName::TriangleAlert, p.running))
+            .child(said("Refused", p.running))
+            .child(mono_text(code.clone(), rc).text_color(p.dim))
+            .child(div().min_w_0().text_color(p.text).child(message.clone())),
+    };
+    // The worktree's fate ends the outcome line; a failed step's reason
+    // follows it as a note.
+    let head = h_flex()
+        .w_full()
+        .items_start()
+        .gap_3()
+        .child(head)
+        .children(view.worktree.as_ref().and_then(|f| follow_up_status(f, rc)));
+    let blocked: &[String] = match &view.outcome {
+        Outcome::Conflicted { paths } | Outcome::Refused { paths, .. } => paths,
+        _ => &[],
+    };
+    let cap = line_cap(key, ACCEPT_FILES, rc);
+    let changed = &view.changed[..view.changed.len().min(cap)];
+    let blocked_shown = &blocked[..blocked.len().min(cap)];
+    let total = view.changed.len().max(blocked.len());
+    v_flex()
+        .w_full()
+        .child(
+            v_flex()
+                .debug_selector(|| "accept-card".into())
+                .gap_2()
+                .px_3()
+                .py_2()
+                .child(head)
+                .children(
+                    view.worktree
+                        .as_ref()
+                        .and_then(|f| follow_up_note(key, f, rc)),
+                )
+                .children(changed_paths(changed, rc))
+                .when(!blocked_shown.is_empty(), |el| {
+                    el.child(
+                        v_flex()
+                            .gap_0p5()
+                            .children(blocked_shown.iter().map(|path| file_row(path, rc))),
+                    )
+                })
+                .children(more_files(key, total, ACCEPT_FILES, rc)),
+        )
+        .child(accept_footer(call, view, rc))
+}
+
+/// "… N more files" after a list cut at `max`; "Show fewer files" once it
+/// is all shown.
+fn more_files(key: &str, total: usize, max: usize, rc: &RenderCtx) -> Option<AnyElement> {
+    if total <= max {
+        return None;
+    }
+    let more = more_key(key);
+    let open = rc.expanded.contains(&more);
+    let weak = rc.weak.clone();
+    let hidden = total - max;
+    Some(
+        div()
+            .id(SharedString::from(format!("more-{key}")))
+            .debug_selector(|| "accept-more".into())
+            .cursor_pointer()
+            .text_xs()
+            .text_color(rc.p.dim)
+            .hover(|s| s.underline())
+            .child(if open {
+                "Show fewer files".to_string()
+            } else {
+                format!(
+                    "… {hidden} more {}",
+                    if hidden == 1 { "file" } else { "files" }
+                )
+            })
+            .on_click(move |_, _, cx| toggle_expanded(&weak, more.clone(), cx))
+            .into_any_element(),
+    )
+}
+
+/// The footer of an acceptance: how many files and how they changed, and
+/// "Copy result" (the text as the agent wrote it).
+fn accept_footer(call: &ToolCall, view: &AcceptView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let count = |kind: &str| view.changed.iter().filter(|c| c.kind == kind).count();
+    let n = view.changed.len();
+    let mut parts = vec![format!("{n} {}", if n == 1 { "file" } else { "files" })];
+    for kind in ["added", "modified", "deleted"] {
+        let k = count(kind);
+        if k > 0 {
+            parts.push(format!("{k} {kind}"));
+        }
+    }
+    let copy = call.output().to_owned();
+    h_flex()
+        .debug_selector(|| "accept-footer".into())
+        .w_full()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.dim)
+        .when(n > 0, |el| el.child(parts.join(" · ")))
+        .child(div().flex_1())
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("result-copy-{}", call.id)),
+                IconName::Copy,
+                "Copy result",
+            )
+            .xsmall()
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+            }),
+        )
+}
+
+/// Under the collapsed row of an acceptance that integrated nothing: why
+/// (the overlapping files, the refusal).
+pub(super) fn accept_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
+    let ResultView::Accept(view) = call.view() else {
+        return None;
+    };
+    Some(preview_row(&call.id, view.reason()?, rc))
+}
+
+// ---------------------------------------------------------------- question
+
+/// Expanded card of a `question` call, like the Inbox's submitted card: for
+/// each question its header and text, then only the chosen answers as
+/// checked rows with their descriptions (a typed answer quoted and marked
+/// "typed"); "Show all options" adds the others, dimmed. Declined, cancelled
+/// or still waiting, the questions show without answers and the footer says
+/// so.
+pub(super) fn question_card(call: &ToolCall, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let questions = &call.args().questions;
+    let answers = match call.view() {
+        ResultView::Answers(view) => Some(view),
+        _ => None,
+    };
+    let per = answers.map_or_else(
+        || vec![Vec::new(); questions.len()],
+        |a| a.per_question(questions),
+    );
+    let body = v_flex()
+        .debug_selector(|| "question-card".into())
+        .gap_4()
+        .px_3()
+        .py_2()
+        .children(questions.iter().enumerate().map(|(ix, q)| {
+            let picked = &per[ix];
+            let all_key = format!("{}:q{ix}:all", call.id);
+            let all = rc.expanded.contains(&all_key);
+            let others: Vec<&Choice> = q
+                .options
+                .iter()
+                .filter(|o| !picked.contains(&o.label))
+                .collect();
+            let chosen = picked.iter().map(|answer| {
+                let typed = question::is_typed(q, answer);
+                let description = q
+                    .options
+                    .iter()
+                    .find(|o| &o.label == answer)
+                    .and_then(|o| o.description.clone());
+                answer_row(
+                    q.multiple,
+                    true,
+                    if typed {
+                        format!("\u{201c}{answer}\u{201d}")
+                    } else {
+                        answer.clone()
+                    },
+                    description,
+                    typed,
+                    rc,
+                )
+            });
+            let weak = rc.weak.clone();
+            let toggle = (!picked.is_empty() && !others.is_empty()).then(|| {
+                div()
+                    .id(SharedString::from(format!("q-all-{all_key}")))
+                    .debug_selector(|| "question-all".into())
+                    .pl(px(2.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .hover(|s| s.underline())
+                    .child(if all {
+                        "Hide other options".to_owned()
+                    } else {
+                        format!("Show other options ({})", others.len())
+                    })
+                    .on_click(move |_, _, cx| toggle_expanded(&weak, all_key.clone(), cx))
+            });
+            // Without answers (declined, cancelled, waiting) every option
+            // shows, none checked.
+            let unpicked = (picked.is_empty() || all).then(|| {
+                others
+                    .iter()
+                    .map(|o| {
+                        answer_row(
+                            q.multiple,
+                            false,
+                            o.label.clone(),
+                            o.description.clone(),
+                            false,
+                            rc,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            });
+            v_flex()
+                .gap_1()
+                .debug_selector(move || format!("question-{ix}"))
+                .when(!q.header.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(p.dim)
+                            .child(q.header.to_uppercase()),
+                    )
+                })
+                .child(div().text_sm().text_color(p.text).child(q.text.clone()))
+                .child(
+                    v_flex()
+                        .pt_1()
+                        .gap_0p5()
+                        .children(chosen)
+                        .children(unpicked.into_iter().flatten())
+                        .children(toggle),
+                )
+        }));
+    let n = questions.len();
+    let mut said = format!("{n} {}", if n == 1 { "question" } else { "questions" });
+    match answers {
+        _ if call.running() => said.push_str(" · waiting for your answer"),
+        Some(AnswersView::Declined) => said.push_str(" · declined"),
+        Some(AnswersView::Cancelled) => said.push_str(" · cancelled"),
+        _ => {}
+    }
+    let summary = div()
+        .debug_selector(|| "question-summary".into())
+        .child(said);
+    v_flex()
+        .w_full()
+        .child(body)
+        .child(attached_footer(call, summary, None, rc))
+}
+
+/// One option of an answered question: a radio (single choice) or checkbox,
+/// filled when chosen, the label and its description dim under it. An
+/// option not chosen is dimmed as a whole; a typed answer is marked.
+fn answer_row(
+    multi: bool,
+    chosen: bool,
+    label: String,
+    description: Option<String>,
+    typed: bool,
+    rc: &RenderCtx,
+) -> Div {
+    let p = &rc.p;
+    let tone = if chosen { p.accent } else { p.border_strong };
+    let indicator = div()
+        .flex_none()
+        .mt(px(2.))
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(tone)
+        .map(|el| {
+            if multi {
+                el.rounded(px(4.)).when(chosen, |el| {
+                    el.bg(p.accent)
+                        .child(kit::icon(IconName::Check, 10., white()))
+                })
+            } else {
+                el.rounded_full().when(chosen, |el| {
+                    el.child(div().size(px(6.)).rounded_full().bg(p.accent))
+                })
+            }
+        });
+    h_flex()
+        .debug_selector(move || {
+            if chosen {
+                "question-answer".into()
+            } else {
+                "question-option".into()
+            }
+        })
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_2()
+        .px_1()
+        .py(px(3.))
+        .when(!chosen, |el| el.opacity(0.6))
+        .child(indicator)
+        .child(
+            v_flex()
+                .min_w_0()
+                .gap(px(1.))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(if chosen {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(p.text)
+                                .child(label),
+                        )
+                        .when(typed, |el| {
+                            el.child(div().text_xs().text_color(p.dim).child("typed"))
+                        }),
+                )
+                .when_some(description, |el, d| {
+                    el.child(div().text_xs().text_color(p.dim).child(d))
+                }),
+        )
 }
 
 /// The reply of a command as a card; `output` is its indented text (the

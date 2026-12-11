@@ -2224,6 +2224,45 @@ mod tests {
         repo.find_blob(id).unwrap().data.clone()
     }
 
+    /// The approval prompt's preview names what the acceptance would
+    /// integrate, for the session that created the delegation only, and
+    /// changes nothing.
+    #[tokio::test]
+    async fn the_acceptance_preview_lists_the_result_and_changes_nothing() {
+        let (_repo, _storage, _faults, svc, parent, result) = acceptance_fixture().await;
+        let head = head_of(&parent);
+
+        let review = svc
+            .preview_acceptance("delegation-accept", &result[..9], "sess-owner")
+            .await
+            .unwrap()
+            .expect("a preview");
+        assert_eq!(review.result_commit, result);
+        let paths: Vec<_> = review
+            .changed_paths
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect();
+        assert_eq!(paths, ["out.txt"]);
+        assert_eq!(head_of(&parent), head, "a preview commits nothing");
+        assert!(!parent.checkout_path.join("out.txt").exists());
+
+        for (delegation, commit, session) in [
+            ("delegation-accept", result.as_str(), "someone-else"),
+            ("delegation-other", result.as_str(), "sess-owner"),
+            ("delegation-accept", "0000000", "sess-owner"),
+            ("delegation-accept", "abc", "sess-owner"),
+        ] {
+            assert!(
+                svc.preview_acceptance(delegation, commit, session)
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{delegation} {commit} {session}"
+            );
+        }
+    }
+
     /// The delta is committed on its own: the user's edit to another
     /// tracked file and an untracked file stay local work.
     #[tokio::test]

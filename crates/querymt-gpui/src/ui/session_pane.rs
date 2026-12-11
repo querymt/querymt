@@ -102,16 +102,6 @@ pub(crate) struct SessionPane {
     pub(super) diff_cards: std::collections::HashMap<String, super::diff_view::DiffView>,
     /// Session `diff_cards` belongs to.
     pub(super) diff_cards_session: String,
-    /// Trees of the expanded large-JSON tool results, by tool call id: made
-    /// on expand, dropped on collapse or when the session changes (the same
-    /// lifetime as `diff_cards`).
-    pub(super) result_trees:
-        std::collections::HashMap<String, Entity<gpui_kit::component::tree::TreeState>>,
-    /// Session `result_trees` belongs to.
-    pub(super) result_trees_session: String,
-    /// The call each tree was built from (its `ToolCall::uid`), by tool call
-    /// id: a call rebuilt since (a changed result) gets a new tree.
-    pub(super) result_trees_from: std::collections::HashMap<String, u64>,
     pub(super) cards: Entity<RequestCards>,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,
@@ -242,9 +232,6 @@ impl SessionPane {
             turn_diff: TurnDiff::default(),
             diff_cards: Default::default(),
             diff_cards_session: String::new(),
-            result_trees: Default::default(),
-            result_trees_session: String::new(),
-            result_trees_from: Default::default(),
             cards,
             oauth_code,
             reserved_w: px(0.),
@@ -606,6 +593,20 @@ impl SessionPane {
     pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = &self.session {
             session.update(cx, |o, cx| o.cancel(cx));
+        }
+    }
+
+    /// Send the failed prompt `client_prompt_id` again.
+    pub(super) fn retry_failed(&mut self, client_prompt_id: &str, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |o, cx| o.retry_failed(client_prompt_id, cx));
+        }
+    }
+
+    /// Hide the card of the failed prompt `client_prompt_id`.
+    pub(super) fn dismiss_failure(&mut self, client_prompt_id: &str, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |o, cx| o.dismiss_failure(client_prompt_id, cx));
         }
     }
 

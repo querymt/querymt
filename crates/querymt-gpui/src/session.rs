@@ -17,14 +17,18 @@ pub(crate) use std::time::Instant;
 #[cfg(target_family = "wasm")]
 pub(crate) use web_time::Instant;
 
+pub(crate) mod accept;
 pub(crate) mod ansi;
 pub(crate) mod commands;
+pub(crate) mod failure;
+pub(crate) mod fit;
 #[cfg(test)]
 mod golden;
 pub(crate) mod open;
 mod overlay;
 pub mod patch;
 mod projection;
+pub(crate) mod question;
 pub(crate) mod result_view;
 mod view;
 #[cfg(test)]
@@ -563,6 +567,12 @@ pub enum ItemKind {
     },
     /// Context-compaction boundary (desktop `SessionCompactionDivider`).
     Compaction(Box<Compaction>),
+    /// A prompt sent here that failed: why, and Retry (by its client
+    /// prompt id).
+    Failure {
+        client_prompt_id: String,
+        failure: std::sync::Arc<failure::PromptFailure>,
+    },
     /// A slash command the agent runs itself: the reply of a command, or a
     /// prompt that names one and has no answer yet.
     Command {
@@ -1015,6 +1025,11 @@ pub struct SessionView {
     /// the last load said (`_meta.querymt.remoteAttachment`); `None` for a
     /// local session or a load that did not say.
     pub remote_link: Option<RemoteLink>,
+    /// The session's delegations with a child session, by delegation id
+    /// (`_meta.querymt.delegationId` of each `subagent_update`): what an
+    /// `accept_delegation_result` call names. Rebuilt when the subagents
+    /// change; the same `Arc` otherwise.
+    pub delegations: Arc<HashMap<String, accept::DelegationRef>>,
     /// Inputs waiting for the next flush (a burst of chunks is one batch), or
     /// for a background load to finish; always applied in arrival order.
     queue: Vec<querymt_agent_session_core::input::SessionInput>,

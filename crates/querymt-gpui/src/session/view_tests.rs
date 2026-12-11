@@ -291,6 +291,43 @@ fn failed_prompt() {
     ));
 }
 
+// A prompt that failed here: one card with why, not a notice; dismissed,
+// nothing.
+#[test]
+fn a_failure_recorded_here_is_its_card() {
+    let mut v = view();
+    v.prompt_optimistic("c1", &text_block("hello"));
+    let raw = serde_json::json!({ "code": -32010, "message": "Provider request failed",
+        "data": { "category": "provider", "kind": "rate_limited",
+                  "message": "Too many requests.", "provider": "openai", "retryable": true } });
+    let failure = crate::session::failure::PromptFailure::of(
+        "Provider request failed",
+        Some(&raw),
+        text_block("hello"),
+    );
+    let summary = failure.summary();
+    v.record_failure("c1", failure);
+    v.prompt_failed("c1", &summary);
+    assert_eq!(v.items.len(), 2);
+    let ItemKind::Failure {
+        client_prompt_id,
+        failure,
+    } = &v.items[1].kind
+    else {
+        panic!("a failure card: {:?}", v.items[1].kind);
+    };
+    assert_eq!(client_prompt_id, "c1");
+    assert_eq!(failure.summary(), "OpenAI: Too many requests.");
+    assert_eq!(
+        v.failure("c1").map(|f| f.prompt.clone()),
+        Some(text_block("hello"))
+    );
+    assert!(v.dismiss_failure("c1"));
+    assert_eq!(v.items.len(), 1, "no row once dismissed");
+    assert_eq!(texts(&v), ["hello"]);
+    assert!(!v.dismiss_failure("c1"));
+}
+
 #[test]
 fn pending_and_failed_prompts_survive_a_reload() {
     let mut v = view();

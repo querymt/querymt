@@ -22,6 +22,12 @@ const ACCOUNT_CACHE_TTL: Duration = Duration::from_secs(60);
 const ACCOUNT_FAILURE_TTL: Duration = Duration::from_secs(10);
 /// Bound on the account request itself, not credential resolution.
 const ACCOUNT_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bound on a whole read, credential resolution included: that can wait on
+/// another token refresh (itself bounded at 30 s) or a keyring unlock prompt
+/// (unbounded). Past it the read is reported as failed and the next caller
+/// starts a new one; the stuck read keeps running, so a token refresh it
+/// started is still persisted.
+const ACCOUNT_READ_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Outcome of one provider's account query.
 #[typeshare]
@@ -143,6 +149,31 @@ fn unix_now() -> i64 {
         .unwrap_or_default()
 }
 
+/// Runs `fetch` on its own task and waits at most `timeout` for it. On timeout
+/// the task is left running, not cancelled, so a credential refresh it started
+/// still persists the rotated token; its late result is dropped.
+async fn bounded_read<F>(provider: &str, timeout: Duration, fetch: F) -> ProviderAccountStatus
+where
+    F: std::future::Future<Output = ProviderAccountStatus> + Send + 'static,
+{
+    match tokio::time::timeout(timeout, tokio::spawn(fetch)).await {
+        Ok(Ok(status)) => status,
+        Ok(Err(_)) => {
+            ProviderAccountStatus::failed(provider, "Provider account query failed".into())
+        }
+        Err(_) => {
+            log::warn!(
+                "Account read for provider '{provider}' timed out after {} s",
+                timeout.as_secs()
+            );
+            ProviderAccountStatus::failed(
+                provider,
+                format!("Account read timed out after {} s", timeout.as_secs()),
+            )
+        }
+    }
+}
+
 /// A provider error as shown to clients: response bodies are dropped.
 fn client_message(error: &LLMError) -> String {
     match error {
@@ -162,9 +193,10 @@ fn client_message(error: &LLMError) -> String {
 impl OAuthService {
     /// Account snapshots for every configured provider, or for `provider` only.
     ///
-    /// Providers are queried concurrently. Credential resolution uses its own
-    /// timeout; the account request is bounded separately. `refresh` bypasses
-    /// cached results but can join an in-flight read.
+    /// Providers are queried concurrently. The account request is bounded by
+    /// `ACCOUNT_QUERY_TIMEOUT` and the whole read, credential resolution
+    /// included, by `ACCOUNT_READ_TIMEOUT`. `refresh` bypasses cached results
+    /// but can join an in-flight read.
     ///
     /// # Errors
     ///
@@ -211,7 +243,11 @@ impl OAuthService {
                 // A caller timing out (including over the mesh) must not cancel
                 // a credential refresh before the rotated token is persisted.
                 tokio::spawn(async move {
-                    let status = service.fetch_provider_account(&provider).await;
+                    let fetch = {
+                        let (service, provider) = (service.clone(), provider.clone());
+                        async move { service.fetch_provider_account(&provider).await }
+                    };
+                    let status = bounded_read(&provider, ACCOUNT_READ_TIMEOUT, fetch).await;
                     let mut cache = service.account_cache.0.lock();
                     if cache.generation == generation {
                         cache.entries.insert(
@@ -715,6 +751,29 @@ mod tests {
             "{:?}",
             accounts[0]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stuck_read_is_reported_and_left_running() {
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let gate = Arc::clone(&release);
+        let status = bounded_read("acct", ACCOUNT_READ_TIMEOUT, async move {
+            gate.notified().await;
+            let _ = done.send(());
+            ProviderAccountStatus::unsupported("acct")
+        })
+        .await;
+
+        assert_eq!(status.status, ProviderAccountState::Error);
+        assert!(
+            status.error.as_deref().unwrap().contains("timed out"),
+            "{status:?}"
+        );
+        release.notify_one();
+        finished
+            .await
+            .expect("the read keeps running after the timeout");
     }
 
     #[tokio::test]

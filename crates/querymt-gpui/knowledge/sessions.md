@@ -121,8 +121,9 @@ GPUI panics on re-entrant entity updates, so:
   not store is gone after a reload. A `/compact` is shown by its compaction divider, not by
   a command row, once the agent answers.
 - The overlay holds client-only state the core leaves out: notices anchored to turn ids,
-  load/history errors, modes, access, tool content fetches and steer/queue inputs the agent
-  has not confirmed yet.
+  load/history errors, modes, access, tool content fetches, steer/queue inputs the agent
+  has not confirmed yet, and why a prompt sent here failed (`failures`, with the cards
+  dismissed in `dismissed_failures`).
 - **Background hydration.** A `session/load` response over `HYDRATE_BYTES` (256 KiB) is
   decoded on `cx.background_executor()` (native only; wasm hydrates inline). While it runs
   `flush` leaves the queue alone, so live inputs apply after the load, in order.
@@ -146,7 +147,21 @@ GPUI panics on re-entrant entity updates, so:
   and later sends): optimistic user row with a `client_prompt_id` (`gpui-<ms>-<n>`),
   `prompting = true`, `session/prompt` with `_meta.querymt.client_prompt_id`, then
   `finish_prompt` feeds `PromptCompleted`/`PromptFailed`, adds stop-reason notices,
-  refreshes the undo stack and emits `TurnFinished`.
+  refreshes the undo stack and emits `TurnFinished`. A failure (other than a mesh usage
+  limit, which the store explains with its own card) is read into a
+  `failure::PromptFailure` from the error's `data` (kind, the provider's own message,
+  provider, model, `retryable`; without data, from its words) and recorded in
+  `Overlay::failures` by client prompt id *before* `PromptFailed`, so the failed prompt's
+  row is `ItemKind::Failure` (one card: title by kind, the provider's words, the raw error
+  behind Details, Retry, Dismiss, Copy, Copy with details) instead of a red notice; the core
+  keeps the summary as the prompt's error. The projection finds the record by the entry's
+  `client_prompt_id`: the agent's echo replaces the pending row without it, and the core's
+  `prompt_failed` gives the failed entry its id back, so a prompt the provider refused
+  after the echo (the usual case) has its card too. `retry_failed` sends the prompt's
+  content again as it was (the agent has no retry of its own; it retries the provider
+  before failing); without a connection it keeps the card and adds "The agent is not
+  connected.". `dismiss_failure` hides the card, re-projecting only its turn. Failures are
+  client-only: after a reload the prompt shows its plain note.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
 - `AgentsStore::send_prompt` hands the text to `OpenSession::send` for every delivery; it
@@ -219,8 +234,7 @@ projection's turn slices, not by scanning for user rows. `turn_patch(range)` bui
 (`src/session/patch.rs`, shown by the diff viewer in [ui.md](ui.md), "Diffs");
 `turn_signature(range)` is its cheap identity (the `uid`s of the edit calls, a `Vec<u64>`) and
 `calls_with_diffs(ids)` returns the expanded calls drawn as a diff (edits, and calls whose
-result is a patch, such as `git diff`); `calls_with_trees(ids)` returns the expanded calls
-whose result is large JSON shown as a tree. Undo rolls back a whole run to its
+result is a patch, such as `git diff`). Undo rolls back a whole run to its
 first user message id; fork uses the turn's last agent-identified reply (D7).
 
 ## Testing
@@ -260,10 +274,14 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` (with its decoded `reply`) and its `CommandState`, `ToolCall` with its `view()` and `args()`; `command()` is the shell command, an argument vector's program and arguments each quoted as one shell word), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
 | `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load` and guarding load titles against newer patches; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`, `calls_with_trees`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`), failed prompts' records (`record_failure`, `failure`, `dismiss_failure`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
 | `../src/session/patch.rs` | `TurnPatch`: the patch text of each file a turn changed (`diffy`), line anchors and the unanchored marker, and the composition of successive edits of one file; UI-free. |
 | `../src/session/ansi.rs` | `StyledText`: terminal output without escape sequences, with colour and style runs; carriage returns and erase-line applied to a line of cells (a carriage return with nothing after it on its line changes nothing); UI-free (`anstyle-parse`). |
-| `../src/session/result_view.rs` | `ResultView` (shell envelope, JSON, patch, search hits, path lists, text) derived once in `ToolCall::set_output` with the tool name, kind and failed state (a failed or shell call without the envelope is `Text`; the projection derives it again when it marks a call interrupted); `ArgsView` derived once in `ToolCall::set_input`; UI-free. Shape checks are bounded (`MAX_PARSE_BYTES`): a larger result stays text, except the shell tool's envelope, which the agent bounds. A long shell result is the envelope followed by the agent's truncation notice, so for a shell call the JSON is read leniently (`leading_json`: the first value and the text after it) and the card survives truncation. `ShellView::notes` keeps what the result says besides the output: the envelope's `note` (a timeout) and the text after the envelope (the truncation notice, which names the full-output file when one was saved, or the error saving it; with `overflow_storage = "discard"`, or `"data_dir"` without a `data_dir`, it names neither, and the full output is not recoverable; `"temp_dir"` saves it under the system temp directory and names that file); other tools still need the whole text to be one JSON value. `is_shell_tool(kind, name)` (with `strip_run`, which drops an ACP `Run ` prefix) is the one rule for a shell call, shared with the transcript's shell card. |
+| `../src/session/failure.rs` | `PromptFailure`: a failed `session/prompt` read from its error (`data.kind` → title, the provider's own `message`, provider, model, `retryable`; an error without data by its words), the prompt's content for Retry, and what Copy and Copy with details put on the clipboard (the raw `{code, message, data}` indented). UI-free. |
+| `../src/session/fit.rs` | What the generic tool card shows, laid out once: `json` fits a value to a width (`RESULT_WIDTH`, `ARGS_WIDTH`) as JSON with the same keys in the same order (a container that fits on one line, objects of the same keys in an array as aligned columns, long arrays of short scalars filling their lines), `align_tabs` lines up the columns of tab-separated text (not with escapes or other control characters), and each line's hang, where its wrapped rows continue (`Fitted::hangs`, `hang_of`); UI-free. |
+| `../src/session/result_view.rs` | `ResultView` (shell envelope, JSON, patch, search hits, path lists, text) derived once in `ToolCall::set_output` with the tool name, kind and failed state (a failed or shell call without the envelope is `Text`; the projection derives it again when it marks a call interrupted); `ArgsView` derived once in `ToolCall::set_input`; the layouts of `fit.rs` for the generic card are made there too (`JsonView::layout`, `TextView` with its hangs, `ShellView::json` for a tool that is not the shell, `ArgsView::fitted`); UI-free. Shape checks are bounded (`MAX_PARSE_BYTES`): a larger result stays text, except the shell tool's envelope, which the agent bounds. A long shell result is the envelope followed by the agent's truncation notice, so for a shell call the JSON is read leniently (`leading_json`: the first value and the text after it) and the card survives truncation. `ShellView::notes` keeps what the result says besides the output: the envelope's `note` (a timeout) and the text after the envelope (the truncation notice, which names the full-output file when one was saved, or the error saving it; with `overflow_storage = "discard"`, or `"data_dir"` without a `data_dir`, it names neither, and the full output is not recoverable; `"temp_dir"` saves it under the system temp directory and names that file); other tools still need the whole text to be one JSON value. `is_shell_tool(kind, name)` (with `strip_run`, which drops an ACP `Run ` prefix) is the one rule for a shell call, shared with the transcript's shell card. |
+| `../src/session/accept.rs` | `accept_delegation_result`: `AcceptArgs` (delegation id, result commit), `AcceptView` (the result text read into an `Outcome`: integrated with commit, branch and parent, already integrated, nothing to integrate, conflict with paths, refusal with code, message and paths; the changed paths; the worktree sentence as a `FollowUp`), `ResultView::Accept` when the text is one the agent writes (`describe` in `agent-services` `accept_delegation_result.rs`), else it stays text; `AcceptAsk` (a permission request's arguments and `_meta.querymt.acceptReview`); `DelegationRef` (agent, objective, child session). `SessionView::delegations` maps delegation ids to `DelegationRef` from the core header's subagents (`_meta.querymt.delegationId` of each `subagent_update`, snapshot and live alike), rebuilt in `refresh_header` only when it changed. UI-free. |
+| `../src/session/question.rs` | The `question` tool: `questions` reads the arguments into `Question`s (header, text, options with descriptions, single or multiple choice; `ArgsView::questions`), `AnswersView` the result (`Answered` per question, or `Declined` / `Cancelled` from the failed call's "User declined question" / "User cancelled question"; `ResultView::Answers`, also for a failed call), `per_question` matches answers to questions by position, else by text, `is_typed` tells a typed answer from an option, `row_summary` is the row's subtitle. UI-free. |
 | `../src/session/worktree_reply.rs` | `WorktreeReply`: the `/worktree` reply JSON decoded leniently by subcommand (field names of `agent-services` `worktree/ops.rs`; a result entry keeps its `baseline`, a merge its `follow_up` (`FollowUp`: archived, removed, the failing step's message) apart from the warnings), falling back to `Json`; stored in `ItemKind::Command.reply`, set in the projection; UI-free. |
 | `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows, including command rows (`CommandReply` entries and `pending_command_row`). |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |

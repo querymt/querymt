@@ -236,6 +236,38 @@ impl SessionView {
         self.history_before = f.history_before;
         self.undo_stack = f.undo_stack;
         self.pending_inputs = f.pending_inputs;
+        self.refresh_delegations();
+    }
+
+    /// [`SessionView::delegations`] from the core's subagents, replaced only
+    /// when it changed (rows key on it).
+    fn refresh_delegations(&mut self) {
+        let subagents = &self.proj.core.header().subagents;
+        if subagents.is_empty() && self.delegations.is_empty() {
+            return;
+        }
+        let fresh: HashMap<String, super::accept::DelegationRef> = subagents
+            .iter()
+            .filter_map(|s| {
+                let id = s
+                    .meta
+                    .as_ref()?
+                    .get("querymt")?
+                    .get("delegationId")?
+                    .as_str()?;
+                Some((
+                    id.to_owned(),
+                    super::accept::DelegationRef {
+                        agent: s.title.clone().filter(|t| !t.is_empty()),
+                        objective: s.description.clone().filter(|d| !d.is_empty()),
+                        child_session: s.session_id.clone(),
+                    },
+                ))
+            })
+            .collect();
+        if *self.delegations != fresh {
+            self.delegations = std::sync::Arc::new(fresh);
+        }
     }
 
     /// The context shown: the core's measurement, else the last measured
@@ -448,6 +480,32 @@ impl SessionView {
     }
 
     /// The prompt request failed: the prompt stays, marked failed.
+    /// Why prompt `client_prompt_id` failed: its card under the prompt.
+    /// Recorded before [`Self::prompt_failed`], which draws the card.
+    pub fn record_failure(
+        &mut self,
+        client_prompt_id: &str,
+        failure: super::failure::PromptFailure,
+    ) {
+        self.proj
+            .overlay
+            .failures
+            .insert(client_prompt_id.to_owned(), std::sync::Arc::new(failure));
+    }
+
+    /// The failure recorded for prompt `client_prompt_id`.
+    pub fn failure(
+        &self,
+        client_prompt_id: &str,
+    ) -> Option<std::sync::Arc<super::failure::PromptFailure>> {
+        self.proj.overlay.failures.get(client_prompt_id).cloned()
+    }
+
+    /// Hide the card of prompt `client_prompt_id`; `false` when it has none.
+    pub fn dismiss_failure(&mut self, client_prompt_id: &str) -> bool {
+        self.proj.dismiss_failure(client_prompt_id)
+    }
+
     pub fn prompt_failed(&mut self, client_prompt_id: &str, message: &str) {
         let data = json!({ "client_prompt_id": client_prompt_id, "message": message });
         if let Some(input) = input("prompt_failed", data) {
@@ -726,6 +784,7 @@ impl SessionView {
             after_load_notice: None,
             access: self.access.clone(),
             remote_link: self.remote_link.clone(),
+            delegations: self.delegations.clone(),
             queue: Vec::new(),
             hydrating: false,
             flush_scheduled: false,
@@ -942,34 +1001,6 @@ impl SessionView {
                     if (!call.diffs.is_empty()
                         || matches!(call.view(), super::result_view::ResultView::Patch(_)))
                         && ids.contains(&call.id) =>
-                {
-                    Some(std::sync::Arc::clone(call))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The expanded calls whose result is large JSON, shown as a tree.
-    pub fn calls_with_trees(&self, ids: &HashSet<String>) -> Vec<std::sync::Arc<ToolCall>> {
-        use super::result_view::{JsonShape, JsonView, ResultView};
-        self.items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                ItemKind::Work(entries) => Some(entries),
-                _ => None,
-            })
-            .flat_map(|entries| entries.iter())
-            .filter_map(|e| match e {
-                WorkEntry::Tool(call)
-                    if ids.contains(&call.id)
-                        && matches!(
-                            call.view(),
-                            ResultView::Json(JsonView {
-                                shape: JsonShape::Tree(_),
-                                ..
-                            })
-                        ) =>
                 {
                     Some(std::sync::Arc::clone(call))
                 }

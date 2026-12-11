@@ -534,6 +534,37 @@ fn echo_of_a_failed_prompt_replaces_it() {
     assert_eq!(user.blocks.len(), 1);
 }
 
+/// A prompt the agent echoed, then failed (the provider refused it): the
+/// echo replaced the pending prompt without the client's id, and the failure
+/// gives it back, so the client can find what it sent.
+#[test]
+fn a_prompt_failed_after_its_echo_carries_its_id_again() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        optimistic("c1"),
+        state("running", "r1"),
+        live(json!({
+            "sessionUpdate": "user_message_chunk", "messageId": "m1",
+            "content": { "type": "text", "text": "hi" },
+            "_meta": { "querymt": { "client_prompt_id": "c1", "runId": "r1" } }
+        })),
+    ]);
+    let user = |core: &SessionCore| match &core.turn("run-r1").expect("turn").entries[0].kind {
+        EntryKind::UserMessage(user) => user.clone(),
+        other => panic!("expected a user message, got {other:?}"),
+    };
+    assert_eq!(user(&core).client_prompt_id, None, "the echo carries none");
+    core.apply(&[SessionInput::PromptFailed {
+        client_prompt_id: "c1".into(),
+        message: "rate limited".into(),
+    }]);
+    let failed = user(&core);
+    assert_eq!(failed.status, PromptStatus::Failed);
+    assert_eq!(failed.error.as_deref(), Some("rate limited"));
+    assert_eq!(failed.client_prompt_id.as_deref(), Some("c1"));
+    assert_eq!(core.turn_ids(), ["run-r1"], "still the one echoed prompt");
+}
+
 #[test]
 fn idle_of_an_older_run_does_not_end_the_current_one() {
     let mut core = SessionCore::new("s1");

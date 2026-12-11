@@ -71,8 +71,26 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   drawn by `QmtApp` and driven by the store: the Join dialog (`ui/mesh_join.rs`, a
   projection of `JoinFlow`), the Invite dialog (`ui/mesh_invite.rs`: expiry, `Create
   invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing.rs
-  render_machine_modal`: fixed 600x640, no animation, `Show their sessions`, the sharing
-  editor), and `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
+  render_machine_modal`: no animation, 760 wide and as tall as its content, at most 720 (or
+  92% of a smaller window), past which the body scrolls between the fixed header and save bar;
+  its top stays where a full-height dialog would start (`top_anchored`), so it grows downward,
+  choosing Custom included, without moving): the sessions setting, "What X can use here", then
+  "What X lets you use", one under the other. One row per setting, its name left and its
+  control right (`setting_row`); the meaning of the chosen Access (`access_said`, the former
+  texts) and Tools (`tools_said`, the texts of the former level bar) follows its name on the
+  same line, dim, the machine's name in it in the accent (`titled_row`); each Access choice
+  keeps its own tooltip, Tools is a menu of levels, and no level gets a warning colour, the
+  shell included. Destructive actions (Stop sharing, for the peer and per provider, and
+  dropping a provider gone from here) are `kit::quiet_danger_btn`: no fill, muted danger text,
+  a faint danger wash on hover. Each shared provider is one line (models, limit used with a
+  thin bar, `usage_meter`, `+N model limits`; its hover fill rounded like the card, as a clip is
+  square) that opens to its controls (`open_providers`; always open when just added, its limit
+  is being edited, or a chosen model is gone). A limit's usage is one line
+  (`access::short_usage_line`: no unit, the reset relative), the full line with the date in its
+  tooltip (`usage_text`). The peer's side (`incoming_view`) reads the same way, read-only:
+  Access and Tools as values with the same subtitle, its providers as lines with meters and a
+  line per model limit. The save bar is pinned under the scrolling body (`save_bar`)), and
+  `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
   (`close_topmost` order: Join, Invite, the mesh confirmations (`close_mesh_confirm`: restart
   and `MeshAction`), then on the Mesh page the models dialog, quota editor and machine dialog
   (`SharingPage::close_editor`)); closing a machine dialog keeps unsaved drafts and returns focus to its row.
@@ -110,6 +128,15 @@ Two panes showing the same session share the `OpenSession` and nothing else.
   (`window.viewport_size()`: the column holds its content's height, so a relative max height
   would have nothing to resolve to) and scrolls from its top, so a long elicitation form
   keeps its question inside the window.
+- A permission request for `accept_delegation_result` (`RequestKind::Permission::accept`,
+  `session::accept::AcceptAsk`) is titled "Accept result" and shows, instead of the arguments'
+  JSON, what it would merge (`accept_body` in `ui/inbox.rs`): the delegation's objective and
+  delegate (from the open session's `SessionView::delegations`; the delegation id when the session
+  is not open or does not know it), the short result commit, and the files from the agent's
+  `_meta.querymt.acceptReview` (eight, then "… N more files"; "The result changes no files." for an
+  empty review). Its buttons keep the agent's option ids and say what they do
+  (`PendingRequest::actions`): "Accept", "Accept all in this session" (every later merge of the
+  session then runs unasked), "Reject".
 - What belongs to the app leaves as a `SessionPaneEvent` (`Leave`, `Fork`, `OpenImage`,
   `ConfirmUndo`, `Worktree`, `DebugEvents`, `Delegates`, `ModelPicker`, `NewSessionIn`,
   `ConnectorSettings`, `OpenInMain`), handled by `QmtApp` or `QuickPanel`. Opening a
@@ -193,18 +220,75 @@ workspace. The panel header's layout toggle and fold-all act on the state (the f
 expands all files once any is folded, and folds only when all show); a file header's
 whole row folds.
 
-**Tool cards.** A tool call without a dedicated card is drawn by `tool_card` (`../src/ui/session_view/tool_cards.rs`):
-the error first when the call failed (an error block), the arguments as labelled rows
-(`ToolCall::args()`, a kit `description_list`; multi-line strings and JSON as code blocks, under a
-"Parameters" heading whose copy button puts the whole pretty-printed input on the clipboard, also
-what the rows' line limits hide), then the
-result in the card of its `ToolCall::view()` shape: coloured JSON (flat objects as labelled
-values, more than 200 lines as a kit `Tree` kept in `SessionPane::result_trees`, made on expand,
-rebuilt when the call is rebuilt (`result_trees_from` holds the `ToolCall::uid` each tree was
-made from), and dropped on collapse or session
-change like `diff_cards`), search hits grouped by file (line
-gutter, match and context lines, language colours by path, literal queries marked), glob and `ls`
-path lists (file-type icon, dimmed directory), or text with terminal colours. A patch-shaped result
+**Tool cards.** Every tool call opens as a card attached to its row, under the same header strip
+(`tool_card_frame`). The calls with their own card (`has_own_card`): search hits grouped by file
+(line gutter, match and context lines, language colours by path, queries marked; no heading, as the
+row names the pattern and path: the footer is the tool's summary (`search_said`), then the
+options as words after `·` (`search_options`: include glob, file
+type, literal, ignore case, word, context lines, `max N`), and "Copy pattern" (a search icon)
+before "Copy result"; a search that found nothing shows `empty_state`, a dim `SearchX` icon and "No
+results found" centred where the hits would be), glob and `ls` path lists (empty: `FolderSearch`,
+"No files found"; glob's `(0 matches)` is an empty path list, not text), the `index` outline, and the shell, read, fetch, skill and delegate cards (the delegate
+card, `render_delegate_content`, shows the objective and, under a dim "Expected output" label, the
+brief's `expected_output` before "Show details"; the rest of the brief stays behind it), and the
+`question` card (`is_question`, `question_card`), like the Inbox's submitted card: per question
+its header (upper case, dim), its text, then only the chosen answers as checked radio or checkbox
+rows with their descriptions (`answer_row`; a typed answer quoted and marked "typed"), "Show other
+options (N)" adding the rest dimmed (`<id>:q<ix>:all` in `expanded`), and a footer with the count
+and "Copy result". Its row's subtitle is the answers (`question::row_summary`: `Header: A, B ·
+Header: "typed"`), else the headers. A declined or cancelled question (the agent fails the call)
+is the user's choice, not an error: a dim `CircleOff` status and "declined" / "cancelled" on the
+row instead of the warning triangle, and every option shown unchecked; while it waits the row says
+"waiting for you". A collapsed work group's warning count counts what its rows warn about
+(`needs_attention`): a refused acceptance, not a declined question. A cut search or file list is
+not a problem: the parser keeps it as `truncated` and drops the word from the summary text
+(`summary_of`; the `find_references` "Results capped" line is the flag too), and the search and
+file-list footers say "truncated" only in developer mode, in the footer's dim colour, never the
+warning colour. Every other
+call (MCP and other generic tools, failed calls without a card that shows errors) gets the generic
+card, `tool_card` (`../src/ui/session_view/tool_cards.rs`), built like the shell card. Its heading
+(`card_heading("›", …)`, as the shell's `$` and search's `/`) is the input laid out as JSON
+(`ArgsView::fitted`, cut at `Density::args_lines` with "… N more lines" keyed `<id>:args`) with
+"Copy parameters" (the input as pretty JSON). Then the result as it came, in a block as tall as the
+shell's (`terminal_block_h`, "Show N more lines" past `output_lines`): JSON laid out to fit
+(`JsonView::layout`; a shell envelope of a tool that is not the shell uses `ShellView::json`),
+coloured by the theme over the frame's muted base, so punctuation the theme leaves uncoloured stays
+quiet; text with terminal colours and its tab columns aligned (`TextView`). Lines wrap by default,
+each under its hang (`Fitted::hangs`, `TextView::hangs`: the line is cut there into a fixed head and
+a wrapping rest, `HighlightedLines::line_parts` / `ansi_line_parts`); `nowrap:<id>` in `expanded`
+(the footer's wrap toggle) puts each line on one row with sideways scrolling. A failed call keeps
+this order and its lines carry the shell's 2 px stderr gutter; collapsed, its row shows the error's
+first line (`error_preview`, as `shell_preview` does for a shell call). The footer has the line
+count and size, wrap and "Copy result" (the output exactly as it came). The row of a generic call
+shows that line count where an edit shows `+N -M` (`result_meta`), and its subtitle comes from the
+arguments, never the result (`tool_preview_raw`: the named keys first, then `arg_preview`, the
+first text argument, else up to three numbers and flags as `key: value`). An
+`accept_delegation_result` call (ACP kind `edit`, but no file edit: `normalized_tool_name` and
+`concrete_tool_name` keep its name) is "Accept result" with a commit icon. Its row names the
+delegation it merges, joined by id through `RenderCtx::delegations` (`accepted_delegation`, part of
+the row signature): the objective as the subtitle, the delegate as a pill that opens its child
+session (`child_pill`, the delegate row's `link_pill`), the short result commit, then the outcome
+(`AcceptView::row_note`: "N files", "already in …", or in the warning colour "conflict",
+"refused", "nothing to accept", which also turn the status into the warning triangle,
+`needs_attention`). Without a known delegation the subtitle is the short commit. Collapsed, a
+conflict or refusal shows its reason under the row (`accept_preview`; of a refusal, the first
+line). A refusal's message keeps every line of a hook's output (`AcceptView::parse`: the lines
+after the first that are neither a changed path nor the worktree's), and the card shows it whole. Its card (`accept_card`) has
+no arguments heading: the outcome line (`outcome_icon` instead of a chip: a green commit icon with
+the new commit on its branch and parent; a dim check for "already integrated as"; a warning icon
+and word for a conflict, refusal or nothing to accept), the worktree's archive and removal at its
+end (`follow_up_status`, as a `/worktree merge`), a failed step's reason as a note under it
+(`follow_up_note`), the changed files (or the ones that blocked it) as the merge card lists them,
+eight before "… N more files" (`more_key`), and a footer with the counts by kind and "Copy
+result". An outcome text the parser does not know stays the generic card. Cards list changed files
+as source control panels do (`change_row`): the file icon, the folder dim and the name bright, and
+the change as a letter (`kit::change_mark`: `A` success, `M` running amber, `D` danger), not a chip;
+the approval card's files too. A warning inside a card is a `note`: a small triangle, the headline
+in `p.warn` and the detail muted, on one line until clicked open, with an icon-only copy button
+at its end (on hover, a check while `copied` is `<note key>#copy`; it copies the message as shown
+and does not toggle the note) (its toggle and copy keys name the row, so the row signature sees
+them; `tidy_workspace_error` drops the agent's repeated "workspace <id> was
+archived but not removed:"), not an outlined `Alert`. A patch-shaped result
 (`git diff`) attaches to the header and reuses the edit card's diff view (`calls_with_diffs`,
 `DiffView` in `diff_cards`). Nothing is parsed while rendering: the shape was decided in
 `ToolCall::set_output` and the arguments in `ToolCall::set_input` (see [sessions.md](sessions.md)).
@@ -231,9 +315,11 @@ truncated) in the code face, and at the end a spinner while `Running` or a dange
 `CircleAlert` when `Failed` (nothing when `Done`). The reply is, when the row has a `reply` (a successful `/worktree` reply decoded by
 `WorktreeReply::decode`, or any other JSON reply as `WorktreeReply::Json`), a card from
 `reply_card`: a table of workspaces, status badges with file lists, result/publish/merge commits and
-changed paths with kind chips and `Alert` warnings (an entry names its baseline commit, also without a
-result commit, which reads "no result commit"; a merge's `follow_up` is a row of "archived" / "removed"
-chips with an `Alert` for the step that failed, apart from the warnings), a summary list, or coloured JSON. Otherwise it
+changed paths as status letters and warnings as notes (see Tool cards; an entry names its baseline
+commit, also without a result commit, which reads "no result commit"; a merge's outcome line opens
+with an icon and ends with its `follow_up` as "archived" / "removed" icons and words, a failed step
+in the warning colour with its reason as a note, apart from the warnings), a summary list, or
+coloured JSON. Every expanded key naming the row is part of its signature. Otherwise it
 is a `code_block` under the row (muted, danger when failed), clipped to the density's output lines with a "more" toggle
 keyed by `more_key(item.key)` (part of the row signature), and a hover-only copy button
 that copies the shown (indented) output. While the last row is a running command the
@@ -710,7 +796,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
 | `../src/ui/session_view.rs` | Session page, header title and actions, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
-| `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards, the shell card, ANSI colour mapping, `SessionPane::sync_result_trees`, and the `/worktree` reply cards (`reply_card`). |
+| `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`). |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme); `SessionPane::sync_diff_cards`. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |

@@ -33,8 +33,10 @@ use super::kit::badged_tone;
 use super::kit::{accent_btn, flat_btn};
 use super::session_pane::{Blocked, SessionPane, SessionPaneEvent};
 use super::start::{mode_tone, toolbar_button};
+use crate::session::accept::{self, AcceptArgs, DelegationRef};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
+use crate::session::question::{self, AnswersView};
 use crate::session::result_view::ResultView;
 use crate::session::worktree_reply::WorktreeReply;
 use crate::session::{
@@ -166,6 +168,14 @@ impl Density {
         match self {
             Self::Comfortable => OUTPUT_LINES,
             Self::Compact => 20,
+        }
+    }
+
+    /// Lines of a generic card's arguments shown before "N more lines".
+    fn args_lines(self) -> usize {
+        match self {
+            Self::Comfortable => 12,
+            Self::Compact => 6,
         }
     }
 
@@ -337,6 +347,7 @@ impl ScrollProbe {
             (_, ItemKind::Agent { .. }) => ("reply", 0),
             (_, ItemKind::Notice { .. }) => ("notice", 0),
             (_, ItemKind::Compaction(_)) => ("compaction", 0),
+            (_, ItemKind::Failure { .. }) => ("failure", 0),
             (_, ItemKind::Command { .. }) => ("command", 0),
         };
         crate::telemetry::record_row(ms, kind, entries);
@@ -488,8 +499,6 @@ struct RenderCtx {
     /// to its diff, at most the density's diff block. Part of the row
     /// signature, so a card that changes height is measured again.
     diff_card_h: HashMap<String, Pixels>,
-    /// Trees of the expanded large-JSON results, by tool call id.
-    result_trees: HashMap<String, Entity<gpui_kit::component::tree::TreeState>>,
     /// Workspace of the session: paths inside it are shown relative.
     cwd: String,
     /// Items that close a turn → message id of that turn's user prompt.
@@ -509,6 +518,9 @@ struct RenderCtx {
     reverted_from: Option<usize>,
     /// Agent of the open session; delegated child sessions live on it too.
     agent_id: String,
+    /// The session's delegations by id ([`crate::session::SessionView::delegations`]):
+    /// an acceptance's row names the delegation it merges.
+    delegations: std::sync::Arc<HashMap<String, DelegationRef>>,
     /// Appearance setting: fade streamed reply and reasoning text in.
     stream_fade: bool,
     md: md::Kept,
@@ -583,8 +595,31 @@ impl RenderCtx {
                     .contains(&expansion_key(&item.key))
                     .hash(&mut h);
             }
-            // The output's "more" toggle is keyed off the row's own key.
-            ItemKind::Command { .. } => self.expanded.contains(&more_key(&item.key)).hash(&mut h),
+            // Its details, its copy checks, and Retry (off while a turn runs).
+            ItemKind::Failure { .. } => {
+                self.expanded.contains(&item.key).hash(&mut h);
+                self.copied
+                    .as_deref()
+                    .filter(|k| k.starts_with(item.key.as_str()))
+                    .hash(&mut h);
+                self.running.hash(&mut h);
+            }
+            // The output's "more" toggle and a reply card's notes are keyed
+            // off the row's own key.
+            ItemKind::Command { .. } => {
+                let mut keys: Vec<&String> = self
+                    .expanded
+                    .iter()
+                    .filter(|k| *k != &item.key && k.contains(item.key.as_str()))
+                    .collect();
+                keys.sort();
+                keys.hash(&mut h);
+                // A note's copy button flashes its check.
+                self.copied
+                    .as_deref()
+                    .filter(|k| *k != item.key && k.contains(item.key.as_str()))
+                    .hash(&mut h);
+            }
             _ => self.expanded.contains(&item.key).hash(&mut h),
         }
         self.hash_turn(ix, item, &mut h);
@@ -605,11 +640,18 @@ impl RenderCtx {
                     .collect();
                 keys.sort();
                 keys.hash(h);
+                // A copy button inside its card flashes its check.
+                self.copied
+                    .as_deref()
+                    .filter(|k| k.contains(call.id.as_str()))
+                    .hash(h);
                 // An edit card's height follows its layout and folds.
                 self.diff_card_h
                     .get(&call.id)
                     .map(|h| f32::from(*h).to_bits())
                     .hash(h);
+                // An acceptance's row names its delegation once it is known.
+                accepted_delegation(call, self).hash(h);
             }
         }
     }
@@ -871,7 +913,9 @@ fn strip_run(value: &str) -> String {
 /// edit whose title names a concrete edit tool (desktop `normalizeToolName`).
 fn normalized_tool_name(call: &ToolCall) -> String {
     let (kind, title) = (strip_run(&call.kind), strip_run(&call.title));
-    if kind == "edit" && EDIT_TOOLS.contains(&title.as_str()) {
+    // An acceptance has kind `edit` but is no file edit: it has a row of its
+    // own.
+    if title == accept::TOOL || (kind == "edit" && EDIT_TOOLS.contains(&title.as_str())) {
         title
     } else if !kind.is_empty() && kind != "other" {
         kind
@@ -883,6 +927,9 @@ fn normalized_tool_name(call: &ToolCall) -> String {
 /// Concrete tool name, deciding which output view to use (desktop `getSessionToolName`).
 fn concrete_tool_name(call: &ToolCall) -> String {
     let (kind, title) = (strip_run(&call.kind), strip_run(&call.title));
+    if title == accept::TOOL {
+        return title;
+    }
     if kind == "execute" || kind == "shell" {
         return kind;
     }
@@ -933,6 +980,7 @@ fn tool_label(call: &ToolCall) -> String {
         "todowrite" => "Update tasks",
         "todoread" => "Read tasks",
         "skill" => "Load skill",
+        accept::TOOL => "Accept result",
         other => return humanize_tool_name(other),
     };
     label.to_string()
@@ -943,6 +991,8 @@ fn tool_icon(call: &ToolCall) -> IconName {
     let n = name.as_str();
     if n == "shell" || n == "execute" {
         IconName::SquareTerminal
+    } else if n == accept::TOOL {
+        IconName::GitCommitHorizontal
     } else if READ_TOOLS.contains(&n) {
         IconName::Eye
     } else if EDIT_TOOLS.contains(&n) {
@@ -1038,11 +1088,16 @@ fn tool_preview_raw(call: &ToolCall) -> String {
         return skill.name.to_string();
     }
     let Some(args) = call.input.as_ref().filter(|v| v.is_object()) else {
-        return call
-            .locations
-            .first()
-            .cloned()
-            .unwrap_or_else(|| result_preview(call.output()));
+        if let Some(location) = call.locations.first() {
+            return location.clone();
+        }
+        // A call without a card of its own names what it was asked, never
+        // its result.
+        return if has_own_card(call) {
+            result_preview(call.output())
+        } else {
+            String::new()
+        };
     };
     let s = |k: &str| {
         args.get(k)
@@ -1087,12 +1142,24 @@ fn tool_preview_raw(call: &ToolCall) -> String {
             (Some(pat), Some(path)) => format!("{pat} in {path}"),
             (pat, path) => pat.or(path).unwrap_or_default(),
         },
+        // The answers once given (`Header: A, B · …`), else the headers.
+        "question" if !call.args().questions.is_empty() => question::row_summary(
+            &call.args().questions,
+            match call.view() {
+                ResultView::Answers(answers) => Some(answers),
+                _ => None,
+            },
+        ),
         "question" if count("questions") > 0 => plural(count("questions"), "question"),
         "todowrite" if count("todos") > 0 => plural(count("todos"), "task"),
         "create_task" => s("expected_deliverable")
             .or_else(|| s("kind"))
             .unwrap_or_default(),
         "skill" => s("name").unwrap_or_default(),
+        // The row shows the delegation's objective when it knows it.
+        accept::TOOL => AcceptArgs::of(args)
+            .map(|a| a.short_commit())
+            .unwrap_or_default(),
         "browse" | "web_fetch" => s("url").unwrap_or_default(),
         // The target is the pill at the end of the row.
         n if is_delegate(n) => s("objective").unwrap_or_default(),
@@ -1149,8 +1216,31 @@ fn tool_preview_raw(call: &ToolCall) -> String {
                     .collect();
                 (!paths.is_empty()).then(|| paths.join(", "))
             })
-            .unwrap_or_else(|| result_preview(call.output())),
+            // Never the result: the row names what the call was asked.
+            .or_else(|| arg_preview(args))
+            .unwrap_or_default(),
     }
+}
+
+/// What a row shows of arguments no rule names: the first line of the first
+/// text argument, else up to three of its numbers and flags as `key: value`.
+fn arg_preview(args: &serde_json::Value) -> Option<String> {
+    let map = args.as_object()?;
+    map.values()
+        .filter_map(serde_json::Value::as_str)
+        .flat_map(str::lines)
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let pairs: Vec<String> = map
+                .iter()
+                .filter(|(_, v)| v.is_number() || v.is_boolean())
+                .take(3)
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect();
+            (!pairs.is_empty()).then(|| pairs.join(" · "))
+        })
 }
 
 fn is_shell(call: &ToolCall) -> bool {
@@ -1242,11 +1332,14 @@ fn is_delegate_call(call: &ToolCall) -> bool {
     is_delegate(&concrete_tool_name(call)) || is_delegate(&normalized_tool_name(call))
 }
 
-/// A delegation's arguments: the objective up front, the rest behind a disclosure.
+/// A delegation's arguments: the objective and the expected output up front,
+/// the rest behind a disclosure.
 #[derive(Debug, PartialEq)]
 struct DelegateBrief {
     target: Option<String>,
     objective: String,
+    /// What the delegate is to hand back, when the brief says.
+    expected_output: Option<String>,
     /// Remaining arguments as (label, text), in the order the agent sent them.
     details: Vec<(String, String)>,
 }
@@ -1266,15 +1359,25 @@ impl DelegateBrief {
             .filter_map(|k| args.get(*k).map(text))
             .find(|t| !t.is_empty());
         let objective = args.get("objective").map(text).unwrap_or_default();
+        let expected_output = args
+            .get("expected_output")
+            .map(text)
+            .filter(|t| !t.is_empty() && t != "null");
         let details = args
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "target_agent_id" | "peer" | "objective"))
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    "target_agent_id" | "peer" | "objective" | "expected_output"
+                )
+            })
             .map(|(k, v)| (humanize_tool_name(k), text(v)))
             .filter(|(_, t)| !t.is_empty() && t != "null")
             .collect();
         Some(Self {
             target,
             objective,
+            expected_output,
             details,
         })
     }
@@ -1491,6 +1594,187 @@ fn clipped_with_more(
     )
 }
 
+/// A prompt that failed, as a card under it (like the old desktop app's): a
+/// calm warning tone, the title by kind, the provider's own words with the
+/// model, a hint for what to do, the raw error behind "Details", then
+/// Retry, Dismiss, and the two copies (message; message with details).
+fn render_failure(
+    item: &Item,
+    client_prompt_id: &str,
+    failure: &crate::session::failure::PromptFailure,
+    rc: &RenderCtx,
+) -> AnyElement {
+    let p = &rc.p;
+    let key = item.key.clone();
+    let open = rc.expanded.contains(&key);
+    let tone = p.warn;
+    let copy_btn = |which: &'static str, label: &'static str, text: String| {
+        let copy_key = format!("{key}#{which}");
+        let copied = rc.copied.as_deref() == Some(copy_key.as_str());
+        let weak = rc.weak.clone();
+        // Two copies side by side: each says which it is.
+        kit::flat_btn(
+            SharedString::from(format!("failure-copy-{which}-{key}")),
+            true,
+            true,
+            p,
+        )
+        .text_xs()
+        .text_color(p.muted)
+        .child(kit::icon(
+            if copied {
+                IconName::Check
+            } else {
+                IconName::Copy
+            },
+            12.,
+            p.muted,
+        ))
+        .child(if copied { "Copied" } else { label })
+        .debug_selector(move || format!("failure-copy-{which}"))
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            let key = copy_key.clone();
+            let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+        })
+    };
+    let retry = {
+        let (weak, id) = (rc.weak.clone(), client_prompt_id.to_owned());
+        let enabled = !rc.running;
+        let btn = if failure.retryable {
+            kit::action_btn("failure-retry", enabled, true, p)
+        } else {
+            kit::flat_btn("failure-retry", enabled, true, p)
+        };
+        btn.debug_selector(|| "failure-retry".into())
+            .child(kit::icon(
+                IconName::RotateCcw,
+                13.,
+                if failure.retryable { p.text } else { p.muted },
+            ))
+            .child("Retry")
+            .when(enabled, |el| {
+                el.on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.retry_failed(&id, cx));
+                })
+            })
+    };
+    let dismiss = {
+        let (weak, id) = (rc.weak.clone(), client_prompt_id.to_owned());
+        kit::flat_btn("failure-dismiss", true, true, p)
+            .debug_selector(|| "failure-dismiss".into())
+            .child("Dismiss")
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.dismiss_failure(&id, cx));
+            })
+    };
+    let details_toggle = {
+        let (weak, toggle) = (rc.weak.clone(), key.clone());
+        h_flex()
+            .id(SharedString::from(format!("failure-details-{key}")))
+            .debug_selector(|| "failure-details-toggle".into())
+            .gap_1()
+            .cursor_pointer()
+            .text_xs()
+            .text_color(p.dim)
+            .hover(|s| s.text_color(p.muted))
+            .child(kit::icon(
+                if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                },
+                12.,
+                p.dim,
+            ))
+            .child("Details")
+            .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx))
+    };
+    let model = match (&failure.model, &failure.provider) {
+        (Some(model), Some(provider)) => Some(format!("{model} · {provider}")),
+        (Some(model), None) => Some(model.clone()),
+        (None, Some(provider)) => Some(provider.clone()),
+        (None, None) => None,
+    };
+    h_flex()
+        .debug_selector(|| "prompt-failure".into())
+        .w_full()
+        .items_start()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .rounded(px(12.))
+        .bg(tone.opacity(0.07))
+        .border_1()
+        .border_color(tone.opacity(0.22))
+        .child(
+            div()
+                .pt(px(1.))
+                .child(kit::icon(IconName::TriangleAlert, 16., tone)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .font_semibold()
+                                .child(failure.title()),
+                        )
+                        .children(model.map(|m| {
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .font_family(rc.mono.clone())
+                                .text_color(p.dim)
+                                .child(m)
+                        })),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.text)
+                        .whitespace_normal()
+                        .child(failure.summary()),
+                )
+                .children(
+                    failure
+                        .kind
+                        .hint()
+                        .map(|hint| div().text_xs().text_color(p.muted).child(hint)),
+                )
+                .child(details_toggle)
+                .when(open, |el| {
+                    el.child(
+                        code_block(failure.details.clone(), p, &rc.mono, rc.mono_scale)
+                            .debug_selector(|| "failure-details".into()),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .pt_1()
+                        .gap_2()
+                        .child(retry)
+                        .child(dismiss)
+                        .child(div().flex_1())
+                        .child(copy_btn("message", "Copy", failure.clipboard(false)))
+                        .child(copy_btn(
+                            "details",
+                            "Copy with details",
+                            failure.clipboard(true),
+                        )),
+                ),
+        )
+        .into_any_element()
+}
+
 fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div {
     div()
         .w_full()
@@ -1503,7 +1787,8 @@ fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div
         .font_family(mono.clone())
         .text_size(kit::mono_px_at(scale, 12.))
         .text_color(p.muted)
-        .child(text)
+        // An empty child would still take a line (an empty first row).
+        .when(!text.is_empty(), |el| el.child(text))
 }
 
 /// Height of each edit card's viewer: fitted to its diff, at most the
@@ -1553,16 +1838,59 @@ fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
     v_flex().w_full().child(body)
 }
 
-/// Structured results open as a card attached to the tool row; unknown or
-/// failed skill results keep the generic parameters/error view.
-fn attaches_to_header(call: &ToolCall) -> bool {
+/// The call has a card of its own (diff, shell, read, fetch, search hits,
+/// paths, outline, skill, delegate); every other call is drawn by the
+/// generic card (`tool_cards::tool_card`), unknown or failed skill results
+/// too. Both attach to the tool row when it opens.
+fn has_own_card(call: &ToolCall) -> bool {
     !call.diffs.is_empty()
         || (matches!(call.view(), ResultView::Patch(_)) && !call.failed())
         || is_shell(call)
         || is_read(call)
         || is_fetch(call)
+        || (!call.failed()
+            && matches!(
+                call.view(),
+                ResultView::Search(_) | ResultView::Outline(_) | ResultView::Paths(_)
+            ))
         || (is_skill(call) && !call.failed() && SkillContent::parse(call.output()).is_some())
         || (!call.failed() && DelegateBrief::parse(call).is_some())
+        || matches!(call.view(), ResultView::Accept(_))
+        || is_question(call)
+}
+
+/// A `question` call whose questions could be read: it has a card of its
+/// own, also while it waits and when it was declined.
+fn is_question(call: &ToolCall) -> bool {
+    !call.args().questions.is_empty()
+        && (normalized_tool_name(call) == question::TOOL
+            || concrete_tool_name(call) == question::TOOL)
+}
+
+/// A `question` call the user declined or cancelled: their choice, not an
+/// error.
+fn questions_declined(call: &ToolCall) -> bool {
+    matches!(
+        call.view(),
+        ResultView::Answers(AnswersView::Declined | AnswersView::Cancelled)
+    )
+}
+
+/// The delegation an `accept_delegation_result` call names, when the session
+/// knows it (its child session reported it).
+fn accepted_delegation<'a>(call: &ToolCall, rc: &'a RenderCtx) -> Option<&'a DelegationRef> {
+    if strip_run(&call.title) != accept::TOOL {
+        return None;
+    }
+    rc.delegations
+        .get(&AcceptArgs::of(call.input.as_ref()?)?.delegation_id)
+}
+
+/// The call ended without doing what it was asked: it failed, or an
+/// acceptance integrated nothing.
+fn needs_attention(call: &ToolCall) -> bool {
+    (call.failed() && !questions_declined(call))
+        || matches!(call.view(), ResultView::Accept(view) if view.needs_attention())
 }
 
 /// Frame of a borderless output block inside an attached tool card.
@@ -1825,9 +2153,9 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
         })
 }
 
-/// Delegation card: the objective, with context, constraints and the rest of
-/// the brief behind a disclosure. The result is a generic "queued" notice and
-/// is not shown.
+/// Delegation card: the objective and the expected output, with context,
+/// constraints and the rest of the brief behind a disclosure. The result is
+/// a generic "queued" notice and is not shown.
 fn render_delegate_content(call: &ToolCall, brief: &DelegateBrief, rc: &RenderCtx) -> Div {
     let p = &rc.p;
     let key = tool_details_key(&call.id);
@@ -1854,9 +2182,22 @@ fn render_delegate_content(call: &ToolCall, brief: &DelegateBrief, rc: &RenderCt
                 ))
                 .into_any_element()
         })
+        .when_some(brief.expected_output.clone(), |el, expected| {
+            el.child(
+                v_flex()
+                    .debug_selector(|| "delegate-expected".into())
+                    .gap_1()
+                    .child(div().text_xs().text_color(p.dim).child("Expected output"))
+                    .child(div().min_w_0().text_sm().child(rc.md.markdown(
+                        format!("delegate-expected-{}", call.id),
+                        expected,
+                        p,
+                    ))),
+            )
+        })
         .when(!brief.details.is_empty(), |el| {
             el.child(
-                h_flex().child(
+                h_flex().debug_selector(|| "delegate-toggle".into()).child(
                     kit::button(kit::keyed("delegate-toggle", call.id.clone()))
                         .ghost()
                         .xsmall()
@@ -1965,6 +2306,33 @@ fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement 
             .on_click(|_, _, cx| cx.stop_propagation())
             .into_any_element();
     };
+    link_pill(pill, target, child, rc)
+}
+
+/// A delegate pill that opens `child`, the delegate's session: the delegate
+/// row's linked pill, on another row (an acceptance of its result).
+fn child_pill(selector: String, target: String, child: String, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
+    let pill = h_flex()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .flex_none()
+        .gap_1()
+        .px_2()
+        .py(px(1.))
+        .rounded_full()
+        .bg(p.chip)
+        .font_family(rc.mono.clone())
+        .text_size(rc.mono_px(12.))
+        .text_color(p.muted)
+        .child(kit::icon(IconName::ArrowUpRight, 12., p.muted))
+        .child(target.clone());
+    link_pill(pill, target, child, rc)
+}
+
+/// `pill`, opening the session `child` of the delegate `target` on click.
+fn link_pill(pill: Stateful<Div>, target: String, child: String, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
     let (hover_bg, hover_fg) = (p.card_hover, p.text);
     let tip = format!("Open {target}");
     let (weak, agent) = (rc.weak.clone(), rc.agent_id.clone());
@@ -1982,6 +2350,12 @@ fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement 
 /// Body of an attached tool card, flush with the header.
 fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     let p = &rc.p;
+    if !has_own_card(call) {
+        return tool_cards::tool_card(call, rc);
+    }
+    if is_question(call) {
+        return tool_cards::question_card(call, rc);
+    }
     if is_skill(call)
         && !call.failed()
         && let Some(skill) = SkillContent::parse(call.output())
@@ -2013,6 +2387,17 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
                 .children(more)
             },
         );
+    }
+    if !call.failed() {
+        match call.view() {
+            ResultView::Search(search) => return tool_cards::search_attached(call, search, rc),
+            ResultView::Outline(outline) => {
+                return tool_cards::outline_attached(call, outline, rc);
+            }
+            ResultView::Paths(paths) => return tool_cards::paths_attached(call, paths, rc),
+            ResultView::Accept(view) => return tool_cards::accept_card(call, view, rc),
+            _ => {}
+        }
     }
     if is_shell(call) {
         // The header shows the command truncated; the full one heads the output.
@@ -2112,7 +2497,7 @@ fn shell_plain(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     // was known as a shell call) still shows its output, as text.
     let parsed;
     let text = match call.view() {
-        ResultView::Text(text) => text,
+        ResultView::Text(text) => &text.styled,
         _ => {
             parsed = crate::session::ansi::StyledText::parse(call.output());
             &parsed
@@ -2249,13 +2634,6 @@ fn dock_fill(p: &Palette, glass: bool) -> (Hsla, Option<Hsla>) {
     }
 }
 
-/// Detail area of an open tool row whose card is not attached to its header
-/// (search, paths, JSON, MCP results, …). It is flush with the row, like an
-/// attached card, rather than indented like the reasoning `detail_well`.
-fn tool_detail() -> Div {
-    div().w_full().mt_1().mb_2()
-}
-
 /// Frame of an attached tool card, and the card's **only fill**.
 ///
 /// Over a translucent palette (the quick panel over a material) every layer
@@ -2287,10 +2665,13 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             p.running,
         )
         .into_any_element()
-    } else if call.failed() {
+    } else if needs_attention(call) {
         // Yellow like the desktop's `.session-tool-status-failed` and the
-        // group's failed count.
+        // group's failed count; an acceptance that integrated nothing too.
         kit::icon(IconName::TriangleAlert, 13., p.running).into_any_element()
+    } else if questions_declined(call) {
+        // Declined questions: a quiet mark, not a failure.
+        kit::icon(IconName::CircleOff, 13., p.dim).into_any_element()
     } else {
         kit::icon(IconName::Check, 13., p.success).into_any_element()
     };
@@ -2298,7 +2679,11 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let exit = call.exit_code().filter(|c| *c != 0 || rc.developer);
     let (adds, dels) = call.stats;
     let (id, weak) = (call.id.clone(), rc.weak.clone());
-    let attached = open && expandable && attaches_to_header(call);
+    // Every call opens as a card attached to its row: its own card, or the
+    // generic one, under the same header strip.
+    let attached = open && expandable;
+    let generic = !has_own_card(call);
+    let accepted = accepted_delegation(call, rc);
     // Opening an edit whose arguments a load shortened fetches them, so its
     // diff can be built (desktop `editNeedsFullArguments`).
     let fetch_args = !open
@@ -2374,9 +2759,83 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                 .truncate()
                 .font_family(rc.mono.clone())
                 .text_color(p.dim)
-                .child(compact(&tool_preview(call, &rc.cwd)))
+                .child(compact(&match accepted.and_then(|d| d.objective.clone()) {
+                    // An acceptance names the delegation it merges.
+                    Some(objective) => objective,
+                    None => tool_preview(call, &rc.cwd),
+                }))
                 .into_any_element(),
         })
+        // An acceptance's delegate (the pill opens its session), the result
+        // it merges when the subtitle is the objective, and its outcome.
+        .when_some(
+            accepted.and_then(|d| Some((d, d.agent.clone()?))),
+            |el, (d, agent)| {
+                el.child(child_pill(
+                    format!("accept-pill-{}", call.id),
+                    agent,
+                    d.child_session.clone(),
+                    rc,
+                ))
+            },
+        )
+        .when_some(
+            accepted
+                .filter(|d| d.objective.is_some())
+                .and(call.input.as_ref().and_then(AcceptArgs::of)),
+            |el, args| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(p.dim)
+                        .child(args.short_commit()),
+                )
+            },
+        )
+        // A question waiting for the user, or how they left it.
+        .when_some(
+            is_question(call)
+                .then(|| match call.view() {
+                    _ if call.running() => Some(("waiting for you", p.running)),
+                    ResultView::Answers(AnswersView::Declined) => Some(("declined", p.dim)),
+                    ResultView::Answers(AnswersView::Cancelled) => Some(("cancelled", p.dim)),
+                    _ => None,
+                })
+                .flatten(),
+            |el, (note, tone)| {
+                let selector = format!("tool-meta-{}", call.id);
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(tone)
+                        .debug_selector(move || selector)
+                        .child(note),
+                )
+            },
+        )
+        .when_some(
+            match call.view() {
+                ResultView::Accept(view) => Some(view),
+                _ => None,
+            },
+            |el, view| {
+                let selector = format!("tool-meta-{}", call.id);
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(if view.needs_attention() {
+                            p.running
+                        } else {
+                            p.dim
+                        })
+                        .debug_selector(move || selector)
+                        .child(view.row_note()),
+                )
+            },
+        )
         .when(adds > 0 || dels > 0, |el| {
             el.child(
                 h_flex()
@@ -2390,6 +2849,21 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                     }),
             )
         })
+        // A generic call's result size, where an edit shows its line counts.
+        .when_some(
+            generic.then(|| tool_cards::result_meta(call)).flatten(),
+            |el, meta| {
+                let selector = format!("tool-meta-{}", call.id);
+                el.child(
+                    div()
+                        .flex_none()
+                        .font_family(rc.mono.clone())
+                        .text_color(p.dim)
+                        .debug_selector(move || selector)
+                        .child(meta),
+                )
+            },
+        )
         .when_some(exit, |el, code| {
             let selector = format!("tool-exit-{}", call.id);
             el.child(
@@ -2460,10 +2934,7 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                     })
             }
         });
-    let (card_selector, detail_selector) = (
-        format!("tool-card-{}", call.id),
-        format!("tool-detail-{}", call.id),
-    );
+    let card_selector = format!("tool-card-{}", call.id);
     if attached {
         return tool_card_frame(p)
             .debug_selector(move || card_selector)
@@ -2477,18 +2948,22 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             .child(kit::corner_mask(7., p.bg))
             .into_any_element();
     }
+    // Collapsed, a failed call shows a line of its error under the row.
+    let preview = (!open)
+        .then(|| {
+            tool_cards::shell_preview(call, rc)
+                .or_else(|| tool_cards::accept_preview(call, rc))
+                .or_else(|| {
+                    generic
+                        .then(|| tool_cards::error_preview(call, rc))
+                        .flatten()
+                })
+        })
+        .flatten();
     v_flex()
         .when(rc.density.is_compact(), |el| el.items_start())
         .child(row)
-        .when(!open, |el| el.children(tool_cards::shell_preview(call, rc)))
-        .when(open && expandable, |el| {
-            el.child(
-                tool_detail()
-                    .debug_selector(move || detail_selector)
-                    .children(strip)
-                    .child(tool_cards::tool_card(call, rc)),
-            )
-        })
+        .children(preview)
         .into_any_element()
 }
 
@@ -2868,9 +3343,11 @@ fn work_header(
         .iter()
         .filter(|e| matches!(e, WorkEntry::Tool(_)))
         .count();
+    // Counted as the rows warn: a refused acceptance does, a declined
+    // question does not.
     let failed = entries
         .iter()
-        .filter(|e| matches!(e, WorkEntry::Tool(c) if c.failed()))
+        .filter(|e| matches!(e, WorkEntry::Tool(c) if needs_attention(c)))
         .count();
     let thoughts = entries.len() - tools;
     let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
@@ -2916,6 +3393,7 @@ fn work_header(
             .when(failed > 0 && !plan.open, |el| {
                 el.child(
                     h_flex()
+                        .debug_selector(|| "work-attention".into())
                         .gap_1()
                         // Yellow like the desktop app (`--status-running`); the
                         // icon says what the count is.
@@ -3433,6 +3911,10 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
             .child(text.clone())
             .into_any_element(),
         ItemKind::Compaction(c) => render_compaction(item, c, rc),
+        ItemKind::Failure {
+            client_prompt_id,
+            failure,
+        } => render_failure(item, client_prompt_id, failure, rc),
         ItemKind::Command {
             name,
             arguments,
@@ -4652,28 +5134,25 @@ impl SessionPane {
         // is unconfirmed.
         let pending = view
             .is_some_and(|v| v.pending_options.contains("model") || store.mode_change_pending(v));
-        let (tip, usage) = super::start::model_tip_and_usage(
-            store,
-            view.map(|v| v.agent_id.as_ref()),
-            model.as_ref(),
-            view.and_then(|v| store.session_summary(&v.agent_id, &v.session_id))
-                .is_some_and(|s| s.remote.is_none()),
-            p,
-        );
+        let agent = view.map(|v| v.agent_id.to_string());
+        let direct_payer = view
+            .and_then(|v| store.session_summary(&v.agent_id, &v.session_id))
+            .is_some_and(|s| s.remote.is_none());
+        let usage =
+            super::start::model_usage_dot(store, agent.as_deref(), model.as_ref(), direct_payer, p);
+        let tip = model.clone().map(|m| {
+            super::start::model_tooltip(self.store.clone(), agent.clone(), m, direct_payer)
+        });
         if let Some(v) = view
             && let Some(m) = model.as_ref().filter(|m| m.node_id.is_some())
-            && store
-                .session_summary(&v.agent_id, &v.session_id)
-                .is_some_and(|s| s.remote.is_none())
+            && direct_payer
         {
             let (store, agent, model) = (self.store.clone(), v.agent_id.clone(), m.clone());
             cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
         }
         let button =
             super::start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
-                .when_some(tip, |el, tip| {
-                    el.tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
-                })
+                .when_some(tip, |el, tip| el.tooltip(tip))
                 .when(has_models && !pending, |el| {
                     el.on_click(cx.listener(|_, _, _, cx| cx.emit(SessionPaneEvent::ModelPicker)))
                 });
@@ -5989,7 +6468,6 @@ impl SessionPane {
         let p = self.palette(cx);
         let find_bar = self.find_bar(&p, cx);
         self.sync_diff_cards(cx);
-        self.sync_result_trees(cx);
         let store = self.store.read(cx);
         let Some(session) = self.session.clone() else {
             return div().into_any_element();
@@ -6065,7 +6543,6 @@ impl SessionPane {
             block_scrolls: self.transcript.block_scrolls.clone(),
             diff_card_h,
             diff_cards: self.diff_cards.clone(),
-            result_trees: self.result_trees.clone(),
             cwd: view.cwd.clone(),
             turn_user: view.turn_users(),
             undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
@@ -6075,6 +6552,7 @@ impl SessionPane {
             diff_open,
             reverted_from,
             agent_id: view.agent_id.clone(),
+            delegations: view.delegations.clone(),
             stream_fade: store.prefs.stream_fade.unwrap_or(true),
             md: self.transcript.md.clone(),
             references: Some(md::ReferenceLinks {
@@ -7114,12 +7592,30 @@ mod tests {
         let brief = super::DelegateBrief::parse(&c).expect("delegate");
         assert_eq!(brief.target.as_deref(), Some("cedar"));
         assert_eq!(brief.objective, "Cross-examine willow");
+        // The expected output is shown with the objective, not behind the
+        // disclosure.
+        assert_eq!(brief.expected_output.as_deref(), Some("report"));
         let labels: Vec<&str> = brief.details.iter().map(|(l, _)| l.as_str()).collect();
-        assert!(labels.contains(&"Context") && labels.contains(&"Expected output"));
+        assert!(labels.contains(&"Context") && !labels.contains(&"Expected output"));
         assert!(!labels.contains(&"Constraints"), "empty fields are dropped");
         assert_eq!(tool_label(&c), "Delegate");
         assert_eq!(super::tool_preview_raw(&c), "Cross-examine willow");
         assert!(super::DelegateBrief::parse(&call("shell", "execute")).is_none());
+    }
+
+    // A tool without a card of its own names its arguments in its row, never
+    // the first line of its result.
+    #[test]
+    fn generic_row_names_an_argument_not_the_result() {
+        let mut c = call("mcp_tickets_find", "other");
+        c.input = Some(serde_json::json!({"max": 5, "text": "printer jams", "open": true}));
+        c.set_output("T-1042\topen\tPrinter jams on duplex".into());
+        assert_eq!(super::tool_preview_raw(&c), "printer jams");
+        c.input = Some(serde_json::json!({"max": 5, "open": true}));
+        assert_eq!(super::tool_preview_raw(&c), "max: 5 · open: true");
+        // Without arguments it names nothing, still not the result.
+        c.input = None;
+        assert_eq!(super::tool_preview_raw(&c), "");
     }
 
     #[test]
@@ -7210,10 +7706,10 @@ mod tests {
         assert!(skill.sample_files.is_none());
         let mut tool = call("skill", "other");
         tool.set_output(clipped.into());
-        assert!(super::attaches_to_header(&tool));
+        assert!(super::has_own_card(&tool));
         assert_eq!(super::tool_preview_raw(&tool), "rust-skills");
         tool.status = "failed".into();
-        assert!(!super::attaches_to_header(&tool));
+        assert!(!super::has_own_card(&tool));
     }
 
     #[test]
@@ -7237,16 +7733,16 @@ mod tests {
         let mut skill_call = call("skill", "other");
         skill_call.set_output(SKILL_OUTPUT.into());
         assert_eq!(super::tool_preview_raw(&skill_call), "rust-skills");
-        assert!(super::attaches_to_header(&skill_call));
+        assert!(super::has_own_card(&skill_call));
         skill_call.status = "failed".into();
-        assert!(!super::attaches_to_header(&skill_call));
+        assert!(!super::has_own_card(&skill_call));
         skill_call.status = "completed".into();
         skill_call.set_output("legacy unwrapped skill instructions".into());
-        assert!(!super::attaches_to_header(&skill_call));
+        assert!(!super::has_own_card(&skill_call));
         // A non-skill tool returning similar markup must retain its own renderer.
         let mut other = call("custom_tool", "other");
         other.set_output(SKILL_OUTPUT.into());
-        assert!(!super::attaches_to_header(&other));
+        assert!(!super::has_own_card(&other));
     }
 
     #[test]
@@ -7862,7 +8358,6 @@ mod compact_tests {
             block_scrolls: Default::default(),
             diff_cards: Default::default(),
             diff_card_h: Default::default(),
-            result_trees: Default::default(),
             cwd: String::new(),
             turn_user: HashMap::new(),
             undo_ready: false,
@@ -7872,6 +8367,7 @@ mod compact_tests {
             diff_open: None,
             reverted_from: None,
             agent_id: "test-agent".into(),
+            delegations: Default::default(),
             stream_fade: false,
             md: Default::default(),
             references: None,
@@ -9544,28 +10040,35 @@ mod tool_card_tests {
         .unwrap();
     }
 
-    // desktop-tool-results / Failed MCP call
+    // A failed call of a tool without its own card keeps the generic card's
+    // order, the arguments then the error, whose lines carry the stderr
+    // gutter; collapsed, its row shows a line of the error. As text or as
+    // the shell's envelope alike.
     #[gpui_kit::test]
-    fn failed_mcp_call(cx: &mut gpui_kit::TestAppContext) {
-        let view = with_call(
-            "mcp_github_get_issue",
-            "other",
-            "failed",
-            json!({"repo": "x"}),
+    fn failed_generic_call_keeps_its_order(cx: &mut gpui_kit::TestAppContext) {
+        for output in [
             "rate limited",
-        );
-        let (handle, pane) = open(cx, view);
-        expand(cx, handle, &pane, "t1");
-        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        let error = vcx.debug_bounds("tool-error").expect("the error block");
-        let args = vcx.debug_bounds("tool-args").expect("the arguments");
-        assert!(error.origin.y < args.origin.y, "the error leads");
+            r#"{"exit_code": 1, "stdout": "", "stderr": "rate limited"}"#,
+        ] {
+            let view = with_call("mcp_x_get", "other", "failed", json!({"id": "x"}), output);
+            let (handle, pane) = open(cx, view);
+            {
+                let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+                assert!(vcx.debug_bounds("tool-preview-t1").is_some(), "{output}");
+            }
+            expand(cx, handle, &pane, "t1");
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            let args = vcx.debug_bounds("tool-args").expect("the parameters");
+            let error = vcx.debug_bounds("tool-result").expect("the error");
+            assert!(args.origin.y < error.origin.y, "parameters first");
+            assert!(vcx.debug_bounds("tool-error-gutter").is_some(), "{output}");
+        }
     }
 
     // A tool other than the shell whose result is the shell's envelope
-    // (`{stdout, stderr, exit_code}`) still shows its output.
+    // (`{stdout, stderr, exit_code}`): the envelope as it came, as JSON.
     #[gpui_kit::test]
-    fn envelope_result_of_another_tool_is_shown(cx: &mut gpui_kit::TestAppContext) {
+    fn envelope_result_of_another_tool_is_raw(cx: &mut gpui_kit::TestAppContext) {
         let view = with_call(
             "mcp_ci_run",
             "other",
@@ -9577,110 +10080,41 @@ mod tool_card_tests {
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("tool-args").is_some());
-        assert!(vcx.debug_bounds("shell-line-stdout").is_some(), "stdout");
-        assert!(vcx.debug_bounds("stderr-gutter").is_some(), "stderr");
-    }
-
-    // desktop-tool-results / Failed calls lead with the error, also when the
-    // error is the shell's envelope.
-    #[gpui_kit::test]
-    fn failed_envelope_result_leads_with_the_error(cx: &mut gpui_kit::TestAppContext) {
-        let view = with_call(
-            "mcp_ci_run",
-            "other",
-            "failed",
-            json!({"job": "test"}),
-            r#"{"exit_code": 1, "stdout": "", "stderr": "rate limited"}"#,
+        assert!(vcx.debug_bounds("tool-result").is_some());
+        assert!(
+            vcx.debug_bounds("shell-line-stdout").is_none(),
+            "not the shell card"
         );
-        let (handle, pane) = open(cx, view);
-        expand(cx, handle, &pane, "t1");
-        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        let error = vcx.debug_bounds("tool-error").expect("the error block");
-        let args = vcx.debug_bounds("tool-args").expect("the arguments");
-        assert!(error.origin.y < args.origin.y, "the error leads");
     }
 
-    // desktop-tool-results / Flat object as labelled values
+    // A JSON result of a tool without its own card: a card attached to its
+    // row like the tools with their own, headed by the arguments; its row
+    // tells the result's size, and Copy takes the result as it came.
     #[gpui_kit::test]
-    fn flat_object_as_labelled_values(cx: &mut gpui_kit::TestAppContext) {
+    fn generic_json_result_is_an_attached_card(cx: &mut gpui_kit::TestAppContext) {
+        let output = r#"{"ok": true, "count": 3}"#;
         let view = with_call(
             "mcp_x_status",
             "other",
             "completed",
-            json!({}),
-            r#"{"ok": true, "count": 3, "name": "build"}"#,
+            json!({"job": "build", "retries": 2}),
+            output,
         );
         let (handle, pane) = open(cx, view);
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        assert!(vcx.debug_bounds("json-flat").is_some());
         assert!(
-            vcx.debug_bounds("tool-args").is_none(),
-            "no arguments section"
+            vcx.debug_bounds("tool-card-t1").is_some(),
+            "attached to its row"
         );
-    }
-
-    // desktop-tool-results / Large JSON as a tree
-    #[gpui_kit::test]
-    fn large_json_as_a_tree(cx: &mut gpui_kit::TestAppContext) {
-        let value: Value = (0..50)
-            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        let view = with_call(
-            "mcp_x_dump",
-            "other",
-            "completed",
-            json!({}),
-            &value.to_string(),
-        );
-        let (handle, pane) = open(cx, view);
-        cx.update(|cx| assert!(pane.read(cx).result_trees.is_empty(), "made on expand"));
-        expand(cx, handle, &pane, "t1");
-        {
-            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-            assert!(vcx.debug_bounds("json-tree").is_some());
-        }
-        cx.update(|cx| {
-            let state = pane
-                .read(cx)
-                .result_trees
-                .get("t1")
-                .expect("a tree")
-                .clone();
-            let state = state.read(cx);
-            assert!(state.entry(49).is_some() && state.entry(50).is_none());
-            assert!(state.entry(0).unwrap().is_folder());
-            assert!(!state.entry(0).unwrap().is_expanded());
-        });
-        // A new result for the same call gets a new tree, not the old one.
-        let before = cx.update(|cx| pane.read(cx).result_trees.get("t1").unwrap().entity_id());
-        let bigger: Value = (0..60)
-            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        let session = cx.update(|cx| pane.read(cx).session().cloned().unwrap());
-        session.update(cx, |open, cx| {
-            open.view.apply(&json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
-                "content": [{ "type": "content", "content": { "type": "text", "text": bigger.to_string() } }] }));
-            cx.notify();
-        });
-        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
-            .unwrap();
-        cx.update(|cx| {
-            let state = pane.read(cx).result_trees.get("t1").unwrap().clone();
-            assert_ne!(state.entity_id(), before, "rebuilt from the new result");
-            assert!(state.read(cx).entry(59).is_some());
-        });
-        cx.update_window(handle, |_, window, cx| {
-            pane.update(cx, |pane, cx| {
-                pane.expanded.remove("t1");
-                cx.notify();
-            });
-            window.render_frame(cx);
-        })
-        .unwrap();
-        cx.update(|cx| assert!(pane.read(cx).result_trees.is_empty(), "dropped on collapse"));
+        assert!(vcx.debug_bounds("tool-meta-t1").is_some());
+        let args = vcx.debug_bounds("tool-args").expect("the parameters");
+        let result = vcx.debug_bounds("tool-result").expect("the result");
+        assert!(args.origin.y < result.origin.y, "parameters first");
+        let copy = vcx.debug_bounds("tool-copy").expect("the copy button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        assert_eq!(copied.as_deref(), Some(output));
     }
 
     // desktop-tool-results / Two files with matches and context
@@ -9701,7 +10135,267 @@ mod tool_card_tests {
         assert!(vcx.debug_bounds("search-hits").is_some());
         assert!(vcx.debug_bounds("search-file-0").is_some());
         assert!(vcx.debug_bounds("search-file-1").is_some());
-        assert!(vcx.debug_bounds("search-summary").is_some());
+        let summary = vcx.debug_bounds("search-summary").expect("the summary");
+        // No heading: the row names the pattern and the path; the options
+        // are words in the footer.
+        assert!(vcx.debug_bounds("search-pattern").is_none());
+        assert!(vcx.debug_bounds("search-options").is_none());
+        let hits = vcx.debug_bounds("search-hits").expect("the hits");
+        assert!(
+            summary.origin.y > hits.origin.y,
+            "the footer under the hits"
+        );
+        let copy = vcx
+            .debug_bounds("search-copy-pattern")
+            .expect("Copy pattern in the footer");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        assert_eq!(copied.as_deref(), Some("foo"));
+    }
+
+    // What a search asked for besides its row's pattern and path, as words.
+    #[test]
+    fn search_options_are_words_without_the_pattern_or_path() {
+        let view = with_call(
+            "Search text",
+            "search",
+            "completed",
+            json!({ "pattern": "zoom|scale", "path": "web/ui/src/a.ts",
+                "case_insensitive": true, "before_context": 2, "after_context": 2,
+                "max_results": 15 }),
+            "src/a.ts\n3:zoom\n(1 file, 1 match)",
+        );
+        let c = view
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                super::ItemKind::Work(entries) => entries.iter().find_map(|e| match e {
+                    super::WorkEntry::Tool(call) => Some(call.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the call");
+        let (query, options) = super::tool_cards::search_options(&c);
+        assert_eq!(query.as_deref(), Some("zoom|scale"));
+        assert_eq!(options, ["ignore case", "±2 lines", "max 15"]);
+    }
+
+    // A cut search is not a problem: the footer says "truncated" only to
+    // developers; the summary text never carries it.
+    #[test]
+    fn truncated_is_said_only_in_developer_mode() {
+        let ResultView::Search(search) = ResultView::of(
+            "search_text",
+            "search",
+            false,
+            "src/a.rs\n3:foo\n(1 file, 1 matches, truncated)",
+        ) else {
+            panic!("a search");
+        };
+        assert!(search.truncated);
+        assert_eq!(search.summary.as_deref(), Some("1 file, 1 matches"));
+        let options = ["max 1".to_owned()];
+        assert_eq!(
+            super::tool_cards::search_said(&search, &options, false),
+            "1 file, 1 matches · max 1"
+        );
+        assert_eq!(
+            super::tool_cards::search_said(&search, &options, true),
+            "1 file, 1 matches · truncated · max 1"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn index_renders_an_outline_card(cx: &mut gpui_kit::TestAppContext) {
+        let text = "path: /w/src/a.rs\nlanguage: rust\n\nimports:\n  - use std::fmt [1]\n\n\
+                    types:\n  - pub struct A { [3-6]\n    - x: u8 [4]\n\n\
+                    tests:\n  - fn t() [10-12]\n";
+        let view = with_call(
+            "index",
+            "other",
+            "completed",
+            json!({"path": "src/a.rs"}),
+            text,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("tool-card-t1").is_some(),
+            "attached to its row"
+        );
+        assert!(
+            vcx.debug_bounds("tool-args").is_none(),
+            "no parameters table"
+        );
+        assert!(
+            vcx.debug_bounds("outline-path").is_none(),
+            "the row names the file"
+        );
+        assert!(vcx.debug_bounds("outline-summary").is_some());
+        for selector in [
+            "outline-section-imports",
+            "outline-section-types",
+            "outline-section-tests",
+        ] {
+            assert!(vcx.debug_bounds(selector).is_some(), "{selector}");
+        }
+        // Imports and tests start folded; the rest open.
+        assert!(vcx.debug_bounds("outline-items-types").is_some());
+        assert!(vcx.debug_bounds("outline-items-imports").is_none());
+        assert!(vcx.debug_bounds("outline-items-tests").is_none());
+        // Opening a folded one and folding an open one.
+        expand(cx, handle, &pane, "outline:t1:imports");
+        expand(cx, handle, &pane, "outline:t1:types");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("outline-items-imports").is_some());
+        assert!(vcx.debug_bounds("outline-items-types").is_none());
+    }
+
+    #[test]
+    fn glob_paths_group_under_the_patterns_folder() {
+        use super::tool_cards::group_paths;
+        use crate::session::result_view::{PathEntry, PathsView};
+        let list = |paths: &[&str]| PathsView {
+            entries: paths
+                .iter()
+                .map(|p| PathEntry {
+                    path: (*p).into(),
+                    depth: 0,
+                    dir: false,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let names = |g: &super::tool_cards::PathGroup| -> Vec<String> {
+            g.names.iter().map(|(n, _, _)| n.clone()).collect()
+        };
+        let files = list(&[
+            "src/ui/start.rs",
+            "src/ui/view/cards.rs",
+            "src/ui/Kit.rs",
+            "src/ui/mermaid/svg.rs",
+            "src/ui/mermaid/paint.rs",
+        ]);
+        let (base, groups) = group_paths(&files, Some("src/ui/**/*.rs"));
+        assert_eq!(base, "src/ui/");
+        let dirs: Vec<&str> = groups.iter().map(|g| g.dir.as_str()).collect();
+        assert_eq!(
+            dirs,
+            ["", "mermaid", "view"],
+            "own files first, then folders"
+        );
+        assert_eq!(
+            names(&groups[0]),
+            ["Kit.rs", "start.rs"],
+            "by name, any case"
+        );
+        assert_eq!(names(&groups[1]), ["paint.rs", "svg.rs"]);
+        // The tool's path is kept for the tooltip.
+        assert_eq!(groups[1].names[0].2, "src/ui/mermaid/paint.rs");
+
+        // A pattern without a fixed folder: the folder all paths share.
+        let (base, groups) = group_paths(&files, Some("**/*.rs"));
+        assert_eq!(base, "src/ui/");
+        assert_eq!(groups.len(), 3);
+        // A fixed folder some paths are not in: the shared one.
+        let mixed = list(&["src/a.rs", "tests/b.rs"]);
+        let (base, groups) = group_paths(&mixed, Some("src/**"));
+        assert_eq!(base, "");
+        assert_eq!(groups.len(), 2);
+        // Nothing shared.
+        let (base, _) = group_paths(&list(&["a.rs", "b.rs"]), None);
+        assert_eq!(base, "");
+    }
+
+    #[test]
+    fn ls_folders_start_folded_and_open_one_by_one() {
+        use super::tool_cards::visible_tree;
+        use crate::session::result_view::{PathEntry, PathsView};
+        let entry = |depth, path: &str, dir| PathEntry {
+            path: path.into(),
+            depth,
+            dir,
+        };
+        let tree = PathsView {
+            root: Some("/w/".into()),
+            entries: vec![
+                entry(0, "assets", true),
+                entry(1, "brand", true),
+                entry(2, "a.svg", false),
+                entry(2, "b.svg", false),
+                entry(1, "themes", true),
+                entry(2, "kit", true),
+                entry(3, "one.json", false),
+                entry(2, "x.json", false),
+                entry(0, "README.md", false),
+            ],
+            ..Default::default()
+        };
+        let keys = |opened: &[&str]| -> Vec<String> {
+            visible_tree(&tree, |k| opened.contains(&k))
+                .into_iter()
+                .map(|r| r.key)
+                .collect()
+        };
+        assert_eq!(keys(&[]), ["assets", "README.md"], "folders start folded");
+        assert_eq!(
+            keys(&["assets"]),
+            ["assets", "assets/brand", "assets/themes", "README.md"]
+        );
+        assert_eq!(
+            keys(&["assets", "assets/themes"]),
+            [
+                "assets",
+                "assets/brand",
+                "assets/themes",
+                "assets/themes/kit",
+                "assets/themes/x.json",
+                "README.md"
+            ]
+        );
+        // An opened folder inside a folded one stays hidden.
+        assert_eq!(keys(&["assets/themes"]), ["assets", "README.md"]);
+        // Counts are of entries directly in the folder.
+        let rows = visible_tree(&tree, |_| true);
+        assert_eq!(rows.len(), 9);
+        let themes = rows.iter().find(|r| r.key == "assets/themes").unwrap();
+        assert_eq!(themes.children, 2, "kit and x.json, not one.json");
+        assert!(themes.open);
+        // Files are never open.
+        assert!(rows.iter().all(|r| r.open == tree.entries[r.ix].dir));
+    }
+
+    #[gpui_kit::test]
+    fn ls_tree_renders_attached(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "ls",
+            "other",
+            "completed",
+            json!({"path": "pkg"}),
+            "/w/pkg/\n0 icons/\n1 a.png\n0 nfpm.yaml\n",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("tool-card-t1").is_some(),
+            "attached to its row"
+        );
+        assert!(
+            vcx.debug_bounds("tool-args").is_none(),
+            "no parameters table"
+        );
+        assert!(vcx.debug_bounds("path-list").is_some());
+        assert!(vcx.debug_bounds("path-summary").is_some());
+        // Folders start folded; a click opens one.
+        assert!(vcx.debug_bounds("ls-icons").is_some());
+        assert!(vcx.debug_bounds("ls-nfpm.yaml").is_some());
+        assert!(vcx.debug_bounds("ls-icons/a.png").is_none());
+        expand(cx, handle, &pane, "ls:t1:icons");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("ls-icons/a.png").is_some());
     }
 
     // desktop-tool-results / glob result
@@ -9718,6 +10412,15 @@ mod tool_card_tests {
         expand(cx, handle, &pane, "t1");
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("path-list").is_some());
+        assert!(
+            vcx.debug_bounds("tool-args").is_none(),
+            "no parameters table"
+        );
+        assert!(
+            vcx.debug_bounds("path-group-").is_some(),
+            "the base folder's files"
+        );
+        assert!(vcx.debug_bounds("path-group-ui").is_some());
         assert!(vcx.debug_bounds("path-summary").is_some());
         assert_eq!(
             super::tool_cards::file_icon("src/a.rs", false),
@@ -9912,6 +10615,55 @@ mod tool_card_tests {
         );
     }
 
+    #[test]
+    fn regex_search_marks_what_matched() {
+        use super::tool_cards::HitMarker;
+        let mut call = crate::session::ToolCall::new("t1");
+        call.set_input(Some(json!({"pattern": r#"5-hour|resets in|"Weekly""#})));
+        let marker = HitMarker::of(&call).expect("a regex");
+        assert_eq!(
+            marker.ranges(r#""five_hour" => "5-hour".into(), "Weekly""#),
+            vec![16..22, 32..40]
+        );
+        call.set_input(Some(json!({"pattern": "foo", "word_match": true, "case_insensitive": true, "fixed_strings": false, "include": "*.rs", "x": "fo."})));
+        // A literal stays a literal.
+        assert!(matches!(HitMarker::of(&call), Some(HitMarker::Literal(_))));
+        call.set_input(Some(
+            json!({"pattern": "fo+", "word_match": true, "case_insensitive": true}),
+        ));
+        let marker = HitMarker::of(&call).unwrap();
+        assert_eq!(marker.ranges("FOO food foo"), vec![0..3, 9..12]);
+        // Not this regex dialect: no marks rather than wrong ones.
+        call.set_input(Some(json!({"pattern": "(?<=a)b"})));
+        assert!(HitMarker::of(&call).is_none());
+    }
+
+    #[test]
+    fn search_paths_and_indent() {
+        use super::tool_cards::{common_indent, hit_path};
+        let mut call = crate::session::ToolCall::new("t1");
+        call.set_input(Some(json!({"pattern": "x", "path": "crates"})));
+        assert_eq!(
+            hit_path("gpui/src/a.rs", &call, "/w"),
+            "crates/gpui/src/a.rs"
+        );
+        call.set_input(Some(json!({"pattern": "x", "path": "/w/crates/"})));
+        assert_eq!(hit_path("a.rs", &call, "/w"), "crates/a.rs");
+        // A searched file is printed from the working directory.
+        call.set_input(Some(json!({"pattern": "x", "path": "src/a.rs"})));
+        assert_eq!(hit_path("src/a.rs", &call, "/w"), "src/a.rs");
+        call.set_input(Some(json!({"pattern": "x", "path": "."})));
+        assert_eq!(hit_path("src/a.rs", &call, "/w"), "src/a.rs");
+
+        assert_eq!(
+            common_indent(&["        a", "            b", "", "        c"]),
+            8
+        );
+        assert_eq!(common_indent(&["\t\ta", "\t b"]), 1);
+        assert_eq!(common_indent(&["a", "  b"]), 0);
+        assert_eq!(common_indent(&[]), 0);
+    }
+
     fn reply(command: &str, arguments: &str, text: &str, code: Option<&str>) -> SessionView {
         let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
         let mut querymt = json!({ "slashCommand": {
@@ -10030,37 +10782,6 @@ mod tool_card_tests {
         });
     }
 
-    // desktop-tool-results / Nested JSON is coloured
-    #[gpui_kit::test]
-    fn nested_json_is_coloured(cx: &mut gpui_kit::TestAppContext) {
-        let text = r#"{"user": {"id": 1}, "tags": ["a"]}"#;
-        let view = with_call("mcp_x_get", "other", "completed", json!({}), text);
-        let (handle, pane) = open(cx, view);
-        expand(cx, handle, &pane, "t1");
-        {
-            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-            assert!(vcx.debug_bounds("json-text").is_some());
-        }
-        // The card draws `highlight_code("json", …)`'s colours (through the
-        // shared `HighlightedLines` cache): keys and strings are coloured.
-        cx.update(|cx| {
-            let pretty =
-                serde_json::to_string_pretty(&serde_json::from_str::<Value>(text).unwrap())
-                    .unwrap();
-            let theme = gpui_kit::component::Theme::global(cx)
-                .highlight_theme
-                .clone();
-            let spans = crate::highlight::highlight_code("json", &pretty, theme.as_ref());
-            let key = pretty.find("\"user\"").unwrap();
-            assert!(
-                spans
-                    .iter()
-                    .any(|(r, s)| r.start <= key && key < r.end && s.color.is_some()),
-                "the key has a colour"
-            );
-        });
-    }
-
     // desktop-tool-results / Successful command
     #[gpui_kit::test]
     fn successful_command(cx: &mut gpui_kit::TestAppContext) {
@@ -10143,5 +10864,434 @@ mod tool_card_tests {
             parsed,
             "parsed when it arrived, never again"
         );
+    }
+
+    const INTEGRATED: &str = "Integrated: commit 8c2d41a9e0 was created on branch \
+        `feat/search-cache` (parent 9ab12cd3f1). The repository's pre-commit, \
+        prepare-commit-msg and commit-msg hooks ran natively and could not be bypassed.\n\
+        Changed paths:\n  src/cache.rs (added)\n  src/index.rs (modified)\n\
+        The worktree was removed.";
+
+    /// An acceptance of delegation `d1`, whose child session reported it.
+    fn acceptance(status: &str, output: &str) -> SessionView {
+        let mut view = with_call(
+            "Run accept_delegation_result",
+            "edit",
+            status,
+            json!({ "delegation_id": "d1", "result_commit": "4f1c9e27d0" }),
+            output,
+        );
+        view.apply(
+            &json!({ "sessionUpdate": "subagent_update", "sessionId": "child-1",
+            "title": "coder", "description": "Add a cache to the search index",
+            "state": { "state": "idle" },
+            "_meta": { "querymt": { "delegationId": "d1" } } }),
+        );
+        // The update refreshed the header from the core: keep the turn
+        // running, so its work group shows open.
+        view.phase = "running".into();
+        view
+    }
+
+    // An acceptance is no edit: its own label, and the delegation it merges.
+    #[test]
+    fn an_acceptance_is_named_by_what_it_does() {
+        let view = acceptance("completed", INTEGRATED);
+        let call = view
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                super::ItemKind::Work(entries) => entries.iter().find_map(|e| match e {
+                    super::WorkEntry::Tool(call) => Some(call.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the call");
+        assert_eq!(super::tool_label(&call), "Accept result");
+        assert_eq!(
+            super::normalized_tool_name(&call),
+            "accept_delegation_result"
+        );
+        assert!(super::has_own_card(&call));
+        assert_eq!(super::tool_preview_raw(&call), "4f1c9e2");
+        let delegation = view.delegations.get("d1").expect("the delegation");
+        assert_eq!(delegation.agent.as_deref(), Some("coder"));
+        assert_eq!(delegation.child_session, "child-1");
+    }
+
+    // The row names the delegate (a pill that opens its session) and the
+    // outcome; the card shows the commit, the worktree and the files.
+    #[gpui_kit::test]
+    fn an_accepted_result_opens_as_its_merge(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, acceptance("completed", INTEGRATED));
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("accept-pill-t1").is_some(), "the delegate");
+            assert!(vcx.debug_bounds("tool-meta-t1").is_some(), "the outcome");
+            assert!(vcx.debug_bounds("tool-preview-t1").is_none());
+        }
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-card-t1").is_some());
+        assert!(vcx.debug_bounds("accept-outcome").is_some());
+        assert!(vcx.debug_bounds("worktree-follow-up").is_some());
+        assert!(vcx.debug_bounds("accept-footer").is_some());
+        assert!(vcx.debug_bounds("tool-args").is_none(), "no generic card");
+    }
+
+    // A worktree that could not be removed: its status ends the outcome
+    // line, and why is a one-line note under it that opens on a click.
+    #[gpui_kit::test]
+    fn a_failed_removal_is_a_note_that_opens(cx: &mut gpui_kit::TestAppContext) {
+        let reason = "workspace 01b7 was archived but not removed: workspace 01b7 has \
+                      unpreserved working state: untracked 3 (a.txt, b.txt, c.txt), ignored 1 \
+                      (build.lock); commit, publish, or delete the listed files before removal";
+        let text = INTEGRATED.replace(
+            "The worktree was removed.",
+            &format!(
+                "The worktree was archived but not removed: {reason}. Remove it once the \
+                 cause is fixed."
+            ),
+        );
+        let (handle, pane) = open(cx, acceptance("completed", &text));
+        expand(cx, handle, &pane, "t1");
+        let (outcome, status, closed) = {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            (
+                vcx.debug_bounds("accept-outcome").expect("the outcome"),
+                vcx.debug_bounds("worktree-follow-up")
+                    .expect("the worktree"),
+                vcx.debug_bounds("card-note").expect("the note"),
+            )
+        };
+        assert!(
+            (status.center().y - outcome.center().y).abs() < outcome.size.height,
+            "on the outcome line"
+        );
+        assert!(status.origin.x > outcome.origin.x, "at its end");
+        assert!(closed.origin.y > outcome.origin.y, "the note under it");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // Its copy button (on hover) copies the message as shown and leaves
+        // it as it was.
+        vcx.simulate_mouse_move(closed.center(), None, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        let copy = vcx.debug_bounds("card-note-copy").expect("the copy button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(
+            copied.as_deref(),
+            Some(
+                "Not removed: the worktree has unpreserved working state: untracked 3 (a.txt, \
+                 b.txt, c.txt), ignored 1 (build.lock); commit, publish, or delete the listed \
+                 files before removal"
+            )
+        );
+        let still = vcx.debug_bounds("card-note").expect("the note");
+        assert_eq!(
+            still.size.height, closed.size.height,
+            "copy does not open it"
+        );
+        // The text opens it.
+        vcx.simulate_click(
+            gpui_kit::point(closed.origin.x + gpui_kit::px(40.), closed.center().y),
+            gpui_kit::Modifiers::none(),
+        );
+        let open = vcx.debug_bounds("card-note").expect("the note");
+        assert!(
+            open.size.height > closed.size.height,
+            "opens to its full text"
+        );
+    }
+
+    // A search or file list that found nothing says so, with an icon, where
+    // the results would be.
+    #[gpui_kit::test]
+    fn empty_results_say_nothing_was_found(cx: &mut gpui_kit::TestAppContext) {
+        for (title, kind, input, output) in [
+            (
+                "Search text",
+                "search",
+                json!({ "pattern": "no_such_name" }),
+                "(0 files, 0 matches)",
+            ),
+            (
+                "glob",
+                "search",
+                json!({ "pattern": "**/*.none" }),
+                "(0 matches)",
+            ),
+            (
+                "ls",
+                "search",
+                json!({ "path": "empty" }),
+                "/w/empty/\n(0 entries)",
+            ),
+        ] {
+            let view = with_call(title, kind, "completed", input, output);
+            let (handle, pane) = open(cx, view);
+            expand(cx, handle, &pane, "t1");
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(
+                vcx.debug_bounds("tool-card-t1").is_some(),
+                "{title}: a card"
+            );
+            assert!(
+                vcx.debug_bounds("empty-state").is_some(),
+                "{title}: says empty"
+            );
+        }
+    }
+
+    // A failed prompt: one card with the provider's words (no second red
+    // line), its raw error behind Details, copies with and without it, and
+    // Dismiss, which removes the card.
+    #[gpui_kit::test]
+    fn a_failed_prompt_is_a_card_with_its_details(cx: &mut gpui_kit::TestAppContext) {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        let prompt = vec![json!({ "type": "text", "text": "continue" })];
+        view.prompt_optimistic("c1", &prompt);
+        let raw = json!({ "code": -32010, "message": "Provider request failed", "data": {
+            "category": "provider", "kind": "rate_limited", "message": "Too many requests.",
+            "provider": "openai", "model": "gpt-x", "retryable": true } });
+        let failure = crate::session::failure::PromptFailure::of(
+            "Provider request failed",
+            Some(&raw),
+            prompt,
+        );
+        let summary = failure.summary();
+        view.record_failure("c1", failure);
+        view.prompt_failed("c1", &summary);
+        let (handle, _pane) = open(cx, view);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("prompt-failure").is_some(), "the card");
+        assert!(vcx.debug_bounds("failure-retry").is_some());
+        assert!(
+            vcx.debug_bounds("failure-details").is_none(),
+            "details closed"
+        );
+        let toggle = vcx.debug_bounds("failure-details-toggle").expect("Details");
+        vcx.simulate_click(toggle.center(), gpui_kit::Modifiers::none());
+        assert!(
+            vcx.debug_bounds("failure-details").is_some(),
+            "details open"
+        );
+        let copy = vcx
+            .debug_bounds("failure-copy-details")
+            .expect("copy with details");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx
+            .read_from_clipboard()
+            .and_then(|i| i.text())
+            .unwrap_or_default();
+        assert!(
+            copied.starts_with("Provider is rate limiting requests\nOpenAI: Too many requests.")
+        );
+        assert!(copied.contains("Technical details:") && copied.contains("-32010"));
+        let dismiss = vcx.debug_bounds("failure-dismiss").expect("Dismiss");
+        vcx.simulate_click(dismiss.center(), gpui_kit::Modifiers::none());
+        assert!(vcx.debug_bounds("prompt-failure").is_none(), "dismissed");
+    }
+
+    // The usual failure: the agent echoed the prompt, then the provider
+    // refused it. The card (with Retry) still shows, not the plain note.
+    #[gpui_kit::test]
+    fn a_prompt_failed_after_its_echo_has_its_card(cx: &mut gpui_kit::TestAppContext) {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        let prompt = vec![json!({ "type": "text", "text": "continue" })];
+        view.prompt_optimistic("c1", &prompt);
+        view.state_update(&json!({ "sessionId": "s", "state": "running", "runId": "r1" }));
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "m1",
+            "content": { "type": "text", "text": "continue" },
+            "_meta": { "querymt": { "client_prompt_id": "c1", "runId": "r1" } } }),
+        );
+        let raw = json!({ "code": -32010, "message": "Provider request failed", "data": {
+            "category": "provider", "kind": "rate_limited", "message": "Too many requests.",
+            "provider": "openai", "retryable": true } });
+        let failure = crate::session::failure::PromptFailure::of(
+            "Provider request failed",
+            Some(&raw),
+            prompt,
+        );
+        let summary = failure.summary();
+        view.record_failure("c1", failure);
+        view.prompt_failed("c1", &summary);
+        assert!(
+            view.items
+                .iter()
+                .any(|i| matches!(i.kind, crate::session::ItemKind::Failure { .. })),
+            "a failure row: {:?}",
+            view.items.iter().map(|i| &i.key).collect::<Vec<_>>()
+        );
+        let (handle, pane) = open(cx, view);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("prompt-failure").is_some(), "the card");
+        let retry = vcx.debug_bounds("failure-retry").expect("with Retry");
+        // Not connected (the test has no agent): Retry keeps the card and
+        // says why nothing was sent.
+        vcx.simulate_click(retry.center(), gpui_kit::Modifiers::none());
+        assert!(
+            vcx.debug_bounds("prompt-failure").is_some(),
+            "the card stays"
+        );
+        let notices: Vec<String> = vcx.update(|_, cx| {
+            pane.read(cx)
+                .view(cx)
+                .expect("a session")
+                .items
+                .iter()
+                .filter_map(|i| match &i.kind {
+                    crate::session::ItemKind::Notice { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        assert_eq!(notices, ["The agent is not connected."]);
+    }
+
+    fn asked() -> serde_json::Value {
+        json!({ "questions": [
+            { "header": "Deploy", "question": "Ship to staging first?", "options": [
+                { "label": "Staging", "description": "Run it there for a day." },
+                { "label": "Production", "description": "Go straight to users." },
+                { "label": "Wait", "description": "Hold the release." } ] },
+            { "header": "Notify", "question": "Who should hear about it?", "multiple": true,
+              "options": [ { "label": "Email", "description": "The release list." },
+                           { "label": "Chat", "description": "The team channel." } ] }
+        ]})
+    }
+
+    // A collapsed work group warns about what its rows warn about: a
+    // refused acceptance, not a declined question (both fail the call).
+    #[gpui_kit::test]
+    fn a_collapsed_group_counts_what_its_rows_warn_about(cx: &mut gpui_kit::TestAppContext) {
+        let mut declined = with_call(
+            "question",
+            "other",
+            "failed",
+            asked(),
+            "Error: Provider error: User declined question",
+        );
+        // A finished turn: its work group is collapsed.
+        declined.phase = "idle".into();
+        let (handle, _pane) = open(cx, declined);
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(
+                vcx.debug_bounds("work-attention").is_none(),
+                "a decline is no warning"
+            );
+        }
+        let mut refused = with_call(
+            "Run accept_delegation_result",
+            "edit",
+            "completed",
+            json!({ "delegation_id": "d1", "result_commit": "4f1c9e27d0" }),
+            "ACTION NEEDED: Conflict: the result overlaps edits already on the current \
+             branch in: src/index.rs. Nothing was changed.",
+        );
+        refused.phase = "idle".into();
+        let (handle, _pane) = open(cx, refused);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("work-attention").is_some(),
+            "a refusal warns"
+        );
+    }
+
+    // Answered questions: the row names the answers; the card shows each
+    // question with only its chosen answers, the rest on request.
+    #[gpui_kit::test]
+    fn answered_questions_show_what_was_chosen(cx: &mut gpui_kit::TestAppContext) {
+        let output = json!({ "answers": [
+            { "question": "Ship to staging first?", "answers": ["Staging"] },
+            { "question": "Who should hear about it?", "answers": ["Email", "Chat"] }
+        ]})
+        .to_string();
+        let view = with_call("question", "other", "completed", asked(), &output);
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("question-card").is_some());
+        assert!(vcx.debug_bounds("tool-args").is_none(), "no generic card");
+        assert!(vcx.debug_bounds("question-1").is_some());
+        assert!(
+            vcx.debug_bounds("question-option").is_none(),
+            "only the answers"
+        );
+        let all = vcx.debug_bounds("question-all").expect("Show all options");
+        vcx.simulate_click(all.center(), gpui_kit::Modifiers::none());
+        assert!(
+            vcx.debug_bounds("question-option").is_some(),
+            "the others, dimmed"
+        );
+    }
+
+    // A declined question is the user's choice: no warning, a quiet mark,
+    // and the questions without answers.
+    #[gpui_kit::test]
+    fn declined_questions_are_not_an_error(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "question",
+            "other",
+            "failed",
+            asked(),
+            "Error: Provider error: User declined question",
+        );
+        let (handle, pane) = open(cx, view);
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("tool-meta-t1").is_some(), "says declined");
+            assert!(
+                vcx.debug_bounds("tool-preview-t1").is_none(),
+                "no error line"
+            );
+        }
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("question-card").is_some());
+        assert!(vcx.debug_bounds("question-answer").is_none());
+        assert!(
+            vcx.debug_bounds("question-option").is_some(),
+            "the options asked"
+        );
+    }
+
+    // A delegation shows what it expects back under its objective, before
+    // "Show details"; the rest of the brief stays behind it.
+    #[gpui_kit::test]
+    fn a_delegation_shows_its_expected_output(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "delegate",
+            "other",
+            "completed",
+            json!({ "target_agent_id": "coder", "objective": "Add a cache",
+                "context": "The index is slow.", "expected_output": "A summary of the change." }),
+            "Delegation to agent 'coder' has been queued.",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let expected = vcx
+            .debug_bounds("delegate-expected")
+            .expect("the expected output");
+        let toggle = vcx.debug_bounds("delegate-toggle").expect("the details");
+        assert!(expected.origin.y < toggle.origin.y, "before Show details");
+    }
+
+    // An acceptance that integrated nothing says why under its row.
+    #[gpui_kit::test]
+    fn a_refused_acceptance_says_why(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(
+            cx,
+            acceptance(
+                "completed",
+                "ACTION NEEDED: Conflict: the result overlaps edits already on the current \
+                 branch in: src/index.rs. Nothing was changed. Resolve by delegating a new task.",
+            ),
+        );
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-preview-t1").is_some(), "the reason");
     }
 }

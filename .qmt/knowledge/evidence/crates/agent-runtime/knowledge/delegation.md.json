@@ -65,7 +65,7 @@
         "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:b0114ccca4fb0c7c043a8edd99222c4f9d0d2d58dc5f0a36db2fe58047cfcf92",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
-      "text": "sha256-v1:3b250a325cbd11dbf4b7e794f8a5233a6221d43bfd5e226b50ce0781580f5420"
+      "text": "sha256-v1:a2f4ae230e9d35468a5d2b3b7d42d25d0ff44f484ccef63bcfe9239da605d981"
     },
     "section:[\"Delegation lifecycle\",\"Pieces\"]": {
       "dependencies": {
