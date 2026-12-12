@@ -1,0 +1,7 @@
+[agent]
+provider = "codex"
+model = "gpt-5.6-luna"
+tools = ["read_tool", "edit", "write_file", "multiedit", "replace_symbol", "shell"]
+
+[agent.permissions]
+always_ask = ["edit", "write_file", "multiedit", "replace_symbol", "shell"]
