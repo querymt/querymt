@@ -181,7 +181,9 @@ Each task: write or adjust the plan TOML under `openspec/changes/restructure-gpu
 
 ## 7. Split `src/ui/session_view.rs`
 
-- [ ] 7.1 Confirm `git status` shows no uncommitted edits to `src/ui/session_view*`, `session_pane.rs` or `turn_diff.rs`, and rebase onto current `main`. Verify the gate passes before any move.
+- [x] 7.1 Confirm `git status` shows no uncommitted edits to `src/ui/session_view*`, `session_pane.rs` or `turn_diff.rs`, and rebase onto current `main`. Verify the gate passes before any move.
+  - `git status --short crates/querymt-gpui/src/ui` shows no change (only untracked files elsewhere in the repository, none under `src/ui/session_view*`, `session_pane.rs` or `turn_diff.rs`). `git rev-list --count HEAD..main` is 0 and the merge base is the tip of `main` (`8e647dfed`), so the branch is already on current `main` and there was nothing to rebase.
+  - The gate had passed at `70af400a6` (fmt, `cargo cl-gpui`, wasm check, `cargo t-gpui --no-fail-fast`: 1744 passed, 9 skipped); the commits since touch only docs, evidence and the spec.
 - [ ] 7.2 Save a `cargo nextest list -p querymt-gpui --bins` baseline, then move the shared test rigs into `session_view/test_support.rs` (`#[cfg(test)]`; pure move, `check`, gate). Verify the frame-cost and golden tests (`transcript_frame_cost`, `compact_frame_cost_stays_within_comfortable`) still pass.
 - [ ] 7.3 Move `RenderCtx` and `Density` into `render_ctx.rs`, and the transcript list machinery into `transcript.rs`, with their tests into `transcript/tests.rs` (design D10: tests are children of the module they test). Plan, move, `check`, gate with filter `test(/session_view::(render_ctx|transcript)|scroll/)`.
 - [ ] 7.4 Move tool rendering into `tools.rs` and work/reasoning rendering into `work.rs`, each with its tests as a child `tests.rs`. Plan, move, `check`, gate with filter `test(/session_view::(tools|work)|reasoning/)`.
