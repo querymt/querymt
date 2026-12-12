@@ -28,6 +28,8 @@ mod rpc;
 mod rpc_log;
 mod search;
 mod session;
+#[cfg(test)]
+mod source_budget_tests;
 mod store;
 mod telemetry;
 mod theme;

@@ -345,6 +345,10 @@ mod gpui_fixtures {
         batches
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub fn all() -> Vec<(&'static str, Batches)> {
         let tool = |id: &str, name: &str| {
             hev(

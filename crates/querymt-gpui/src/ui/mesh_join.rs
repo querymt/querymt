@@ -161,6 +161,10 @@ impl QmtApp {
         cx.notify();
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn render_join_dialog(
         &mut self,
         radii: Corners<Pixels>,

@@ -497,6 +497,10 @@ fn skeleton_rows() -> AnyElement {
 }
 
 impl QmtApp {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn render_sessions(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
         let query = self.session_query.read(cx).value().trim().to_lowercase();

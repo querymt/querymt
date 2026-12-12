@@ -437,6 +437,63 @@ over 1 KiB become `<name>.gz`), and `crates/agent/src/server.rs` sends them with
 `If-None-Match`). The `Content-Type` comes from the requested name, so the wasm stays
 `application/wasm`.
 
+## Restructuring large modules
+
+The OpenSpec change `restructure-gpui-large-modules` splits the oversized files
+(`src/store.rs`, `src/ui/session_view.rs`, `src/ui/model_picker.rs`, `src/ui/mesh_sharing.rs`,
+`src/ui/keys.rs`). Three things keep them split.
+
+**The tool.** `tools/restructure/` is a standalone package, `gpui-restructure`, with its own
+`[workspace]` table: it is not a member of the repository workspace, is ignored by hakari and
+plain `cargo build` at the root, and is never shipped. It needs the `rust-analyzer` rustup
+component. Run it from the repository root:
+
+```bash
+T=crates/querymt-gpui/tools/restructure/Cargo.toml
+cargo run --manifest-path $T -- index                                  # host index, about 5 minutes
+cargo run --manifest-path $T -- index --target wasm32-unknown-unknown  # code under cfg(wasm)
+cargo run --manifest-path $T -- report                                 # clusters, external reads, long functions
+cargo run --manifest-path $T -- report --plan-skeleton plan.toml       # draft move plan for src/store.rs
+cargo run --manifest-path $T -- move --plan plan.toml                  # cut items into their modules, fix visibility
+cargo run --manifest-path $T -- check --before a.scip --after b.scip --plan plan.toml
+cargo nextest run --manifest-path $T                                   # the tool's own tests
+```
+
+`move` cuts each planned item out of its file by syntax-tree range (docs, attributes and
+`#[cfg]` included), groups methods into one `impl` block per header, adds the `mod` lines and
+`use` re-exports, then loops `cargo check` (host and wasm) and applies rust-analyzer's
+`fix_visibility` assist over LSP for each private-access error, narrowed to `pub(super)`
+when the users sit below the same parent. Where the assist has no answer (method calls, and
+anything inside a macro call) it puts the visibility at the definition rustc names. It
+finishes with `cargo clippy --fix` for unused imports and `cargo fmt`. Review the plan
+first: `move` reads the newest indexes, which must match the sources.
+
+Indexes land in `target/gpui-restructure/<rev>[-dirty]-<target>.scip`, each with a
+`.uses.json` next to it (the line ranges of `use` items and the spans of visibility
+qualifiers, which `check` leaves out because SCIP has no import role and a move adds imports,
+re-exports and `pub(super)`). `check` refuses to compare
+indexes from different rust-analyzer builds, or from a build other than the one the plan
+records. It passes when every symbol and its reference count and enclosing definitions
+survive the move, for the host and for the wasm index. Reports count field references, writes
+included, because SCIP has no read/write role.
+
+**The lint.** `clippy::too_many_lines` is `warn` in `Cargo.toml` with
+`too-many-lines-threshold = 250` in `clippy.toml`; `cargo cl-gpui` runs it with
+`-D warnings`, over test functions too. A function that is still too long carries
+`#[expect(clippy::too_many_lines, reason = "split pending: restructure-gpui-large-modules")]`;
+`expect` fails when the function is fixed, so the list only shrinks. Do not add new ones.
+
+**The budget.** The `source_budget` test (`src/source_budget_tests.rs`, in `cargo t-gpui`)
+fails when a file has more than 2,000 production lines (whole test files and the bodies of
+inline `#[cfg(test)] mod name { .. }` blocks do not count), when a file in its exceptions
+table is over its ceiling or more than 500 lines below it (lower the ceiling, and drop the
+entry once the file is under budget), and when `impl AgentsStore` appears outside
+`src/store.rs` and `src/store/`. Never raise a ceiling: split the file.
+
+Move commits contain only moves and the `mod`, `use` and visibility edits the compiler asks
+for, and land as merge commits (never squashed) so that `git blame -C -C -M` and
+`.git-blame-ignore-revs` keep working.
+
 ## Changing behaviour: OpenSpec
 
 Non-trivial changes go through OpenSpec in the repository root (`openspec/`, skills

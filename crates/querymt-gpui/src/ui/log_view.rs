@@ -518,6 +518,10 @@ impl QmtApp {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn render_log_view(
         &mut self,
         radii: Corners<Pixels>,

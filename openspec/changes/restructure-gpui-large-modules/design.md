@@ -181,9 +181,32 @@ error's position and applies rust-analyzer's `fix_visibility` assist. That assis
 `pub(crate)`; the tool narrows it to `pub(super)` when every caller is under the same parent
 module (D6). `cargo clippy --fix` (unused imports only) and `cargo fmt` finish the step.
 
-**`extract_module`.** rust-analyzer's assist is used only where a cluster is one contiguous
-run of free items, and only if the spike (task 3.2) shows it gives the same result as the
-primary path. It is a convenience, not a requirement.
+**`extract_module`.** Not used (spike, task 3.2). On a contiguous run of two free items,
+rust-analyzer 1.100.1's "Extract Module" kept the docs and attributes, but produced an inline
+`mod modname { .. }` placeholder in the same file (a second assist is needed to make it a
+file), bumped every item to `pub(crate)` instead of `pub(super)`, and added no `use` or
+re-export in the parent, so the callers no longer resolved. The syntax-tree mover does the
+same job for contiguous and non-contiguous runs alike.
+
+**What the spike on `store/requests` changed in the design** (verified on a throwaway
+worktree; plan in `plans/store-requests.toml`):
+
+- `fix_visibility` has no answer for method calls (E0624) and for anything inside a macro
+  call (`println!`, `format!`), and it handles fields (E0616, E0451). Where it has none,
+  the tool puts the visibility at the definition rustc names in its `defined here` span,
+  narrowed the same way.
+- The mover itself bumps the visibility of moved top-level items (`pub(super)`, or
+  `pub(in super::super)` for a module two levels down) and re-exports them from the parent
+  with their original visibility, so no E0603 is left for the assist.
+- Re-exports the parent no longer uses outside tests are removed, and those that only tests
+  use get `#[cfg(test)]` (rustc's unused-import warnings, host and wasm, decide; `cargo
+  clippy --fix` did not remove them).
+- Plans carry a `source` (the module of the file) so that tests planned from an inline
+  module map to `<module>/tests/..`.
+- `check` also leaves out visibility qualifiers and `impl` headers (a split `impl` block adds
+  a header naming the type again), compares impl-block symbols (`impl#[T]`) without their
+  module path, and maps items defined inside a moved item and derived impls with the moved
+  type.
 
 **Pinned analyzer.** All indexes for one comparison must come from the same rust-analyzer
 build. `index` records the version from the SCIP metadata (`tool_info`), and `check` refuses

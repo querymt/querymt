@@ -843,6 +843,10 @@ impl QmtApp {
 
     // ---- page ---------------------------------------------------------------
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn render_start(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
         let cwd = self.cwd.read(cx).value().to_string();

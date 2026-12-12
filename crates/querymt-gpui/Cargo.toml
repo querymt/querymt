@@ -11,6 +11,11 @@ publish = false
 # `workspace = true` once the crate is clean.
 [lints]
 
+# Function length is a guardrail of `restructure-gpui-large-modules` (design D12);
+# threshold in clippy.toml. Remaining offenders carry an `#[expect]` with a reason.
+[lints.clippy]
+too_many_lines = "warn"
+
 [[bin]]
 name = "querymt-gpui"
 path = "src/main.rs"

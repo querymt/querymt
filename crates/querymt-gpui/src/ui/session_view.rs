@@ -2710,6 +2710,10 @@ fn tool_card_frame(p: &Palette) -> Div {
         .bg(p.bg)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "split pending: restructure-gpui-large-modules"
+)]
 fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let hover = p.card_hover.opacity(0.55);
@@ -3705,6 +3709,10 @@ fn render_user_attachment(key: &str, ix: usize, a: &UserAttachment, rc: &RenderC
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "split pending: restructure-gpui-large-modules"
+)]
 fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     // Response actions appear once the turn has settled, like the desktop app.
@@ -5323,6 +5331,10 @@ impl SessionPane {
     /// What the open session contributes to the title bar: `(title, actions)`.
     /// Title is the centred group (back, status, title); the actions (details,
     /// menu, refresh) sit where the global connection status used to be.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn session_chrome(
         &self,
         p: &Palette,
@@ -6526,6 +6538,10 @@ impl SessionPane {
 
     // ---- page ---------------------------------------------------------------
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn render_session(
         &mut self,
         window: &mut Window,

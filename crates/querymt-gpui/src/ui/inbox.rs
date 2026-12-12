@@ -792,6 +792,10 @@ impl RequestCards {
     /// page, the pane's own in the quick panel. `page`: the Inbox page
     /// (collapsible, session line, Open session); otherwise the compact card in
     /// the session view.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn request_card(
         &mut self,
         key: &str,

@@ -2023,6 +2023,10 @@ impl QmtApp {
     /// One shared provider: its name, which models, its limit, and the
     /// limits of single models underneath.
     #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     fn provider_row(
         &mut self,
         agent: &str,

@@ -1,0 +1,2 @@
+# Function length guardrail (restructure-gpui-large-modules, design D12).
+too-many-lines-threshold = 250

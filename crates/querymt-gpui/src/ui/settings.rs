@@ -1346,6 +1346,10 @@ impl QmtApp {
 
     /// Provider sign-in and API keys; `list_only` (setup) leaves out the
     /// overview and maintenance.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub(super) fn settings_providers(
         &self,
         list_only: bool,

@@ -424,6 +424,10 @@ impl QmtApp {
         (self.page, self.palette_open)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "split pending: restructure-gpui-large-modules"
+    )]
     pub fn new(store: Entity<AgentsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cwd_value = store.read(cx).prefs.cwd.clone();
         let cwd = cx.new(|cx| {
