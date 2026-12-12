@@ -1213,3 +1213,6 @@ pub(super) fn render_compaction(item: &Item, c: &Compaction, rc: &RenderCtx) -> 
         .children(summary)
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;
