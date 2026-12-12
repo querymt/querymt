@@ -161,7 +161,7 @@ fn service(h: &TestHarness) -> Arc<crate::worktree::WorkspaceService> {
         .clone()
 }
 
-async fn workspace_of(h: &TestHarness, delegation_id: &str) -> WorkspaceRecord {
+pub(super) async fn workspace_of(h: &TestHarness, delegation_id: &str) -> WorkspaceRecord {
     service(h)
         .registry()
         .get_workspace_by_delegation(delegation_id)
@@ -178,7 +178,7 @@ async fn worktrees(h: &TestHarness) -> Vec<WorkspaceRecord> {
         .expect("list workspaces")
 }
 
-fn owner(record: &WorkspaceRecord) -> String {
+pub(super) fn owner(record: &WorkspaceRecord) -> String {
     record
         .ownership
         .owner_session_id
@@ -202,7 +202,7 @@ async fn result_commits(h: &TestHarness, record: &WorkspaceRecord) -> Vec<String
 }
 
 /// The coder delegation of the standard scenario: D1 completed in worktree W.
-async fn coder_done(h: &TestHarness) -> (Delegation, WorkspaceRecord) {
+pub(super) async fn coder_done(h: &TestHarness) -> (Delegation, WorkspaceRecord) {
     let (d1, terminal) = delegate(h, "agent", DelegationIsolation::Isolated, None).await;
     terminal.completed();
     let w = workspace_of(h, &d1.public_id).await;

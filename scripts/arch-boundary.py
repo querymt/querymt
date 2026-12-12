@@ -146,7 +146,7 @@ ALLOWED = {
     "kernel": {"config"},
     "config": set(),
     "testkit": {"kernel", "config"},
-    "delegation": {"kernel", "config", "worktree"},
+    "delegation": {"kernel", "config"},
     "dotagents": {"kernel", "config", "delegation", "skills"},
     "root": None,  # the composition root may use every package
 }

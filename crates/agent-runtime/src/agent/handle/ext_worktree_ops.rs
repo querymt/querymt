@@ -613,27 +613,14 @@ impl HandoffHost for LocalAgentHandle {
         summary_seeded: bool,
         slash_command: Option<&querymt_agent_core::events::SlashCommandRecord>,
     ) -> Option<i64> {
-        let config = self.hosting_config(previous).await?;
-        let event = config
-            .emit_event_persisted(
-                previous,
-                querymt_agent_core::events::AgentEventKind::WorktreeOwnershipTransferred {
-                    slash_command: slash_command.cloned(),
-                    workspace_id: workspace_id.to_string(),
-                    successor_session_id: successor.to_string(),
-                    summary_seeded,
-                },
-            )
-            .await;
-        // No actor remains to retire the previous owner's stream.
-        config.event_sink.retire_session_stream(previous).await;
-        match event {
-            Ok(event) => Some(event.session_seq),
-            Err(err) => {
-                tracing::warn!(previous, error = %err, "failed to record handoff announcement");
-                None
-            }
-        }
+        self.announce_ownership_transfer(
+            previous,
+            workspace_id,
+            successor,
+            summary_seeded,
+            slash_command,
+        )
+        .await
     }
 
     async fn discard_successor(&self, successor: &str) {
@@ -843,19 +830,6 @@ impl LocalAgentHandle {
         self.session_materializer
             .discard_pending_handoff_successor(successor)
             .await;
-    }
-
-    /// Config of the runtime hosting `session_id`. Each profile runtime owns
-    /// its own event sink, so session events must go through this one.
-    /// `None` (logged) when the runtime cannot be resolved.
-    pub(crate) async fn hosting_config(&self, session_id: &str) -> Option<Arc<AgentConfig>> {
-        match self.session_host(session_id).await {
-            Ok(host) => Some(host.handle().config.clone()),
-            Err(err) => {
-                tracing::warn!(session_id, error = %err, "worktree: runtime lookup failed");
-                None
-            }
-        }
     }
 
     /// Preconditions for recovering a handoff successor whose previous owner

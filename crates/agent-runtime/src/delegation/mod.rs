@@ -22,6 +22,8 @@ pub use querymt_agent_core::delegation::roster::AgentInfo;
 pub use root::{RootParts, build_root, delegation_enabled};
 pub use summarizer::DelegationSummarizer;
 
+#[cfg(test)]
+mod handoff_announcement_tests;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
 pub(crate) mod handoff_tests;

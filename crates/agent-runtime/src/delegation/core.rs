@@ -3189,9 +3189,8 @@ async fn spawn_workspace_session(
                     if let Some(previous) = previous {
                         // Best effort, like `/worktree handoff`. A delegation
                         // is not a command the session typed.
-                        use crate::worktree::HandoffHost as _;
                         delegator
-                            .announce_handoff(
+                            .announce_ownership_transfer(
                                 &previous,
                                 binding.record.id.as_str(),
                                 &session_id,
