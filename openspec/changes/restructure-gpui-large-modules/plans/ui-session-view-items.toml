@@ -1,0 +1,7 @@
+# Move plan for design D10, task 7.75. Generated from the SCIP symbols; reviewed by hand.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "ui/session_view"
+
+[[module]]
+path = "ui/session_view/items"
+items = ["ui/session_view/turn_group().", "ui/session_view/turn_actions().", "ui/session_view/render_user_attachment().", "ui/session_view/render_item().", "ui/session_view/prose().", "ui/session_view/agent_message().", "ui/session_view/row_frame().", "ui/session_view/turn_actions_of().", "ui/session_view/render_command().", "ui/session_view/render_compaction().", "ui/session_view/render_failure().", "ui/session_view/front_matter_key().", "ui/session_view/expansion_key().", "ui/session_view/render_expansion().", "ui/session_view/render_front_matter().", "ui/session_view/toggle_expanded().", "ui/session_view/fenced().", "ui/session_view/copied_badge().", "ui/session_view/copy_tooltip()."]

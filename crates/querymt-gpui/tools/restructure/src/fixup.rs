@@ -357,6 +357,29 @@ impl Lsp {
 }
 
 /// A one-based (line, column in chars) position to an LSP UTF-16 column.
+/// Length (in columns) of a visibility already written at `pos` (`pub(super) `,
+/// `pub(crate) `, `pub `), so a fix replaces it instead of stacking a second one.
+fn written_visibility(text: &str, pos: (u32, u32)) -> u32 {
+    let line = text.lines().nth(pos.0 as usize).unwrap_or("");
+    let rest: String = line.chars().skip(pos.1 as usize).collect();
+    if !rest.starts_with("pub") {
+        return 0;
+    }
+    let after = &rest[3..];
+    let len = if after.starts_with('(') {
+        match after.find(')') {
+            Some(close) => 3 + close + 1,
+            None => return 0,
+        }
+    } else if after.starts_with(' ') {
+        3
+    } else {
+        return 0;
+    };
+    let trailing = rest[len..].chars().take_while(|c| *c == ' ').count();
+    (len + trailing) as u32
+}
+
 fn utf16_col(text: &str, pos: (u32, u32)) -> u32 {
     let line = text.lines().nth(pos.0 as usize - 1).unwrap_or("");
     line.chars().take(pos.1 as usize - 1).map(|c| c.len_utf16() as u32).sum()
@@ -481,7 +504,8 @@ pub fn fix_visibility(env: &Env, targets: &[Option<&str>], max_rounds: usize) ->
                         let at = (line - 1, utf16_col(&text, (*line, *col)));
                         let new_text = narrow("pub(crate) ", &err.file, def_file);
                         eprintln!("fallback: {new_text}at {def_file}:{line}:{col}");
-                        let edit = FileEdit { path: path.clone(), start: at, end: at, new_text };
+                        let end = (at.0, at.1 + written_visibility(&text, at));
+                        let edit = FileEdit { path: path.clone(), start: at, end, new_text };
                         match edits_by_file.iter_mut().find(|(p, _)| *p == path) {
                             Some((_, v)) => v.push(edit),
                             None => edits_by_file.push((path, vec![edit])),
@@ -498,7 +522,8 @@ pub fn fix_visibility(env: &Env, targets: &[Option<&str>], max_rounds: usize) ->
                                         let at = (line - 1, utf16_col(&text, (*line, *col)));
                                         let new_text = narrow("pub(crate) ", &err.file, &def_file);
                                         eprintln!("fallback: {new_text}at {def_file}:{line}:{col} (field)");
-                                        let edit = FileEdit { path: path.clone(), start: at, end: at, new_text };
+                                        let end = (at.0, at.1 + written_visibility(&text, at));
+                                        let edit = FileEdit { path: path.clone(), start: at, end, new_text };
                                         match edits_by_file.iter_mut().find(|(p, _)| *p == path) {
                                             Some((_, v)) => v.push(edit),
                                             None => edits_by_file.push((path.clone(), vec![edit])),
@@ -759,6 +784,16 @@ pub fn finish(env: &Env) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::written_visibility;
+
+    #[test]
+    fn a_written_visibility_is_measured_so_a_fix_replaces_it() {
+        let text = "impl A {\n    pub(super) fn f() {}\n    pub fn g() {}\n    fn h() {}\n}\n";
+        assert_eq!(written_visibility(text, (1, 4)), "pub(super) ".len() as u32);
+        assert_eq!(written_visibility(text, (2, 4)), "pub ".len() as u32);
+        assert_eq!(written_visibility(text, (3, 4)), 0);
+    }
+
     use super::*;
 
     #[test]
