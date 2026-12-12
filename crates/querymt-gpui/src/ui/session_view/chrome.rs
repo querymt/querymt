@@ -506,50 +506,16 @@ impl SessionPane {
             .into_any_element()
     }
 
-    /// What the open session contributes to the title bar: `(title, actions)`.
-    /// Title is the centred group (back, status, title); the actions (details,
-    /// menu, refresh) sit where the global connection status used to be.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
-    )]
-    pub(crate) fn session_chrome(
+    /// The centred title group: back, status dot, workspace, title, session ID.
+    fn title_group(
         &self,
+        view: &SessionView,
+        title: String,
+        (status_label, status_color): (&'static str, Hsla),
+        running: bool,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Vec<AnyElement>)> {
-        let (view, summary, plan) = {
-            let store = self.store.read(cx);
-            let session = self.view(cx)?;
-            let view = session.shallow();
-            let summary = store
-                .session_summary(&view.agent_id, &view.session_id)
-                .cloned();
-            (view, summary, session.plan.clone())
-        };
-        let summary = summary.as_ref();
-        let running = view.running();
-        // A delegated session opened before the list knew it has no title
-        // yet; take the list's once it refreshes.
-        let title = if !view.title.trim().is_empty() {
-            view.title.clone()
-        } else if self.view(cx)?.effective_title() == Some(None) {
-            "Untitled session".to_string()
-        } else {
-            summary.map_or_else(|| "Untitled session".to_string(), |s| s.display_title())
-        };
-        let (status_label, status_color) = if view.loading {
-            ("Loading", p.status_muted)
-        } else if view.error.is_some() {
-            ("Failed", p.danger)
-        } else if running {
-            ("Working", p.running)
-        } else {
-            ("Ready", p.success)
-        };
-        let usage = self.context_usage(cx);
-        let (agent_id, session_id) = (view.agent_id.clone(), view.session_id.clone());
-
+    ) -> AnyElement {
         let back = kit::title_icon_button(
             "session-back",
             IconName::ArrowLeft,
@@ -623,7 +589,7 @@ impl SessionPane {
                     this.flash_copied(COPIED_TITLE_ID.into(), cx);
                 }))
         };
-        let title = h_flex()
+        h_flex()
             .gap_1p5()
             .min_w_0()
             .child(back)
@@ -657,66 +623,43 @@ impl SessionPane {
                     .child(title),
             )
             .child(id_button)
-            .into_any_element();
+            .into_any_element()
+    }
 
-        let details_trigger = {
-            kit::title_chip("session-details", p)
-                .when(self.details_open, |el| el.bg(p.card))
-                .when(!self.details_open, |el| {
-                    el.tooltip(move |window, cx| {
-                        let text = match usage {
-                            Some((used, size)) => {
-                                format!("Session details\n{}", kit::context_tip(used, size))
-                            }
-                            None => "Session details".to_string(),
-                        };
-                        kit::wrap_tip(text).build(window, cx)
-                    })
-                })
-                .child(
-                    usage
-                        .and_then(|(used, size)| kit::context_ring(used, size, p))
-                        .map_or_else(
-                            || {
-                                kit::icon(IconName::Info, kit::TITLE_ICON, p.muted)
-                                    .into_any_element()
-                            },
-                            IntoElement::into_any_element,
-                        ),
-                )
-                .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
-                    if this.dismissed.closed_by("session-details", ev) {
-                        return;
-                    }
-                    this.details_open = !this.details_open;
-                    this.menu_open = false;
-                    this.plan_open = false;
-                    cx.notify();
-                }))
-        };
-        // Usage widget, ported from the desktop app's `SessionUsageBar`: context
-        // meter, latest-request / session-total token rings, cost, active time.
-        let details_panel = (self.details_open && self.density.has_panels()).then(|| {
-            let mono_font = kit::mono_family(cx);
-            let mono = move |el: Div| el.font_family(mono_font.clone());
-            let section_rule = || kit::divider(p).bg(p.border.opacity(0.6));
-
-            // ---- worktree (desktop details list: branch, checkout, baseline, state)
-            let worktree = summary.and_then(|s| s.worktree.clone()).map(|w| {
-                let row = |id: &'static str, label: &'static str, value: AnyElement| {
-                    h_flex()
-                        .id(id)
-                        .gap_3()
-                        .py_0p5()
-                        .text_xs()
-                        .child(div().flex_none().text_color(p.muted).child(label))
-                        .child(h_flex().flex_1().min_w_0().justify_end().child(value))
-                };
-                let text = |s: String, color: Hsla| {
-                    mono(div()).min_w_0().truncate().text_color(color).child(s).into_any_element()
-                };
-                let usable = w.lifecycle.as_deref().is_none_or(|l| l == "ready");
-                let checkout = w.checkout_path.clone().filter(|c| !c.is_empty()).map(|path| {
+    /// The worktree rows of the details panel: branch, checkout (click to copy),
+    /// baseline, state and hand-off.
+    fn worktree_details(
+        &self,
+        summary: Option<&crate::ui::SessionSummary>,
+        mono_font: &SharedString,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let mono = |el: Div| el.font_family(mono_font.clone());
+        summary.and_then(|s| s.worktree.clone()).map(|w| {
+            let row = |id: &'static str, label: &'static str, value: AnyElement| {
+                h_flex()
+                    .id(id)
+                    .gap_3()
+                    .py_0p5()
+                    .text_xs()
+                    .child(div().flex_none().text_color(p.muted).child(label))
+                    .child(h_flex().flex_1().min_w_0().justify_end().child(value))
+            };
+            let text = |s: String, color: Hsla| {
+                mono(div())
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color)
+                    .child(s)
+                    .into_any_element()
+            };
+            let usable = w.lifecycle.as_deref().is_none_or(|l| l == "ready");
+            let checkout = w
+                .checkout_path
+                .clone()
+                .filter(|c| !c.is_empty())
+                .map(|path| {
                     let done = self.copied.as_deref() == Some(COPIED_DETAILS_CHECKOUT);
                     let (hover, tip) = (p.card_hover, path.clone());
                     h_flex()
@@ -730,12 +673,20 @@ impl SessionPane {
                         .hover(move |s| s.bg(hover))
                         .child(text(path.clone(), p.text))
                         .child(kit::icon(
-                            if done { IconName::Check } else { IconName::Copy },
+                            if done {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            },
                             12.,
                             if done { p.success } else { p.dim },
                         ))
                         .tooltip(move |window, cx| {
-                            let tip = if done { "Copied".to_string() } else { format!("Copy checkout path\n{tip}") };
+                            let tip = if done {
+                                "Copied".to_string()
+                            } else {
+                                format!("Copy checkout path\n{tip}")
+                            };
                             kit::wrap_tip(tip).build(window, cx)
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -744,28 +695,57 @@ impl SessionPane {
                         }))
                         .into_any_element()
                 });
-                v_flex()
-                    .gap_0p5()
-                    .child(row(
-                        "wt-branch",
-                        "Worktree branch",
-                        text(w.branch.clone().unwrap_or_else(|| "Unknown".into()), p.text),
+            v_flex()
+                .gap_0p5()
+                .child(row(
+                    "wt-branch",
+                    "Worktree branch",
+                    text(w.branch.clone().unwrap_or_else(|| "Unknown".into()), p.text),
+                ))
+                .children(checkout.map(|c| row("wt-checkout", "Checkout", c)))
+                .children(
+                    w.baseline_mode
+                        .clone()
+                        .map(|b| row("wt-baseline", "Baseline", text(b.replace('_', " "), p.text))),
+                )
+                .children(w.lifecycle.clone().map(|l| {
+                    row(
+                        "wt-state",
+                        "Worktree state",
+                        text(l, if usable { p.text } else { p.warn }),
+                    )
+                }))
+                .when(w.handed_off_to.is_some(), |el| {
+                    el.child(row(
+                        "wt-handed-off",
+                        "Handed off",
+                        text("Yes".into(), p.text),
                     ))
-                    .children(checkout.map(|c| row("wt-checkout", "Checkout", c)))
-                    .children(w.baseline_mode.clone().map(|b| {
-                        row("wt-baseline", "Baseline", text(b.replace('_', " "), p.text))
-                    }))
-                    .children(w.lifecycle.clone().map(|l| {
-                        row(
-                            "wt-state",
-                            "Worktree state",
-                            text(l, if usable { p.text } else { p.warn }),
-                        )
-                    }))
-                    .when(w.handed_off_to.is_some(), |el| {
-                        el.child(row("wt-handed-off", "Handed off", text("Yes".into(), p.text)))
-                    })
-            });
+                })
+        })
+    }
+
+    /// The usage panel under the details button, ported from the desktop
+    /// app's `SessionUsageBar`: context meter, token rings, cost, active time.
+    fn details_panel(
+        &self,
+        view: &SessionView,
+        summary: Option<&crate::ui::SessionSummary>,
+        usage: Option<(u64, u64)>,
+        (status_label, status_color): (&'static str, Hsla),
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        (self.details_open && self.density.has_panels()).then(|| {
+            let mono_font = kit::mono_family(cx);
+            let mono = {
+                let font = mono_font.clone();
+                move |el: Div| el.font_family(font.clone())
+            };
+            let section_rule = || kit::divider(p).bg(p.border.opacity(0.6));
+
+            // ---- worktree (desktop details list: branch, checkout, baseline, state)
+            let worktree = self.worktree_details(summary, &mono_font, p, cx);
 
             // ---- context
             let context = usage.map(|(used, size)| {
@@ -942,26 +922,20 @@ impl SessionPane {
                 .when(!cost_rows.is_empty(), |el| el.child(section_rule()).children(cost_rows))
                 .child(section_rule())
                 .child(line("usage-active-row".into(), "Active".into(), active_value, "Time spent actively processing prompts".into()))
-        });
+        })
+    }
 
-        let menu_trigger = kit::title_icon_button(
-            "session-menu",
-            IconName::EllipsisVertical,
-            "Session actions",
-            p,
-        )
-        .debug_selector(|| "header-session-menu".into())
-        .when(self.menu_open, |el| el.bg(p.card))
-        .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
-            if this.dismissed.closed_by("session-menu", ev) {
-                return;
-            }
-            this.menu_open = !this.menu_open;
-            this.details_open = false;
-            this.plan_open = false;
-            cx.notify();
-        }));
-        let menu_panel = self.menu_open.then(|| {
+    /// The actions menu under the title bar's ellipsis: pin, resolve, archive,
+    /// worktree actions, copy items and, in developer mode, debug events.
+    fn menu_panel(
+        &self,
+        view: &SessionView,
+        summary: Option<&crate::ui::SessionSummary>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let (agent_id, session_id) = (view.agent_id.clone(), view.session_id.clone());
+        self.menu_open.then(|| {
             let (can_create_worktree, can_handoff_worktree, developer) = {
                 let store = self.store.read(cx);
                 let skey = SessionKey::new(&agent_id, &session_id);
@@ -1143,10 +1117,17 @@ impl SessionPane {
                             })),
                     )
                 })
-        });
+        })
+    }
 
-        // Plan: icon + `done/total`, items in a popover.
-        let plan_el = crate::session::PlanDigest::from_entries(&plan).map(|digest| {
+    /// The plan control: icon and `done/total`, its items in a popover.
+    fn plan_control(
+        &self,
+        plan: &[crate::session::PlanEntry],
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        crate::session::PlanDigest::from_entries(plan).map(|digest| {
             let (done, total) = (digest.done, digest.total);
             let open = self.plan_open;
             let current = digest.current().map(|e| e.content.clone());
@@ -1267,7 +1248,107 @@ impl SessionPane {
                 .child(trigger)
                 .children(panel.map(|p| deferred(p).with_priority(1)))
                 .into_any_element()
-        });
+        })
+    }
+
+    /// What the open session contributes to the title bar: `(title, actions)`.
+    /// Title is the centred group (back, status, title); the actions (details,
+    /// menu, refresh) sit where the global connection status used to be.
+    pub(crate) fn session_chrome(
+        &self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, Vec<AnyElement>)> {
+        let (view, summary, plan) = {
+            let store = self.store.read(cx);
+            let session = self.view(cx)?;
+            let view = session.shallow();
+            let summary = store
+                .session_summary(&view.agent_id, &view.session_id)
+                .cloned();
+            (view, summary, session.plan.clone())
+        };
+        let summary = summary.as_ref();
+        let running = view.running();
+        // A delegated session opened before the list knew it has no title
+        // yet; take the list's once it refreshes.
+        let title = if !view.title.trim().is_empty() {
+            view.title.clone()
+        } else if self.view(cx)?.effective_title() == Some(None) {
+            "Untitled session".to_string()
+        } else {
+            summary.map_or_else(|| "Untitled session".to_string(), |s| s.display_title())
+        };
+        let (status_label, status_color) = if view.loading {
+            ("Loading", p.status_muted)
+        } else if view.error.is_some() {
+            ("Failed", p.danger)
+        } else if running {
+            ("Working", p.running)
+        } else {
+            ("Ready", p.success)
+        };
+        let usage = self.context_usage(cx);
+        let title = self.title_group(&view, title, (status_label, status_color), running, p, cx);
+
+        let details_trigger = {
+            kit::title_chip("session-details", p)
+                .when(self.details_open, |el| el.bg(p.card))
+                .when(!self.details_open, |el| {
+                    el.tooltip(move |window, cx| {
+                        let text = match usage {
+                            Some((used, size)) => {
+                                format!("Session details\n{}", kit::context_tip(used, size))
+                            }
+                            None => "Session details".to_string(),
+                        };
+                        kit::wrap_tip(text).build(window, cx)
+                    })
+                })
+                .child(
+                    usage
+                        .and_then(|(used, size)| kit::context_ring(used, size, p))
+                        .map_or_else(
+                            || {
+                                kit::icon(IconName::Info, kit::TITLE_ICON, p.muted)
+                                    .into_any_element()
+                            },
+                            IntoElement::into_any_element,
+                        ),
+                )
+                .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                    if this.dismissed.closed_by("session-details", ev) {
+                        return;
+                    }
+                    this.details_open = !this.details_open;
+                    this.menu_open = false;
+                    this.plan_open = false;
+                    cx.notify();
+                }))
+        };
+        let details_panel =
+            self.details_panel(&view, summary, usage, (status_label, status_color), p, cx);
+
+        let menu_trigger = kit::title_icon_button(
+            "session-menu",
+            IconName::EllipsisVertical,
+            "Session actions",
+            p,
+        )
+        .debug_selector(|| "header-session-menu".into())
+        .when(self.menu_open, |el| el.bg(p.card))
+        .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+            if this.dismissed.closed_by("session-menu", ev) {
+                return;
+            }
+            this.menu_open = !this.menu_open;
+            this.details_open = false;
+            this.plan_open = false;
+            cx.notify();
+        }));
+        let menu_panel = self.menu_panel(&view, summary, p, cx);
+
+        let plan_el = self.plan_control(&plan, p, cx);
 
         // The context ring and the details panel are the main window's.
         let details = self.density.has_panels().then(|| {
