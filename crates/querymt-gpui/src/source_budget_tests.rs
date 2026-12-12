@@ -32,7 +32,6 @@ const EXCEPTIONS: &[(&str, usize)] = &[
     ("src/quick/panel.rs", 4_214),
     ("src/ui/automations.rs", 2_684),
     ("src/ui/kit.rs", 2_598),
-    ("src/ui/mesh_sharing.rs", 3_771),
     ("src/ui/session_view/tool_cards.rs", 3_151),
     ("src/ui/session_view.rs", 7_908),
     ("src/ui/settings.rs", 2_937),

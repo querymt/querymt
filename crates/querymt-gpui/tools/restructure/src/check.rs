@@ -321,7 +321,8 @@ pub fn check(before: &Side, after: &Side, plan: &Plan) -> Result<Vec<String>> {
         if image.contains_key(sym) {
             continue;
         }
-        let ok = split_local_crate(sym, &package).is_some_and(|(_, d)| d.ends_with('/') && created.contains(d));
+        let ok = split_local_crate(sym, &package)
+            .is_some_and(|(_, d)| (d.ends_with('/') && created.contains(d)) || allowed.contains(d));
         if !ok {
             problems.push(format!("new symbol after the move: {sym}"));
         }
