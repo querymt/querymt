@@ -17,11 +17,18 @@ Run on 2026-12-12. See `probe.sh` and `target/qmacp-demos/probe/` for the checks
 
 The QueryMT column is from the isolated retest in
 `target/qmacp-demos/qmt-local/probe/` using `codex/gpt-5.6-luna` and the Codex
-WASM provider built from this checkout. The default downloaded provider
-failed to initialize (`missing field api_key`); its prompt timed out while
-QueryMT retried. The other columns are from the four-agent run after the
-owner logged in to Claude and Codex. Both pinned npm adapters worked with
-those logins. OpenCode used the host's 2.5.0 package without a login.
+WASM provider built from this checkout. At the time, the cached Codex 0.6.0
+plugin failed to initialize (`missing field api_key`). After the operator
+refreshed the cache to Codex 1.0.0, the private demo recheck with neither
+`QMTCODE_BIN` nor a provider override reached ACP but its prompt failed with
+`-32010` (`No credentials found for provider 'codex'`). The default `qmtcode`
+example build does not enable OAuth or the keyring backends, so that recheck
+could not verify inference with the refreshed plugin. The live demo kept the
+known working OAuth-enabled binary and local plugin wrapper for that run.
+With the OAuth/keyring-enabled build from `setup.sh`, the standard registry
+and included profile passed QueryMT checks 1 and 2 without a binary or
+provider override. The pinned Claude and Codex adapters worked after login;
+OpenCode 2.5.0 worked without a login.
 
 - QueryMT reached idle; other agents returned from the prompt RPC. All four
   reported usage for check 2.

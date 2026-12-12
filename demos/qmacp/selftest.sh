@@ -31,6 +31,7 @@ while IFS= read -r -d '' script; do
     fi
 done < <(find "$DEMO_ROOT" -name '*.sh' -type f -print0)
 bash "$DEMO_ROOT/03-firewall/policy.test.sh"
+node --test "$DEMO_ROOT/04-wireshark/tape2script.test.mjs"
 
 "$DEMO_ROOT/fixture.sh" "$LAB/fixture-a"
 "$DEMO_ROOT/fixture.sh" "$LAB/fixture-b"
