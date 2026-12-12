@@ -446,10 +446,31 @@ pub fn apply(crate_dir: &Path, plan: &Plan, indexes: &[&Index]) -> Result<Vec<Pa
         let content = if target.exists() {
             let old = std::fs::read_to_string(&target)?;
             let mut out = old.clone();
-            if !old.contains(&glob) {
+            // (a top-level line: an inner module's own `use super::*;` is not it)
+            if !old.lines().any(|l| l == glob) {
                 out = insert_glob_import(&old, &glob);
             }
-            format!("{}\n\n{body}", out.trim_end())
+            // Items of an inline module (`tests`) join the module of the same
+            // name that the file already has, instead of declaring it twice.
+            let mut rest: Vec<String> = Vec::new();
+            for block in &blocks[mi] {
+                match block {
+                    Block::InModule { header, uses, items } if !self_bodies.contains_key(&mi) => {
+                        match merge_in_module(&out, header, uses, items) {
+                            Some(merged) => out = merged,
+                            None => rest.push(block.render()),
+                        }
+                    }
+                    _ if self_bodies.contains_key(&mi) => {}
+                    _ => rest.push(block.render()),
+                }
+            }
+            let body = if self_bodies.contains_key(&mi) { body } else if rest.is_empty() { String::new() } else { rest.join("\n\n") + "\n" };
+            if body.is_empty() {
+                format!("{}\n", out.trim_end())
+            } else {
+                format!("{}\n\n{body}", out.trim_end())
+            }
         } else if self_bodies.contains_key(&mi) {
             body
         } else {
@@ -476,6 +497,36 @@ pub fn apply(crate_dir: &Path, plan: &Plan, indexes: &[&Index]) -> Result<Vec<Pa
         written.push(inter.strip_prefix(crate_dir)?.to_path_buf());
     }
     Ok(written)
+}
+
+/// Add `items` (and the `uses` it lacks) to the inline module `header` of
+/// `text` declares, when the file has one. `header` is the module's attributes
+/// and `mod name`.
+fn merge_in_module(text: &str, header: &str, uses: &[String], items: &[String]) -> Option<String> {
+    let name = header.rsplit("mod ").next()?.trim();
+    let tree = SourceFile::parse(text, Edition::CURRENT).tree();
+    let module = tree
+        .syntax()
+        .children()
+        .filter(|c| c.kind() == SyntaxKind::MODULE)
+        .find(|m| name_text(m).as_deref() == Some(name))?;
+    let list = ast::ItemList::cast(module.children().find(|c| c.kind() == SyntaxKind::ITEM_LIST)?)?;
+    let open = usize::from(list.l_curly_token()?.text_range().end());
+    let close = usize::from(list.r_curly_token()?.text_range().start());
+    let existing = &text[open..close];
+    let new_uses: Vec<String> = uses
+        .iter()
+        .filter(|u| !existing.contains(u.as_str()))
+        .map(|u| format!("\n    {u}"))
+        .collect();
+    let mut out = text.to_string();
+    let mut added = String::new();
+    for item in items {
+        added.push_str(&format!("\n    {item}\n"));
+    }
+    out.insert_str(close, &added);
+    out.insert_str(open, &new_uses.concat());
+    Some(out)
 }
 
 fn insert_glob_import(old: &str, glob: &str) -> String {
@@ -650,6 +701,29 @@ mod tests {
         )
         .unwrap();
         assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn moved_tests_join_the_tests_module_the_target_already_has() {
+        let fx = Fixture::new(
+            "merge",
+            "mod m;\n\nfn helper() -> u8 {\n    1\n}\n\nfn main() {\n    println!(\"{} {}\", helper(), m::other());\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn moved() {\n        assert_eq!(helper(), 1);\n    }\n}\n",
+        );
+        std::fs::write(
+            fx.dir.join("src/m.rs"),
+            "pub fn other() -> u8 {\n    2\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn already_here() {\n        assert_eq!(other(), 2);\n    }\n}\n",
+        )
+        .unwrap();
+        let (_, idx) = fx.index("before");
+        let version = index::tool_version(&idx).unwrap();
+        let plan = plan(&version, &[("m", &["tests/moved()."])]);
+        run_move(&fx.env(), &plan, &[&idx], &[None]).unwrap();
+
+        let m = fx.read("src/m.rs");
+        assert_eq!(m.matches("mod tests").count(), 1, "{m}");
+        assert!(m.contains("fn already_here") && m.contains("fn moved"), "{m}");
+        assert!(!fx.read("src/main.rs").contains("fn moved"));
+        fx.cargo_check_ok();
     }
 
     #[test]

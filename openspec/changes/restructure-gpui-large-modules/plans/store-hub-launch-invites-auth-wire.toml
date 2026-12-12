@@ -20,4 +20,4 @@ items = ["store/impl#[AgentsStore]after_auth_change().", "store/impl#[AgentsStor
 
 [[module]]
 path = "store/wire"
-items = ["store/str_at().", "store/apply!", "store/config_options().", "store/update_options().", "store/apply_option_value().", "store/find_option().", "store/percent_encode().", "store/load_error_report().", "store/json_size().", "store/prompt_content().", "store/strs().", "store/tests/applied_reasoning_level_reaches_the_new_session_options().", "store/tests/attachment().", "store/tests/image_send_mode_controls_how_images_are_encoded()."]
+items = ["store/str_at().", "store/config_options().", "store/update_options().", "store/apply_option_value().", "store/find_option().", "store/percent_encode().", "store/load_error_report().", "store/json_size().", "store/prompt_content().", "store/strs().", "store/tests/applied_reasoning_level_reaches_the_new_session_options().", "store/tests/attachment().", "store/tests/image_send_mode_controls_how_images_are_encoded()."]
