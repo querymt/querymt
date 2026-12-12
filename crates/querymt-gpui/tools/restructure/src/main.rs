@@ -1,0 +1,171 @@
+//! `gpui-restructure`: dev-only tooling for the `restructure-gpui-large-modules`
+//! OpenSpec change (design D2). Not shipped and not a workspace member.
+
+mod check;
+mod fixup;
+mod index;
+mod mover;
+mod plan;
+mod report;
+mod scipdata;
+mod skeleton;
+mod srcmetrics;
+mod uses;
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "gpui-restructure", about = "Restructure tooling for crates/querymt-gpui")]
+struct Cli {
+    /// Repository root (default: the git top-level of the current directory).
+    #[arg(long, global = true)]
+    root: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run `rust-analyzer scip` over the crate and store the index under
+    /// `target/gpui-restructure/`.
+    Index {
+        /// Target triple to index (sets `cargo.target`); host when omitted.
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// Save the `use` item line ranges of the current sources next to an index
+    /// that was built from them (`index` does this itself).
+    Uses {
+        /// The index file the sources were indexed into.
+        index: PathBuf,
+    },
+    /// Apply a move plan: cut the items into their modules, fix visibility
+    /// errors with rust-analyzer's assist (host and wasm), drop unused imports
+    /// and format. Uses the newest host and wasm indexes of the sources.
+    Move {
+        #[arg(long)]
+        plan: PathBuf,
+        /// Only check and fix the host target.
+        #[arg(long)]
+        host_only: bool,
+    },
+    /// SCIP equivalence check of a move (design D3). Exits non-zero on any
+    /// difference. Run once per target (host, wasm).
+    Check {
+        #[arg(long)]
+        before: PathBuf,
+        #[arg(long)]
+        after: PathBuf,
+        #[arg(long)]
+        plan: PathBuf,
+    },
+    /// Print clusters, external field reads, long functions and file sizes.
+    Report {
+        /// Host index (default: the newest host index).
+        #[arg(long)]
+        host: Option<PathBuf>,
+        /// Also read this index (default: the newest wasm index, when there is one).
+        #[arg(long)]
+        wasm: Option<PathBuf>,
+        /// Functions longer than this many lines are listed.
+        #[arg(long, default_value_t = 250)]
+        long: usize,
+        /// Only list field touches of functions in files under this path.
+        #[arg(long, default_value = "src/store")]
+        touches: String,
+        /// Write a draft move plan for `src/store.rs` to this file instead of the
+        /// report (design D3/D5), from the host and wasm indexes.
+        #[arg(long)]
+        plan_skeleton: Option<PathBuf>,
+        /// Number of files in the size table.
+        #[arg(long, default_value_t = 12)]
+        top_files: usize,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let root = match cli.root {
+        Some(root) => root,
+        None => index::git_toplevel()?,
+    };
+    match cli.command {
+        Command::Index { target } => {
+            let out = index::run(&root, target.as_deref())?;
+            println!("{}", out.display());
+        }
+        Command::Move { plan, host_only } => {
+            let plan = plan::Plan::load(&plan)?;
+            let host = index::load(&index::latest(&root, None)?)?;
+            let wasm = if host_only { None } else { Some(index::load(&index::latest(&root, Some(index::WASM_TARGET))?)?) };
+            let mut indexes = vec![&host];
+            indexes.extend(wasm.iter());
+            let version = index::tool_version(&host)?;
+            if version != plan.rust_analyzer {
+                anyhow::bail!("the index is from rust-analyzer {version} but the plan records {}", plan.rust_analyzer);
+            }
+            let env = fixup::Env {
+                cwd: root.clone(),
+                crate_dir: root.join(index::CRATE_DIR),
+                cargo_args: vec!["-p".into(), "querymt-gpui".into()],
+            };
+            let mut targets: Vec<Option<&str>> = vec![None];
+            if !host_only {
+                targets.push(Some(index::WASM_TARGET));
+            }
+            for file in mover::run_move(&env, &plan, &indexes, &targets)? {
+                println!("{}", file.display());
+            }
+        }
+        Command::Check { before, after, plan } => {
+            let plan = plan::Plan::load(&plan)?;
+            let (bi, ai) = (index::load(&before)?, index::load(&after)?);
+            let (bu, au) = (uses::read_sidecar(&before)?, uses::read_sidecar(&after)?);
+            let problems = check::check(
+                &check::Side { index: &bi, uses: &bu },
+                &check::Side { index: &ai, uses: &au },
+                &plan,
+            )?;
+            if problems.is_empty() {
+                println!("equivalent: {} -> {}", before.display(), after.display());
+            } else {
+                for p in &problems {
+                    eprintln!("{p}");
+                }
+                anyhow::bail!("{} differences", problems.len());
+            }
+        }
+        Command::Uses { index } => {
+            let path = uses::write_sidecar(&root.join(index::CRATE_DIR), &index)?;
+            println!("{}", path.display());
+        }
+        Command::Report { host, wasm, long, touches, plan_skeleton, top_files } => {
+            let host = match host {
+                Some(p) => p,
+                None => index::latest(&root, None)?,
+            };
+            let idx = index::load(&host)?;
+            let wasm = match wasm {
+                Some(p) => Some(p),
+                None => index::latest(&root, Some(index::WASM_TARGET)).ok(),
+            };
+            let wasm_idx = wasm.map(|p| index::load(&p)).transpose()?;
+            let extra: Vec<&scip::types::Index> = wasm_idx.iter().collect();
+            if let Some(out) = plan_skeleton {
+                let mut all = vec![&idx];
+                all.extend(extra.iter().copied());
+                let plan = skeleton::store_skeleton(&all, &index::tool_version(&idx)?);
+                std::fs::write(&out, plan.to_toml()?)?;
+                println!("{}", out.display());
+                return Ok(());
+            }
+            let src = root.join(index::CRATE_DIR).join("src");
+            let files = srcmetrics::count_tree(&src)?;
+            print!("{}", report::render(&idx, &extra, &files, long, &touches, top_files));
+        }
+    }
+    Ok(())
+}

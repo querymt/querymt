@@ -1,0 +1,10 @@
+# Commits that only move code between files or modules, and so say nothing about who
+# last changed a line. Use with:
+#
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+#   git blame --ignore-revs-file .git-blame-ignore-revs <file>
+#
+# This file lists merged move commits (restructure-gpui-large-modules). Add a hash only
+# after its pull request has merged as a merge commit: a squash or rebase changes it.
+# GitHub's blame view does not follow lines into new files; for moved code use
+# `git blame -C -C -M <file>`, which finds the origin of lines moved across files.
