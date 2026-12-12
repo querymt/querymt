@@ -24,6 +24,8 @@ use gpui_kit::component::{Selectable as _, Sizable as _, StyledExt as _, h_flex,
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+#[cfg(test)]
+mod test_support;
 mod tool_cards;
 
 use super::connectors::oauth_flow_box;
@@ -7844,36 +7846,9 @@ mod tests {
 /// `cargo test --release -- --ignored --nocapture transcript_frame_cost`).
 #[cfg(test)]
 mod perf {
-    use gpui_kit::test::TestWindowExt as _;
-    use serde_json::json;
-
     use super::super::session_pane::open_pane_for_test;
-    use crate::session::SessionView;
-
-    /// A running turn of `calls` shell calls with realistic JSON results.
-    pub(super) fn big_session(calls: usize) -> SessionView {
-        let mut view = SessionView::new("test-agent", "s", "/w", "big");
-        view.apply(
-            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
-            "content": { "type": "text", "text": "watch the repo" } }),
-        );
-        let stdout = format!(
-            "## main...origin/main\n{}\n 12 files changed, 340 insertions(+), 120 deletions(-)",
-            (0..40)
-                .map(|i| format!(" M src/module_{i}/file_{i}.rs"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-        let output = json!({ "stdout": stdout, "stderr": "", "exit_code": 0 }).to_string();
-        for i in 0..calls {
-            view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": format!("t{i}"),
-                "title": "Run shell", "kind": "execute", "status": "completed",
-                "rawInput": { "command": "git --no-optional-locks status --short --branch; git diff --name-status; git diff --cached --shortstat" },
-                "content": [{ "type": "content", "content": { "type": "text", "text": output } }] }));
-        }
-        view.phase = "running".into();
-        view
-    }
+    use super::test_support::big_session;
+    use gpui_kit::test::TestWindowExt as _;
 
     #[gpui_kit::test]
     #[ignore = "timing measurement, run by hand"]
@@ -7923,7 +7898,7 @@ mod compact_tests {
 
     use super::super::session_pane::{SessionPane, open_pane_with_density_for_test};
     use super::Density;
-    use super::perf::big_session;
+    use super::test_support::big_session;
     use gpui_kit::ParentElement as _;
 
     fn pane(
@@ -8626,7 +8601,7 @@ mod split_tests {
     use serde_json::{Value, json};
 
     use super::super::session_pane::{SessionPane, open_pane_for_test};
-    use super::perf::big_session;
+    use super::test_support::big_session;
 
     struct Harness {
         handle: gpui_kit::AnyWindowHandle,
@@ -8753,7 +8728,7 @@ mod perf_export {
     use gpui_kit::test::TestWindowExt as _;
 
     use super::super::session_pane::open_pane_for_test;
-    use super::perf::big_session;
+    use super::test_support::big_session;
 
     #[gpui_kit::test]
     #[ignore = "needs a running OTLP collector"]

@@ -90,6 +90,9 @@ enum Command {
     ExtractTests {
         /// Files, relative to the repository root.
         files: Vec<PathBuf>,
+        /// The inline module to extract (repeat for several); `tests` by default.
+        #[arg(long = "module", default_value = "tests")]
+        modules: Vec<String>,
     },
     /// Print clusters, external field reads, long functions and file sizes.
     Report {
@@ -216,15 +219,17 @@ fn main() -> Result<()> {
             let swaps = regroup::fix_mutable(&root, &getters, 10)?;
             println!("{swaps} getters swapped for their _mut variant");
         }
-        Command::ExtractTests { files } => {
+        Command::ExtractTests { files, modules } => {
             for file in files {
                 let path = root.join(&file);
-                let source = std::fs::read_to_string(&path)?;
-                let (child, text, rewritten) = extract::extract(&path, &source, "tests")?;
-                std::fs::create_dir_all(child.parent().unwrap())?;
-                std::fs::write(&child, text)?;
-                std::fs::write(&path, rewritten)?;
-                println!("{}", child.strip_prefix(&root)?.display());
+                for name in &modules {
+                    let source = std::fs::read_to_string(&path)?;
+                    let (child, text, rewritten) = extract::extract(&path, &source, name)?;
+                    std::fs::create_dir_all(child.parent().unwrap())?;
+                    std::fs::write(&child, text)?;
+                    std::fs::write(&path, rewritten)?;
+                    println!("{}", child.strip_prefix(&root)?.display());
+                }
             }
         }
         Command::Uses { index } => {

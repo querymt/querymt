@@ -487,6 +487,23 @@ mod tests {
     }
 
     #[test]
+    fn a_new_symbol_the_plan_allows_passes() {
+        // The same change as above, with both symbols named in `allow_changed`
+        // (a function-local item that now has another descriptor).
+        let after = built(
+            RA,
+            vec![
+                doc("src/store.rs", vec![def("store/baz().", 12, 10), reference("store/m/foo().", 14)]),
+                doc("src/store/m.rs", vec![def("store/m/foo().", 0, 10), def("store/m/", 0, 10)]),
+            ],
+        );
+        let mut allowed = plan();
+        allowed.allow_changed = vec!["store/foo().".into(), "store/bar().".into(), "store/baz().".into()];
+        let p = run(&before(), &after, &none(), &none(), &allowed).unwrap();
+        assert!(p.is_empty(), "{p:?}");
+    }
+
+    #[test]
     fn changed_reference_count_fails() {
         let mut after = after_moved();
         after.documents[0].occurrences.push(reference("store/m/foo().", 16));
