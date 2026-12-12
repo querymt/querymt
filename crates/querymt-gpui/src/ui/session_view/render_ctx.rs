@@ -418,3 +418,6 @@ impl RenderCtx {
         h.finish()
     }
 }
+
+#[cfg(test)]
+mod tests;

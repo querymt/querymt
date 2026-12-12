@@ -417,3 +417,6 @@ pub(super) fn render_row(row: &Row, rc: &RenderCtx) -> AnyElement {
         _ => render_item(ix, item, rc),
     }
 }
+
+#[cfg(test)]
+mod tests;
