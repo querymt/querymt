@@ -1010,7 +1010,7 @@ mod tests {
             cx.update_window(handle, |_, _, cx| {
                 app.update(cx, |app, cx| {
                     app.store.update(cx, |s, _| {
-                        s.runtime_mut_for_test("test-agent").sessions =
+                        s.runtime_mut_for_test("test-agent").catalog.sessions =
                             vec![crate::store::SessionSummary {
                                 agent_id: "test-agent".into(),
                                 id: "s".into(),

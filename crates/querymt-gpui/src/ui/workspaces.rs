@@ -310,6 +310,7 @@ impl QmtApp {
             self.store
                 .read(cx)
                 .runtime(&a)?
+                .mesh_state
                 .mesh
                 .as_ref()?
                 .hostname

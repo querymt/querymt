@@ -1572,7 +1572,10 @@ mod tests {
     }
 
     fn with_turn_control(store: &mut AgentsStore) {
-        store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(json!({
             "features": { "steering": true },
             "methods": ["querymt/session/steer", "querymt/session/queue",
                         "querymt/session/runtimeState"],
@@ -1755,7 +1758,10 @@ mod tests {
     }
 
     fn with_tools_method(store: &mut AgentsStore) {
-        store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(json!({
             "methods": ["querymt/session/tools"],
         }));
     }
@@ -2107,7 +2113,7 @@ mod tests {
             Page::Session,
             Some(session_with(two_commands())),
             |store| {
-                store.runtime_mut_for_test("test-agent").state =
+                store.runtime_mut_for_test("test-agent").connection.state =
                     crate::store::ConnState::Failed("gone".into())
             },
         );
@@ -2782,7 +2788,10 @@ mod tests {
         let mut view = session_with(two_commands());
         view.phase = "model".into();
         let rig = rig(cx, Page::Session, Some(view), |store| {
-            store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+            store
+                .runtime_mut_for_test("test-agent")
+                .connection
+                .capabilities = Some(json!({
                 "features": { "steering": true },
                 "methods": ["querymt/session/steer", "querymt/session/queue",
                             "querymt/session/runtimeState"],
@@ -3234,7 +3243,7 @@ mod tests {
     ) -> Rig {
         cx.update(super::bind_keys);
         rig(cx, page, view, |store| {
-            store.runtime_mut_for_test("test-agent").sessions = sessions;
+            store.runtime_mut_for_test("test-agent").catalog.sessions = sessions;
         })
     }
 
@@ -3762,7 +3771,7 @@ mod tests {
     fn agent_named_with_two_agents(cx: &mut TestAppContext) {
         cx.update(super::bind_keys);
         let rig = rig(cx, Page::Start, None, |store| {
-            store.runtime_mut_for_test("test-agent").sessions =
+            store.runtime_mut_for_test("test-agent").catalog.sessions =
                 vec![summary("a", "First", "querymt", "2026-01-01")];
             store.configs.push(crate::store::AgentConfig {
                 id: "second".into(),
@@ -3774,10 +3783,10 @@ mod tests {
                 host_managed: false,
             });
             let rt = store.runtime_mut_for_test("second");
-            rt.state = crate::store::ConnState::Connected;
+            rt.connection.state = crate::store::ConnState::Connected;
             let mut other = summary("b", "Second", "querymt", "2026-01-02");
             other.agent_id = "second".into();
-            rt.sessions = vec![other];
+            rt.catalog.sessions = vec![other];
         });
         press_shortcut(cx, &rig, false);
         let groups = shown_groups(cx, &rig);
@@ -3831,7 +3840,7 @@ mod tests {
     fn order_after_a_restart(cx: &mut TestAppContext) {
         cx.update(super::bind_keys);
         let rig = rig(cx, Page::Sessions, None, |store| {
-            store.runtime_mut_for_test("test-agent").sessions = vec![
+            store.runtime_mut_for_test("test-agent").catalog.sessions = vec![
                 summary("a", "Alpha", "w", "2026-01-04"),
                 summary("b", "Beta", "w", "2026-01-03"),
                 summary("c", "Gamma", "w", "2026-01-02"),
@@ -4160,8 +4169,10 @@ mod tests {
                 .contains(&"Invite machine\u{2026}".to_string())
         );
         let on = rig(cx, Page::Sessions, None, |store| {
-            store.runtime_mut_for_test("test-agent").capabilities =
-                Some(json!({ "features": { "mesh": true } }));
+            store
+                .runtime_mut_for_test("test-agent")
+                .connection
+                .capabilities = Some(json!({ "features": { "mesh": true } }));
         });
         assert!(
             entry_labels(&groups(cx, &on), "Actions")

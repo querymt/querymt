@@ -688,7 +688,10 @@ mod ui_tests {
         let mut store = crate::store::launch::peer_fixture();
         let (_rpc, requests) = store.rpc_for_test("test-agent");
         if control {
-            store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+            store
+                .runtime_mut_for_test("test-agent")
+                .connection
+                .capabilities = Some(json!({
                 "features": { "steering": true },
                 "methods": ["querymt/session/steer", "querymt/session/queue",
                             "querymt/session/runtimeState"],

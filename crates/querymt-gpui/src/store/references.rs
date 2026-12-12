@@ -36,9 +36,10 @@ impl AgentsStore {
             return None;
         }
         let mut listed = rt
+            .catalog
             .sessions
             .iter()
-            .chain(rt.children.values().flat_map(|list| &list.sessions))
+            .chain(rt.catalog.children.values().flat_map(|list| &list.sessions))
             .filter(|s| s.id.eq_ignore_ascii_case(id));
         let first = listed.next();
         if let Some(first) = first {
@@ -56,7 +57,7 @@ impl AgentsStore {
     pub(crate) fn wants_delegate_references(&self, agent: &str, ids: &[String]) -> bool {
         use querymt_agent_session_core::reference::LOOKUP_METHOD;
         let Some(rt) = self.runtime.get(agent).filter(|rt| {
-            rt.is_connected() && rt.rpc.is_some() && rt.supports_method(LOOKUP_METHOD)
+            rt.is_connected() && rt.connection.rpc.is_some() && rt.supports_method(LOOKUP_METHOD)
         }) else {
             return false;
         };
@@ -84,11 +85,13 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else { return };
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
         if !rt.delegate_references.want(wanted) {
             return;
         }
-        let (agent, generation) = (agent.to_owned(), rt.generation);
+        let (agent, generation) = (agent.to_owned(), rt.connection.generation);
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(16))
@@ -115,8 +118,8 @@ impl AgentsStore {
                 });
             }
         });
-        rt.tasks.retain(|task| !task.is_ready());
-        rt.tasks.push(task);
+        rt.connection.tasks.retain(|task| !task.is_ready());
+        rt.connection.tasks.push(task);
     }
 
     /// Runtime of `id` if `generation` is still the current connection.
@@ -133,7 +136,7 @@ impl AgentsStore {
         let rt = self.runtime.get(&summary.agent_id)?;
         rt.is_connected().then(|| {
             (
-                rt.generation,
+                rt.connection.generation,
                 rt.delegate_references
                     .glance_revisions
                     .get(&summary.id)
@@ -160,7 +163,7 @@ impl AgentsStore {
         if !rt.is_connected() || !rt.supports_method(LOOKUP_METHOD) {
             return None;
         }
-        let rpc = rt.rpc.clone()?;
+        let rpc = rt.connection.rpc.clone()?;
         let (send, receive) = futures::channel::oneshot::channel();
         let references = &mut rt.delegate_references;
         let remote = summary.remote.as_ref().map(|r| r.node_id.clone());
@@ -173,7 +176,7 @@ impl AgentsStore {
         }
         // Never join an authorization check from an earlier remote hover.
         let revision = references.begin_glance(&id)?;
-        let (agent, generation) = (summary.agent_id.clone(), rt.generation);
+        let (agent, generation) = (summary.agent_id.clone(), rt.connection.generation);
         cx.spawn(async move |store, cx| {
             let request = rpc.request(
                 "_querymt/session/lookup",
@@ -554,7 +557,7 @@ mod tests {
         let (rpc, requests) = cx.update(|cx| {
             store.update(cx, |s, _| {
                 let pair = s.rpc_for_test(agent);
-                s.runtime.get_mut(agent).unwrap().capabilities =
+                s.runtime.get_mut(agent).unwrap().connection.capabilities =
                     Some(json!({"methods": ["querymt/session/lookup"]}));
                 pair
             })
@@ -607,7 +610,7 @@ mod tests {
         let (rpc, requests) = cx.update(|cx| {
             store.update(cx, |s, _| {
                 let pair = s.rpc_for_test(agent);
-                s.runtime_mut_for_test(agent).capabilities =
+                s.runtime_mut_for_test(agent).connection.capabilities =
                     Some(json!({"methods": ["querymt/session/lookup"]}));
                 pair
             })
@@ -661,17 +664,16 @@ mod tests {
         let known = "01a17a64-9b92-7769-9277-2cebc12467da";
         let unknown = "01a17a64-9b92-7769-9277-2cebc12467db";
         let store = cx.new(|_| automations::schedule_ui_fixture());
-        let (_rpc, requests) =
-            cx.update(|cx| {
-                store.update(cx, |s, cx| {
-                    let pair = s.rpc_for_test(agent);
-                    s.runtime.get_mut(agent).unwrap().sessions.push(
-                        SessionSummary::from_list_entry(agent, &json!({"sessionId": known})),
-                    );
-                    s.discover_delegate_references(agent, &[known.into(), unknown.into()], cx);
-                    pair
-                })
-            });
+        let (_rpc, requests) = cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                let pair = s.rpc_for_test(agent);
+                s.runtime.get_mut(agent).unwrap().catalog.sessions.push(
+                    SessionSummary::from_list_entry(agent, &json!({"sessionId": known})),
+                );
+                s.discover_delegate_references(agent, &[known.into(), unknown.into()], cx);
+                pair
+            })
+        });
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
@@ -688,11 +690,17 @@ mod tests {
         let id = "01a17a64-9b92-7769-9277-2cebc12467da";
         let mut store = automations::schedule_ui_fixture();
         let listed = |agent| AgentRuntime {
-            state: ConnState::Connected,
-            sessions: vec![SessionSummary::from_list_entry(
-                agent,
-                &json!({"sessionId": id}),
-            )],
+            connection: Connection {
+                state: ConnState::Connected,
+                ..Default::default()
+            },
+            catalog: Catalog {
+                sessions: vec![SessionSummary::from_list_entry(
+                    agent,
+                    &json!({"sessionId": id}),
+                )],
+                ..Default::default()
+            },
             ..AgentRuntime::default()
         };
         store.runtime.insert("a".into(), listed("a"));

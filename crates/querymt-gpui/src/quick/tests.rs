@@ -110,7 +110,7 @@ impl Rig {
     fn summaries(&self, cx: &mut TestAppContext, sessions: Vec<SessionSummary>) {
         cx.update(|cx| {
             self.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").sessions = sessions;
+                s.runtime_mut_for_test("test-agent").catalog.sessions = sessions;
             })
         });
     }
@@ -366,7 +366,7 @@ fn quick_chat_without_connection_keeps_draft(cx: &mut TestAppContext) {
     let rig = rig(cx);
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").state = ConnState::Idle;
+            s.runtime_mut_for_test("test-agent").connection.state = ConnState::Idle;
         })
     });
     let (window, panel) = rig.open_panel(cx);
@@ -1184,7 +1184,7 @@ fn an_error_above_the_bar_raises_the_panel(cx: &mut TestAppContext) {
     let rig = rig(cx);
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").state = ConnState::Idle;
+            s.runtime_mut_for_test("test-agent").connection.state = ConnState::Idle;
         })
     });
     let (window, panel) = rig.open_panel(cx);
@@ -1249,7 +1249,7 @@ fn model(id: &str, label: &str) -> crate::store::Model {
 fn with_models(rig: &Rig, cx: &mut TestAppContext) {
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").models =
+            s.runtime_mut_for_test("test-agent").models_state.models =
                 vec![model("m-a", "Model A"), model("m-b", "Model B")];
         })
     });
@@ -1431,7 +1431,7 @@ fn escape_closes_the_model_picker_before_the_panel(cx: &mut TestAppContext) {
 fn with_many_models(rig: &Rig, cx: &mut TestAppContext, n: usize) {
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").models = (0..n)
+            s.runtime_mut_for_test("test-agent").models_state.models = (0..n)
                 .map(|i| model(&format!("m-{i}"), &format!("Model {i}")))
                 .collect();
         })
@@ -4808,7 +4808,7 @@ mod recipe_details {
         cx.update(|cx| {
             rig.store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.capabilities = Some(json!({"methods": [
+                rt.connection.capabilities = Some(json!({"methods": [
                     "querymt/recipes/preview", "querymt/recipes/get",
                 ]}));
                 let mut recipe = model("llama_cpp/recipe:qwen4", "Qwen4");
@@ -4817,7 +4817,7 @@ mod recipe_details {
                     "recipe": {"id": "qwen4", "title": "Qwen4", "status": "production",
                         "origin": "saved", "fit": "yes", "state": "ready", "model_file": "q.gguf"},
                 });
-                rt.models = vec![recipe];
+                rt.models_state.models = vec![recipe];
             })
         });
         let (window, panel) = rig.open_panel(cx);

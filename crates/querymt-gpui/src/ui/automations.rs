@@ -857,7 +857,7 @@ fn details(s: &Schedule, row_key: &str, p: &Palette, cx: &App) -> Div {
 /// The session a schedule runs in: peer, title and workspace when known.
 fn target_label(rt: &AgentRuntime, s: &Schedule) -> String {
     let node = s.node_id.as_deref();
-    let session = rt.sessions.iter().find(|x| {
+    let session = rt.catalog.sessions.iter().find(|x| {
         x.id == s.session_public_id && x.remote.as_ref().map(|r| r.node_id.as_str()) == node
     });
     let peer = node.map(|n| {
@@ -1572,6 +1572,7 @@ impl ScheduleForm {
             return (Vec::new(), 0);
         };
         let mut found: Vec<&SessionSummary> = rt
+            .catalog
             .sessions
             .iter()
             .filter(|s| s.root)

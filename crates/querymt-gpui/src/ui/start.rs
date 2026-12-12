@@ -858,7 +858,7 @@ impl QmtApp {
         let agent = store.primary_agent();
         let host = agent
             .as_deref()
-            .and_then(|a| store.runtime(a)?.mesh.as_ref()?.hostname.clone());
+            .and_then(|a| store.runtime(a)?.mesh_state.mesh.as_ref()?.hostname.clone());
         let connecting: Vec<String> = store
             .configs
             .iter()

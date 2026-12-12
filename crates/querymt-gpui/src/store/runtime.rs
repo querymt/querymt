@@ -17,19 +17,34 @@ pub struct OAuthFlow {
     pub needs_code: bool,
 }
 
+/// The agent's connection: its state, the client, the tasks that run on it, and what it reported about itself.
 #[derive(Default)]
-pub struct AgentRuntime {
+pub struct Connection {
     pub state: ConnState,
     pub agent_title: Option<String>,
     pub agent_version: Option<String>,
     pub capabilities: Option<Value>,
-    /// Managed git worktrees, when `initialize` advertises them.
-    pub worktrees: Option<launch::WorktreeSupport>,
-    /// Profiles of mesh peers, loaded when one is chosen as launch target.
-    pub peer_profiles: launch::PeerProfileMap,
-    /// Delegate routing per session id.
-    pub delegates: HashMap<String, delegates::DelegateState>,
-    pub models: Vec<Model>,
+    pub log: agent_log::AgentLog,
+    /// JSON-RPC traffic across reconnects (debug events, Developer mode).
+    pub wire: Rc<crate::rpc_log::WireLog>,
+    pub pid: Option<u32>,
+    /// Whether the local agent process was started allowed to report to
+    /// QueryMT; a change of the choice reaches it on its next start.
+    pub started_telemetry: bool,
+    /// Set when the local agent process has exited; what an install waits on.
+    pub(super) exit: Option<transport::Exit>,
+    pub connected_at: Option<f64>,
+    pub busy: bool,
+    pub(super) rpc: Option<Rc<RpcClient>>,
+    pub(super) tasks: Vec<Task<()>>,
+    pub(super) generation: u64,
+    /// Consecutive automatic reconnect attempts since the last success.
+    pub(super) reconnect_attempt: u32,
+}
+
+/// The agent's session catalog and what the app knows about it.
+#[derive(Default)]
+pub struct Catalog {
     pub sessions: Vec<SessionSummary>,
     pub sessions_loaded: bool,
     /// Older catalog pages are still loading after the first one was shown.
@@ -46,9 +61,36 @@ pub struct AgentRuntime {
     pub can_fork_sessions: bool,
     /// Parent session id -> its loaded direct children.
     pub children: HashMap<String, ChildList>,
-    pub(super) delegate_references: DelegateReferences,
     pub(super) title_order: titles::TitleOrder,
-    pub(crate) schedules: automations::ScheduleCatalog,
+    pub(super) refresh_scheduled: bool,
+    /// The connection generation a pinned-list refresh after `pinsChanged`
+    /// is pending for. A newer generation dropped that task, so a pending
+    /// mark of an older one blocks nothing.
+    pub(super) pins_refresh_scheduled: Option<u64>,
+}
+
+/// The agent's models: the list, its read counters and the recipes.
+#[derive(Default)]
+pub struct ModelsState {
+    pub models: Vec<Model>,
+    /// `_querymt/models` answered (or failed) since connecting.
+    pub models_loaded: bool,
+    /// Provider -> why the agent could not list its models
+    /// (`meta.provider_errors` of `_querymt/models`).
+    pub model_errors: std::collections::BTreeMap<String, String>,
+    /// A `querymt/models/changed` arrived while models were being read.
+    pub(super) models_reload_queued: bool,
+    /// The last models read started, and the one whose answer is shown:
+    /// a read never replaces the answer of a later one.
+    pub(super) models_read_started: u64,
+    pub(super) models_read_applied: u64,
+    /// Recipe downloads, the pick that waits for one, and notices (`store::recipes`).
+    pub recipes: recipes::RecipeState,
+}
+
+/// The agent's mesh: status, peers, sharing and invites.
+#[derive(Default)]
+pub struct MeshState {
     pub mesh: Option<MeshStatus>,
     pub mesh_nodes: Vec<MeshNode>,
     pub mesh_invites: Vec<MeshInvite>,
@@ -71,6 +113,14 @@ pub struct AgentRuntime {
     /// The Invite dialog's current `createInvite`: an answer to an earlier
     /// one (the dialog was closed meanwhile) shows nothing.
     pub(super) invite_request: u64,
+    /// The connection generation a mesh re-read after `mesh/joined`,
+    /// `mesh/left` or `peerExpired` is pending for (see above).
+    pub(super) mesh_refresh_scheduled: Option<u64>,
+}
+
+/// Providers, accounts and sign-in of the agent.
+#[derive(Default)]
+pub struct AuthState {
     /// Model providers of `_querymt/auth/status`.
     pub providers: Vec<ProviderAuth>,
     /// MCP server logins (`mcp:<server>`) of `_querymt/auth/status`: they
@@ -82,24 +132,33 @@ pub struct AgentRuntime {
     pub providers_error: Option<String>,
     /// Plan, usage limits and credits per provider (`querymt/auth/account`).
     pub accounts: accounts::Accounts,
-    /// `_querymt/models` answered (or failed) since connecting.
-    pub models_loaded: bool,
-    /// Provider -> why the agent could not list its models
-    /// (`meta.provider_errors` of `_querymt/models`).
-    pub model_errors: std::collections::BTreeMap<String, String>,
-    /// A `querymt/models/changed` arrived while models were being read.
-    pub(super) models_reload_queued: bool,
-    /// The last models read started, and the one whose answer is shown:
-    /// a read never replaces the answer of a later one.
-    pub(super) models_read_started: u64,
-    pub(super) models_read_applied: u64,
-    /// Recipe downloads, the pick that waits for one, and notices (`store::recipes`).
-    pub recipes: recipes::RecipeState,
     pub profiles: Vec<Profile>,
     /// The profile the agent starts sessions on when none is asked for
     /// (`active_profile_id` of `_querymt/profiles`).
     pub active_profile: Option<String>,
     pub oauth: Option<OAuthFlow>,
+}
+
+#[derive(Default)]
+pub struct AgentRuntime {
+    /// The agent's connection: its state, the client, the tasks that run on it, and what it reported about itself.
+    pub connection: Connection,
+    /// Managed git worktrees, when `initialize` advertises them.
+    pub worktrees: Option<launch::WorktreeSupport>,
+    /// Profiles of mesh peers, loaded when one is chosen as launch target.
+    pub peer_profiles: launch::PeerProfileMap,
+    /// Delegate routing per session id.
+    pub delegates: HashMap<String, delegates::DelegateState>,
+    /// The agent's models: the list, its read counters and the recipes.
+    pub models_state: ModelsState,
+    /// The agent's session catalog and what the app knows about it.
+    pub catalog: Catalog,
+    pub(super) delegate_references: DelegateReferences,
+    pub(crate) schedules: automations::ScheduleCatalog,
+    /// The agent's mesh: status, peers, sharing and invites.
+    pub mesh_state: MeshState,
+    /// Providers, accounts and sign-in of the agent.
+    pub auth_state: AuthState,
     /// Error from the last settings/mesh action, shown inline.
     pub action_error: Option<String>,
     /// Last maintenance outcome: (message, is_error).
@@ -111,30 +170,6 @@ pub struct AgentRuntime {
     /// Names of actions in flight on the current connection (e.g. `invite`,
     /// `key:xai`); a connect or disconnect clears them.
     pub pending: std::collections::HashSet<String>,
-    pub log: agent_log::AgentLog,
-    /// JSON-RPC traffic across reconnects (debug events, Developer mode).
-    pub wire: Rc<crate::rpc_log::WireLog>,
-    pub pid: Option<u32>,
-    /// Whether the local agent process was started allowed to report to
-    /// QueryMT; a change of the choice reaches it on its next start.
-    pub started_telemetry: bool,
-    /// Set when the local agent process has exited; what an install waits on.
-    pub(super) exit: Option<transport::Exit>,
-    pub connected_at: Option<f64>,
-    pub busy: bool,
-    pub(crate) rpc: Option<Rc<RpcClient>>,
-    pub(super) tasks: Vec<Task<()>>,
-    pub(super) generation: u64,
-    /// Consecutive automatic reconnect attempts since the last success.
-    pub(super) reconnect_attempt: u32,
-    pub(super) refresh_scheduled: bool,
-    /// The connection generation a pinned-list refresh after `pinsChanged`
-    /// is pending for. A newer generation dropped that task, so a pending
-    /// mark of an older one blocks nothing.
-    pub(super) pins_refresh_scheduled: Option<u64>,
-    /// The connection generation a mesh re-read after `mesh/joined`,
-    /// `mesh/left` or `peerExpired` is pending for (see above).
-    pub(super) mesh_refresh_scheduled: Option<u64>,
     /// Session id -> MCP servers it had to leave out (sign-in notice).
     pub(super) skipped_mcp: HashMap<String, Vec<mcp_notice::SkippedMcp>>,
     /// Session id -> resume authority for re-attaching its pending questions
@@ -155,11 +190,12 @@ impl AgentRuntime {
     /// How a mesh peer is shown: its node label when known (now or earlier
     /// in this app run), else its short ID. The one place peer names are made.
     pub fn peer_name(&self, id: &str) -> String {
-        self.mesh_nodes
+        self.mesh_state
+            .mesh_nodes
             .iter()
             .find(|n| n.id == id && !n.label.trim().is_empty())
             .map(|n| n.label.clone())
-            .or_else(|| self.peer_labels.get(id).cloned())
+            .or_else(|| self.mesh_state.peer_labels.get(id).cloned())
             .unwrap_or_else(|| crate::util::short_peer(id))
     }
 
@@ -167,11 +203,14 @@ impl AgentRuntime {
     /// offline. A blank label is no name.
     pub(super) fn remember_peer_labels(&mut self) {
         for n in self
+            .mesh_state
             .mesh_nodes
             .iter()
             .filter(|n| !n.label.trim().is_empty())
         {
-            self.peer_labels.insert(n.id.clone(), n.label.clone());
+            self.mesh_state
+                .peer_labels
+                .insert(n.id.clone(), n.label.clone());
         }
     }
 
@@ -179,6 +218,7 @@ impl AgentRuntime {
     /// name from the mesh list.
     pub(super) fn name_model_nodes(&mut self) {
         let names: Vec<Option<String>> = self
+            .models_state
             .models
             .iter()
             .map(|m| {
@@ -193,7 +233,7 @@ impl AgentRuntime {
                     .map(|id| self.peer_name(id))
             })
             .collect();
-        for (m, name) in self.models.iter_mut().zip(names) {
+        for (m, name) in self.models_state.models.iter_mut().zip(names) {
             if let Some(name) = name {
                 m.node = Some(name);
             }
@@ -201,7 +241,7 @@ impl AgentRuntime {
     }
 
     pub(super) fn set_models(&mut self, models: Vec<Model>) {
-        self.models = models;
+        self.models_state.models = models;
         self.name_model_nodes();
     }
 
@@ -209,36 +249,36 @@ impl AgentRuntime {
     /// list theirs. A provider failure is logged when it is new or changed.
     fn apply_models(&mut self, models: ModelsAnswer) {
         for (provider, error) in &models.errors {
-            if self.model_errors.get(provider) != Some(error) {
+            if self.models_state.model_errors.get(provider) != Some(error) {
                 self.log_warn(format!("Could not list {provider} models: {error}"));
             }
         }
-        self.model_errors = models.errors;
+        self.models_state.model_errors = models.errors;
         self.set_models(models.models);
     }
 
     /// Starts a models read. It is pending (a `models/changed` meanwhile is
     /// queued) until [`Self::end_models_read`], after its `modelInfo`.
     pub(super) fn begin_models_read(&mut self) -> u64 {
-        self.models_read_started += 1;
+        self.models_state.models_read_started += 1;
         self.pending.insert("models".into());
-        self.models_reload_queued = false;
-        self.models_read_started
+        self.models_state.models_reload_queued = false;
+        self.models_state.models_read_started
     }
 
     /// Takes the answer of `read` unless a later read's is already shown
     /// (its list and its provider errors).
     pub(super) fn apply_models_read(&mut self, read: u64, models: ModelsAnswer) {
-        if read < self.models_read_applied {
+        if read < self.models_state.models_read_applied {
             return;
         }
-        self.models_read_applied = read;
+        self.models_state.models_read_applied = read;
         self.apply_models(models);
     }
 
     /// `read` is done; models stay pending while a later read runs.
     pub(super) fn end_models_read(&mut self, read: u64) {
-        if read == self.models_read_started {
+        if read == self.models_state.models_read_started {
             self.pending.remove("models");
         }
     }
@@ -248,10 +288,12 @@ impl AgentRuntime {
         &'a mut self,
         session_id: &'a str,
     ) -> impl Iterator<Item = &'a mut SessionSummary> + 'a {
-        self.sessions
+        self.catalog
+            .sessions
             .iter_mut()
             .chain(
-                self.children
+                self.catalog
+                    .children
                     .values_mut()
                     .flat_map(|c| c.sessions.iter_mut()),
             )
@@ -259,15 +301,17 @@ impl AgentRuntime {
     }
 
     pub(super) fn begin_session_action(&mut self, session_id: &str) {
-        self.session_pending.insert(session_id.to_string());
-        self.session_errors.remove(session_id);
+        self.catalog.session_pending.insert(session_id.to_string());
+        self.catalog.session_errors.remove(session_id);
     }
 
     pub(super) fn end_session_action(&mut self, session_id: &str, error: Option<String>) {
-        self.session_pending.remove(session_id);
+        self.catalog.session_pending.remove(session_id);
         if let Some(error) = error {
             self.log_error(error.clone());
-            self.session_errors.insert(session_id.to_string(), error);
+            self.catalog
+                .session_errors
+                .insert(session_id.to_string(), error);
         }
     }
 
@@ -290,7 +334,7 @@ impl AgentRuntime {
         if std::env::var_os("QMT_DEBUG").is_some() {
             eprintln!("[agent] {line}");
         }
-        self.log.push_app(level, line);
+        self.connection.log.push_app(level, line);
     }
 
     /// One stderr line of the agent process.
@@ -299,16 +343,17 @@ impl AgentRuntime {
         if std::env::var_os("QMT_DEBUG").is_some() {
             eprintln!("[agent stderr] {line}");
         }
-        self.log.push_agent(line);
+        self.connection.log.push_agent(line);
     }
 
     pub fn is_connected(&self) -> bool {
-        self.state == ConnState::Connected
+        self.connection.state == ConnState::Connected
     }
 
     /// `querymt_control_version` reported by `_querymt/capabilities`.
     pub fn control_version(&self) -> Option<u64> {
-        self.capabilities
+        self.connection
+            .capabilities
             .as_ref()?
             .get("querymt_control_version")?
             .as_u64()
@@ -316,7 +361,12 @@ impl AgentRuntime {
 
     /// Enabled flags of a capabilities object, e.g. `transport` or `features`.
     pub fn capability_flags(&self, group: &str) -> Vec<String> {
-        let Some(Value::Object(map)) = self.capabilities.as_ref().and_then(|c| c.get(group)) else {
+        let Some(Value::Object(map)) = self
+            .connection
+            .capabilities
+            .as_ref()
+            .and_then(|c| c.get(group))
+        else {
             return vec![];
         };
         map.iter()
@@ -327,7 +377,8 @@ impl AgentRuntime {
 
     /// Whether `_querymt/capabilities` lists a logical method (`querymt/session/steer`).
     pub fn supports_method(&self, method: &str) -> bool {
-        self.capabilities
+        self.connection
+            .capabilities
             .as_ref()
             .and_then(|c| c.get("methods"))
             .and_then(Value::as_array)
@@ -335,7 +386,8 @@ impl AgentRuntime {
     }
 
     pub fn feature(&self, name: &str) -> bool {
-        self.capabilities
+        self.connection
+            .capabilities
             .as_ref()
             .and_then(|c| c.get("features")?.get(name))
             .and_then(Value::as_bool)
@@ -370,7 +422,8 @@ impl AgentRuntime {
     }
 
     pub fn method_count(&self) -> usize {
-        self.capabilities
+        self.connection
+            .capabilities
             .as_ref()
             .and_then(|c| c.get("methods"))
             .and_then(Value::as_array)

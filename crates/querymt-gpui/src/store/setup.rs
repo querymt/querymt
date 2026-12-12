@@ -181,23 +181,24 @@ impl AgentsStore {
         };
 
         // Providers: only agents that manage sign-in report them.
-        let providers = if rt.capabilities.is_none() && !rt.models_loaded {
+        let providers = if rt.connection.capabilities.is_none() && !rt.models_state.models_loaded {
             Check::new(Providers, Pending, Some("Checking providers…".into()), None)
         } else if !rt.feature("auth") {
             Check::new(Providers, NotApplicable, None, None)
-        } else if rt.providers.iter().any(ProviderAuth::usable) {
+        } else if rt.auth_state.providers.iter().any(ProviderAuth::usable) {
             Check::new(Providers, Ok, None, None)
-        } else if let Some(err) = &rt.providers_error {
+        } else if let Some(err) = &rt.auth_state.providers_error {
             Check::new(
                 Providers,
                 Blocked,
                 Some(format!("Could not load providers: {err}")),
                 Some(CheckAction::RefreshProviders(id.clone())),
             )
-        } else if !rt.providers_loaded {
+        } else if !rt.auth_state.providers_loaded {
             Check::new(Providers, Pending, Some("Checking providers…".into()), None)
         } else {
             let expired: Vec<&str> = rt
+                .auth_state
                 .providers
                 .iter()
                 .filter(|p| p.oauth_status.as_deref() == Some("expired"))
@@ -223,9 +224,9 @@ impl AgentsStore {
             }
         };
 
-        let models = if !rt.models.is_empty() {
+        let models = if !rt.models_state.models.is_empty() {
             Check::new(Models, Ok, None, None)
-        } else if !rt.models_loaded || rt.pending.contains("models") {
+        } else if !rt.models_state.models_loaded || rt.pending.contains("models") {
             Check::new(Models, Pending, Some("Loading models…".into()), None)
         } else if matches!(providers.status, Blocked | Warning) {
             Check::new(
@@ -247,8 +248,8 @@ impl AgentsStore {
             .prefs
             .launch_models
             .get(&id)
-            .and_then(|key| find_model(&rt.models, key));
-        let model = if rt.models.is_empty() {
+            .and_then(|key| find_model(&rt.models_state.models, key));
+        let model = if rt.models_state.models.is_empty() {
             Check::new(Model, NotApplicable, None, None)
         } else if chosen.is_some() {
             Check::new(Model, Ok, None, None)
@@ -271,9 +272,10 @@ impl AgentsStore {
     pub fn settled(&self) -> bool {
         self.configs.iter().all(|c| match self.state(&c.id) {
             ConnState::Connecting => false,
-            ConnState::Connected => self
-                .runtime(&c.id)
-                .is_none_or(|rt| rt.models_loaded && (rt.providers_loaded || !rt.feature("auth"))),
+            ConnState::Connected => self.runtime(&c.id).is_none_or(|rt| {
+                rt.models_state.models_loaded
+                    && (rt.auth_state.providers_loaded || !rt.feature("auth"))
+            }),
             _ => true,
         })
     }
@@ -308,7 +310,10 @@ impl AgentsStore {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AgentConfig, AgentRuntime, Endpoint, HashMap, LaunchState, Prefs};
+    use super::super::{
+        AgentConfig, AgentRuntime, AuthState, Connection, Endpoint, HashMap, LaunchState,
+        ModelsState, Prefs,
+    };
     use super::*;
     use serde_json::json;
 
@@ -329,7 +334,16 @@ mod tests {
             mcp_live: Default::default(),
             open_sessions: Default::default(),
             requests: Default::default(),
-            runtime: HashMap::from([("a".to_string(), AgentRuntime { state, ..runtime })]),
+            runtime: HashMap::from([(
+                "a".to_string(),
+                AgentRuntime {
+                    connection: Connection {
+                        state,
+                        ..runtime.connection
+                    },
+                    ..runtime
+                },
+            )]),
             first_run: false,
             join: None,
             waiting_links: Vec::new(),
@@ -350,9 +364,18 @@ mod tests {
 
     fn auth_agent() -> AgentRuntime {
         AgentRuntime {
-            capabilities: Some(json!({ "features": { "auth": true } })),
-            models_loaded: true,
-            providers_loaded: true,
+            connection: Connection {
+                capabilities: Some(json!({ "features": { "auth": true } })),
+                ..Default::default()
+            },
+            models_state: ModelsState {
+                models_loaded: true,
+                ..Default::default()
+            },
+            auth_state: AuthState {
+                providers_loaded: true,
+                ..Default::default()
+            },
             ..Default::default()
         }
     }
@@ -410,10 +433,11 @@ mod tests {
             { "provider": "mcp:linear", "display_name": "mcp:linear", "oauth_status": "connected", "supports_oauth": true },
             { "provider": "openai", "display_name": "OpenAI", "oauth_status": "not_authenticated" }
         ]});
-        (rt.providers, rt.mcp_servers) = super::super::parse_auth_status(&status);
-        assert_eq!(rt.providers.len(), 1);
-        assert_eq!(rt.mcp_servers.len(), 1);
-        assert_eq!(rt.mcp_servers[0].provider, "mcp:linear");
+        (rt.auth_state.providers, rt.auth_state.mcp_servers) =
+            super::super::parse_auth_status(&status);
+        assert_eq!(rt.auth_state.providers.len(), 1);
+        assert_eq!(rt.auth_state.mcp_servers.len(), 1);
+        assert_eq!(rt.auth_state.mcp_servers[0].provider, "mcp:linear");
         let r = store(ConnState::Connected, rt).readiness();
         assert_eq!(r.check(CheckId::Providers).status, CheckStatus::Blocked);
     }
@@ -421,7 +445,7 @@ mod tests {
     #[test]
     fn ready_once_a_model_is_chosen() {
         let mut rt = auth_agent();
-        rt.providers = vec![ProviderAuth {
+        rt.auth_state.providers = vec![ProviderAuth {
             provider: "codex".into(),
             display_name: "Codex".into(),
             oauth_status: Some("connected".into()),
@@ -433,7 +457,7 @@ mod tests {
             mcp_url: None,
             ..Default::default()
         }];
-        rt.models = super::super::parse_models(&json!({ "models": [
+        rt.models_state.models = super::super::parse_models(&json!({ "models": [
             { "id": "codex/m", "provider": "codex", "model": "m" }
         ]}));
         let mut s = store(ConnState::Connected, rt);
@@ -448,8 +472,14 @@ mod tests {
     #[test]
     fn agent_without_auth_skips_providers() {
         let rt = AgentRuntime {
-            capabilities: Some(json!({ "features": {} })),
-            models_loaded: true,
+            connection: Connection {
+                capabilities: Some(json!({ "features": {} })),
+                ..Default::default()
+            },
+            models_state: ModelsState {
+                models_loaded: true,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let r = store(ConnState::Connected, rt).readiness();

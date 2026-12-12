@@ -983,7 +983,7 @@ impl AgentsStore {
     }
 
     pub fn needs_attention(&self, id: &str) -> Option<String> {
-        match &self.runtime.get(id)?.state {
+        match &self.runtime.get(id)?.connection.state {
             ConnState::Failed(reason) => Some(reason.clone()),
             _ => None,
         }
@@ -1030,7 +1030,9 @@ impl AgentsStore {
         };
         if let (Some(id), Some(rpc)) = (
             done.rpc_id,
-            self.runtime.get(&done.agent_id).and_then(|r| r.rpc.clone()),
+            self.runtime
+                .get(&done.agent_id)
+                .and_then(|r| r.connection.rpc.clone()),
         ) {
             rpc.respond(id, Ok(result));
         }
@@ -1048,7 +1050,7 @@ impl AgentsStore {
         let rpc = self
             .runtime
             .get(&request.agent_id)
-            .and_then(|r| r.rpc.clone());
+            .and_then(|r| r.connection.rpc.clone());
         let received = self.requests.receive(request);
         if let (Some(rpc), Some((id, result))) = (rpc, received.answer) {
             rpc.respond(id, Ok(result));
@@ -1156,7 +1158,10 @@ pub(super) async fn recover_elicitations(
         let endpoint_ok = s
             .config(id)
             .is_some_and(|c| recovery_transport_ok(&c.endpoint));
-        let rt = s.runtime.get(id).filter(|rt| rt.generation == generation)?;
+        let rt = s
+            .runtime
+            .get(id)
+            .filter(|rt| rt.connection.generation == generation)?;
         if !endpoint_ok || rt.resume_authorities.is_empty() {
             return None;
         }

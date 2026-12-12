@@ -29,9 +29,15 @@ impl AgentsStore {
         };
         let plans = ListedPlan::parse_all(params.get("plans"));
         let listed = rt
+            .catalog
             .sessions
             .iter_mut()
-            .chain(rt.children.values_mut().flat_map(|c| c.sessions.iter_mut()))
+            .chain(
+                rt.catalog
+                    .children
+                    .values_mut()
+                    .flat_map(|c| c.sessions.iter_mut()),
+            )
             .filter(|s| s.id == session_id);
         let mut changed = false;
         for summary in listed {
@@ -140,8 +146,8 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.sessions = sessions;
-        let generation = rt.generation;
+        rt.catalog.sessions = sessions;
+        let generation = rt.connection.generation;
         (cx.new(|_| store), Requests { rpc, requests }, generation)
     }
 

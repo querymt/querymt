@@ -85,7 +85,7 @@ impl AgentsStore {
                     .to_string();
                 let needs_code = v.get("flow_kind").and_then(Value::as_str) != Some("device_poll");
                 if let Some(rt) = s.runtime.get_mut(id) {
-                    rt.oauth = Some(OAuthFlow {
+                    rt.auth_state.oauth = Some(OAuthFlow {
                         provider: provider_name,
                         flow_id,
                         needs_code,
@@ -97,7 +97,11 @@ impl AgentsStore {
 
     /// Finish OAuth with the pasted callback URL/code (empty for device flows).
     pub fn complete_oauth(&mut self, id: &str, response: String, cx: &mut Context<Self>) {
-        let Some(flow) = self.runtime.get(id).and_then(|r| r.oauth.clone()) else {
+        let Some(flow) = self
+            .runtime
+            .get(id)
+            .and_then(|r| r.auth_state.oauth.clone())
+        else {
             return;
         };
         let params = json!({ "flow_id": flow.flow_id, "response": response });
@@ -112,7 +116,7 @@ impl AgentsStore {
                 if res.is_ok()
                     && let Some(rt) = s.runtime.get_mut(id)
                 {
-                    rt.oauth = None;
+                    rt.auth_state.oauth = None;
                 }
                 s.after_auth_change(id, cx);
             },
@@ -121,7 +125,7 @@ impl AgentsStore {
 
     pub fn cancel_oauth(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtime.get_mut(id) {
-            rt.oauth = None;
+            rt.auth_state.oauth = None;
             cx.notify();
         }
     }

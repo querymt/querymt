@@ -1373,7 +1373,7 @@ impl QmtApp {
         };
 
         // Desktop `sortProvidersByAction`: attention, then setup, then connected.
-        let mut providers = rt.providers.clone();
+        let mut providers = rt.auth_state.providers.clone();
         providers.sort_by(|a, b| {
             provider_state(a)
                 .rank()
@@ -1384,13 +1384,13 @@ impl QmtApp {
                         .cmp(&b.display_name.to_lowercase())
                 })
         });
-        let oauth = rt.oauth.clone();
-        let accounts = rt.accounts.clone();
+        let oauth = rt.auth_state.oauth.clone();
+        let accounts = rt.auth_state.accounts.clone();
         let error = rt.action_error.clone();
         let maintenance = rt.maintenance.clone();
         let failed = rt.failed_plugins.clone();
         let plugin_progress = rt.plugin_progress.clone();
-        let model_count = rt.models.len();
+        let model_count = rt.models_state.models.len();
         let (can_set_key, can_clear_key, can_set_method) = (
             rt.supports_method("querymt/auth/setApiToken"),
             rt.supports_method("querymt/auth/clearApiToken"),
@@ -2512,7 +2512,7 @@ mod tests {
         use querymt::plugin::{ProviderAccount, UsageLimit};
         let mut store = crate::store::automations::schedule_ui_fixture();
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.providers.push(ProviderAuth {
+        rt.auth_state.providers.push(ProviderAuth {
             provider: "test".into(),
             display_name: "Test provider".into(),
             ..Default::default()
@@ -2520,7 +2520,8 @@ mod tests {
         let mut account = ProviderAccount::new();
         account.push_limit(UsageLimit::new("quiet", 7.));
         account.push_limit(UsageLimit::new("busy", 85.));
-        rt.accounts
+        rt.auth_state
+            .accounts
             .by_provider
             .insert("test".into(), AccountEntry::Ok(account));
         let (handle, app) = cx.update(|cx| {

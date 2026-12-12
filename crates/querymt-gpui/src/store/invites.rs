@@ -21,15 +21,19 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else {
-            rt.invite_error = Some("The agent is not connected.".into());
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            rt.mesh_state.invite_error = Some("The agent is not connected.".into());
             cx.notify();
             return;
         };
-        rt.invite_error = None;
+        rt.mesh_state.invite_error = None;
         rt.pending.insert("invite".into());
-        rt.invite_request += 1;
-        let (generation, id, request) = (rt.generation, id.to_string(), rt.invite_request);
+        rt.mesh_state.invite_request += 1;
+        let (generation, id, request) = (
+            rt.connection.generation,
+            id.to_string(),
+            rt.mesh_state.invite_request,
+        );
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = rpc.request("_querymt/mesh/createInvite", params).await;
@@ -39,7 +43,7 @@ impl AgentsStore {
                 };
                 // The dialog that asked was closed: the invite exists (its
                 // row can show the link) but is not shown, nor its failure.
-                let current = rt.invite_request == request;
+                let current = rt.mesh_state.invite_request == request;
                 if current {
                     rt.pending.remove("invite");
                 }
@@ -49,14 +53,14 @@ impl AgentsStore {
                         if let (Some(url), Some(invite)) =
                             (url.clone(), v.get("invite_id").and_then(Value::as_str))
                         {
-                            rt.invite_links.insert(invite.to_owned(), url);
+                            rt.mesh_state.invite_links.insert(invite.to_owned(), url);
                         }
                         if current {
-                            rt.last_invite = url;
+                            rt.mesh_state.last_invite = url;
                         }
                         s.refresh_extras(&id, cx);
                     }
-                    Err(err) if current => rt.invite_error = Some(err),
+                    Err(err) if current => rt.mesh_state.invite_error = Some(err),
                     Err(_) => {}
                 }
                 cx.notify();
@@ -71,7 +75,7 @@ impl AgentsStore {
         let name = self
             .runtime
             .get(id)
-            .and_then(|rt| rt.mesh.as_ref())
+            .and_then(|rt| rt.mesh_state.mesh.as_ref())
             .and_then(|m| m.hostname.clone());
         self.create_invite(id, ttl, Some(1), name, cx);
     }
@@ -82,11 +86,11 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return false;
         };
-        let Some(url) = rt.invite_links.get(invite_id).cloned() else {
+        let Some(url) = rt.mesh_state.invite_links.get(invite_id).cloned() else {
             return false;
         };
-        rt.last_invite = Some(url);
-        rt.invite_error = None;
+        rt.mesh_state.last_invite = Some(url);
+        rt.mesh_state.invite_error = None;
         cx.notify();
         true
     }
@@ -94,7 +98,7 @@ impl AgentsStore {
     /// Forget the last create failure (the dialog was closed or retried).
     pub fn clear_invite_error(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtime.get_mut(id) {
-            rt.invite_error = None;
+            rt.mesh_state.invite_error = None;
             cx.notify();
         }
     }
@@ -115,8 +119,8 @@ impl AgentsStore {
     /// the Invite dialog closed or opens afresh.
     pub fn dismiss_invite(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtime.get_mut(id) {
-            rt.last_invite = None;
-            rt.invite_request += 1;
+            rt.mesh_state.last_invite = None;
+            rt.mesh_state.invite_request += 1;
             rt.pending.remove("invite");
             cx.notify();
         }
@@ -134,7 +138,7 @@ mod tests {
         use gpui_kit::AppContext as _;
         let mut store = automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        store.runtime_mut_for_test("test-agent").mesh = Some(MeshStatus {
+        store.runtime_mut_for_test("test-agent").mesh_state.mesh = Some(MeshStatus {
             enabled: true,
             hostname: Some("studio.local".into()),
             ..Default::default()
@@ -155,12 +159,19 @@ mod tests {
         cx.run_until_parked();
         store.update(cx, |s, cx| {
             let rt = s.runtime("test-agent").unwrap();
-            assert_eq!(rt.last_invite.as_deref(), Some("qmt://mesh/join/T"));
+            assert_eq!(
+                rt.mesh_state.last_invite.as_deref(),
+                Some("qmt://mesh/join/T")
+            );
             s.dismiss_invite("test-agent", cx);
             assert!(s.show_invite_link("test-agent", "i1", cx));
             assert!(!s.show_invite_link("test-agent", "older", cx));
             assert_eq!(
-                s.runtime("test-agent").unwrap().last_invite.as_deref(),
+                s.runtime("test-agent")
+                    .unwrap()
+                    .mesh_state
+                    .last_invite
+                    .as_deref(),
                 Some("qmt://mesh/join/T")
             );
         });
@@ -194,8 +205,8 @@ mod tests {
             cx.run_until_parked();
             store.read_with(cx, |s, _| {
                 let rt = s.runtime("test-agent").unwrap();
-                assert_eq!(rt.last_invite, None);
-                assert_eq!(rt.invite_error, None);
+                assert_eq!(rt.mesh_state.last_invite, None);
+                assert_eq!(rt.mesh_state.invite_error, None);
                 assert!(!s.is_pending("test-agent", "invite"));
             });
         }
@@ -221,9 +232,9 @@ mod tests {
         cx.run_until_parked();
         store.read_with(cx, |s, _| {
             let rt = s.runtime("test-agent").unwrap();
-            assert_eq!(rt.invite_error.as_deref(), Some("mesh is full"));
+            assert_eq!(rt.mesh_state.invite_error.as_deref(), Some("mesh is full"));
             assert_eq!(rt.action_error, None, "not on the page banner");
-            assert_eq!(rt.last_invite, None);
+            assert_eq!(rt.mesh_state.last_invite, None);
             assert!(!s.is_pending("test-agent", "invite"));
         });
         // Trying again clears the old reason while it runs.
@@ -232,6 +243,7 @@ mod tests {
             store.read_with(cx, |s, _| s
                 .runtime("test-agent")
                 .unwrap()
+                .mesh_state
                 .invite_error
                 .clone()),
             None

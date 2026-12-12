@@ -169,7 +169,9 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id).filter(|r| r.supports_schedules()) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else { return };
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
         if rt.schedules.loading {
             rt.schedules.reload = true;
             return;
@@ -177,11 +179,13 @@ impl AgentsStore {
         rt.schedules.loading = true;
         rt.schedules.error = None;
         let nodes: BTreeSet<_> = if rt.supports_remote_schedules() {
-            rt.mesh_nodes
+            rt.mesh_state
+                .mesh_nodes
                 .iter()
                 .map(|node| &node.id)
                 .chain(
-                    rt.sessions
+                    rt.catalog
+                        .sessions
                         .iter()
                         .filter_map(|s| s.remote.as_ref().map(|node| &node.node_id)),
                 )
@@ -192,7 +196,7 @@ impl AgentsStore {
         } else {
             BTreeSet::new()
         };
-        let (id, generation) = (id.to_owned(), rt.generation);
+        let (id, generation) = (id.to_owned(), rt.connection.generation);
         cx.notify();
         cx.spawn(async move |this, cx| {
             // A slow or offline peer must not block the local list from appearing.
@@ -254,7 +258,9 @@ impl AgentsStore {
         else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else { return };
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
         let key = schedule.key();
         if matches!(
             rt.schedules.actions.get(&key),
@@ -266,7 +272,7 @@ impl AgentsStore {
             .actions
             .insert(key.clone(), ScheduleActionState::Pending(action));
         let params = schedule.action_params();
-        let (id, generation) = (id.to_owned(), rt.generation);
+        let (id, generation) = (id.to_owned(), rt.connection.generation);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = rpc
@@ -321,7 +327,7 @@ impl AgentsStore {
                 "The agent is not connected or cannot create automations.".into(),
             ));
         };
-        let Some(rpc) = rt.rpc.clone() else {
+        let Some(rpc) = rt.connection.rpc.clone() else {
             return Task::ready(Err("The agent is not connected.".into()));
         };
         if matches!(
@@ -333,7 +339,11 @@ impl AgentsStore {
                 "This agent does not support scheduling on mesh peers.".into()
             ));
         }
-        let (id, generation, can_delete) = (id.to_owned(), rt.generation, rt.can_delete_sessions);
+        let (id, generation, can_delete) = (
+            id.to_owned(),
+            rt.connection.generation,
+            rt.catalog.can_delete_sessions,
+        );
         let profile = self.launch_profile(&id).to_owned();
         let node = match &request.target {
             ScheduleTarget::Session { node, .. } => node.clone(),
@@ -437,7 +447,7 @@ async fn discard_unused_session(rpc: &RpcClient, session: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) fn schedule_ui_fixture() -> AgentsStore {
-    use super::{AgentConfig, ConnState, Endpoint, HashMap};
+    use super::{AgentConfig, ConnState, Connection, Endpoint, HashMap};
 
     let id = "test-agent".to_owned();
     let config = AgentConfig {
@@ -450,8 +460,11 @@ pub(crate) fn schedule_ui_fixture() -> AgentsStore {
         host_managed: false,
     };
     let runtime = AgentRuntime {
-        state: ConnState::Connected,
-        capabilities: Some(json!({ "methods": [LIST, CREATE] })),
+        connection: Connection {
+            state: ConnState::Connected,
+            capabilities: Some(json!({ "methods": [LIST, CREATE] })),
+            ..Default::default()
+        },
         schedules: ScheduleCatalog {
             loaded: true,
             ..Default::default()

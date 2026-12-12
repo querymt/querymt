@@ -38,13 +38,14 @@ fn apply_pins(rt: &mut AgentRuntime, listed: Vec<SessionSummary>) {
         .filter(|s| s.pinned)
         .map(|s| s.id.as_str())
         .collect();
-    let pending = &rt.session_pending;
+    let pending = &rt.catalog.session_pending;
     let mut known: HashSet<String> = HashSet::new();
-    for s in rt
-        .sessions
-        .iter_mut()
-        .chain(rt.children.values_mut().flat_map(|c| c.sessions.iter_mut()))
-    {
+    for s in rt.catalog.sessions.iter_mut().chain(
+        rt.catalog
+            .children
+            .values_mut()
+            .flat_map(|c| c.sessions.iter_mut()),
+    ) {
         known.insert(s.id.clone());
         if s.root && s.remote.is_none() && !pending.contains(&s.id) {
             s.pinned = pinned.contains(s.id.as_str());
@@ -65,17 +66,19 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        if !rt.can_pin() || rt.pins_refresh_scheduled == Some(rt.generation) {
+        if !rt.can_pin() || rt.catalog.pins_refresh_scheduled == Some(rt.connection.generation) {
             return;
         }
         // The echo of our own pin/unpin: its response settles it.
         let session = params.get("session_id").and_then(Value::as_str);
-        if session.is_some_and(|s| rt.session_pending.contains(s)) {
+        if session.is_some_and(|s| rt.catalog.session_pending.contains(s)) {
             return;
         }
-        let Some(rpc) = rt.rpc.clone() else { return };
-        rt.pins_refresh_scheduled = Some(rt.generation);
-        let (generation, id) = (rt.generation, id.to_string());
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
+        rt.catalog.pins_refresh_scheduled = Some(rt.connection.generation);
+        let (generation, id) = (rt.connection.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PINS_DEBOUNCE).await;
             let listed = super::titles::read_catalog(&this, &id, generation, cx, || {
@@ -86,7 +89,7 @@ impl AgentsStore {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                rt.pins_refresh_scheduled = None;
+                rt.catalog.pins_refresh_scheduled = None;
                 match listed {
                     Ok(listed) => apply_pins(rt, listed),
                     Err(err) => rt.log_warn(format!("Could not refresh pinned sessions: {err}")),
@@ -94,13 +97,14 @@ impl AgentsStore {
                 cx.notify();
             });
         });
-        rt.tasks.push(task);
-        rt.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::Catalog;
     use super::{AgentRuntime, SessionSummary, apply_pins, pinned_scope};
 
     fn session(id: &str, pinned: bool, root: bool) -> SessionSummary {
@@ -116,16 +120,20 @@ mod tests {
     #[test]
     fn pins_follow_the_agents_list() {
         let mut rt = AgentRuntime {
-            sessions: vec![
-                session("a", false, true),
-                session("bb", true, true),
-                session("pend", false, true),
-            ],
+            catalog: Catalog {
+                sessions: vec![
+                    session("a", false, true),
+                    session("bb", true, true),
+                    session("pend", false, true),
+                ],
+                ..Default::default()
+            },
             ..Default::default()
         };
         // A fork keeps its own pin: it is not in the root list.
-        rt.children.entry("bb".into()).or_default().sessions = vec![session("fork", true, false)];
-        rt.session_pending.insert("pend".into());
+        rt.catalog.children.entry("bb".into()).or_default().sessions =
+            vec![session("fork", true, false)];
+        rt.catalog.session_pending.insert("pend".into());
         apply_pins(
             &mut rt,
             vec![
@@ -135,9 +143,10 @@ mod tests {
             ],
         );
         let pinned = |rt: &AgentRuntime, id: &str| {
-            rt.sessions
+            rt.catalog
+                .sessions
                 .iter()
-                .chain(rt.children.values().flat_map(|c| c.sessions.iter()))
+                .chain(rt.catalog.children.values().flat_map(|c| c.sessions.iter()))
                 .find(|s| s.id == id)
                 .map(|s| s.pinned)
         };
@@ -159,9 +168,9 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.capabilities = Some(json!({ "methods": ["querymt/session/setPinned"] }));
-        rt.sessions = vec![session("a", false, true), session("bb", true, true)];
-        let generation = rt.generation;
+        rt.connection.capabilities = Some(json!({ "methods": ["querymt/session/setPinned"] }));
+        rt.catalog.sessions = vec![session("a", false, true), session("bb", true, true)];
+        let generation = rt.connection.generation;
         let store = cx.new(|_| store);
         let notify = |cx: &mut gpui_kit::TestAppContext| {
             store.update(cx, |s, cx| {

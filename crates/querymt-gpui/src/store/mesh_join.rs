@@ -417,7 +417,11 @@ impl AgentsStore {
     }
 
     fn inspect_join(&mut self, agent: &str, text: String, cx: &mut Context<Self>) {
-        let Some(rpc) = self.runtime.get(agent).and_then(|rt| rt.rpc.clone()) else {
+        let Some(rpc) = self
+            .runtime
+            .get(agent)
+            .and_then(|rt| rt.connection.rpc.clone())
+        else {
             if let Some(flow) = &mut self.join {
                 flow.preview = Preview::Rejected("The agent is not connected.".into());
                 cx.notify();
@@ -649,7 +653,11 @@ impl AgentsStore {
             return;
         };
         let text = flow.text.trim().to_owned();
-        let Some(rpc) = self.runtime.get(&flow.agent).and_then(|rt| rt.rpc.clone()) else {
+        let Some(rpc) = self
+            .runtime
+            .get(&flow.agent)
+            .and_then(|rt| rt.connection.rpc.clone())
+        else {
             flow.stage =
                 JoinStage::Failed(JoinFailure::Other("The agent is not connected.".into()));
             cx.notify();
@@ -727,7 +735,8 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get(agent) else {
             return Vec::new();
         };
-        rt.mesh
+        rt.mesh_state
+            .mesh
             .iter()
             .flat_map(|m| m.scopes.iter())
             // A mesh this agent hosts (role `host` or `both`) cannot be left;
@@ -817,9 +826,11 @@ impl AgentsStore {
                              its machines go once they time out.",
                         );
                     }
-                    rt.managed_peers.retain(|p| !forgotten.contains(p));
+                    rt.mesh_state
+                        .managed_peers
+                        .retain(|p| !forgotten.contains(p));
                     for peer in &forgotten {
-                        rt.sharing.remove(peer);
+                        rt.mesh_state.sharing.remove(peer);
                     }
                 }
                 // Shares the re-read with the agent's `mesh/left` and the
@@ -880,8 +891,9 @@ mod tests {
         };
         let (rpc, requests) = store.rpc_for_test(AGENT);
         let rt = store.runtime_mut_for_test(AGENT);
-        rt.state = ConnState::Connected;
-        rt.capabilities = Some(json!({ "methods": methods, "features": { "mesh": mesh } }));
+        rt.connection.state = ConnState::Connected;
+        rt.connection.capabilities =
+            Some(json!({ "methods": methods, "features": { "mesh": mesh } }));
         let store = cx.new(|_| store);
         Rig {
             store,
@@ -1230,8 +1242,8 @@ mod tests {
             store.update(cx, |s, cx| {
                 let (rpc, requests) = s.rpc_for_test(AGENT);
                 let rt = s.runtime_mut_for_test(AGENT);
-                rt.state = ConnState::Connected;
-                rt.capabilities = Some(json!({ "features": { "mesh": true } }));
+                rt.connection.state = ConnState::Connected;
+                rt.connection.capabilities = Some(json!({ "features": { "mesh": true } }));
                 s.join_after_connect(AGENT, None, cx);
                 Rig {
                     store: store.clone(),
@@ -1278,7 +1290,7 @@ mod tests {
         let exit = crate::transport::Exit::default();
         r.store.update(cx, |s, _| {
             s.mesh_switch.stop_timeout = Duration::from_millis(20);
-            s.runtime_mut_for_test(AGENT).exit = Some(exit.clone());
+            s.runtime_mut_for_test(AGENT).connection.exit = Some(exit.clone());
         });
         open(cx, &r, Some(link('A')));
         press_join(cx, &r);
@@ -1292,7 +1304,11 @@ mod tests {
         r.store.update(cx, |s, cx| s.retry_join(cx));
         r.store.read_with(cx, |s, _| {
             let rt = s.runtime(AGENT).unwrap();
-            assert_eq!(rt.state, ConnState::Connecting, "waiting, not refused");
+            assert_eq!(
+                rt.connection.state,
+                ConnState::Connecting,
+                "waiting, not refused"
+            );
             assert_eq!(rt.action_error, None);
         });
         assert_eq!(failed(cx), None);
@@ -1317,7 +1333,7 @@ mod tests {
         let r = restarting(cx);
         r.store.update(cx, |s, cx| {
             // What the agent said before the restart: mesh off.
-            s.runtime_mut_for_test(AGENT).state = ConnState::Connected;
+            s.runtime_mut_for_test(AGENT).connection.state = ConnState::Connected;
             s.join_after_connect(AGENT, Some("timed out".into()), cx);
         });
         let JoinStage::Failed(JoinFailure::Other(reason)) = stage(cx, &r) else {
@@ -1545,7 +1561,7 @@ mod tests {
         // re-read.
         let generation = r
             .store
-            .read_with(cx, |s, _| s.runtime(AGENT).unwrap().generation);
+            .read_with(cx, |s, _| s.runtime(AGENT).unwrap().connection.generation);
         r.store.update(cx, |s, cx| {
             s.on_incoming(
                 AGENT,
@@ -1579,6 +1595,7 @@ mod tests {
             let labels: Vec<_> = s
                 .runtime(AGENT)
                 .unwrap()
+                .mesh_state
                 .mesh_nodes
                 .iter()
                 .map(|n| n.label.clone())
@@ -1599,7 +1616,7 @@ mod tests {
     fn leaving_sends_the_mesh_id_and_rereads(cx: &mut TestAppContext) {
         let r = rig(cx, "qmtcode --acp --mesh", &[LEAVE], true);
         r.store.update(cx, |s, _| {
-            s.runtime_mut_for_test(AGENT).mesh = Some(crate::store::MeshStatus {
+            s.runtime_mut_for_test(AGENT).mesh_state.mesh = Some(crate::store::MeshStatus {
                 enabled: true,
                 scopes: vec![
                     crate::store::MeshScope {
@@ -1650,7 +1667,7 @@ mod tests {
         // The agent's own announcement of the leave arrives too.
         let generation = r
             .store
-            .read_with(cx, |s, _| s.runtime(AGENT).unwrap().generation);
+            .read_with(cx, |s, _| s.runtime(AGENT).unwrap().connection.generation);
         r.store.update(cx, |s, cx| {
             s.on_incoming(
                 AGENT,
@@ -1708,12 +1725,14 @@ mod tests {
         let r = rig(cx, "qmtcode --acp --mesh", &[LEAVE], true);
         r.store.update(cx, |s, _| {
             let rt = s.runtime_mut_for_test(AGENT);
-            rt.capabilities = Some(json!({
+            rt.connection.capabilities = Some(json!({
                 "methods": [LEAVE],
                 "features": { "mesh": true, "mesh_leave_forget": true }
             }));
-            rt.managed_peers = vec!["only-a".into(), "shared".into()];
-            rt.sharing.insert("only-a".into(), Default::default());
+            rt.mesh_state.managed_peers = vec!["only-a".into(), "shared".into()];
+            rt.mesh_state
+                .sharing
+                .insert("only-a".into(), Default::default());
         });
         assert!(r.store.read_with(cx, |s, _| s.can_forget_on_leave(AGENT)));
         r.store
@@ -1732,8 +1751,12 @@ mod tests {
         cx.run_until_parked();
         r.store.read_with(cx, |s, _| {
             let rt = s.runtime(AGENT).unwrap();
-            assert_eq!(rt.managed_peers, ["shared"], "no offline row is left");
-            assert!(!rt.sharing.contains_key("only-a"));
+            assert_eq!(
+                rt.mesh_state.managed_peers,
+                ["shared"],
+                "no offline row is left"
+            );
+            assert!(!rt.mesh_state.sharing.contains_key("only-a"));
         });
         cx.executor()
             .advance_clock(super::super::mesh_live::MESH_DEBOUNCE);
@@ -1847,8 +1870,8 @@ mod tests {
         // What a reconnect does to the old connection's debounce.
         r.store.update(cx, |s, _| {
             let rt = s.runtime_mut_for_test(AGENT);
-            rt.tasks.clear();
-            rt.generation += 1;
+            rt.connection.tasks.clear();
+            rt.connection.generation += 1;
         });
         r.store
             .update(cx, |s, cx| s.on_mesh_membership_changed(AGENT, cx));
@@ -1867,11 +1890,11 @@ mod tests {
         let r = rig(cx, "qmtcode --acp --mesh", &[LEAVE], true);
         r.store.update(cx, |s, _| {
             let rt = s.runtime_mut_for_test(AGENT);
-            rt.capabilities = Some(json!({
+            rt.connection.capabilities = Some(json!({
                 "methods": [LEAVE],
                 "features": { "mesh": true, "mesh_leave_forget": true }
             }));
-            rt.managed_peers = vec!["only-a".into()];
+            rt.mesh_state.managed_peers = vec!["only-a".into()];
         });
         r.store
             .update(cx, |s, cx| s.leave_mesh(AGENT, "mesh-1", true, cx));
@@ -1885,7 +1908,11 @@ mod tests {
         cx.run_until_parked();
         r.store.read_with(cx, |s, _| {
             let rt = s.runtime(AGENT).unwrap();
-            assert_eq!(rt.managed_peers, ["only-a"], "its sharing is still saved");
+            assert_eq!(
+                rt.mesh_state.managed_peers,
+                ["only-a"],
+                "its sharing is still saved"
+            );
             assert!(
                 rt.action_error
                     .as_deref()
@@ -1919,14 +1946,14 @@ mod tests {
     fn a_link_before_any_agent_waits_for_one(cx: &mut TestAppContext) {
         let r = previewing(cx);
         r.store.update(cx, |s, _| {
-            s.runtime_mut_for_test(AGENT).state = ConnState::Connecting;
+            s.runtime_mut_for_test(AGENT).connection.state = ConnState::Connecting;
         });
         open(cx, &r, Some(link('A')));
         assert!(r.store.read_with(cx, |s, _| s.join_flow().is_none()));
         // A second link before the agent: it waits in the dialog as the next.
         open(cx, &r, Some(link('B')));
         r.store.update(cx, |s, cx| {
-            s.runtime_mut_for_test(AGENT).state = ConnState::Connected;
+            s.runtime_mut_for_test(AGENT).connection.state = ConnState::Connected;
             s.join_after_connect(AGENT, None, cx);
         });
         cx.run_until_parked();

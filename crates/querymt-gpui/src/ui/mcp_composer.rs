@@ -615,15 +615,15 @@ pub(crate) mod tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.capabilities = Some(json!({
+        rt.connection.capabilities = Some(json!({
             "methods": ["querymt/session/tools"],
             "features": { "session_mcp_replace": setup.feature },
         }));
         if !setup.connected {
-            rt.state = ConnState::Idle;
+            rt.connection.state = ConnState::Idle;
         }
         if setup.remote {
-            rt.sessions = vec![SessionSummary {
+            rt.catalog.sessions = vec![SessionSummary {
                 agent_id: "test-agent".into(),
                 id: "s".into(),
                 remote: Some(RemoteOwner {
@@ -756,7 +756,7 @@ pub(crate) mod tests {
     ) {
         cx.update(|cx| {
             store.update(cx, |s, cx| {
-                s.runtime_mut_for_test("test-agent").mcp_servers =
+                s.runtime_mut_for_test("test-agent").auth_state.mcp_servers =
                     vec![crate::store::ProviderAuth {
                         provider: "mcp:linear".into(),
                         display_name: "MCP: linear".into(),

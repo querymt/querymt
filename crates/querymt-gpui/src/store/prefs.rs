@@ -499,7 +499,7 @@ impl AgentsStore {
         self.runtime
             .values()
             .filter(|r| r.is_connected())
-            .flat_map(|r| r.sessions.iter())
+            .flat_map(|r| r.catalog.sessions.iter())
             .filter(|s| {
                 self.prefs
                     .shows_node(s.remote.as_ref().map(|r| r.node_id.as_str()))

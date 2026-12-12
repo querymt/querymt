@@ -102,7 +102,7 @@ impl QmtApp {
         store
             .primary_agent()
             .and_then(|a| store.runtime(&a))
-            .is_some_and(|rt| !rt.mcp_servers.is_empty())
+            .is_some_and(|rt| !rt.auth_state.mcp_servers.is_empty())
     }
 
     pub(super) fn settings_connectors(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -256,8 +256,8 @@ impl QmtApp {
         else {
             return (Vec::new(), None);
         };
-        let servers = sorted(rt.mcp_servers.clone());
-        let oauth = rt.oauth.clone();
+        let servers = sorted(rt.auth_state.mcp_servers.clone());
+        let oauth = rt.auth_state.oauth.clone();
         let error = rt.action_error.clone();
         let pending: Vec<bool> = servers
             .iter()
@@ -496,7 +496,7 @@ mod tests {
         // Once signed in, the notice offers a new session instead.
         cx.update(|cx| {
             store.update(cx, |s, cx| {
-                s.runtime_mut_for_test("test-agent").mcp_servers =
+                s.runtime_mut_for_test("test-agent").auth_state.mcp_servers =
                     vec![server("linear", "connected")];
                 assert!(s.mcp_signed_in("test-agent", "mcp:linear"));
                 let key = crate::session::open::SessionKey::new("test-agent", "s");
@@ -520,7 +520,7 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (_rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.mcp_servers = vec![
+        rt.auth_state.mcp_servers = vec![
             server("linear", "not_authenticated"),
             server("notion", "connected"),
         ];
@@ -597,7 +597,7 @@ mod tests {
         // With the flag the tab is there on a native build.
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").capabilities =
+                s.runtime_mut_for_test("test-agent").connection.capabilities =
                     Some(json!({ "features": { "session_mcp_replace": true } }));
             })
         });
@@ -623,9 +623,10 @@ mod tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.capabilities = Some(serde_json::json!({ "features": { "session_mcp_replace": true } }));
+        rt.connection.capabilities =
+            Some(serde_json::json!({ "features": { "session_mcp_replace": true } }));
         // Neither sorting by name alone nor grouping by kind gives the order.
-        rt.mcp_servers = vec![
+        rt.auth_state.mcp_servers = vec![
             server("alpha", "connected"),
             server("zulu", "not_authenticated"),
         ];

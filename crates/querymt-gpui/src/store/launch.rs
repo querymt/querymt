@@ -338,7 +338,7 @@ impl AgentsStore {
         };
         let can_create = rt.supports_method("querymt/remote/createSession");
         if can_create {
-            out.extend(rt.mesh_nodes.iter().map(|node| TargetChoice {
+            out.extend(rt.mesh_state.mesh_nodes.iter().map(|node| TargetChoice {
                 node_id: Some(node.id.clone()),
                 label: rt.peer_name(&node.id),
                 detail: peer_detail(&node.transport, node.active_sessions),
@@ -349,6 +349,7 @@ impl AgentsStore {
             && !out.iter().any(|t| t.node_id.as_ref() == Some(target))
         {
             let label = rt
+                .catalog
                 .sessions
                 .iter()
                 .filter_map(|s| s.remote.as_ref())
@@ -397,7 +398,9 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent_id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else { return };
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
         if !rt.supports_method("querymt/profiles") {
             return;
         }
@@ -479,6 +482,14 @@ impl AgentsStore {
 
     /// Connect `agent` to a test channel: requests arrive on the receiver,
     /// replies go through the returned client's `handle`.
+    /// The client of `agent`, to answer what the store sent.
+    pub(crate) fn rpc_of_for_test(
+        &self,
+        agent: &str,
+    ) -> Option<std::rc::Rc<crate::rpc::RpcClient>> {
+        self.runtime.get(agent)?.connection.rpc.clone()
+    }
+
     pub(crate) fn rpc_for_test(
         &mut self,
         agent: &str,
@@ -488,7 +499,7 @@ impl AgentsStore {
     ) {
         let (sender, requests) = async_channel::unbounded();
         let rpc = crate::rpc::RpcClient::new(sender);
-        self.runtime_mut_for_test(agent).rpc = Some(rpc.clone());
+        self.runtime_mut_for_test(agent).connection.rpc = Some(rpc.clone());
         (rpc, requests)
     }
 }
@@ -498,16 +509,16 @@ impl AgentsStore {
 pub(crate) fn peer_fixture() -> AgentsStore {
     let mut store = super::automations::schedule_ui_fixture();
     let rt = store.runtime.get_mut("test-agent").expect("fixture agent");
-    rt.capabilities = Some(json!({
+    rt.connection.capabilities = Some(json!({
         "methods": ["querymt/remote/createSession", "querymt/profiles"]
     }));
     rt.worktrees = Some(WorktreeSupport::default());
-    rt.profiles = vec![Profile {
+    rt.auth_state.profiles = vec![Profile {
         id: "dev".into(),
         name: "Developer".into(),
         description: String::new(),
     }];
-    rt.mesh_nodes = vec![super::MeshNode {
+    rt.mesh_state.mesh_nodes = vec![super::MeshNode {
         id: "thor-id".into(),
         label: "thor".into(),
         active_sessions: 2,
@@ -545,8 +556,8 @@ pub(crate) fn models_fixture(bulk: usize) -> AgentsStore {
     }));
     let mut store = super::automations::schedule_ui_fixture();
     let rt = store.runtime.get_mut("test-agent").expect("fixture agent");
-    rt.models = super::parse_models(&json!({ "models": models }));
-    rt.models_loaded = true;
+    rt.models_state.models = super::parse_models(&json!({ "models": models }));
+    rt.models_state.models_loaded = true;
     store
 }
 
@@ -590,7 +601,8 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
 #[cfg(test)]
 pub(crate) fn add_models_for_test(store: &mut AgentsStore, models: Value) {
     let rt = store.runtime.get_mut("test-agent").expect("fixture agent");
-    rt.models
+    rt.models_state
+        .models
         .extend(super::parse_models(&json!({ "models": models })));
 }
 
@@ -598,7 +610,7 @@ pub(crate) fn add_models_for_test(store: &mut AgentsStore, models: Value) {
 #[cfg(test)]
 pub(crate) fn set_mesh_nodes_for_test(store: &mut AgentsStore, nodes: &[(&str, &str)]) {
     let rt = store.runtime.get_mut("test-agent").expect("fixture agent");
-    rt.mesh_nodes = nodes
+    rt.mesh_state.mesh_nodes = nodes
         .iter()
         .map(|(id, label)| super::MeshNode {
             id: (*id).into(),
@@ -656,10 +668,11 @@ mod tests {
         let store = cx.new(|_| {
             let mut store = crate::store::automations::schedule_ui_fixture();
             let rt = store.runtime.get_mut("test-agent").unwrap();
-            rt.rpc = Some(crate::rpc::RpcClient::new(sender));
-            rt.capabilities = Some(json!({ "methods": ["querymt/remote/createSession"] }));
+            rt.connection.rpc = Some(crate::rpc::RpcClient::new(sender));
+            rt.connection.capabilities =
+                Some(json!({ "methods": ["querymt/remote/createSession"] }));
             rt.worktrees = Some(WorktreeSupport::default());
-            rt.mesh_nodes = vec![crate::store::MeshNode {
+            rt.mesh_state.mesh_nodes = vec![crate::store::MeshNode {
                 id: "thor-id".into(),
                 label: "thor".into(),
                 active_sessions: 0,
@@ -1003,7 +1016,11 @@ impl AgentsStore {
             mcp: selection,
         } = request;
         let agent_id = agent_id.as_str();
-        let Some(rpc) = self.runtime.get(agent_id).and_then(|r| r.rpc.clone()) else {
+        let Some(rpc) = self
+            .runtime
+            .get(agent_id)
+            .and_then(|r| r.connection.rpc.clone())
+        else {
             return Task::ready(Err(launch::LaunchError::NotConnected));
         };
         let mode = mode.unwrap_or_else(|| self.prefs.mode().to_string());
@@ -1191,7 +1208,7 @@ impl AgentsStore {
                 .map_err(|_| LaunchError::Create("The app closed before the session started.".into()))?;
                 let _ = this.update(cx, |s, cx| {
                     if let Some(rt) = s.runtime.get_mut(&agent_id) {
-                        rt.sessions.insert(
+                        rt.catalog.sessions.insert(
                             0,
                             SessionSummary {
                                 agent_id: agent_id.clone(),

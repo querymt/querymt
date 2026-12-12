@@ -89,16 +89,19 @@ impl AgentsStore {
                     "{} ({}) · {} {}",
                     config.map_or(agent_id, |c| c.name.as_str()),
                     config.map(AgentConfig::endpoint_label).unwrap_or_default(),
-                    rt.agent_title.as_deref().unwrap_or("unknown agent"),
-                    rt.agent_version.as_deref().unwrap_or(""),
+                    rt.connection
+                        .agent_title
+                        .as_deref()
+                        .unwrap_or("unknown agent"),
+                    rt.connection.agent_version.as_deref().unwrap_or(""),
                 )
             })
             .unwrap_or_default();
         let windowed = rt.is_some_and(|rt| rt.feature("session_history_window"));
         Link {
-            rpc: rt.and_then(|rt| rt.rpc.clone()),
+            rpc: rt.and_then(|rt| rt.connection.rpc.clone()),
             connected: rt.is_some_and(AgentRuntime::is_connected),
-            generation: rt.map_or(0, |rt| rt.generation),
+            generation: rt.map_or(0, |rt| rt.connection.generation),
             caps: SessionCaps {
                 can_control_run: rt.is_some_and(AgentRuntime::can_control_run),
                 tool_content: has("querymt/session/toolContent"),
@@ -206,7 +209,7 @@ impl AgentsStore {
         if let Some(s) = self
             .runtime
             .get(agent_id)
-            .and_then(|rt| rt.sessions.iter().find(|s| s.id == session_id))
+            .and_then(|rt| rt.catalog.sessions.iter().find(|s| s.id == session_id))
         {
             view.phase = s.phase.clone();
         }
@@ -302,7 +305,7 @@ impl AgentsStore {
             .or_else(|| {
                 let node = open.view.model_node.as_deref()?;
                 let rt = self.runtime.get(agent_id)?;
-                let label = rt.models.iter().find_map(|m| {
+                let label = rt.models_state.models.iter().find_map(|m| {
                     (m.node_id.as_deref() == Some(node))
                         .then(|| m.node.clone())
                         .flatten()

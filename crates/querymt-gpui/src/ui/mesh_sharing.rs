@@ -340,11 +340,12 @@ impl<'a> PeerView<'a> {
         PeerView {
             name: rt.peer_name(id),
             active_sessions: rt
+                .mesh_state
                 .mesh_nodes
                 .iter()
                 .find(|n| n.id == id)
                 .map_or(0, |n| n.active_sessions),
-            sharing: rt.sharing.get(id),
+            sharing: rt.mesh_state.sharing.get(id),
             online,
             id,
         }
@@ -884,7 +885,7 @@ impl QmtApp {
         let Some(rt) = self.store.read(cx).runtime(agent) else {
             return div().into_any_element();
         };
-        self.sharing.sync(agent, &rt.sharing);
+        self.sharing.sync(agent, &rt.mesh_state.sharing);
         let rows: Vec<AnyElement> = access::peer_ids(rt)
             .enumerate()
             .map(|(ix, (id, online))| {
@@ -1104,9 +1105,10 @@ impl QmtApp {
         let p = *palette(cx);
         let rt = store.runtime(agent)?;
         let managed = store.mesh_access_supported(agent);
-        let online = rt.mesh_nodes.iter().any(|n| n.id == peer_id);
+        let online = rt.mesh_state.mesh_nodes.iter().any(|n| n.id == peer_id);
         let peer = PeerView::new(rt, &peer_id, online);
         let hostname = rt
+            .mesh_state
             .mesh
             .as_ref()
             .and_then(|m| m.hostname.as_deref())
@@ -3329,8 +3331,14 @@ mod tests {
         let mut store = crate::store::launch::peer_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         // A peer with a saved policy, so its row and panel render.
-        store.runtime_mut_for_test("test-agent").managed_peers = vec!["peer-a-id".into()];
-        store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+        store
+            .runtime_mut_for_test("test-agent")
+            .mesh_state
+            .managed_peers = vec!["peer-a-id".into()];
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(json!({
             "features": { "mesh": true },
             "mesh_access_version": 1,
             "methods": [GET, SET_ACCESS],
@@ -4118,9 +4126,9 @@ mod tests {
             h.app.update(cx, |app, cx| {
                 app.store.update(cx, |s, _| {
                     let rt = s.runtime_mut_for_test("test-agent");
-                    rt.capabilities = Some(json!({ "features": { "mesh": true } }));
-                    if !rt.mesh_nodes.iter().any(|n| n.id == "peer-a-id") {
-                        rt.mesh_nodes.push(crate::store::MeshNode {
+                    rt.connection.capabilities = Some(json!({ "features": { "mesh": true } }));
+                    if !rt.mesh_state.mesh_nodes.iter().any(|n| n.id == "peer-a-id") {
+                        rt.mesh_state.mesh_nodes.push(crate::store::MeshNode {
                             id: "peer-a-id".into(),
                             label: "thor".into(),
                             active_sessions: 0,

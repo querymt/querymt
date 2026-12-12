@@ -1192,7 +1192,10 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.runtime_mut_for_test("test-agent").capabilities = Some(serde_json::json!({
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(serde_json::json!({
             "methods": ["querymt/session/tools"],
             "features": { "session_mcp_replace": true },
         }));
@@ -1294,7 +1297,10 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.runtime_mut_for_test("test-agent").capabilities = Some(serde_json::json!({
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(serde_json::json!({
             "methods": ["querymt/session/tools"],
             "features": { "session_mcp_replace": true },
         }));
@@ -1410,7 +1416,10 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.runtime_mut_for_test("test-agent").capabilities = Some(serde_json::json!({
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(serde_json::json!({
             "methods": ["querymt/session/tools"],
             "features": { "session_mcp_replace": true },
         }));

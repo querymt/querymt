@@ -1203,7 +1203,7 @@ impl QmtApp {
         let total = store.configs.len();
         let peers = connected
             .iter()
-            .filter_map(|id| store.runtime(id)?.mesh.as_ref().map(|m| m.peers))
+            .filter_map(|id| store.runtime(id)?.mesh_state.mesh.as_ref().map(|m| m.peers))
             .max();
 
         let section = |text: &'static str| sidebar::section(text, &p);

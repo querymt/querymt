@@ -132,7 +132,7 @@ impl QmtApp {
         let connected = store.connected_ids().len();
         let refreshing = store.configs.iter().any(|c| {
             store.state(&c.id) == ConnState::Connecting
-                || store.runtime(&c.id).is_some_and(|r| r.busy)
+                || store.runtime(&c.id).is_some_and(|r| r.connection.busy)
         });
         let attention: Vec<(AgentConfig, String)> = configs
             .iter()
@@ -291,15 +291,23 @@ impl QmtApp {
         let state = store.state(&c.id);
         let rt = store.runtime(&c.id);
         let sessions = rt.map_or(0, |r| {
-            r.sessions.iter().filter(|s| s.root && s.open).count()
+            r.catalog
+                .sessions
+                .iter()
+                .filter(|s| s.root && s.open)
+                .count()
         });
         let running = rt.map_or(0, |r| {
-            r.sessions.iter().filter(|s| s.root && s.running()).count()
+            r.catalog
+                .sessions
+                .iter()
+                .filter(|s| s.root && s.running())
+                .count()
         });
-        let models = rt.map_or(0, |r| r.models.len());
-        let version = rt.and_then(|r| r.agent_version.clone());
-        let host = rt.and_then(|r| r.mesh.as_ref()?.hostname.clone());
-        let peers = rt.and_then(|r| r.mesh.as_ref().map(|m| m.peers));
+        let models = rt.map_or(0, |r| r.models_state.models.len());
+        let version = rt.and_then(|r| r.connection.agent_version.clone());
+        let host = rt.and_then(|r| r.mesh_state.mesh.as_ref()?.hostname.clone());
+        let peers = rt.and_then(|r| r.mesh_state.mesh.as_ref().map(|m| m.peers));
         let is_primary = store.primary_agent().as_deref() == Some(c.id.as_str());
         let issue = store.needs_attention(&c.id);
         let live = matches!(state, ConnState::Connected | ConnState::Connecting);
@@ -1056,9 +1064,13 @@ impl QmtApp {
         let rt = store.runtime(id);
         let tone = |ok: bool| if ok { p.success } else { p.status_muted };
 
-        let sessions = rt.map_or(0, |r| r.sessions.len());
+        let sessions = rt.map_or(0, |r| r.catalog.sessions.len());
         let open = rt.map_or(0, |r| {
-            r.sessions.iter().filter(|s| s.root && s.open).count()
+            r.catalog
+                .sessions
+                .iter()
+                .filter(|s| s.root && s.open)
+                .count()
         });
         let control = rt.and_then(|r| r.control_version());
         let transports = rt
@@ -1070,7 +1082,7 @@ impl QmtApp {
         let methods = rt.map_or(0, |r| r.method_count());
         // The log itself opens full size; the sheet only sums it up.
         let log_summary = rt.map(|r| {
-            let entries = r.log.entries();
+            let entries = r.connection.log.entries();
             let count = |level| entries.iter().filter(|e| e.level == level).count();
             (
                 entries.len(),
@@ -1079,7 +1091,7 @@ impl QmtApp {
                 entries.back().cloned(),
             )
         });
-        let mesh = rt.and_then(|r| r.mesh.clone());
+        let mesh = rt.and_then(|r| r.mesh_state.mesh.clone());
 
         let row = |label: &'static str, value: String, mono: bool| {
             h_flex()
@@ -1236,17 +1248,18 @@ impl QmtApp {
                                     true,
                                 ))
                             })
-                            .when_some(rt.and_then(|r| r.pid), |el, pid| {
+                            .when_some(rt.and_then(|r| r.connection.pid), |el, pid| {
                                 el.child(row("Process ID", pid.to_string(), true))
                             })
                             .child(row(
                                 "Agent",
-                                rt.and_then(|r| r.agent_title.clone()).unwrap_or("—".into()),
+                                rt.and_then(|r| r.connection.agent_title.clone())
+                                    .unwrap_or("—".into()),
                                 false,
                             ))
                             .child(row(
                                 "Version",
-                                rt.and_then(|r| r.agent_version.clone())
+                                rt.and_then(|r| r.connection.agent_version.clone())
                                     .unwrap_or("—".into()),
                                 true,
                             ))

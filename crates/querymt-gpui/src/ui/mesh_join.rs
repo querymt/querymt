@@ -201,7 +201,7 @@ impl QmtApp {
         #[cfg(target_family = "wasm")]
         let can_restart = false;
         let hostname = rt
-            .and_then(|rt| rt.mesh.as_ref())
+            .and_then(|rt| rt.mesh_state.mesh.as_ref())
             .and_then(|m| m.hostname.as_deref());
         #[cfg(not(target_family = "wasm"))]
         // Only this flow's own restart: another agent's failed restart is not
@@ -610,12 +610,12 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.state = crate::store::ConnState::Connected;
-        rt.capabilities = Some(json!({
+        rt.connection.state = crate::store::ConnState::Connected;
+        rt.connection.capabilities = Some(json!({
             "features": { "mesh": true },
             "methods": [crate::store::mesh_join::INSPECT],
         }));
-        rt.mesh = Some(MeshStatus {
+        rt.mesh_state.mesh = Some(MeshStatus {
             enabled: true,
             hostname: Some("studio.local".into()),
             ..Default::default()

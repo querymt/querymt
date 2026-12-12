@@ -422,7 +422,7 @@ impl QmtApp {
         cx: &Context<Self>,
     ) -> Div {
         let store = self.store.read(cx);
-        let mesh = rt.mesh.as_ref();
+        let mesh = rt.mesh_state.mesh.as_ref();
         let enabled = mesh.is_some_and(|m| m.enabled);
         let hostname = mesh
             .and_then(|m| m.hostname.as_deref())
@@ -504,7 +504,7 @@ impl QmtApp {
                                     }),
                             )
                             .child(div().text_xs().text_color(p.muted).truncate().child(
-                                match rt.mesh_nodes.len() {
+                                match rt.mesh_state.mesh_nodes.len() {
                                     0 => SharedString::from("No other machine yet"),
                                     1 => "1 machine in this mesh".into(),
                                     n => format!("{n} machines in this mesh").into(),
@@ -574,6 +574,7 @@ impl QmtApp {
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let mut pending = rt
+            .mesh_state
             .mesh_invites
             .iter()
             .filter(|i| matches!(i.status.as_str(), "pending" | "active"))
@@ -582,7 +583,7 @@ impl QmtApp {
         let rows = pending.enumerate().map(|(ix, i)| {
             let id = SharedString::from(i.id.clone());
             let busy = store.is_pending(agent, &format!("revoke:{id}"));
-            let has_link = rt.invite_links.contains_key(&i.id);
+            let has_link = rt.mesh_state.invite_links.contains_key(&i.id);
             let name = i
                 .mesh_name
                 .as_deref()
@@ -668,7 +669,7 @@ impl QmtApp {
                 store
                     .read(cx)
                     .runtime(agent)
-                    .is_some_and(|rt| rt.mesh_nodes.iter().any(|n| n.id == id))
+                    .is_some_and(|rt| rt.mesh_state.mesh_nodes.iter().any(|n| n.id == id))
             },
             window,
             cx,
@@ -677,7 +678,7 @@ impl QmtApp {
             .store
             .read(cx)
             .runtime(agent)
-            .map_or(&[][..], |rt| &rt.mesh_nodes);
+            .map_or(&[][..], |rt| &rt.mesh_state.mesh_nodes);
         if nodes.is_empty() {
             return no_machines(p);
         }
@@ -1109,8 +1110,10 @@ mod tests {
                 let mut store = schedule_ui_fixture();
                 store.mesh_switch = MeshSwitch::new(true);
                 store.configs[0].endpoint = Endpoint::Process { command };
-                store.runtime_mut_for_test("test-agent").capabilities =
-                    Some(json!({ "features": { "mesh": feature } }));
+                store
+                    .runtime_mut_for_test("test-agent")
+                    .connection
+                    .capabilities = Some(json!({ "features": { "mesh": feature } }));
                 store
             });
             gpui_kit::open_window(Default::default(), cx, |window, cx| {
@@ -1162,7 +1165,7 @@ mod tests {
         let store = cx.update(|cx| app.read(cx).store.clone());
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").state =
+                s.runtime_mut_for_test("test-agent").connection.state =
                     crate::store::ConnState::Failed("unexpected argument '--mesh' found".into());
                 s.set_mesh_restart_for_test("test-agent", true);
             })
@@ -1184,7 +1187,7 @@ mod tests {
         let store = cx.update(|cx| app.read(cx).store.clone());
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").state =
+                s.runtime_mut_for_test("test-agent").connection.state =
                     crate::store::ConnState::Failed("nothing to run".into());
                 s.set_mesh_restart_for_test("test-agent", false);
             })
@@ -1337,14 +1340,14 @@ mod tests {
         cx.update(|cx| {
             store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.state = crate::store::ConnState::Connected;
+                rt.connection.state = crate::store::ConnState::Connected;
                 if sharing {
-                    rt.capabilities = Some(json!({
+                    rt.connection.capabilities = Some(json!({
                         "features": { "mesh": true }, "mesh_access_version": 1,
                         "methods": [crate::store::mesh_access::GET, crate::store::mesh_access::SET_ACCESS],
                     }));
                 }
-                rt.mesh = Some(MeshStatus {
+                rt.mesh_state.mesh = Some(MeshStatus {
                     enabled: true,
                     peer_id: Some("12D3KooWself0000000000".into()),
                     hostname: Some("studio.local".into()),
@@ -1356,10 +1359,10 @@ mod tests {
                     ],
                     scopes: Vec::new(),
                 });
-                rt.peer_labels.insert("odin-id".into(), "odin-gpu".into());
-                rt.mesh_nodes = nodes;
-                rt.managed_peers = managed;
-                rt.mesh_invites = invites;
+                rt.mesh_state.peer_labels.insert("odin-id".into(), "odin-gpu".into());
+                rt.mesh_state.mesh_nodes = nodes;
+                rt.mesh_state.managed_peers = managed;
+                rt.mesh_state.mesh_invites = invites;
             })
         });
         cx.update_window(handle, |_, window, cx| {
@@ -1528,10 +1531,10 @@ mod tests {
         let (_rpc, requests) = cx.update(|cx| {
             store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.capabilities = Some(json!({
+                rt.connection.capabilities = Some(json!({
                     "features": { "mesh": true }, "methods": ["querymt/mesh/leave"]
                 }));
-                rt.mesh.as_mut().unwrap().scopes = vec![crate::store::MeshScope {
+                rt.mesh_state.mesh.as_mut().unwrap().scopes = vec![crate::store::MeshScope {
                     kind: "iroh".into(),
                     id: "mesh-1".into(),
                     name: Some("studio".into()),
@@ -1579,7 +1582,7 @@ mod tests {
         let (_rpc, requests) = cx.update(|cx| {
             store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.capabilities = Some(json!({
+                rt.connection.capabilities = Some(json!({
                     "features": { "mesh": true, "mesh_leave_forget": true },
                     "methods": ["querymt/mesh/leave"]
                 }));
@@ -1624,6 +1627,7 @@ mod tests {
         cx.update(|cx| {
             store.update(cx, |s, _| {
                 s.runtime_mut_for_test("test-agent")
+                    .mesh_state
                     .mesh
                     .as_mut()
                     .unwrap()

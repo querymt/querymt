@@ -969,6 +969,7 @@ impl ModelPicker {
                     self.store
                         .read(cx)
                         .runtime(&agent)?
+                        .auth_state
                         .accounts
                         .account(provider)
                         .cloned()
@@ -1002,7 +1003,7 @@ impl ModelPicker {
                     if shared && shared_usage_shown.insert((m.provider.clone(), None)) {
                         store
                             .runtime(&agent)
-                            .and_then(|rt| rt.accounts.account(&m.provider))
+                            .and_then(|rt| rt.auth_state.accounts.account(&m.provider))
                             .and_then(|account| Self::usage_indicator(&row_key, account, &p))
                     } else {
                         None
@@ -1569,7 +1570,7 @@ impl ModelPicker {
     /// field: without it a rejected credential is just a missing provider.
     fn listing_errors(&self, agent: &str, p: &Palette, cx: &App) -> Option<Div> {
         let rt = self.store.read(cx).runtime(agent)?;
-        if rt.model_errors.is_empty() {
+        if rt.models_state.model_errors.is_empty() {
             return None;
         }
         Some(
@@ -1578,12 +1579,17 @@ impl ModelPicker {
                 .px_4()
                 .pt_2()
                 .gap_0p5()
-                .children(rt.model_errors.iter().map(|(provider, error)| {
-                    div()
-                        .text_xs()
-                        .text_color(p.warn)
-                        .child(listing_error_line(provider, error))
-                })),
+                .children(
+                    rt.models_state
+                        .model_errors
+                        .iter()
+                        .map(|(provider, error)| {
+                            div()
+                                .text_xs()
+                                .text_color(p.warn)
+                                .child(listing_error_line(provider, error))
+                        }),
+                ),
         )
     }
 
@@ -2057,6 +2063,7 @@ mod tests {
 
         let failing = rig(cx, 0, Page::Start, |s| {
             s.runtime_mut_for_test("test-agent")
+                .models_state
                 .model_errors
                 .insert("anthropic".into(), "401 Unauthorized".into());
         });
@@ -2369,6 +2376,7 @@ mod tests {
             account.push_limit(UsageLimit::new("weekly", 100.));
             store
                 .runtime_mut_for_test("test-agent")
+                .auth_state
                 .accounts
                 .by_provider
                 .insert("anthropic".into(), AccountEntry::Ok(account));
@@ -2836,7 +2844,10 @@ mod tests {
                         { "id": "new/c", "label": "New C", "provider": "new" },
                     ]),
                 );
-                s.runtime_mut_for_test("test-agent").models.rotate_right(3);
+                s.runtime_mut_for_test("test-agent")
+                    .models_state
+                    .models
+                    .rotate_right(3);
                 cx.notify();
             })
         });
@@ -2868,6 +2879,7 @@ mod tests {
         rig.app.update(cx, |app, cx| {
             app.store.update(cx, |s, cx| {
                 s.runtime_mut_for_test("test-agent")
+                    .models_state
                     .models
                     .retain(|m| m.node_id.is_none());
                 cx.notify();
@@ -2913,6 +2925,7 @@ mod tests {
         rig.app.update(cx, |app, cx| {
             app.store.update(cx, |s, cx| {
                 s.runtime_mut_for_test("test-agent")
+                    .models_state
                     .models
                     .retain(|m| m.node_id.is_none());
                 cx.notify();
@@ -3001,6 +3014,7 @@ mod tests {
         );
         store
             .runtime_mut_for_test("test-agent")
+            .models_state
             .models
             .rotate_right(1);
     }
@@ -3195,34 +3209,30 @@ mod tests {
     fn with_recipes(entries: Vec<serde_json::Value>) -> impl FnOnce(&mut AgentsStore) {
         move |store| {
             let rt = store.runtime_mut_for_test("test-agent");
-            rt.capabilities = Some(json!({"methods": [
+            rt.connection.capabilities = Some(json!({"methods": [
                 "querymt/recipes/preview", "querymt/recipes/add", "querymt/recipes/get",
                 "querymt/recipes/remove", "querymt/recipes/download", "querymt/recipes/cancelDownload",
             ]}));
-            rt.models.extend(entries.into_iter().map(|raw| StoreModel {
-                id: raw["id"].as_str().unwrap().to_string(),
-                label: raw["label"].as_str().unwrap().to_string(),
-                provider: raw["provider"].as_str().unwrap().to_string(),
-                model: raw["model"].as_str().unwrap_or("m").to_string(),
-                node_id: None,
-                node: None,
-                context: None,
-                modalities: Vec::new(),
-                raw,
-            }));
+            rt.models_state
+                .models
+                .extend(entries.into_iter().map(|raw| StoreModel {
+                    id: raw["id"].as_str().unwrap().to_string(),
+                    label: raw["label"].as_str().unwrap().to_string(),
+                    provider: raw["provider"].as_str().unwrap().to_string(),
+                    model: raw["model"].as_str().unwrap_or("m").to_string(),
+                    node_id: None,
+                    node: None,
+                    context: None,
+                    modalities: Vec::new(),
+                    raw,
+                }));
         }
     }
 
     fn reply(cx: &mut TestAppContext, rig: &Rig, request: &str, result: serde_json::Value) {
         let request: serde_json::Value = serde_json::from_str(request).unwrap();
         let rpc = rig.app.read_with(cx, |app, cx| {
-            app.store
-                .read(cx)
-                .runtime("test-agent")
-                .unwrap()
-                .rpc
-                .clone()
-                .unwrap()
+            app.store.read(cx).rpc_of_for_test("test-agent").unwrap()
         });
         rpc.handle(&json!({ "id": request["id"], "result": result }).to_string());
         cx.run_until_parked();
@@ -3231,13 +3241,7 @@ mod tests {
     fn reply_error(cx: &mut TestAppContext, rig: &Rig, request: &str, data: serde_json::Value) {
         let request: serde_json::Value = serde_json::from_str(request).unwrap();
         let rpc = rig.app.read_with(cx, |app, cx| {
-            app.store
-                .read(cx)
-                .runtime("test-agent")
-                .unwrap()
-                .rpc
-                .clone()
-                .unwrap()
+            app.store.read(cx).rpc_of_for_test("test-agent").unwrap()
         });
         rpc.handle(&json!({ "id": request["id"], "error": {"code": -32602, "message": "Invalid params", "data": data} }).to_string());
         cx.run_until_parked();
@@ -3273,17 +3277,19 @@ mod tests {
     fn add_models(entries: Vec<serde_json::Value>) -> impl FnOnce(&mut AgentsStore) {
         move |store| {
             let rt = store.runtime_mut_for_test("test-agent");
-            rt.models.extend(entries.into_iter().map(|raw| StoreModel {
-                id: raw["id"].as_str().unwrap().to_string(),
-                label: raw["label"].as_str().unwrap_or("m").to_string(),
-                provider: raw["provider"].as_str().unwrap().to_string(),
-                model: raw["model"].as_str().unwrap_or("m").to_string(),
-                node_id: None,
-                node: None,
-                context: None,
-                modalities: Vec::new(),
-                raw,
-            }));
+            rt.models_state
+                .models
+                .extend(entries.into_iter().map(|raw| StoreModel {
+                    id: raw["id"].as_str().unwrap().to_string(),
+                    label: raw["label"].as_str().unwrap_or("m").to_string(),
+                    provider: raw["provider"].as_str().unwrap().to_string(),
+                    model: raw["model"].as_str().unwrap_or("m").to_string(),
+                    node_id: None,
+                    node: None,
+                    context: None,
+                    modalities: Vec::new(),
+                    raw,
+                }));
         }
     }
 
@@ -3395,7 +3401,7 @@ mod tests {
     fn set_state(cx: &mut TestAppContext, rig: &Rig, recipe_id: &str, state: &str) {
         rig.app.update(cx, |app, cx| {
             app.store.update(cx, |s, cx| {
-                for m in &mut s.runtime_mut_for_test("test-agent").models {
+                for m in &mut s.runtime_mut_for_test("test-agent").models_state.models {
                     if m.raw.pointer("/recipe/id").and_then(|v| v.as_str()) == Some(recipe_id) {
                         m.raw["recipe"]["state"] = json!(state);
                     }
@@ -5315,7 +5321,10 @@ mod tests {
             let file_id = file["id"].as_str().unwrap().to_string();
             rig.app.update(cx, |app, cx| {
                 app.store.update(cx, |s, cx| {
-                    s.runtime_mut_for_test("test-agent").models.clear();
+                    s.runtime_mut_for_test("test-agent")
+                        .models_state
+                        .models
+                        .clear();
                     add_models(vec![file.clone()])(s);
                     cx.notify();
                 })

@@ -20,11 +20,11 @@ fn mesh_models_name_their_node_like_the_mesh_page() {
             { "id": "codex/gpt-6.2-astra", "provider": "codex", "node_id": "n2", "node_label": "peer-b" },
         ] })));
     assert_eq!(
-        rt.models[0].node.as_deref(),
+        rt.models_state.models[0].node.as_deref(),
         Some("12D3KooWExam\u{2026}00000001")
     );
     // The mesh list knows its name: used once it arrives.
-    rt.mesh_nodes = vec![MeshNode {
+    rt.mesh_state.mesh_nodes = vec![MeshNode {
         id: PEER_A.into(),
         label: "peer-a".into(),
         active_sessions: 0,
@@ -32,15 +32,15 @@ fn mesh_models_name_their_node_like_the_mesh_page() {
         transport: String::new(),
     }];
     rt.name_model_nodes();
-    assert_eq!(rt.models[0].node.as_deref(), Some("peer-a"));
+    assert_eq!(rt.models_state.models[0].node.as_deref(), Some("peer-a"));
     assert_eq!(
-        rt.models[1].node.as_deref(),
+        rt.models_state.models[1].node.as_deref(),
         Some("peer-b"),
         "the catalog's label wins"
     );
     // A peer that went offline keeps the name it had; a blank label is
     // not remembered as one.
-    rt.mesh_nodes.push(MeshNode {
+    rt.mesh_state.mesh_nodes.push(MeshNode {
         id: "12D3KooWExamplePeerIdForTests000000000000000000003".into(),
         label: "  ".into(),
         active_sessions: 0,
@@ -48,8 +48,8 @@ fn mesh_models_name_their_node_like_the_mesh_page() {
         transport: String::new(),
     });
     rt.remember_peer_labels();
-    rt.mesh_nodes.clear();
-    assert_eq!(rt.peer_labels.len(), 1);
+    rt.mesh_state.mesh_nodes.clear();
+    assert_eq!(rt.mesh_state.peer_labels.len(), 1);
     assert_eq!(rt.peer_name(PEER_A), "peer-a");
     assert_eq!(
         rt.peer_name("12D3KooWExamplePeerIdForTests000000000000000000002"),

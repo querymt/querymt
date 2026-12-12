@@ -509,19 +509,21 @@ impl QmtApp {
         let refreshing = store
             .configs
             .iter()
-            .any(|c| store.runtime(&c.id).is_some_and(|r| r.busy));
-        let loading = connected
-            .iter()
-            .any(|id| store.runtime(id).is_some_and(|r| !r.sessions_loaded));
+            .any(|c| store.runtime(&c.id).is_some_and(|r| r.connection.busy));
+        let loading = connected.iter().any(|id| {
+            store
+                .runtime(id)
+                .is_some_and(|r| !r.catalog.sessions_loaded)
+        });
         // First page shown, older pages still arriving: counts and search
         // are incomplete until they finish.
         let catalog_loading = connected
             .iter()
-            .any(|id| store.runtime(id).is_some_and(|r| r.catalog_loading));
+            .any(|id| store.runtime(id).is_some_and(|r| r.catalog.catalog_loading));
         let errors: Vec<String> = connected
             .iter()
             .filter_map(|id| {
-                let err = store.runtime(id)?.sessions_error.clone()?;
+                let err = store.runtime(id)?.catalog.sessions_error.clone()?;
                 let name = store.config(id).map(|c| c.name.clone()).unwrap_or_default();
                 Some(format!("{name}: {err}"))
             })
@@ -536,7 +538,8 @@ impl QmtApp {
                     connected: rt.is_some_and(|r| r.is_connected()),
                     can_pin: rt.is_some_and(|r| r.can_pin()),
                     can_lifecycle: rt.is_some_and(|r| r.can_set_lifecycle()),
-                    can_delete: rt.is_some_and(|r| r.is_connected() && r.can_delete_sessions),
+                    can_delete: rt
+                        .is_some_and(|r| r.is_connected() && r.catalog.can_delete_sessions),
                 };
                 (c.id.clone(), info)
             })
@@ -1518,9 +1521,9 @@ impl QmtApp {
         let rt = store.runtime(&s.agent_id);
         let state_sig = hash_of(|h| {
             expanded.hash(h);
-            rt.is_some_and(|r| r.session_pending.contains(&s.id))
+            rt.is_some_and(|r| r.catalog.session_pending.contains(&s.id))
                 .hash(h);
-            rt.and_then(|r| r.session_errors.get(&s.id)).hash(h);
+            rt.and_then(|r| r.catalog.session_errors.get(&s.id)).hash(h);
         });
         out.push(Entry::Row {
             s: Box::new(s.clone()),
@@ -1538,7 +1541,7 @@ impl QmtApp {
             depth,
             text,
         };
-        match rt.and_then(|r| r.children.get(&s.id)) {
+        match rt.and_then(|r| r.catalog.children.get(&s.id)) {
             Some(list) if list.error.is_some() && list.sessions.is_empty() => {
                 out.push(Entry::ChildError {
                     agent: s.agent_id.clone(),
@@ -1582,8 +1585,8 @@ impl QmtApp {
         let (pending, action_error) = {
             let rt = self.store.read(cx).runtime(&s.agent_id);
             (
-                rt.is_some_and(|r| r.session_pending.contains(&s.id)),
-                rt.and_then(|r| r.session_errors.get(&s.id).cloned()),
+                rt.is_some_and(|r| r.catalog.session_pending.contains(&s.id)),
+                rt.and_then(|r| r.catalog.session_errors.get(&s.id).cloned()),
             )
         };
 

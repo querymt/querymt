@@ -767,7 +767,10 @@ mod tests {
         let rig = rig(cx, Setup::works());
         cx.update(|cx| {
             rig.store.update(cx, |store, _| {
-                store.runtime_mut_for_test("test-agent").capabilities =
+                store
+                    .runtime_mut_for_test("test-agent")
+                    .connection
+                    .capabilities =
                     Some(json!({ "methods": [], "features": { "session_mcp_replace": true } }));
             })
         });

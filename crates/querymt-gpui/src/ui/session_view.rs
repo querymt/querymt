@@ -4966,7 +4966,9 @@ impl SessionPane {
                     (s, signed_in, busy, attached)
                 })
                 .collect();
-            let oauth = store.runtime(&agent).and_then(|rt| rt.oauth.clone());
+            let oauth = store
+                .runtime(&agent)
+                .and_then(|rt| rt.auth_state.oauth.clone());
             (agent, cwd, oauth, skipped, skey)
         };
         if skipped.is_empty() {
@@ -8644,7 +8646,10 @@ mod split_tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        store.runtime_mut_for_test("test-agent").capabilities = Some(json!({ "methods": methods }));
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(json!({ "methods": methods }));
         let (handle, app) = open_pane_for_test(cx, store, view);
         Harness {
             handle,
@@ -9444,8 +9449,10 @@ mod detached_tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.runtime_mut_for_test("test-agent").capabilities =
-            Some(json!({ "methods": ["querymt/remote/attachSession"] }));
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(json!({ "methods": ["querymt/remote/attachSession"] }));
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let mut view = SessionView::new("test-agent", "s", "/w", "t");
         view.load(json!({ "_meta": { "querymt": { "remoteAttachment": attachment } } }));

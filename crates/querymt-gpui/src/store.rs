@@ -85,6 +85,8 @@ pub use requests::{
 use requests::{parse_request, recover_elicitations, supports_elicitation_recovery};
 pub use runtime::{AgentRuntime, ConnState, OAuthFlow};
 #[cfg(test)]
+use runtime::{AuthState, Catalog, Connection, MeshState, ModelsState};
+#[cfg(test)]
 use test_support::next_request;
 use types::agent::same_endpoint;
 pub use types::agent::{AgentConfig, Endpoint, normalize_address};
@@ -239,7 +241,7 @@ impl AgentsStore {
     }
 
     pub fn profiles(&self, id: &str) -> &[Profile] {
-        self.runtime.get(id).map_or(&[], |r| &r.profiles)
+        self.runtime.get(id).map_or(&[], |r| &r.auth_state.profiles)
     }
 
     // ---- config mutations ---------------------------------------------------

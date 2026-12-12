@@ -59,8 +59,10 @@ impl AgentsStore {
             .filter(|c| matches!(c.endpoint, Endpoint::Process { .. }))
             .filter(|c| {
                 self.runtime.get(&c.id).is_some_and(|rt| {
-                    matches!(rt.state, ConnState::Connected | ConnState::Connecting)
-                        && rt.started_telemetry != enabled
+                    matches!(
+                        rt.connection.state,
+                        ConnState::Connected | ConnState::Connecting
+                    ) && rt.connection.started_telemetry != enabled
                 })
             })
             .map(|c| c.id.clone())
@@ -81,8 +83,8 @@ impl AgentsStore {
         };
         let id = self.configs[0].id.clone();
         let rt = self.runtime.entry(id).or_default();
-        rt.state = ConnState::Connected;
-        rt.started_telemetry = started;
+        rt.connection.state = ConnState::Connected;
+        rt.connection.started_telemetry = started;
     }
 
     /// Stop the local agents, wait for them, and start them again, so they
@@ -118,8 +120,8 @@ mod tests {
             };
             store.first_run = first_run;
             let rt = store.runtime.entry("test-agent".into()).or_default();
-            rt.state = ConnState::Connected;
-            rt.started_telemetry = started;
+            rt.connection.state = ConnState::Connected;
+            rt.connection.started_telemetry = started;
             store
         })
     }
@@ -143,8 +145,11 @@ mod tests {
         cx.update(|cx| {
             let s = store.read(cx);
             assert!(s.telemetry_restart_pending());
-            assert!(!s.runtime["test-agent"].started_telemetry);
-            assert_eq!(s.runtime["test-agent"].state, ConnState::Connected);
+            assert!(!s.runtime["test-agent"].connection.started_telemetry);
+            assert_eq!(
+                s.runtime["test-agent"].connection.state,
+                ConnState::Connected
+            );
         });
     }
 
@@ -158,7 +163,7 @@ mod tests {
         cx.update(|cx| {
             let s = store.read(cx);
             // Connecting again, under the new setting: no session exists yet.
-            assert!(s.runtime["test-agent"].started_telemetry);
+            assert!(s.runtime["test-agent"].connection.started_telemetry);
             assert_eq!(s.prefs.telemetry, Some(true));
         });
         assert!(mismatched(cx, &store).is_empty());

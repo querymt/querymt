@@ -401,12 +401,12 @@ impl QmtApp {
     }
 
     fn wire_log(&self, agent: &str, cx: &App) -> Option<Rc<WireLog>> {
-        Some(self.store.read(cx).runtime(agent)?.wire.clone())
+        Some(self.store.read(cx).runtime(agent)?.connection.wire.clone())
     }
 
     fn log_entries<'a>(&self, cx: &'a App) -> Option<&'a std::collections::VecDeque<LogEntry>> {
         let agent = self.log_view.scope.as_ref()?.agent();
-        Some(self.store.read(cx).runtime(agent)?.log.entries())
+        Some(self.store.read(cx).runtime(agent)?.connection.log.entries())
     }
 
     /// Bring the shown rows up to date; returns (rows in the source, title,
@@ -435,7 +435,7 @@ impl QmtApp {
         match scope {
             LogScope::Agent(agent) => {
                 let empty = std::collections::VecDeque::new();
-                let log = store.runtime(agent).map(|rt| &rt.log);
+                let log = store.runtime(agent).map(|rt| &rt.connection.log);
                 let entries = log.map_or(&empty, |l| l.entries());
                 built.first = entries.front().map_or(0, |e| e.seq);
                 built.last = log.map_or(0, |l| l.last_seq());
@@ -464,7 +464,7 @@ impl QmtApp {
                 (total, "Agent logs".into(), format!("{name} · times in UTC"))
             }
             LogScope::Events { agent, session } => {
-                let Some(wire) = store.runtime(agent).map(|rt| rt.wire.clone()) else {
+                let Some(wire) = store.runtime(agent).map(|rt| rt.connection.wire.clone()) else {
                     return (0, "Debug events".into(), name);
                 };
                 let events = wire.events();
@@ -1289,7 +1289,7 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        let log = &mut store.runtime_mut_for_test("test-agent").log;
+        let log = &mut store.runtime_mut_for_test("test-agent").connection.log;
         log.push_app(Level::Info, "Connecting to qmtcode --acp…");
         log.push_agent("2026-11-20T10:42:07.123Z ERROR querymt::session: prompt failed: boom");
         log.push_agent("2026-11-20T10:42:08.000Z  INFO querymt::mesh: joined");
@@ -1359,6 +1359,7 @@ mod tests {
         cx.update(|cx| {
             store.update(cx, |s, _| {
                 s.runtime_mut_for_test("test-agent")
+                    .connection
                     .log
                     .push_agent(" WARN querymt::mesh: peer left")
             })
@@ -1394,8 +1395,8 @@ mod tests {
         store.prefs.developer_mode = true;
         let (rpc, _requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.wire.set_enabled(true);
-        rpc.set_wire_log(rt.wire.clone());
+        rt.connection.wire.set_enabled(true);
+        rpc.set_wire_log(rt.connection.wire.clone());
         let main_view = crate::session::SessionView::new("test-agent", "s1", "/w", "S");
         let (handle, app) = cx.update(|cx| {
             let store = cx.new(|cx| {
@@ -1528,9 +1529,13 @@ mod tests {
         let mut vcx = VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("m-debug-events").is_none());
         let store = app.read_with(cx, |app, _| app.store.clone());
-        assert!(store.read_with(cx, |s, _| !s.runtime("test-agent").unwrap().wire.enabled()));
+        assert!(store.read_with(cx, |s, _| {
+            !s.runtime("test-agent").unwrap().connection.wire.enabled()
+        }));
         cx.update(|cx| store.update(cx, |s, cx| s.set_developer_mode(true, cx)));
-        assert!(store.read_with(cx, |s, _| s.runtime("test-agent").unwrap().wire.enabled()));
+        assert!(store.read_with(cx, |s, _| {
+            s.runtime("test-agent").unwrap().connection.wire.enabled()
+        }));
     }
 
     #[gpui_kit::test]
@@ -1544,8 +1549,8 @@ mod tests {
         store.prefs.developer_mode = true;
         let (rpc, _requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.wire.set_enabled(true);
-        rpc.set_wire_log(rt.wire.clone());
+        rt.connection.wire.set_enabled(true);
+        rpc.set_wire_log(rt.connection.wire.clone());
         // A long line, then a short one.
         let long = "x".repeat(4000);
         let _a = rpc.request("session/list", json!({ "cursor": long }));

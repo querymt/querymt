@@ -631,6 +631,7 @@ impl AgentsStore {
             return Vec::new();
         };
         let mut connectors: Vec<Connector> = rt
+            .auth_state
             .mcp_servers
             .iter()
             .filter_map(|s| {
@@ -654,21 +655,23 @@ impl AgentsStore {
         let Some(rt) = self.runtime(agent) else {
             return Vec::new();
         };
-        let provides: Box<dyn Fn(&super::ProviderAuth) -> bool> = if rt.profiles.is_empty() {
-            Box::new(|s| s.mcp_agent_config)
-        } else {
-            let chosen = self.launch_profile(agent);
-            let profile = if chosen == super::DEFAULT_PROFILE {
-                rt.active_profile.clone()
+        let provides: Box<dyn Fn(&super::ProviderAuth) -> bool> =
+            if rt.auth_state.profiles.is_empty() {
+                Box::new(|s| s.mcp_agent_config)
             } else {
-                Some(chosen.to_owned())
+                let chosen = self.launch_profile(agent);
+                let profile = if chosen == super::DEFAULT_PROFILE {
+                    rt.auth_state.active_profile.clone()
+                } else {
+                    Some(chosen.to_owned())
+                };
+                let Some(profile) = profile else {
+                    return Vec::new();
+                };
+                Box::new(move |s| s.mcp_profiles.contains(&profile))
             };
-            let Some(profile) = profile else {
-                return Vec::new();
-            };
-            Box::new(move |s| s.mcp_profiles.contains(&profile))
-        };
-        rt.mcp_servers
+        rt.auth_state
+            .mcp_servers
             .iter()
             .filter(|s| s.mcp_url.is_some() && provides(s))
             .map(|s| s.mcp_server().to_owned())
@@ -989,8 +992,8 @@ mod tests {
         }));
         let mut store = schedule_ui_fixture();
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.mcp_servers = connectors;
-        rt.profiles = ["alpha", "beta"]
+        rt.auth_state.mcp_servers = connectors;
+        rt.auth_state.profiles = ["alpha", "beta"]
             .map(|id| Profile {
                 id: id.into(),
                 name: id.into(),
@@ -999,7 +1002,10 @@ mod tests {
             .to_vec();
         // The agent's active profile, until another is chosen.
         assert!(store.mcp_launch_profile_servers("test-agent").is_empty());
-        store.runtime_mut_for_test("test-agent").active_profile = Some("alpha".into());
+        store
+            .runtime_mut_for_test("test-agent")
+            .auth_state
+            .active_profile = Some("alpha".into());
         assert_eq!(store.mcp_launch_profile_servers("test-agent"), ["linear"]);
         store
             .prefs
@@ -1007,7 +1013,11 @@ mod tests {
             .insert("test-agent".into(), "beta".into());
         assert_eq!(store.mcp_launch_profile_servers("test-agent"), ["jira"]);
         // An agent without profiles: its configuration's servers.
-        store.runtime_mut_for_test("test-agent").profiles.clear();
+        store
+            .runtime_mut_for_test("test-agent")
+            .auth_state
+            .profiles
+            .clear();
         assert_eq!(store.mcp_launch_profile_servers("test-agent"), ["jira"]);
     }
 

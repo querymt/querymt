@@ -369,7 +369,7 @@ impl QmtApp {
                 store.state(&c.id) == crate::store::ConnState::Connecting
                     || store
                         .runtime(&c.id)
-                        .is_some_and(|r| r.is_connected() && !r.sessions_loaded)
+                        .is_some_and(|r| r.is_connected() && !r.catalog.sessions_loaded)
             });
             if any_connecting {
                 "Loading sessions…"
@@ -460,7 +460,7 @@ impl QmtApp {
         store.configs.iter().any(|c| {
             store
                 .runtime(&c.id)
-                .is_some_and(|r| r.is_connected() && r.catalog_loading)
+                .is_some_and(|r| r.is_connected() && r.catalog.catalog_loading)
         })
     }
 
@@ -965,7 +965,7 @@ impl QmtApp {
             let store = self.store.read(cx);
             let supported = store
                 .runtime(&s.agent_id)
-                .is_some_and(|r| r.can_fork_sessions)
+                .is_some_and(|r| r.catalog.can_fork_sessions)
                 && s.remote.is_none();
             (
                 supported,
@@ -984,7 +984,7 @@ impl QmtApp {
                 rt.is_some_and(|r| r.can_set_lifecycle())
                     && s.lifecycle_known
                     && s.remote.as_ref().is_none_or(|r| r.connected),
-                rt.is_some_and(|r| r.is_connected() && r.can_delete_sessions) && local,
+                rt.is_some_and(|r| r.is_connected() && r.catalog.can_delete_sessions) && local,
             )
         };
         let item = |id: &'static str, icon: IconName, label: &str| {
@@ -1346,13 +1346,13 @@ mod ui_tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.sessions_loaded = true;
-        rt.can_delete_sessions = true;
-        rt.capabilities = Some(json!({
+        rt.catalog.sessions_loaded = true;
+        rt.catalog.can_delete_sessions = true;
+        rt.connection.capabilities = Some(json!({
             "methods": ["querymt/session/setPinned", "querymt/session/setLifecycle"],
             "features": { "session_lifecycle": true }
         }));
-        rt.sessions = (1..=n)
+        rt.catalog.sessions = (1..=n)
             .map(|i| {
                 session(
                     &format!("s{i}"),
@@ -1393,7 +1393,7 @@ mod ui_tests {
         app.update(cx, |app, cx| {
             app.store.update(cx, |s, _| {
                 s.prefs.show_pinned_sidebar = true;
-                for s in &mut s.runtime_mut_for_test("test-agent").sessions {
+                for s in &mut s.runtime_mut_for_test("test-agent").catalog.sessions {
                     s.pinned = true;
                 }
             })
@@ -1488,8 +1488,10 @@ mod ui_tests {
         cx.update(|cx| {
             store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.sessions[3].updated_at = "2026-02-01T00:00:00Z".into();
-                rt.sessions.push(session("s5", "2026-01-01T00:00:00Z"));
+                rt.catalog.sessions[3].updated_at = "2026-02-01T00:00:00Z".into();
+                rt.catalog
+                    .sessions
+                    .push(session("s5", "2026-01-01T00:00:00Z"));
             })
         });
         render(handle, cx);
@@ -1561,8 +1563,8 @@ mod ui_tests {
         app.update(cx, |app, cx| {
             app.store.update(cx, |s, cx| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.capabilities = Some(json!({"methods": ["querymt/session/setTitle"]}));
-                rt.sessions[0].pinned = true;
+                rt.connection.capabilities = Some(json!({"methods": ["querymt/session/setTitle"]}));
+                rt.catalog.sessions[0].pinned = true;
                 s.prefs.show_pinned_sidebar = true;
                 cx.notify();
             })
@@ -1748,7 +1750,7 @@ mod ui_tests {
                 title_support(&app, cx);
                 app.update(cx, |app, cx| {
                     app.store.update(cx, |store, cx| {
-                        store.runtime_mut_for_test("test-agent").sessions[0].remote =
+                        store.runtime_mut_for_test("test-agent").catalog.sessions[0].remote =
                             Some(crate::store::RemoteOwner {
                                 node_id: "peer".into(),
                                 label: None,
@@ -1920,7 +1922,9 @@ mod ui_tests {
         let store = app.read_with(cx, |app, _| app.store.clone());
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").can_fork_sessions = true;
+                s.runtime_mut_for_test("test-agent")
+                    .catalog
+                    .can_fork_sessions = true;
             })
         });
         sent(&requests);
@@ -2140,7 +2144,8 @@ mod ui_tests {
 
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime_mut_for_test("other").state = ConnState::Failed("spawn failed".into());
+                s.runtime_mut_for_test("other").connection.state =
+                    ConnState::Failed("spawn failed".into());
                 s.configs.push(crate::store::AgentConfig {
                     id: "other".into(),
                     name: "Other".into(),

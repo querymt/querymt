@@ -23,8 +23,12 @@ fn invite_expiry(
 ) -> String {
     rt.zip(url)
         .and_then(|(rt, url)| {
-            let (id, _) = rt.invite_links.iter().find(|(_, link)| *link == url)?;
-            rt.mesh_invites.iter().find(|i| &i.id == id)
+            let (id, _) = rt
+                .mesh_state
+                .invite_links
+                .iter()
+                .find(|(_, link)| *link == url)?;
+            rt.mesh_state.mesh_invites.iter().find(|i| &i.id == id)
         })
         .map_or_else(
             || format!("expires in {ttl_label}"),
@@ -64,8 +68,8 @@ impl QmtApp {
             .or_else(|| store.primary_agent_id())?;
         let creating = store.is_pending(agent, "invite");
         let rt = store.runtime(agent);
-        let url = rt.and_then(|rt| rt.last_invite.as_deref());
-        let error = rt.and_then(|rt| rt.invite_error.as_deref());
+        let url = rt.and_then(|rt| rt.mesh_state.last_invite.as_deref());
+        let error = rt.and_then(|rt| rt.mesh_state.invite_error.as_deref());
         let ttl = self.invite_ttl;
         let ttl_label = INVITE_TTLS
             .iter()
@@ -239,9 +243,9 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.state = crate::store::ConnState::Connected;
-        rt.capabilities = Some(json!({ "features": { "mesh": true } }));
-        rt.mesh = Some(MeshStatus {
+        rt.connection.state = crate::store::ConnState::Connected;
+        rt.connection.capabilities = Some(json!({ "features": { "mesh": true } }));
+        rt.mesh_state.mesh = Some(MeshStatus {
             enabled: true,
             hostname: Some("studio.local".into()),
             ..Default::default()
@@ -427,9 +431,10 @@ mod tests {
             r.app.update(cx, |app, cx| {
                 app.store.update(cx, |s, _| {
                     let rt = s.runtime_mut_for_test("test-agent");
-                    rt.invite_links
+                    rt.mesh_state
+                        .invite_links
                         .insert("i1".into(), "qmt://mesh/join/A".into());
-                    rt.mesh_invites.push(crate::store::MeshInvite {
+                    rt.mesh_state.mesh_invites.push(crate::store::MeshInvite {
                         id: "i1".into(),
                         mesh_name: Some("studio.local".into()),
                         expires_at: crate::util::now_ms() / 1000. + 5. * 3600. + 60.,

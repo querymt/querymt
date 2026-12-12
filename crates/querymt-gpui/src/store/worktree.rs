@@ -172,9 +172,10 @@ impl AgentsStore {
         // Worktree children aren't in the root catalog: they are listed
         // under their parent once it is expanded.
         let summary = rt
+            .catalog
             .sessions
             .iter()
-            .chain(rt.children.values().flat_map(|c| c.sessions.iter()))
+            .chain(rt.catalog.children.values().flat_map(|c| c.sessions.iter()))
             .find(|s| s.id == key.session.as_str())
             .filter(|s| s.remote.is_none())?;
         Some((summary, support))
@@ -246,7 +247,7 @@ impl AgentsStore {
             ),
         };
         let rt = self.runtime.get_mut(&source.agent_id)?;
-        let rpc = rt.rpc.clone()?;
+        let rpc = rt.connection.rpc.clone()?;
         rt.pending.insert(PENDING.into());
         cx.notify();
         let req = rpc.request_detailed(method, params);
@@ -326,7 +327,7 @@ impl AgentsStore {
             }),
             ..Default::default()
         };
-        if let Some(s) = rt.sessions.iter_mut().find(|s| s.id == source.id) {
+        if let Some(s) = rt.catalog.sessions.iter_mut().find(|s| s.id == source.id) {
             s.has_children = true;
             // The previous owner keeps its history but can no longer run.
             if action == WorktreeAction::Handoff
@@ -336,13 +337,18 @@ impl AgentsStore {
                 w.owner_session_id = Some(created.session_id.clone());
             }
         }
-        if let Some(list) = rt.children.get_mut(&source.id)
+        if let Some(list) = rt.catalog.children.get_mut(&source.id)
             && !list.sessions.iter().any(|s| s.id == created.session_id)
         {
             list.sessions.insert(0, child.clone());
         }
-        if !rt.sessions.iter().any(|s| s.id == created.session_id) {
-            rt.sessions.insert(0, child);
+        if !rt
+            .catalog
+            .sessions
+            .iter()
+            .any(|s| s.id == created.session_id)
+        {
+            rt.catalog.sessions.insert(0, child);
         }
         self.schedule_sessions_refresh(agent_id, Duration::from_millis(500), cx);
         cx.emit(StoreEvent::Spawned {

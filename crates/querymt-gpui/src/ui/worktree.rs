@@ -375,7 +375,7 @@ mod tests {
             handoff_summary: true,
             source_session: true,
         });
-        rt.sessions = vec![SessionSummary {
+        rt.catalog.sessions = vec![SessionSummary {
             agent_id: "test-agent".into(),
             id: "s".into(),
             cwd: "/wt/s".into(),
@@ -587,8 +587,8 @@ mod tests {
                 let store = app.store.clone();
                 store.update(cx, |s, _| {
                     let rt = s.runtime_mut_for_test("test-agent");
-                    let child = rt.sessions.remove(0);
-                    rt.children.entry("p".into()).or_default().sessions = vec![child];
+                    let child = rt.catalog.sessions.remove(0);
+                    rt.catalog.children.entry("p".into()).or_default().sessions = vec![child];
                     assert!(s.session_summary("test-agent", "s").is_some());
                 });
                 app.pane.update(cx, |pane, _| pane.details_open = true);
@@ -611,8 +611,8 @@ mod tests {
             store.update(cx, |s, cx| {
                 // After a restart the child is only in its parent's list.
                 let rt = s.runtime_mut_for_test("test-agent");
-                let child = rt.sessions.remove(0);
-                rt.children.entry("p".into()).or_default().sessions = vec![child];
+                let child = rt.catalog.sessions.remove(0);
+                rt.catalog.children.entry("p".into()).or_default().sessions = vec![child];
                 assert!(
                     s.can_create_worktree(
                         &crate::session::open::SessionKey::new("test-agent", "s"),

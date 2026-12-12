@@ -44,8 +44,8 @@ pub(super) async fn read_catalog<T, F: Future<Output = Result<T, String>>>(
         store
             .read_with(cx, |s, _| {
                 s.runtime(agent)
-                    .filter(|rt| rt.generation == generation)
-                    .map(|rt| rt.title_order.seq)
+                    .filter(|rt| rt.connection.generation == generation)
+                    .map(|rt| rt.catalog.title_order.seq)
             })
             .ok()
             .flatten()
@@ -119,13 +119,13 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(key.agent.as_str()) else {
             return Task::ready(Err("The agent is not connected.".into()));
         };
-        let Some(rpc) = rt.rpc.clone() else {
+        let Some(rpc) = rt.connection.rpc.clone() else {
             return Task::ready(Err("The agent is not connected.".into()));
         };
         let tag = tag(sid);
         rt.pending.insert(tag.clone());
-        let generation = rt.generation;
-        let before = rt.title_order.stamp(sid);
+        let generation = rt.connection.generation;
+        let before = rt.catalog.title_order.stamp(sid);
         let request = rpc.request_detailed(
             "_querymt/session/setTitle",
             json!({"sessionId": sid, "title": title}),
@@ -139,7 +139,7 @@ impl AgentsStore {
                     return Err("The agent connection changed.".into());
                 };
                 rt.pending.remove(&tag);
-                let unchanged = rt.title_order.stamp(sid) == before;
+                let unchanged = rt.catalog.title_order.stamp(sid) == before;
                 cx.notify();
                 let mut answer = answer.map_err(|err| {
                     err.raw()
@@ -180,7 +180,7 @@ impl AgentsStore {
         };
         if let Some(rt) = self.runtime.get_mut(key.agent.as_str()) {
             let sid = key.session.as_str();
-            rt.title_order.note(sid);
+            rt.catalog.title_order.note(sid);
         }
         self.project_catalog_title(
             key,
@@ -224,7 +224,7 @@ impl AgentsStore {
             changed |= apply(row);
         }
         if changed {
-            rt.title_order.note(sid);
+            rt.catalog.title_order.note(sid);
         }
     }
 }

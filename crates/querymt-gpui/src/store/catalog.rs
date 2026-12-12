@@ -12,7 +12,9 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent_id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else { return };
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
         for s in rt.sessions_mut(session_id) {
             s.pinned = pinned;
         }
@@ -70,7 +72,12 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent_id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone().filter(|_| rt.can_delete_sessions) else {
+        let Some(rpc) = rt
+            .connection
+            .rpc
+            .clone()
+            .filter(|_| rt.catalog.can_delete_sessions)
+        else {
             return;
         };
         rt.begin_session_action(session_id);
@@ -96,15 +103,15 @@ impl AgentsStore {
                 match result {
                     Ok(_) => {
                         rt.end_session_action(&session_id, None);
-                        rt.sessions.retain(|x| x.id != session_id);
+                        rt.catalog.sessions.retain(|x| x.id != session_id);
                         let id = session_id.to_ascii_lowercase();
                         rt.delegate_references.sessions.remove(&id);
                         rt.delegate_references.glances.remove(&id);
                         rt.delegate_references.glance_revisions.remove(&id);
                         rt.delegate_references.wanted.remove(&id);
                         rt.delegate_references.deleted.insert(id);
-                        rt.children.remove(&session_id);
-                        for list in rt.children.values_mut() {
+                        rt.catalog.children.remove(&session_id);
+                        for list in rt.catalog.children.values_mut() {
                             list.sessions.retain(|x| x.id != session_id);
                         }
                         cx.emit(StoreEvent::Deleted(SessionKey::new(&agent_id, &session_id)));
@@ -126,18 +133,25 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent_id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone().filter(|_| rt.is_connected()) else {
+        let Some(rpc) = rt.connection.rpc.clone().filter(|_| rt.is_connected()) else {
             return;
         };
-        let list = rt.children.entry(parent_id.to_string()).or_default();
+        let list = rt
+            .catalog
+            .children
+            .entry(parent_id.to_string())
+            .or_default();
         if list.loading {
             return;
         }
         list.loading = true;
         list.error = None;
         cx.notify();
-        let (generation, agent_id, parent_id) =
-            (rt.generation, agent_id.to_string(), parent_id.to_string());
+        let (generation, agent_id, parent_id) = (
+            rt.connection.generation,
+            agent_id.to_string(),
+            parent_id.to_string(),
+        );
         let task = cx.spawn(async move |this, cx| {
             let meta =
                 json!({ "session_scope": "children", "querymt": { "parentSessionId": parent_id } });
@@ -149,7 +163,7 @@ impl AgentsStore {
                 let Some(rt) = s.live(&agent_id, generation) else {
                     return;
                 };
-                let list = rt.children.entry(parent_id.clone()).or_default();
+                let list = rt.catalog.children.entry(parent_id.clone()).or_default();
                 list.loading = false;
                 match result {
                     Ok(mut children) => {
@@ -166,8 +180,8 @@ impl AgentsStore {
                 cx.notify();
             });
         });
-        rt.tasks.push(task);
-        rt.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
     }
 
     /// Resolve / archive flags (`_querymt/session/setLifecycle`), optimistically.
@@ -182,7 +196,9 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent_id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else { return };
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
         // Previous state of every loaded copy, restored if the agent refuses.
         let mut previous = None;
         for s in rt.sessions_mut(session_id) {
@@ -242,9 +258,10 @@ impl AgentsStore {
     /// up there).
     pub fn session_summary(&self, agent_id: &str, session_id: &str) -> Option<&SessionSummary> {
         let rt = self.runtime.get(agent_id)?;
-        rt.sessions
+        rt.catalog
+            .sessions
             .iter()
-            .chain(rt.children.values().flat_map(|c| c.sessions.iter()))
+            .chain(rt.catalog.children.values().flat_map(|c| c.sessions.iter()))
             .find(|s| s.id == session_id)
     }
 
@@ -258,12 +275,14 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else { return };
-        if rt.refresh_scheduled {
+        let Some(rpc) = rt.connection.rpc.clone() else {
+            return;
+        };
+        if rt.catalog.refresh_scheduled {
             return;
         }
-        rt.refresh_scheduled = true;
-        let (generation, id) = (rt.generation, id.to_string());
+        rt.catalog.refresh_scheduled = true;
+        let (generation, id) = (rt.connection.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             // The first page holds everything that changed recently; merge it in.
@@ -280,20 +299,20 @@ impl AgentsStore {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                rt.refresh_scheduled = false;
+                rt.catalog.refresh_scheduled = false;
                 match sessions {
                     Ok(fresh) => {
                         merge_sessions(rt, fresh);
-                        rt.sessions_loaded = true;
-                        rt.sessions_error = None;
+                        rt.catalog.sessions_loaded = true;
+                        rt.catalog.sessions_error = None;
                     }
-                    Err(err) => rt.sessions_error = Some(err),
+                    Err(err) => rt.catalog.sessions_error = Some(err),
                 }
                 cx.notify();
             });
         });
-        rt.tasks.push(task);
-        rt.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
     }
 }
 
@@ -320,9 +339,14 @@ pub(super) fn root_scope(remote_nodes: &[String]) -> Value {
 pub(super) fn merge_sessions(rt: &mut AgentRuntime, listed: Vec<SessionSummary>) {
     let ids: std::collections::HashSet<String> = listed.iter().map(|s| s.id.clone()).collect();
     let mut merged = listed;
-    merged.extend(rt.sessions.drain(..).filter(|s| !ids.contains(&s.id)));
+    merged.extend(
+        rt.catalog
+            .sessions
+            .drain(..)
+            .filter(|s| !ids.contains(&s.id)),
+    );
     merged.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    rt.sessions = merged;
+    rt.catalog.sessions = merged;
 }
 
 /// Follow `session/list` cursors up to `max_pages`, with optional `_meta`.

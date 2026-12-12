@@ -580,7 +580,7 @@ impl QmtApp {
                     ("Agent", config.name.clone()),
                     ("Connection", config.endpoint_label()),
                 ];
-                if let Some(version) = rt.and_then(|r| r.agent_version.clone()) {
+                if let Some(version) = rt.and_then(|r| r.connection.agent_version.clone()) {
                     facts.push(("Version", version));
                 }
                 Some(facts_list(facts, p).into_any_element())
@@ -690,7 +690,7 @@ impl QmtApp {
             .agent
             .as_deref()
             .and_then(|a| store.runtime(a))
-            .is_some_and(|rt| !rt.providers.is_empty())
+            .is_some_and(|rt| !rt.auth_state.providers.is_empty())
     }
 
     /// The Model step's parts, each a child of the setup card.
@@ -1163,7 +1163,8 @@ mod tests {
         );
         cx.update(|cx| {
             app.read(cx).store.clone().update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").providers[1].has_stored_api_key = true;
+                s.runtime_mut_for_test("test-agent").auth_state.providers[1].has_stored_api_key =
+                    true;
             })
         });
         assert!(
@@ -1296,10 +1297,10 @@ mod tests {
             crate::store::automations::schedule_ui_fixture()
         };
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.capabilities = Some(serde_json::json!({ "features": { "auth": true } }));
-        rt.providers_loaded = true;
-        rt.models_loaded = true;
-        rt.providers = providers;
+        rt.connection.capabilities = Some(serde_json::json!({ "features": { "auth": true } }));
+        rt.auth_state.providers_loaded = true;
+        rt.models_state.models_loaded = true;
+        rt.auth_state.providers = providers;
         store
     }
 

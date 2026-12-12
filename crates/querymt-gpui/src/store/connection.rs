@@ -4,7 +4,7 @@ impl AgentsStore {
     pub fn state(&self, id: &str) -> ConnState {
         self.runtime
             .get(id)
-            .map(|r| r.state.clone())
+            .map(|r| r.connection.state.clone())
             .unwrap_or_default()
     }
 
@@ -23,14 +23,14 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone() else {
+        let Some(rpc) = rt.connection.rpc.clone() else {
             rt.action_error = Some("The agent is not connected.".into());
             cx.notify();
             return;
         };
         rt.action_error = None;
         rt.pending.insert(tag.to_string());
-        let (generation, id, tag) = (rt.generation, id.to_string(), tag.to_string());
+        let (generation, id, tag) = (rt.connection.generation, id.to_string(), tag.to_string());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = rpc.request(method, params).await;
@@ -54,11 +54,11 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone().filter(|_| rt.is_connected()) else {
+        let Some(rpc) = rt.connection.rpc.clone().filter(|_| rt.is_connected()) else {
             return;
         };
         let has_mesh = rt.feature("mesh");
-        let (generation, id) = (rt.generation, id.to_string());
+        let (generation, id) = (rt.connection.generation, id.to_string());
         rt.pending.insert("extras".into());
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
@@ -70,8 +70,8 @@ impl AgentsStore {
                 cx.notify();
             });
         });
-        rt.tasks.retain(|t| !t.is_ready());
-        rt.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
     }
 
     pub fn connect(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -112,29 +112,29 @@ impl AgentsStore {
         // A new connection generation: what the old one advertised is stale.
         self.early_commands.clear_agent(id);
         let rt = self.runtime.entry(id.to_string()).or_default();
-        rt.wire.set_enabled(developer);
-        if let Some(rpc) = rt.rpc.take() {
+        rt.connection.wire.set_enabled(developer);
+        if let Some(rpc) = rt.connection.rpc.take() {
             rpc.close();
         }
-        rt.tasks.clear();
-        mesh_access::connection_replaced(&mut rt.sharing);
-        rt.generation += 1;
+        rt.connection.tasks.clear();
+        mesh_access::connection_replaced(&mut rt.mesh_state.sharing);
+        rt.connection.generation += 1;
         rt.delegate_references = DelegateReferences::default();
-        rt.title_order = titles::TitleOrder::default();
+        rt.catalog.title_order = titles::TitleOrder::default();
         // Actions in flight belonged to the old connection.
         rt.pending.clear();
         // So did recipe downloads it reported: the model list says what still runs.
-        rt.recipes = Default::default();
-        rt.remote_usage_wake = None;
-        let generation = rt.generation;
+        rt.models_state.recipes = Default::default();
+        rt.mesh_state.remote_usage_wake = None;
+        let generation = rt.connection.generation;
         rt.schedules = Default::default();
-        rt.providers_loaded = false;
-        rt.providers_error = None;
-        rt.models_loaded = false;
-        rt.state = ConnState::Connecting;
-        rt.pid = None;
-        rt.exit = None;
-        rt.started_telemetry = telemetry;
+        rt.auth_state.providers_loaded = false;
+        rt.auth_state.providers_error = None;
+        rt.models_state.models_loaded = false;
+        rt.connection.state = ConnState::Connecting;
+        rt.connection.pid = None;
+        rt.connection.exit = None;
+        rt.connection.started_telemetry = telemetry;
         rt.log(format!("Connecting to {}…", config.endpoint_label()));
         cx.notify();
 
@@ -195,11 +195,11 @@ impl AgentsStore {
             let ok = this
                 .update(cx, |s, _| {
                     let Some(rt) = s.live(&id, generation) else { return false };
-                    rpc.set_wire_log(rt.wire.clone());
-                    rt.rpc = Some(rpc.clone());
-                    rt.pid = conn.pid;
-                    rt.exit = conn.exit;
-                    rt.tasks.push(reader);
+                    rpc.set_wire_log(rt.connection.wire.clone());
+                    rt.connection.rpc = Some(rpc.clone());
+                    rt.connection.pid = conn.pid;
+                    rt.connection.exit = conn.exit;
+                    rt.connection.tasks.push(reader);
                     true
                 })
                 .unwrap_or(false);
@@ -245,27 +245,27 @@ impl AgentsStore {
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&id, generation) else { return };
                 let info = init.get("agentInfo");
-                rt.agent_title = info
+                rt.connection.agent_title = info
                     .and_then(|i| i.get("title").or_else(|| i.get("name")))
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                rt.agent_version = info.and_then(|i| i.get("version")).and_then(Value::as_str).map(str::to_owned);
+                rt.connection.agent_version = info.and_then(|i| i.get("version")).and_then(Value::as_str).map(str::to_owned);
                 rt.worktrees = launch::worktree_support(&init);
                 rt.peer_profiles.clear();
-                rt.can_delete_sessions = init
+                rt.catalog.can_delete_sessions = init
                     .pointer("/agentCapabilities/sessionCapabilities/delete")
                     .is_some_and(|d| !d.is_null() && d.as_bool() != Some(false));
-                rt.can_fork_sessions = init
+                rt.catalog.can_fork_sessions = init
                     .pointer("/agentCapabilities/sessionCapabilities/fork")
                     .is_some_and(|d| !d.is_null() && d.as_bool() != Some(false));
-                rt.state = ConnState::Connected;
-                rt.connected_at = Some(now_ms());
+                rt.connection.state = ConnState::Connected;
+                rt.connection.connected_at = Some(now_ms());
                 #[cfg_attr(target_family = "wasm", allow(unused_mut))]
-                let mut reconnected = std::mem::take(&mut rt.reconnect_attempt) > 0;
+                let mut reconnected = std::mem::take(&mut rt.connection.reconnect_attempt) > 0;
                 rt.log(format!(
                     "Initialized {} {}",
-                    rt.agent_title.as_deref().unwrap_or("agent"),
-                    rt.agent_version.as_deref().unwrap_or("")
+                    rt.connection.agent_title.as_deref().unwrap_or("agent"),
+                    rt.connection.agent_version.as_deref().unwrap_or("")
                 ));
                 // A mesh switch that restarted this agent is over; the open
                 // sessions were cut off by it like by a dropped connection.
@@ -284,7 +284,7 @@ impl AgentsStore {
             load_details(this.clone(), id.clone(), generation, rpc, cx).await;
         }.instrument(connect_span).await });
         if let Some(rt) = self.runtime.get_mut(&config_id) {
-            rt.tasks.push(task);
+            rt.connection.tasks.push(task);
         }
     }
 
@@ -295,7 +295,11 @@ impl AgentsStore {
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn stop_process(&mut self, id: &str, cx: &mut Context<Self>) {
         // Take the signal first: `disconnect` forgets it.
-        if let Some(exit) = self.runtime.get_mut(id).and_then(|rt| rt.exit.take()) {
+        if let Some(exit) = self
+            .runtime
+            .get_mut(id)
+            .and_then(|rt| rt.connection.exit.take())
+        {
             self.exiting.push((id.to_string(), exit));
         }
         self.disconnect(id, cx);
@@ -315,10 +319,10 @@ impl AgentsStore {
             .cloned()
             .collect();
         let rt = self.runtime.entry(id.to_string()).or_default();
-        rt.generation += 1;
-        rt.state = ConnState::Connecting;
+        rt.connection.generation += 1;
+        rt.connection.state = ConnState::Connecting;
         rt.log("Waiting for the previous process to exit…");
-        let generation = rt.generation;
+        let generation = rt.connection.generation;
         let wait = cx
             .background_executor()
             .spawn(updates::wait_exits(waits, updates::STOP_TIMEOUT));
@@ -356,22 +360,22 @@ impl AgentsStore {
     pub fn disconnect(&mut self, id: &str, cx: &mut Context<Self>) {
         self.early_commands.clear_agent(id);
         if let Some(rt) = self.runtime.get_mut(id) {
-            rt.generation += 1;
+            rt.connection.generation += 1;
             rt.delegate_references = DelegateReferences::default();
-            rt.title_order = titles::TitleOrder::default();
+            rt.catalog.title_order = titles::TitleOrder::default();
             // Actions in flight belonged to the old connection.
             rt.pending.clear();
-            rt.recipes = Default::default();
-            rt.remote_usage_wake = None;
-            rt.reconnect_attempt = 0;
-            if let Some(rpc) = rt.rpc.take() {
+            rt.models_state.recipes = Default::default();
+            rt.mesh_state.remote_usage_wake = None;
+            rt.connection.reconnect_attempt = 0;
+            if let Some(rpc) = rt.connection.rpc.take() {
                 rpc.close();
             }
-            rt.tasks.clear();
-            mesh_access::connection_replaced(&mut rt.sharing);
-            rt.state = ConnState::Idle;
-            rt.pid = None;
-            rt.exit = None;
+            rt.connection.tasks.clear();
+            mesh_access::connection_replaced(&mut rt.mesh_state.sharing);
+            rt.connection.state = ConnState::Idle;
+            rt.connection.pid = None;
+            rt.connection.exit = None;
             rt.log("Disconnected.");
             // Whatever a mesh switch was waiting for, it is not this agent
             // coming back (`set_mesh_enabled` records its restart after the
@@ -391,16 +395,16 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone().filter(|_| rt.is_connected()) else {
+        let Some(rpc) = rt.connection.rpc.clone().filter(|_| rt.is_connected()) else {
             return;
         };
-        let (generation, id) = (rt.generation, id.to_string());
-        rt.busy = true;
+        let (generation, id) = (rt.connection.generation, id.to_string());
+        rt.connection.busy = true;
         cx.notify();
         let task =
             cx.spawn(async move |this, cx| load_details(this, id, generation, rpc, cx).await);
-        rt.tasks.retain(|t| !t.is_ready());
-        rt.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
     }
 
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
@@ -417,19 +421,19 @@ impl AgentsStore {
     pub(super) fn live(&mut self, id: &str, generation: u64) -> Option<&mut AgentRuntime> {
         self.runtime
             .get_mut(id)
-            .filter(|rt| rt.generation == generation)
+            .filter(|rt| rt.connection.generation == generation)
     }
 
     fn fail(&mut self, id: &str, generation: u64, reason: String, cx: &mut Context<Self>) {
         let Some(rt) = self.live(id, generation) else {
             return;
         };
-        if let Some(rpc) = rt.rpc.take() {
+        if let Some(rpc) = rt.connection.rpc.take() {
             rpc.close();
         }
         rt.log_error(format!("Error: {reason}"));
-        rt.state = ConnState::Failed(reason);
-        rt.busy = false;
+        rt.connection.state = ConnState::Failed(reason);
+        rt.connection.busy = false;
         self.retire_requests(id);
         self.rebind_sessions(id, false, cx);
         self.schedule_reconnect(id, generation, cx);
@@ -450,12 +454,12 @@ impl AgentsStore {
         let Some(rt) = self.live(id, generation) else {
             return;
         };
-        let delay = reconnect_delay(rt.reconnect_attempt);
-        rt.reconnect_attempt += 1;
+        let delay = reconnect_delay(rt.connection.reconnect_attempt);
+        rt.connection.reconnect_attempt += 1;
         rt.log_warn(format!(
             "Reconnecting in {:.1}s (attempt {})…",
             delay.as_secs_f32(),
-            rt.reconnect_attempt
+            rt.connection.reconnect_attempt
         ));
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
@@ -463,7 +467,7 @@ impl AgentsStore {
             let _ = this.update(cx, |s, cx| {
                 let waiting = s
                     .live(&id, generation)
-                    .is_some_and(|rt| matches!(rt.state, ConnState::Failed(_)));
+                    .is_some_and(|rt| matches!(rt.connection.state, ConnState::Failed(_)));
                 if waiting {
                     s.connect(&id, cx);
                 }
@@ -485,7 +489,10 @@ impl AgentsStore {
                 method,
                 params,
             } => {
-                let Some(rpc) = self.live(id, generation).and_then(|rt| rt.rpc.clone()) else {
+                let Some(rpc) = self
+                    .live(id, generation)
+                    .and_then(|rt| rt.connection.rpc.clone())
+                else {
                     return;
                 };
                 match parse_request(id, request_id.clone(), &method, &params) {
@@ -568,7 +575,7 @@ impl AgentsStore {
                     if let Some(s) = self
                         .runtime
                         .get_mut(id)
-                        .and_then(|rt| rt.sessions.iter_mut().find(|s| s.id == sid))
+                        .and_then(|rt| rt.catalog.sessions.iter_mut().find(|s| s.id == sid))
                     {
                         s.phase = phase;
                     }
@@ -699,7 +706,7 @@ pub(super) async fn load_details(
     let recovery = caps.as_ref().is_ok_and(supports_elicitation_recovery);
     let caps_error = caps.as_ref().err().map(ToString::to_string);
     apply!(|rt: &mut AgentRuntime| match caps {
-        Ok(caps) => rt.capabilities = Some(caps),
+        Ok(caps) => rt.connection.capabilities = Some(caps),
         Err(err) => rt.log_warn(format!("Capabilities unavailable: {err}")),
     });
     let _ = this.update(cx, |s, cx| {
@@ -729,7 +736,7 @@ pub(super) async fn load_details(
         .await;
     let parsed = models.as_ref().ok().cloned();
     apply!(|rt: &mut AgentRuntime| {
-        rt.models_loaded = true;
+        rt.models_state.models_loaded = true;
         match models {
             Ok(models) => rt.apply_models_read(read, models),
             Err(err) => rt.log_warn(format!("Models unavailable: {err}")),
@@ -769,18 +776,18 @@ pub(super) async fn load_details(
     let apply_started = now_ms();
     apply!(|rt: &mut AgentRuntime| match first {
         Ok((sessions, _)) => {
-            rt.sessions = sessions;
-            rt.sessions_loaded = true;
-            rt.catalog_loading = next.is_some();
-            rt.sessions_error = None;
+            rt.catalog.sessions = sessions;
+            rt.catalog.sessions_loaded = true;
+            rt.catalog.catalog_loading = next.is_some();
+            rt.catalog.sessions_error = None;
             // Expanded children reload on next expansion.
-            rt.children.clear();
+            rt.catalog.children.clear();
         }
         Err(err) => {
             rt.log_warn(format!("Sessions unavailable: {err}"));
-            rt.sessions_loaded = true;
-            rt.catalog_loading = false;
-            rt.sessions_error = Some(err);
+            rt.catalog.sessions_loaded = true;
+            rt.catalog.catalog_loading = false;
+            rt.catalog.sessions_error = Some(err);
         }
     });
     catalog_span.record("sessions.apply_ms", now_ms() - apply_started);
@@ -819,7 +826,7 @@ pub(super) async fn load_details(
                         };
                         // Entries listed meanwhile (a refresh) are newer: keep them.
                         let known: std::collections::HashSet<&str> =
-                            rt.sessions.iter().map(|s| s.id.as_str()).collect();
+                            rt.catalog.sessions.iter().map(|s| s.id.as_str()).collect();
                         let older: Vec<SessionSummary> = page
                             .into_iter()
                             .filter(|s| !known.contains(s.id.as_str()))
@@ -850,26 +857,26 @@ pub(super) async fn load_details(
     .instrument(tracing::info_span!("agent.extras"));
     let (rest, ()) = futures::join!(rest, extras);
     apply!(|rt: &mut AgentRuntime| {
-        rt.catalog_loading = false;
+        rt.catalog.catalog_loading = false;
         if let Err(err) = rest {
             rt.log_warn(format!("Older sessions unavailable: {err}"));
         }
     });
     // Separate from the extras: one provider may take seconds to answer.
     let _ = this.update(cx, |s, cx| s.load_accounts(&id, false, cx));
-    if let Ok(Some(count)) =
-        this.read_with(cx, |s, _| s.runtime.get(&id).map(|rt| rt.sessions.len()))
-    {
+    if let Ok(Some(count)) = this.read_with(cx, |s, _| {
+        s.runtime.get(&id).map(|rt| rt.catalog.sessions.len())
+    }) {
         catalog_span.record("sessions.count", count);
     }
     drop(catalog_span);
     apply!(|rt: &mut AgentRuntime| {
-        rt.busy = false;
+        rt.connection.busy = false;
         let summary = format!(
             "Loaded control API v{}, {} models, {} sessions",
             rt.control_version().map_or("?".into(), |v| v.to_string()),
-            rt.models.len(),
-            rt.sessions.len()
+            rt.models_state.models.len(),
+            rt.catalog.sessions.len()
         );
         rt.log(summary);
     });
@@ -924,7 +931,7 @@ pub(super) async fn load_extras(
                             )
                         })
                         .collect();
-                    rt.mesh = Some(MeshStatus {
+                    rt.mesh_state.mesh = Some(MeshStatus {
                         enabled: m.get("enabled").and_then(Value::as_bool).unwrap_or(false),
                         peer_id: m.get("peer_id").and_then(Value::as_str).map(str::to_owned),
                         hostname: m.get("hostname").and_then(Value::as_str).map(str::to_owned),
@@ -964,7 +971,7 @@ pub(super) async fn load_extras(
         if !apply(
             Box::new(move |rt| {
                 if let Ok(v) = nodes {
-                    rt.mesh_nodes = v
+                    rt.mesh_state.mesh_nodes = v
                         .get("nodes")
                         .and_then(Value::as_array)
                         .into_iter()
@@ -982,14 +989,16 @@ pub(super) async fn load_extras(
                             })
                         })
                         .collect();
-                    rt.mesh_nodes.sort_by_key(|a| a.label.to_lowercase());
+                    rt.mesh_state
+                        .mesh_nodes
+                        .sort_by_key(|a| a.label.to_lowercase());
                     rt.remember_peer_labels();
                     rt.name_model_nodes();
-                    rt.managed_peers = mesh_access::managed_peers(&v);
+                    rt.mesh_state.managed_peers = mesh_access::managed_peers(&v);
                 }
                 if let Ok(v) = invites {
                     let num = |i: &Value, k: &str| i.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-                    rt.mesh_invites = v
+                    rt.mesh_state.mesh_invites = v
                         .get("invites")
                         .and_then(Value::as_array)
                         .into_iter()
@@ -1020,14 +1029,14 @@ pub(super) async fn load_extras(
     let profiles = rpc.request("_querymt/profiles", json!({})).await;
     apply(
         Box::new(move |rt| {
-            rt.providers_loaded = true;
-            rt.providers_error = auth.as_ref().err().map(ToString::to_string);
+            rt.auth_state.providers_loaded = true;
+            rt.auth_state.providers_error = auth.as_ref().err().map(ToString::to_string);
             if let Ok(v) = auth {
-                (rt.providers, rt.mcp_servers) = parse_auth_status(&v);
+                (rt.auth_state.providers, rt.auth_state.mcp_servers) = parse_auth_status(&v);
             }
             if let Ok(v) = profiles {
-                rt.profiles = parse_profiles(&v);
-                rt.active_profile = v
+                rt.auth_state.profiles = parse_profiles(&v);
+                rt.auth_state.active_profile = v
                     .get("active_profile_id")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
@@ -1072,7 +1081,7 @@ mod tests {
             store.update(cx, |s, cx| {
                 s.disconnect("test-agent", cx);
                 let link = s.rpc_for_test("test-agent");
-                s.runtime_mut_for_test("test-agent").state = ConnState::Connected;
+                s.runtime_mut_for_test("test-agent").connection.state = ConnState::Connected;
                 s.create_invite("test-agent", "1h", None, None, cx);
                 link
             })
@@ -1088,7 +1097,7 @@ mod tests {
                 rt.pending.contains("invite"),
                 "the new call is still in flight"
             );
-            assert_eq!(rt.last_invite, None);
+            assert_eq!(rt.mesh_state.last_invite, None);
         });
 
         // The current connection's answer applies as usual.
@@ -1099,7 +1108,7 @@ mod tests {
         cx.update(|cx| {
             let rt = store.read(cx).runtime("test-agent").unwrap();
             assert!(!rt.pending.contains("invite"));
-            assert_eq!(rt.last_invite.as_deref(), Some("new"));
+            assert_eq!(rt.mesh_state.last_invite.as_deref(), Some("new"));
         });
     }
 }

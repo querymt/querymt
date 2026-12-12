@@ -19,7 +19,7 @@ impl AgentsStore {
     }
 
     pub fn models(&self, id: &str) -> &[Model] {
-        self.runtime.get(id).map_or(&[], |r| &r.models)
+        self.runtime.get(id).map_or(&[], |r| &r.models_state.models)
     }
 
     /// The model a launch starts on: `choice` (a selection key) when the
@@ -109,7 +109,7 @@ impl AgentsStore {
             return;
         };
         if rt.pending.contains("models") {
-            rt.models_reload_queued = true;
+            rt.models_state.models_reload_queued = true;
             return;
         }
         self.load_models(id, ModelsRead::Current, cx);
@@ -119,10 +119,10 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        let Some(rpc) = rt.rpc.clone().filter(|_| rt.is_connected()) else {
+        let Some(rpc) = rt.connection.rpc.clone().filter(|_| rt.is_connected()) else {
             return;
         };
-        let (generation, id) = (rt.generation, id.to_string());
+        let (generation, id) = (rt.connection.generation, id.to_string());
         let seq = rt.begin_models_read();
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
@@ -150,15 +150,15 @@ impl AgentsStore {
                 cx.notify();
             });
         });
-        rt.tasks.retain(|t| !t.is_ready());
-        rt.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
     }
 
     /// Runs the read that a `models/changed` queued during the last one.
     pub(super) fn after_models_read(&mut self, id: &str, generation: u64, cx: &mut Context<Self>) {
         if self
             .live(id, generation)
-            .is_some_and(|rt| rt.models_reload_queued)
+            .is_some_and(|rt| rt.models_state.models_reload_queued)
         {
             self.reload_models(id, cx);
         }
@@ -169,7 +169,7 @@ impl AgentsStore {
     pub fn session_model_key(&self, view: &SessionView) -> Option<String> {
         let own = self
             .runtime(&view.agent_id)
-            .and_then(|rt| rt.mesh.as_ref())
+            .and_then(|rt| rt.mesh_state.mesh.as_ref())
             .and_then(|m| m.peer_id.as_deref());
         let node = view.model_node.as_deref().filter(|n| Some(*n) != own);
         Some(model_key(view.model.as_deref()?, node))
@@ -414,10 +414,13 @@ mod tests {
         cx.run_until_parked();
         store.read_with(cx, |s, _| {
             let rt = s.runtime(ID).unwrap();
-            assert_eq!(rt.models.len(), 1);
-            assert_eq!(rt.models[0].id, "anthropic/claude-x");
+            assert_eq!(rt.models_state.models.len(), 1);
+            assert_eq!(rt.models_state.models[0].id, "anthropic/claude-x");
             assert_eq!(
-                rt.model_errors.get("openai").map(String::as_str),
+                rt.models_state
+                    .model_errors
+                    .get("openai")
+                    .map(String::as_str),
                 Some("401 Unauthorized")
             );
         });
@@ -435,6 +438,7 @@ mod tests {
         let store = cx.update(|cx| cx.new(|_| store));
         store.update(cx, |s, cx| {
             s.runtime_mut_for_test(ID)
+                .models_state
                 .model_errors
                 .insert("anthropic".into(), "old".into());
             s.refresh_models(ID, cx);
@@ -456,7 +460,7 @@ mod tests {
         );
         store.read_with(cx, |s, _| {
             assert!(
-                s.runtime(ID).unwrap().model_errors.is_empty(),
+                s.runtime(ID).unwrap().models_state.model_errors.is_empty(),
                 "errors cleared"
             );
         });
@@ -480,7 +484,7 @@ mod tests {
         const ID: &str = "test-agent";
         let details_rpc = rpc.clone();
         store.update(cx, |s, cx| {
-            let generation = s.runtime(ID).unwrap().generation;
+            let generation = s.runtime(ID).unwrap().connection.generation;
             cx.spawn(async move |this, cx| {
                 load_details(this, ID.into(), generation, details_rpc, cx).await;
             })
@@ -587,9 +591,18 @@ mod tests {
         cx.run_until_parked();
         store.read_with(cx, |s, _| {
             let rt = s.runtime(ID).unwrap();
-            let ids: Vec<_> = rt.models.iter().map(|m| m.id.as_str()).collect();
+            let ids: Vec<_> = rt
+                .models_state
+                .models
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect();
             assert_eq!(ids, ["openai/gpt-b"]);
-            assert!(rt.model_errors.is_empty(), "{:?}", rt.model_errors);
+            assert!(
+                rt.models_state.model_errors.is_empty(),
+                "{:?}",
+                rt.models_state.model_errors
+            );
             assert!(!rt.pending.contains("models"));
         });
     }
@@ -614,7 +627,12 @@ mod tests {
         assert_eq!(remote.describe(), "gpt-6.1-sol from codex on thor");
 
         let mut store = automations::schedule_ui_fixture();
-        store.runtime.entry("a".into()).or_default().models = models.clone();
+        store
+            .runtime
+            .entry("a".into())
+            .or_default()
+            .models_state
+            .models = models.clone();
         store.note_pick("a", None, &remote.key());
         store.note_pick("a", None, &local.key());
         let recent: Vec<String> = store.recent_models("a").iter().map(|m| m.key()).collect();
@@ -633,8 +651,12 @@ mod tests {
             })
             .collect();
         let mut store = automations::schedule_ui_fixture();
-        store.runtime.entry("a".into()).or_default().models =
-            parse_models(&json!({ "models": entries }));
+        store
+            .runtime
+            .entry("a".into())
+            .or_default()
+            .models_state
+            .models = parse_models(&json!({ "models": entries }));
         store
     }
 
@@ -710,11 +732,11 @@ mod tests {
         store.note_pick("a", Some("plan"), "a");
         let shown = |s: &AgentsStore| s.launch_model("a", "plan").map(Model::key);
         assert_eq!(shown(&store).as_deref(), Some("a"));
-        let all = store.runtime["a"].models.clone();
-        store.runtime.get_mut("a").unwrap().models = all[1..].to_vec();
+        let all = store.runtime["a"].models_state.models.clone();
+        store.runtime.get_mut("a").unwrap().models_state.models = all[1..].to_vec();
         assert_eq!(shown(&store).as_deref(), Some("b"));
         assert_eq!(store.prefs.mode_picks["a"]["plan"], "a", "kept");
-        store.runtime.get_mut("a").unwrap().models = all;
+        store.runtime.get_mut("a").unwrap().models_state.models = all;
         assert_eq!(shown(&store).as_deref(), Some("a"));
     }
 
@@ -749,8 +771,8 @@ mod tests {
     fn a_mode_model_on_a_gone_machine_is_not_replaced() {
         let mut store = model_store(&["qwen3", "thor/qwen3", "m1"]);
         store.note_pick("a", Some("build"), "qwen3");
-        let all = store.runtime["a"].models.clone();
-        store.runtime.get_mut("a").unwrap().models = all[1..].to_vec();
+        let all = store.runtime["a"].models_state.models.clone();
+        store.runtime.get_mut("a").unwrap().models_state.models = all[1..].to_vec();
         assert!(store.mode_pick("a", "build").is_none());
     }
 
