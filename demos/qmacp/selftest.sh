@@ -30,6 +30,7 @@ while IFS= read -r -d '' script; do
         (cd -- "$REPO" && shellcheck -x "$script")
     fi
 done < <(find "$DEMO_ROOT" -name '*.sh' -type f -print0)
+bash "$DEMO_ROOT/03-firewall/policy.test.sh"
 
 "$DEMO_ROOT/fixture.sh" "$LAB/fixture-a"
 "$DEMO_ROOT/fixture.sh" "$LAB/fixture-b"
