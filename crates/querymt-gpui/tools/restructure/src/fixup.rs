@@ -575,7 +575,9 @@ pub fn unused_imports(env: &Env, target: Option<&str>, tests: bool) -> Result<Ve
     Ok(found)
 }
 
-const NATIVE_ONLY: &str = "#[cfg(not(target_family = \"wasm\"))]";
+/// Tests see the names too: they are indexed for wasm as well, and a name
+/// that only native code uses is still one that the tests may use.
+const NATIVE_ONLY: &str = "#[cfg(any(test, not(target_family = \"wasm\")))]";
 
 /// Rewrite `use` statements for the unused imports found by the compiler:
 /// names in `remove` are deleted; names in `gate` are used by test code only,
@@ -803,7 +805,7 @@ mod tests {
         let out = rewrite_imports(text, &[], &[], &[at("QuickPrefs"), at("PickerLayout"), at("Solo")]).unwrap();
         assert_eq!(
             out,
-            "pub use prefs::{Prefs};\n#[cfg(not(target_family = \"wasm\"))]\npub use prefs::{QuickPrefs, PickerLayout};\n#[cfg(not(target_family = \"wasm\"))]\nuse one::Solo;\nfn f() {}\n"
+            "pub use prefs::{Prefs};\n#[cfg(any(test, not(target_family = \"wasm\")))]\npub use prefs::{QuickPrefs, PickerLayout};\n#[cfg(any(test, not(target_family = \"wasm\")))]\nuse one::Solo;\nfn f() {}\n"
         );
     }
 
