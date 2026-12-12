@@ -1,12 +1,12 @@
 ## Why
 
-A model ID does not identify the node that serves it. qmacp cannot select a model copy on a specific node, confirm the effective node, or manage a profile's delegate model overrides for one session. Scripts need explicit selection and verified results before sending a prompt.
+A model ID does not identify the node that serves it. qmacp cannot select a model copy on a specific node, confirm the effective node, or verify a batch of delegate overrides before the first prompt. Scripts need explicit selection and verified results before sending a prompt.
 
 ## What Changes
 
 - Add `--node` to `new`, `prompt --new`, `set-model`, and `models`. A model selection without `--node` defaults to the connected ACP server. On creation, `--node` alone pins the profile's current model. A pin requires an exact advertisement.
 - Apply and verify explicit main-agent and delegate routes before the first prompt. Report the effective model and node in JSON.
-- Add `delegates` and revision-checked `set-delegate-model`. Add per-delegate and wildcard options for new sessions. Effort-only edits leave model routes untouched.
+- Add `delegates` and revision-checked `set-delegate-model`. Add per-delegate and wildcard options for new sessions. Effort-only edits leave model routes untouched. `--reset` removes the model, node, and effort overrides.
 - Document selection, ordering, readback, and failure recovery in qmacp docs and the qmacp skill.
 
 ## Non-goals
@@ -29,5 +29,6 @@ None. ACP already exposes the effective main-agent binding in the model config o
 ## Impact
 
 - `qmacp` (default features): New CLI flags and commands, additive JSON fields, and stricter success criteria for explicit model changes. **BREAKING** for scripts that rely on implicit cross-node fallback, unadvertised model IDs, or unverified success.
-- `querymt-agent-runtime` (shared ACP handlers and `remote` paths): Advertise strict selection in `querymt/capabilities` and honor bounded catalog refresh for write preflight. Accept an explicit `local` selector on existing model writes. Preserve pins through execution and qualify owner-relative bindings at the ACP boundary. Support revision-checked effort-only delegate writes without replacing the model or node. **BREAKING** ACP behavior: an explicit provider peer ID on a delegate override now pins that node even if it is the owner, rather than inheriting a delegated route. Preserve unqualified writes. Record the changes under Unreleased in `CHANGELOG.md` during implementation.
-- `querymt-agent` (facade acceptance tests): Run the ACP fixture with and without mesh support. Control changes are limited to additive capability metadata and effort-only delegate requests. No changes to profile config, hooks, middleware, provider wire formats, the Extism contract, the session DB schema, Python or mobile bindings. The capability payload gains an optional field; no UI work is required. A desktop client would need to opt in separately to strict selection.
+- `querymt-agent-runtime` (shared ACP handlers and `remote` paths): Advertise strict selection in `querymt/capabilities`. Accept `local` on model writes and qualify owner-relative bindings at the ACP boundary. **BREAKING** ACP behavior: an explicit provider peer ID on a delegate override now pins that node even if it is the owner. Preserve unqualified writes.
+- **BREAKING** ACP and public Rust `#[typeshare]` types: `querymt/session/setDelegateModel` allows `SetDelegateModelRequest` to omit the model for revision-checked effort-only writes. Null still resets the model. `CapabilitiesInfo` gains an optional strict routing version. Report the `querymt-gpui` follow-up. Record the changes under Unreleased in `CHANGELOG.md` during implementation.
+- `querymt-agent` (facade acceptance tests): Run the ACP fixture with and without mesh support. No changes to profile config, hooks, middleware, provider wire formats, the Extism contract, the session DB schema, Python or mobile bindings. No UI work is planned.

@@ -13,7 +13,7 @@
 qmacp SHALL use the advertised mesh node list and the connected server identity when available. Reserve `local`, then match an exact peer ID, then a unique, case-sensitive label.
 
 #### Scenario: Node labels and peer IDs resolve deterministically
-- **WHEN** a user selects `gpu-node`, an exact `<peer-id>`, or `local`
+- **WHEN** a user selects `<label>`, an exact `<peer-id>`, or `local`
 - **THEN** qmacp resolves a unique label or exact ID, prefers an exact ID over a label, and treats `local` as reserved
 - **AND** it rejects duplicate labels with candidate IDs and unknown selectors with a discovery hint, without writing a model binding
 
@@ -32,7 +32,7 @@ On `new` or `prompt --new`, `--node` without `--model` SHALL pin the main model 
 
 ### Requirement: Existing-session prompts reject creation routing flags
 
-`prompt` on an existing session SHALL reject the creation-only node and delegate flags.
+`prompt` on an existing session SHALL accept `--cwd` for reopening the session. It SHALL reject the creation-only node and delegate flags, with or without `--cwd`.
 
 #### Scenario: Existing-session prompt rejects creation routing flags
 - **WHEN** `prompt` targets an existing session and receives a node or delegate flag for creation
@@ -50,17 +50,17 @@ qmacp SHALL check the exact model ID in the selected node's available catalog. I
 - **WHEN** the selected node advertises only a provider-wide entry for the requested model's provider
 - **THEN** qmacp rejects the pin as not advertised and does not send inference to test it
 
-### Requirement: Strict routing supports bounded catalog refresh
+### Requirement: Pin preflight uses the existing catalog refresh
 
-A server advertising `strict_model_routing_version: 1` in `querymt/capabilities` SHALL honor a bounded `querymt/refreshModels` wait for pin preflight.
+qmacp SHALL request `querymt/refreshModels` with `wait_for_completion: true` before pinning a model. For a peer, it SHALL require `available` in `meta.remote_node_availability`.
 
 #### Scenario: Pin preflight uses a completed catalog refresh
-- **WHEN** qmacp requests a bounded refresh before pinning a model
-- **THEN** the server returns the completed catalog and availability or reports a deadline, not success based on stale entries
+- **WHEN** qmacp checks a peer pin
+- **THEN** it requests the wait and checks the returned catalog and peer availability before writing
 
-### Requirement: A configured route cannot fall back to another node
+### Requirement: Configured routes respect the selected node
 
-A strict-routing server SHALL accept `local` and exact peer IDs in the existing model-node fields. It SHALL preserve the selected physical node across forwarding. Main-agent and delegate inference SHALL use the pin or fail, even for `local`. Mesh grants and quotas still apply. A route receipt is not a grant, quota reservation, or proof of inference.
+A server advertising `strict_model_routing_version: 1` SHALL accept `local` and peer IDs and preserve the physical node across forwarding. Re-selecting the current local model with no node, `local`, or the owner's ID SHALL be a no-op. Main-agent and delegate inference SHALL honor stored pins or fail. Mesh grants and quotas still apply. A receipt is not a grant, quota reservation, or proof of inference.
 
 #### Scenario: A pinned route obeys mesh admission at execution
 - **WHEN** a verified remote route becomes unavailable, loses its grant, or exhausts a quota before inference
@@ -81,11 +81,19 @@ A strict-routing server SHALL accept `local` and exact peer IDs in the existing 
 #### Scenario: Explicit model survives profile and mode selection
 - **WHEN** a user creates a session with a single-agent or delegating profile, an explicit model and node, and a mode that has a different saved binding
 - **THEN** the profile is selected first and the requested model and node are set before the mode and effort
-- **AND** the final active mode uses the explicit pair and requested effort, with the profile still bound and no prompt submitted before verification
+- **AND** the final active mode uses the expected model, selected node, and requested effort. The profile stays bound. No prompt is submitted before verification.
 
 ### Requirement: Main model pins require server readback
 
-After model configuration, qmacp SHALL read the `model` config option in `session/resume` or `session/load`. It SHALL compare the current value and `_meta.querymt.modelEntry.node_id` with the requested pair. A request echo, event history, or early creation event is not verification. qmacp SHALL fail if either value differs or cannot be verified.
+qmacp SHALL verify the `model` value and `_meta.querymt.modelEntry.node_id` through `session/resume` or `session/load` after setup. Fail if either is missing or differs from the expected model and selected node. An echo or event is not verification.
+
+Expect the requested ID. For a cached file with a `default_recipe` in `querymt/models`, expect the recipe ID instead unless the file is the profile's own model. The receipt SHALL name the applied model or recipe.
+
+#### Scenario: A cached file selects its default recipe
+- **WHEN** a caller selects a cached file advertised with a `default_recipe`
+- **THEN** qmacp verifies the recipe ID on the requested node and names it in the receipt
+- **AND** for the profile's own model it verifies and reports the file ID instead
+- **AND** any other readback fails verification
 
 #### Scenario: An unverified or different pair fails
 - **WHEN** the server readback omits the effective node or reports a different model or node
@@ -102,18 +110,19 @@ Model-bearing `status`, `new`, `set-model`, `prompt --new`, and compact `inspect
 
 ### Requirement: Model inventory identifies each node
 
-`models` SHALL retain separate entries for each node offering a model. Each entry SHALL include `node_id`, `node_label`, and `local`. Label the connected node `local` and use its peer ID, or null on a non-mesh server. For peers, use the discovery or catalog label, then the peer ID if neither is available.
+`models` SHALL retain separate entries for each node offering a model. Each entry SHALL include `node_id`, `node_label`, and `local`. Label the connected node `local` and use its peer ID, or null on a non-mesh server. For peers, use the discovery or catalog label, then the peer ID if neither is available. `models --usage` SHALL attach usage to the original entries before normalizing node IDs and labels.
 
 #### Scenario: Inventory labels local and remote copies
 - **WHEN** the same model is listed locally and by a peer with no label
 - **THEN** `models` shows both copies, with the local marker for one and the peer ID as the label for the other
+- **AND** `--usage` uses the local account for the local copy and the peer's account and quotas for the remote copy
 
 ### Requirement: Model inventory can be filtered by node
 
 `models --node` SHALL use the same selector rules as model writes and combine with query, provider, and refresh options. Without `--node`, include all visible nodes.
 
 #### Scenario: Inventory lists labeled copies and combines filters
-- **WHEN** the same model is advertised locally and by `gpu-node` and `models` is run with and without `--node`
+- **WHEN** the same model is advertised locally and by `<label>` and `models` is run with and without `--node`
 - **THEN** the unfiltered list shows both labeled copies, including the local marker
 - **AND** the node filter selects exactly one node's entries and still respects the other filters
 
@@ -133,15 +142,14 @@ Model-bearing `status`, `new`, `set-model`, `prompt --new`, and compact `inspect
 - **WHEN** a caller sets a delegate model without a node or effort option
 - **THEN** qmacp pins the model to the connected ACP server and preserves the delegate's effort
 
-### Requirement: Clearing a delegate restores the profile model
+### Requirement: Reset restores the profile model and inherited effort
 
-`qmacp set-delegate-model <session> <agent> --clear` SHALL remove the model and node override with `modelId: null`. It SHALL reject a model, node, or effort argument. **Provisional:** Clear also removes the separate effort override, restoring parent effort inheritance. See the open question in the design.
+`qmacp set-delegate-model <session> <agent> --reset` SHALL remove the model, node, and effort overrides in one write. It SHALL send `modelId: null` and `reasoningEffort: null` without `nodeId`. It SHALL reject a model, node, or effort argument.
 
-#### Scenario: Delegate update and clear verify persistent state
-- **WHEN** a delegate is updated and then cleared with separate invocations
+#### Scenario: Delegate update and reset verify persistent state
+- **WHEN** a delegate is updated and then reset with separate invocations
 - **THEN** each write uses the revision read by that invocation and verifies state by reading again
-- **AND** update confirms model, node, and effort while clear confirms the profile model and removal of the pin
-- **AND** under the provisional clear behavior, the effort returns to parent inheritance
+- **AND** update confirms model, node, and effort while reset confirms the profile model, no pin, and inherited parent effort
 
 ### Requirement: Standalone delegate effort writes preserve the route
 
@@ -176,8 +184,8 @@ qmacp SHALL read an editable, durable snapshot before writing. It SHALL reject u
 After expansion, a node-only entry SHALL pin the delegate's current override model or configured default. A model entry without a node SHALL pin to `local`, not to the main agent's node. An effort-only entry SHALL change only effort, without a route lookup or any change to the model or pin.
 
 #### Scenario: Wildcard node keeps each delegate model
-- **WHEN** `--delegate-node '*=gpu-node'` targets two delegates with different configured models and one has a per-agent effort setting
-- **THEN** both models remain distinct and are pinned to `gpu-node`, effort is applied to the named delegate, and the first prompt follows verified readback of both writes
+- **WHEN** `--delegate-node '*=<label>'` targets two delegates with different configured models and one has a per-agent effort setting
+- **THEN** both models remain distinct and are pinned to `<label>`, effort is applied to the named delegate, and the first prompt follows verified readback of both writes
 
 #### Scenario: Creation effort alone leaves delegate routes unchanged
 - **WHEN** `new` or `prompt --new` supplies named or wildcard effort values and some targeted delegates receive no model or node assignment
@@ -216,7 +224,7 @@ Commands SHALL use the existing JSON or NDJSON envelopes on stdout and the exist
 
 ### Requirement: qmacp docs describe explicit and verified routing
 
-The qmacp docs and `skills/qmacp/*.md` SHALL document the selectors, flags and commands; node-only creation; effort-only delegate updates; profile and delegate ordering; readback and no fallback; wildcard precedence; and error recovery. Examples SHALL distinguish a verified binding from successful inference.
+The qmacp docs and `skills/qmacp/*.md` SHALL document the selectors, flags and commands; node-only creation; effort-only delegate updates and `--reset`; profile and delegate ordering; readback and no fallback; wildcard precedence; and error recovery. Examples SHALL distinguish a verified binding from successful inference.
 
 #### Scenario: Documentation covers the new routing workflow
 - **WHEN** a reader follows the docs or skill to create a profile session with a remote delegate and inspect it
