@@ -4,9 +4,9 @@
 //! decides whether delegation is enabled, registers the delegation tool,
 //! builds the handle and, when enabled, starts the delegation service on it.
 
-use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
+use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext};
 use super::protocol_targets::merge_protocol_targets;
-use super::roster::{AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot};
+use super::roster::{AgentRoster, Member, MemberOrigin, RosterError, RosterSnapshot};
 use crate::agent::LocalAgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::builtin_tools::DelegateTool;
@@ -20,7 +20,7 @@ use crate::delegation::{DelegationOrchestrator, DelegationSummarizer};
 use crate::middleware::{FactoryCx, Middleware};
 use crate::session::provider::SessionProvider;
 use crate::session::store::SessionStore;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use querymt::plugin::host::PluginRegistry;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -73,23 +73,19 @@ pub fn delegation_enabled(flag: bool, tools: &ToolConfig) -> bool {
 /// Builds the roster: pre-registered members first, then configured
 /// delegates, which win, then protocol targets, which yield to both.
 ///
-/// Configured members are built before they enter the roster, so a bad
-/// middleware entry fails startup. Protocol targets are lowered now and
-/// built on first use, on this runtime's event stream.
+/// Configured members enter the roster as pending members; `build_root`
+/// builds them as soon as the root handle is installed (the installers of
+/// its port derive them), so a bad middleware entry fails startup. Protocol
+/// targets are lowered now and built on first use, on this runtime's event
+/// stream.
 fn build_roster(
     ctx: MemberContext,
     parts: &mut RootParts,
     enabled: bool,
 ) -> Result<Arc<AgentRoster>> {
     let mut members = std::mem::take(&mut parts.preregistered);
-    for spec in &parts.members {
-        let handle =
-            build_local_member(spec, &ctx).with_context(|| format!("delegate '{}'", spec.id))?;
-        members.push(Member::built(
-            spec.info(),
-            MemberOrigin::Config,
-            MemberAgent::Local(handle),
-        ));
+    for spec in std::mem::take(&mut parts.members) {
+        members.push(Member::pending(spec.info(), MemberOrigin::Config, spec));
     }
     let mut snapshot = RosterSnapshot::from_members(members)?;
 
@@ -122,6 +118,7 @@ pub async fn build_root(
     mut parts: RootParts,
 ) -> Result<Arc<LocalAgentHandle>> {
     let enabled = delegation_enabled(parts.enabled, builder.tool_config());
+    let configured: Vec<String> = parts.members.iter().map(|s| s.id.to_string()).collect();
     let storage = builder.storage().clone();
     let plugin_registry = parts.member_params.plugin_registry.clone();
     let member_ctx = MemberContext::new(
@@ -132,6 +129,14 @@ pub async fn build_root(
     )
     .with_member_extensions(parts.member_extensions.clone());
     member_ctx.set_member_mesh(parts.member_mesh.clone());
+    // The mesh's part of a member goes on the runtime's port after the
+    // installers of the in-place extensions and before the composition
+    // root's own extensions (it moves into the mesh package with task 7.9).
+    let composition = member_ctx.composition();
+    parts.extensions.insert(
+        0,
+        Box::new(move |_env| crate::agent::member_installers::composition_installs(composition)),
+    );
     let roster = build_roster(member_ctx, &mut parts, enabled)?;
     let delegation = parts;
 
@@ -170,12 +175,22 @@ pub async fn build_root(
     for factory in delegation.middleware_factories {
         middleware_drivers.push(factory(&FactoryCx::of(&initial_config)));
     }
-    let assembled = crate::middleware::build_from_entries(
+    // When there are configured delegates, a failure of the root's own
+    // entries is reported after they are built (below), so that a bad
+    // delegate is reported first, as when the delegates were built before the
+    // root's middleware. Without delegates no handle is built for it.
+    let root_assembly = match crate::middleware::build_from_entries(
         &delegation.middleware_entries,
         &middleware_drivers,
         &initial_config,
-    )?;
-    middleware_drivers.extend(assembled);
+    ) {
+        Ok(assembled) => {
+            middleware_drivers.extend(assembled);
+            Ok(())
+        }
+        Err(error) if configured.is_empty() => return Err(error),
+        Err(error) => Err(error),
+    };
     let initial = Arc::try_unwrap(initial_config).unwrap_or_else(|arc| (*arc).clone());
     let config = Arc::new(initial.with_middleware(middleware_drivers));
     let handle = Arc::new(LocalAgentHandle::from_config_with(
@@ -183,6 +198,30 @@ pub async fn build_root(
         delegation.extensions,
     ));
     config.bind_owner_host(&handle);
+
+    // The configured delegates are built now that the root's port exists, and
+    // a bad entry fails the build, as when they were built before the handle.
+    roster.context().bind_parent(&handle);
+    let built = configured.iter().try_for_each(|id| {
+        let member = roster
+            .snapshot()
+            .get(id)
+            .cloned()
+            .expect("a configured delegate is in the roster");
+        roster
+            .resolve(&member)
+            .map(drop)
+            .map_err(|error| match error {
+                RosterError::Build { id, source } => source.context(format!("delegate '{id}'")),
+                other => anyhow::Error::from(other),
+            })
+    });
+    // A bad delegate first, then the root's own middleware entries. The
+    // handle, never started, is shut down with the members built so far.
+    if let Err(error) = built.and(root_assembly) {
+        handle.shutdown().await;
+        return Err(error);
+    }
 
     if enabled {
         let settings = &delegation.settings;

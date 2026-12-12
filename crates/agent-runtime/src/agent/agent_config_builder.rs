@@ -50,6 +50,7 @@ pub struct AgentConfigBuilder {
     tool_config: ToolConfig,
     tool_registry: ToolRegistry,
     skill_catalog: Option<Arc<crate::skills::SkillCatalog>>,
+    project_root: std::path::PathBuf,
     middleware_drivers: Vec<Arc<dyn Middleware>>,
     auth_methods: Vec<AuthMethod>,
     roster: Option<Arc<AgentRoster>>,
@@ -115,6 +116,7 @@ impl AgentConfigBuilder {
             tool_config: ToolConfig::default(),
             tool_registry,
             skill_catalog: None,
+            project_root: ".".into(),
             middleware_drivers: Vec::new(),
             auth_methods: Vec::new(),
             roster: None,
@@ -169,6 +171,7 @@ impl AgentConfigBuilder {
             tool_config: ToolConfig::default(),
             tool_registry: ToolRegistry::new(),
             skill_catalog: None,
+            project_root: ".".into(),
             middleware_drivers: Vec::new(),
             auth_methods: Vec::new(),
             roster: None,
@@ -246,6 +249,7 @@ impl AgentConfigBuilder {
             tool_config: self.tool_config,
             tool_registry,
             skill_catalog: self.skill_catalog,
+            project_root: self.project_root,
             middleware_drivers: self.middleware_drivers,
             auth_methods: self.auth_methods,
             max_steps: self.max_steps,
@@ -697,6 +701,13 @@ impl AgentConfigBuilder {
     /// Offer the session-owned `skill` tool backed by `catalog`.
     pub fn with_skill_catalog(mut self, catalog: Arc<crate::skills::SkillCatalog>) -> Self {
         self.skill_catalog = Some(catalog);
+        self
+    }
+
+    /// The runtime's project folder (default `.`), which the installers of
+    /// its members read.
+    pub fn with_project_root(mut self, root: std::path::PathBuf) -> Self {
+        self.project_root = root;
         self
     }
 

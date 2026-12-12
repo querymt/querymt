@@ -2,12 +2,16 @@
 //! installers of the skills, middleware, worktree and repository knowledge
 //! delivery features. The hooks give a member nothing (a member has had no
 //! hooks of its own at any time) and the mesh's installer is the mesh
-//! package's. Written the way the features' extensions will provide them:
-//! one [`MemberInstaller`] each, listed in the order the parts were applied
-//! before they were installers.
+//! package's. Each feature's in-place extension registers its own
+//! [`MemberInstaller`] on the runtime's port and takes its inputs from the
+//! runtime's configuration when it is installed; a member is derived by
+//! running the port of its parent. The port lists the installers in the order
+//! the parts were applied before they were installers: skills, middleware,
+//! worktree, repository knowledge delivery (the order the extensions are
+//! installed in, `LocalAgentHandle::default_extensions`).
 
+use crate::agent::agent_config::AgentConfig;
 use crate::config::{MemberBuildSpec, RuntimeScope};
-use crate::delegation::member::DelegateBuildParams;
 use crate::extension::{
     AgentRuntimeBuilder, Extension, ExtensionId, InstallError, MemberBuilder, MemberInstaller,
 };
@@ -116,24 +120,94 @@ impl MemberInstaller for KnowledgeMember {
     }
 }
 
-/// The installers of the features that live in this package, in the order
-/// their parts were applied to a member: skills, middleware, worktree,
-/// repository knowledge delivery.
-#[must_use]
-pub fn in_place_member_installers(params: &DelegateBuildParams) -> Vec<Arc<dyn MemberInstaller>> {
+/// An in-place extension that contributes one installer to the port. A
+/// runtime without a roster derives no members and provides none.
+struct Installs {
+    id: &'static str,
+    installer: Arc<dyn MemberInstaller>,
+}
+
+impl Extension for Installs {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new(self.id)
+    }
+
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        b.ports().member_installer(self.installer.clone());
+        Ok(())
+    }
+}
+
+fn installs(
+    config: &AgentConfig,
+    id: &'static str,
+    installer: impl FnOnce() -> Arc<dyn MemberInstaller>,
+) -> Option<Arc<dyn Extension>> {
+    config.roster().is_some().then(|| {
+        Arc::new(Installs {
+            id,
+            installer: installer(),
+        }) as Arc<dyn Extension>
+    })
+}
+
+/// The skills extension's installer: the members' skill catalogs, from the
+/// folder the runtime discovers skills in.
+pub(crate) fn skills_installs(config: &AgentConfig) -> Option<Arc<dyn Extension>> {
+    installs(config, "member skills", || {
+        Arc::new(SkillsMember {
+            project_root: config.project_root.clone(),
+        })
+    })
+}
+
+/// The middleware extension's installer.
+pub(crate) fn middleware_installs(config: &AgentConfig) -> Option<Arc<dyn Extension>> {
+    installs(config, "member middleware", || Arc::new(MiddlewareMember))
+}
+
+/// The worktree extension's installer: the runtime's workspace service.
+pub(crate) fn worktree_installer(config: &AgentConfig) -> Option<Arc<dyn MemberInstaller>> {
+    config.roster().is_some().then(|| {
+        Arc::new(WorktreeMember {
+            service: config.workspace_service(),
+        }) as Arc<dyn MemberInstaller>
+    })
+}
+
+/// The repository knowledge delivery extension's installer: the runtime's
+/// registry and retrieval marker.
+pub(crate) fn knowledge_installs(config: &AgentConfig) -> Option<Arc<dyn Extension>> {
+    installs(config, "member knowledge delivery", || {
+        Arc::new(KnowledgeMember {
+            registry: config.repository_knowledge.clone(),
+            retrieval_usable: config.repository_retrieval_usable.clone(),
+        })
+    })
+}
+
+/// What a member of a roster that belongs to no runtime gets (the standalone
+/// rosters of tests): the skills and the mesh's part.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn standalone_installers(
+    composition: Arc<CompositionMember>,
+) -> Vec<Arc<dyn MemberInstaller>> {
     vec![
         Arc::new(SkillsMember {
-            project_root: params.skills_project_root.clone(),
+            project_root: ".".into(),
         }),
-        Arc::new(MiddlewareMember),
-        Arc::new(WorktreeMember {
-            service: params.workspace_service.clone(),
-        }),
-        Arc::new(KnowledgeMember {
-            registry: params.repository_knowledge.clone(),
-            retrieval_usable: params.repository_retrieval_usable.clone(),
-        }),
+        composition,
     ]
+}
+
+/// The extension that registers the mesh's part of a member. The root's
+/// build adds it to the extensions of the runtime, after the ones above and
+/// before the composition root's own.
+pub(crate) fn composition_installs(composition: Arc<CompositionMember>) -> Arc<dyn Extension> {
+    Arc::new(Installs {
+        id: "member mesh",
+        installer: composition,
+    })
 }
 
 /// The mesh's part of a member: the extensions the composition root lists
@@ -176,24 +250,6 @@ impl MemberInstaller for CompositionMember {
                 mesh.join(member);
             }
         });
-        Ok(())
-    }
-}
-
-/// Provides the installers of a runtime on its `MemberInstaller` port.
-pub(crate) struct MemberInstallers {
-    pub(crate) installers: Vec<Arc<dyn MemberInstaller>>,
-}
-
-impl Extension for MemberInstallers {
-    fn id(&self) -> ExtensionId {
-        ExtensionId::new("member installers")
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        for installer in &self.installers {
-            b.ports().member_installer(installer.clone());
-        }
         Ok(())
     }
 }

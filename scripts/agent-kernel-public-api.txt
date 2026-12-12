@@ -131,6 +131,7 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_mcp_servers
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_middleware
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_middlewares
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_permissions
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_project_root
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_pruning_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_rate_limit_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_delivery_override

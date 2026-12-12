@@ -1052,8 +1052,8 @@ impl AgentBuilder {
         });
         builder = builder.with_repository_knowledge(repository_knowledge.clone());
         // One marker per runtime: any agent that can use the retrieval tools sets it.
-        let repository_retrieval_usable = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        builder = builder.with_repository_retrieval_marker(repository_retrieval_usable.clone());
+        builder = builder
+            .with_repository_retrieval_marker(Arc::new(std::sync::atomic::AtomicUsize::new(0)));
 
         // Wire the knowledge store from the storage backend. It is optional:
         // backends that don't support it return None. The scheduler extension
@@ -1083,6 +1083,8 @@ impl AgentBuilder {
         ) {
             builder = builder.with_skill_catalog(catalog);
         }
+        // The folder the skills of the delegates are discovered from.
+        builder = builder.with_project_root(skills_project_root.to_path_buf());
 
         builder = builder.with_strict_mcp_tools(self.strict_tools);
 
@@ -1220,10 +1222,8 @@ impl AgentBuilder {
                 member_params: crate::delegation::member::DelegateBuildParams {
                     plugin_registry: plugin_registry.clone(),
                     snapshot_policy,
-                    skills_project_root: cwd.clone().unwrap_or_else(|| PathBuf::from(".")),
                     workspace_service,
                     repository_knowledge,
-                    repository_retrieval_usable,
                 },
                 preregistered,
                 protocol_plans,

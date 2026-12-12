@@ -1040,3 +1040,77 @@ mod stage_table {
         root.shutdown().await;
     }
 }
+
+/// An installer that a test extension registers on the runtime's
+/// `MemberInstaller` port is run for a configured member (built inside
+/// `build_root`) and for a member built on first use, after the installers
+/// of the in-place extensions (design D3, task 7.8, deviations.md DEV-92).
+mod installer_registered_on_the_port {
+    use super::*;
+    use crate::config::MemberBuildSpec;
+    use crate::extension::{
+        AgentRuntimeBuilder, Extension, ExtensionId, InstallError, MemberBuilder, MemberInstaller,
+    };
+
+    struct Recording(Arc<parking_lot::Mutex<Vec<String>>>);
+
+    impl MemberInstaller for Recording {
+        fn install_member(
+            &self,
+            member: &MemberBuildSpec,
+            builder: &mut MemberBuilder,
+        ) -> Result<(), InstallError> {
+            self.0.lock().push(member.id.to_string());
+            // What the installer writes reaches the member's configuration.
+            builder.configure(|config| config.with_agent_id("recorded".to_string()));
+            Ok(())
+        }
+    }
+
+    struct Registers(Arc<parking_lot::Mutex<Vec<String>>>);
+
+    impl Extension for Registers {
+        fn id(&self) -> ExtensionId {
+            ExtensionId::new("recording members")
+        }
+
+        fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+            b.ports()
+                .member_installer(Arc::new(Recording(self.0.clone())));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn is_run_for_a_configured_member_and_for_one_built_on_first_use() {
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let factory: crate::extension::ExtensionFactory = {
+            let seen = seen.clone();
+            Box::new(move |_env| Arc::new(Registers(seen)) as Arc<dyn Extension>)
+        };
+        let mut mock = MockLlmProvider::new();
+        mock.expect_tools().return_const(None).times(0..);
+        let (root, _dir, _storage) = root_over_with_extensions(
+            vec![factory],
+            None,
+            mock,
+            &[],
+            Some(protocol_plans("writer")),
+            vec![],
+            true,
+        )
+        .await;
+
+        // The configured member was built inside `build_root`.
+        assert_eq!(*seen.lock(), ["helper"]);
+        let roster = root.config.roster().expect("root has a roster").clone();
+        let helper = roster.local_member("helper").expect("helper is built");
+        assert_eq!(helper.config.provider.agent_id.as_deref(), Some("recorded"));
+
+        // The protocol target is built on first use.
+        let writer = roster.local_member("writer").expect("writer builds");
+        assert_eq!(*seen.lock(), ["helper", "writer"]);
+        assert_eq!(writer.config.provider.agent_id.as_deref(), Some("recorded"));
+        root.shutdown().await;
+    }
+}

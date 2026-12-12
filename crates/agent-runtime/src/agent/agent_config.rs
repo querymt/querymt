@@ -130,6 +130,10 @@ pub struct AgentConfig {
     /// `skill` tool from it (see `ToolSet`); the tool is deliberately absent
     /// from `tool_registry`.
     pub skill_catalog: Option<Arc<crate::skills::SkillCatalog>>,
+    /// The runtime's project folder (its working directory, `.` when it has
+    /// none): what the installers of its members discover things from
+    /// (design D3, task 7.8).
+    pub(crate) project_root: std::path::PathBuf,
     pub middleware_drivers: Vec<Arc<dyn Middleware>>,
     pub auth_methods: Vec<AuthMethod>,
 

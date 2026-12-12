@@ -15,7 +15,6 @@ use crate::session::backend::StorageBackend;
 use crate::worktree::DelegationIsolation;
 use querymt::plugin::host::PluginRegistry;
 use querymt_agent_services::event_fanout::EventFanout;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The description of a member, used by TOML, Rust and ACP alike.
@@ -114,18 +113,18 @@ pub(crate) fn check_member_against(
     Ok(())
 }
 
-/// What every delegate of one runtime shares.
+/// What every delegate of one runtime shares: the plugins and snapshot
+/// policy its members are built with, and the two facts that `check_member_against`
+/// holds a member's description against. What the features give a member
+/// (skills, middleware, worktree, knowledge delivery) is not here: each
+/// extension registers its installer on the runtime's port.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct DelegateBuildParams {
     pub plugin_registry: Arc<PluginRegistry>,
     pub snapshot_policy: SnapshotPolicy,
-    pub skills_project_root: PathBuf,
     pub workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     pub repository_knowledge: Option<crate::agent::member_installers::SharedRepositoryKnowledge>,
-    /// Counts the agents of the runtime that can use `repo_knowledge_query`
-    /// and `repo_knowledge_get`; read by the "tools excluded" report.
-    pub repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl DelegateBuildParams {
@@ -135,10 +134,8 @@ impl DelegateBuildParams {
         Self {
             plugin_registry,
             snapshot_policy: SnapshotPolicy::None,
-            skills_project_root: ".".into(),
             workspace_service: None,
             repository_knowledge: None,
-            repository_retrieval_usable: Arc::default(),
         }
     }
 }
@@ -151,15 +148,15 @@ pub struct MemberContext {
     pub settings: DelegationSettings,
     pub storage: Arc<dyn StorageBackend>,
     pub event_fanout: Arc<EventFanout>,
-    /// What every member is derived with, in order: the installers of the
-    /// features of this package, then the composition root's (the mesh's,
-    /// `composition`). The runtime provides the same list on its
-    /// `MemberInstaller` port.
-    installers: Vec<Arc<dyn crate::extension::MemberInstaller>>,
+    /// The runtime this roster belongs to, set once its handle is installed
+    /// (`build_root`). A member is derived with what that runtime's
+    /// `MemberInstaller` port lists.
+    parent: std::sync::OnceLock<std::sync::Weak<crate::agent::LocalAgentHandle>>,
     /// The extensions and the mesh the composition root gives every member.
     /// Set when the runtime joins a mesh, so a member built later (on first
-    /// use, or added at runtime) joins it too. Moves into the mesh package
-    /// with task 7.9, which cuts `set_member_mesh`.
+    /// use, or added at runtime) joins it too. The runtime registers it on
+    /// its port after the installers of the features. Moves into the mesh
+    /// package with task 7.9, which cuts `set_member_mesh`.
     composition: Arc<crate::agent::member_installers::CompositionMember>,
 }
 
@@ -170,17 +167,29 @@ impl MemberContext {
         storage: Arc<dyn StorageBackend>,
         event_fanout: Arc<EventFanout>,
     ) -> Self {
-        let composition = Arc::new(crate::agent::member_installers::CompositionMember::default());
-        let mut installers = crate::agent::member_installers::in_place_member_installers(&params);
-        installers.push(composition.clone());
         Self {
             params,
             settings,
             storage,
             event_fanout,
-            installers,
-            composition,
+            parent: std::sync::OnceLock::new(),
+            composition: Arc::default(),
         }
+    }
+
+    /// Binds the roster to the runtime whose port its members are derived
+    /// with. The first binding stays.
+    pub(crate) fn bind_parent(&self, parent: &Arc<crate::agent::LocalAgentHandle>) {
+        let _ = self.parent.set(Arc::downgrade(parent));
+    }
+
+    fn parent(&self) -> Option<Arc<crate::agent::LocalAgentHandle>> {
+        self.parent.get().and_then(std::sync::Weak::upgrade)
+    }
+
+    /// The mesh's part of a member, which the runtime registers on its port.
+    pub(crate) fn composition(&self) -> Arc<crate::agent::member_installers::CompositionMember> {
+        self.composition.clone()
     }
 
     /// Composes every member built from now on with the extensions `make`
@@ -197,11 +206,6 @@ impl MemberContext {
         self.composition.set_mesh(mesh);
     }
 
-    /// The installers a member is derived with, in order.
-    pub(crate) fn installers(&self) -> &[Arc<dyn crate::extension::MemberInstaller>] {
-        &self.installers
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn for_tests(
         plugin_registry: Arc<PluginRegistry>,
@@ -216,21 +220,66 @@ impl MemberContext {
     }
 }
 
-/// Builds a local member the way a roster does, for tests outside this crate.
+/// A runtime for tests whose roster derives its members with the installers
+/// that runtime's extensions register: its configuration carries what
+/// `params` holds (workspace service, repository knowledge), and `skills_root`
+/// is where it discovers skills. The roster holds no member.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn parent_for_tests(
+    params: DelegateBuildParams,
+    skills_root: std::path::PathBuf,
+    storage: Arc<dyn StorageBackend>,
+) -> Arc<crate::agent::LocalAgentHandle> {
+    use super::roster::{AgentRoster, RosterSnapshot};
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    let plugin_registry = params.plugin_registry.clone();
+    let knowledge = params.repository_knowledge.clone();
+    let workspace_service = params.workspace_service.clone();
+    let ctx = MemberContext::new(
+        params,
+        DelegationSettings::default(),
+        storage.clone(),
+        Arc::new(EventFanout::new()),
+    );
+    let roster = Arc::new(AgentRoster::new(ctx, RosterSnapshot::default(), true));
+    let mut builder = AgentConfigBuilder::new(
+        plugin_registry,
+        storage,
+        querymt::LLMParams::new()
+            .provider("mock")
+            .model("mock-model"),
+    )
+    .with_project_root(skills_root)
+    .with_repository_knowledge(knowledge)
+    .with_roster(roster.clone());
+    if let Some(service) = workspace_service {
+        builder = builder.with_workspace_service(service);
+    }
+    let handle = Arc::new(crate::agent::LocalAgentHandle::from_config(Arc::new(
+        builder.build(),
+    )));
+    handle.config.bind_owner_host(&handle);
+    roster.context().bind_parent(&handle);
+    handle
+}
+
+/// Builds a local member the way a roster does, for tests outside this crate;
+/// `skills_root` is the folder its parent discovers skills in.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn build_member_for_tests(
     spec: &MemberBuildSpec,
     params: DelegateBuildParams,
+    skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
 ) -> anyhow::Result<Arc<crate::agent::LocalAgentHandle>> {
-    let ctx = MemberContext::new(
-        params,
-        DelegationSettings::default(),
-        storage,
-        Arc::new(EventFanout::new()),
-    );
-    build_local_member(spec, &ctx)
+    let parent = parent_for_tests(params, skills_root, storage);
+    let roster = parent
+        .config
+        .roster()
+        .expect("the parent has a roster")
+        .clone();
+    build_local_member(spec, roster.context())
 }
 
 /// Builds one local member on the context's event stream. This is the only
@@ -246,5 +295,18 @@ pub(crate) fn build_local_member(
         event_fanout: ctx.event_fanout.clone(),
         snapshot_policy: ctx.params.snapshot_policy,
     };
-    crate::agent::derive_member::derive_member(spec, &base, ctx.installers())
+    // The installers are the parent's port: what its extensions registered.
+    let Some(parent) = ctx.parent() else {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            // A roster that belongs to no runtime (the standalone rosters of
+            // tests): members get the skills and the mesh's part only.
+            let installers =
+                crate::agent::member_installers::standalone_installers(ctx.composition());
+            return crate::agent::derive_member::derive_member(spec, &base, &installers);
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        anyhow::bail!("the runtime of this roster is gone");
+    };
+    crate::agent::derive_member::derive_member(spec, &base, parent.ports().member_installers())
 }

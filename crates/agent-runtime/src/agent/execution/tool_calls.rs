@@ -5109,10 +5109,8 @@ mod mcp_tool_tests {
             DelegateBuildParams {
                 plugin_registry: plugins.clone(),
                 snapshot_policy: crate::agent::core::SnapshotPolicy::None,
-                skills_project_root: dir.path().to_path_buf(),
                 workspace_service: None,
                 repository_knowledge: None,
-                repository_retrieval_usable: Default::default(),
             },
             Default::default(),
             agent.storage.clone(),

@@ -378,6 +378,9 @@ impl Extension for Sessions {
 /// service does not refuse a restricted prompt turn.
 pub(crate) struct Worktree {
     managed: bool,
+    /// What a member of this runtime gets of it (task 7.8): the shared
+    /// workspace service. Only a runtime with a roster derives members.
+    member_installer: Option<Arc<dyn crate::extension::MemberInstaller>>,
 }
 
 impl Worktree {
@@ -386,6 +389,7 @@ impl Worktree {
     pub(crate) fn of(config: &crate::agent::agent_config::AgentConfig) -> Self {
         Self {
             managed: config.workspace_service().is_some(),
+            member_installer: crate::agent::member_installers::worktree_installer(config),
         }
     }
 }
@@ -469,6 +473,9 @@ impl Extension for Worktree {
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         if self.managed {
             b.restricted_cold_resume(|| false);
+        }
+        if let Some(installer) = &self.member_installer {
+            b.ports().member_installer(installer.clone());
         }
         // The ten worktree methods are listed while the runtime manages
         // worktrees (it has a workspace service).
@@ -778,11 +785,19 @@ impl LocalAgentHandle {
             registry: registry.clone(),
             config: config.clone(),
         });
-        let mut installs: Vec<Arc<dyn Extension>> = vec![
-            Arc::new(Core),
-            Arc::new(Sessions),
-            Arc::new(Worktree::of(config)),
-        ];
+        // What a member of this runtime is derived with (task 7.8): the
+        // installers the extensions register on the `MemberInstaller` port,
+        // in the order the parts were applied to a member: skills,
+        // middleware, worktree, repository knowledge delivery, then the
+        // mesh's part (which `build_root` lists first among the extensions
+        // of the composition root). The port lists them in installation
+        // order, so the extensions are installed in that order.
+        use crate::agent::member_installers as members;
+        let mut installs: Vec<Arc<dyn Extension>> = vec![Arc::new(Core), Arc::new(Sessions)];
+        installs.extend(members::skills_installs(config));
+        installs.extend(members::middleware_installs(config));
+        installs.push(Arc::new(Worktree::of(config)));
+        installs.extend(members::knowledge_installs(config));
         installs.extend([
             state.auth.clone() as Arc<dyn Extension>,
             state.models.clone(),
@@ -795,16 +810,6 @@ impl LocalAgentHandle {
             Arc::new(Hosts { member_host }) as Arc<dyn Extension>,
             Arc::new(crate::acp::extension::Acp),
         ]);
-        // What a member of this runtime is derived with (task 7.8): the list
-        // the roster builds its members from, so the port and the members
-        // cannot differ.
-        if let Some(roster) = config.roster() {
-            installs.push(Arc::new(
-                crate::agent::member_installers::MemberInstallers {
-                    installers: roster.context().installers().to_vec(),
-                },
-            ));
-        }
         // What the composition root adds: the features that are not part of
         // the kernel (design D14).
         installs.extend(extras);

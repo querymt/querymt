@@ -38,10 +38,8 @@ async fn ctx_for(
         DelegateBuildParams {
             plugin_registry: Arc::new(registry),
             snapshot_policy: crate::agent::core::SnapshotPolicy::None,
-            skills_project_root: dir.path().to_path_buf(),
             workspace_service: None,
             repository_knowledge: None,
-            repository_retrieval_usable: Default::default(),
         },
         Default::default(),
         storage,
@@ -153,14 +151,23 @@ async fn restricted_target_without_servers_is_builtin_only() {
 /// what `querymt/agents/add` and the root build report is unchanged.
 #[tokio::test]
 async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
-    let f = ctx_for(None).await;
+    // The middleware installer is the parent runtime's: a roster of a
+    // runtime derives its members with it.
+    let (registry, _dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+    let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+    let parent = super::member::parent_for_tests(
+        DelegateBuildParams::for_tests(Arc::new(registry)),
+        ".".into(),
+        storage,
+    );
+    let roster = parent.config.roster().expect("roster").clone();
     let mut spec = MemberBuildSpec::new(crate::delegation::roster::AgentId::try_from("m").unwrap());
     spec.llm_config = Some(querymt::LLMParams::new().provider("p").model("m"));
     spec.middleware = vec![crate::config::MiddlewareEntry {
         middleware_type: "limits".into(),
         config: serde_json::json!({"cache_write_cost_per_million": -2.0}),
     }];
-    let error = build_local_member(&spec, &f.0)
+    let error = build_local_member(&spec, roster.context())
         .err()
         .expect("invalid middleware fails the member");
     assert_eq!(error.to_string(), "middleware 'limits'", "{error:#}");
@@ -294,7 +301,7 @@ mod repository_knowledge {
         let mut params = DelegateBuildParams::for_tests(Arc::new(plugins));
         params.repository_knowledge = registry;
         (
-            build_member_for_tests(spec, params, storage).expect("member builds"),
+            build_member_for_tests(spec, params, ".".into(), storage).expect("member builds"),
             dir,
         )
     }

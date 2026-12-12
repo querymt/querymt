@@ -221,7 +221,7 @@ pub(crate) async fn root_over_parts_with_stages(
     let mut builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), llm.clone())
         .with_template_vars(template_vars)
         .with_repository_knowledge(knowledge.clone())
-        .with_repository_retrieval_marker(retrieval_usable.clone());
+        .with_repository_retrieval_marker(retrieval_usable);
     if !tools.is_empty() {
         let specs: Vec<ToolSpec> = tools.iter().map(|t| t.parse().unwrap()).collect();
         builder = builder.with_allowed_tools(specs);
@@ -245,10 +245,8 @@ pub(crate) async fn root_over_parts_with_stages(
             member_params: DelegateBuildParams {
                 plugin_registry: registry,
                 snapshot_policy: SnapshotPolicy::None,
-                skills_project_root: ".".into(),
                 workspace_service: None,
                 repository_knowledge: knowledge,
-                repository_retrieval_usable: retrieval_usable,
             },
             preregistered,
             protocol_plans,

@@ -3665,11 +3665,10 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         crate::delegation::member::DelegateBuildParams {
             plugin_registry: Arc::new(registry),
             snapshot_policy: crate::agent::SnapshotPolicy::None,
-            skills_project_root: dir.path().to_path_buf(),
             workspace_service: None,
             repository_knowledge: None,
-            repository_retrieval_usable: Default::default(),
         },
+        dir.path().to_path_buf(),
         storage,
     )
     .expect("target");
@@ -5343,6 +5342,31 @@ model = "gpt-4"
         let text = format!("{err:#}");
         assert!(
             text.contains("coder") && text.contains("middleware 'limits'"),
+            "{text}"
+        );
+    }
+
+    /// The configured delegates are built once the root's handle exists
+    /// (deviations.md DEV-92 (B), point 3); a bad delegate is still reported
+    /// before a bad entry of the root's own middleware, as when the delegates
+    /// were built first.
+    #[tokio::test]
+    async fn a_bad_delegate_is_reported_before_a_bad_root_middleware_entry() {
+        let (infra, _dir) = test_infra().await;
+        let bad = "type = \"limits\"\ncache_write_cost_per_million = -2.0\n";
+        let err = Agent::lower_quorum_config(mode_config(
+            &format!("[[planner.middleware]]\n{bad}"),
+            &format!("[[delegates.middleware]]\n{bad}"),
+        ))
+        .unwrap()
+        .infra(infra)
+        .build()
+        .await
+        .err()
+        .expect("invalid middleware must fail the build");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("delegate 'coder'") && text.contains("middleware 'limits'"),
             "{text}"
         );
     }
