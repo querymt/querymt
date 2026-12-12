@@ -175,12 +175,17 @@ The `qmcp` decoder keeps its existing contract: `cwd` is accepted only when crea
 
 ## 10. Integration
 
-- [ ] 10.1 Add one link to `demos/qmacp/README.md` in `demos/README.md` and one in `crates/qmacp/README.md`, and fill the capability table in `demos/qmacp/README.md` (which demo shows which qmacp capability).
+- [x] 10.1 Add one link to `demos/qmacp/README.md` in `demos/README.md` and one in `crates/qmacp/README.md`, and fill the capability table in `demos/qmacp/README.md` (which demo shows which qmacp capability).
   - Verify: both links resolve; every capability named in the "What qmacp does on which agent" list of design.md that works on any agent appears in at least one row, or is listed as not shown.
-- [ ] 10.2 Run `demos/qmacp/selftest.sh`, then `demos/qmacp/record.sh --all`.
+  - 2026-12-12: both README links resolve to the demo index. All 23 portable commands and flag entries in the design list appear in the capability table or the explicit not-shown list.
+- [x] 10.2 Run `demos/qmacp/selftest.sh`, then `demos/qmacp/record.sh --all`.
   - Verify: the selftest exits 0; six casts exist under `target/qmacp-demos/`; each demo's `exit` file holds 0; `git status --porcelain` shows only the group 0 edits, files under `demos/qmacp/`, the two README edits and this change; the user's qmacp config directory and QueryMT session database have unchanged modification times.
-- [ ] 10.3 Check `cargo tree -i qmacp --workspace --depth 1` for downstream packages and record any affected checks. Run `openspec validate add-qmacp-demos --strict`.
+  - 2026-12-12: `demos/qmacp/selftest.sh` and all six runs under `demos/qmacp/record.sh --all` exited 0. Checkout status was unchanged across the run and limited to the allowed paths. The user qmacp config directory remained absent. The operator verified with `qmacp sessions` that the live service's database changed only because the worker's own session runs on it; no demo session is in it. The demos used private databases with the user data directory masked.
+  - The six cast headers and event streams, the fresh bake-off scoreboard, and the fresh firewall audit passed screening for identifying paths, hostnames, user or account identifiers, and credentials. The bake-off references to the system scratch directory alone are not identifying. The eight checked files replaced the kept copies, and the old Wireshark tape was removed because it contained account metadata. No extra recording was needed.
+- [x] 10.3 Check `cargo tree -i qmacp --workspace --depth 1` for downstream packages and record any affected checks. Run `openspec validate add-qmacp-demos --strict`.
   - Verify: it reports the change as valid.
+  - 2026-12-12: `cargo tree -i qmacp --workspace --depth 1` found one direct downstream package, `qmcp`. Isolated `cargo check -p qmcp --all-targets` passed. Isolated `cargo nextest run -p qmcp` ran 38 of 59 tests: 36 passed, 2 failed, and 21 did not run under fail-fast. `advertised_schemas_match_decoder_boundaries` found that the schema rejects `cwd` on an existing-session prompt while the decoder accepts it. `existing_sessions_keep_their_stored_cwd` confirmed that such an MCP call reaches the backend and succeeds instead of returning a usage error. The bridge still opens with the stored cwd, so the accepted argument was ignored.
+  - The fix in group 0 restores the previous usage error in the `qmcp` decoder without changing the schema, bridge or qmacp CLI. Both original tests passed unchanged. Isolated nextest suites passed in full (`qmcp`: 59 passed; `qmacp`: 434 passed; neither skipped any). `cargo clippy -p qmcp -p qmacp --all-targets -- -D warnings` and `cargo fmt -p qmcp -p qmacp -- --check` passed. Both package-level `cargo check` commands also passed at the rewritten group 0 commit. Strict OpenSpec validation passed.
 
 ## Workflow follow-up
 
