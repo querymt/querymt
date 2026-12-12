@@ -32,6 +32,9 @@ while IFS= read -r -d '' script; do
 done < <(find "$DEMO_ROOT" -name '*.sh' -type f -print0)
 bash "$DEMO_ROOT/03-firewall/policy.test.sh"
 node --test "$DEMO_ROOT/04-wireshark/tape2script.test.mjs"
+qmacp --ext "$DEMO_ROOT/06-dialect/adapters.toml" ext list --offline |
+    jq -e '(.skipped == []) and
+        ([.commands[] | select(.namespace == "adapters") | .name] | sort) == ["session poll", "session read"]' >/dev/null
 
 "$DEMO_ROOT/fixture.sh" "$LAB/fixture-a"
 "$DEMO_ROOT/fixture.sh" "$LAB/fixture-b"

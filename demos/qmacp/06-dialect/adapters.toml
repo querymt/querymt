@@ -1,0 +1,37 @@
+version = 1
+namespace = "adapters"
+description = "Read session transcripts from adapters that advertise sessionRead"
+
+[[command]]
+name = "session read"
+method = "_session/read"
+about = "Replay a transcript from the start"
+params = { sessionId = "{session_id}", cwd = "{cwd}", replayFrom = { type = "start" } }
+[command.requires]
+initialize = "/_meta/sessionRead/supported"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "Session ID returned by the writer"
+[[command.arg]]
+name = "cwd"
+help = "Optional absolute directory on the agent side"
+
+[[command]]
+name = "session poll"
+method = "_session/read"
+about = "Replay updates after a transcript cursor"
+params = { sessionId = "{session_id}", replayFrom = { type = "cursor", cursorId = "{cursor}" } }
+[command.requires]
+initialize = "/_meta/sessionRead/supported"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "Session ID returned by the writer"
+[[command.arg]]
+name = "cursor"
+positional = true
+required = true
+help = "Cursor ID returned by the previous read"

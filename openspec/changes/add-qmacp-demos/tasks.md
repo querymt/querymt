@@ -156,12 +156,15 @@ The `qmcp` decoder keeps its existing contract: `cwd` is accepted only when crea
 
 ## 9. Demo 6: foreign dialect
 
-- [ ] 9.1 Add `demos/qmacp/06-dialect/adapters.toml` per design D12, with the `requires.initialize` pointer recorded in 3.3.
+- [x] 9.1 Add `demos/qmacp/06-dialect/adapters.toml` per design D12, with the `requires.initialize` pointer recorded in 3.3.
   - Verify: `qmacp --ext demos/qmacp/06-dialect/adapters.toml ext list --offline` lists `session read` and `session poll` under `adapters` with nothing under `skipped`; `ext describe adapters session poll` shows both positional arguments. Add the offline listing to `selftest.sh`.
-- [ ] 9.2 Add `demos/qmacp/06-dialect/run.sh` and `task.md` per design D12 (the six acts, the reader loop, the restart on `invalid_cursor`, the gate act with `--trace`).
+  - 2026-12-12: `qmacp --ext demos/qmacp/06-dialect/adapters.toml ext list --offline` listed both commands under `adapters` with `skipped: []`. `ext describe adapters session poll` listed `session_id` and `cursor` as required string positionals. `demos/qmacp/selftest.sh` passed with the offline manifest check and ShellCheck.
+- [x] 9.2 Add `demos/qmacp/06-dialect/run.sh` and `task.md` per design D12 (the six acts, the reader loop, the restart on `invalid_cursor`, the gate act with `--trace`).
   - Verify: `demos/qmacp/06-dialect/run.sh` ends with `PASS`: `session read` returned a `cursorId` and at least one replayed event on one adapter, a later `session poll` succeeded, and the gate act exited 3 with `kind: "unsupported"` while its trace holds no request other than `initialize`. The output states whether events arrived before the writer finished.
-- [ ] 9.3 Add `demos/qmacp/06-dialect/README.md` (the manifest explained key by key, with a link to `skills/qmacp/extensions.md`) and record the cast.
+  - 2026-12-12: `QMACP_DEMO_TIMEOUT=75 demos/qmacp/06-dialect/run.sh` exited 0 with `PASS`. Codex ACP 2.13.0 replayed 3 events from the start and Claude ACP 0.114.0 replayed 2; both returned a cursor, completed a later poll, and replayed events before their writers' prompt responses. OpenCode 2.5.0 exited 3 with `kind: "unsupported"`; `initialize` was the only outbound frame. One short read-only turn per supporting adapter, no model turns for the gate.
+- [x] 9.3 Add `demos/qmacp/06-dialect/README.md` (the manifest explained key by key, with a link to `skills/qmacp/extensions.md`) and record the cast.
   - Verify: the cast shows the advertised keys, the raw call, the manifest, the tail and the refusal; the README's commands match `run.sh`.
+  - 2026-12-12: `QMACP_DEMO_TIMEOUT=75 demos/qmacp/record.sh 06-dialect` exited 0. Codex returned `-32602` on a cursor poll in the recorded run; the reader restarted from `session read` and the next poll succeeded. Both adapters again replayed events before their writers finished. Playback showed the advertised keys, raw call, manifest, cursor tail, refusal and `PASS`; the README's commands match the script. The cast had no recorded input or matches for the credential, host, user and local-path scans. The preserved `06-dialect-20261212.cast` matches the original, has mode 0600, and is outside the repository. No raw trace was preserved.
 
 ## 10. Integration
 
