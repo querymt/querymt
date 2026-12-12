@@ -744,45 +744,24 @@ impl QmtApp {
             .into_any_element()
     }
 
-    /// One shared provider: its name, which models, its limit, and the
-    /// limits of single models underneath.
+    /// The controls of an open provider row: which models, adding a model
+    /// limit, and stopping the share.
     #[allow(clippy::too_many_arguments)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
-    )]
-    pub(super) fn provider_row(
-        &mut self,
-        agent: &str,
+    fn provider_header(
         peer: &PeerView,
         access: &PeerAccess,
-        grant: &PeerGrant,
         provider: &ShareableProvider,
-        order: &[String],
-        saving: bool,
+        picked: &[String],
+        (models_label, all): (&str, bool),
+        (row_key, saving, order): (&str, bool, &[String]),
         p: &Palette,
-        window: &mut Window,
         cx: &Context<Self>,
     ) -> Div {
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
         let (divider, _) = kit::subtle(p);
-        let mono_family = kit::mono_family(cx);
         let pid = provider.provider_id.clone();
-        let selection = shared(grant, &pid).cloned().unwrap_or(ModelSelection::All);
-        let count = provider.models.len();
-        let all = matches!(selection, ModelSelection::All);
-        let picked: Vec<String> = match &selection {
-            ModelSelection::All => provider.models.iter().map(|m| m.model_id.clone()).collect(),
-            ModelSelection::Selected { model_ids } => model_ids.clone(),
-        };
-        let models_label = match &selection {
-            ModelSelection::All => "All models".to_string(),
-            ModelSelection::Selected { model_ids } => {
-                format!("{} of {count} models", model_ids.len())
-            }
-        };
-        let row_key = format!("{}/{pid}", peer.id);
-
+        let row_key = row_key.to_string();
+        let models_label = models_label.to_string();
         // Header: who, which models, adding a model limit, and stopping
         // the share, kept apart from the limit lines' own actions.
         let (m_peer, m_pid) = (peer.id.to_owned(), pid.clone());
@@ -857,6 +836,69 @@ impl QmtApp {
                         this.edit_draft(&r_peer, cx, |d| d.set_provider(&r_pid, false, &r_order));
                     }))
                 });
+        h_flex()
+            .gap_2()
+            .px_3()
+            .py_1p5()
+            .border_t_1()
+            .border_color(divider)
+            .child(models_btn)
+            .children(add_limit)
+            .child(div().flex_1())
+            .child(stop)
+    }
+
+    /// One shared provider: its name, which models, its limit, and the
+    /// limits of single models underneath.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn provider_row(
+        &mut self,
+        agent: &str,
+        peer: &PeerView,
+        access: &PeerAccess,
+        grant: &PeerGrant,
+        provider: &ShareableProvider,
+        order: &[String],
+        saving: bool,
+        p: &Palette,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (divider, _) = kit::subtle(p);
+        let mono_family = kit::mono_family(cx);
+        let pid = provider.provider_id.clone();
+        let selection = shared(grant, &pid).cloned().unwrap_or(ModelSelection::All);
+        let count = provider.models.len();
+        let all = matches!(selection, ModelSelection::All);
+        let picked: Vec<String> = match &selection {
+            ModelSelection::All => provider.models.iter().map(|m| m.model_id.clone()).collect(),
+            ModelSelection::Selected { model_ids } => model_ids.clone(),
+        };
+        let models_label = match &selection {
+            ModelSelection::All => "All models".to_string(),
+            ModelSelection::Selected { model_ids } => {
+                format!("{} of {count} models", model_ids.len())
+            }
+        };
+        let row_key = format!("{}/{pid}", peer.id);
+
+        // Models of this provider that have a limit of their own.
+        let limited = |model: &str| {
+            access
+                .outgoing
+                .quota(&QuotaScope::model(&pid, model))
+                .is_some_and(|q| q.limit != QuotaLimit::Unlimited)
+        };
+        let header = Self::provider_header(
+            peer,
+            access,
+            provider,
+            &picked,
+            (&models_label, all),
+            (&row_key, saving, order),
+            p,
+            cx,
+        );
         // Closed, the provider is one line: what is shared and how much of
         // its limit is used. It stays open while it needs attention: just
         // added, a limit of it being edited, or a chosen model gone.
@@ -940,18 +982,6 @@ impl QmtApp {
                 13.,
                 if forced { p.border } else { p.dim },
             ));
-        // Open: its controls, then one line per limit.
-        let header = h_flex()
-            .gap_2()
-            .px_3()
-            .py_1p5()
-            .border_t_1()
-            .border_color(divider)
-            .child(models_btn)
-            .children(add_limit)
-            .child(div().flex_1())
-            .child(stop);
-
         // Body: one line per limit, all the same shape (scope, usage,
         // actions). The provider's own limit comes first.
         let scope_label = |text: String, mono: bool, color: Hsla| {
