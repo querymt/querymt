@@ -13,7 +13,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::{find, md};
+use super::{
+    code, diff_view, find, inbox, mcp_composer, mcp_servers, md, preview, selectable,
+    session_titles, smooth_scroll, start,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::clipboard::Clipboard;
@@ -34,7 +37,6 @@ use super::kit::ButtonExt as _;
 use super::kit::badged_tone;
 use super::kit::{accent_btn, flat_btn};
 use super::session_pane::{Blocked, SessionPane, SessionPaneEvent};
-use super::start::{mode_tone, toolbar_button};
 use crate::session::accept::{self, AcceptArgs, DelegationRef};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
@@ -50,6 +52,7 @@ use crate::theme::Palette;
 use crate::usage::{self, TokenKey};
 use crate::util::{human_size, workspace_name};
 use querymt_agent_session_core::view::SlashCommandView;
+use start::{mode_tone, toolbar_button};
 
 const OUTPUT_LINES: usize = 80;
 /// Floating composer: height of the fade above it, and its background-colored halo.
@@ -374,7 +377,7 @@ const JUMP_SLACK_PX: f32 = 40.;
 fn sample_transcript(
     list: &ListState,
     probe: &RefCell<ScrollProbe>,
-    smooth: &super::smooth_scroll::SmoothScroll,
+    smooth: &smooth_scroll::SmoothScroll,
     composer_h: f32,
 ) {
     let (input, gesture) = smooth.take_frame_input();
@@ -489,7 +492,7 @@ struct RenderCtx {
     syntax: std::sync::Arc<gpui_kit::component::highlighter::HighlightTheme>,
     weak: WeakEntity<SessionPane>,
     density: Density,
-    smooth_scroll: super::smooth_scroll::SmoothScroll,
+    smooth_scroll: smooth_scroll::SmoothScroll,
     expanded: HashSet<String>,
     running: bool,
     /// Index of the first item of the current (possibly running) turn.
@@ -501,7 +504,7 @@ struct RenderCtx {
     copied: Option<String>,
     block_scrolls: Rc<RefCell<HashMap<String, ScrollHandle>>>,
     /// Viewers of the expanded edit cards, by tool call id.
-    diff_cards: HashMap<String, super::diff_view::DiffView>,
+    diff_cards: HashMap<String, diff_view::DiffView>,
     /// Height of each expanded edit card's viewer, by tool call id: fitted
     /// to its diff, at most the density's diff block. Part of the row
     /// signature, so a card that changes height is measured again.
@@ -1801,7 +1804,7 @@ fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div
 /// Height of each edit card's viewer: fitted to its diff, at most the
 /// density's diff block, which then scrolls.
 fn diff_card_heights(
-    cards: &HashMap<String, super::diff_view::DiffView>,
+    cards: &HashMap<String, diff_view::DiffView>,
     expanded: &HashSet<String>,
     density: Density,
     window: &Window,
@@ -1840,7 +1843,7 @@ fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
             .w_full()
             .h(height)
             .debug_selector(move || selector)
-            .child(super::diff_view::PinRem::new(
+            .child(diff_view::PinRem::new(
                 view.element(&rc.p, rc.mono.clone(), rc.mono_px(CODE_PX), true, wrapped)
                     .size_full(),
             ))
@@ -1950,10 +1953,7 @@ fn flat_frame(p: &Palette, mono: &SharedString, scale: f32) -> Div {
 /// Borderless output block inside an attached tool card: `text`, a
 /// selectable text per line.
 fn flat_text(text: &str, p: &Palette, mono: &SharedString, scale: f32) -> Div {
-    flat_frame(p, mono, scale).children(
-        text.lines()
-            .map(|line| super::selectable::text(line.to_owned())),
-    )
+    flat_frame(p, mono, scale).children(text.lines().map(|line| selectable::text(line.to_owned())))
 }
 
 /// First line of an attached card (the shell command, the fetched URL):
@@ -2113,7 +2113,7 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
                 div()
                     .text_sm()
                     .text_color(p.muted)
-                    .child(super::selectable::text(skill.description.to_string())),
+                    .child(selectable::text(skill.description.to_string())),
             )
         })
         .when(!skill.base_path.is_empty(), |el| {
@@ -2126,7 +2126,7 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
                         div()
                             .font_family(rc.mono.clone())
                             .text_color(p.muted)
-                            .child(super::selectable::text(skill.base_path.to_string())),
+                            .child(selectable::text(skill.base_path.to_string())),
                     ),
             )
         })
@@ -2140,7 +2140,7 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
                         div()
                             .font_family(rc.mono.clone())
                             .text_color(p.muted)
-                            .child(super::selectable::text(files.to_string())),
+                            .child(selectable::text(files.to_string())),
                     ),
             )
         })
@@ -2481,7 +2481,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
                         .enumerate()
                         .map(|(ix, line)| {
                             if link_ranges(line).is_empty() {
-                                super::selectable::text(line.to_owned()).into_any_element()
+                                selectable::text(line.to_owned()).into_any_element()
                             } else {
                                 linked_text(
                                     SharedString::from(format!("fetch-out-{id}-{ix}")),
@@ -2523,7 +2523,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
             .children(more);
     }
     let path = call.summary();
-    let code = super::code::read_output(
+    let code = code::read_output(
         &format!("read-{}", call.id),
         output,
         Some(path.as_str()).filter(|s| !s.is_empty()),
@@ -2543,7 +2543,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     ))
     .children(more_lines(
         &call.id,
-        super::code::read_line_count(output),
+        code::read_line_count(output),
         rc.density.read_lines(),
         rc,
     ))
@@ -3005,7 +3005,7 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             .child(row)
             .children(strip)
             // The card's text selects and copies as one piece.
-            .child(super::selectable::block(
+            .child(selectable::block(
                 SharedString::from(format!("sel-{}", call.id)),
                 attached_content(call, rc),
             ))
@@ -3652,7 +3652,7 @@ fn render_user_attachment(key: &str, ix: usize, a: &UserAttachment, rc: &RenderC
         None => a.name.clone(),
     };
     let id = SharedString::from(format!("uatt-{key}-{ix}"));
-    let image = super::preview::user_attachment_image(a);
+    let image = preview::user_attachment_image(a);
     let frame = div()
         .id(id)
         .flex_none()
@@ -4282,7 +4282,7 @@ fn render_command(
         .when(has_output, |el| {
             el.child(match reply {
                 // A reply with a card (design D8): the card, not its text.
-                Some(reply) => super::selectable::block(
+                Some(reply) => selectable::block(
                     SharedString::from(format!("sel-{}", item.key)),
                     tool_cards::reply_card(&item.key, reply, output, rc),
                 )
@@ -5010,7 +5010,7 @@ impl SessionPane {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let store = this.store.clone();
                                     let selection = store.read(cx).mcp_selection(&skey);
-                                    super::mcp_servers::request_selection(
+                                    mcp_servers::request_selection(
                                         store,
                                         skey.clone(),
                                         selection,
@@ -5217,10 +5217,10 @@ impl SessionPane {
             .and_then(|v| store.session_summary(&v.agent_id, &v.session_id))
             .is_some_and(|s| s.remote.is_none());
         let usage =
-            super::start::model_usage_dot(store, agent.as_deref(), model.as_ref(), direct_payer, p);
-        let tip = model.clone().map(|m| {
-            super::start::model_tooltip(self.store.clone(), agent.clone(), m, direct_payer)
-        });
+            start::model_usage_dot(store, agent.as_deref(), model.as_ref(), direct_payer, p);
+        let tip = model
+            .clone()
+            .map(|m| start::model_tooltip(self.store.clone(), agent.clone(), m, direct_payer));
         if let Some(v) = view
             && let Some(m) = model.as_ref().filter(|m| m.node_id.is_some())
             && direct_payer
@@ -5229,15 +5229,14 @@ impl SessionPane {
             cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
         }
         let button =
-            super::start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
+            start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
                 .when_some(tip, |el, tip| el.tooltip(tip))
                 .when(has_models && !pending, |el| {
                     el.on_click(cx.listener(|_, _, _, cx| cx.emit(SessionPaneEvent::ModelPicker)))
                 });
         match reasoning {
             Some((text, level)) => {
-                badged_tone(button, &text, super::start::reasoning_color(&level, p), p)
-                    .into_any_element()
+                badged_tone(button, &text, start::reasoning_color(&level, p), p).into_any_element()
             }
             None => button.into_any_element(),
         }
@@ -5834,7 +5833,7 @@ impl SessionPane {
                 .children({
                     let key = SessionKey::new(&view.agent_id, &view.session_id);
                     let local = !view.loading && view.error.is_none() && view.remote_link.is_none();
-                    super::session_titles::TitleMenuRow::new(&self.store, key, local, cx)
+                    session_titles::TitleMenuRow::new(&self.store, key, local, cx)
                         .map(|row| row.panel(|pane| pane.menu_open = false, cx))
                 })
                 .child(
@@ -6265,7 +6264,7 @@ impl SessionPane {
         let pending = view.pending_options.clone();
         let mode = view.mode_option();
 
-        let plus = super::start::add_menu(
+        let plus = start::add_menu(
             "s-attach",
             toolbar_button("s-attach", p).debug_selector(|| "composer-attach".into()),
             p,
@@ -6288,8 +6287,8 @@ impl SessionPane {
         let options =
             (!compact).then(|| self.options_control(mode.as_ref(), control, &pending, p, cx));
 
-        let mcp_chips = super::mcp_composer::chip_row(self, p, cx).map(|s| s.pt_1p5());
-        let attachments = super::preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
+        let mcp_chips = mcp_composer::chip_row(self, p, cx).map(|s| s.pt_1p5());
+        let attachments = preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
 
         // Right side: stop / send, like the desktop composer.
         let actions = self.composer_actions(running, control, has_draft, blocked, cx);
@@ -6339,7 +6338,7 @@ impl SessionPane {
             .child(
                 Textarea::new(&self.prompt)
                     .appearance(false)
-                    .on_paste(super::start::paste_handler(cx)),
+                    .on_paste(start::paste_handler(cx)),
             );
 
         // The HUD's composer floats: a pill of faint white over the glass
@@ -6576,7 +6575,7 @@ impl SessionPane {
         let history_error = view.history_error.clone();
         let empty = view.items.is_empty();
         let requests: Vec<String> = self.cards.read(cx).keys(
-            &super::inbox::RequestFilter::Session(SessionKey::new(&agent_id, &session_id)),
+            &inbox::RequestFilter::Session(SessionKey::new(&agent_id, &session_id)),
             cx,
         );
         let (act_title, act_preview) = activity(view);
@@ -7283,7 +7282,7 @@ impl SessionPane {
         let composer = if read_only.is_some() {
             div().id("session-read-only").child(composer).shadow(halo)
         } else {
-            super::start::drop_zone("session-drop", composer, &p, cx).shadow(halo)
+            start::drop_zone("session-drop", composer, &p, cx).shadow(halo)
         };
         // Measure the floating area; re-render once when its height changes.
         let measure = {
@@ -7538,7 +7537,7 @@ mod tests {
         diagram.push_str("```");
         struct Fixture {
             state: ListState,
-            kept: super::super::md::Kept,
+            kept: crate::ui::md::Kept,
             diagram: String,
         }
         impl Render for Fixture {
@@ -7567,7 +7566,7 @@ mod tests {
         }
         let cx = cx.add_empty_window();
         let state = ListState::new(6, ListAlignment::Top, px(1200.));
-        let kept = super::super::md::Kept::default();
+        let kept = crate::ui::md::Kept::default();
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.run_until_parked();
             cx.draw(point(px(0.), px(0.)), size(px(600.), px(500.)), |_, cx| {
@@ -7846,8 +7845,8 @@ mod tests {
 /// `cargo test --release -- --ignored --nocapture transcript_frame_cost`).
 #[cfg(test)]
 mod perf {
-    use super::super::session_pane::open_pane_for_test;
     use super::test_support::big_session;
+    use crate::ui::session_pane::open_pane_for_test;
     use gpui_kit::test::TestWindowExt as _;
 
     #[gpui_kit::test]
@@ -7896,9 +7895,9 @@ mod compact_tests {
     use gpui_kit::AppContext as _;
     use gpui_kit::test::TestWindowExt as _;
 
-    use super::super::session_pane::{SessionPane, open_pane_with_density_for_test};
     use super::Density;
     use super::test_support::big_session;
+    use crate::ui::session_pane::{SessionPane, open_pane_with_density_for_test};
     use gpui_kit::ParentElement as _;
 
     fn pane(
@@ -8160,8 +8159,8 @@ mod compact_tests {
     fn expanded_file_read_and_fetch_over_glass() {
         let p = glass_palette();
         // `read_output(.., flat = true, ..)` draws its code cards with this fill.
-        assert!(super::super::code::card_fill(&p, true).is_none());
-        assert_eq!(super::super::code::card_fill(&p, false), Some(p.bg));
+        assert!(crate::ui::code::card_fill(&p, true).is_none());
+        assert_eq!(crate::ui::code::card_fill(&p, false), Some(p.bg));
     }
 
     // quick-panel / Expanded edit over glass
@@ -8183,7 +8182,7 @@ mod compact_tests {
                 snippet: true,
             }];
             let patch = crate::session::patch::TurnPatch::build("", [&call]);
-            let view = super::super::diff_view::DiffView::new(
+            let view = crate::ui::diff_view::DiffView::new(
                 &patch,
                 vec![],
                 crate::store::DiffLayout::Unified,
@@ -8600,8 +8599,8 @@ mod compact_tests {
 mod split_tests {
     use serde_json::{Value, json};
 
-    use super::super::session_pane::{SessionPane, open_pane_for_test};
     use super::test_support::big_session;
+    use crate::ui::session_pane::{SessionPane, open_pane_for_test};
 
     struct Harness {
         handle: gpui_kit::AnyWindowHandle,
@@ -8727,8 +8726,8 @@ mod split_tests {
 mod perf_export {
     use gpui_kit::test::TestWindowExt as _;
 
-    use super::super::session_pane::open_pane_for_test;
     use super::test_support::big_session;
+    use crate::ui::session_pane::open_pane_for_test;
 
     #[gpui_kit::test]
     #[ignore = "needs a running OTLP collector"]
@@ -8784,9 +8783,9 @@ mod find_tests {
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::json;
 
-    use super::super::find;
-    use super::super::session_pane::{SessionPane, open_pane_for_test};
     use crate::session::SessionView;
+    use crate::ui::find;
+    use crate::ui::session_pane::{SessionPane, open_pane_for_test};
 
     /// A user message with front matter, then a reply.
     fn conversation() -> SessionView {
@@ -8844,9 +8843,9 @@ mod command_tests {
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::json;
 
-    use super::super::find;
-    use super::super::session_pane::{SessionPane, open_pane_for_test};
     use crate::session::SessionView;
+    use crate::ui::find;
+    use crate::ui::session_pane::{SessionPane, open_pane_for_test};
 
     const TEMPLATE: &str = "The user invoked the slash command `/explain` with: closures";
 
@@ -9197,9 +9196,9 @@ mod delegate_pill_tests {
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::json;
 
-    use super::super::session_pane::{SessionPane, open_pane_for_test};
     use super::{PillState, QUEUED_PILL_TIP};
     use crate::session::SessionView;
+    use crate::ui::session_pane::{SessionPane, open_pane_for_test};
 
     /// A session with one delegate call `t1` to `coder` whose delegation shows
     /// `stage` (`None`: the agent reports no stage), with no child session.
@@ -9394,10 +9393,10 @@ mod detached_tests {
     use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
     use serde_json::{Value, json};
 
-    use super::super::session_pane::{SessionPane, open_pane_for_test};
     use super::detached_notice_text;
     use crate::rpc::RpcClient;
     use crate::session::SessionView;
+    use crate::ui::session_pane::{SessionPane, open_pane_for_test};
 
     struct Rig {
         handle: AnyWindowHandle,
@@ -9757,9 +9756,9 @@ mod diff_card_tests {
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::json;
 
-    use super::super::session_pane::open_pane_with_density_for_test;
     use super::{Density, SessionPane};
     use crate::session::SessionView;
+    use crate::ui::session_pane::open_pane_with_density_for_test;
 
     /// A session with the tool calls `calls`, as ACP `tool_call` updates.
     fn open(
@@ -9926,8 +9925,7 @@ mod diff_card_tests {
         gpui_kit::Bounds<gpui_kit::Pixels>,
         Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
     ) {
-        super::super::diff_view::probe::LINES
-            .with(|l| *l.borrow_mut() = Some((path.into(), lines)));
+        crate::ui::diff_view::probe::LINES.with(|l| *l.borrow_mut() = Some((path.into(), lines)));
         expand(cx, handle, pane, id);
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         // `debug_bounds` takes static selectors; a test leaks these few.
@@ -10148,7 +10146,7 @@ mod diff_card_tests {
             vec![edit("e1", &[("src/lib.rs", "a\nb\nc\n", "a\nB\nc\n")])],
             Density::Comfortable,
         );
-        super::super::diff_view::probe::LINES.with(|l| *l.borrow_mut() = Some(("f0".into(), 3)));
+        crate::ui::diff_view::probe::LINES.with(|l| *l.borrow_mut() = Some(("f0".into(), 3)));
         expand(cx, handle, &pane, "e1");
         let at_16 = diff_card_height(cx, handle, "e1");
         for rem in [12., 24., 32.] {
@@ -10229,9 +10227,9 @@ mod tool_card_tests {
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::{Value, json};
 
-    use super::super::session_pane::{SessionPane, open_pane_for_test};
     use crate::session::SessionView;
     use crate::session::result_view::ResultView;
+    use crate::ui::session_pane::{SessionPane, open_pane_for_test};
 
     /// A session with one completed tool call `t1`.
     fn with_call(title: &str, kind: &str, status: &str, input: Value, output: &str) -> SessionView {
