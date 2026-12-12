@@ -30,10 +30,10 @@ pub struct Connection {
     pub pid: Option<u32>,
     /// Whether the local agent process was started allowed to report to
     /// QueryMT; a change of the choice reaches it on its next start.
-    pub started_telemetry: bool,
+    pub(super) started_telemetry: bool,
     /// Set when the local agent process has exited; what an install waits on.
     pub(super) exit: Option<transport::Exit>,
-    pub connected_at: Option<f64>,
+    pub(super) connected_at: Option<f64>,
     pub busy: bool,
     pub(super) rpc: Option<Rc<RpcClient>>,
     pub(super) tasks: Vec<Task<()>>,
@@ -85,7 +85,7 @@ pub struct ModelsState {
     pub(super) models_read_started: u64,
     pub(super) models_read_applied: u64,
     /// Recipe downloads, the pick that waits for one, and notices (`store::recipes`).
-    pub recipes: recipes::RecipeState,
+    pub(super) recipes: recipes::RecipeState,
 }
 
 /// The agent's mesh: status, peers, sharing and invites.
@@ -129,13 +129,13 @@ pub struct AuthState {
     /// `_querymt/auth/status` answered since connecting.
     pub providers_loaded: bool,
     /// Why the last `_querymt/auth/status` failed.
-    pub providers_error: Option<String>,
+    pub(super) providers_error: Option<String>,
     /// Plan, usage limits and credits per provider (`querymt/auth/account`).
     pub accounts: accounts::Accounts,
-    pub profiles: Vec<Profile>,
+    pub(super) profiles: Vec<Profile>,
     /// The profile the agent starts sessions on when none is asked for
     /// (`active_profile_id` of `_querymt/profiles`).
-    pub active_profile: Option<String>,
+    pub(super) active_profile: Option<String>,
     pub oauth: Option<OAuthFlow>,
 }
 
@@ -146,9 +146,9 @@ pub struct AgentRuntime {
     /// Managed git worktrees, when `initialize` advertises them.
     pub worktrees: Option<launch::WorktreeSupport>,
     /// Profiles of mesh peers, loaded when one is chosen as launch target.
-    pub peer_profiles: launch::PeerProfileMap,
+    pub(super) peer_profiles: launch::PeerProfileMap,
     /// Delegate routing per session id.
-    pub delegates: HashMap<String, delegates::DelegateState>,
+    pub(super) delegates: HashMap<String, delegates::DelegateState>,
     /// The agent's models: the list, its read counters and the recipes.
     pub models_state: ModelsState,
     /// The agent's session catalog and what the app knows about it.

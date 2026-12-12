@@ -21,7 +21,16 @@ use crate::scipdata::{
 use crate::srcmetrics::FileLines;
 
 /// Types whose fields define the clusters (design D5).
-pub const CLUSTER_TYPES: [&str; 3] = ["AgentsStore", "AgentRuntime", "Prefs"];
+pub const CLUSTER_TYPES: [&str; 8] = [
+    "AgentsStore",
+    "AgentRuntime",
+    "Prefs",
+    "Connection",
+    "Catalog",
+    "ModelsState",
+    "MeshState",
+    "AuthState",
+];
 
 /// Anything under these paths is "the store" for external-read purposes.
 pub const STORE_PREFIX: &str = "src/store";
