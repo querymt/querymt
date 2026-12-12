@@ -8,11 +8,11 @@ items = ["store/OpenSessions#", "store/impl#[AgentsStore]live_session().", "stor
 
 [[module]]
 path = "store/launch"
-items = ["store/LaunchState#", "store/impl#[AgentsStore]launch_profile().", "store/impl#[AgentsStore]set_launch_profile().", "store/impl#[AgentsStore]launch()."]
+items = ["store/LaunchState#", "store/impl#[AgentsStore]launch_profile().", "store/impl#[AgentsStore]set_launch_profile().", "store/impl#[AgentsStore]launch().", "store/tests/new_session_params_send_only_non_default_profiles()."]
 
 [[module]]
 path = "store/invites"
-items = ["store/impl#[AgentsStore]create_invite().", "store/impl#[AgentsStore]create_invite_here().", "store/impl#[AgentsStore]show_invite_link().", "store/impl#[AgentsStore]clear_invite_error().", "store/impl#[AgentsStore]revoke_invite().", "store/impl#[AgentsStore]dismiss_invite()."]
+items = ["store/impl#[AgentsStore]create_invite().", "store/impl#[AgentsStore]create_invite_here().", "store/impl#[AgentsStore]show_invite_link().", "store/impl#[AgentsStore]clear_invite_error().", "store/impl#[AgentsStore]revoke_invite().", "store/impl#[AgentsStore]dismiss_invite().", "store/tests/creating_an_invite_sends_name_ttl_and_one_use().", "store/tests/a_closed_invite_dialogs_answer_stays_out_of_the_next().", "store/tests/a_failed_invite_keeps_the_choices()."]
 
 [[module]]
 path = "store/auth"
@@ -20,4 +20,4 @@ items = ["store/impl#[AgentsStore]after_auth_change().", "store/impl#[AgentsStor
 
 [[module]]
 path = "store/wire"
-items = ["store/str_at().", "store/apply!", "store/config_options().", "store/update_options().", "store/apply_option_value().", "store/find_option().", "store/percent_encode().", "store/load_error_report().", "store/json_size().", "store/prompt_content().", "store/strs()."]
+items = ["store/str_at().", "store/apply!", "store/config_options().", "store/update_options().", "store/apply_option_value().", "store/find_option().", "store/percent_encode().", "store/load_error_report().", "store/json_size().", "store/prompt_content().", "store/strs().", "store/tests/applied_reasoning_level_reaches_the_new_session_options().", "store/tests/attachment().", "store/tests/image_send_mode_controls_how_images_are_encoded()."]
