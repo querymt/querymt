@@ -575,10 +575,19 @@ pub fn unused_imports(env: &Env, target: Option<&str>, tests: bool) -> Result<Ve
     Ok(found)
 }
 
+const NATIVE_ONLY: &str = "#[cfg(not(target_family = \"wasm\"))]";
+
 /// Rewrite `use` statements for the unused imports found by the compiler:
 /// names in `remove` are deleted; names in `gate` are used by test code only,
-/// so they move out of the `use` list into a second, `#[cfg(test)]` statement.
-pub fn rewrite_imports(text: &str, remove: &[UnusedImport], gate: &[UnusedImport]) -> Result<String> {
+/// so they move out of the `use` list into a second, `#[cfg(test)]` statement;
+/// names in `native` are used by the native build only (unused on wasm), so
+/// they move into a statement gated like the code that uses them.
+pub fn rewrite_imports(
+    text: &str,
+    remove: &[UnusedImport],
+    gate: &[UnusedImport],
+    native: &[UnusedImport],
+) -> Result<String> {
     use ra_ap_syntax::{AstNode, Edition, SourceFile, ast};
     let tree = SourceFile::parse(text, Edition::CURRENT).tree();
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
@@ -588,12 +597,13 @@ pub fn rewrite_imports(text: &str, remove: &[UnusedImport], gate: &[UnusedImport
         let inside = |u: &&UnusedImport| start <= u.start && u.end <= end;
         let removed: Vec<&str> = remove.iter().filter(inside).map(|u| &text[u.start..u.end]).collect();
         let gated: Vec<&str> = gate.iter().filter(inside).map(|u| &text[u.start..u.end]).collect();
-        if removed.is_empty() && gated.is_empty() {
+        let natived: Vec<&str> = native.iter().filter(inside).map(|u| &text[u.start..u.end]).collect();
+        if removed.is_empty() && gated.is_empty() && natived.is_empty() {
             continue;
         }
         let stmt_text = &text[start..end];
         let has_attrs = stmt_text.starts_with('#');
-        if !gated.is_empty() && has_attrs {
+        if (!gated.is_empty() || !natived.is_empty()) && has_attrs {
             bail!("`{stmt_text}` already has attributes; gate its test-only imports by hand");
         }
         // The attribute lines (if any) stay with the statement; find where the
@@ -608,13 +618,18 @@ pub fn rewrite_imports(text: &str, remove: &[UnusedImport], gate: &[UnusedImport
             if !removed.is_empty() {
                 edits.push((start, line_end(text, end), String::new()));
             } else {
-                edits.push((start, end, format!("#[cfg(test)]\n{stmt_text}")));
+                let gate = if natived.is_empty() { "#[cfg(test)]" } else { NATIVE_ONLY };
+                edits.push((start, end, format!("{gate}\n{stmt_text}")));
             }
             continue;
         };
         let head = &body[..=open];
         let items: Vec<&str> = body[open + 1..close].split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-        let keep: Vec<&str> = items.iter().copied().filter(|i| !removed.contains(i) && !gated.contains(i)).collect();
+        let keep: Vec<&str> = items
+            .iter()
+            .copied()
+            .filter(|i| !removed.contains(i) && !gated.contains(i) && !natived.contains(i))
+            .collect();
         let mut out = String::new();
         if !keep.is_empty() {
             out.push_str(&format!("{attrs}{head}{}}};", keep.join(", ")));
@@ -624,6 +639,12 @@ pub fn rewrite_imports(text: &str, remove: &[UnusedImport], gate: &[UnusedImport
                 out.push('\n');
             }
             out.push_str(&format!("#[cfg(test)]\n{head}{}}};", gated.join(", ")));
+        }
+        if !natived.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("{NATIVE_ONLY}\n{head}{}}};", natived.join(", ")));
         }
         if out.is_empty() {
             edits.push((start, line_end(text, end), String::new()));
@@ -651,9 +672,22 @@ fn line_end(text: &str, end: usize) -> usize {
 /// says so), and gated otherwise.
 pub fn tidy_imports(env: &Env) -> Result<()> {
     for _ in 0..4 {
-        let mut plain = unused_imports(env, None, false)?;
-        if let Ok(wasm) = unused_imports(env, Some("wasm32-unknown-unknown"), false) {
+        let host = unused_imports(env, None, false)?;
+        let wasm = unused_imports(env, Some("wasm32-unknown-unknown"), false).ok();
+        let mut plain = host.clone();
+        let mut native: Vec<UnusedImport> = Vec::new();
+        if let Some(wasm) = &wasm {
             plain.retain(|u| wasm.contains(u));
+            // Unused on wasm only: used by native code, so import it there only.
+            native = wasm.iter().filter(|u| !host.contains(u)).cloned().collect();
+            // Unused on the host only, in a statement that wasm does not compile at
+            // all: nothing uses it any more.
+            for u in host.iter().filter(|u| !wasm.contains(u)) {
+                let text = std::fs::read_to_string(env.crate_dir.join(&u.file))?;
+                if attributes_above(&text, u.start).iter().any(|a| a.replace(' ', "").contains("not(target_family=\"wasm\")")) {
+                    plain.push(u.clone());
+                }
+            }
         }
         let tests = unused_imports(env, None, true)?;
         let mut remove: Vec<UnusedImport> = plain.iter().filter(|u| tests.contains(u)).cloned().collect();
@@ -670,10 +704,10 @@ pub fn tidy_imports(env: &Env) -> Result<()> {
                 remove.push(u.clone());
             }
         }
-        if remove.is_empty() && gate.is_empty() {
+        if remove.is_empty() && gate.is_empty() && native.is_empty() {
             return Ok(());
         }
-        let mut files: Vec<&str> = remove.iter().chain(&gate).map(|u| u.file.as_str()).collect();
+        let mut files: Vec<&str> = remove.iter().chain(&gate).chain(&native).map(|u| u.file.as_str()).collect();
         files.sort_unstable();
         files.dedup();
         for file in files {
@@ -681,10 +715,29 @@ pub fn tidy_imports(env: &Env) -> Result<()> {
             let text = std::fs::read_to_string(&path)?;
             let r: Vec<UnusedImport> = remove.iter().filter(|u| u.file == file).cloned().collect();
             let g: Vec<UnusedImport> = gate.iter().filter(|u| u.file == file).cloned().collect();
-            std::fs::write(&path, rewrite_imports(&text, &r, &g)?)?;
+            let n: Vec<UnusedImport> = native.iter().filter(|u| u.file == file).cloned().collect();
+            std::fs::write(&path, rewrite_imports(&text, &r, &g, &n)?)?;
         }
     }
     bail!("unused imports remain after four passes")
+}
+
+/// The attribute lines directly above the `use` statement that holds `pos`.
+fn attributes_above(text: &str, pos: usize) -> Vec<String> {
+    let Some(use_at) = text[..pos].rfind("use ") else { return Vec::new() };
+    let line_start = text[..use_at].rfind('\n').map_or(0, |i| i + 1);
+    let mut attrs = Vec::new();
+    let mut end = line_start;
+    while end > 0 {
+        let prev = text[..end - 1].rfind('\n').map_or(0, |i| i + 1);
+        let line = text[prev..end].trim();
+        if !line.starts_with("#[") {
+            break;
+        }
+        attrs.push(line.to_string());
+        end = prev;
+    }
+    attrs
 }
 
 /// Tidy imports (see [`tidy_imports`]), then `cargo fmt`.
@@ -733,11 +786,33 @@ mod tests {
             let start = text.find(needle).unwrap();
             UnusedImport { file: "src/a.rs".into(), start, end: start + needle.len() }
         };
-        let out = rewrite_imports(text, &[at("Y"), at("P"), at("Q")], &[at("B"), at("X")]).unwrap();
+        let out = rewrite_imports(text, &[at("Y"), at("P"), at("Q")], &[at("B"), at("X")], &[]).unwrap();
         assert_eq!(
             out,
             "use requests::{A, C};\n#[cfg(test)]\nuse requests::{B};\n#[cfg(test)]\nuse other::X;\nfn f() {}\n"
         );
+    }
+
+    #[test]
+    fn imports_unused_on_wasm_are_gated_to_native() {
+        let text = "pub use prefs::{Prefs, QuickPrefs, PickerLayout};\nuse one::Solo;\nfn f() {}\n";
+        let at = |needle: &str| {
+            let start = text.find(needle).unwrap();
+            UnusedImport { file: "src/a.rs".into(), start, end: start + needle.len() }
+        };
+        let out = rewrite_imports(text, &[], &[], &[at("QuickPrefs"), at("PickerLayout"), at("Solo")]).unwrap();
+        assert_eq!(
+            out,
+            "pub use prefs::{Prefs};\n#[cfg(not(target_family = \"wasm\"))]\npub use prefs::{QuickPrefs, PickerLayout};\n#[cfg(not(target_family = \"wasm\"))]\nuse one::Solo;\nfn f() {}\n"
+        );
+    }
+
+    #[test]
+    fn attributes_above_a_use_are_found() {
+        let text = "fn a() {}\n#[cfg(test)]\n#[cfg(not(target_family = \"wasm\"))]\nuse persist::{A, B};\n";
+        let pos = text.find('B').unwrap();
+        assert_eq!(attributes_above(text, pos), ["#[cfg(not(target_family = \"wasm\"))]", "#[cfg(test)]"]);
+        assert!(attributes_above("use a::B;\n", 7).is_empty());
     }
 
     #[test]
