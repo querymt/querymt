@@ -214,3 +214,6 @@ impl Attachment {
         self.mime.starts_with("image/")
     }
 }
+
+#[cfg(test)]
+mod tests;

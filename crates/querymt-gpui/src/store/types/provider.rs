@@ -113,3 +113,6 @@ pub(in super::super) fn parse_provider_errors(
         .filter_map(|(provider, error)| Some((provider.clone(), error.as_str()?.to_owned())))
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

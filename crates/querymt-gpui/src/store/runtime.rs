@@ -430,3 +430,6 @@ impl AgentRuntime {
             .map_or(0, Vec::len)
     }
 }
+
+#[cfg(test)]
+mod tests;

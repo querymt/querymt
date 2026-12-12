@@ -2,6 +2,7 @@
 //! OpenSpec change (design D2). Not shipped and not a workspace member.
 
 mod check;
+mod extract;
 mod fixup;
 mod index;
 mod mover;
@@ -83,6 +84,12 @@ enum Command {
         map: Vec<String>,
         #[arg(long, default_value = "src/store")]
         skip: String,
+    },
+    /// Turn the inline `mod tests { .. }` of each file into a child file
+    /// (`src/store/requests.rs` -> `src/store/requests/tests.rs`).
+    ExtractTests {
+        /// Files, relative to the repository root.
+        files: Vec<PathBuf>,
     },
     /// Print clusters, external field reads, long functions and file sizes.
     Report {
@@ -208,6 +215,17 @@ fn main() -> Result<()> {
             let getters: Vec<&str> = pairs.iter().map(|(_, g)| g.trim_end_matches("()")).collect();
             let swaps = regroup::fix_mutable(&root, &getters, 10)?;
             println!("{swaps} getters swapped for their _mut variant");
+        }
+        Command::ExtractTests { files } => {
+            for file in files {
+                let path = root.join(&file);
+                let source = std::fs::read_to_string(&path)?;
+                let (child, text, rewritten) = extract::extract(&path, &source, "tests")?;
+                std::fs::create_dir_all(child.parent().unwrap())?;
+                std::fs::write(&child, text)?;
+                std::fs::write(&path, rewritten)?;
+                println!("{}", child.strip_prefix(&root)?.display());
+            }
         }
         Command::Uses { index } => {
             let path = uses::write_sidecar(&root.join(index::CRATE_DIR), &index)?;

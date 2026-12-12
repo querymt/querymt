@@ -51,8 +51,6 @@ mod requests;
 mod runtime;
 #[cfg(test)]
 mod test_support;
-#[cfg(test)]
-mod tests;
 mod types;
 mod wire;
 use catalog::{CATALOG_PAGES, fetch_session_page, fetch_session_pages, merge_sessions, root_scope};
