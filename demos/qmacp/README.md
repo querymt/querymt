@@ -34,6 +34,24 @@ run scripts. Recording runs the demo again. Select only agents that passed
 check 2 in `compat.md`. A successful lab is removed; on failure its path is
 saved to `lab-path` in the run output and the lab is kept for diagnosis.
 
+## Capabilities by demo
+
+| Demo | Portable qmacp commands and flags | Agent-specific behavior |
+| --- | --- | --- |
+| [01 Bake-off](01-bakeoff/README.md) | `prompt --new`, `--permission`, `--trace` | QueryMT can wait for idle; the adapters report when the prompt RPC returned. |
+| [02 Relay](02-relay/README.md) | `new`, `prompt`, `--permission` | QueryMT `follow` and `prompt --delivery auto` observe and deliver callbacks and the redirect. |
+| [03 Permission firewall](03-firewall/README.md) | `prompt`, `--permission`, `--reply-exec`, `--reply-timeout`, `--trace` | The policy only sees tools that the agent asks to run. |
+| [04 Wireshark and tape](04-wireshark/README.md) | `caps --raw`, `pipe --init --rpc`, `proxy`, `serve`, `--trace` | The converted tape replays locally without the Claude adapter or a model. |
+| [05 Multiverse](05-multiverse/README.md) | `prompt --cwd`, `inspect`, `fork`, `--permission`, `--trace` | Cursor forks need advertised boundaries; parallel branches need proven worktree isolation. |
+| [06 Foreign dialect](06-dialect/README.md) | `caps --raw`, `call`, `ext`, `exec`, `--ext`, `--trace` | The manifest gates `_session/read` on an advertised adapter capability. |
+
+Not shown in the six recordings: `sessions`, `status`, `set-mode`, `cancel`,
+`close`, `listen`, `notify`, `--advertise`, and the `--reply*` variants other
+than `--reply-exec` and `--reply-timeout`. Portable commands still depend on
+what each agent advertises or implements; see the [probe results](compat.md).
+
+## Configuration
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `QMACP_DEMO_OUT` | `target/qmacp-demos` | Generated config, tools, per-run logs and casts; use a dedicated directory. |
@@ -43,7 +61,7 @@ saved to `lab-path` in the run output and the lab is kept for diagnosis.
 | `CLAUDE_ACP_VERSION` | `0.114.0` | Claude ACP npm pin. |
 | `CODEX_ACP_VERSION` | `2.13.0` | Codex ACP npm pin. |
 | `QMACP_DEMO_AGENTS` | `qmt claude codex opencode` | Space-separated agent aliases to consider. |
-| `QMACP_DEMO_AGENT` | Demo-specific | Select one agent in a single-agent demo (planned). |
+| `QMACP_DEMO_AGENT` | `claude` for Multiverse | Select the agent for the Multiverse demo. |
 | `QMT_DEMO_CONFIG` | `demos/qmacp/querymt.toml` | Private QueryMT instance's profile TOML. |
 | `QMACP_DEMO_TIMEOUT` | `900` | Seconds allowed per prompt. |
 | `QMACP_DEMO_PACE` | `0` (`1.5` for recording) | Seconds to pause between acts. |
@@ -55,15 +73,15 @@ saved to `lab-path` in the run output and the lab is kept for diagnosis.
 | `QMT_CONFIG_DIR`, `QMT_HOME` | `$LAB/qmt/config` | Config and provider registry for the private QueryMT process. |
 | `QMT_SESSIONS_DB` | `$LAB/qmt/sessions.db` | Private session database, also passed as `--db`. |
 | `QMT_NO_TELEMETRY` | `1` | Disables telemetry export for the private QueryMT process. |
-| `RELAY_PLANNER` | `claude` | Agent for the relay planner (planned). |
-| `RELAY_IMPLEMENTER` | `codex` | Agent for the relay implementer (planned). |
-| `POLICY_ROOT` | The agent's worktree | Permission policy's root (planned; set by the script). |
-| `POLICY_AUDIT` | Per-run audit file | Permission decisions (planned; set by the script). |
-| `POLICY_AGENT` | Current agent alias | Label in permission audit rows (planned; set by the script). |
-| `QMACP_DEMO_INTERACTIVE` | Unset | Set to `1` for the optional interactive approval act (planned). |
-| `QMACP_DEMO_NTFY_TOPIC` | Unset | Topic for the optional phone approval act (planned). |
-| `QMACP_DEMO_NTFY_SERVER` | `https://ntfy.sh` | Server for phone approvals (planned). |
-| `MULTIVERSE_MODE` | `auto` | Set to `sequential` to force the fork fallback (planned). |
+| `RELAY_PLANNER` | `claude` | Agent for the relay planner. |
+| `RELAY_IMPLEMENTER` | `codex` | Agent for the relay implementer. |
+| `POLICY_ROOT` | The agent's worktree | Permission policy's root (set by the script). |
+| `POLICY_AUDIT` | Per-run audit file | Permission decisions (set by the script). |
+| `POLICY_AGENT` | Current agent alias | Label in permission audit rows (set by the script). |
+| `QMACP_DEMO_INTERACTIVE` | Unset | Set to `1` for the optional interactive approval act. |
+| `QMACP_DEMO_NTFY_TOPIC` | Unset | Topic for the optional phone approval act. |
+| `QMACP_DEMO_NTFY_SERVER` | `https://ntfy.sh` | Server for phone approvals. |
+| `MULTIVERSE_MODE` | `auto` | Set to `sequential` to force the fork fallback. |
 
 ## Safety
 

@@ -4,6 +4,8 @@ JSON CLI for any ACP agent: a running QueryMT server (`qmtcode --acp-ws`), anoth
 
 Each invocation connects, does one job, and exits. The server owns session state. Keep the returned `sessionId`. JSON goes to stdout. Connection logs go to stderr.
 
+See the [qmacp terminal demos](../../demos/qmacp/README.md) for six runnable examples across ACP agents.
+
 Default endpoint: `ws://127.0.0.1:3030/acp/ws`.
 
 ## Install
