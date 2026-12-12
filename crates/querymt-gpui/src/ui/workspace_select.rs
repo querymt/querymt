@@ -333,7 +333,7 @@ impl WorkspaceField {
     /// sessions, not this machine. Dialog fields always mean the agent.
     fn peer<'a>(&self, cx: &'a App) -> Option<&'a str> {
         (!self.dialog)
-            .then(|| self.store.read(cx).launch.target.as_deref())
+            .then(|| self.store.read(cx).launch_state().target.as_deref())
             .flatten()
     }
 
@@ -354,8 +354,8 @@ impl WorkspaceField {
         let own: Vec<&str> = if peer.is_some() {
             Vec::new()
         } else {
-            std::iter::once(store.prefs.cwd.as_str())
-                .chain(store.prefs.workspaces.iter().map(String::as_str))
+            std::iter::once(store.prefs().cwd.as_str())
+                .chain(store.prefs().workspaces.iter().map(String::as_str))
                 .collect()
         };
         for w in own

@@ -694,7 +694,7 @@ impl QmtApp {
     /// Tab / Shift+Tab in the Start composer: next / previous launch mode.
     pub(super) fn cycle_launch_mode(&mut self, back: bool, cx: &mut Context<Self>) {
         let n = LAUNCH_MODES.len();
-        let current = self.store.read(cx).prefs.mode().to_string();
+        let current = self.store.read(cx).prefs().mode().to_string();
         let at = LAUNCH_MODES
             .iter()
             .position(|(id, _, _)| *id == current)
@@ -727,7 +727,7 @@ impl QmtApp {
     pub(super) fn start_model(&self, cx: &App) -> Option<Model> {
         let store = self.store.read(cx);
         let agent = self.picker_agent(cx)?;
-        store.launch_model(&agent, store.prefs.mode()).cloned()
+        store.launch_model(&agent, store.prefs().mode()).cloned()
     }
 
     /// The start composer's model pill: the chosen model (with the mesh icon
@@ -746,7 +746,7 @@ impl QmtApp {
             (None, false, true) => "Loading models…".into(),
             _ => "No model".into(),
         };
-        let level = store.prefs.reasoning().to_string();
+        let level = store.prefs().reasoning().to_string();
         let direct_payer = store.placement().target.is_none();
         let usage = model_usage_dot(store, agent.as_deref(), model.as_ref(), direct_payer, p);
         let tip = model
@@ -794,7 +794,7 @@ impl QmtApp {
         }
         let store = self.store.read(cx);
         let local = store.placement().target.is_none();
-        let mode = store.prefs.mode().to_string();
+        let mode = store.prefs().mode().to_string();
         store.primary_agent().map(|agent| Target::Launch {
             agent,
             local,
@@ -831,7 +831,7 @@ impl QmtApp {
             && let Some(agent) = self.store.read(cx).primary_agent()
         {
             self.store.update(cx, |s, cx| {
-                let mode = s.prefs.mode().to_string();
+                let mode = s.prefs().mode().to_string();
                 s.choose_launch_model(&agent, &mode, key.to_owned(), cx)
             });
             self.model_picker.update(cx, |picker, cx| {
@@ -854,19 +854,19 @@ impl QmtApp {
         let store = self.store.read(cx);
 
         let connected = store.connected_ids();
-        let total = store.configs.len();
+        let total = store.configs().len();
         let agent = store.primary_agent();
         let host = agent
             .as_deref()
             .and_then(|a| store.runtime(a)?.mesh_state.mesh.as_ref()?.hostname.clone());
         let connecting: Vec<String> = store
-            .configs
+            .configs()
             .iter()
             .filter(|c| store.state(&c.id) == ConnState::Connecting)
             .map(|c| c.name.clone())
             .collect();
         let failed: Vec<(String, String)> = store
-            .configs
+            .configs()
             .iter()
             .filter_map(|c| match store.state(&c.id) {
                 ConnState::Failed(reason) => Some((c.name.clone(), reason)),
@@ -876,7 +876,7 @@ impl QmtApp {
         let launch_busy = self.launch.busy;
         let launch_error = self.launch.error.clone();
         let started = self.launch.last_started.is_some();
-        let mode = store.prefs.mode().to_string();
+        let mode = store.prefs().mode().to_string();
         let agent_choices: Vec<(String, String)> = connected
             .iter()
             .filter_map(|id| store.config(id).map(|c| (id.clone(), c.name.clone())))
@@ -885,7 +885,7 @@ impl QmtApp {
         // Like the desktop Options button: name what is not the default
         // (peer, worktree, profile) next to it.
         let target_label = agent.as_deref().and_then(|a| {
-            let node = store.launch.target.as_ref()?;
+            let node = store.launch_state().target.as_ref()?;
             store
                 .launch_targets(a)
                 .into_iter()
@@ -894,8 +894,8 @@ impl QmtApp {
         });
         let profile_summary = {
             let profile = agent.as_deref().and_then(|a| {
-                if let Some(node) = &store.launch.target {
-                    let id = store.launch.remote_profile.as_ref()?;
+                if let Some(node) = &store.launch_state().target {
+                    let id = store.launch_state().remote_profile.as_ref()?;
                     return Some(
                         store
                             .peer_profiles(a, node)
@@ -1062,7 +1062,7 @@ impl QmtApp {
                 let store = this.store.read(cx);
                 if this.options_open
                     && let Some(agent) = store.primary_agent()
-                    && let Some(node) = store.launch.target.clone()
+                    && let Some(node) = store.launch_state().target.clone()
                     && store.peer_profiles(&agent, &node).is_none()
                 {
                     this.store
@@ -1124,7 +1124,7 @@ impl QmtApp {
                         .min_h(px(96.))
                         .px_1()
                         .capture_action(cx.listener(|this, a: &Enter, window, cx| {
-                            let send = this.store.read(cx).prefs.send_shortcut;
+                            let send = this.store.read(cx).prefs().send_shortcut;
                             if send.submits(a.shift, a.secondary) {
                                 cx.stop_propagation();
                                 this.start_session(window, cx);
@@ -1664,7 +1664,10 @@ mod launch_option_tests {
             window.render_frame(cx);
             app.update(cx, |app, cx| {
                 assert!(app.option_menu.is_none());
-                assert_eq!(app.store.read(cx).launch.target.as_deref(), Some("thor-id"));
+                assert_eq!(
+                    app.store.read(cx).launch_state().target.as_deref(),
+                    Some("thor-id")
+                );
             });
             app.update(cx, |app, cx| {
                 let p = *crate::theme::palette(cx);
@@ -1782,7 +1785,7 @@ mod mode_model_tests {
     }
 
     fn mode(cx: &mut TestAppContext, app: &Entity<QmtApp>) -> String {
-        app.read_with(cx, |app, cx| app.store.read(cx).prefs.mode().to_string())
+        app.read_with(cx, |app, cx| app.store.read(cx).prefs().mode().to_string())
     }
 
     fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, keys: &str) {
@@ -1810,7 +1813,7 @@ mod mode_model_tests {
     fn pick_in_plan_leaves_build_alone(cx: &mut TestAppContext) {
         let (_, app) = start(cx, |s| {
             s.note_pick("test-agent", Some("build"), O3);
-            s.prefs.launch_mode = "plan".into();
+            s.prefs_mut().launch_mode = "plan".into();
         });
         app.update(cx, |app, cx| app.on_model_picked(GPT5, cx));
         assert_eq!(shown(cx, &app).as_deref(), Some(GPT5));

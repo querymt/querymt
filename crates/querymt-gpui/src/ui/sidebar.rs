@@ -319,7 +319,7 @@ impl QmtApp {
         let pinned = store.sidebar_sessions(SideList::Pinned);
         let open = store.sidebar_sessions(SideList::Open);
         let (pinned_total, open_total) = (pinned.len(), open.len());
-        if store.prefs.sidebar_collapsed {
+        if store.prefs().sidebar_collapsed {
             let mut rail: Vec<SessionSummary> = pinned.into_iter().cloned().collect();
             rail.extend(take_keeping(open, self.side.open_limit, current.as_deref()));
             return Shown {
@@ -363,9 +363,9 @@ impl QmtApp {
             open_total,
         } = self.sidebar_shown(cx);
         let store = self.store.read(cx);
-        let show_pinned = store.prefs.show_pinned_sidebar;
+        let show_pinned = store.prefs().show_pinned_sidebar;
         let empty_text = {
-            let any_connecting = store.configs.iter().any(|c| {
+            let any_connecting = store.configs().iter().any(|c| {
                 store.state(&c.id) == crate::store::ConnState::Connecting
                     || store
                         .runtime(&c.id)
@@ -457,7 +457,7 @@ impl QmtApp {
     /// Older catalog pages are still arriving after the first was shown.
     pub(super) fn catalog_loading(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
-        store.configs.iter().any(|c| {
+        store.configs().iter().any(|c| {
             store
                 .runtime(&c.id)
                 .is_some_and(|r| r.is_connected() && r.catalog.catalog_loading)
@@ -1392,7 +1392,7 @@ mod ui_tests {
         let (handle, app, _rpc, _requests) = app(12, cx);
         app.update(cx, |app, cx| {
             app.store.update(cx, |s, _| {
-                s.prefs.show_pinned_sidebar = true;
+                s.prefs_mut().show_pinned_sidebar = true;
                 for s in &mut s.runtime_mut_for_test("test-agent").catalog.sessions {
                     s.pinned = true;
                 }
@@ -1529,7 +1529,7 @@ mod ui_tests {
         assert_eq!(shown_ids(&app, cx), ["s1", "s2", "s3", "s5", "s4"]);
         store.read_with(cx, |s, _| {
             assert_eq!(
-                s.prefs.sidebar_open_order[..2],
+                s.prefs().sidebar_open_order[..2],
                 ["test-agent/s1", "test-agent/s2"]
             );
         });
@@ -1565,7 +1565,7 @@ mod ui_tests {
                 let rt = s.runtime_mut_for_test("test-agent");
                 rt.connection.capabilities = Some(json!({"methods": ["querymt/session/setTitle"]}));
                 rt.catalog.sessions[0].pinned = true;
-                s.prefs.show_pinned_sidebar = true;
+                s.prefs_mut().show_pinned_sidebar = true;
                 cx.notify();
             })
         });
@@ -1756,8 +1756,8 @@ mod ui_tests {
                                 label: None,
                                 connected: true,
                             });
-                        store.prefs.show_remote_sessions = true;
-                        store.prefs.remote_session_peers.push("peer".into());
+                        store.prefs_mut().show_remote_sessions = true;
+                        store.prefs_mut().remote_session_peers.push("peer".into());
                         cx.notify();
                     })
                 });
@@ -2070,7 +2070,7 @@ mod ui_tests {
     fn the_collapsed_rail_lists_and_grows_like_the_sidebar(cx: &mut TestAppContext) {
         let (handle, app, _rpc, _requests) = app(50, cx);
         let store = app.read_with(cx, |app, _| app.store.clone());
-        cx.update(|cx| store.update(cx, |s, _| s.prefs.sidebar_collapsed = true));
+        cx.update(|cx| store.update(cx, |s, _| s.prefs_mut().sidebar_collapsed = true));
         render(handle, cx);
         assert_eq!(shown_ids(&app, cx).len(), super::OPEN_PAGE);
         let mut vcx = VisualTestContext::from_window(handle, cx);
@@ -2113,7 +2113,7 @@ mod ui_tests {
         app.update(cx, |app, _| app.side.open_limit = 1500);
         time("expanded, scrolled to the end", cx);
         let store = app.read_with(cx, |app, _| app.store.clone());
-        cx.update(|cx| store.update(cx, |s, _| s.prefs.sidebar_collapsed = true));
+        cx.update(|cx| store.update(cx, |s, _| s.prefs_mut().sidebar_collapsed = true));
         time("rail, scrolled to the end", cx);
         app.update(cx, |app, _| app.side.open_limit = super::OPEN_PAGE);
         time("rail, first page", cx);
@@ -2146,10 +2146,11 @@ mod ui_tests {
             store.update(cx, |s, _| {
                 s.runtime_mut_for_test("other").connection.state =
                     ConnState::Failed("spawn failed".into());
-                s.configs.push(crate::store::AgentConfig {
+                let template = s.configs()[0].clone();
+                s.configs_mut().push(crate::store::AgentConfig {
                     id: "other".into(),
                     name: "Other".into(),
-                    ..s.configs[0].clone()
+                    ..template
                 });
             })
         });

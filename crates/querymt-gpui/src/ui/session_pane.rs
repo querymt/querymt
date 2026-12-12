@@ -1168,7 +1168,7 @@ mod tests {
             .and_then(|item| item.text())
             .unwrap_or_default();
         let expected = rig.store.read_with(cx, |s, _| {
-            crate::store::request_help::request_text(&s.requests[0]).unwrap()
+            crate::store::request_help::request_text(&s.requests()[0]).unwrap()
         });
         assert_eq!(copied, expected);
         assert!(

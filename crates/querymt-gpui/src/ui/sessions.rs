@@ -507,7 +507,7 @@ impl QmtApp {
         let store = self.store.read(cx);
         let connected = store.connected_ids();
         let refreshing = store
-            .configs
+            .configs()
             .iter()
             .any(|c| store.runtime(&c.id).is_some_and(|r| r.connection.busy));
         let loading = connected.iter().any(|id| {
@@ -529,7 +529,7 @@ impl QmtApp {
             })
             .collect();
         let agents: HashMap<String, AgentInfo> = store
-            .configs
+            .configs()
             .iter()
             .map(|c| {
                 let rt = store.runtime(&c.id);
@@ -568,14 +568,14 @@ impl QmtApp {
             (SessionTab::All, "All", roots.len()),
         ];
         // Location only applies while remote sessions are listed.
-        let show_location = store.prefs.show_remote_sessions;
+        let show_location = store.prefs().show_remote_sessions;
         let mut filters = self.session_filters;
         if !show_location {
             filters.location = LocationFilter::Any;
         }
         // The runtime can wait on work that does not require the user.
         let needs_input: HashSet<(&str, &str)> = store
-            .requests
+            .requests()
             .iter()
             .filter(|r| r.is_pending() && !r.offline)
             .filter_map(|r| Some((r.agent_id.as_str(), r.session_id.as_deref()?)))
@@ -611,7 +611,7 @@ impl QmtApp {
             });
         }
         let recent: Vec<SessionSummary> = store
-            .prefs
+            .prefs()
             .recent_sessions
             .iter()
             .filter_map(|(agent, id)| {

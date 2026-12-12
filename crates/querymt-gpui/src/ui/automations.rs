@@ -110,7 +110,7 @@ impl Group {
 
 fn schedule_agents(store: &AgentsStore, method: Option<&str>) -> Vec<(String, String)> {
     store
-        .configs
+        .configs()
         .iter()
         .filter(|c| {
             store.runtime(&c.id).is_some_and(|r| {
@@ -1384,7 +1384,7 @@ impl ScheduleForm {
             cx.notify();
         }));
         let time_zones = crate::util::time_zones();
-        let saved = store.read(cx).prefs.schedule_timezone.clone();
+        let saved = store.read(cx).prefs().schedule_timezone.clone();
         let timezone = if time_zones.contains(&saved) {
             saved
         } else {
@@ -1580,7 +1580,7 @@ impl ScheduleForm {
                 s.remote.as_ref().is_none_or(|remote| {
                     rt.supports_remote_schedules()
                         && remote.connected
-                        && store.prefs.shows_node(Some(&remote.node_id))
+                        && store.prefs().shows_node(Some(&remote.node_id))
                 })
             })
             .filter(|s| {

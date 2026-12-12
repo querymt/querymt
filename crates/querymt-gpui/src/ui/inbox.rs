@@ -430,9 +430,9 @@ impl RequestCards {
             // Drop inputs of requests that left the inbox.
             let s = store.read(cx);
             this.form_inputs
-                .retain(|(k, _, _), _| s.requests.iter().any(|r| &r.key == k));
+                .retain(|(k, _, _), _| s.requests().iter().any(|r| &r.key == k));
             this.collapsed
-                .retain(|k, _| s.requests.iter().any(|r| &r.key == k));
+                .retain(|k, _| s.requests().iter().any(|r| &r.key == k));
             cx.notify();
         });
         Self {
@@ -449,7 +449,7 @@ impl RequestCards {
         match filter {
             RequestFilter::All => {
                 let mut keys: Vec<(f64, String)> = store
-                    .requests
+                    .requests()
                     .iter()
                     .map(|r| (r.received_ms, r.key.clone()))
                     .collect();
@@ -457,7 +457,7 @@ impl RequestCards {
                 keys.into_iter().map(|(_, key)| key).collect()
             }
             RequestFilter::Session(session) => store
-                .requests
+                .requests()
                 .iter()
                 .filter(|r| {
                     r.is_pending()
@@ -544,7 +544,7 @@ impl RequestCards {
 
     /// Run a card button: a permission option, or accept / decline / cancel.
     pub(super) fn request_action(&mut self, key: &str, action: &str, cx: &mut Context<Self>) {
-        let Some(req) = self.store.read(cx).requests.iter().find(|r| r.key == key) else {
+        let Some(req) = self.store.read(cx).requests().iter().find(|r| r.key == key) else {
             return;
         };
         match &req.kind {
@@ -807,10 +807,13 @@ impl RequestCards {
     ) -> Option<AnyElement> {
         let t = tones(&p);
         let store = self.store.read(cx);
-        let req = store.requests.iter().find(|r| r.key == key)?.clone();
+        let req = store.requests().iter().find(|r| r.key == key)?.clone();
         let show_agent = {
-            let mut agents: Vec<&str> =
-                store.requests.iter().map(|r| r.agent_id.as_str()).collect();
+            let mut agents: Vec<&str> = store
+                .requests()
+                .iter()
+                .map(|r| r.agent_id.as_str())
+                .collect();
             agents.sort_unstable();
             agents.dedup();
             agents.len() > 1

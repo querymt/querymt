@@ -458,7 +458,7 @@ impl QmtApp {
     fn cycle_reasoning(&mut self, cx: &mut Context<Self>) {
         match self.page {
             Page::Start => {
-                let current = self.store.read(cx).prefs.reasoning().to_string();
+                let current = self.store.read(cx).prefs().reasoning().to_string();
                 let n = LAUNCH_REASONING.len();
                 let at = LAUNCH_REASONING
                     .iter()
@@ -602,7 +602,7 @@ impl QmtApp {
         if let PaletteMode::Themes { restore } =
             std::mem::replace(&mut self.palette_mode, PaletteMode::Search)
         {
-            let fonts = self.store.read(cx).prefs.fonts();
+            let fonts = self.store.read(cx).prefs().fonts();
             theme::apply_with(restore, &fonts, cx);
             cx.notify();
         }
@@ -613,7 +613,7 @@ impl QmtApp {
     fn shown_appearance(&self, cx: &App) -> Appearance {
         Appearance {
             theme: palette(cx).theme,
-            accent: self.store.read(cx).prefs.accent_choice(),
+            accent: self.store.read(cx).prefs().accent_choice(),
         }
     }
 
@@ -642,7 +642,7 @@ impl QmtApp {
             return;
         };
         if palette(cx).theme != id {
-            let fonts = self.store.read(cx).prefs.fonts();
+            let fonts = self.store.read(cx).prefs().fonts();
             theme::apply_with(
                 Appearance {
                     theme: id,
@@ -1371,7 +1371,7 @@ impl QmtApp {
             .map(|(at, k)| ((k.agent.as_str(), k.session.as_str()), at))
             .collect();
         let recent: HashMap<(&str, &str), usize> = store
-            .prefs
+            .prefs()
             .recent_sessions
             .iter()
             .enumerate()
@@ -2954,7 +2954,7 @@ mod tests {
 
     fn pref(cx: &mut TestAppContext, rig: &Rig) -> (Option<bool>, String, String, String) {
         rig.app.read_with(cx, |app, cx| {
-            let p = &app.store.read(cx).prefs;
+            let p = &app.store.read(cx).prefs();
             (
                 p.dark,
                 p.theme_dark.clone(),
@@ -3773,7 +3773,7 @@ mod tests {
         let rig = rig(cx, Page::Start, None, |store| {
             store.runtime_mut_for_test("test-agent").catalog.sessions =
                 vec![summary("a", "First", "querymt", "2026-01-01")];
-            store.configs.push(crate::store::AgentConfig {
+            store.configs_mut().push(crate::store::AgentConfig {
                 id: "second".into(),
                 name: "Second agent".into(),
                 endpoint: crate::store::Endpoint::Process {
@@ -3846,7 +3846,7 @@ mod tests {
                 summary("c", "Gamma", "w", "2026-01-02"),
                 summary("d", "Delta", "w", "2026-01-01"),
             ];
-            store.prefs.recent_sessions = vec![
+            store.prefs_mut().recent_sessions = vec![
                 ("test-agent".into(), "c".into()),
                 ("test-agent".into(), "d".into()),
             ];

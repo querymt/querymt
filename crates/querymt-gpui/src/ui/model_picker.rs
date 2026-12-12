@@ -854,7 +854,7 @@ impl ModelPicker {
         match &self.target {
             Some(Target::Session(session)) => store.session_model_key(&session.read(cx).view),
             Some(Target::Launch { mode, .. }) => {
-                let mode = mode.as_deref().unwrap_or_else(|| store.prefs.mode());
+                let mode = mode.as_deref().unwrap_or_else(|| store.prefs().mode());
                 store.launch_model(agent, mode).map(Model::key)
             }
             None => None,
@@ -1608,7 +1608,7 @@ impl ModelPicker {
             }
             Target::Launch { .. } if self.launch_reasoning => Some(ReasoningControl {
                 config_id: None,
-                current: self.store.read(cx).prefs.reasoning().to_string(),
+                current: self.store.read(cx).prefs().reasoning().to_string(),
                 choices: LAUNCH_REASONING
                     .iter()
                     .map(|(v, l, _)| (v.to_string(), l.to_string()))
@@ -2119,7 +2119,7 @@ mod tests {
     #[gpui_kit::test]
     fn picker_opens_on_the_current_model(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, |s| {
-            s.prefs
+            s.prefs_mut()
                 .launch_models
                 .insert("test-agent".into(), "openai/gpt-5-mini".into());
         });
@@ -2192,7 +2192,7 @@ mod tests {
     #[gpui_kit::test]
     fn search_highlights_the_first_result(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, |s| {
-            s.prefs
+            s.prefs_mut()
                 .launch_models
                 .insert("test-agent".into(), "openai/gpt-5-mini".into());
         });
@@ -2206,7 +2206,7 @@ mod tests {
     #[gpui_kit::test]
     fn down_skips_headings_and_wraps(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, |s| {
-            s.prefs
+            s.prefs_mut()
                 .launch_models
                 .insert("test-agent".into(), "anthropic/claude-sonnet-4-5".into());
         });
@@ -2333,7 +2333,7 @@ mod tests {
         let set_recent = |cx: &mut TestAppContext, count| {
             cx.update_window(rig.handle, |_, window, cx| {
                 store.update(cx, |s, cx| {
-                    s.prefs
+                    s.prefs_mut()
                         .recent_models
                         .insert("test-agent".into(), recent[..count].to_vec());
                     cx.notify();
@@ -2381,7 +2381,7 @@ mod tests {
                 .by_provider
                 .insert("anthropic".into(), AccountEntry::Ok(account));
             store
-                .prefs
+                .prefs_mut()
                 .recent_models
                 .insert("test-agent".into(), vec![FIRST.into()]);
         });
@@ -2397,7 +2397,7 @@ mod tests {
             let store = rig.app.read(cx).store.clone();
             store.update(cx, |store, cx| {
                 store
-                    .prefs
+                    .prefs_mut()
                     .recent_models
                     .insert("test-agent".into(), vec![FIRST.into(), SECOND.into()]);
                 cx.notify();
@@ -2634,7 +2634,9 @@ mod tests {
     /// model-picker / Enter on the Start page: the pick is the launch mode's model.
     #[gpui_kit::test]
     fn enter_on_the_start_page(cx: &mut TestAppContext) {
-        let rig = rig(cx, 0, Page::Start, |s| s.prefs.launch_mode = "plan".into());
+        let rig = rig(cx, 0, Page::Start, |s| {
+            s.prefs_mut().launch_mode = "plan".into()
+        });
         search(cx, &rig, "sonnet");
         keys(cx, &rig, "enter");
         rig.app.read_with(cx, |app, cx| {
@@ -2642,12 +2644,12 @@ mod tests {
             let model = store.launch_model("test-agent", "plan").unwrap();
             assert_eq!(model.id, "anthropic/claude-sonnet-4-5");
             assert_eq!(
-                store.prefs.mode_picks["test-agent"]["plan"],
+                store.prefs().mode_picks["test-agent"]["plan"],
                 "anthropic/claude-sonnet-4-5"
             );
-            assert!(!store.prefs.mode_picks["test-agent"].contains_key("build"));
+            assert!(!store.prefs().mode_picks["test-agent"].contains_key("build"));
             assert_eq!(
-                store.prefs.recent_models["test-agent"][0],
+                store.prefs().recent_models["test-agent"][0],
                 "anthropic/claude-sonnet-4-5"
             );
         });
@@ -2793,7 +2795,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_current_model_is_in_view_when_the_picker_opens(cx: &mut TestAppContext) {
         let rig = rig(cx, 30, Page::Start, |s| {
-            s.prefs
+            s.prefs_mut()
                 .launch_models
                 .insert("test-agent".into(), "bulk/m25".into());
         });
@@ -3375,7 +3377,7 @@ mod tests {
         rig.app.read_with(cx, |app, cx| {
             app.store
                 .read(cx)
-                .prefs
+                .prefs()
                 .launch_models
                 .get("test-agent")
                 .cloned()
@@ -3523,7 +3525,7 @@ mod tests {
                     recipe_entry("qwen4", "Qwen4 35B · 24 GB", "ready", "yes", json!({})),
                     cached,
                 ])(store);
-                store.prefs.recent_models.insert(
+                store.prefs_mut().recent_models.insert(
                     "test-agent".into(),
                     vec!["llama_cpp/hf:o/r:m.gguf".into(), O3.into()],
                 );
@@ -4190,7 +4192,7 @@ mod tests {
             assert!(!is_open(cx, &rig));
             let chosen = rig.app.read_with(cx, |app, cx| {
                 let s = app.store.read(cx);
-                s.launch_model("test-agent", s.prefs.mode())
+                s.launch_model("test-agent", s.prefs().mode())
                     .map(|m| m.id.clone())
             });
             assert_eq!(chosen.as_deref(), Some(QWEN));
@@ -4251,7 +4253,7 @@ mod tests {
             );
             let chosen = rig.app.read_with(cx, |app, cx| {
                 let s = app.store.read(cx);
-                s.launch_model("test-agent", s.prefs.mode())
+                s.launch_model("test-agent", s.prefs().mode())
                     .map(|m| m.id.clone())
             });
             assert_eq!(chosen.as_deref(), Some(GEMMA));

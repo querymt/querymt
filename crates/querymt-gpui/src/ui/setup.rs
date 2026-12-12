@@ -88,7 +88,8 @@ impl QmtApp {
     /// on its own server) needs no Agent step.
     fn setup_steps(&self, cx: &App) -> Vec<Step> {
         let store = self.store.read(cx);
-        let embedded = !store.configs.is_empty() && store.configs.iter().all(|c| c.host_managed);
+        let embedded =
+            !store.configs().is_empty() && store.configs().iter().all(|c| c.host_managed);
         [
             Step::Welcome,
             Step::UsageData,
@@ -1016,7 +1017,7 @@ mod tests {
             let app = app.read(cx);
             assert_eq!(app.page, Page::Start);
             let store = app.store.read(cx);
-            assert!(!store.first_run && store.prefs.onboarding.done());
+            assert!(!store.first_run && store.prefs().onboarding.done());
         });
     }
 
@@ -1179,7 +1180,7 @@ mod tests {
             let launch = app
                 .store
                 .read(cx)
-                .prefs
+                .prefs()
                 .launch_models
                 .get("test-agent")
                 .cloned();
@@ -1280,7 +1281,9 @@ mod tests {
     fn host_managed(cx: &mut gpui_kit::TestAppContext, app: &gpui_kit::Entity<QmtApp>) {
         cx.update(|cx| {
             app.read(cx).store.clone().update(cx, |s, _| {
-                s.configs.iter_mut().for_each(|c| c.host_managed = true)
+                s.configs_mut()
+                    .iter_mut()
+                    .for_each(|c| c.host_managed = true)
             })
         })
     }
@@ -1360,7 +1363,7 @@ mod tests {
     }
 
     fn choice(cx: &mut gpui_kit::TestAppContext, app: &gpui_kit::Entity<QmtApp>) -> Option<bool> {
-        cx.update(|cx| app.read(cx).store.read(cx).prefs.telemetry)
+        cx.update(|cx| app.read(cx).store.read(cx).prefs().telemetry)
     }
 
     #[gpui_kit::test]
@@ -1476,7 +1479,7 @@ mod tests {
     #[gpui_kit::test]
     fn settings_hides_the_details_behind_the_info_icon(cx: &mut gpui_kit::TestAppContext) {
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.telemetry = Some(true);
+        store.prefs_mut().telemetry = Some(true);
         let (handle, app) = open(cx, 2400., store);
         cx.update(|cx| {
             app.update(cx, |app, cx| {
@@ -1511,7 +1514,7 @@ mod tests {
             return;
         }
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.telemetry = Some(false);
+        store.prefs_mut().telemetry = Some(false);
         store.use_local_agent_for_test(false);
         let (handle, app) = open(cx, 2400., store);
         cx.update(|cx| {

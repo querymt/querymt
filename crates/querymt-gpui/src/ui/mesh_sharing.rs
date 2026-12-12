@@ -1113,8 +1113,8 @@ impl QmtApp {
             .as_ref()
             .and_then(|m| m.hostname.as_deref())
             .unwrap_or("this machine");
-        let show_remote = store.prefs.show_remote_sessions;
-        let included = store.prefs.remote_session_peers.contains(&peer_id);
+        let show_remote = store.prefs().show_remote_sessions;
+        let included = store.prefs().remote_session_peers.contains(&peer_id);
         let (divider, surface) = kit::subtle(&p);
 
         let sessions_label = "Their sessions in your list".to_string();
@@ -4203,7 +4203,7 @@ mod tests {
                 .read(cx)
                 .store
                 .read(cx)
-                .prefs
+                .prefs()
                 .remote_session_peers
                 .contains(&"peer-a-id".to_string())
         });
@@ -4230,7 +4230,7 @@ mod tests {
                 .read(cx)
                 .store
                 .read(cx)
-                .prefs
+                .prefs()
                 .remote_session_peers
                 .is_empty()
         });

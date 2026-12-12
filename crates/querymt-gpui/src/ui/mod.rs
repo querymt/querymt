@@ -429,7 +429,7 @@ impl QmtApp {
         reason = "split pending: restructure-gpui-large-modules"
     )]
     pub fn new(store: Entity<AgentsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cwd_value = store.read(cx).prefs.cwd.clone();
+        let cwd_value = store.read(cx).prefs().cwd.clone();
         let cwd = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("/path/on/the/agent/machine")
@@ -482,7 +482,7 @@ impl QmtApp {
             }),
             // Follow the OS light/dark switch when the theme is set to System.
             cx.observe_window_appearance(window, |this, window, cx| {
-                if this.store.read(cx).prefs.dark.is_none() {
+                if this.store.read(cx).prefs().dark.is_none() {
                     this.apply_theme(window, cx);
                 }
             }),
@@ -811,7 +811,7 @@ impl QmtApp {
     /// shows the chosen dark or light theme of it.
     fn apply_theme_for(&mut self, system_dark: bool, cx: &mut Context<Self>) {
         // Copy out what is needed: this runs on every picker click.
-        let prefs = &self.store.read(cx).prefs;
+        let prefs = &self.store.read(cx).prefs();
         let dark = prefs.dark.unwrap_or(system_dark);
         let appearance = prefs.appearance(dark);
         let fonts = prefs.fonts();
@@ -970,7 +970,7 @@ impl QmtApp {
                 .bg(p.warn)
                 .tooltip(move |window, cx| kit::wrap_tip(t.clone()).build(window, cx))
         };
-        if store.prefs.sidebar_collapsed {
+        if store.prefs().sidebar_collapsed {
             let badge = match page {
                 Page::Inbox => Some((store.pending_request_count(), p.accent)),
                 Page::Agents => Some((store.connected_ids().len(), p.success)),
@@ -1163,7 +1163,7 @@ impl QmtApp {
     /// Width the sidebar (or the collapsed rail) takes from the window's left
     /// edge, including the hairline after the full sidebar.
     pub(super) fn sidebar_width(&self, cx: &App) -> Pixels {
-        if self.store.read(cx).prefs.sidebar_collapsed {
+        if self.store.read(cx).prefs().sidebar_collapsed {
             px(RAIL_W)
         } else {
             px(SIDEBAR_W + 1.)
@@ -1174,7 +1174,7 @@ impl QmtApp {
         // The right-click menu floats over everything; it lives here so it
         // shows on every page.
         let menu = self.render_side_menu(cx);
-        let bar = if self.store.read(cx).prefs.sidebar_collapsed {
+        let bar = if self.store.read(cx).prefs().sidebar_collapsed {
             self.render_sidebar_rail(window, cx)
         } else {
             self.render_sidebar_full(window, cx)
@@ -1200,7 +1200,7 @@ impl QmtApp {
         let catalog_loading = self.catalog_loading(cx);
         let store = self.store.read(cx);
         let connected = store.connected_ids();
-        let total = store.configs.len();
+        let total = store.configs().len();
         let peers = connected
             .iter()
             .filter_map(|id| store.runtime(id)?.mesh_state.mesh.as_ref().map(|m| m.peers))
@@ -1387,7 +1387,7 @@ fn initial_details(store: &Entity<AgentsStore>, cx: &App) -> Option<String> {
     #[cfg(not(target_family = "wasm"))]
     let details = std::env::var("QMT_DETAILS").is_ok();
     details
-        .then(|| store.read(cx).configs.first().map(|c| c.id.clone()))
+        .then(|| store.read(cx).configs().first().map(|c| c.id.clone()))
         .flatten()
 }
 
@@ -1477,7 +1477,7 @@ impl Render for QmtApp {
         self.on_shortcuts(root, cx)
             // First child: its capture listener must precede every scroll container's.
             .child({
-                let prefs = &self.store.read(cx).prefs;
+                let prefs = &self.store.read(cx).prefs();
                 let or = |v: &str, default: &'static str| {
                     if v.is_empty() {
                         default.to_string()

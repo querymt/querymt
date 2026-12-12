@@ -166,9 +166,9 @@ pub(crate) enum StoreEvent {
 impl EventEmitter<StoreEvent> for AgentsStore {}
 
 pub struct AgentsStore {
-    pub configs: Vec<AgentConfig>,
-    pub prefs: Prefs,
-    pub launch: LaunchState,
+    configs: Vec<AgentConfig>,
+    prefs: Prefs,
+    launch: LaunchState,
     /// Saved MCP servers and what is attached to each session.
     pub(crate) mcp: mcp_servers::McpServers,
     /// The attach flows and cached tool inventories of open sessions.
@@ -176,7 +176,7 @@ pub struct AgentsStore {
     /// The sessions open in the app (design D1).
     open_sessions: OpenSessions,
     /// Permission and input requests waiting for the user (the Inbox).
-    pub requests: Requests,
+    requests: Requests,
     runtime: HashMap<String, AgentRuntime>,
     /// This start is a fresh install (or follows Reset app data), and setup
     /// was not finished or skipped yet.
@@ -210,6 +210,38 @@ pub struct AgentsStore {
 impl AgentsStore {
     pub fn save(&self) {
         save_persisted(&self.persisted());
+    }
+
+    // ---- state --------------------------------------------------------------
+    // Read through these. Everything outside `store` changes the state through
+    // the setters (`update_prefs`, `set_*`, `add_config`, …), which save and
+    // notify; only tests and the film harness set it directly (design D9).
+
+    pub fn prefs(&self) -> &Prefs {
+        &self.prefs
+    }
+
+    pub fn configs(&self) -> &Vec<AgentConfig> {
+        &self.configs
+    }
+
+    /// The start page's choices and the progress of a launch.
+    pub fn launch_state(&self) -> &LaunchState {
+        &self.launch
+    }
+
+    pub fn requests(&self) -> &Requests {
+        &self.requests
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prefs_mut(&mut self) -> &mut Prefs {
+        &mut self.prefs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn configs_mut(&mut self) -> &mut Vec<AgentConfig> {
+        &mut self.configs
     }
 
     // ---- queries ------------------------------------------------------------

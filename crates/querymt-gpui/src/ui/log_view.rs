@@ -1392,7 +1392,7 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.developer_mode = true;
+        store.prefs_mut().developer_mode = true;
         let (rpc, _requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
         rt.connection.wire.set_enabled(true);
@@ -1546,7 +1546,7 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.developer_mode = true;
+        store.prefs_mut().developer_mode = true;
         let (rpc, _requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
         rt.connection.wire.set_enabled(true);

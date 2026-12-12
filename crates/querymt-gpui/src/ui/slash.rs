@@ -369,7 +369,7 @@ impl SessionPane {
             let send = if this.density.is_compact() {
                 crate::store::SendShortcut::Enter
             } else {
-                this.store.read(cx).prefs.send_shortcut
+                this.store.read(cx).prefs().send_shortcut
             };
             if send.submits(a.shift, a.secondary) && this.slash_complete_highlighted(window, cx) {
                 cx.stop_propagation();

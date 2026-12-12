@@ -96,6 +96,113 @@ pub fn reference_edits(
     Ok((edits, left.into_iter().collect()))
 }
 
+/// Accesses of fields of `owner` outside `skip_prefix`, to be replaced by a
+/// getter call: file -> offset -> (length of the field name, replacement).
+pub fn accessor_edits(
+    crate_dir: &Path,
+    owner: &str,
+    map: &[(String, String)],
+    skip_prefix: &str,
+    indexes: &[&Index],
+) -> Result<(BTreeMap<String, BTreeMap<usize, (usize, String)>>, Vec<String>)> {
+    let mut edits: BTreeMap<String, BTreeMap<usize, (usize, String)>> = BTreeMap::new();
+    let mut left: BTreeSet<String> = BTreeSet::new();
+    let mut texts: BTreeMap<String, String> = BTreeMap::new();
+    for index in indexes {
+        for doc in &index.documents {
+            if doc.relative_path.starts_with(skip_prefix) {
+                continue;
+            }
+            for occ in &doc.occurrences {
+                if is_definition(occ) {
+                    continue;
+                }
+                let Some(desc) = descriptor(&occ.symbol) else { continue };
+                let Some(field) = desc.strip_prefix(owner).and_then(|f| f.strip_suffix('.')) else { continue };
+                let Some((_, replacement)) = map.iter().find(|(f, _)| f == field) else { continue };
+                let Some(at) = span(occ) else { continue };
+                if !texts.contains_key(&doc.relative_path) {
+                    let text = std::fs::read_to_string(crate_dir.join(&doc.relative_path))
+                        .with_context(|| doc.relative_path.clone())?;
+                    texts.insert(doc.relative_path.clone(), text);
+                }
+                let text = &texts[&doc.relative_path];
+                let line_start = text.split_inclusive('\n').take(at.start.0 as usize).map(str::len).sum::<usize>();
+                let offset = line_start + at.start.1 as usize;
+                let name_ok = text.get(offset..offset + field.len()) == Some(field);
+                let before = text[..offset].trim_end();
+                if name_ok && before.ends_with('.') && !before.ends_with("..") {
+                    edits
+                        .entry(doc.relative_path.clone())
+                        .or_default()
+                        .insert(offset, (field.len(), replacement.clone()));
+                } else {
+                    left.insert(format!("{}:{}:{} {field}", doc.relative_path, at.start.0 + 1, at.start.1 + 1));
+                }
+            }
+        }
+    }
+    Ok((edits, left.into_iter().collect()))
+}
+
+/// Apply replacements (offset -> (length, text)), last first.
+pub fn apply_replacements(text: &str, edits: &BTreeMap<usize, (usize, String)>) -> String {
+    let mut out = text.to_string();
+    for (offset, (len, replacement)) in edits.iter().rev() {
+        out.replace_range(*offset..*offset + *len, replacement);
+    }
+    out
+}
+
+/// Where the compiler says a shared getter is written through, swap it for
+/// its `_mut` variant (`getters`: `prefs` for `.prefs()`). Returns the number
+/// of swaps; stops when a round finds none to make.
+pub fn fix_mutable(root: &Path, getters: &[&str], max_rounds: usize) -> Result<usize> {
+    use std::process::{Command, Stdio};
+    let mut swaps = 0;
+    for _ in 0..max_rounds {
+        let out = Command::new("cargo")
+            .args(["check", "-p", "querymt-gpui", "--all-targets", "--message-format=json"])
+            .current_dir(root)
+            .stderr(Stdio::null())
+            .output()?;
+        let mut by_file: BTreeMap<String, BTreeMap<usize, (usize, String)>> = BTreeMap::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+            let msg = &v["message"];
+            if v["reason"] != "compiler-message" || !matches!(msg["code"]["code"].as_str(), Some("E0594" | "E0596")) {
+                continue;
+            }
+            let Some(span) = msg["spans"].as_array().and_then(|s| s.iter().find(|s| s["is_primary"] == true)) else {
+                continue;
+            };
+            let file = span["file_name"].as_str().unwrap_or_default().to_string();
+            let (start, end) = (span["byte_start"].as_u64().unwrap_or(0) as usize, span["byte_end"].as_u64().unwrap_or(0) as usize);
+            let text = std::fs::read_to_string(root.join(&file)).with_context(|| file.clone())?;
+            let Some(snippet) = text.get(start..end) else { continue };
+            for getter in getters {
+                let call = format!(".{getter}()");
+                for (i, _) in snippet.match_indices(&call) {
+                    by_file
+                        .entry(file.clone())
+                        .or_default()
+                        .insert(start + i + 1, (getter.len(), format!("{getter}_mut")));
+                }
+            }
+        }
+        if by_file.is_empty() {
+            return Ok(swaps);
+        }
+        for (file, edits) in &by_file {
+            let path = root.join(file);
+            let text = std::fs::read_to_string(&path)?;
+            std::fs::write(&path, apply_replacements(&text, edits))?;
+            swaps += edits.len();
+        }
+    }
+    bail!("write errors remain after {max_rounds} rounds")
+}
+
 /// Apply insertions (offset -> text), last first.
 pub fn apply(text: &str, inserts: &BTreeMap<usize, String>) -> String {
     let mut out = text.to_string();
@@ -200,6 +307,17 @@ mod tests {
     fn a_missing_field_is_refused() {
         let source = "pub struct Rt {\n    pub rpc: u8,\n}\n";
         assert!(rewrite_struct(source, &groups()).is_err());
+    }
+
+    #[test]
+    fn replacements_apply_back_to_front() {
+        let mut edits = BTreeMap::new();
+        edits.insert(2, (5, "prefs()".to_string()));
+        edits.insert(16, (6, "launch_state()".to_string()));
+        assert_eq!(
+            apply_replacements("s.prefs.cwd = s.launch.x", &edits),
+            "s.prefs().cwd = s.launch_state().x"
+        );
     }
 
     #[test]

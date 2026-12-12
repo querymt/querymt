@@ -534,7 +534,7 @@ impl QmtApp {
     }
 
     fn settings_general(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let prefs = self.store.read(cx).prefs.clone();
+        let prefs = self.store.read(cx).prefs().clone();
 
         let sidebar = settings_card(p)
             .child(simple_row(
@@ -785,7 +785,7 @@ impl QmtApp {
     pub(super) fn appearance_controls(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         // Copy out `Copy` values: this runs on every render.
         let (mode, dark_theme, light_theme, accent) = {
-            let prefs = &self.store.read(cx).prefs;
+            let prefs = &self.store.read(cx).prefs();
             (
                 prefs.dark,
                 prefs.theme_id(true),
@@ -1061,7 +1061,7 @@ impl QmtApp {
     }
 
     fn settings_appearance(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let prefs = self.store.read(cx).prefs.clone();
+        let prefs = self.store.read(cx).prefs().clone();
         let text_card = self.text_card(p, cx);
         let motion_card = settings_card(p).child(simple_row(
                 "Fade in streamed text",
@@ -1184,7 +1184,7 @@ impl QmtApp {
     fn settings_keys(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mac = cx.platform_info().is_mac();
         let m: &'static str = if mac { "Cmd" } else { "Ctrl" };
-        let send = self.store.read(cx).prefs.send_shortcut;
+        let send = self.store.read(cx).prefs().send_shortcut;
         let send_keys: Vec<&'static str> = match send {
             SendShortcut::Enter => vec!["Enter"],
             SendShortcut::ShiftEnter => vec!["Shift", "Enter"],
@@ -2486,7 +2486,7 @@ mod tests {
             host.update(cx, |host, _| {
                 host.set_hotkey_for_test(Hotkey::Unavailable("no GlobalShortcuts portal".into()))
             });
-            store.update(cx, |s, _| s.prefs.quick.enabled = true);
+            store.update(cx, |s, _| s.prefs_mut().quick.enabled = true);
             window
         });
         cx.update_window(handle, |_, window, cx| {
@@ -2584,7 +2584,7 @@ mod tests {
             .debug_bounds("sw-developer")
             .expect("Developer mode switch");
         vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
-        assert!(store.read_with(cx, |s, _| s.prefs.developer_mode));
+        assert!(store.read_with(cx, |s, _| s.prefs().developer_mode));
     }
 
     #[gpui_kit::test]
@@ -2692,7 +2692,7 @@ mod tests {
             crate::theme::apply(Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        prefs(&mut store.prefs);
+        prefs(store.prefs_mut());
         let (handle, app, store) = cx.update(|cx| {
             let store = cx.new(|_| store);
             let (handle, app) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
@@ -2807,7 +2807,7 @@ mod tests {
         click(cx, handle, "theme-option-tokyo-night");
         let tokyo = theme("tokyo-night", true);
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.theme_dark.clone()),
+            store.read_with(cx, |s, _| s.prefs().theme_dark.clone()),
             "tokyo-night"
         );
         let bg = shown_bg(cx);
@@ -2844,7 +2844,7 @@ mod tests {
         );
         click(cx, handle, "theme-option-solarized-light");
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.theme_light.clone()),
+            store.read_with(cx, |s, _| s.prefs().theme_light.clone()),
             "solarized-light"
         );
         assert_eq!(cx.update(|cx| *crate::theme::palette(cx)), before);
@@ -2864,7 +2864,7 @@ mod tests {
                 assert!(bounds(cx, handle, &format!("theme-selected-{}", id.key())).is_none());
             }
             assert_eq!(
-                store.read_with(cx, |s, _| s.prefs.theme_dark.clone()),
+                store.read_with(cx, |s, _| s.prefs().theme_dark.clone()),
                 saved
             );
         }
@@ -2900,14 +2900,14 @@ mod tests {
     #[gpui_kit::test]
     fn theme_swatch_is_selected_by_default(cx: &mut TestAppContext) {
         let (handle, _, store) = appearance_page(cx, |_| {});
-        let prefs = store.read_with(cx, |s, _| s.prefs.clone());
+        let prefs = store.read_with(cx, |s, _| s.prefs().clone());
         assert_eq!(prefs.accent_choice(), Accent::Theme);
         assert!(bounds(cx, handle, "accent-theme").is_some());
         // Orange is a preset like any other: not selected until picked.
         assert_ne!(prefs.accent_choice(), Accent::Preset(Preset::ORANGE));
         click(cx, handle, "accent-orange");
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.accent_choice()),
+            store.read_with(cx, |s, _| s.prefs().accent_choice()),
             Accent::Preset(Preset::ORANGE)
         );
     }
@@ -2937,7 +2937,7 @@ mod tests {
         let accent = |cx: &mut TestAppContext| cx.update(|cx| crate::theme::palette(cx).accent);
         assert_ne!(accent(cx), tokyo.accent());
         click(cx, handle, "accent-theme");
-        assert_eq!(store.read_with(cx, |s, _| s.prefs.accent.clone()), "");
+        assert_eq!(store.read_with(cx, |s, _| s.prefs().accent.clone()), "");
         assert_eq!(accent(cx), tokyo.accent());
     }
 

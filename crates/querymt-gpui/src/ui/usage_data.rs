@@ -43,7 +43,7 @@ impl QmtApp {
     ) -> Div {
         let store = self.store.read(cx);
         let locked = store.telemetry_locked();
-        let undecided = store.prefs.telemetry.is_none();
+        let undecided = store.prefs().telemetry.is_none();
         let on = if locked {
             false
         } else if in_setup && undecided {

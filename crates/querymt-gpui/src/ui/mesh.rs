@@ -373,7 +373,7 @@ impl QmtApp {
                 .into_any_element()
         }));
         let remote_switch = kit::switch("mesh-show-remote")
-            .checked(store.prefs.show_remote_sessions)
+            .checked(store.prefs().show_remote_sessions)
             .small()
             .label("Show remote sessions")
             .on_click(cx.listener(|this, v: &bool, _, cx| {
@@ -1109,7 +1109,7 @@ mod tests {
             let store = cx.new(|_| {
                 let mut store = schedule_ui_fixture();
                 store.mesh_switch = MeshSwitch::new(true);
-                store.configs[0].endpoint = Endpoint::Process { command };
+                store.configs_mut()[0].endpoint = Endpoint::Process { command };
                 store
                     .runtime_mut_for_test("test-agent")
                     .connection
@@ -1130,7 +1130,7 @@ mod tests {
     }
 
     fn command_of(cx: &TestAppContext, store: &Entity<AgentsStore>) -> String {
-        store.read_with(cx, |s, _| match &s.configs[0].endpoint {
+        store.read_with(cx, |s, _| match &s.configs()[0].endpoint {
             Endpoint::Process { command } => command.clone(),
             other => panic!("a process agent, not {other:?}"),
         })
@@ -1228,7 +1228,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.store.update(cx, |s, _| {
-                    s.configs[0].endpoint = Endpoint::WebSocket {
+                    s.configs_mut()[0].endpoint = Endpoint::WebSocket {
                         address: "127.0.0.1:42069".into(),
                         secure: false,
                     };

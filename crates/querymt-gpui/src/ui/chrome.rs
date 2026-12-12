@@ -118,7 +118,7 @@ impl QmtApp {
                     .and_then(|id| store.config(&id).map(|c| c.name.clone()));
                 let model = store.primary_agent().and_then(|id| {
                     store
-                        .launch_model(&id, store.prefs.mode())
+                        .launch_model(&id, store.prefs().mode())
                         .map(|m| m.label.clone())
                 });
                 let mut out = vec![

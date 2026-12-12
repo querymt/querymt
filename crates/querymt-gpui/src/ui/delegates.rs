@@ -1116,7 +1116,7 @@ mod tests {
         // the first provider group, `o3` being listed once.
         let snapshot = |cx: &mut gpui_kit::TestAppContext| {
             app.read_with(cx, |app, cx| {
-                let prefs = &app.store.read(cx).prefs;
+                let prefs = &app.store.read(cx).prefs();
                 (prefs.mode_picks.clone(), prefs.recent_models.clone())
             })
         };

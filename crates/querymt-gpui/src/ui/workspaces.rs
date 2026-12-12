@@ -118,14 +118,14 @@ fn rows(store: &AgentsStore) -> (Vec<Row>, Vec<Row>) {
         }
     };
     let saved: Vec<Row> = store
-        .prefs
+        .prefs()
         .workspaces
         .iter()
         .map(|p| row(p, true))
         .collect();
     let mut recent: Vec<Row> = usage
         .keys()
-        .filter(|p| !store.prefs.workspaces.contains(p))
+        .filter(|p| !store.prefs().workspaces.contains(p))
         .map(|p| row(p, false))
         .collect();
     recent.sort_by(|a, b| {
@@ -605,7 +605,7 @@ mod tests {
                 assert!(!app.save_workspace("/no/such/folder/for/qmt", cx));
                 assert!(app.save_workspace(&format!("{dir}/"), cx));
                 assert_eq!(
-                    app.store.read(cx).prefs.workspaces,
+                    app.store.read(cx).prefs().workspaces,
                     std::slice::from_ref(&dir)
                 );
             });
@@ -616,7 +616,7 @@ mod tests {
                 assert_eq!(app.page, Page::Start);
                 assert_eq!(app.cwd.read(cx).value().as_ref(), dir.as_str());
                 app.store.update(cx, |s, cx| s.remove_workspace(&dir, cx));
-                assert!(app.store.read(cx).prefs.workspaces.is_empty());
+                assert!(app.store.read(cx).prefs().workspaces.is_empty());
             });
         })
         .unwrap();

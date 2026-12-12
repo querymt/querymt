@@ -5793,7 +5793,7 @@ impl SessionPane {
                 (
                     !busy && store.can_create_worktree(&skey, cx),
                     !busy && store.can_handoff_worktree(&skey, cx),
-                    store.prefs.developer_mode,
+                    store.prefs().developer_mode,
                 )
             };
             let (debug_agent, debug_session) = (agent_id.clone(), session_id.clone());
@@ -6311,7 +6311,7 @@ impl SessionPane {
                 let send = if this.density.is_compact() {
                     crate::store::SendShortcut::Enter
                 } else {
-                    this.store.read(cx).prefs.send_shortcut
+                    this.store.read(cx).prefs().send_shortcut
                 };
                 if this.density.is_compact() && a.secondary {
                     // Cmd/Ctrl+Enter hands the session to the main window.
@@ -6638,7 +6638,7 @@ impl SessionPane {
             reverted_from,
             agent_id: view.agent_id.clone(),
             delegations: view.delegations.clone(),
-            stream_fade: store.prefs.stream_fade.unwrap_or(true),
+            stream_fade: store.prefs().stream_fade.unwrap_or(true),
             md: self.transcript.md.clone(),
             references: Some(md::ReferenceLinks {
                 store: self.store.downgrade(),
@@ -6646,7 +6646,7 @@ impl SessionPane {
                 session: skey,
             }),
             tool_content: open.supports_tool_content(),
-            developer: store.prefs.developer_mode,
+            developer: store.prefs().developer_mode,
             rem: window.rem_size(),
             sans: kit::sans_family(cx),
             mono: kit::mono_family(cx),

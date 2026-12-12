@@ -103,8 +103,8 @@ impl QmtApp {
             ));
         }
         let channel = store.shown_update_channel();
-        let auto = store.prefs.updates.auto_check;
-        let last_check = store.prefs.updates.last_check;
+        let auto = store.prefs().updates.auto_check;
+        let last_check = store.prefs().updates.last_check;
         let checking = store.updates.checking();
         let busy = store.update_busy();
         let state = store.updates.state.clone();
@@ -431,7 +431,7 @@ mod tests {
         let nightly = vcx.debug_bounds("update-channel-nightly").expect("channel");
         vcx.simulate_click(nightly.center(), gpui_kit::Modifiers::none());
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.updates.channel),
+            store.read_with(cx, |s, _| s.prefs().updates.channel),
             Some(Channel::Nightly)
         );
     }

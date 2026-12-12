@@ -155,14 +155,14 @@ impl QmtApp {
     fn profile_choices(&self, cx: &App) -> Option<Choices> {
         let store = self.store.read(cx);
         let agent = store.primary_agent()?;
-        if let Some(peer) = store.launch.target.clone() {
+        if let Some(peer) = store.launch_state().target.clone() {
             let profiles = store
                 .peer_profiles(&agent, &peer)
                 .map(|p| p.profiles.as_slice())
                 .unwrap_or_default();
             return Some(Choices {
                 selected: store
-                    .launch
+                    .launch_state()
                     .remote_profile
                     .clone()
                     .unwrap_or_else(|| OWNER_DEFAULT_PROFILE.into()),
@@ -207,7 +207,7 @@ impl QmtApp {
             .collect();
         Some(Choices {
             selected: store
-                .launch
+                .launch_state()
                 .target
                 .clone()
                 .unwrap_or_else(|| LOCAL_TARGET.into()),
@@ -221,7 +221,7 @@ impl QmtApp {
     pub(super) fn peer_profiles_note(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
         let store = self.store.read(cx);
         let agent = store.primary_agent()?;
-        let peer = store.launch.target.clone()?;
+        let peer = store.launch_state().target.clone()?;
         let state = store.peer_profiles(&agent, &peer)?;
         if state.loading {
             return Some(

@@ -36,7 +36,7 @@ const EMBEDDED_AGENT: &str = "qmtcode-embedded";
 
 /// The agent id as a session URL names it.
 pub(crate) fn url_agent(store: &crate::store::AgentsStore, id: &str) -> String {
-    if store.configs.iter().any(|c| c.id == id && c.host_managed) {
+    if store.configs().iter().any(|c| c.id == id && c.host_managed) {
         EMBEDDED_AGENT.into()
     } else {
         id.into()
@@ -46,7 +46,7 @@ pub(crate) fn url_agent(store: &crate::store::AgentsStore, id: &str) -> String {
 /// The agent id a session URL's agent stands for.
 pub(crate) fn agent_of_url(store: &crate::store::AgentsStore, agent: &str) -> String {
     if agent == EMBEDDED_AGENT
-        && let Some(c) = store.configs.iter().find(|c| c.host_managed)
+        && let Some(c) = store.configs().iter().find(|c| c.host_managed)
     {
         return c.id.clone();
     }

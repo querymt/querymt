@@ -267,7 +267,7 @@ impl QuickHost {
     /// Make the app match the quick panel settings: the shortcut and the
     /// quit mode follow `enabled`, and a changed shortcut is registered.
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.store.read(cx).prefs.quick.clone();
+        let wanted = self.store.read(cx).prefs().quick.clone();
         if self.applied.as_ref() == Some(&wanted) {
             return;
         }

@@ -128,9 +128,9 @@ impl QmtApp {
     pub(super) fn render_agents(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
         let store = self.store.read(cx);
-        let configs = store.configs.clone();
+        let configs = store.configs().clone();
         let connected = store.connected_ids().len();
-        let refreshing = store.configs.iter().any(|c| {
+        let refreshing = store.configs().iter().any(|c| {
             store.state(&c.id) == ConnState::Connecting
                 || store.runtime(&c.id).is_some_and(|r| r.connection.busy)
         });
@@ -479,7 +479,7 @@ impl QmtApp {
             let (id, config) = (c.id.clone(), c.clone());
             let host_managed = c.host_managed;
             let auto_on = c.auto_start;
-            let developer = self.store.read(cx).prefs.developer_mode;
+            let developer = self.store.read(cx).prefs().developer_mode;
             kit::icon_button(
                 kit::keyed("agent-menu", c.id.clone()),
                 IconName::Ellipsis,
@@ -1352,7 +1352,7 @@ impl QmtApp {
                         }
                         let open_id = c.id.clone();
                         let events_id = c.id;
-                        let developer = self.store.read(cx).prefs.developer_mode;
+                        let developer = self.store.read(cx).prefs().developer_mode;
                         h_flex()
                             .gap_3()
                             .child(

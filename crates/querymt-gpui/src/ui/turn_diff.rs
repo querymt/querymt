@@ -104,7 +104,7 @@ impl SessionPane {
 
     /// The layout of every diff: remembered, else unified.
     pub(super) fn diff_layout(&self, cx: &App) -> DiffLayout {
-        self.store.read(cx).prefs.diff_layout.unwrap_or_default()
+        self.store.read(cx).prefs().diff_layout.unwrap_or_default()
     }
 
     /// Panel width: dragged, remembered, or the default share, clamped so
@@ -115,7 +115,7 @@ impl SessionPane {
         let max = (page - MIN_CHAT_W - SEPARATOR_W).max(MIN_W);
         self.turn_diff
             .live_width
-            .or(self.store.read(cx).prefs.turn_diff_width)
+            .or(self.store.read(cx).prefs().turn_diff_width)
             .unwrap_or(default)
             .clamp(MIN_W, max)
     }
@@ -632,7 +632,7 @@ mod tests {
         vcx.simulate_mouse_up(at(x - 80.), MouseButton::Left, Modifiers::none());
         vcx.run_until_parked();
         cx.update(|cx| {
-            let saved = h.app.read(cx).store.read(cx).prefs.turn_diff_width;
+            let saved = h.app.read(cx).store.read(cx).prefs().turn_diff_width;
             assert_eq!(saved, Some((start + 80.).round()));
         });
     }
@@ -655,7 +655,10 @@ mod tests {
                 });
                 let live = app.pane.read(cx).turn_diff_width(window, cx);
                 app.pane.update(cx, |p, cx| p.finish_turn_diff_resize(cx));
-                assert_eq!(app.store.read(cx).prefs.turn_diff_width, Some(live.round()));
+                assert_eq!(
+                    app.store.read(cx).prefs().turn_diff_width,
+                    Some(live.round())
+                );
                 assert!(
                     app.pane.read(cx).turn_diff.drag.is_none()
                         && app.pane.read(cx).turn_diff.live_width.is_none()
@@ -1179,7 +1182,7 @@ mod tests {
         draw(cx, &h);
         cx.update(|cx| {
             assert_eq!(state.read(cx).mode(), DiffMode::Split);
-            let saved = h.app.read(cx).store.read(cx).prefs.diff_layout;
+            let saved = h.app.read(cx).store.read(cx).prefs().diff_layout;
             assert_eq!(saved, Some(crate::store::DiffLayout::Split));
         });
     }

@@ -162,8 +162,8 @@ impl Rig {
     fn picks(&self, cx: &mut TestAppContext) -> (Value, Value) {
         self.store.read_with(cx, |s, _| {
             (
-                serde_json::to_value(&s.prefs.mode_picks).unwrap(),
-                serde_json::to_value(&s.prefs.recent_models).unwrap(),
+                serde_json::to_value(&s.prefs().mode_picks).unwrap(),
+                serde_json::to_value(&s.prefs().recent_models).unwrap(),
             )
         })
     }

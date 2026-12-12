@@ -287,14 +287,14 @@ fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, pane
             });
         #[cfg(not(target_family = "wasm"))]
         let forced: Option<bool> = std::env::var("QMT_THEME").ok().map(|t| t == "dark");
-        let dark = forced.or(store.read(cx).prefs.dark).unwrap_or_else(|| {
+        let dark = forced.or(store.read(cx).prefs().dark).unwrap_or_else(|| {
             matches!(
                 cx.window_appearance(),
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
             )
         });
-        let appearance = store.read(cx).prefs.appearance(dark);
-        let fonts = store.read(cx).prefs.fonts();
+        let appearance = store.read(cx).prefs().appearance(dark);
+        let fonts = store.read(cx).prefs().fonts();
         theme::apply_with(appearance, &fonts, cx);
 
         cx.on_action(|_: &Quit, cx| cx.quit());

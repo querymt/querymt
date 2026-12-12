@@ -216,8 +216,8 @@ fn build_store(
                         .clone()
                         .unwrap_or_else(|| "qmtcode".into());
                     store.mesh_switch = crate::store::mesh_toggle::MeshSwitch::new(true);
-                    store.configs[0].name = name;
-                    store.configs[0].endpoint = crate::store::Endpoint::Process {
+                    store.configs_mut()[0].name = name;
+                    store.configs_mut()[0].endpoint = crate::store::Endpoint::Process {
                         command: command.clone(),
                     };
                 }
@@ -254,14 +254,14 @@ fn build_store(
             }
         };
         if let Some(cwd) = &world.cwd {
-            store.prefs.cwd = cwd.clone();
+            store.prefs_mut().cwd = cwd.clone();
         }
         // In memory only: the window's appearance is the machine's, and the
         // clip must not depend on it.
-        store.prefs.dark = Some(scene.theme == Theme::Dark);
-        store.prefs.accent = scene.accent.clone();
-        store.prefs.theme_dark = scene.color_theme.clone();
-        store.prefs.theme_light = scene.color_theme.clone();
+        store.prefs_mut().dark = Some(scene.theme == Theme::Dark);
+        store.prefs_mut().accent = scene.accent.clone();
+        store.prefs_mut().theme_dark = scene.color_theme.clone();
+        store.prefs_mut().theme_light = scene.color_theme.clone();
         store
     });
     (store, link)

@@ -71,6 +71,19 @@ enum Command {
         #[arg(long)]
         groups: PathBuf,
     },
+    /// Replace the accesses of fields outside `--skip` (default `src/store`) by
+    /// getter calls (design D9): `--map prefs=prefs --map launch=launch_state`,
+    /// then swap the getter for its `_mut` variant where the compiler needs it.
+    Accessors {
+        /// Descriptor of the owner struct, e.g. `store/AgentsStore#`.
+        #[arg(long)]
+        owner: String,
+        /// `field=getter` (the getter without parentheses), repeatable.
+        #[arg(long = "map")]
+        map: Vec<String>,
+        #[arg(long, default_value = "src/store")]
+        skip: String,
+    },
     /// Print clusters, external field reads, long functions and file sizes.
     Report {
         /// Host index (default: the newest host index).
@@ -168,6 +181,33 @@ fn main() -> Result<()> {
             for l in &left {
                 println!("  {l}");
             }
+        }
+        Command::Accessors { owner, map, skip } => {
+            let crate_dir = root.join(index::CRATE_DIR);
+            let pairs: Vec<(String, String)> = map
+                .iter()
+                .map(|m| {
+                    let (f, g) = m.split_once('=').ok_or_else(|| anyhow::anyhow!("--map wants field=getter"))?;
+                    Ok((f.to_string(), format!("{g}()")))
+                })
+                .collect::<Result<_>>()?;
+            let host = index::load(&index::latest(&root, None)?)?;
+            let wasm = index::load(&index::latest(&root, Some(index::WASM_TARGET))?)?;
+            let (edits, left) = regroup::accessor_edits(&crate_dir, &owner, &pairs, &skip, &[&host, &wasm])?;
+            let mut count = 0;
+            for (file, replacements) in &edits {
+                let path = crate_dir.join(file);
+                let text = std::fs::read_to_string(&path)?;
+                std::fs::write(&path, regroup::apply_replacements(&text, replacements))?;
+                count += replacements.len();
+            }
+            println!("{count} accesses replaced in {} files", edits.len());
+            for l in &left {
+                println!("  left: {l}");
+            }
+            let getters: Vec<&str> = pairs.iter().map(|(_, g)| g.trim_end_matches("()")).collect();
+            let swaps = regroup::fix_mutable(&root, &getters, 10)?;
+            println!("{swaps} getters swapped for their _mut variant");
         }
         Command::Uses { index } => {
             let path = uses::write_sidecar(&root.join(index::CRATE_DIR), &index)?;
