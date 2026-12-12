@@ -4,7 +4,7 @@ title: Open sessions, the session core and the transcript projection
 description: How a conversation is held open (OpenSession, SessionKey, the store's weak hub), how agent inputs reach SessionCore and are projected into transcript Items, batching, background hydration, the single prompt path and steer/queue delivery.
 tags: session, open session, transcript, projection, reducer, session core, overlay, prompt, steer, queue, flush, hydration, lifetime, undo, fork, remote, detached, reconnect, remoteAttachment, attachSession
 knowledge_paths: ["crates/querymt-gpui/src/session.rs", "crates/querymt-gpui/src/session/*.rs", "crates/querymt-gpui/src/ui/session_pane.rs"]
-knowledge_sources: ["crates/querymt-gpui/src/session/open.rs", "crates/querymt-gpui/src/session/view.rs", "crates/querymt-gpui/src/session/projection.rs", "crates/querymt-gpui/src/session/overlay.rs", "crates/querymt-gpui/src/store.rs#AgentsStore::open", "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp"]
+knowledge_sources: ["crates/querymt-gpui/src/session/open.rs", "crates/querymt-gpui/src/session/view.rs", "crates/querymt-gpui/src/session/projection.rs", "crates/querymt-gpui/src/session/overlay.rs", "crates/querymt-gpui/src/store/hub.rs#AgentsStore::open", "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp"]
 ---
 
 # Open sessions, the session core and the transcript projection

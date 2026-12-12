@@ -52,6 +52,7 @@ include = [
   "crates/querymt-gpui/src/rpc_log.rs",
   "crates/querymt-gpui/src/store.rs",
   "crates/querymt-gpui/src/store/*.rs",
+  "crates/querymt-gpui/src/store/types/*.rs",
   "crates/querymt-gpui/src/session.rs",
   "crates/querymt-gpui/src/session/*.rs",
   "crates/querymt-gpui/src/quick/*.rs",

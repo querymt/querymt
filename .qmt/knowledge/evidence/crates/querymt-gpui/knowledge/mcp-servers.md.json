@@ -130,7 +130,7 @@
         "crates/querymt-gpui/src/store/mcp_tools.rs": "sha256-v1:bc944640991ee362d5a8e0b878d6f72b3491ec387422a8b6bdad8b0c401f6abd",
         "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:4404ed6d06f328300cdce6ef2952f17eea8ad1a7325c1369ec974d55f479e657"
       },
-      "text": "sha256-v1:4ee593dd7538b6946660b8e94a39d83249c15cb71b6fc85d4e1710dad911798d"
+      "text": "sha256-v1:6bff0f6e9e385327db42b4913a929f23e2f9a367c604e59b380748259d10097f"
     },
     "section:[\"MCP servers\",\"Testing\"]": {
       "dependencies": {

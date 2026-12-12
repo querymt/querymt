@@ -61,7 +61,7 @@ profile".
   (`{ name, command, args, env }` or `{ type: "http", name, url, headers }`) and reports
   `BuiltServers { servers, unavailable, missing }`. It reads the credential store, so it
   always runs off the UI thread.
-- **Launch** (`AgentsStore::launch` in `src/store.rs`; `LaunchRequest` and
+- **Launch** (`AgentsStore::launch` in `src/store/launch.rs`; `LaunchRequest` and
   `new_session_params` in `src/store/launch.rs`): the start page's checked ids (`launch.mcp`,
   read per agent by `launch_mcp`) go in `LaunchRequest.mcp`; `new_session_params(.., servers)`
   carries them. A session on a mesh peer gets none (`McpSnapshot.remote`). After `session/new` the

@@ -627,7 +627,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     its first matching row shows the shared usage instead. Visible surfaces request these
     reads after rendering. One wakeup per agent tracks the earliest reset, expiry or retry,
     rather than notifying the whole store every second.
-- **Models per mode** (`src/store.rs`): `Prefs::mode_picks` (agent -> mode -> selection key
+- **Models per mode** (`src/store/prefs.rs`, `src/store/models.rs`): `Prefs::mode_picks` (agent -> mode -> selection key
   of the model last picked in that mode). `recent_models` (five picks per agent, newest
   first) and `launch_models` (the model last chosen for new sessions; the fallback for a mode
   without a pick, and what setup's Model check reads) keep their meaning.
