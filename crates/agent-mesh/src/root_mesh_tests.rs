@@ -610,3 +610,32 @@ async fn remote_member_interaction_reaches_the_user() {
     assert_eq!(answer.selected_permission_option(), Some("allow_once"));
     delegation.root.shutdown().await;
 }
+
+/// Covers agent-extensions / Delegate created after the mesh was joined: a
+/// member added to the roster after the root joined the mesh is derived with
+/// the mesh's installer, so it joins the mesh as it is built.
+#[tokio::test]
+async fn member_created_after_the_mesh_was_joined_joins_it() {
+    use querymt_agent_runtime::config::MemberBuildSpec;
+    use querymt_agent_runtime::delegation::roster::AgentId;
+
+    let (root, _dir) = root_with_members(&["delegate"], None, vec![]).await;
+    root.set_mesh(get_test_mesh().await.clone());
+
+    let mut spec = MemberBuildSpec::new(AgentId::try_from("late").unwrap());
+    spec.llm_config = Some(
+        querymt::LLMParams::new()
+            .provider("mock")
+            .model("mock-model"),
+    );
+    root.add_roster_spec(spec).await.expect("member is added");
+
+    let member = root
+        .config
+        .roster()
+        .expect("roster")
+        .local_member("late")
+        .expect("the member is built");
+    assert!(member.mesh().is_some(), "the new member joined the mesh");
+    root.shutdown().await;
+}

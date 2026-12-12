@@ -3,6 +3,16 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
+/// Policy for tool usage and availability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolPolicy {
+    BuiltInOnly,
+    ProviderOnly,
+    #[default]
+    BuiltInAndProvider,
+}
+
 /// Reason a tool selector string was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ToolSpecError {

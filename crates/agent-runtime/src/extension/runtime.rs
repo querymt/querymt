@@ -136,6 +136,22 @@ impl LocalAgentHandle {
         self.extension_router().report_parts(self)
     }
 
+    /// The registered methods that are about one session, in registration
+    /// order (tests only).
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn session_scoped_methods(&self) -> Vec<&'static str> {
+        self.extension_router().session_scoped_methods()
+    }
+
+    /// Whether the runtime's stage table has a handler of stage `S` (tests
+    /// only).
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn handles_stage<S: Stage>(&self) -> bool {
+        self.extension_stages().handles::<S>()
+    }
+
     /// How often the handler of `name` was called (tests only).
     #[cfg(any(test, feature = "test-support"))]
     pub fn extension_handler_calls(&self, name: &str) -> usize {

@@ -18,6 +18,7 @@ pub mod agent_config;
 pub mod agent_config_builder;
 pub mod builtin_tools;
 pub mod core;
+pub mod derive_member;
 #[cfg(test)]
 mod dispatch_coverage_tests;
 pub(crate) mod event_chunk;
@@ -30,6 +31,7 @@ pub mod local_session;
 pub mod mcp;
 pub(crate) mod mcp_server_change;
 pub mod mcp_server_set;
+pub mod member_installers;
 pub mod messages;
 pub(crate) mod objective;
 pub mod protocol;

@@ -11,11 +11,11 @@
 //!
 //! let agent = Agent::builder()
 //!     .provider("anthropic", "claude-sonnet")
-//!     .middleware(|agent| {
+//!     .middleware(|cx| {
 //!         DedupCheckMiddleware::new()
 //!             .threshold(0.8)
 //!             .min_lines(5)
-//!             .with_event_sink(agent.event_sink())
+//!             .with_event_sink(cx.event_sink())
 //!     })
 //!     .build()
 //!     .await?;

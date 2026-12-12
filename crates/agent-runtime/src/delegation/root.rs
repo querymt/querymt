@@ -17,7 +17,7 @@ use crate::config::{
 };
 use crate::delegation::wait::DelegationWaiter;
 use crate::delegation::{DelegationOrchestrator, DelegationSummarizer};
-use crate::middleware::Middleware;
+use crate::middleware::{FactoryCx, Middleware};
 use crate::session::provider::SessionProvider;
 use crate::session::store::SessionStore;
 use anyhow::{Context, Result};
@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Builds a middleware driver once the root's configuration exists.
-pub type MiddlewareFactory = Box<dyn FnOnce(&LocalAgentHandle) -> Arc<dyn Middleware> + Send>;
+pub type MiddlewareFactory = Box<dyn for<'a> FnOnce(&FactoryCx<'a>) -> Arc<dyn Middleware> + Send>;
 
 /// Everything `build_root` needs besides the root's own builder: the members
 /// of the roster, the settings of the delegation service and the middleware
@@ -160,16 +160,15 @@ pub async fn build_root(
         builder.extend_tool_registry(routing.tools.iter().cloned());
     }
 
-    // Programmatic middleware factories see a temporary handle on the config
-    // built so far; config entries and the defaults share one assembly path.
+    // Programmatic middleware factories read the config built so far through
+    // a `FactoryCx`; config entries and the defaults share one assembly path.
     let initial_config = Arc::new(builder.build());
-    let temp_handle = Arc::new(LocalAgentHandle::from_config(initial_config.clone()));
     // Drivers the builder already holds come first; `with_middleware`
     // replaces the list, so they are carried over.
     let mut middleware_drivers: Vec<Arc<dyn Middleware>> =
         initial_config.middleware_drivers.clone();
     for factory in delegation.middleware_factories {
-        middleware_drivers.push(factory(&temp_handle));
+        middleware_drivers.push(factory(&FactoryCx::of(&initial_config)));
     }
     let assembled = crate::middleware::build_from_entries(
         &delegation.middleware_entries,
@@ -177,8 +176,6 @@ pub async fn build_root(
         &initial_config,
     )?;
     middleware_drivers.extend(assembled);
-    // Drop the temporary handle so `Arc::try_unwrap` can succeed.
-    drop(temp_handle);
     let initial = Arc::try_unwrap(initial_config).unwrap_or_else(|arc| (*arc).clone());
     let config = Arc::new(initial.with_middleware(middleware_drivers));
     let handle = Arc::new(LocalAgentHandle::from_config_with(

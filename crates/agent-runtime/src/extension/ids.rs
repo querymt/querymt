@@ -59,6 +59,23 @@ pub enum PortId {
 }
 
 impl PortId {
+    /// Every port, for tests that compare two runtimes (the member parity
+    /// test). `all_port_ids_are_listed` fails when a port is added without
+    /// being listed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const ALL: [PortId; 10] = [
+        Self::SessionPlacement,
+        Self::ModelSelection,
+        Self::SessionTools,
+        Self::ModelSource,
+        Self::MemberInstaller,
+        Self::SessionHost,
+        Self::SessionObserver,
+        Self::EndpointResolver,
+        Self::ProviderRoute,
+        Self::ScheduleControl,
+    ];
+
     /// The name used in errors.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -80,5 +97,34 @@ impl PortId {
 impl fmt::Display for PortId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PortId;
+
+    /// The match has no wildcard, so a new variant does not compile until it
+    /// is listed here, and `ALL` must then contain it, once, at its position.
+    #[test]
+    fn all_port_ids_are_listed() {
+        for (index, port) in PortId::ALL.into_iter().enumerate() {
+            let position = match port {
+                PortId::SessionPlacement => 0,
+                PortId::ModelSelection => 1,
+                PortId::SessionTools => 2,
+                PortId::ModelSource => 3,
+                PortId::MemberInstaller => 4,
+                PortId::SessionHost => 5,
+                PortId::SessionObserver => 6,
+                PortId::EndpointResolver => 7,
+                PortId::ProviderRoute => 8,
+                PortId::ScheduleControl => 9,
+            };
+            assert_eq!(
+                position, index,
+                "{port} is listed at the wrong place or twice"
+            );
+        }
     }
 }

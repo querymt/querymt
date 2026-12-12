@@ -18,8 +18,13 @@ pub const DEFAULT_PRUNE_PROTECT_TOKENS: usize = 40_000;
 /// Default minimum tokens required before pruning
 pub const DEFAULT_PRUNE_MINIMUM_TOKENS: usize = 20_000;
 
+/// Name of the tool that loads a skill. The skills feature defines the tool;
+/// the name is here so that configuration (the tool names a member may
+/// select) does not depend on that feature.
+pub const SKILL_TOOL_NAME: &str = "skill";
+
 /// Default protected tools that should never be pruned
-pub const DEFAULT_PROTECTED_TOOLS: &[&str] = &["skill"];
+pub const DEFAULT_PROTECTED_TOOLS: &[&str] = &[SKILL_TOOL_NAME];
 
 /// Default maximum retry attempts for compaction
 pub const DEFAULT_MAX_RETRIES: usize = 3;

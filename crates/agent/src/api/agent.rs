@@ -121,7 +121,7 @@ fn root_model_reference(
 }
 
 /// Type alias for middleware factory closures
-type MiddlewareFactory = Box<dyn FnOnce(&AgentHandle) -> Arc<dyn Middleware> + Send>;
+type MiddlewareFactory = crate::delegation::root::MiddlewareFactory;
 
 pub struct AgentBuilder {
     pub(super) llm_config: Option<LLMParams>,
@@ -763,8 +763,9 @@ impl AgentBuilder {
 
     /// Add a middleware to the agent using a factory closure.
     ///
-    /// The closure receives a reference to the constructed `AgentHandle`,
-    /// allowing access to internal state.
+    /// The closure receives a [`FactoryCx`](crate::middleware::FactoryCx): the
+    /// event sink, the tool registry and the execution policy of the agent
+    /// being built.  **Breaking:** it used to receive the agent's handle.
     ///
     /// # Example
     ///
@@ -777,7 +778,7 @@ impl AgentBuilder {
     /// let agent = Agent::builder()
     ///     .provider("openai", "gpt-4")
     ///     .cwd(".")
-    ///     .middleware(|_agent| {
+    ///     .middleware(|_cx| {
     ///         DedupCheckMiddleware::new()
     ///             .threshold(0.8)
     ///             .min_lines(5)
@@ -789,11 +790,11 @@ impl AgentBuilder {
     /// ```
     pub fn middleware<F, M>(mut self, factory: F) -> Self
     where
-        F: FnOnce(&AgentHandle) -> M + Send + 'static,
+        F: for<'a> FnOnce(&crate::middleware::FactoryCx<'a>) -> M + Send + 'static,
         M: Middleware + 'static,
     {
         self.middleware_factories
-            .push(Box::new(move |agent| Arc::new(factory(agent))));
+            .push(Box::new(move |cx| Arc::new(factory(cx))));
         self
     }
 

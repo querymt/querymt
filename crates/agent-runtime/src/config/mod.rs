@@ -15,6 +15,7 @@ mod dotagents_plan;
 mod extensions;
 mod hooks;
 mod loader;
+mod member;
 mod mesh;
 mod permissions;
 mod prompt;
@@ -38,6 +39,9 @@ pub use dotagents_plan::{DotagentsLlmOverlay, DotagentsSubAgentPlan, DotagentsSu
 pub use extensions::*;
 pub use hooks::*;
 pub use loader::{ConfigSource, interpolate_env_vars, load_config};
+pub use member::{
+    MemberBuildSpec, RuntimeScope, available_local_tool_names, infer_required_capabilities,
+};
 pub use mesh::*;
 pub use permissions::*;
 pub use prompt::SystemPart;

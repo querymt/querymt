@@ -148,6 +148,30 @@ async fn restricted_target_without_servers_is_builtin_only() {
     assert!(!config.allows(ToolRef::mcp("docs", "search")));
 }
 
+/// A member whose middleware entry is invalid fails with the error of the
+/// middleware assembly, as before the middleware part became an installer:
+/// what `querymt/agents/add` and the root build report is unchanged.
+#[tokio::test]
+async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
+    let f = ctx_for(None).await;
+    let mut spec = MemberBuildSpec::new(crate::delegation::roster::AgentId::try_from("m").unwrap());
+    spec.llm_config = Some(querymt::LLMParams::new().provider("p").model("m"));
+    spec.middleware = vec![crate::config::MiddlewareEntry {
+        middleware_type: "limits".into(),
+        config: serde_json::json!({"cache_write_cost_per_million": -2.0}),
+    }];
+    let error = build_local_member(&spec, &f.0)
+        .err()
+        .expect("invalid middleware fails the member");
+    assert_eq!(error.to_string(), "middleware 'limits'", "{error:#}");
+    assert!(
+        error
+            .chain()
+            .all(|cause| !cause.to_string().contains("failed to install")),
+        "{error:#}"
+    );
+}
+
 mod member_spec {
     use crate::delegation::member::{MemberBuildSpec, MemberSpec, available_local_tool_names};
     use crate::delegation::roster::{AgentId, RosterError};

@@ -13,6 +13,13 @@
 
 ### Changed
 
+- **BREAKING (Rust API): the closure of `AgentBuilder::middleware` takes a
+  `&FactoryCx`, not the agent's handle.** `FactoryCx`
+  (`querymt_agent::middleware::FactoryCx`) gives `event_sink()`,
+  `tool_registry()` and `execution_policy()` of the agent being built. The
+  closure runs while the runtime is assembled, before any handle exists, so a
+  closure that ignores its argument (`|_agent| ..`) compiles as before, and one
+  that read the handle (`agent.event_sink()`) reads `cx.event_sink()`.
 - **What a finished tool call sets off is asked of the tool, not matched by
   name.** A tool named `apply_patch` that is not a built-in (an MCP or
   provider tool) no longer records a file artifact (`ArtifactRecorded`); no

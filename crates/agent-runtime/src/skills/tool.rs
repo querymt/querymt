@@ -180,7 +180,7 @@ impl ApprovalChoice {
 }
 
 impl SkillTool {
-    pub const NAME: &'static str = "skill";
+    pub const NAME: &'static str = crate::config::SKILL_TOOL_NAME;
 
     pub(crate) fn bind(
         catalog: Arc<SkillCatalog>,

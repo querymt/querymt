@@ -23,6 +23,40 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// What a middleware factory reads of the agent it builds for: the event
+/// sink, the tool registry and the execution policy, as they are when the
+/// middleware is assembled (design D5). The closure of
+/// `AgentBuilder::middleware` takes one, so that no handle has to exist
+/// before the runtime is built.
+pub struct FactoryCx<'a> {
+    config: &'a AgentConfig,
+}
+
+impl<'a> FactoryCx<'a> {
+    /// The context of the configuration built so far.
+    pub(crate) fn of(config: &'a AgentConfig) -> Self {
+        Self { config }
+    }
+
+    /// The sink the agent's events go to.
+    #[must_use]
+    pub fn event_sink(&self) -> Arc<querymt_agent_services::event_sink::EventSink> {
+        self.config.event_sink.clone()
+    }
+
+    /// The tools registered so far.
+    #[must_use]
+    pub fn tool_registry(&self) -> Arc<crate::tools::ToolRegistry> {
+        self.config.tool_registry.clone()
+    }
+
+    /// The execution policy.
+    #[must_use]
+    pub fn execution_policy(&self) -> &crate::config::RuntimeExecutionPolicy {
+        &self.config.execution_policy
+    }
+}
+
 /// Reads the optional `enabled` key of a middleware config.
 ///
 /// A missing key means enabled; a present value must be a boolean, so a typo

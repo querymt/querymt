@@ -795,6 +795,16 @@ impl LocalAgentHandle {
             Arc::new(Hosts { member_host }) as Arc<dyn Extension>,
             Arc::new(crate::acp::extension::Acp),
         ]);
+        // What a member of this runtime is derived with (task 7.8): the list
+        // the roster builds its members from, so the port and the members
+        // cannot differ.
+        if let Some(roster) = config.roster() {
+            installs.push(Arc::new(
+                crate::agent::member_installers::MemberInstallers {
+                    installers: roster.context().installers().to_vec(),
+                },
+            ));
+        }
         // What the composition root adds: the features that are not part of
         // the kernel (design D14).
         installs.extend(extras);

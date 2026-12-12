@@ -284,6 +284,16 @@ impl Router {
             .collect()
     }
 
+    /// The registered methods that are about one session, listed or not.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn session_scoped_methods(&self) -> Vec<&'static str> {
+        self.method_order
+            .iter()
+            .copied()
+            .filter(|name| self.methods[name].session_of.is_some())
+            .collect()
+    }
+
     pub(super) fn listed_notifications(&self, runtime: &LocalAgentHandle) -> Vec<&'static str> {
         self.notification_order
             .iter()

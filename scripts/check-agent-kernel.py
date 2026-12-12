@@ -57,7 +57,7 @@ KERNEL_INCLUDE = [
             "agent_config_builder turn_control tools utils objective event_chunk mcp "
             "mcp_server_set mcp_server_change session_mcp session_tool_inventory "
             "load_telemetry protocol undo snapshots undo_tests undo_integration_tests mod "
-            "local_session local_endpoint"
+            "local_session local_endpoint derive_member"
         ).split()
     ],
     "agent/builtin_tools/",

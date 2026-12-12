@@ -42,7 +42,9 @@ pub use context::{ContextConfig, ContextMiddleware};
 pub use dedup_check::{
     DedupCheckFactory, DedupCheckMiddleware, DuplicateWarning, FunctionLocation, SimilarMatch,
 };
-pub use factory::{MIDDLEWARE_REGISTRY, MiddlewareFactory, MiddlewareRegistry, enabled_flag};
+pub use factory::{
+    FactoryCx, MIDDLEWARE_REGISTRY, MiddlewareFactory, MiddlewareRegistry, enabled_flag,
+};
 pub use limits::{LimitsConfig, LimitsMiddleware};
 pub use modes::AgentModeMiddleware;
 pub use output_limit::{

@@ -160,7 +160,6 @@ agent/builtin_tools/mod.rs: use delegate::DelegateTool
 agent/core.rs: enum ListChange
 agent/core.rs: enum PublishOutcome
 agent/core.rs: enum SnapshotPolicy
-agent/core.rs: enum ToolPolicy
 agent/core.rs: field struct ClientState::authenticated
 agent/core.rs: field struct ClientState::client_capabilities
 agent/core.rs: field struct ClientState::client_info
@@ -245,8 +244,15 @@ agent/core.rs: struct ServerTools
 agent/core.rs: struct SessionRuntime
 agent/core.rs: struct ToolConfig
 agent/core.rs: struct TurnSnapshot
+agent/core.rs: use crate::config::ToolPolicy
 agent/core.rs: use crate::control::notifications::SkippedMcpServer
 agent/core.rs: use querymt_agent_core::agent_mode::AgentMode
+agent/derive_member.rs: field struct MemberBase::event_fanout
+agent/derive_member.rs: field struct MemberBase::plugin_registry
+agent/derive_member.rs: field struct MemberBase::snapshot_policy
+agent/derive_member.rs: field struct MemberBase::storage
+agent/derive_member.rs: fn derive_member
+agent/derive_member.rs: struct MemberBase
 agent/execution/maintenance.rs: field CompactionLifecycle::main_model_error
 agent/execution/maintenance.rs: field CompactionLifecycle::slash_command
 agent/execution/maintenance.rs: field SummarizedHistory::compaction_id
@@ -601,6 +607,7 @@ agent/mod.rs: mod agent_config_builder
 agent/mod.rs: mod builtin_tools
 agent/mod.rs: mod core
 agent/mod.rs: mod delegation_loop_tests
+agent/mod.rs: mod derive_member
 agent/mod.rs: mod execution
 agent/mod.rs: mod file_proxy
 agent/mod.rs: mod handle
@@ -609,6 +616,7 @@ agent/mod.rs: mod local_endpoint
 agent/mod.rs: mod local_session
 agent/mod.rs: mod mcp
 agent/mod.rs: mod mcp_server_set
+agent/mod.rs: mod member_installers
 agent/mod.rs: mod messages
 agent/mod.rs: mod protocol
 agent/mod.rs: mod repository_delivery
@@ -1278,6 +1286,7 @@ extension/hook_stages.rs: struct StopResult
 extension/hook_stages.rs: struct UserPromptSubmitRequest
 extension/hook_stages.rs: struct UserPromptSubmitResult
 extension/hook_stages.rs: use querymt_agent_services::control::delegation_stages::HookNotice
+extension/ids.rs: const impl PortId::ALL
 extension/ids.rs: enum PortId
 extension/ids.rs: fn impl ExtensionId::as_str
 extension/ids.rs: fn impl ExtensionId::new
@@ -1294,7 +1303,12 @@ extension/local_models.rs: fn trait LocalModels::local_snapshot_entries_blocking
 extension/local_models.rs: fn trait LocalModels::provider_accounts
 extension/local_models.rs: fn trait LocalModels::subscribe_updates
 extension/local_models.rs: trait LocalModels
+extension/member_installer.rs: fn impl MemberBuilder::after_build
+extension/member_installer.rs: fn impl MemberBuilder::config_mut
+extension/member_installer.rs: fn impl MemberBuilder::configure
+extension/member_installer.rs: fn impl MemberBuilder::extension
 extension/member_installer.rs: fn trait MemberInstaller::install_member
+extension/member_installer.rs: struct MemberBuilder
 extension/member_installer.rs: trait MemberInstaller
 extension/mod.rs: mod hook_stages
 extension/mod.rs: mod scripted_stage_tests
@@ -1308,7 +1322,7 @@ extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
 extension/mod.rs: use local_models::LocalModels
-extension/mod.rs: use member_installer::MemberInstaller
+extension/mod.rs: use member_installer::{MemberBuilder, MemberInstaller}
 extension/mod.rs: use model_selection::{
 extension/mod.rs: use model_source::{
 extension/mod.rs: use ports::{Ports, PortsMut}
@@ -1451,11 +1465,13 @@ extension/runtime.rs: fn impl LocalAgentHandle::call_extension_method
 extension/runtime.rs: fn impl LocalAgentHandle::extension_handler_calls
 extension/runtime.rs: fn impl LocalAgentHandle::extension_method_scope
 extension/runtime.rs: fn impl LocalAgentHandle::extension_report
+extension/runtime.rs: fn impl LocalAgentHandle::handles_stage
 extension/runtime.rs: fn impl LocalAgentHandle::install_extensions
 extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_methods
 extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_notifications
 extension/runtime.rs: fn impl LocalAgentHandle::ports
 extension/runtime.rs: fn impl LocalAgentHandle::raise
+extension/runtime.rs: fn impl LocalAgentHandle::session_scoped_methods
 extension/runtime.rs: fn impl LocalAgentHandle::start_extensions
 extension/runtime.rs: fn impl LocalAgentHandle::stop_extensions
 extension/schedule_control.rs: enum ScheduleAction
@@ -1622,12 +1638,16 @@ middleware/driver.rs: struct TurnStack
 middleware/error.rs: enum MiddlewareError
 middleware/error.rs: type Result
 middleware/factory.rs: fn enabled_flag
+middleware/factory.rs: fn impl  FactoryCx<'a>::event_sink
+middleware/factory.rs: fn impl  FactoryCx<'a>::execution_policy
+middleware/factory.rs: fn impl  FactoryCx<'a>::tool_registry
 middleware/factory.rs: fn impl MiddlewareRegistry::create
 middleware/factory.rs: fn impl MiddlewareRegistry::get
 middleware/factory.rs: fn impl MiddlewareRegistry::type_names
 middleware/factory.rs: fn trait MiddlewareFactory::create
 middleware/factory.rs: fn trait MiddlewareFactory::type_name
 middleware/factory.rs: static MIDDLEWARE_REGISTRY
+middleware/factory.rs: struct FactoryCx
 middleware/factory.rs: struct MiddlewareRegistry
 middleware/factory.rs: trait MiddlewareFactory
 middleware/middleware_driver.rs: enum EndVerdict
@@ -1696,7 +1716,7 @@ middleware/mod.rs: use context::{ContextConfig, ContextMiddleware}
 middleware/mod.rs: use dedup_check::{
 middleware/mod.rs: use driver::{
 middleware/mod.rs: use error::{MiddlewareError, Result}
-middleware/mod.rs: use factory::{MIDDLEWARE_REGISTRY, MiddlewareFactory, MiddlewareRegistry, enabled_flag}
+middleware/mod.rs: use factory::{
 middleware/mod.rs: use limits::{LimitsConfig, LimitsMiddleware}
 middleware/mod.rs: use middleware_driver::{
 middleware/mod.rs: use modes::AgentModeMiddleware

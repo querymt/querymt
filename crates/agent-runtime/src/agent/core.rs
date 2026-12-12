@@ -843,15 +843,7 @@ impl SessionRuntime {
     }
 }
 
-/// Policy for tool usage and availability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolPolicy {
-    BuiltInOnly,
-    ProviderOnly,
-    #[default]
-    BuiltInAndProvider,
-}
+pub use crate::config::ToolPolicy;
 
 /// Configuration for tool access control.
 #[derive(Clone, Default)]

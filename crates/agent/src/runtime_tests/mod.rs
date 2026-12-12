@@ -3,6 +3,7 @@ mod api_builders;
 mod auth_mcp_profiles;
 mod handle;
 mod hook_stages;
+mod member_parity;
 #[cfg(feature = "remote")]
 mod remote_node_manager_profile;
 mod remote_session_actor_ref;
