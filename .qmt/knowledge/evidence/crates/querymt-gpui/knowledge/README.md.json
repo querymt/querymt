@@ -137,7 +137,7 @@
       "dependencies": {
         "crates/querymt-gpui/src/main.rs": "sha256-v1:fbc02127be2e75d6b2f168e827aea87fe8d6a6a1b6b0c794cd619922ac760289"
       },
-      "text": "sha256-v1:8ffa64a48b5e9b0b02e0638c1a7297eb4890a9be5beeeef6b3d57e69f5429dbd"
+      "text": "sha256-v1:bd7cc287e44da05853b34df2dd1d921dee628c3263c41bd9ceacfaa9c9bd59c1"
     },
     "section:[\"querymt-gpui repository map\"]": {
       "dependencies": {

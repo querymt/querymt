@@ -106,13 +106,13 @@ Which change a citation means, by topic:
   D6, `apply` takes an `Appearance` D7, the themes converted from Zed
   (`assets/themes/extra/`) D11, the theme list in the palette D12. Cited from
   `src/theme/catalogue.rs`, `src/theme/accent.rs`, `src/theme/mod.rs` (D4, D7; its D17
-  is the quick panel's) and `src/ui/keys.rs` (D12).
+  is the quick panel's) and `src/ui/keys/palette.rs` (D12).
 - **`gpui-palette-quick-open`** (archived,
   `openspec/changes/archive/2026-12-01-gpui-palette-quick-open/design.md`; accepted spec
   `openspec/specs/command-palette/spec.md`): scope from the search text D1, two shortcuts
   and one handler D2, rows built once per frame D3, session rows D4, session order D5, the
   highlight on the previous session D6, placeholder, hint and empty lines D7. Cited from
-  `src/ui/keys.rs`, beside D4, D5 and D6 of the slash-command changes and D12 of desktop
+  `src/ui/keys.rs` and `src/ui/keys/palette.rs`, beside D4, D5 and D6 of the slash-command changes and D12 of desktop
   themes: a D2, D3, D5, D6 or D7 about scopes, sessions or the footer is this change's;
   one about palette entries, subcommands or Tab is the slash commands'.
 - **`gpui-mode-models`** (`openspec/changes/gpui-mode-models/design.md`): models per agent
@@ -146,7 +146,8 @@ Which change a citation means, by topic:
   (`openspec/changes/restructure-gpui-large-modules/design.md`): the split of the large
   files, with the layout of `src/store/` in D5, the field visibility rule in D6
   (`pub(super)` for what a sibling module needs), the sub-states in D7, the `AgentRuntime`
-  groups in D8, the private `AgentsStore` fields in D9 and the source budget in D12. Cited from
+  groups in D8, the private `AgentsStore` fields in D9, the layout of the UI splits (`model_picker/`,
+  `keys/`, `mesh_sharing/`) in D10 and the source budget in D12. Cited from
   `src/source_budget_tests.rs` (D12) and the "Restructuring large modules" section of
   [development.md](development.md); the module docs of the moved code keep their old
   citations.

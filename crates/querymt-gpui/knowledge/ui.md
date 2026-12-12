@@ -70,7 +70,7 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   selecting a row created in this app run shows its link again). Dialogs are centred modals
   drawn by `QmtApp` and driven by the store: the Join dialog (`ui/mesh_join.rs`, a
   projection of `JoinFlow`), the Invite dialog (`ui/mesh_invite.rs`: expiry, `Create
-  invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing.rs
+  invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing/machines.rs
   render_machine_modal`: no animation, 760 wide and as tall as its content, at most 720 (or
   92% of a smaller window), past which the body scrolls between the fixed header and save bar;
   its top stays where a full-height dialog would start (`top_anchored`), so it grows downward,
@@ -593,7 +593,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     choosing; with a `problem` and no targets Enter does nothing.
     `close()` leaves the question, then the details first (Escape), then closes the picker.
 
-- **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
+- **Model picker** (`src/ui/model_picker.rs`; its rows and sections are in `model_picker/rows.rs`, the search line and listing errors in `search.rs`, the card and the reasoning footer in `card.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
   `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
@@ -685,10 +685,10 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   quick panel only; Cmd/Ctrl+K is not bound. Text inputs keep their own deeper bindings.
   On the Setup page the app shortcuts
   (sidebar, new session, palette, sidebar sessions) do nothing. The palette's entries
-  are `PaletteTarget`s; on a session page it offers "Show tools"
+  are `PaletteTarget`s (`keys/palette.rs`); on a session page it offers "Show tools"
   (`PaletteTarget::ShowTools(key)`, keywords mcp / servers / inventory) when
   `session_tools::offered_for` allows, which opens the session's tools sheet.
-- **Palette scopes** (`src/ui/keys.rs`; spec `openspec/specs/command-palette`, design in
+- **Palette scopes** (`src/ui/keys/palette.rs`; spec `openspec/specs/command-palette`, design in
   the archived `gpui-palette-quick-open` change): one overlay, three scopes chosen by the search's
   first character through the pure `scope_of(query) -> (Scope, text)`; nothing is stored,
   so deleting the prefix returns to sessions. No prefix: sessions (Cmd/Ctrl+P,
@@ -839,8 +839,18 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button; a permission's command summary fill (`summary_fill`). |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
+| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row`, the sticky heading, `pinned_list`. |
+| `../src/ui/model_picker/search.rs` | The picker's search line and the listing errors under it. |
+| `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |
+| `../src/ui/mesh_sharing.rs` | The Sharing page's shared row helpers and constants; its parts are the modules below. |
+| `../src/ui/mesh_sharing/state.rs` | `SharingPage` (drafts, busy writes, errors, the open machine) and the writes it starts. |
+| `../src/ui/mesh_sharing/machines.rs` | The machine list rows and the machine dialog. |
+| `../src/ui/mesh_sharing/providers.rs` | The outgoing editor: capability rows, the provider list and its rows. |
+| `../src/ui/mesh_sharing/models_modal.rs` | The share-models dialog of one provider. |
+| `../src/ui/mesh_sharing/quota.rs` | The limit lines, the limit editor and the saved limits that do not apply now. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
-| `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root) and the palette (session, command and slash scopes). |
+| `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, and the sidebar-session shortcuts. |
+| `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |

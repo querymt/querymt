@@ -141,7 +141,7 @@
         "crates/querymt-gpui/src/store/mcp_tools.rs": "sha256-v1:8d37c441e5425f505c06a377fca5dbc02da761f762dd2c735aed7fff3e00ccbf",
         "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:4ba8e776fa937204740e15ebfbdc68c0fe140fc0322df43c0dd6bf05aa7667ee"
       },
-      "text": "sha256-v1:21b0dcc2ff6b2650958094ce067004c33dd95b7d8f73bae8e7c227635446cc65"
+      "text": "sha256-v1:4449672cf9ad87944d474f5b7e25e0ad52a090e6b83c6bd9985d2bfebddca930"
     },
     "section:[\"MCP servers\",\"Tool inventory (`src/store/mcp_tools.rs`)\"]": {
       "dependencies": {
@@ -163,7 +163,7 @@
         "crates/querymt-gpui/src/store/mcp_tools.rs": "sha256-v1:8d37c441e5425f505c06a377fca5dbc02da761f762dd2c735aed7fff3e00ccbf",
         "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:4ba8e776fa937204740e15ebfbdc68c0fe140fc0322df43c0dd6bf05aa7667ee"
       },
-      "text": "sha256-v1:ec6979fbcfd30a4cf02b0c4113629f55cf648ab465367bac513d5812f9c4981d"
+      "text": "sha256-v1:4e193545323082369656badf4a380d0af8f48928a4b38f9af8beec9c5f61be27"
     },
     "section:[\"MCP servers\"]": {
       "dependencies": {
