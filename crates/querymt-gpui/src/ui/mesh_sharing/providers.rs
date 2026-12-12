@@ -108,6 +108,66 @@ impl QmtApp {
             )
     }
 
+    /// The notice that a saved setting changed while it was being edited, with
+    /// the two ways out.
+    fn conflict_notice(d: &GrantDraft, peer_id: &str, p: &Palette, cx: &Context<Self>) -> Div {
+        let (keep, theirs) = (peer_id.to_owned(), peer_id.to_owned());
+        v_flex()
+            .gap_2()
+            .px_3()
+            .py_2p5()
+            .rounded(px(10.))
+            .bg(p.warn.opacity(0.08))
+            .border_1()
+            .border_color(p.warn.opacity(0.25))
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .text_sm()
+                    .font_semibold()
+                    .child(kit::icon(IconName::TriangleAlert, 14., p.warn))
+                    .child("Changed elsewhere while you were editing"),
+            )
+            .children(
+                d.changed_elsewhere
+                    .iter()
+                    .map(|c| subtle_text(p).child(c.clone())),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        kit::flat_btn(kit::keyed("use-theirs", peer_id.to_owned()), true, true, p)
+                            .child("Use the saved version")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.sharing.drafts.remove(&theirs);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        kit::flat_btn(kit::keyed("keep-mine", peer_id.to_owned()), true, true, p)
+                            .child("Keep my changes")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let Some(agent) = this.store.read(cx).primary_agent() else {
+                                    return;
+                                };
+                                let saved = this
+                                    .store
+                                    .read(cx)
+                                    .peer_sharing(&agent, &keep)
+                                    .and_then(|s| s.access.as_ref())
+                                    .map(|a| a.outgoing.clone());
+                                if let (Some(saved), Some(d)) =
+                                    (saved, this.sharing.drafts.get_mut(&keep))
+                                {
+                                    d.keep_mine(&saved);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn outgoing_editor(
         &mut self,
@@ -279,78 +339,7 @@ impl QmtApp {
         let conflict = draft
             .as_ref()
             .filter(|d| !d.changed_elsewhere.is_empty())
-            .map(|d| {
-                let (keep, theirs) = (peer.id.to_owned(), peer.id.to_owned());
-                v_flex()
-                    .gap_2()
-                    .px_3()
-                    .py_2p5()
-                    .rounded(px(10.))
-                    .bg(p.warn.opacity(0.08))
-                    .border_1()
-                    .border_color(p.warn.opacity(0.25))
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .text_sm()
-                            .font_semibold()
-                            .child(kit::icon(IconName::TriangleAlert, 14., p.warn))
-                            .child("Changed elsewhere while you were editing"),
-                    )
-                    .children(
-                        d.changed_elsewhere
-                            .iter()
-                            .map(|c| subtle_text(p).child(c.clone())),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                kit::flat_btn(
-                                    kit::keyed("use-theirs", peer.id.to_owned()),
-                                    true,
-                                    true,
-                                    p,
-                                )
-                                .child("Use the saved version")
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.sharing.drafts.remove(&theirs);
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                kit::flat_btn(
-                                    kit::keyed("keep-mine", peer.id.to_owned()),
-                                    true,
-                                    true,
-                                    p,
-                                )
-                                .child("Keep my changes")
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let Some(agent) = this.store.read(cx).primary_agent()
-                                        else {
-                                            return;
-                                        };
-                                        let saved = this
-                                            .store
-                                            .read(cx)
-                                            .peer_sharing(&agent, &keep)
-                                            .and_then(|s| s.access.as_ref())
-                                            .map(|a| a.outgoing.clone());
-                                        if let (Some(saved), Some(d)) =
-                                            (saved, this.sharing.drafts.get_mut(&keep))
-                                        {
-                                            d.keep_mine(&saved);
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    )
-            });
+            .map(|d| Self::conflict_notice(d, peer.id, p, cx));
 
         let error = |key: &(String, Op)| {
             self.sharing.errors.get(key).map(|e| {
@@ -848,6 +837,39 @@ impl QmtApp {
             .child(stop)
     }
 
+    /// The line for a model the peer was given that this machine no longer
+    /// lists; clicking it drops the model from the grant.
+    fn gone_model_line(
+        (peer_id, pid, row_key): (&str, &str, &str),
+        g: String,
+        saving: bool,
+        mono_family: &SharedString,
+        p: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (t_peer, t_pid, t_model) = (peer_id.to_owned(), pid.to_owned(), g.clone());
+        h_flex()
+            .id(kit::keyed("model-gone", format!("{row_key}/{g}")))
+            .min_h(px(28.))
+            .gap_2()
+            .text_xs()
+            .child(kit::icon(IconName::TriangleAlert, 12., p.warn))
+            .child(div().font_family(mono_family.clone()).child(g))
+            .child(div().text_color(p.warn).child(if saving {
+                "not available here now"
+            } else {
+                "not available here now · click to drop"
+            }))
+            // Not while a save runs: it would not include this.
+            .when(!saving, |el| {
+                el.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit_draft(&t_peer, cx, |d| d.toggle_model(&t_pid, &t_model));
+                    }))
+            })
+            .into_any_element()
+    }
+
     /// One shared provider: its name, which models, its limit, and the
     /// limits of single models underneath.
     #[allow(clippy::too_many_arguments)]
@@ -1063,29 +1085,14 @@ impl QmtApp {
             ModelSelection::All => Vec::new(),
         };
         for g in gone {
-            let (t_peer, t_pid, t_model) = (peer.id.to_owned(), pid.clone(), g.clone());
-            lines.push(
-                h_flex()
-                    .id(kit::keyed("model-gone", format!("{row_key}/{g}")))
-                    .min_h(px(28.))
-                    .gap_2()
-                    .text_xs()
-                    .child(kit::icon(IconName::TriangleAlert, 12., p.warn))
-                    .child(div().font_family(mono_family.clone()).child(g))
-                    .child(div().text_color(p.warn).child(if saving {
-                        "not available here now"
-                    } else {
-                        "not available here now · click to drop"
-                    }))
-                    // Not while a save runs: it would not include this.
-                    .when(!saving, |el| {
-                        el.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.edit_draft(&t_peer, cx, |d| d.toggle_model(&t_pid, &t_model));
-                            }))
-                    })
-                    .into_any_element(),
-            );
+            lines.push(Self::gone_model_line(
+                (peer.id, &pid, &row_key),
+                g,
+                saving,
+                &mono_family,
+                p,
+                cx,
+            ));
         }
 
         let body = v_flex().children(lines.into_iter().enumerate().map(|(ix, line)| {
