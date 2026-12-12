@@ -1,4 +1,4 @@
-# Move plan for design D10, task 7.74. Generated from the SCIP symbols; reviewed by hand.
+# Move plan for design D10, task 7.4. Generated from the SCIP symbols; reviewed by hand.
 rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
 source = "ui/session_view"
 

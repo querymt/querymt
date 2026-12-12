@@ -1,0 +1,11 @@
+# Move plan for design D10, task 7.4. Generated from the SCIP symbols; reviewed by hand.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "ui/session_view/tools"
+
+[[module]]
+path = "ui/session_view/tools/skill"
+items = ["ui/session_view/tools/SkillContent#", "ui/session_view/tools/impl#[`SkillContent<'a>`]parse().", "ui/session_view/tools/render_skill_content().", "ui/session_view/tools/is_skill()."]
+
+[[module]]
+path = "ui/session_view/tools/delegation"
+items = ["ui/session_view/tools/DelegateBrief#", "ui/session_view/tools/impl#[DelegateBrief]parse().", "ui/session_view/tools/render_delegate_content().", "ui/session_view/tools/PillState#", "ui/session_view/tools/impl#[PillState]mark().", "ui/session_view/tools/impl#[PillState]of().", "ui/session_view/tools/impl#[PillState]tip().", "ui/session_view/tools/QUEUED_PILL_TIP.", "ui/session_view/tools/delegate_pill().", "ui/session_view/tools/child_pill().", "ui/session_view/tools/link_pill().", "ui/session_view/tools/is_delegate_call().", "ui/session_view/tools/accepted_delegation()."]
