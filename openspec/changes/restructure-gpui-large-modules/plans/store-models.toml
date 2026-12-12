@@ -1,0 +1,7 @@
+# Move plan for design D5, task 4.7.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "store"
+
+[[module]]
+path = "store/models"
+items = ["store/HYDRATE_BYTES.", "store/RECENT_MODELS.", "store/impl#[AgentsStore]model_node_name().", "store/impl#[AgentsStore]models().", "store/impl#[AgentsStore]model_to_launch().", "store/impl#[AgentsStore]mode_pick().", "store/impl#[AgentsStore]launch_model().", "store/impl#[AgentsStore]recent_models().", "store/impl#[AgentsStore]note_pick().", "store/impl#[AgentsStore]choose_launch_model().", "store/impl#[AgentsStore]refresh_models().", "store/impl#[AgentsStore]reload_models().", "store/impl#[AgentsStore]load_models().", "store/impl#[AgentsStore]after_models_read().", "store/impl#[AgentsStore]session_model_key().", "store/impl#[AgentsStore]session_model().", "store/impl#[AgentsStore]apply_session_model().", "store/impl#[AgentsStore]follow_mode().", "store/ModelsRead#", "store/ModelsAnswer#", "store/impl#[ModelsAnswer]parse().", "store/impl#[ModelsAnswer]hydrated().", "store/fetch_models().", "store/parse_models().", "store/hydrate_model_info()."]
