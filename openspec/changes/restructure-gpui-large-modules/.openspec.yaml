@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-12
+# Pure restructuring of querymt-gpui: no behaviour, wire or config change, so no spec delta.
+skip_specs: true
