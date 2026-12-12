@@ -83,7 +83,7 @@ GPUI panics on re-entrant entity updates, so:
   rows; it omits that metadata if a title patch arrived during background hydration.
 - The projection maps each turn to a contiguous slice of `items: Vec<Item>` and rebuilds
   only the turns the change report names, so unchanged rows keep their `key`, `rev` and
-  `Arc<ToolCall>` (the row cache in `src/ui/session_view.rs` compares `ToolCall::uid`, which
+  `Arc<ToolCall>` (the row cache in `src/ui/session_view/transcript.rs` compares `ToolCall::uid`, which
   `next_call_uid` gives each build of a call and never reuses, unlike an `Arc` address; a
   call that changes is built again with a new `uid`).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
@@ -257,7 +257,7 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
   `src/session/view_tests.rs` (a detached reload keeps the controls);
   `src/store/open_tests.rs` (a model change or a prompt that succeeds clears the detached
   state, a failed change keeps it, automatic reconnects spaced by an injected clock);
-  `detached_tests` in `src/ui/session_view.rs` (the notice, Reconnect by mouse and keyboard,
+  `detached_tests` in `src/ui/session_view/chrome/tests.rs` (the notice, Reconnect by mouse and keyboard,
   window activation and its gates).
 - `src/ui/mode_follow_tests.rs`: a session's model follows its mode, driven through
   `SessionPane::cycle_session_mode` against the store's fake RPC (change `gpui-mode-models`):

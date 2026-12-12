@@ -117,7 +117,7 @@
         "crates/querymt-gpui/src/quick/mod.rs": "sha256-v1:87026ea3edd03f556faffc5ab08bce85e210b6fb8f705fb90ba0618113ee529b",
         "crates/querymt-gpui/src/quick/panel.rs": "sha256-v1:f7e811f5f6ce430e85f80c1a7d8abdd48b6e994acb60fa96fdee44371031d5af"
       },
-      "text": "sha256-v1:a89b24c4d2505bd211f2c006f58c635c176e6554c8181c09c5467d4482f29aad"
+      "text": "sha256-v1:960e547ff9d001c84cbc1cc28a68e48922785fbfc0274e1dcd5900300dfd06b4"
     },
     "section:[\"Quick panel\",\"Shortcut, instance, tray\"]": {
       "dependencies": {
@@ -150,7 +150,7 @@
         "crates/querymt-gpui/src/quick/mod.rs": "sha256-v1:87026ea3edd03f556faffc5ab08bce85e210b6fb8f705fb90ba0618113ee529b",
         "crates/querymt-gpui/src/quick/panel.rs": "sha256-v1:f7e811f5f6ce430e85f80c1a7d8abdd48b6e994acb60fa96fdee44371031d5af"
       },
-      "text": "sha256-v1:a2da70c4be1aa3c278e0a624dfdf3c7cf272d451b1f044e036f82be799831ed1"
+      "text": "sha256-v1:757dc8654d4666af81e1825e9502a945ff32cc8a9840e532e4da25b6334dea7d"
     },
     "section:[\"Quick panel\",\"Windows per platform\"]": {
       "dependencies": {

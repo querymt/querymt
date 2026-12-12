@@ -178,7 +178,7 @@ Skipped servers (`src/store/mcp_notice.rs`): `_meta.querymt.skippedMcpServers` o
 `session/new` / `load` / `resume` replaces the session's list, and
 `querymt/session/mcpAuthRequired` adds to it; `SkippedKind` is `AuthRequired`,
 `AuthUnavailable`, `ConnectFailed` or `UnsupportedRemote`. The transcript's MCP notice
-(`src/ui/session_view.rs`) leaves out servers that already have a chip unless signing in can
+(`src/ui/session_view/chrome.rs`) leaves out servers that already have a chip unless signing in can
 help; a connector this app attached gets "Use in this session" after sign-in, which re-sends
 the selection instead of asking for a new session.
 

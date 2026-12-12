@@ -4,6 +4,11 @@
 //! output), an activity bar, a scroll-to-latest pill, pending requests, the
 //! plan, and a composer that mirrors the desktop one (+ / model / options,
 //! stop, steer / queue, attachments).
+//!
+//! The page is split by what it draws: `render_ctx` (density and the render
+//! context), `transcript` (the list), `items`, `tools` and `work` (the rows),
+//! `chrome` (the title bar), `composer` and `body` (the page itself). Each has
+//! its tests in a child `tests.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;

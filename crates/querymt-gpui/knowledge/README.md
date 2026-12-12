@@ -97,7 +97,7 @@ Which change a citation means, by topic:
   open-session entity D1, one-way calls D2, `SessionKey` newtypes D3, one prompt path D4,
   launch D5, `SessionPane` densities D6, quick panel D7–D18. Cited from
   `src/session/open.rs` (D2–D4), `src/store.rs` (D1), `src/store/prefs.rs` (D18), `src/store/launch.rs`,
-  `src/ui/session_pane.rs`, `src/ui/session_view.rs` (D6, D15), `src/ui/model_picker.rs`,
+  `src/ui/session_pane.rs`, `src/ui/session_view.rs` and `src/ui/session_view/` (D6, D15), `src/ui/model_picker.rs`,
   `src/ui/mod.rs`, `src/theme/mod.rs`, `src/ui/workspace_select.rs`, `src/ui/slash.rs`
   (D17) and everything in `src/quick/`.
 - **Desktop themes** (archived, `openspec/changes/archive/2026-11-27-desktop-themes/design.md`;
@@ -139,7 +139,7 @@ Which change a citation means, by topic:
   agent's tool allow-list D14 (the desktop side: the "tools left out" chip). Cited from
   `src/store/mcp_servers.rs`, `mcp_secrets.rs` and `mcp_session.rs`, `src/ui/mcp_*.rs`,
   `src/ui/session_tools.rs`, `src/ui/connectors.rs`, `src/store/hub.rs` (D10),
-  `src/store/open_tests.rs` (D13) and `src/ui/session_view.rs` (D13, beside its own D15 of
+  `src/store/open_tests.rs` (D13) and `src/ui/session_view/` (D13, beside its own D15 of
   the quick-panel change); `src/store/mcp_tools.rs` cites task 6.2 only. See
   [mcp-servers.md](mcp-servers.md).
 - **`restructure-gpui-large-modules`**

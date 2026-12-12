@@ -75,7 +75,7 @@
         "crates/querymt-gpui/src/store/mcp_tools.rs": "sha256-v1:8d37c441e5425f505c06a377fca5dbc02da761f762dd2c735aed7fff3e00ccbf",
         "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:4ba8e776fa937204740e15ebfbdc68c0fe140fc0322df43c0dd6bf05aa7667ee"
       },
-      "text": "sha256-v1:fa6980f02208ab601a8e6701236980a46a077e31765883da3bdeb39faa12e1f6"
+      "text": "sha256-v1:a67edb7178bba009a8b3b901bd2c77c448c2c92d6dbabd59100d7f86af4d7d12"
     },
     "section:[\"MCP servers\",\"Connectors\"]": {
       "dependencies": {

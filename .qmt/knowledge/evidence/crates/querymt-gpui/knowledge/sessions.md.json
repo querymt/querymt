@@ -121,7 +121,7 @@
         "crates/querymt-gpui/src/store/hub.rs#AgentsStore::open": "symbol-v1:7d01e1955fde6ce6",
         "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp": "symbol-v1:1627795ee27b815d"
       },
-      "text": "sha256-v1:bd1d9899a9bebd75a551675112cfd8dcc206c15359fd5ba10415450eb7cfdd02"
+      "text": "sha256-v1:adf3a5f124a7ccc353303e43e093ab93aa0c6558b10f50fd7073de92074a70bd"
     },
     "section:[\"Open sessions, the session core and the transcript projection\",\"Options\"]": {
       "dependencies": {
@@ -165,7 +165,7 @@
         "crates/querymt-gpui/src/store/hub.rs#AgentsStore::open": "symbol-v1:7d01e1955fde6ce6",
         "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp": "symbol-v1:1627795ee27b815d"
       },
-      "text": "sha256-v1:ddf39ff3b1962d77c40a0c0865ba08dc2b40cc690b7fb5ba96a7e2a9c88bd6f0"
+      "text": "sha256-v1:afd74ff2a73ede23318c12a9c8dcb2fbf9d0f14549e27583e8fb0bf0a269b471"
     },
     "section:[\"Open sessions, the session core and the transcript projection\",\"Turns, undo and fork\"]": {
       "dependencies": {

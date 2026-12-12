@@ -391,7 +391,7 @@ visual effect), edge light, window shadow, global hotkey, tray or dragging.
 ### Limits
 
 - The composer's input has the element id `composer-input` (`.id(..).test_support()` in
-  `ui/session_view.rs`; a plain id is not found by `find`, and `test_support` is inert without
+  `ui/session_view/composer.rs`; a plain id is not found by `find`, and `test_support` is inert without
   the kit's `test-support` feature). The id is unscoped, so a scene with split panes cannot
   tell composers apart.
 - The window is 1280x800 logical at the test platform's 2x scale, with no OS frame or traffic

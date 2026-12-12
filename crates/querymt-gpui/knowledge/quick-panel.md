@@ -196,7 +196,7 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
 - **Surfaces over a material** (change `quick-panel-glass-surfaces`): translucent fills
   compound, so a surface of the conversation is at most one layer. The activity dock (the
   activity bar, the waiting bubble, the scroll-to-latest pill, all through `halo_pill` and
-  `dock_fill` in `session_view.rs`) uses `p.chip` with a `p.border` hairline over a
+  `dock_fill` in `session_view/tools.rs`) uses `p.chip` with a `p.border` hairline over a
   material, like the composer under it, and no glow (the open waiting bubble takes the plain
   hover fill, not `p.bg` blended); without a material it keeps `p.bg` and the halo shadows.
   Boxes that float over the conversation (waiting list, MCP notice, read-only bar, table
@@ -236,7 +236,7 @@ the model picker replaced it) and a number with no session.
 
 The surfaces over a material are tested where they are drawn, each test named after its
 `quick-panel` spec scenario (`// quick-panel / …`): the dock, tool card and code card fills
-in `compact_tests` of `src/ui/session_view.rs`, `overlay_fill` in `src/ui/kit.rs`,
+in `src/ui/session_view/render_ctx/tests.rs` (the old `compact_tests`), `overlay_fill` in `src/ui/kit.rs`,
 `summary_fill` in `src/ui/inbox.rs` and the dock's text contrast in `src/quick/hud.rs`.
 
 ## Files

@@ -162,15 +162,15 @@ attached server above the attachments strip (in a compact pane, under the one-li
 composer row, so the quick panel's chats have them too). The Start page's target is
 `McpTarget::Launch(agent)` (the next session's servers), a pane's is `McpTarget::Session`.
 The section and chips are hidden on the web build and for agents without
-`session_mcp_replace`. The transcript's MCP notice (`session_view.rs`) skips servers that
+`session_mcp_replace`. The transcript's MCP notice (`SessionPane::mcp_notice`, `session_view/chrome.rs`) skips servers that
 already have a chip unless signing in can help, and offers "Use in this session" for a connector signed in to after it
 was attached. Dialogs, the tools sheet and Settings → Connectors are in
 [mcp-servers.md](mcp-servers.md).
 
 ## Transcript rendering
 
-`src/ui/session_view.rs` holds the row renderers as free functions over a `RenderCtx`
-(palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
+`src/ui/session_view/` holds the row renderers as free functions over a `RenderCtx`
+(`render_ctx.rs`; palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
 list is virtualized; row signatures are built from `Item.key`, `Item.rev` and the
 `ToolCall::uid` (never reused, unlike an `Arc` address), so a row re-measures only when its item changed. Keep that
 invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
@@ -352,7 +352,7 @@ child stops mouse-down and click propagation, so clicking it neither toggles the
 nor changes the shown session; the rest of the header row still toggles the card.
 
 **One fill per card.** An attached tool card's frame (`tool_card_frame` in
-`session_view.rs`) is the only part of the card that paints `p.bg`; the blocks inside it
+`session_view/tools.rs`) is the only part of the card that paints `p.bg`; the blocks inside it
 (`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat code card of
 `code.rs`, whose `card_fill(p, flat)` is `None` when flat and `p.bg` for a standalone card)
 paint no fill. Over a translucent palette (the quick panel over a material) each extra
@@ -369,7 +369,7 @@ bits that tint the card and stay. The other surfaces of the conversation over a 
 
 When a remote session's load says its owner node did not answer (`view.remote_link` with
 `detached`; state and reconnect rules in [sessions.md](sessions.md), "Detached remote
-sessions"), `SessionPane::reconnect_notice` (`src/ui/session_view.rs`) draws a row between
+sessions"), `SessionPane::reconnect_notice` (`src/ui/session_view/chrome.rs`) draws a row between
 the dock and the composer (`session-detached`): a `WifiOff` icon and
 `detached_notice_text`, "{node} is unreachable — showing the last saved copy." or, after
 a manual reconnect that did not attach, "{node} is still unreachable." It names the node
@@ -380,7 +380,7 @@ reconnect runs) that calls `SessionPane::reconnect` (`ReconnectOrigin::Manual`);
 order it sits right before the composer. `SessionPane` also observes window activation
 (`src/ui/session_pane.rs`): when its window becomes active it asks its session for an
 `ReconnectOrigin::Automatic` reconnect, which the session's gate may refuse. Tests:
-`detached_tests` at the end of `session_view.rs`.
+`detached_tests` in `session_view/chrome/tests.rs`.
 
 User and assistant Markdown rows discover session UUIDs as they render, not by scanning
 history. Verified links open in the current pane with Back to the source; unresolved IDs
@@ -828,7 +828,15 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
-| `../src/ui/session_view.rs` | Session page, header title and actions, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
+| `../src/ui/session_view.rs` | The session page's module root: the shared constants (`CODE_PX`, `CHAT_MAX`, the dock sizes), the module declarations and the imports the parts share. |
+| `../src/ui/session_view/render_ctx.rs` | `Density` and `RenderCtx`: what a frame's rows are built from, and the row signatures. |
+| `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building and the scroll probe. |
+| `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter. |
+| `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
+| `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
+| `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan), the MCP and reconnect notices, run labels. |
+| `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the usage ring. |
+| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
