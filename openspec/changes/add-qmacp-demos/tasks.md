@@ -150,12 +150,16 @@ The `qmcp` decoder keeps its existing contract: `cwd` is accepted only when crea
 
 ## 8. Demo 5: multiverse
 
-- [ ] 8.1 Add `demos/qmacp/05-multiverse/` (`run.sh`, `reproduce.md`, `approaches/`) per design D11: send a harmless second turn, fork at the cursor immediately before it, and use typed `prompt --cwd PATH SESSION` for each fork. Run in parallel only when check 6 proved separate execution; otherwise use the sequential fallback. Keep the whole-session fork when no cursor is forkable.
+- [x] 8.1 Add `demos/qmacp/05-multiverse/` (`run.sh`, `reproduce.md`, `approaches/`) per design D11: send a harmless second turn, fork at the cursor immediately before it, and use typed `prompt --cwd PATH SESSION` for each fork. Run in parallel only when check 6 proved separate execution; otherwise use the sequential fallback. Keep the whole-session fork when no cursor is forkable.
   - Verify: `demos/qmacp/05-multiverse/run.sh` with the default agent ends with `PASS`: three distinct new session ids, each branch reached `done`, the table has test result, lines changed and tokens per branch, and the output says whether it ran in parallel or in sequence. Forcing the fallback (`MULTIVERSE_MODE=sequential`) also ends with `PASS` and leaves three patch files under `$OUT/05-multiverse/`, each saved and scored before restoring the fixture baseline.
-- [ ] 8.2 Run it once with each other agent whose probe check 6 passed and record the result under this task.
+  - 2026-12-12: the default Claude ACP 0.114.0 run (`QMACP_DEMO_TIMEOUT=125 demos/qmacp/05-multiverse/run.sh`) ended with `PASS` in parallel mode. It selected the cursor before the second user message; the three distinct forks all returned `endTurn` and passed the tests. Chunk: 10 lines, 91,240 tokens; slice: 10 lines, 91,137 tokens; helper: 15 lines, 92,090 tokens. Chunk won the tie by branch name.
+  - With `MULTIVERSE_MODE=sequential`, the last line was `PASS`, again with three distinct completed forks. All three nonempty patches were saved and scored before restoring the fixture; the preserved verification artifacts are under `target/qmacp-demos/multiverse-forced/`. `demos/qmacp/selftest.sh` passed with ShellCheck.
+- [x] 8.2 Run it once with each other agent whose probe check 6 passed and record the result under this task.
   - Verify: each run's last line and mode are recorded; an agent that fails is listed in the README as unsupported with the error.
-- [ ] 8.3 Add `demos/qmacp/05-multiverse/README.md` and record the cast.
+  - 2026-12-12: Codex ACP 2.13.0: parallel, last line `PASS`. QueryMT 1.0.0: sequential, last line `PASS`; selected the cursor after the first assistant message, and no branches ran concurrently. OpenCode 2.5.0: sequential whole-session fork (no advertised forkable cursor), last line `PASS`. All three runs had distinct completed forks and all branch tests passed. No agent was unsupported for the demo.
+- [x] 8.3 Add `demos/qmacp/05-multiverse/README.md` and record the cast.
   - Verify: the cast shows the cursor list, the three forks and the result table; the README's commands match `run.sh`.
+  - 2026-12-12: `QMACP_DEMO_TIMEOUT=125 demos/qmacp/record.sh 05-multiverse` exited 0. Playback showed the cursor list and selected boundary, three distinct forks in parallel, the results table, and `PASS`. The README's commands match `run.sh`. The header and output scan found no absolute local paths, personal or account identifiers, or credential patterns; there were no recorded input events. The kept `05-multiverse-20261212.cast` matches the original and has mode 0600.
 
 ## 9. Demo 6: foreign dialect
 
