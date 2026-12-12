@@ -16,6 +16,72 @@ impl QmtApp {
         cx.notify();
     }
 
+    /// One checkbox row per shown model; while "All models" is on they only mirror it.
+    fn share_model_rows(
+        shown: &[&str],
+        picked: &[String],
+        all: bool,
+        (peer_id, pid): (&SharedString, &SharedString),
+        p: &Palette,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let hover = p.card;
+        let mono = kit::mono_family(cx);
+        shown
+            .iter()
+            .map(|&m| {
+                let on = all || picked.iter().any(|x| x == m);
+                let model = SharedString::from(m.to_owned());
+                let (t_peer, t_pid, t_model) = (peer_id.clone(), pid.clone(), model.clone());
+                h_flex()
+                    .id(kit::keyed("share-model", format!("{peer_id}/{pid}/{m}")))
+                    .gap_2p5()
+                    .px_3()
+                    .py_1p5()
+                    .rounded(px(8.))
+                    .when(!all, |el| {
+                        el.cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_draft(&t_peer, cx, |d| d.toggle_model(&t_pid, &t_model));
+                            }))
+                    })
+                    .child(kit::icon(
+                        if on {
+                            IconName::SquareCheckBig
+                        } else {
+                            IconName::Square
+                        },
+                        15.,
+                        if all {
+                            p.dim
+                        } else if on {
+                            p.accent
+                        } else {
+                            p.muted
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono.clone())
+                            .text_sm()
+                            .text_color(if all {
+                                p.muted
+                            } else if on {
+                                p.text
+                            } else {
+                                p.muted
+                            })
+                            .child(model),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     /// The model picker of one shared provider: search, "All models", and
     /// one checkbox row per model. Changes go into the peer's draft.
     pub(in crate::ui) fn render_share_models_modal(
@@ -109,61 +175,7 @@ impl QmtApp {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.edit_draft(&a_peer, cx, |d| d.set_all_models(&a_pid, !all, &[]));
             }));
-        let hover = p.card;
-        let mono = kit::mono_family(cx);
-        let rows: Vec<AnyElement> = shown
-            .iter()
-            .map(|&m| {
-                let on = all || picked.iter().any(|x| x == m);
-                let model = SharedString::from(m.to_owned());
-                let (t_peer, t_pid, t_model) = (peer_id.clone(), pid.clone(), model.clone());
-                h_flex()
-                    .id(kit::keyed("share-model", format!("{peer_id}/{pid}/{m}")))
-                    .gap_2p5()
-                    .px_3()
-                    .py_1p5()
-                    .rounded(px(8.))
-                    .when(!all, |el| {
-                        el.cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.edit_draft(&t_peer, cx, |d| d.toggle_model(&t_pid, &t_model));
-                            }))
-                    })
-                    .child(kit::icon(
-                        if on {
-                            IconName::SquareCheckBig
-                        } else {
-                            IconName::Square
-                        },
-                        15.,
-                        if all {
-                            p.dim
-                        } else if on {
-                            p.accent
-                        } else {
-                            p.muted
-                        },
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(mono.clone())
-                            .text_sm()
-                            .text_color(if all {
-                                p.muted
-                            } else if on {
-                                p.text
-                            } else {
-                                p.muted
-                            })
-                            .child(model),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+        let rows = Self::share_model_rows(&shown, picked, all, (&peer_id, &pid), &p, cx);
         let footer_text = if all {
             format!("All {count} models")
         } else {
