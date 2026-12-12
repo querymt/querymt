@@ -1,0 +1,1 @@
+Fix `textkit` so the failing word-wrap test passes. Read the README and existing code and tests, then make the smallest sensible change. Do not edit the tests. Run `node --test` to check your fix and summarize the result. Work only in this worktree; do not install dependencies or commit.

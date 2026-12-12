@@ -77,12 +77,16 @@ The `qmcp` decoder keeps its existing contract: `cwd` is accepted only when crea
 
 ## 4. Demo 1: bake-off
 
-- [ ] 4.1 Add `demos/qmacp/01-bakeoff/` (`run.sh`, `task.md`, `review.md`) per design D7: parallel round, scoreboard table and `scoreboard.json`, review round under `--permission reject-once`.
+- [x] 4.1 Add `demos/qmacp/01-bakeoff/` (`run.sh`, `task.md`, `review.md`) per design D7: parallel round, scoreboard table and `scoreboard.json`, review round under `--permission reject-once`.
   - Verify: `QMACP_DEMO_AGENTS=mock demos/qmacp/01-bakeoff/run.sh` exits 1 before any prompt and says it needs two agents; `selftest.sh` still passes.
-- [ ] 4.2 Run `demos/qmacp/01-bakeoff/run.sh` with all agents that passed 3.2.
+  - 2026-12-12: `QMACP_DEMO_AGENTS=mock demos/qmacp/01-bakeoff/run.sh` exited 1 with `needs 2 supported agent(s); none selected` before any trace or prompt. `HTTPS_PROXY=http://127.0.0.1:1 demos/qmacp/selftest.sh` passed with ShellCheck.
+- [x] 4.2 Run `demos/qmacp/01-bakeoff/run.sh` with all agents that passed 3.2.
   - Verify: last line `PASS`; `target/qmacp-demos/01-bakeoff/scoreboard.json` has one row per agent with `stopReason`, tokens (a number or `n/a`), seconds, lines changed, test result, verdict line and clean-worktree flag; the user's checkout is unchanged (`git status --porcelain` equal before and after).
-- [ ] 4.3 Add `demos/qmacp/01-bakeoff/README.md` (story, the commands shown, pass condition, per-agent differences from `compat.md`) and record the cast with `demos/qmacp/record.sh 01-bakeoff`.
+  - 2026-12-12: rechecked `claude auth status --json` and `codex login status` before `QMACP_DEMO_AGENTS='qmt claude codex opencode' QMACP_DEMO_TIMEOUT=150 demos/qmacp/01-bakeoff/run.sh`. Both logins were valid. All four agents reached `done` in both rounds; exit 0, last line `PASS`, four complete rows, all tests passed and all review worktrees were clean. `cmp` confirmed identical `git status --porcelain --untracked-files=all` before and after. The first run's artifacts are preserved at `target/qmacp-demos/01-bakeoff-live/`; recording reruns the demo into `target/qmacp-demos/01-bakeoff/`.
+- [x] 4.3 Add `demos/qmacp/01-bakeoff/README.md` (story, the commands shown, pass condition, per-agent differences from `compat.md`) and record the cast with `demos/qmacp/record.sh 01-bakeoff`.
   - Verify: `asciinema play target/qmacp-demos/01-bakeoff.cast` shows both rounds and the scoreboard; the README's commands match `run.sh`.
+
+  - 2026-12-12: `QMACP_DEMO_AGENTS='qmt claude codex opencode' QMACP_DEMO_TIMEOUT=150 demos/qmacp/record.sh 01-bakeoff` exited 0. `asciinema play target/qmacp-demos/01-bakeoff.cast` in a `script` PTY showed both rounds, eight `done` events, a complete four-row scoreboard and `PASS`. The README's typed prompts, `reject-once` review, and scoring commands match `run.sh`. The cast and scoreboard remain ignored under `target/`.
 
 ## 5. Demo 2: relay
 

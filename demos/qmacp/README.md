@@ -48,6 +48,13 @@ saved to `lab-path` in the run output and the lab is kept for diagnosis.
 | `QMACP_DEMO_TIMEOUT` | `900` | Seconds allowed per prompt. |
 | `QMACP_DEMO_PACE` | `0` (`1.5` for recording) | Seconds to pause between acts. |
 | `NO_COLOR` | Unset | Disable color even on a terminal. |
+| `PATH` | Inherited | The scripts put the chosen `qmacp` first. |
+| `HOME` | Inherited | Kept for provider credentials. |
+| `QMACP_CONFIG_DIR` | `$OUT/config` | Generated config directory, set by the scripts. |
+| `QMACP_AGENT`, `QMACP_EXT_PATH` | Unset by the scripts | User overrides do not affect a demo. |
+| `QMT_CONFIG_DIR`, `QMT_HOME` | `$LAB/qmt/config` | Config and provider registry for the private QueryMT process. |
+| `QMT_SESSIONS_DB` | `$LAB/qmt/sessions.db` | Private session database, also passed as `--db`. |
+| `QMT_NO_TELEMETRY` | `1` | Disables telemetry export for the private QueryMT process. |
 | `RELAY_PLANNER` | `claude` | Agent for the relay planner (planned). |
 | `RELAY_IMPLEMENTER` | `codex` | Agent for the relay implementer (planned). |
 | `POLICY_ROOT` | The agent's worktree | Permission policy's root (planned; set by the script). |
