@@ -1027,6 +1027,7 @@ extension/builder.rs: fn impl AgentRuntimeBuilder::may_modify_workspace_in_tool_
 extension/builder.rs: fn impl AgentRuntimeBuilder::new
 extension/builder.rs: fn impl AgentRuntimeBuilder::ports
 extension/builder.rs: fn impl AgentRuntimeBuilder::require
+extension/builder.rs: fn impl AgentRuntimeBuilder::restricted_cold_resume
 extension/builder.rs: fn impl AgentRuntimeBuilder::shutdown_cap
 extension/builder.rs: fn impl AgentRuntimeBuilder::stop_deadline
 extension/builder.rs: struct AgentRuntimeBuilder

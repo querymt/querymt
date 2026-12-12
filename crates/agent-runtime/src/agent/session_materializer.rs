@@ -1731,6 +1731,11 @@ impl SessionMaterializer {
         Ok(())
     }
 
+    /// Whether a peer that does not act for the owner may resume a stored
+    /// session from cold: the kernel's own MCP half, no owner rules stated
+    /// by an extension, and every cold-resume fact an extension stated at
+    /// install (the worktree extension states `false` while the runtime
+    /// manages worktrees).
     pub fn supports_restricted_cold_resume(&self) -> bool {
         !self.config.has_owner_rules()
             && self.config.mcp_servers.is_empty()
@@ -1738,7 +1743,7 @@ impl SessionMaterializer {
                 .config
                 .session_mcp_attachment_source
                 .is_statically_empty()
-            && self.workspace_service().is_none()
+            && self.config.restricted_cold_resume_allowed()
     }
 
     pub async fn finalize_session_with_index(
@@ -2947,6 +2952,31 @@ mod worktree_binding_tests {
         assert_eq!(
             std::fs::read_to_string(fx.repo.path().join("README.md")).unwrap(),
             "dirty\n"
+        );
+    }
+
+    /// The worktree extension states at install that a runtime with a
+    /// workspace service cannot resume a stored session from cold for a
+    /// peer that does not act for the owner (task 7.6); it states no owner
+    /// rules, so the other conditions of the kernel are unchanged.
+    #[tokio::test]
+    async fn restricted_cold_resume_is_unsupported_while_worktrees_are_managed() {
+        let managed = worktree_fixture(true).await;
+        let handle =
+            crate::agent::LocalAgentHandle::from_config(managed.materializer.config.clone());
+        assert!(
+            !handle
+                .session_materializer
+                .supports_restricted_cold_resume()
+        );
+        assert!(!handle.config.has_owner_rules());
+
+        let plain = worktree_fixture(false).await;
+        let handle = crate::agent::LocalAgentHandle::from_config(plain.materializer.config.clone());
+        assert!(
+            handle
+                .session_materializer
+                .supports_restricted_cold_resume()
         );
     }
 

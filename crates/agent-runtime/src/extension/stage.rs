@@ -118,6 +118,13 @@ impl crate::agent::agent_config::AgentConfig {
     pub fn may_modify_workspace_in_tool_segment(&self) -> bool {
         self.stages.load().may_modify_workspace_in_tool_segment()
     }
+
+    /// Whether every extension that stated a cold-resume fact allows a
+    /// stored session to be resumed for a turn that does not act for the
+    /// owner. `true` with none registered (task 7.6, design D6).
+    pub(crate) fn restricted_cold_resume_allowed(&self) -> bool {
+        self.stages.load().restricted_cold_resume_allowed()
+    }
 }
 
 impl Clone for StageSlot {
@@ -206,18 +213,29 @@ type ErasedRaise = for<'a> fn(
 /// A fact an extension states at install, answered when the kernel asks.
 pub(crate) type Predicate = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Every handler of a runtime, keyed by the stage type, and the two facts
-/// the extensions state about them (task 7.1a, design D6 "Facts an
-/// extension states at install").
+/// Every handler of a runtime, keyed by the stage type, and the facts the
+/// extensions state at install (tasks 7.1a and 7.6, design D6 "Facts an
+/// extension states at install", "Restricted cold resume").
 #[derive(Default)]
 pub(crate) struct StageTable {
     lists: TypeMap,
     erased: HashMap<TypeId, ErasedRaise>,
     owner_rules: Vec<Predicate>,
     workspace_modifiers: Vec<Predicate>,
+    cold_resume: Vec<Predicate>,
 }
 
 impl StageTable {
+    pub(super) fn add_cold_resume(&mut self, predicate: Predicate) {
+        self.cold_resume.push(predicate);
+    }
+
+    /// Whether every registered cold-resume predicate allows resuming a
+    /// stored session for a restricted turn. `true` with none registered.
+    pub(crate) fn restricted_cold_resume_allowed(&self) -> bool {
+        self.cold_resume.iter().all(|predicate| predicate())
+    }
+
     pub(super) fn add_owner_rules(&mut self, predicate: Predicate) {
         self.owner_rules.push(predicate);
     }
@@ -427,6 +445,20 @@ mod tests {
         );
         table.add_workspace_modifier(Arc::new(|| true));
         assert!(table.may_modify_workspace_in_tool_segment());
+    }
+
+    #[test]
+    fn restricted_cold_resume_is_allowed_without_a_predicate_and_refused_when_any_says_no() {
+        let mut table = StageTable::default();
+        assert!(table.restricted_cold_resume_allowed());
+        table.add_cold_resume(Arc::new(|| true));
+        assert!(table.restricted_cold_resume_allowed());
+        table.add_cold_resume(Arc::new(|| false));
+        assert!(!table.restricted_cold_resume_allowed());
+        assert!(
+            !table.has_owner_rules(),
+            "a cold-resume fact is not the owner-rules fact"
+        );
     }
 
     #[tokio::test]

@@ -156,6 +156,21 @@ impl AgentRuntimeBuilder {
         self
     }
 
+    /// States whether the installing extension lets a stored session be
+    /// resumed from cold for a turn that does not act for the owner (a
+    /// confined peer). The kernel allows it when its own conditions hold, no
+    /// extension states owner rules and every registered predicate answers
+    /// `true`. An extension whose state a cold resume would not rebuild (a
+    /// managed workspace, for example) registers `|| false`. It does not
+    /// register the owner-rules predicate for this (design D6).
+    pub fn restricted_cold_resume(
+        &mut self,
+        predicate: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.stages.add_cold_resume(Arc::new(predicate));
+        self
+    }
+
     /// The longest a single extension may take to stop (5 s by default). An
     /// extension that overruns is logged and goes on stopping in a detached
     /// task.

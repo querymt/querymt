@@ -371,7 +371,24 @@ impl Extension for Sessions {
 
 // ── worktree ──────────────────────────────────────────────────────────────
 
-extension_value!(Worktree, "worktree");
+/// The worktree extension, in place until task 8.1 moves it. It states
+/// at install that a runtime with a workspace service cannot resume a
+/// stored session from cold for a turn that does not act for the owner
+/// (task 7.6, design D6). It does not state owner rules: a workspace
+/// service does not refuse a restricted prompt turn.
+pub(crate) struct Worktree {
+    managed: bool,
+}
+
+impl Worktree {
+    const ID: ExtensionId = ExtensionId::new("worktree");
+
+    pub(crate) fn of(config: &crate::agent::agent_config::AgentConfig) -> Self {
+        Self {
+            managed: config.workspace_service().is_some(),
+        }
+    }
+}
 
 served!(
     Worktree,
@@ -450,6 +467,9 @@ impl Extension for Worktree {
     }
 
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        if self.managed {
+            b.restricted_cold_resume(|| false);
+        }
         // The ten worktree methods are listed while the runtime manages
         // worktrees (it has a workspace service).
         b.method::<WorktreeCreate, _, _>(&self, serve_worktree_create)
@@ -758,8 +778,11 @@ impl LocalAgentHandle {
             registry: registry.clone(),
             config: config.clone(),
         });
-        let mut installs: Vec<Arc<dyn Extension>> =
-            vec![Arc::new(Core), Arc::new(Sessions), Arc::new(Worktree)];
+        let mut installs: Vec<Arc<dyn Extension>> = vec![
+            Arc::new(Core),
+            Arc::new(Sessions),
+            Arc::new(Worktree::of(config)),
+        ];
         installs.extend([
             state.auth.clone() as Arc<dyn Extension>,
             state.models.clone(),
