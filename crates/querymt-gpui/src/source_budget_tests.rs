@@ -30,7 +30,7 @@ const HEADROOM: usize = 500;
 /// [`HEADROOM`].
 const EXCEPTIONS: &[(&str, usize)] = &[
     ("src/quick/panel.rs", 4_214),
-    ("src/store.rs", 5_212),
+    ("src/store.rs", 3_973),
     ("src/ui/automations.rs", 2_684),
     ("src/ui/kit.rs", 2_598),
     ("src/ui/mesh_sharing.rs", 3_771),
