@@ -370,3 +370,6 @@ pub(super) fn work_header(
             .into_any_element(),
     )
 }
+
+#[cfg(test)]
+mod tests;

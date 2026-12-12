@@ -1562,3 +1562,6 @@ pub(super) fn truncation_strip(call: &ToolCall, rc: &RenderCtx) -> Option<AnyEle
             .into_any_element(),
     )
 }
+
+#[cfg(test)]
+mod tests;
