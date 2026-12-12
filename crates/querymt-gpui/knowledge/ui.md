@@ -532,7 +532,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     An entry is one recipe on one provider (its `Model::provider`);
     `recipe_provider_count` counts the providers that list a recipe id, `mark_pin_trusted`
     sets `pin.trusted` on its rows until the list is read again.
-    Per agent `AgentRuntime::recipes` (`RecipeState`): `downloads` (id → `DownloadView`:
+    Per agent `AgentRuntime.models_state.recipes` (`RecipeState`): `downloads` (id → `DownloadView`:
     downloading, failed, no space), `started` (downloads this app started), the one `pending`
     (`PendingPick { recipe_id, key, target: PickTarget }`) and `notices`. `recipe_row_state`
     gives the row's `RowState`. `querymt/recipes/downloadProgress` goes to `on_recipe_progress`;

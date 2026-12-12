@@ -34,7 +34,12 @@ read the store and hold open sessions.
    open sessions. `store.rs` keeps the struct and the module wiring; the clusters live in
    `store/{requests,runtime,prefs,persist,connection,models,catalog,references,hub,invites,auth,wire}.rs`
    and `store/types/*.rs` (design D5 of `restructure-gpui-large-modules`; the table in
-   [agent-connection.md](agent-connection.md) lists them). See [agent-connection.md](agent-connection.md), and
+   [agent-connection.md](agent-connection.md) lists them). The state is in plain sub-states
+   (`Requests`, `Prefs`, `DelegateReferences`, `OpenSessions`, and the groups of
+   `AgentRuntime`: `Connection`, `Catalog`, `ModelsState`, `MeshState`, `AuthState`), and
+   `AgentsStore.prefs`, `configs`, `launch` and `requests` are read through `prefs()`,
+   `configs()`, `launch_state()` and `requests()`; see "Sub-states and accessors" in
+   [agent-connection.md](agent-connection.md), and
    [mcp-servers.md](mcp-servers.md) for MCP servers (saved servers, secrets in the OS
    credential store, attaching them to sessions, the tool inventory).
 4. **Open sessions** (`src/session.rs`, `src/session/*.rs`): one `OpenSession` entity per
@@ -113,7 +118,7 @@ Which change a citation means, by topic:
 - **`gpui-mode-models`** (`openspec/changes/gpui-mode-models/design.md`): models per agent
   mode, the picker's "Recent" group, a session's model following its mode, serialized
   model changes, Shift+click in the quick panel. The code cites it by name ("mode-models",
-  `gpui-mode-models`), not by Dn: `src/store/models.rs`, `src/store/tests.rs`, `src/ui/model_picker.rs`,
+  `gpui-mode-models`), not by Dn: `src/store/models.rs`, `src/ui/model_picker.rs`,
   `src/ui/start.rs`, `src/quick/mod.rs`, `src/quick/panel.rs`, and the tests in
   `src/ui/mode_follow_tests.rs`, `src/quick/tests.rs` and `src/store/open_tests.rs`.
 - **`bundle-qmtcode-and-self-update`**
@@ -140,7 +145,8 @@ Which change a citation means, by topic:
 - **`restructure-gpui-large-modules`**
   (`openspec/changes/restructure-gpui-large-modules/design.md`): the split of the large
   files, with the layout of `src/store/` in D5, the field visibility rule in D6
-  (`pub(super)` for what a sibling module needs) and the source budget in D12. Cited from
+  (`pub(super)` for what a sibling module needs), the sub-states in D7, the `AgentRuntime`
+  groups in D8, the private `AgentsStore` fields in D9 and the source budget in D12. Cited from
   `src/source_budget_tests.rs` (D12) and the "Restructuring large modules" section of
   [development.md](development.md); the module docs of the moved code keep their old
   citations.

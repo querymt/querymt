@@ -19,6 +19,38 @@ launch, worktree, pins, plans, plugins, mesh, setup, sidebar order, and MCP serv
 holds the saved servers and attachments, `mcp_live` the attach flows and tool inventories of
 open sessions; see [mcp-servers.md](mcp-servers.md)).
 
+### Sub-states and accessors
+
+`AgentsStore` keeps its state in plain structs whose operations never take a `Context`,
+spawn a task or send RPC (design D7 of `restructure-gpui-large-modules`):
+
+- `Requests` (`store/requests.rs`) holds the permission and question cards. `receive`,
+  `resolve`, `retire`, `reconcile`, `on_notification` and `set_draft` return what the store
+  has to do next (answer the agent, notify); the `AgentsStore` methods do it.
+- `Prefs` has its setters (`record_pick`, `add_workspace`, `set_launch_mode`, ...); the store
+  methods call them, then `save()` and `cx.notify()`.
+- `DelegateReferences` (`store/references.rs`) holds the lookup queue, the answers and the
+  glance cache with its revisions (`wants`, `apply_lookup`, `begin_glance`,
+  `finish_glance`, `invalidate_glance`).
+- `OpenSessions` (`store/hub.rs`) is the weak index of open sessions (`get`, `live`, `all`,
+  `insert`). It holds GPUI handles, so its tests use `TestAppContext`; the others have plain
+  `#[test]`s.
+
+`AgentRuntime` groups its fields by owner (D8): `connection` (`Connection`: state, `rpc`,
+tasks, generation, capabilities, log, wire, process), `catalog` (`Catalog`: the sessions and
+their load state), `models_state` (`ModelsState`), `mesh_state` (`MeshState`) and
+`auth_state` (`AuthState`), beside the few fields that stay on it (`schedules`,
+`action_error`, `pending`, ...). Views read them directly (`rt.catalog.sessions`). A field is
+`pub` only when something outside `store` reads it, and `rpc` is store-private, so the UI
+cannot send through a shared `&AgentRuntime`. Capability questions go through the methods
+(`supports_method`, `feature`, `can_pin`, ...).
+
+`AgentsStore.prefs`, `configs`, `launch` and `requests` are private (D9): read them with
+`prefs()`, `configs()`, `launch_state()` (not `launch()`, which starts a session) and
+`requests()`, and change them with the setters (`update_prefs`, `set_*`, `add_config`, ...),
+which save and notify. Tests and the film harness may use the `#[cfg(test)]` `prefs_mut()`
+and `configs_mut()`.
+
 ## Connecting
 
 `AgentsStore::connect` is one async task: `transport::connect(target)` →
@@ -50,7 +82,7 @@ generation, so any connect or disconnect in between makes it moot.
   WebSockets. `Target::Command { command_line, telemetry }`: a local process is
   started with `QMT_NO_TELEMETRY=1` unless usage data is on (`agent_command`); the variable is
   never set to turn reporting on, and an inherited one is left alone. The runtime remembers
-  what each process was started with (`AgentRuntime::started_telemetry`), see
+  what each process was started with (`AgentRuntime.connection.started_telemetry`), see
   [updates.md](updates.md#usage-data).
 - **RPC** (`src/rpc.rs`): `RpcClient::request` returns a future for the response;
   `handle(text)` matches responses to pending requests and returns `Incoming::{Request,
@@ -69,7 +101,7 @@ generation, so any connect or disconnect in between makes it moot.
 
 ## Generations
 
-Each `connect`/`disconnect` bumps `AgentRuntime.generation` and clears `pending` (the action
+Each `connect`/`disconnect` bumps `AgentRuntime.connection.generation` and clears `pending` (the action
 tags in flight belong to the old connection), the transcript reference cache and the title
 observation order. Async continuations use `live(id, generation)` and do nothing when it
 no longer matches, so a late response from an old connection can never touch the new one.
@@ -278,7 +310,7 @@ MeshNotRunning, TimedOut, Other(message)}`.
   follows the forget choice. `unconfirmed: true` means the agent's runtime had
   not dropped the connections yet; it is logged, and the peers go as they expire.
 - **Invites**: `create_invite_here` sends `{ ttl, max_uses: 1, mesh_name: <hostname> }`.
-  Its failure is `AgentRuntime::invite_error` (the Invite dialog), not `action_error` (the
+  Its failure is `AgentRuntime.mesh_state.invite_error` (the Invite dialog), not `action_error` (the
   page banner). `invite_links` keeps the link of each invite created in this app session
   so a pending row can show it again (`show_invite_link`).
 
@@ -295,7 +327,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/types/mesh.rs` | `MeshStatus`, `MeshScope`, `MeshNode`, `MeshInvite`. |
 | `../src/store/types/provider.rs` | `ProviderAuth`, `Profile`, `parse_auth_status`, `parse_profiles`, `parse_provider_errors`. |
 | `../src/store/requests.rs` | Pending permission and elicitation requests: `PendingRequest`, the form types, `parse_request`, `elicitation_content`, the elicitation recovery helpers, and the `AgentsStore` request methods (`receive_request`, `resolve_request`, `answer_permission`, `answer_elicitation`). |
-| `../src/store/runtime.rs` | `AgentRuntime` (one per agent), `OAuthFlow`, `ChildList`, `ConnState`, and the per-agent capability checks. |
+| `../src/store/runtime.rs` | `AgentRuntime` (one per agent) with its groups `Connection`, `Catalog`, `ModelsState`, `MeshState` and `AuthState`, `OAuthFlow`, `ChildList`, `ConnState`, and the per-agent capability checks. |
 | `../src/store/prefs.rs` | `Prefs` and the types in it (`QuickPrefs`, `DiffLayout`, `PickerLayout`, `SendShortcut`, `ImageSendMode`, `AppearanceVersion`), and the preference setters on `AgentsStore`. |
 | `../src/store/persist.rs` | `Persisted`, state file load and save, config seeding (`seed_configs`, `local_qmtcode_seed`, `startup_state`), `reset_app_data`, and the `seed_tests`. |
 | `../src/store/connection.rs` | Connection lifecycle: `connect`, `stop_process`, `disconnect`, `refresh*`, `fail`, `schedule_reconnect`, `on_incoming`, `load_details`, `load_extras`. |
@@ -306,8 +338,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/invites.rs` | Mesh invites: create, show, revoke, dismiss. |
 | `../src/store/auth.rs` | Provider API keys, auth method, logout and OAuth. |
 | `../src/store/wire.rs` | Wire helpers: `config_options`, `update_options`, `apply_option_value`, `find_option`, `percent_encode`, `load_error_report`, `json_size`, `prompt_content`, `strs`, `str_at`. |
-| `../src/store/tests.rs` | The store's tests that no module owns yet (they move to their modules in the structural phase of `restructure-gpui-large-modules`). |
-| `../src/store/test_support.rs` | Test helpers shared by several modules' tests (`next_request`). |
+| `../src/store/test_support.rs` | Test helpers shared by several modules' tests (`next_request`). Each split module keeps its tests in a child file, `store/<module>/tests.rs` (`requests`, `connection`, `models`, `references`, `hub`, `prefs`, `launch`, `wire`, `invites`, `runtime`, `types/provider`, `types/session`). |
 | `../src/store/launch.rs` | Where a new session runs: local or mesh peer, checkout or new worktree, peer profiles. |
 | `../src/store/early_commands.rs` | Slash commands advertised before a launched session's view exists. |
 | `../src/store/delegates.rs` | Delegate model routing of a session's profile. |
