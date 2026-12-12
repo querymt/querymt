@@ -144,7 +144,10 @@ Each task: write or adjust the plan TOML under `openspec/changes/restructure-gpu
 
 ## 6. Split `src/ui/model_picker.rs`, `src/ui/keys.rs`, `src/ui/mesh_sharing.rs`
 
-- [ ] 6.1 Move the inline tests of `model_picker.rs`, `keys.rs` and `mesh_sharing.rs` into `model_picker/tests.rs`, `keys/tests.rs` and `mesh_sharing/tests.rs` (one pure-move commit each, `check` plus the gate). Verify with `cargo nextest list` that the set of test names (last path segment) per file is unchanged.
+- [x] 6.1 Move the inline tests of `model_picker.rs`, `keys.rs` and `mesh_sharing.rs` into `model_picker/tests.rs`, `keys/tests.rs` and `mesh_sharing/tests.rs` (one pure-move commit each, `check` plus the gate). Verify with `cargo nextest list` that the set of test names (last path segment) per file is unchanged.
+  - The inline `mod tests` of `keys.rs`, `mesh_sharing.rs` and `model_picker.rs` are now `keys/tests.rs`, `mesh_sharing/tests.rs` and `model_picker/tests.rs` with `#[cfg(test)] mod tests;` in the parent, done by `gpui-restructure extract-tests <files>`, one commit per file (`a95f7a561`, `a5ecd4e6d`, `3b561735c`). `cargo fmt` re-flowed one line of the de-indented `model_picker` tests. Pure text moves (no item changes), so no SCIP `check`; the gate stands in for it.
+  - Test list: `target/gpui-restructure/cmp-tests.sh` (`cargo nextest list -p querymt-gpui --bins` against the baseline): 1,730 -> 1,744, none missing, the same 14 new names as 5.6.
+  - Run: `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui`, wasm check, `cargo t-gpui --no-fail-fast`: clean, 1744 run, 1744 passed, 9 skipped; `source_budget` passed.
 - [ ] 6.2 Split `model_picker.rs` into `model_picker/{rows,search,card}.rs` per design D10 (plan, move, `check`, gate with filter `test(/model_picker/)`); verify no file in `ui/model_picker/` is over budget.
 - [ ] 6.3 Move the command palette from `keys.rs` into `keys/palette.rs` per design D10 (plan, move, `check`, gate with filter `test(/keys::/)`).
 - [ ] 6.4 Split `mesh_sharing.rs` into `mesh_sharing/{state,machines,providers,models_modal,quota}.rs` per design D10 (plan, move, `check`, gate with filter `test(/mesh_sharing/)`).
