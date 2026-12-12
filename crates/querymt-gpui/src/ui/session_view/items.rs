@@ -533,10 +533,214 @@ pub(super) fn render_user_attachment(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "split pending: restructure-gpui-large-modules"
-)]
+/// A message the user sent: its attachments, the front-matter panel, the bubble
+/// (or a command's name and arguments) and the hover actions.
+fn render_user_message(
+    item: &Item,
+    (text, attachments, local, command): (
+        &String,
+        &Vec<UserAttachment>,
+        &bool,
+        &Option<crate::session::UserCommand>,
+    ),
+    rc: &RenderCtx,
+) -> AnyElement {
+    let p = &rc.p;
+    let copied = rc.copied.as_deref() == Some(item.key.as_str());
+    let group = SharedString::from(format!("ug-{}", item.key));
+    let (key, weak, text2) = (item.key.clone(), rc.weak.clone(), text.clone());
+    // Front matter (often from automated messages) stays out of the
+    // bubble; a toggle beside Copy shows it as YAML.
+    // The toggle is a developer tool (desktop `SessionTurn`).
+    let front =
+        crate::util::split_front_matter(text).and_then(|(front, _)| rc.developer.then_some(front));
+    let hover_fg = p.text;
+    let fm_key = front_matter_key(&item.key);
+    let fm_open = front.is_some() && rc.expanded.contains(&fm_key);
+    // The same text find searches (`find::views_of`): for a command,
+    // the arguments; `/name` is drawn apart.
+    let text = match command {
+        Some(command) => command.arguments.clone(),
+        None => find::user_body(text).to_string(),
+    };
+    let expansion_key = expansion_key(&item.key);
+    let expansion_open = command.is_some() && rc.expanded.contains(&expansion_key);
+    let has_body = command.is_some() || !text.is_empty();
+    v_flex()
+        .group(group.clone())
+        .w_full()
+        .items_end()
+        .pt_2()
+        .gap_1p5()
+        .when(!attachments.is_empty(), |el| {
+            el.child(
+                h_flex()
+                    .max_w(relative(0.86))
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_1p5()
+                    .when(*local, |el| el.opacity(0.7))
+                    .children(
+                        attachments
+                            .iter()
+                            .enumerate()
+                            .map(|(ix, a)| render_user_attachment(&item.key, ix, a, rc)),
+                    ),
+            )
+        })
+        // Metadata reads before the message it describes. One column
+        // holds both and stretches them to the wider one, so the
+        // panel and the bubble share their width.
+        .when(has_body || attachments.is_empty() || fm_open, |el| {
+            el.child(
+                v_flex()
+                    .max_w(relative(0.86))
+                    .min_w_0()
+                    .items_stretch()
+                    .gap_1p5()
+                    .when_some(front.clone().filter(|_| fm_open), |el, front| {
+                        el.child(render_front_matter(&item.key, &front, rc))
+                    })
+                    .when(has_body || attachments.is_empty(), |el| {
+                        el.child(
+                            // Right-aligned and tinted with the
+                            // accent; the HUD's is a full pill.
+                            prose(
+                                div()
+                                    .min_w_0()
+                                    .px_3p5()
+                                    .py(px(if rc.density.is_compact() { 6. } else { 8. }))
+                                    .rounded(px(rc.density.bubble_radius()))
+                                    .bg(p.accent_dim),
+                                rc.density,
+                            )
+                            .when(*local, |el| el.opacity(0.7))
+                            .when(!has_body, |el| {
+                                el.text_color(p.dim).child("No message body")
+                            })
+                            // A prompt command: `/name` in the
+                            // mono face, then what followed it.
+                            .when_some(command.as_ref(), |el, command| {
+                                el.child(
+                                    h_flex()
+                                        .min_w_0()
+                                        .items_start()
+                                        .gap_x_1p5()
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "user-command-name".into())
+                                                .flex_none()
+                                                .font_family(rc.mono.clone())
+                                                .child(format!("/{}", command.name)),
+                                        )
+                                        .when(!text.is_empty(), |el| {
+                                            el.child(
+                                                div().min_w_0().flex_1().child(
+                                                    rc.md
+                                                        .markdown(
+                                                            find::user_view_id(&item.key),
+                                                            text.clone(),
+                                                            p,
+                                                        )
+                                                        .session_references(rc.references.clone()),
+                                                ),
+                                            )
+                                        }),
+                                )
+                            })
+                            // Markdown like the desktop app's user messages.
+                            .when(
+                                command.is_none() && !text.is_empty(),
+                                |el| {
+                                    el.min_w_0().child(
+                                        rc.md
+                                            .markdown(
+                                                find::user_view_id(&item.key),
+                                                text.clone(),
+                                                p,
+                                            )
+                                            .session_references(rc.references.clone()),
+                                    )
+                                },
+                            ),
+                        )
+                    })
+                    // What the model received, on demand.
+                    .when_some(
+                        command.as_ref().filter(|_| expansion_open),
+                        |el, command| el.child(render_expansion(&item.key, &command.expansion, rc)),
+                    ),
+            )
+        })
+        .child(
+            h_flex()
+                .h(px(26.))
+                .pr_1()
+                .gap_0p5()
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .when(copied || fm_open || expansion_open, |el| el.visible())
+                .when(command.is_some(), |el| {
+                    let (weak, key) = (rc.weak.clone(), expansion_key.clone());
+                    el.child(
+                        h_flex()
+                            .id(SharedString::from(format!("uexp-{}", item.key)))
+                            .debug_selector(|| "user-command-toggle".into())
+                            .gap_0p5()
+                            .px_1()
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.dim)
+                            .hover(move |s| s.text_color(hover_fg))
+                            .child(if expansion_open {
+                                "Hide prompt"
+                            } else {
+                                "Show prompt"
+                            })
+                            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
+                    )
+                })
+                .when(front.is_some(), |el| {
+                    let (weak, fm_key) = (rc.weak.clone(), fm_key.clone());
+                    let label = if fm_open {
+                        "Hide metadata"
+                    } else {
+                        "Show metadata"
+                    };
+                    el.child(
+                        kit::icon_button(
+                            SharedString::from(format!("ufm-{}", item.key)),
+                            IconName::Braces,
+                            label,
+                        )
+                        .xsmall()
+                        .selected(fm_open)
+                        .on_click(move |_, _, cx| toggle_expanded(&weak, fm_key.clone(), cx)),
+                    )
+                })
+                .child(
+                    kit::icon_button(
+                        SharedString::from(format!("ucopy-{}", item.key)),
+                        if copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        if copied { "Copied" } else { "Copy prompt" },
+                    )
+                    .xsmall()
+                    .debug_selector(|| "user-copy".into())
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text2.clone()));
+                        let key = key.clone();
+                        let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+                    }),
+                ),
+        )
+        .into_any_element()
+}
+
 pub(super) fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     // Response actions appear once the turn has settled, like the desktop app.
@@ -547,211 +751,7 @@ pub(super) fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement 
             attachments,
             local,
             command,
-        } => {
-            let copied = rc.copied.as_deref() == Some(item.key.as_str());
-            let group = SharedString::from(format!("ug-{}", item.key));
-            let (key, weak, text2) = (item.key.clone(), rc.weak.clone(), text.clone());
-            // Front matter (often from automated messages) stays out of the
-            // bubble; a toggle beside Copy shows it as YAML.
-            // The toggle is a developer tool (desktop `SessionTurn`).
-            let front = crate::util::split_front_matter(text)
-                .and_then(|(front, _)| rc.developer.then_some(front));
-            let hover_fg = p.text;
-            let fm_key = front_matter_key(&item.key);
-            let fm_open = front.is_some() && rc.expanded.contains(&fm_key);
-            // The same text find searches (`find::views_of`): for a command,
-            // the arguments; `/name` is drawn apart.
-            let text = match command {
-                Some(command) => command.arguments.clone(),
-                None => find::user_body(text).to_string(),
-            };
-            let expansion_key = expansion_key(&item.key);
-            let expansion_open = command.is_some() && rc.expanded.contains(&expansion_key);
-            let has_body = command.is_some() || !text.is_empty();
-            v_flex()
-                .group(group.clone())
-                .w_full()
-                .items_end()
-                .pt_2()
-                .gap_1p5()
-                .when(!attachments.is_empty(), |el| {
-                    el.child(
-                        h_flex()
-                            .max_w(relative(0.86))
-                            .flex_wrap()
-                            .justify_end()
-                            .gap_1p5()
-                            .when(*local, |el| el.opacity(0.7))
-                            .children(
-                                attachments
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(ix, a)| render_user_attachment(&item.key, ix, a, rc)),
-                            ),
-                    )
-                })
-                // Metadata reads before the message it describes. One column
-                // holds both and stretches them to the wider one, so the
-                // panel and the bubble share their width.
-                .when(has_body || attachments.is_empty() || fm_open, |el| {
-                    el.child(
-                        v_flex()
-                            .max_w(relative(0.86))
-                            .min_w_0()
-                            .items_stretch()
-                            .gap_1p5()
-                            .when_some(front.clone().filter(|_| fm_open), |el, front| {
-                                el.child(render_front_matter(&item.key, &front, rc))
-                            })
-                            .when(has_body || attachments.is_empty(), |el| {
-                                el.child(
-                                    // Right-aligned and tinted with the
-                                    // accent; the HUD's is a full pill.
-                                    prose(
-                                        div()
-                                            .min_w_0()
-                                            .px_3p5()
-                                            .py(px(if rc.density.is_compact() { 6. } else { 8. }))
-                                            .rounded(px(rc.density.bubble_radius()))
-                                            .bg(p.accent_dim),
-                                        rc.density,
-                                    )
-                                    .when(*local, |el| el.opacity(0.7))
-                                    .when(!has_body, |el| {
-                                        el.text_color(p.dim).child("No message body")
-                                    })
-                                    // A prompt command: `/name` in the
-                                    // mono face, then what followed it.
-                                    .when_some(command.as_ref(), |el, command| {
-                                        el.child(
-                                            h_flex()
-                                                .min_w_0()
-                                                .items_start()
-                                                .gap_x_1p5()
-                                                .child(
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            "user-command-name".into()
-                                                        })
-                                                        .flex_none()
-                                                        .font_family(rc.mono.clone())
-                                                        .child(format!("/{}", command.name)),
-                                                )
-                                                .when(!text.is_empty(), |el| {
-                                                    el.child(
-                                                        div().min_w_0().flex_1().child(
-                                                            rc.md
-                                                                .markdown(
-                                                                    find::user_view_id(&item.key),
-                                                                    text.clone(),
-                                                                    p,
-                                                                )
-                                                                .session_references(
-                                                                    rc.references.clone(),
-                                                                ),
-                                                        ),
-                                                    )
-                                                }),
-                                        )
-                                    })
-                                    // Markdown like the desktop app's user messages.
-                                    .when(
-                                        command.is_none() && !text.is_empty(),
-                                        |el| {
-                                            el.min_w_0().child(
-                                                rc.md
-                                                    .markdown(
-                                                        find::user_view_id(&item.key),
-                                                        text.clone(),
-                                                        p,
-                                                    )
-                                                    .session_references(rc.references.clone()),
-                                            )
-                                        },
-                                    ),
-                                )
-                            })
-                            // What the model received, on demand.
-                            .when_some(
-                                command.as_ref().filter(|_| expansion_open),
-                                |el, command| {
-                                    el.child(render_expansion(&item.key, &command.expansion, rc))
-                                },
-                            ),
-                    )
-                })
-                .child(
-                    h_flex()
-                        .h(px(26.))
-                        .pr_1()
-                        .gap_0p5()
-                        .invisible()
-                        .group_hover(group, |s| s.visible())
-                        .when(copied || fm_open || expansion_open, |el| el.visible())
-                        .when(command.is_some(), |el| {
-                            let (weak, key) = (rc.weak.clone(), expansion_key.clone());
-                            el.child(
-                                h_flex()
-                                    .id(SharedString::from(format!("uexp-{}", item.key)))
-                                    .debug_selector(|| "user-command-toggle".into())
-                                    .gap_0p5()
-                                    .px_1()
-                                    .rounded(px(4.))
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(p.dim)
-                                    .hover(move |s| s.text_color(hover_fg))
-                                    .child(if expansion_open {
-                                        "Hide prompt"
-                                    } else {
-                                        "Show prompt"
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        toggle_expanded(&weak, key.clone(), cx)
-                                    }),
-                            )
-                        })
-                        .when(front.is_some(), |el| {
-                            let (weak, fm_key) = (rc.weak.clone(), fm_key.clone());
-                            let label = if fm_open {
-                                "Hide metadata"
-                            } else {
-                                "Show metadata"
-                            };
-                            el.child(
-                                kit::icon_button(
-                                    SharedString::from(format!("ufm-{}", item.key)),
-                                    IconName::Braces,
-                                    label,
-                                )
-                                .xsmall()
-                                .selected(fm_open)
-                                .on_click(move |_, _, cx| {
-                                    toggle_expanded(&weak, fm_key.clone(), cx)
-                                }),
-                            )
-                        })
-                        .child(
-                            kit::icon_button(
-                                SharedString::from(format!("ucopy-{}", item.key)),
-                                if copied {
-                                    IconName::Check
-                                } else {
-                                    IconName::Copy
-                                },
-                                if copied { "Copied" } else { "Copy prompt" },
-                            )
-                            .xsmall()
-                            .debug_selector(|| "user-copy".into())
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text2.clone()));
-                                let key = key.clone();
-                                let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
-                            }),
-                        ),
-                )
-                .into_any_element()
-        }
+        } => render_user_message(item, (text, attachments, local, command), rc),
         ItemKind::Agent { text } => agent_message(ix, item, text, actions, rc).into_any_element(),
         ItemKind::Work(entries) => v_flex()
             .w_full()

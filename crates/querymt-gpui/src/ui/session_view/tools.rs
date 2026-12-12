@@ -1156,17 +1156,11 @@ pub(super) fn tool_card_frame(p: &Palette) -> Div {
         .bg(p.bg)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "split pending: restructure-gpui-large-modules"
-)]
-pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
+/// The status mark at the end of a tool row: a spinner while it runs, a warning
+/// when it needs attention, a quiet mark for declined questions, else a check.
+fn tool_status(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
-    let hover = p.card_hover.opacity(0.55);
-    let open = rc.expanded.contains(&call.id);
-    let expandable =
-        !call.diffs.is_empty() || !call.output().trim().is_empty() || !call.args().rows.is_empty();
-    let status: AnyElement = if call.running() {
+    if call.running() {
         kit::spinner(
             SharedString::from(format!("tspin-{}", call.id)),
             13.,
@@ -1182,98 +1176,20 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         kit::icon(IconName::CircleOff, 13., p.dim).into_any_element()
     } else {
         kit::icon(IconName::Check, 13., p.success).into_any_element()
-    };
+    }
+}
+
+/// The notes after a tool row's subtitle: an acceptance's delegate and commit,
+/// a question's state, the line counts, a generic call's result size, the exit
+/// code and the delegate pill.
+fn tool_row_meta(el: Stateful<Div>, call: &ToolCall, rc: &RenderCtx) -> Stateful<Div> {
+    let p = &rc.p;
+    let accepted = accepted_delegation(call, rc);
+    let generic = !has_own_card(call);
     // A clean exit is noise except to developers (desktop `terminalExitCode`).
     let exit = call.exit_code().filter(|c| *c != 0 || rc.developer);
     let (adds, dels) = call.stats;
-    let (id, weak) = (call.id.clone(), rc.weak.clone());
-    // Every call opens as a card attached to its row: its own card, or the
-    // generic one, under the same header strip.
-    let attached = open && expandable;
-    let generic = !has_own_card(call);
-    let accepted = accepted_delegation(call, rc);
-    // Opening an edit whose arguments a load shortened fetches them, so its
-    // diff can be built (desktop `editNeedsFullArguments`).
-    let fetch_args = !open
-        && rc.tool_content
-        && call.is_edit()
-        && call.truncated_args.is_some()
-        && call.fetch.is_none();
-    let strip = (open && expandable)
-        .then(|| truncation_strip(call, rc))
-        .flatten();
-    let row_selector = format!("tool-row-{}", call.id);
-    // The HUD shows a tool call as a one-line chip: a faint white fill that
-    // is as wide as its text, with no border (design D15).
-    let chip = rc.density.is_compact() && !attached;
-    let row = h_flex()
-        .id(SharedString::from(format!("tool-{}", call.id)))
-        .debug_selector(move || row_selector)
-        .gap_2()
-        .px_1p5()
-        .min_h(px(if rc.density.is_compact() { 26. } else { 29. }))
-        .when(!attached, |el| el.rounded(px(rc.density.chip_radius())))
-        .when(chip, |el| el.bg(p.chip).max_w_full())
-        // Open + attached: the row becomes the card's header strip.
-        .when(attached, |el| {
-            el.bg(p.card.opacity(0.88))
-                .border_b_1()
-                .border_color(p.border.opacity(0.8))
-        })
-        .when(expandable, |el| {
-            el.cursor_pointer().hover(move |s| s.bg(hover))
-        })
-        .text_xs()
-        .child(
-            div()
-                .w(px(20.))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .child(kit::icon(tool_icon(call), 14., p.dim)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .font_medium()
-                .text_color(p.text.opacity(0.88))
-                .child(tool_label(call)),
-        )
-        .child(match fetch_url(call).filter(|_| is_fetch(call)) {
-            // A fetch's URL opens in the browser; the rest of the row toggles.
-            Some(url) => h_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .id(SharedString::from(format!("fetch-link-{}", call.id)))
-                        .min_w_0()
-                        .truncate()
-                        .font_family(rc.mono.clone())
-                        .text_color(p.dim)
-                        .cursor_pointer()
-                        .hover(|s| s.underline())
-                        .child(compact(&url))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            cx.open_url(&url);
-                        }),
-                )
-                .into_any_element(),
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_family(rc.mono.clone())
-                .text_color(p.dim)
-                .child(compact(&match accepted.and_then(|d| d.objective.clone()) {
-                    // An acceptance names the delegation it merges.
-                    Some(objective) => objective,
-                    None => tool_preview(call, &rc.cwd),
-                }))
-                .into_any_element(),
-        })
+    el
         // An acceptance's delegate (the pill opens its session), the result
         // it merges when the subtitle is the objective, and its outcome.
         .when_some(
@@ -1389,59 +1305,165 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             DelegateBrief::parse(call).and_then(|b| b.target),
             |el, target| el.child(delegate_pill(call, target, rc)),
         )
-        // The trailing slot shows the status; hovering an expandable row swaps
-        // it for the expand chevron, in the same place.
-        .map(|el| {
-            if !expandable {
-                el.child(status)
-            } else {
-                el.group(TOOL_ROW_GROUP)
+}
+
+/// The trailing slot of a tool row: the status, which an expandable row swaps for
+/// the expand chevron on hover, and the click that toggles the card.
+fn tool_row_trailing(
+    el: Stateful<Div>,
+    call: &ToolCall,
+    rc: &RenderCtx,
+    status: AnyElement,
+    (expandable, open, fetch_args): (bool, bool, bool),
+) -> Stateful<Div> {
+    let p = &rc.p;
+    let (id, weak) = (call.id.clone(), rc.weak.clone());
+    if !expandable {
+        el.child(status)
+    } else {
+        el.group(TOOL_ROW_GROUP)
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .size(px(13.))
                     .child(
                         div()
-                            .relative()
-                            .flex_none()
-                            .size(px(13.))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .group_hover(TOOL_ROW_GROUP, |s| s.invisible())
-                                    .child(status),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .invisible()
-                                    .group_hover(TOOL_ROW_GROUP, |s| s.visible())
-                                    .child(kit::icon(
-                                        if open {
-                                            IconName::ChevronDown
-                                        } else {
-                                            IconName::ChevronRight
-                                        },
-                                        13.,
-                                        p.dim,
-                                    )),
-                            ),
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .group_hover(TOOL_ROW_GROUP, |s| s.invisible())
+                            .child(status),
                     )
-                    .on_click(move |_, _, cx| {
-                        toggle_expanded(&weak, id.clone(), cx);
-                        if fetch_args {
-                            let id = id.clone();
-                            let _ = weak.update(cx, |this, cx| {
-                                this.load_tool_content(&id, "arguments", cx)
-                            });
-                        }
-                    })
-            }
-        });
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .invisible()
+                            .group_hover(TOOL_ROW_GROUP, |s| s.visible())
+                            .child(kit::icon(
+                                if open {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                },
+                                13.,
+                                p.dim,
+                            )),
+                    ),
+            )
+            .on_click(move |_, _, cx| {
+                toggle_expanded(&weak, id.clone(), cx);
+                if fetch_args {
+                    let id = id.clone();
+                    let _ =
+                        weak.update(cx, |this, cx| this.load_tool_content(&id, "arguments", cx));
+                }
+            })
+    }
+}
+
+pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
+    let p = &rc.p;
+    let hover = p.card_hover.opacity(0.55);
+    let open = rc.expanded.contains(&call.id);
+    let expandable =
+        !call.diffs.is_empty() || !call.output().trim().is_empty() || !call.args().rows.is_empty();
+    let status = tool_status(call, rc);
+    // Every call opens as a card attached to its row: its own card, or the
+    // generic one, under the same header strip.
+    let attached = open && expandable;
+    let generic = !has_own_card(call);
+    let accepted = accepted_delegation(call, rc);
+    // Opening an edit whose arguments a load shortened fetches them, so its
+    // diff can be built (desktop `editNeedsFullArguments`).
+    let fetch_args = !open
+        && rc.tool_content
+        && call.is_edit()
+        && call.truncated_args.is_some()
+        && call.fetch.is_none();
+    let strip = (open && expandable)
+        .then(|| truncation_strip(call, rc))
+        .flatten();
+    let row_selector = format!("tool-row-{}", call.id);
+    // The HUD shows a tool call as a one-line chip: a faint white fill that
+    // is as wide as its text, with no border (design D15).
+    let chip = rc.density.is_compact() && !attached;
+    let row = h_flex()
+        .id(SharedString::from(format!("tool-{}", call.id)))
+        .debug_selector(move || row_selector)
+        .gap_2()
+        .px_1p5()
+        .min_h(px(if rc.density.is_compact() { 26. } else { 29. }))
+        .when(!attached, |el| el.rounded(px(rc.density.chip_radius())))
+        .when(chip, |el| el.bg(p.chip).max_w_full())
+        // Open + attached: the row becomes the card's header strip.
+        .when(attached, |el| {
+            el.bg(p.card.opacity(0.88))
+                .border_b_1()
+                .border_color(p.border.opacity(0.8))
+        })
+        .when(expandable, |el| {
+            el.cursor_pointer().hover(move |s| s.bg(hover))
+        })
+        .text_xs()
+        .child(
+            div()
+                .w(px(20.))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(kit::icon(tool_icon(call), 14., p.dim)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_medium()
+                .text_color(p.text.opacity(0.88))
+                .child(tool_label(call)),
+        )
+        .child(match fetch_url(call).filter(|_| is_fetch(call)) {
+            // A fetch's URL opens in the browser; the rest of the row toggles.
+            Some(url) => h_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("fetch-link-{}", call.id)))
+                        .min_w_0()
+                        .truncate()
+                        .font_family(rc.mono.clone())
+                        .text_color(p.dim)
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .child(compact(&url))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_url(&url);
+                        }),
+                )
+                .into_any_element(),
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(rc.mono.clone())
+                .text_color(p.dim)
+                .child(compact(&match accepted.and_then(|d| d.objective.clone()) {
+                    // An acceptance names the delegation it merges.
+                    Some(objective) => objective,
+                    None => tool_preview(call, &rc.cwd),
+                }))
+                .into_any_element(),
+        })
+        .map(|el| tool_row_meta(el, call, rc))
+        .map(|el| tool_row_trailing(el, call, rc, status, (expandable, open, fetch_args)));
     let card_selector = format!("tool-card-{}", call.id);
     if attached {
         return tool_card_frame(p)
