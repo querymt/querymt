@@ -374,7 +374,8 @@ Capability queries already have methods (`supports_method`, `feature`, `can_pin`
 ### D9. Writable `pub` fields on `AgentsStore` become private
 
 `prefs`, `configs`, `launch` and `requests` become private, with `prefs()`, `configs()`,
-`launch()` and `requests()` getters. Writes go through the existing mutators
+`launch_state()` and `requests()` getters (`launch()` is taken by the method that starts a
+session). Writes go through the existing mutators
 (`update_prefs`, `set_*`). The film harness (`src/film/mod.rs`) and inline tests get one
 `#[cfg(test)] pub(crate) fn prefs_mut(&mut self) -> &mut Prefs` (and the same for
 `configs`), because they intentionally set state without saving or notifying. This is what
