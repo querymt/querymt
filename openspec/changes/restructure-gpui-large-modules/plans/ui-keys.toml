@@ -1,0 +1,11 @@
+# Move plan for design D10, task 6.3.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "ui/keys"
+# The moved code names `ui::session_tools` and `ui::settings` as `super::super::..`;
+# `super` now resolves through the module `keys`, which rust-analyzer counts as a
+# reference to it (3 more, in `run_palette` and `palette_groups`). Same targets.
+allow_changed = ["ui/keys/"]
+
+[[module]]
+path = "ui/keys/palette"
+items = ["ui/keys/impl#[QmtApp]toggle_palette().", "ui/keys/impl#[QmtApp]set_palette_query().", "ui/keys/impl#[QmtApp]sync_session_highlight().", "ui/keys/impl#[QmtApp]close_palette().", "ui/keys/impl#[QmtApp]shown_appearance().", "ui/keys/impl#[QmtApp]open_theme_list().", "ui/keys/impl#[QmtApp]preview_theme().", "ui/keys/impl#[QmtApp]sync_theme_preview().", "ui/keys/impl#[QmtApp]confirm_theme().", "ui/keys/impl#[QmtApp]run_palette().", "ui/keys/impl#[QmtApp]run_slash_command().", "ui/keys/impl#[QmtApp]prefill_slash_subcommand().", "ui/keys/impl#[QmtApp]highlighted_target().", "ui/keys/impl#[QmtApp]palette_tab().", "ui/keys/impl#[QmtApp]render_palette().", "ui/keys/impl#[QmtApp]palette_view().", "ui/keys/impl#[QmtApp]palette_groups().", "ui/keys/impl#[QmtApp]slash_group().", "ui/keys/impl#[QmtApp]scoped_groups().", "ui/keys/impl#[QmtApp]session_rows().", "ui/keys/impl#[QmtApp]session_groups().", "ui/keys/impl#[QmtApp]empty_line().", "ui/keys/PaletteEntry#", "ui/keys/PaletteGroup#", "ui/keys/PaletteTarget#", "ui/keys/Scope#", "ui/keys/PaletteMode#", "ui/keys/scope_of().", "ui/keys/placeholder().", "ui/keys/filter_palette().", "ui/keys/source_word().", "ui/keys/theme_groups().", "ui/keys/SESSION_ROWS.", "ui/keys/PAGES."]
