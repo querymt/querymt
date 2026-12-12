@@ -159,11 +159,7 @@ impl AgentRuntime {
     }
 
     pub(crate) fn supports_remote_schedules(&self) -> bool {
-        self.capabilities
-            .as_ref()
-            .and_then(|caps| caps.pointer("/features/remote_schedules"))
-            .and_then(Value::as_bool)
-            == Some(true)
+        self.feature("remote_schedules")
     }
 }
 

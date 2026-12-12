@@ -57,12 +57,7 @@ impl AgentsStore {
         let Some(rpc) = rt.rpc.clone().filter(|_| rt.is_connected()) else {
             return;
         };
-        let has_mesh = rt
-            .capabilities
-            .as_ref()
-            .and_then(|c| c.pointer("/features/mesh"))
-            .and_then(Value::as_bool)
-            == Some(true);
+        let has_mesh = rt.feature("mesh");
         let (generation, id) = (rt.generation, id.to_string());
         rt.pending.insert("extras".into());
         cx.notify();

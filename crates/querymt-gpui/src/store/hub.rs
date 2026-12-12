@@ -94,11 +94,7 @@ impl AgentsStore {
                 )
             })
             .unwrap_or_default();
-        let windowed = rt
-            .and_then(|rt| rt.capabilities.as_ref())
-            .and_then(|c| c.pointer("/features/session_history_window"))
-            .and_then(Value::as_bool)
-            == Some(true);
+        let windowed = rt.is_some_and(|rt| rt.feature("session_history_window"));
         Link {
             rpc: rt.and_then(|rt| rt.rpc.clone()),
             connected: rt.is_some_and(AgentRuntime::is_connected),
