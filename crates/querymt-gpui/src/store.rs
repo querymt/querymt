@@ -38,6 +38,14 @@ pub(crate) mod worktree;
 
 #[cfg(test)]
 mod open_tests;
+mod types;
+use types::agent::same_endpoint;
+pub use types::agent::{AgentConfig, Endpoint, normalize_address};
+pub use types::mesh::{MeshInvite, MeshNode, MeshScope, MeshStatus};
+pub use types::model::{Model, find_model, find_model_exact, model_key};
+pub use types::provider::{DEFAULT_PROFILE, Profile, ProviderAuth};
+use types::provider::{parse_auth_status, parse_profiles, parse_provider_errors};
+pub use types::session::{Attachment, RemoteOwner, SessionSummary, Worktree};
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
@@ -60,101 +68,6 @@ use crate::util::now_ms;
 // ---------------------------------------------------------------------------
 // Config
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Endpoint {
-    /// Local process speaking ACP over stdio (native only).
-    Process { command: String },
-    /// `host:port` of an ACP WebSocket server (`/acp/ws`).
-    WebSocket { address: String, secure: bool },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AgentConfig {
-    pub id: String,
-    pub name: String,
-    pub endpoint: Endpoint,
-    pub auto_start: bool,
-    /// The server that serves this web UI. It cannot be edited or deleted.
-    #[serde(default)]
-    pub host_managed: bool,
-}
-
-impl AgentConfig {
-    pub fn is_websocket(&self) -> bool {
-        matches!(self.endpoint, Endpoint::WebSocket { .. })
-    }
-
-    pub fn endpoint_label(&self) -> String {
-        match &self.endpoint {
-            Endpoint::Process { command } => command.clone(),
-            Endpoint::WebSocket {
-                address,
-                secure: true,
-            } => format!("wss://{address}"),
-            Endpoint::WebSocket { address, .. } => address.clone(),
-        }
-    }
-
-    pub fn transport_label(&self) -> &'static str {
-        if self.is_websocket() {
-            "WebSocket endpoint"
-        } else {
-            "Local process"
-        }
-    }
-
-    /// What to connect to. `telemetry`: whether a local agent process may
-    /// report to QueryMT (it is started with `QMT_NO_TELEMETRY=1` when not).
-    fn target(&self, telemetry: bool) -> Target {
-        match &self.endpoint {
-            Endpoint::Process { command } => Target::Command {
-                command_line: command.clone(),
-                telemetry,
-            },
-            Endpoint::WebSocket { address, secure } => Target::WebSocket(format!(
-                "{}://{address}/acp/ws",
-                if *secure { "wss" } else { "ws" }
-            )),
-        }
-    }
-}
-
-/// Port of `normalizeAcpWebSocketEndpoint`: accepts `host:port`, `ws://host:port`,
-/// `wss://host:port/acp/ws`, … and returns `(host:port, secure)`.
-pub fn normalize_address(input: &str) -> Result<(String, bool), String> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err("Enter a server address as host:port.".into());
-    }
-    let (rest, secure) = if let Some(rest) = trimmed.strip_prefix("wss://") {
-        (rest, true)
-    } else if let Some(rest) = trimmed.strip_prefix("ws://") {
-        (rest, false)
-    } else if trimmed.contains("://") {
-        return Err("Enter a server address as host:port.".into());
-    } else {
-        (trimmed, false)
-    };
-    if rest.contains('@') {
-        return Err("Server addresses must not contain credentials.".into());
-    }
-    if rest.contains('?') || rest.contains('#') {
-        return Err("Server addresses must not contain query parameters or fragments.".into());
-    }
-    let (host, path) = match rest.find('/') {
-        Some(ix) => (&rest[..ix], &rest[ix..]),
-        None => (rest, ""),
-    };
-    if !matches!(path, "" | "/" | "/ws" | "/acp/ws") {
-        return Err("Enter only the server host and port.".into());
-    }
-    if host.is_empty() || host.contains(char::is_whitespace) {
-        return Err("Enter a server address as host:port.".into());
-    }
-    Ok((host.to_string(), secure))
-}
-
 fn slug(name: &str) -> String {
     let base: String = name
         .to_lowercase()
@@ -176,160 +89,11 @@ pub enum ConnState {
     Failed(String),
 }
 
-#[derive(Clone, Debug)]
-pub struct Model {
-    pub id: String,
-    pub label: String,
-    pub provider: String,
-    /// Bare model name within the provider (`claude-opus-4`).
-    pub model: String,
-    /// Mesh node serving the model (`node_id`); `None`: the agent's own.
-    pub node_id: Option<String>,
-    /// Display name of that node: `node_label`, else the mesh node's label,
-    /// else its short ID (`util::short_peer`).
-    pub node: Option<String>,
-    /// Context window in tokens (`_querymt/modelInfo`), when known.
-    pub context: Option<u64>,
-    /// Known input modalities (`text`, `image`, `pdf`, …); empty when unknown.
-    pub modalities: Vec<String>,
-    pub(crate) raw: Value,
-}
-
-/// Selection key of a model (desktop `getModelSelectionKey`): its id, or for
-/// a model served by a mesh node, id and node, so the same model on several
-/// machines stays distinct.
-pub fn model_key(id: &str, node_id: Option<&str>) -> String {
-    match node_id {
-        Some(node) => format!("{REMOTE_MODEL_KEY}{}", json!([id, node])),
-        None => id.to_string(),
-    }
-}
-
 /// Delay before queued session inputs are applied as one batch (about half a
 /// frame at 60 Hz).
 pub(crate) const SESSION_FLUSH_MS: u64 = 8;
 /// A load response larger than this is decoded off the UI thread (native).
 pub(crate) const HYDRATE_BYTES: usize = 256 * 1024;
-
-const REMOTE_MODEL_KEY: &str = "querymt:model:";
-
-/// The model of `models` whose selection key is exactly `key`: a bare id
-/// names the agent's own model only, never a mesh node's copy. For lists
-/// written with selection keys (the mode histories, a session's memory).
-pub fn find_model_exact<'a>(models: &'a [Model], key: &str) -> Option<&'a Model> {
-    models.iter().find(|m| m.key() == key)
-}
-
-/// The model of `models` a selection key names (desktop
-/// `findModelBySelectionKey`). A bare id saved before keys carried the node
-/// prefers the agent's own model.
-pub fn find_model<'a>(models: &'a [Model], key: &str) -> Option<&'a Model> {
-    find_model_exact(models, key).or_else(|| {
-        let mut same = models.iter().filter(|m| m.id == key);
-        let first = same.next()?;
-        Some(
-            std::iter::once(first)
-                .chain(same)
-                .find(|m| m.node_id.is_none())
-                .unwrap_or(first),
-        )
-    })
-}
-
-impl Model {
-    pub fn key(&self) -> String {
-        model_key(&self.id, self.node_id.as_deref())
-    }
-
-    /// `label from provider on node` (desktop `modelSelectionTooltip`).
-    pub fn describe(&self) -> String {
-        match &self.node {
-            Some(node) => format!("{} from {} on {node}", self.label, self.provider),
-            None => format!("{} from {}", self.label, self.provider),
-        }
-    }
-
-    /// `1M` / `200K` style context size, or `UNK`.
-    pub fn context_short(&self) -> String {
-        match self.context {
-            Some(t) if t >= 1_000_000 => format!("{}M", (t as f64 / 1_000_000.).round()),
-            Some(t) if t >= 1_000 => format!("{}K", (t as f64 / 1_000.).round()),
-            Some(t) => t.to_string(),
-            None => "UNK".into(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SessionSummary {
-    pub agent_id: String,
-    pub id: String,
-    pub cwd: String,
-    pub title: String,
-    pub updated_at: String,
-    /// `runtimeStatus.phase`; `unknown` when the agent could not observe it.
-    pub phase: String,
-    pub root: bool,
-    /// Neither resolved nor archived (also when the agent reports no lifecycle).
-    pub open: bool,
-    pub resolved: bool,
-    pub archived: bool,
-    /// The agent reported resolved/archived state; without it the session
-    /// belongs to no lifecycle view but All.
-    pub lifecycle_known: bool,
-    pub pinned: bool,
-    pub messages: u64,
-    /// The last turn finished with an error.
-    pub has_errors: bool,
-    pub parent: Option<String>,
-    /// `user`, `delegation`, `worktree`, …
-    pub fork_origin: Option<String>,
-    pub fork_count: u64,
-    pub has_children: bool,
-    pub worktree: Option<Worktree>,
-    pub remote: Option<RemoteOwner>,
-    /// `items` plans from `_meta["querymt/plans"]`, kept current by
-    /// `querymt/session/plansChanged`. Empty for agents that send none.
-    pub plans: Vec<ListedPlan>,
-}
-
-/// Managed Git worktree a session runs in (`_meta.querymt.workspace`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Worktree {
-    pub branch: Option<String>,
-    pub checkout_path: Option<String>,
-    /// The project the worktree was created from; sessions group under it.
-    pub source_cwd: Option<String>,
-    pub baseline_mode: Option<String>,
-    /// `ready` when usable; otherwise e.g. `failed`, `archived`.
-    pub lifecycle: Option<String>,
-    pub handed_off_to: Option<String>,
-    /// Session that owns the checkout now (the successor after a handoff).
-    pub owner_session_id: Option<String>,
-}
-
-impl Worktree {
-    pub fn usable(&self) -> bool {
-        self.lifecycle.as_deref().is_none_or(|l| l == "ready")
-    }
-}
-
-/// A session owned by another mesh node.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RemoteOwner {
-    pub node_id: String,
-    pub label: Option<String>,
-    pub connected: bool,
-}
-
-impl RemoteOwner {
-    pub fn name(&self) -> String {
-        self.label
-            .clone()
-            .filter(|l| !l.trim().is_empty())
-            .unwrap_or_else(|| crate::util::short_peer(&self.node_id))
-    }
-}
 
 /// Runtime phases in which the session is doing work.
 const ACTIVE_PHASES: [&str; 7] = [
@@ -342,150 +106,6 @@ const ACTIVE_PHASES: [&str; 7] = [
     // Optimistic placeholder for a session this app just launched.
     "running",
 ];
-
-impl SessionSummary {
-    pub fn running(&self) -> bool {
-        ACTIVE_PHASES.contains(&self.phase.as_str())
-    }
-
-    /// The agent could not report whether the session is running.
-    pub fn status_unknown(&self) -> bool {
-        matches!(self.phase.as_str(), "" | "unknown")
-    }
-
-    /// Workspace the session is listed under: a worktree session belongs to
-    /// the project it was created from, not its checkout.
-    pub fn group_cwd(&self) -> &str {
-        self.worktree
-            .as_ref()
-            .and_then(|w| w.source_cwd.as_deref())
-            .filter(|c| !c.is_empty())
-            .unwrap_or(&self.cwd)
-    }
-
-    /// Parse one `session/list` entry.
-    pub fn from_list_entry(agent_id: &str, s: &Value) -> Self {
-        let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or_default().to_string();
-        let opt = |v: Option<&Value>| {
-            v.and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        };
-        let meta = s.get("_meta");
-        let m = |k: &str| meta.and_then(|m| m.get(k));
-        let p = |k: &str| meta.and_then(|m| m.pointer(k));
-        let lifecycle = p("/querymt/lifecycle").filter(|l| {
-            l.get("resolved").is_some_and(Value::is_boolean)
-                && l.get("archived").is_some_and(Value::is_boolean)
-        });
-        let flag = |k: &str| {
-            lifecycle
-                .and_then(|l| l.get(k))
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        };
-        let (resolved, archived) = (flag("resolved"), flag("archived"));
-        let phase = if p("/runtimeStatus/observation/availability").and_then(Value::as_str)
-            == Some("unavailable")
-        {
-            "unknown".to_string()
-        } else {
-            text(p("/runtimeStatus/phase"))
-        };
-        let parent = opt(m("parentSessionId"));
-        let worktree = p("/querymt/workspace")
-            .filter(|w| w.get("workspaceId").is_some_and(|v| v.as_str().is_some()))
-            .map(|w| Worktree {
-                branch: opt(w.get("branch")),
-                checkout_path: opt(w.get("checkoutPath")),
-                source_cwd: opt(w.get("sourceCwd")),
-                baseline_mode: opt(w.get("baselineMode")),
-                lifecycle: opt(w.get("lifecycle")),
-                handed_off_to: opt(w.get("handedOffTo")),
-                owner_session_id: opt(w.get("ownerSessionId")),
-            });
-        let remote = (text(m("location")) == "remote")
-            .then(|| opt(m("nodeId")))
-            .flatten()
-            .map(|node_id| RemoteOwner {
-                node_id,
-                label: opt(m("nodeLabel")),
-                connected: text(m("connectionState")) != "disconnected",
-            });
-        Self {
-            agent_id: agent_id.to_string(),
-            id: text(s.get("sessionId")),
-            cwd: text(s.get("cwd")),
-            title: text(s.get("title")),
-            updated_at: text(s.get("updatedAt")),
-            phase,
-            root: parent.is_none(),
-            open: !resolved && !archived,
-            resolved,
-            archived,
-            lifecycle_known: lifecycle.is_some(),
-            pinned: p("/querymt/pin/pinned").and_then(Value::as_bool) == Some(true),
-            messages: m("messageCount").and_then(Value::as_u64).unwrap_or(0),
-            has_errors: m("hasErrors").and_then(Value::as_bool) == Some(true),
-            parent,
-            fork_origin: opt(m("forkOrigin")),
-            fork_count: m("forkCount").and_then(Value::as_u64).unwrap_or(0),
-            has_children: m("hasChildren").and_then(Value::as_bool) == Some(true),
-            worktree,
-            remote,
-            plans: ListedPlan::parse_all(m("querymt/plans")),
-        }
-    }
-
-    pub fn display_title(&self) -> String {
-        if self.title.trim().is_empty() {
-            "Untitled session".into()
-        } else {
-            self.title.clone()
-        }
-    }
-
-    /// `01a1b838-d3f2` style short id (first two UUID groups).
-    pub fn short_id(&self) -> String {
-        self.id.splitn(3, '-').take(2).collect::<Vec<_>>().join("-")
-    }
-}
-
-/// A file attached to a new session's first prompt.
-#[derive(Clone, Debug)]
-pub struct Attachment {
-    pub id: String,
-    pub name: String,
-    pub mime: String,
-    pub size: u64,
-    /// Base64 payload.
-    pub data: String,
-    /// Decoded image for thumbnails and the preview (images only).
-    pub image: Option<std::sync::Arc<Image>>,
-}
-
-impl Attachment {
-    pub fn from_bytes(id: String, name: String, mime: String, bytes: &[u8]) -> Self {
-        use base64::Engine as _;
-        let image = mime
-            .starts_with("image/")
-            .then(|| ImageFormat::from_mime_type(&mime))
-            .flatten()
-            .map(|format| std::sync::Arc::new(Image::from_bytes(format, bytes.to_vec())));
-        Self {
-            id,
-            name,
-            mime,
-            size: bytes.len() as u64,
-            data: base64::engine::general_purpose::STANDARD.encode(bytes),
-            image,
-        }
-    }
-
-    pub fn is_image(&self) -> bool {
-        self.mime.starts_with("image/")
-    }
-}
 
 /// Launch modes offered on the Start page (same set as the Svelte app).
 pub const LAUNCH_MODES: [(&str, &str, &str); 3] = [
@@ -502,155 +122,6 @@ pub const LAUNCH_REASONING: [(&str, &str, &str); 5] = [
     ("high", "High", "Thorough thinking."),
     ("max", "Max", "Deepest thinking and highest budget."),
 ];
-
-#[derive(Clone, Debug, Default)]
-pub struct MeshStatus {
-    pub enabled: bool,
-    pub peer_id: Option<String>,
-    pub hostname: Option<String>,
-    pub peers: u64,
-    pub transport: Option<String>,
-    /// Relay URL and whether it is connected.
-    pub relays: Vec<(String, bool)>,
-    /// The meshes this agent is in (`scopes` of `querymt/mesh/status`).
-    pub scopes: Vec<MeshScope>,
-}
-
-/// One mesh of the agent's status. `Leave mesh` is offered on the joined
-/// (`iroh`) ones.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MeshScope {
-    pub kind: String,
-    pub id: String,
-    /// A name the agent gave it, when it did.
-    pub name: Option<String>,
-    /// This agent's part in it (`member`, `host` or `both`), when the agent
-    /// says: only a `member` mesh can be left.
-    pub role: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub struct MeshNode {
-    pub id: String,
-    pub label: String,
-    pub active_sessions: u64,
-    pub capabilities: Vec<String>,
-    pub transport: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct MeshInvite {
-    pub id: String,
-    pub mesh_name: Option<String>,
-    pub expires_at: f64,
-    pub max_uses: u64,
-    pub uses_remaining: u64,
-    pub status: String,
-    #[allow(dead_code)]
-    pub created_at: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct ProviderAuth {
-    pub provider: String,
-    pub display_name: String,
-    pub oauth_status: Option<String>,
-    pub has_stored_api_key: bool,
-    pub has_env_api_key: bool,
-    pub env_var_name: Option<String>,
-    pub supports_oauth: bool,
-    /// `oauth`, `api_key`, `env_var`; `None` is Auto.
-    pub preferred_method: Option<String>,
-    /// URL of an MCP server login's declaration (`mcp_url`): with it the
-    /// server can be attached to sessions (a connector). Older agents leave
-    /// it out.
-    pub mcp_url: Option<String>,
-    /// Profiles (ids) that declare this MCP server login: a session of one
-    /// of them has the server already. Older agents leave it out.
-    pub mcp_profiles: Vec<String>,
-    /// The agent's own configuration declares this MCP server login.
-    pub mcp_agent_config: bool,
-}
-
-/// Auth ids of MCP server logins: `mcp:<server>` (desktop `isMcpAuthId`).
-const MCP_AUTH_PREFIX: &str = "mcp:";
-
-impl ProviderAuth {
-    /// An MCP server login, not a model provider.
-    pub fn is_mcp(&self) -> bool {
-        self.provider.starts_with(MCP_AUTH_PREFIX)
-    }
-
-    /// Server name of an MCP login (desktop `mcpServerOfAuthId`).
-    pub fn mcp_server(&self) -> &str {
-        self.provider
-            .strip_prefix(MCP_AUTH_PREFIX)
-            .unwrap_or(&self.provider)
-    }
-}
-
-/// `_querymt/auth/status` entries split into model providers and MCP server
-/// logins (desktop `splitAuthEntries`).
-fn parse_auth_status(v: &Value) -> (Vec<ProviderAuth>, Vec<ProviderAuth>) {
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-    let flag = |p: &Value, k: &str| p.get(k).and_then(Value::as_bool).unwrap_or(false);
-    v.get("providers")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|p| {
-            let provider = text(p, "provider")?;
-            Some(ProviderAuth {
-                display_name: text(p, "display_name").unwrap_or_else(|| provider.clone()),
-                provider,
-                oauth_status: text(p, "oauth_status"),
-                has_stored_api_key: flag(p, "has_stored_api_key"),
-                has_env_api_key: flag(p, "has_env_api_key"),
-                env_var_name: text(p, "env_var_name"),
-                supports_oauth: flag(p, "supports_oauth"),
-                preferred_method: text(p, "preferred_method"),
-                mcp_url: text(p, "mcp_url").filter(|url| !url.is_empty()),
-                mcp_profiles: p
-                    .get("mcp_profiles")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| id.as_str().map(str::to_owned))
-                    .collect(),
-                mcp_agent_config: flag(p, "mcp_agent_config"),
-            })
-        })
-        .partition(|p| !p.is_mcp())
-}
-
-/// Profile id that lets the agent use its active profile.
-pub const DEFAULT_PROFILE: &str = "default";
-
-/// `session/new` params; a non-default profile goes in `_meta.querymt.profile_id`.
-/// Profiles of a `_querymt/profiles` response.
-fn parse_profiles(v: &Value) -> Vec<Profile> {
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-    v.get("profiles")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|p| {
-            let id = text(p, "id")?;
-            Some(Profile {
-                name: text(p, "name").unwrap_or_else(|| id.clone()),
-                id,
-                description: text(p, "description").unwrap_or_default(),
-            })
-        })
-        .collect()
-}
-
-#[derive(Clone, Debug)]
-pub struct Profile {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-}
 
 #[derive(Clone, Debug)]
 pub struct PermOption {
@@ -2156,17 +1627,6 @@ fn local_qmtcode_seed(
         auto_start: true,
         host_managed: false,
     })
-}
-
-/// Whether two endpoints mean the same agent. A local command line is
-/// compared without the mesh argument the app adds itself
-/// ([`mesh_toggle`]), so turning mesh on never seeds a second local agent.
-fn same_endpoint(a: &Endpoint, b: &Endpoint) -> bool {
-    #[cfg(not(target_family = "wasm"))]
-    if let (Endpoint::Process { command: a }, Endpoint::Process { command: b }) = (a, b) {
-        return crate::local_agent::with_mesh(a, false) == crate::local_agent::with_mesh(b, false);
-    }
-    a == b
 }
 
 /// The agents, preferences and first-run flag a start begins with: the saved
@@ -5870,16 +5330,6 @@ async fn fetch_models(rpc: &RpcClient, read: ModelsRead) -> Result<ModelsAnswer,
         }
     };
     answer.map(|v| ModelsAnswer::parse(&v))
-}
-
-/// `meta.provider_errors` of a models answer: provider -> error.
-fn parse_provider_errors(v: &Value) -> std::collections::BTreeMap<String, String> {
-    v.pointer("/meta/provider_errors")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(provider, error)| Some((provider.clone(), error.as_str()?.to_owned())))
-        .collect()
 }
 
 /// Models of a `_querymt/models` (or `refreshModels`) response.
