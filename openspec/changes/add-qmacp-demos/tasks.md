@@ -90,7 +90,7 @@ The `qmcp` decoder keeps its existing contract: `cwd` is accepted only when crea
 
 ## 5. Demo 2: relay
 
-- [ ] 5.1 Add `demos/qmacp/02-relay/relay.sh` (`dispatch ROLE BRIEF_FILE`, `finish`) per design D8: callback registration file, detached worker, result file, callback payload in the `skills/qmacp/callbacks.md` frontmatter format, `delivered`/`failed` state.
+- [x] 5.1 Add `demos/qmacp/02-relay/relay.sh` (`dispatch ROLE BRIEF_FILE`, `finish`) per design D8: callback registration file, detached worker, result file, callback payload in the `skills/qmacp/callbacks.md` frontmatter format, `delivered`/`failed` state.
   - Use this `$LAB/conductor.toml` for the mock conductor (runtime state remains unsupported):
 
     ```toml
@@ -112,10 +112,13 @@ The `qmcp` decoder keeps its existing contract: `cwd` is accepted only when crea
     ```
 
   - Verify: with `RELAY_PLANNER=mock` and a WebSocket conductor (`qmacp --trace "$OUT/conductor.ndjson" serve --script "$LAB/conductor.toml" --listen ws://127.0.0.1:0`), point `@qmt` at the mock listener and create `s1` with `qmacp --agent @qmt new --cwd "$WT"`. Verify `relay.sh dispatch planner brief.md` returns within 2 s with a `callbackId`, the callback file goes `registered` then `delivered`, and the mock conductor's trace holds `session/load` for `s1` followed by one `session/prompt` whose text starts with `---\ntype: qmacp_callback`. Add this check to `selftest.sh`.
-- [ ] 5.2 Add `demos/qmacp/02-relay/run.sh` and `conductor.md` per design D8: conductor session on the private QueryMT instance, the linked `skills/qmacp`, the `follow` loop, the redirect after the planner's callback, the 20-minute bound.
+  - 2026-12-12: `demos/qmacp/selftest.sh` passed with ShellCheck. The mock dispatch returned a callback ID within 2 seconds; its state went from `registered` to `delivered`. The callback connection loaded `s1` and sent exactly one prompt with `qmacp_callback` frontmatter.
+- [x] 5.2 Add `demos/qmacp/02-relay/run.sh` and `conductor.md` per design D8: conductor session on the private QueryMT instance, the linked `skills/qmacp`, the `follow` loop, the redirect after the planner's callback, the 20-minute bound.
   - Verify: `demos/qmacp/02-relay/run.sh` ends with `PASS`; before cleanup check both `delivered` files in `$LAB/relay/callbacks/` and `$LAB/relay/done`. Show callback submission, conductor handling and completion separately. Report the redirect's `done.delivery` for a direct prompt or the queue/steer submission receipt. Report any implementer diff without requiring one. Run it three times and record how many pass; if fewer than two, tighten `conductor.md` and repeat.
-- [ ] 5.3 Add `demos/qmacp/02-relay/README.md` (with the sequence diagram of design D8 as mermaid, and the split between commands that work on any agent and QueryMT-only live control) and record the cast.
+  - 2026-12-12: `RELAY_PLANNER=claude RELAY_IMPLEMENTER=codex QMACP_DEMO_TIMEOUT=90 demos/qmacp/02-relay/run.sh` passed 3/3 with the standard private QueryMT setup. In each run both callbacks were delivered, `follow` showed both handling markers, and the conductor called `finish`. Each redirect returned `done.delivery: "prompt"`; none was mid-turn. Implementer diffs were README-only: run 1 added 2 lines; runs 2 and 3 each added 4 and deleted 3. Run logs and state summaries are under `target/qmacp-demos/`.
+- [x] 5.3 Add `demos/qmacp/02-relay/README.md` (with the sequence diagram of design D8 as mermaid, and the split between commands that work on any agent and QueryMT-only live control) and record the cast.
   - Verify: the cast shows both dispatches, both callbacks and the redirect delivery kind; the README's commands match the scripts.
+  - 2026-12-12: `QMACP_DEMO_TIMEOUT=90 demos/qmacp/record.sh 02-relay` exited 0; playback showed both dispatches, both accepted callbacks and their handling, `done.delivery: "prompt"`, `finish`, and `PASS`. The README includes the sequence diagram and matches the script. The header and output scan found no absolute local paths, personal identifiers or credential patterns, and the cast contained no input events. The kept `02-relay-20261212.cast` matches the original and has mode 0600.
 
 ## 6. Demo 3: permission firewall
 

@@ -68,3 +68,71 @@ timeout -k 2 10 qmacp --quiet --agent @mock prompt --new --cwd "$PWD" 'Reply OK'
     tee "$RUN_OUT/prompt.ndjson" | events | tee "$RUN_OUT/events.txt"
 grep -Fxq 'assistant: OK' "$RUN_OUT/events.txt" || fail 'events did not join the mock answer'
 grep -Fxq 'done: endTurn [prompt_returned]' "$RUN_OUT/events.txt" || fail 'events did not show prompt completion'
+
+# A slow mock worker makes registration observable before the callback arrives.
+state=$LAB/relay
+WT=$LAB/worktrees/conductor
+mkdir -p -- "$state"/{callbacks,briefs,logs,results,config} "$WT"
+cp -- "$DEMO_ROOT/02-relay/relay.sh" "$WT/relay.sh"
+sed '/method = "session\/prompt"/a\
+delay_ms = 1500
+' "$DEMO_ROOT/mock.toml" > "$LAB/planner.toml"
+cat > "$LAB/conductor.toml" <<'TOML'
+version = 1
+[initialize]
+protocolVersion = 1
+agentCapabilities = { loadSession = true }
+[[rule]]
+method = "session/new"
+result = { sessionId = "s1" }
+[[rule]]
+method = "session/load"
+match = { "/sessionId" = "s1" }
+result = {}
+[[rule]]
+method = "session/prompt"
+match = { "/sessionId" = "s1" }
+result = { stopReason = "end_turn" }
+TOML
+qmacp --trace "$RUN_OUT/conductor.ndjson" serve --script "$LAB/conductor.toml" --listen ws://localhost:0 \
+    </dev/null > "$RUN_OUT/relay-serve.stdout" 2> "$RUN_OUT/relay-serve.stderr" &
+CHILDREN+=("$!")
+url=''
+for ((i=0; i<50; i++)); do
+    url=$(sed -n 's/^listening \(ws:\/\/[^ ]*\).*$/\1/p' "$RUN_OUT/relay-serve.stderr")
+    [[ -z $url ]] || break
+    sleep 0.1
+done
+[[ -n $url ]] || fail 'mock conductor did not listen'
+export QMACP_CONFIG_DIR=$state/config
+{
+    printf 'version = 1\n[agent.qmt]\naddress = "%s"\n[agent.mock]\naddress = ' "$url"
+    stdio_address "$QMACP_BIN" serve --script "$LAB/planner.toml"
+} > "$QMACP_CONFIG_DIR/config.toml"
+S=$(timeout -k 2 10 qmacp --quiet --agent @qmt new --cwd "$WT" | jq -er 'select(.sessionId == "s1").sessionId')
+{
+    printf 'RELAY_CONDUCTOR_WT=%q\nRELAY_IMPLEMENTER_WT=%q\nRELAY_CONDUCTOR=%q\n' "$WT" "$WT" "$S"
+    printf 'RELAY_DEADLINE=%s\nRELAY_TIMEOUT=10\n' "$(($(date +%s) + 15))"
+} > "$state/env"
+printf 'Reply OK\n' > "$WT/brief.md"
+cd -- "$WT"
+if ! RELAY_PLANNER=mock timeout -k 2 2 bash ./relay.sh dispatch planner brief.md > "$RUN_OUT/relay-dispatch.json"; then
+    fail 'mock planner dispatch did not return within two seconds'
+fi
+id=$(jq -er .callbackId "$RUN_OUT/relay-dispatch.json")
+receipt=$state/callbacks/$id.json
+jq -e '.status == "registered"' "$receipt" >/dev/null
+for ((i=0; i<100; i++)); do
+    status=$(jq -er .status "$receipt")
+    [[ $status == registered ]] || break
+    sleep 0.1
+done
+[[ $status == delivered ]] || fail 'mock planner callback not delivered'
+jq -es '[.[] | select(.dir == "in" and .frame.method == "session/prompt")] as $prompts |
+    select(($prompts | length) == 1) | $prompts[0].n as $connection |
+    [.[] | select(.n == $connection and .dir == "in" and (.frame.method | IN("session/load", "session/prompt"))) | .frame] |
+    length == 2 and .[0].method == "session/load" and .[1].method == "session/prompt" and
+    all(.[]; .params.sessionId == "s1") and
+    (.[1].params.prompt[0].text | startswith("---\ntype: qmacp_callback\n"))' \
+    "$RUN_OUT/conductor.ndjson" >/dev/null || fail 'mock conductor did not receive load then callback prompt'
+say 'Mock relay: registered, then delivered; load and callback prompt verified'
