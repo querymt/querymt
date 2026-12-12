@@ -1316,3 +1316,6 @@ pub(super) fn detached_notice_text(link: &crate::session::RemoteLink) -> Option<
         format!("{node} is unreachable \u{2014} showing the last saved copy.")
     })
 }
+
+#[cfg(test)]
+mod tests;

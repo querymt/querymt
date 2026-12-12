@@ -1,3 +1,6 @@
+use super::{humanize_tool_name, is_read, is_shell, link_ranges, tool_label, workspace_relative};
+use crate::session::ToolCall;
+
 mod more_lines_tests {
     use crate::ui::session_view::clipped;
 
@@ -2216,4 +2219,222 @@ mod tool_card_tests {
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("tool-preview-t1").is_some(), "the reason");
     }
+}
+
+#[test]
+fn link_ranges_find_urls_without_markup() {
+    let text = "see [llms.txt](https://a.com/llms.txt). Or <http://b.org/x?y=1>, \
+                \"https://c.io/p\" and https://d.dev/page.";
+    let found: Vec<&str> = link_ranges(text).into_iter().map(|r| &text[r]).collect();
+    assert_eq!(
+        found,
+        [
+            "https://a.com/llms.txt",
+            "http://b.org/x?y=1",
+            "https://c.io/p",
+            "https://d.dev/page"
+        ]
+    );
+    assert!(link_ranges("https:// nothing, xhttps://glued.com").is_empty());
+}
+
+fn call(title: &str, kind: &str) -> ToolCall {
+    let mut call = ToolCall::new("t");
+    call.title = title.into();
+    call.kind = kind.into();
+    call.status = "completed".into();
+    call
+}
+
+#[test]
+fn delegate_brief_keeps_objective_and_hides_the_rest() {
+    let mut c = call("delegate", "other");
+    c.input = Some(serde_json::json!({
+        "target_agent_id": "cedar",
+        "objective": " Cross-examine willow ",
+        "context": "evidence",
+        "constraints": "",
+        "expected_output": "report",
+    }));
+    let brief = crate::ui::session_view::DelegateBrief::parse(&c).expect("delegate");
+    assert_eq!(brief.target.as_deref(), Some("cedar"));
+    assert_eq!(brief.objective, "Cross-examine willow");
+    // The expected output is shown with the objective, not behind the
+    // disclosure.
+    assert_eq!(brief.expected_output.as_deref(), Some("report"));
+    let labels: Vec<&str> = brief.details.iter().map(|(l, _)| l.as_str()).collect();
+    assert!(labels.contains(&"Context") && !labels.contains(&"Expected output"));
+    assert!(!labels.contains(&"Constraints"), "empty fields are dropped");
+    assert_eq!(tool_label(&c), "Delegate");
+    assert_eq!(
+        crate::ui::session_view::tool_preview_raw(&c),
+        "Cross-examine willow"
+    );
+    assert!(crate::ui::session_view::DelegateBrief::parse(&call("shell", "execute")).is_none());
+}
+
+// A tool without a card of its own names its arguments in its row, never
+// the first line of its result.
+#[test]
+fn generic_row_names_an_argument_not_the_result() {
+    let mut c = call("mcp_tickets_find", "other");
+    c.input = Some(serde_json::json!({"max": 5, "text": "printer jams", "open": true}));
+    c.set_output("T-1042\topen\tPrinter jams on duplex".into());
+    assert_eq!(
+        crate::ui::session_view::tool_preview_raw(&c),
+        "printer jams"
+    );
+    c.input = Some(serde_json::json!({"max": 5, "open": true}));
+    assert_eq!(
+        crate::ui::session_view::tool_preview_raw(&c),
+        "max: 5 · open: true"
+    );
+    // Without arguments it names nothing, still not the result.
+    c.input = None;
+    assert_eq!(crate::ui::session_view::tool_preview_raw(&c), "");
+}
+
+#[test]
+fn paths_relative_to_workspace_only() {
+    let ws = "/p/app";
+    assert_eq!(workspace_relative("/p/app/src/a.rs", ws), "src/a.rs");
+    assert_eq!(
+        workspace_relative("cd /p/app && grep x /p/app/src", ws),
+        "cd . && grep x src"
+    );
+    assert_eq!(
+        workspace_relative("/p/app2/x /etc/hosts", ws),
+        "/p/app2/x /etc/hosts"
+    );
+    assert_eq!(workspace_relative("/q/p/app/x", ws), "/q/p/app/x");
+    assert_eq!(workspace_relative("/p/app/", ws), ".");
+}
+
+#[test]
+fn labels_match_desktop() {
+    assert_eq!(tool_label(&call("read_tool", "other")), "Read file");
+    assert_eq!(tool_label(&call("Run shell", "execute")), "Shell");
+    assert_eq!(tool_label(&call("multiedit", "edit")), "Edit");
+    assert_eq!(tool_label(&call("search_text", "search")), "Search");
+    assert_eq!(tool_label(&call("get_function", "other")), "Read function");
+    assert_eq!(tool_label(&call("mcp_Shell", "other")), "Shell");
+    assert_eq!(humanize_tool_name("run my_tool.name"), "My tool name");
+    assert_eq!(humanize_tool_name(""), "Tool call");
+}
+
+const SKILL_OUTPUT: &str = "<skill_content name=\"rust-skills\">\n\
+    <description>Rust guidelines & examples</description>\n\
+    <base_path>file:///skills/rust-skills</base_path>\n\
+    <content>\n# Rust\n\n```xml\n<content>example</content>\n```\n\n    indented\n</content>\n\
+    <sample_files>\n  - references (dir)\n  - SKILL.md (file)\n</sample_files>\n\
+    </skill_content>";
+
+#[test]
+fn skill_result_separates_metadata_from_markdown() {
+    let skill =
+        crate::ui::session_view::SkillContent::parse(SKILL_OUTPUT).expect("valid skill output");
+    assert!(!skill.incomplete);
+    assert_eq!(skill.name, "rust-skills");
+    assert_eq!(skill.description, "Rust guidelines & examples");
+    assert_eq!(skill.base_path, "/skills/rust-skills");
+    assert_eq!(
+        skill.content,
+        "# Rust\n\n```xml\n<content>example</content>\n```\n\n    indented"
+    );
+    assert_eq!(
+        skill.sample_files,
+        Some("  - references (dir)\n  - SKILL.md (file)")
+    );
+    // Sample files are optional; neither they nor the outer tags enter the markdown.
+    let no_files = SKILL_OUTPUT.replace(
+        "<sample_files>\n  - references (dir)\n  - SKILL.md (file)\n</sample_files>\n",
+        "",
+    );
+    let parsed =
+        crate::ui::session_view::SkillContent::parse(&no_files).expect("skill without files");
+    assert_eq!(parsed.sample_files, None);
+    assert_eq!(parsed.content, skill.content);
+}
+
+#[test]
+fn history_clipped_skill_body_still_uses_the_skill_card() {
+    // The Rust skill exceeds history's 32 KiB result limit. Reproduce the
+    // same byte-prefix clipping (including UTF-8 and markup in examples).
+    let header = "<skill_content name=\"rust-skills\">\n\
+        <description>Rust guidelines</description>\n\
+        <base_path>file:///skills/rust-skills</base_path>\n<content>\n";
+    let body = "# Rust\n\n```xml\n<content>example</content>\n```\n".to_string()
+        + &"- Ownership and borrowing: 日本語\n".repeat(1400);
+    let output = format!("{header}{body}\n</content>\n</skill_content>");
+    let mut end = 32 * 1024;
+    while !output.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clipped = &output[..end];
+    let skill =
+        crate::ui::session_view::SkillContent::parse(clipped).expect("metadata survives clipping");
+    assert!(skill.incomplete);
+    assert_eq!(skill.name, "rust-skills");
+    assert_eq!(skill.description, "Rust guidelines");
+    assert_eq!(skill.base_path, "/skills/rust-skills");
+    assert_eq!(
+        skill.content,
+        clipped[header.len()..].trim_end_matches(['\r', '\n'])
+    );
+    assert!(skill.content.contains("<content>example</content>"));
+    assert!(skill.sample_files.is_none());
+    let mut tool = call("skill", "other");
+    tool.set_output(clipped.into());
+    assert!(crate::ui::session_view::has_own_card(&tool));
+    assert_eq!(
+        crate::ui::session_view::tool_preview_raw(&tool),
+        "rust-skills"
+    );
+    tool.status = "failed".into();
+    assert!(!crate::ui::session_view::has_own_card(&tool));
+}
+
+#[test]
+fn skill_metadata_must_be_intact_before_rendering_a_partial_body() {
+    for tag in ["<description>", "<base_path>", "<content>"] {
+        let end = SKILL_OUTPUT.find(tag).expect("fixture tag") + tag.len() - 1;
+        assert!(crate::ui::session_view::SkillContent::parse(&SKILL_OUTPUT[..end]).is_none());
+    }
+}
+
+#[test]
+fn malformed_and_failed_skill_results_keep_the_raw_view() {
+    for output in [
+        "",
+        "Permission denied",
+        "<skill_content name=\"rust-skills\">",
+        "<skill_content name=\"x\"><content>missing metadata</content></skill_content>",
+    ] {
+        assert!(crate::ui::session_view::SkillContent::parse(output).is_none());
+    }
+    let mut skill_call = call("skill", "other");
+    skill_call.set_output(SKILL_OUTPUT.into());
+    assert_eq!(
+        crate::ui::session_view::tool_preview_raw(&skill_call),
+        "rust-skills"
+    );
+    assert!(crate::ui::session_view::has_own_card(&skill_call));
+    skill_call.status = "failed".into();
+    assert!(!crate::ui::session_view::has_own_card(&skill_call));
+    skill_call.status = "completed".into();
+    skill_call.set_output("legacy unwrapped skill instructions".into());
+    assert!(!crate::ui::session_view::has_own_card(&skill_call));
+    // A non-skill tool returning similar markup must retain its own renderer.
+    let mut other = call("custom_tool", "other");
+    other.set_output(SKILL_OUTPUT.into());
+    assert!(!crate::ui::session_view::has_own_card(&other));
+}
+
+#[test]
+fn picks_attached_views() {
+    assert!(is_read(&call("read_tool", "other")));
+    assert!(is_read(&call("get_symbol", "other")));
+    assert!(!is_read(&call("index", "other")));
+    assert!(is_shell(&call("shell", "execute")));
+    assert!(!is_shell(&call("read_tool", "other")));
 }

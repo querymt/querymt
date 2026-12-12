@@ -1,3 +1,6 @@
+use super::{reasoning_title, work_blocks};
+use crate::session::{Thought, WorkEntry};
+
 use serde_json::{Value, json};
 
 use crate::ui::session_pane::{SessionPane, open_pane_for_test};
@@ -116,4 +119,37 @@ fn shortened_output_is_fetched_whole(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(shell.copy_text(), "the whole output");
         assert!(call.fetch.is_none());
     });
+}
+
+fn thought(id: &str, part: Option<&str>) -> WorkEntry {
+    WorkEntry::Thought(Thought {
+        id: id.into(),
+        part: part.map(Into::into),
+        text: format!("**{id}**"),
+    })
+}
+
+#[test]
+fn summary_runs_group_into_one_block() {
+    let entries = [
+        thought("a", Some("rs:summary:0")),
+        thought("b", Some("rs:summary:1")),
+        thought("raw", None),
+        thought("c", Some("rs:summary:2")),
+    ];
+    let sizes: Vec<usize> = work_blocks(&entries).iter().map(|b| b.len()).collect();
+    // Raw reasoning breaks a run and is never joined.
+    assert_eq!(sizes, [2, 1, 1]);
+}
+
+#[test]
+fn reasoning_title_is_plain_and_clipped() {
+    assert_eq!(
+        reasoning_title("**Checking scope filters**"),
+        "Checking scope filters"
+    );
+    let long = "word ".repeat(60);
+    let title = reasoning_title(&long);
+    assert_eq!(title.chars().count(), 122);
+    assert!(title.ends_with("..."));
 }

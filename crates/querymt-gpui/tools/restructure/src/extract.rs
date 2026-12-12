@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use ra_ap_syntax::ast::{self, HasName};
+use ra_ap_syntax::ast::{self, HasModuleItem, HasName};
 use ra_ap_syntax::{AstNode, Edition, SourceFile, SyntaxKind};
 
 /// The new file and the rewritten text of `source` (the module replaced by a
@@ -54,6 +54,35 @@ pub fn extract(path: &Path, source: &str, name: &str) -> Result<(PathBuf, String
     let mut rewritten = source.to_string();
     rewritten.replace_range(start..end, &declaration);
     Ok((child, child_text, rewritten))
+}
+
+/// The items of the inline module `name`: (item name, start, end) byte ranges, the
+/// start including the attributes and doc comments above the item.
+pub fn list_items(source: &str, name: &str) -> Result<Vec<(String, usize, usize)>> {
+    let tree = SourceFile::parse(source, Edition::CURRENT).tree();
+    let module = tree
+        .syntax()
+        .children()
+        .filter_map(ast::Module::cast)
+        .find(|m| m.name().is_some_and(|n| n.text() == name) && m.item_list().is_some())
+        .with_context(|| format!("no inline `mod {name}`"))?;
+    let list = module.item_list().context("module body")?;
+    let mut out = Vec::new();
+    for item in list.items() {
+        let label = match &item {
+            ast::Item::Fn(f) => f.name().map(|n| n.text().to_string()),
+            ast::Item::Const(c) => c.name().map(|n| n.text().to_string()),
+            ast::Item::Static(c) => c.name().map(|n| n.text().to_string()),
+            ast::Item::Struct(c) => c.name().map(|n| n.text().to_string()),
+            ast::Item::Enum(c) => c.name().map(|n| n.text().to_string()),
+            ast::Item::Use(_) => Some("use".to_string()),
+            _ => None,
+        }
+        .unwrap_or_else(|| "?".to_string());
+        let range = item.syntax().text_range();
+        out.push((label, usize::from(range.start()), usize::from(range.end())));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

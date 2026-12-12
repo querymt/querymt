@@ -94,6 +94,14 @@ enum Command {
         #[arg(long = "module", default_value = "tests")]
         modules: Vec<String>,
     },
+    /// List the items of an inline module with their byte ranges (attributes and
+    /// doc comments included), one `name<TAB>start<TAB>end` line each.
+    ListItems {
+        /// File, relative to the repository root.
+        file: PathBuf,
+        /// The inline module.
+        module: String,
+    },
     /// Print clusters, external field reads, long functions and file sizes.
     Report {
         /// Host index (default: the newest host index).
@@ -230,6 +238,12 @@ fn main() -> Result<()> {
                     std::fs::write(&path, rewritten)?;
                     println!("{}", child.strip_prefix(&root)?.display());
                 }
+            }
+        }
+        Command::ListItems { file, module } => {
+            let source = std::fs::read_to_string(root.join(&file))?;
+            for (name, start, end) in extract::list_items(&source, &module)? {
+                println!("{name}\t{start}\t{end}");
             }
         }
         Command::Uses { index } => {

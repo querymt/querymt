@@ -1,3 +1,5 @@
+use super::fenced;
+
 /// Slash commands in the transcript (slash-command-transcript).
 use gpui_kit::AppContext as _;
 use gpui_kit::test::TestWindowExt as _;
@@ -363,4 +365,71 @@ fn a_local_compact_prompt_reads_sending_until_the_compaction_starts() {
         crate::ui::session_view::activity(&view).0,
         "Sending prompt…"
     );
+}
+
+#[test]
+fn fences_outrun_backticks_in_the_code() {
+    assert_eq!(fenced("yaml", "a: 1"), "```yaml\na: 1\n```");
+    assert_eq!(
+        fenced("yaml", "cmd: \"````x````\""),
+        "`````yaml\ncmd: \"````x````\"\n`````"
+    );
+}
+
+mod find_tests {
+    use gpui_kit::AppContext as _;
+    use gpui_kit::test::TestWindowExt as _;
+    use serde_json::json;
+
+    use crate::session::SessionView;
+    use crate::ui::find;
+    use crate::ui::session_pane::{SessionPane, open_pane_for_test};
+
+    /// A user message with front matter, then a reply.
+    fn conversation() -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "find");
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+            "content": { "type": "text",
+                "text": "---\nsource: cron\n---\n\n  check the **token**  \n" } }),
+        );
+        view.apply(
+            &json!({ "sessionUpdate": "agent_message_chunk", "messageId": "a1",
+            "content": { "type": "text", "text": "the token is *fine*" } }),
+        );
+        view
+    }
+
+    fn open(
+        cx: &mut gpui_kit::TestAppContext,
+        view: SessionView,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<SessionPane>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let (handle, pane) =
+            open_pane_for_test(cx, crate::store::automations::schedule_ui_fixture(), view);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        (handle, pane)
+    }
+
+    // add-session-find: the index reads what the renderers build.
+    #[gpui_kit::test]
+    fn views_of_matches_what_the_rows_build(cx: &mut gpui_kit::TestAppContext) {
+        let (_handle, pane) = open(cx, conversation());
+        let (mut built, mut expected) = cx.update(|cx| {
+            let pane = pane.read(cx);
+            let items = &pane.view(cx).expect("a session").items;
+            let expected: Vec<(String, String)> = items.iter().flat_map(find::views_of).collect();
+            (pane.transcript.md.built(), expected)
+        });
+        built.sort();
+        expected.sort();
+        assert_eq!(expected.len(), 2, "a user message and a reply");
+        assert_eq!(built, expected);
+        let user = expected.iter().find(|(id, _)| id == "umd-user-u1").unwrap();
+        assert_eq!(user.1, "check the **token**", "front matter is split off");
+    }
 }
