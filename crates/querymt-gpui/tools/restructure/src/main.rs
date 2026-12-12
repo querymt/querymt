@@ -6,6 +6,7 @@ mod fixup;
 mod index;
 mod mover;
 mod plan;
+mod regroup;
 mod report;
 mod scipdata;
 mod skeleton;
@@ -61,6 +62,14 @@ enum Command {
         after: PathBuf,
         #[arg(long)]
         plan: PathBuf,
+    },
+    /// Move fields of a struct into sub-structs (design D8): prefix every
+    /// field access that the newest host and wasm indexes resolve to a moved
+    /// field with its group, then rewrite the struct definitions.
+    Regroup {
+        /// TOML file: the owner struct, its file and the groups.
+        #[arg(long)]
+        groups: PathBuf,
     },
     /// Print clusters, external field reads, long functions and file sizes.
     Report {
@@ -136,6 +145,28 @@ fn main() -> Result<()> {
                     eprintln!("{p}");
                 }
                 anyhow::bail!("{} differences", problems.len());
+            }
+        }
+        Command::Regroup { groups } => {
+            let groups = regroup::Groups::load(&groups)?;
+            let crate_dir = root.join(index::CRATE_DIR);
+            let host = index::load(&index::latest(&root, None)?)?;
+            let wasm = index::load(&index::latest(&root, Some(index::WASM_TARGET))?)?;
+            let (edits, left) = regroup::reference_edits(&crate_dir, &groups, &[&host, &wasm])?;
+            let mut count = 0;
+            for (file, inserts) in &edits {
+                let path = crate_dir.join(file);
+                let text = std::fs::read_to_string(&path)?;
+                std::fs::write(&path, regroup::apply(&text, inserts))?;
+                count += inserts.len();
+            }
+            let path = crate_dir.join(&groups.file);
+            let text = std::fs::read_to_string(&path)?;
+            std::fs::write(&path, regroup::rewrite_struct(&text, &groups)?)?;
+            println!("{count} accesses prefixed in {} files", edits.len());
+            println!("{} occurrences left for the compiler:", left.len());
+            for l in &left {
+                println!("  {l}");
             }
         }
         Command::Uses { index } => {
