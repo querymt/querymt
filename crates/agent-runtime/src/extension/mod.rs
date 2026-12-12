@@ -220,8 +220,10 @@ pub use session_placement::{
     ForkPlan, ForkSource, LoadedSession, NewSession, Placement, SessionPlacement,
 };
 pub use session_tools::SessionTools;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use stage::StageTable;
 pub use stage::{Handles, Phase, StageCx};
-pub(crate) use stage::{StageSlot, StageTable, handler_cause};
+pub(crate) use stage::{StageSlot, handler_cause};
 pub use state::RuntimeState;
 pub use turn_principal::{
     InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,

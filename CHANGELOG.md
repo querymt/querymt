@@ -63,6 +63,22 @@
   `querymt_agent=debug` filter still matches them; a filter written against
   `querymt_agent_runtime::scheduler` or `querymt_agent::scheduler` no longer
   does. The `querymt-agent` crate keeps the re-export `querymt_agent::scheduler`.
+- **BREAKING (log targets): the hook engine logs under
+  `querymt_agent_hooks`.** The hooks moved to the package
+  `querymt-agent-hooks`, so their log and tracing targets start with
+  `querymt_agent_hooks::` and not `querymt_agent_runtime::hooks`. A bare
+  `querymt_agent=debug` filter still matches them; a filter written against
+  `querymt_agent_runtime::hooks` no longer does. The `querymt-agent` crate keeps
+  the re-export `querymt_agent::hooks`.
+- **BREAKING (Rust API, `querymt-agent-runtime`): the runtime no longer has
+  hooks.** `querymt_agent_runtime::hooks`, `AgentConfig::hooks` and
+  `AgentConfigBuilder::with_hooks` are removed. Hooks are the extension
+  `querymt_agent_hooks::extension::factory(Hooks::new(config)?)`, which a
+  composition root lists first among the extensions of a handle
+  (`querymt_agent::local_handle_with_extensions(config, [factory])`,
+  `LocalAgentHandle::from_config_with`); `AgentBuilder::hooks` does it.
+  `AgentConfig::{has_owner_rules, may_modify_workspace_in_tool_segment}` are
+  public. A handle built without the extension runs no hook.
 - **BREAKING (Rust API, `querymt-agent`): the scheduler API is on the
   `Schedules` extension value.** `LocalAgentHandle::schedules()` and
   `AgentConfig::schedule_repository` (with `AgentConfigBuilder::with_schedule_repository`)

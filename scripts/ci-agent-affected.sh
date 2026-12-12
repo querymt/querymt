@@ -18,6 +18,7 @@
 #   F_RUNTIME        crates/agent-runtime
 #   F_MESH           crates/agent-mesh
 #   F_SCHEDULER      crates/agent-scheduler
+#   F_HOOKS          crates/agent-hooks
 #   F_AGENT          crates/agent (anything)
 #   F_AGENT_READ     crates/agent/{src,examples}, which runtime tests read by path
 #   F_CORPUS         the repository knowledge corpus (.qmt, crates/*/knowledge, specs)
@@ -30,9 +31,10 @@
 #   knowledge <- services, runtime, mesh, scheduler, agent
 #   sqlite    <- services (dev), runtime (dev), mesh (dev), scheduler (dev), agent
 #   services  <- runtime, mesh, scheduler, agent
-#   runtime   <- mesh, scheduler, agent
+#   runtime   <- mesh, scheduler, hooks, agent
 #   mesh      <- agent
 #   scheduler <- agent
+#   hooks     <- agent
 #
 # Portable to bash 3.2 (macOS) so it can be tested locally.
 # Keep the feature lists in sync with .cargo/config.toml (t-agent, t-runtime).
@@ -41,7 +43,7 @@ set -euo pipefail
 AGENT_FEATURES="dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
 RUNTIME_FEATURES="oauth,plugin-loaders,api"
 
-PKGS="protocol core index knowledge sqlite services runtime mesh scheduler agent"
+PKGS="protocol core index knowledge sqlite services runtime mesh scheduler hooks agent"
 
 # flag NAME -> true when the F_NAME input is "true"
 flag() {
@@ -59,7 +61,7 @@ mark() {
 
 event="${EVENT_NAME:-pull_request}"
 anything=false
-for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES RUNTIME MESH SCHEDULER AGENT AGENT_READ CORPUS DOCS; do
+for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES RUNTIME MESH SCHEDULER HOOKS AGENT AGENT_READ CORPUS DOCS; do
   if flag "$n"; then anything=true; fi
 done
 everything=false
@@ -70,15 +72,16 @@ if [[ $everything == true ]]; then
   # shellcheck disable=SC2086
   mark $PKGS
 fi
-if flag INDEX; then mark index knowledge services runtime mesh scheduler agent; fi
-if flag KNOWLEDGE; then mark knowledge services runtime mesh scheduler agent; fi
-if flag SQLITE; then mark sqlite services runtime mesh scheduler agent; fi
-if flag SERVICES; then mark services runtime mesh scheduler agent; fi
-if flag RUNTIME; then mark runtime mesh scheduler agent; fi
+if flag INDEX; then mark index knowledge services runtime mesh scheduler hooks agent; fi
+if flag KNOWLEDGE; then mark knowledge services runtime mesh scheduler hooks agent; fi
+if flag SQLITE; then mark sqlite services runtime mesh scheduler hooks agent; fi
+if flag SERVICES; then mark services runtime mesh scheduler hooks agent; fi
+if flag RUNTIME; then mark runtime mesh scheduler hooks agent; fi
 if flag MESH; then mark mesh agent; fi
 if flag SCHEDULER; then mark scheduler agent; fi
+if flag HOOKS; then mark hooks agent; fi
 if flag AGENT; then mark agent; fi
-if flag AGENT_READ; then mark runtime agent; fi
+if flag AGENT_READ; then mark runtime hooks agent; fi
 if flag CORPUS; then mark agent; fi
 if flag DOCS; then mark services runtime agent; fi
 
@@ -154,6 +157,7 @@ sa runtime upper "-p querymt-agent-runtime --no-default-features" "-p querymt-ag
   "-p querymt-agent-runtime --features $RUNTIME_FEATURES"
 sa mesh upper "-p querymt-agent-mesh" "-p querymt-agent-mesh --features test-support"
 sa scheduler upper "-p querymt-agent-scheduler"
+sa hooks upper "-p querymt-agent-hooks"
 sa agent upper "-p querymt-agent --lib --no-default-features"
 
 emit() { echo "$1=$2" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }

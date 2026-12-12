@@ -74,6 +74,7 @@ DEFAULT_INDEXES = {
     "runtime": RUNTIME_CRATE,
     "mesh": "crates/agent-mesh",
     "scheduler": "crates/agent-scheduler",
+    "hooks": "crates/agent-hooks",
     "testkit": "crates/agent-testkit",
     "agent": "crates/agent",
 }
@@ -98,7 +99,6 @@ PACKAGE_RULES = [
     ),
     ("skills", ["skills/", "slash_commands/", "agent/slash_reload.rs"]),
     ("dotagents", ["dotagents/"]),
-    ("hooks", ["hooks/"]),
     (
         "providers",
         [

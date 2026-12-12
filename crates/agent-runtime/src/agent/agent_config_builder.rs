@@ -13,7 +13,6 @@ use crate::config::{
     RateLimitConfig, RuntimeExecutionPolicy, ToolOutputConfig, ToolSpec,
 };
 use crate::delegation::roster::AgentRoster;
-use crate::hooks::Hooks;
 use crate::middleware::{
     AgentModeMiddleware, ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware,
     Middleware,
@@ -69,7 +68,6 @@ pub struct AgentConfigBuilder {
     knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
     slash_command_registry: crate::slash_commands::SlashCommandRegistry,
     slash_commands_config: Option<crate::config::SlashCommandsConfig>,
-    hooks: Hooks,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     /// Whether a workspace service is configured, shared with the tools that
     /// offer another definition on a restricted turn when one is.
@@ -138,7 +136,6 @@ impl AgentConfigBuilder {
             knowledge_store,
             slash_command_registry: crate::slash_commands::SlashCommandRegistry::empty(),
             slash_commands_config: None,
-            hooks: Hooks::disabled(),
             workspace_service: None,
             workspace_present: Arc::default(),
             repository_knowledge: None,
@@ -194,7 +191,6 @@ impl AgentConfigBuilder {
             knowledge_store,
             slash_command_registry: crate::slash_commands::SlashCommandRegistry::empty(),
             slash_commands_config: None,
-            hooks: Hooks::disabled(),
             workspace_service: None,
             workspace_present: Arc::default(),
             repository_knowledge: None,
@@ -275,10 +271,7 @@ impl AgentConfigBuilder {
                 self.slash_command_registry,
             )),
             slash_commands_config: self.slash_commands_config,
-            stages: crate::extension::StageSlot::new(crate::hooks::extension::stage_table(
-                &self.hooks,
-            )),
-            hooks: self.hooks,
+            stages: crate::extension::StageSlot::new(Arc::default()),
             workspace_service: self.workspace_service,
             owner_host: Arc::default(),
             repository_knowledge: self.repository_knowledge,
@@ -502,12 +495,6 @@ impl AgentConfigBuilder {
         registry: crate::slash_commands::SlashCommandRegistry,
     ) -> Self {
         self.slash_command_registry = registry;
-        self
-    }
-
-    /// Set the hooks runtime.
-    pub fn with_hooks(mut self, hooks: Hooks) -> Self {
-        self.hooks = hooks;
         self
     }
 

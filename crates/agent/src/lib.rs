@@ -21,12 +21,14 @@ pub mod server;
 pub use api as simple;
 
 // Runtime layer.
+/// The hook engine and its extension (`querymt-agent-hooks`), at the path it
+/// had before the split.
+pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
-    auth, chat_session, config, delegation, dotagents, elicitation, error, hooks, mcp_auth,
-    middleware, model_inventory, model_registry, profile_host, send_agent, skills, slash_commands,
-    template,
+    auth, chat_session, config, delegation, dotagents, elicitation, error, mcp_auth, middleware,
+    model_inventory, model_registry, profile_host, send_agent, skills, slash_commands, template,
 };
 /// Control requests: the runtime's, and with the mesh its `mesh` and `remote` modules.
 pub mod control {
@@ -95,7 +97,22 @@ pub fn local_handle_with_schedules(
     querymt_agent_runtime::LocalAgentHandle,
     std::sync::Arc<Schedules>,
 ) {
-    let (extensions, schedules) = extensions();
+    local_handle_with_extensions(config, Vec::new())
+}
+
+/// Like [`local_handle_with_schedules`], with `first` installed before this
+/// build's extensions: the hooks extension (`hooks::extension::factory`) of
+/// an agent that runs hooks, which the builder lists the same way.
+#[must_use]
+pub fn local_handle_with_extensions(
+    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+    first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+) -> (
+    querymt_agent_runtime::LocalAgentHandle,
+    std::sync::Arc<Schedules>,
+) {
+    let (mut extensions, schedules) = extensions();
+    extensions.splice(0..0, first);
     let handle = querymt_agent_runtime::LocalAgentHandle::from_config_with(config, extensions);
     let schedules = schedules
         .get()

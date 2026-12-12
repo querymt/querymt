@@ -14915,6 +14915,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "querymt",
  "querymt-agent-core",
+ "querymt-agent-hooks",
  "querymt-agent-index",
  "querymt-agent-mesh",
  "querymt-agent-protocol-types",
@@ -14979,6 +14980,33 @@ dependencies = [
  "url",
  "uuid 1.29.3",
  "whatlang",
+]
+
+[[package]]
+name = "querymt-agent-hooks"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "env_logger",
+ "jsonschema",
+ "libc",
+ "log",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-workspace-hack",
+ "regex",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -1148,10 +1148,13 @@ impl AgentBuilder {
 
         builder = builder.with_agent_mode(self.mode);
 
-        if let Some(hooks_config) = self.hooks_config.take() {
-            let hooks = crate::hooks::Hooks::new(hooks_config)?;
-            builder = builder.with_hooks(hooks);
-        }
+        // The engine is the hooks extension's: it is listed with the
+        // other extensions below.
+        let hooks = self
+            .hooks_config
+            .take()
+            .map(crate::hooks::Hooks::new)
+            .transpose()?;
 
         // Set when the global command folder is read, so it is watched too.
         let mut global_commands_watch: Option<crate::config::SlashCommandsConfig> = None;
@@ -1183,7 +1186,10 @@ impl AgentBuilder {
         // Members, the delegate tool, middleware and the delegation service are
         // all assembled by the runtime's one root builder.
         let members = std::mem::take(&mut self.delegates);
-        let (extensions, schedules) = crate::extensions();
+        let (mut extensions, schedules) = crate::extensions();
+        if let Some(hooks) = hooks {
+            extensions.insert(0, crate::hooks::extension::factory(hooks));
+        }
         // The mesh's part of delegation: the members' mesh and the routing of
         // delegates that run on a peer (built only when delegation is on).
         #[cfg(feature = "remote")]

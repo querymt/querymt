@@ -28,7 +28,6 @@ agent/agent_config.rs: field struct AgentConfig::delegation_wait_policy
 agent/agent_config.rs: field struct AgentConfig::event_sink
 agent/agent_config.rs: field struct AgentConfig::execution_policy
 agent/agent_config.rs: field struct AgentConfig::execution_timeout_secs
-agent/agent_config.rs: field struct AgentConfig::hooks
 agent/agent_config.rs: field struct AgentConfig::knowledge_store
 agent/agent_config.rs: field struct AgentConfig::max_prompt_bytes
 agent/agent_config.rs: field struct AgentConfig::max_steps
@@ -126,7 +125,6 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_denied_tools
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_event_fanout
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_policy
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_timeout_secs
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_hooks
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_knowledge_store
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_limits
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_max_prompt_bytes
@@ -1566,6 +1564,8 @@ extension/stage.rs: enum Phase
 extension/stage.rs: fn impl  StageCx<'a>::new
 extension/stage.rs: fn impl  StageCx<'a>::session
 extension/stage.rs: fn impl  StageCx<'a>::with_session
+extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::has_owner_rules
+extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::may_modify_workspace_in_tool_segment
 extension/stage.rs: fn trait Handles::handle
 extension/stage.rs: fn trait Handles::phase
 extension/stage.rs: struct StageCx

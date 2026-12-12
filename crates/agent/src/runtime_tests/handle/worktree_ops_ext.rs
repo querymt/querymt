@@ -376,6 +376,43 @@ async fn worktree_fixture_built(
     factory_override: Option<Arc<dyn querymt::plugin::LLMProviderFactory>>,
     tweak: impl FnOnce(&mut AgentConfig),
 ) -> WorktreeExtFixture {
+    worktree_fixture_composed(
+        configure_service,
+        default_baseline,
+        reject_announcements,
+        factory_override,
+        Vec::new(),
+        tweak,
+    )
+    .await
+}
+
+/// A fixture whose handle has the production composition (what
+/// `crate::local_handle` installs) with the hooks extension in front of it,
+/// as the agent builder lists it: the way a real command hook reaches a
+/// handle.
+async fn worktree_fixture_with_hooks(hooks: crate::hooks::Hooks) -> WorktreeExtFixture {
+    worktree_fixture_composed(
+        true,
+        crate::worktree::BaselineMode::Commit,
+        false,
+        None,
+        vec![crate::hooks::extension::factory(hooks)],
+        |_| {},
+    )
+    .await
+}
+
+/// [`worktree_fixture_built`] with `first` installed before the build's
+/// extensions (`crate::local_handle_with_extensions`).
+async fn worktree_fixture_composed(
+    configure_service: bool,
+    default_baseline: crate::worktree::BaselineMode,
+    reject_announcements: bool,
+    factory_override: Option<Arc<dyn querymt::plugin::LLMProviderFactory>>,
+    first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    tweak: impl FnOnce(&mut AgentConfig),
+) -> WorktreeExtFixture {
     let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
     let llm = provider.clone();
     let shared = SharedLlmProvider {
@@ -434,7 +471,7 @@ async fn worktree_fixture_built(
     }
     let mut config = builder.build();
     tweak(&mut config);
-    let handle = crate::local_handle(Arc::new(config));
+    let (handle, _schedules) = crate::local_handle_with_extensions(Arc::new(config), first);
     WorktreeExtFixture {
         handle,
         service,
@@ -2168,7 +2205,7 @@ fn hook_input(dir: &tempfile::TempDir, file: &str) -> Option<serde_json::Value> 
 
 /// A fixture whose agent runs `hooks`, and a handoff-ready owner with history.
 async fn hooked_owner(hooks: crate::hooks::Hooks) -> (WorktreeExtFixture, String) {
-    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    let f = worktree_fixture_with_hooks(hooks).await;
     let owner = isolated_session(&f, f.repo.path()).await;
     seed_history(&f, &owner).await;
     (f, owner)
@@ -2436,7 +2473,7 @@ async fn handoff_right_after_a_compaction() {
     use crate::worktree::{HandoffHost as _, HandoffSummary};
 
     let (hook_dir, hooks) = recording_compaction_hooks("{}", "{}");
-    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    let f = worktree_fixture_with_hooks(hooks).await;
     f.llm.lock().await.expect_chat().times(0);
     let owner = isolated_session(&f, f.repo.path()).await;
     store_compacted_history(
@@ -2500,7 +2537,7 @@ async fn work_after_the_compaction() {
     use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
 
     let (hook_dir, hooks) = recording_compaction_hooks("{}", "{}");
-    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    let f = worktree_fixture_with_hooks(hooks).await;
     f.llm.lock().await.expect_chat().returning(|_| {
         Ok(crate::test_utils::MockChatResponse::text_only("summary after more work").into())
     });

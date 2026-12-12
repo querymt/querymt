@@ -3,12 +3,12 @@ use super::engine::{
     StopRequest,
 };
 use super::schema;
-use crate::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
-use crate::hooks::schema::{
+use crate::schema::{
     PermissionRequestCommandOutputWire, PreCompactionCommandOutputWire,
     PreDelegationCommandOutputWire, PreToolUseCommandInput, StopCommandOutputWire,
 };
-use crate::hooks::{HookCommandConfig, HookEventConfig, HookMcpToolConfig};
+use crate::{HookCommandConfig, HookEventConfig, HookMcpToolConfig};
+use querymt_agent_runtime::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -46,7 +46,7 @@ async fn delegation_hooks_disclose_parent_and_execute_in_allocated_child() {
             context: None,
             constraints: None,
             expected_output: None,
-            isolation: crate::worktree::DelegationIsolation::Isolated,
+            isolation: querymt_agent_runtime::worktree::DelegationIsolation::Isolated,
             handoff_from: Some("earlier-delegation".into()),
         })
         .await
@@ -121,7 +121,7 @@ fn generated_hook_schemas_match_expected_fixtures() {
 
     let generated_dir = dir.path().join("generated");
     let expected_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/hooks/schema/generated");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/schema/generated");
 
     for file_name in [
         schema::PRE_TOOL_USE_INPUT_FIXTURE,
@@ -167,7 +167,7 @@ fn generated_hook_schemas_match_expected_fixtures() {
 #[test]
 #[ignore = "developer helper for regenerating committed schema fixtures"]
 fn regenerate_committed_hook_schemas() {
-    let schema_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/hooks/schema");
+    let schema_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/schema");
     schema::write_schema_fixtures(&schema_dir).expect("rewrite committed schemas");
 }
 
@@ -177,7 +177,7 @@ fn schema_examples_validate_against_generated_json_schemas() {
         mcp_server: None,
         session_id: "s1".to_string(),
         turn_id: "t1".to_string(),
-        transcript_path: crate::hooks::schema::NullableString::from_string(None),
+        transcript_path: crate::schema::NullableString::from_string(None),
         cwd: "/repo".to_string(),
         hook_event_name: "pre_tool_use".to_string(),
         model: "mock".to_string(),
@@ -571,7 +571,7 @@ async fn subagent_hooks_receive_the_change_and_match_on_the_id() {
         .await
         .unwrap();
     let seen: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-    assert_matches_schema::<crate::hooks::schema::SubagentChangeCommandInput>(&seen);
+    assert_matches_schema::<crate::schema::SubagentChangeCommandInput>(&seen);
     assert_eq!(seen["hook_event_name"], "subagent_added");
     assert_eq!(seen["subagent_id"], "reviewer");
     assert_eq!(seen["origin"], "runtime");
@@ -605,7 +605,7 @@ async fn subagent_hook_messages_become_notices_and_blocks_are_ignored() {
         }],
         ..HooksConfig::default()
     };
-    assert_matches_schema::<crate::hooks::schema::SubagentChangeCommandOutputWire>(
+    assert_matches_schema::<crate::schema::SubagentChangeCommandOutputWire>(
         &json!({"system_message":"welcome"}),
     );
     let result = Hooks::new(config)
@@ -647,8 +647,8 @@ fn subagent_events_have_labels_and_reject_mcp_handlers() {
     // These events run outside any session, so no MCP tool state exists.
     assert!(matches!(
         Hooks::new(config),
-        Err(crate::hooks::HookError::Config(
-            crate::hooks::HookConfigError::McpUnsupported {
+        Err(crate::HookError::Config(
+            crate::HookConfigError::McpUnsupported {
                 event: "subagent_added"
             }
         ))
@@ -668,20 +668,20 @@ async fn session_end_system_message_becomes_notice() {
         ..HooksConfig::default()
     };
 
-    let input = crate::hooks::schema::SessionEndCommandInput {
+    let input = crate::schema::SessionEndCommandInput {
         session_id: "s".into(),
-        transcript_path: crate::hooks::schema::NullableString::from_string(None),
+        transcript_path: crate::schema::NullableString::from_string(None),
         cwd: ".".into(),
         hook_event_name: "session_end".into(),
         model: "m".into(),
         permission_mode: "default".into(),
         reason: "close".into(),
     };
-    assert_matches_schema::<crate::hooks::schema::SessionEndCommandInput>(
+    assert_matches_schema::<crate::schema::SessionEndCommandInput>(
         &serde_json::to_value(input).unwrap(),
     );
     let output = json!({"system_message":"session closed"});
-    assert_matches_schema::<crate::hooks::schema::SessionEndCommandOutputWire>(&output);
+    assert_matches_schema::<crate::schema::SessionEndCommandOutputWire>(&output);
 
     let result = Hooks::new(config)
         .unwrap()
@@ -1300,7 +1300,7 @@ async fn ask_decision_carries_the_hook_reason() {
         .unwrap();
     assert_eq!(
         result.permission_decision,
-        Some(crate::hooks::engine::PreToolPermissionDecision::Ask {
+        Some(crate::engine::PreToolPermissionDecision::Ask {
             reason: Some("BUY 1 SPY".into())
         })
     );
@@ -1309,8 +1309,17 @@ async fn ask_decision_carries_the_hook_reason() {
 /// The hooks extension states both facts of the stage table exactly when
 /// the engine is enabled (task 7.1a): the kernel tests set the facts through
 /// the scripted handler, so the registration itself is checked here.
-#[test]
-fn the_hooks_extension_states_both_facts_while_the_engine_is_enabled() {
+#[tokio::test]
+async fn the_hooks_extension_states_both_facts_while_the_engine_is_enabled() {
+    use querymt_agent_runtime::test_utils::TestAgent;
+
+    let installed = |hooks: Hooks| async move {
+        TestAgent::new()
+            .await
+            .with_extensions(vec![super::extension::factory(hooks)])
+            .config
+            .clone()
+    };
     let enabled = Hooks::new(HooksConfig {
         enabled: true,
         pre_tool_use: vec![MatcherGroupConfig {
@@ -1321,13 +1330,15 @@ fn the_hooks_extension_states_both_facts_while_the_engine_is_enabled() {
     })
     .unwrap();
     assert!(enabled.is_enabled());
-    let table = super::extension::stage_table(&enabled);
-    assert!(table.has_owner_rules());
-    assert!(table.may_modify_workspace_in_tool_segment());
+    // The runtime replaces its config's table when it installs, so the
+    // config of the agent is read after `with_extensions`.
+    let config = installed(enabled).await;
+    assert!(config.has_owner_rules());
+    assert!(config.may_modify_workspace_in_tool_segment());
 
     let disabled = Hooks::disabled();
     assert!(!disabled.is_enabled());
-    let table = super::extension::stage_table(&disabled);
-    assert!(!table.has_owner_rules());
-    assert!(!table.may_modify_workspace_in_tool_segment());
+    let config = installed(disabled).await;
+    assert!(!config.has_owner_rules());
+    assert!(!config.may_modify_workspace_in_tool_segment());
 }

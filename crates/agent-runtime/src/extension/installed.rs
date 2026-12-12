@@ -34,6 +34,7 @@ impl InstalledExtensions {
     }
 
     /// The handlers of the stages the extensions handle.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn stage_table(&self) -> Arc<StageTable> {
         self.stages.clone()
     }

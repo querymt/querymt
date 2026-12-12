@@ -124,6 +124,11 @@ MOVED_FILES = {
         r"agent/handle/scheduler\.rs",
         r"control/schedules\.rs",
     ],
+    "querymt-agent-hooks": [
+        r"\bcrate::hooks\b",
+        r"\bhooks::(?:engine|extension|output_parser|runner|schema)\b",
+        r"src/hooks/",
+    ],
     "querymt-agent-mesh": [
         r"\bagent::remote\b",
         r"\bcontrol::(?:mesh|remote)\b",

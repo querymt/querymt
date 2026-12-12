@@ -53,6 +53,7 @@ querymt-agent-index = { path = "../agent-index" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
 querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-hooks = { path = "../agent-hooks" }
 querymt-agent-scheduler = { path = "../agent-scheduler" }
 querymt-agent-mesh = { path = "../agent-mesh", optional = true }
 agent-client-protocol.workspace = true

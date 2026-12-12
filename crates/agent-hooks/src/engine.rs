@@ -1,15 +1,12 @@
-use crate::config::{
-    HookCommandConfig, HookEventConfig, HookHandlerConfig, HookMcpToolConfig, HooksConfig,
-};
-use crate::hooks::error::HookError;
-use crate::hooks::output_parser::{
+use crate::error::HookError;
+use crate::output_parser::{
     ParsedDecision, ParsedPermissionDecision, parse_context, parse_delegation_failure,
     parse_delegation_start, parse_permission_request, parse_post_compaction, parse_post_delegation,
     parse_post_tool_use, parse_pre_compaction, parse_pre_delegation, parse_pre_tool_use,
     parse_session_start, parse_stop, parse_user_prompt_submit,
 };
-use crate::hooks::runner::{CommandHookSpec, CommandOutput, run_command_hook};
-use crate::hooks::schema::{
+use crate::runner::{CommandHookSpec, CommandOutput, run_command_hook};
+use crate::schema::{
     ContextCommandInput, DelegationFailureCommandInput, DelegationStartCommandInput,
     NullableString, PermissionRequestCommandInput, PostCompactionCommandInput,
     PostDelegationCommandInput, PostToolUseCommandInput, PreCompactionCommandInput,
@@ -18,8 +15,11 @@ use crate::hooks::schema::{
     StructuredToolResultWire, SubagentChangeCommandInput, SubagentChangeCommandOutputWire,
     UserPromptSubmitCommandInput,
 };
-use crate::session::pruning::estimate_chat_tokens;
 use log::warn;
+use querymt_agent_runtime::config::{
+    HookCommandConfig, HookEventConfig, HookHandlerConfig, HookMcpToolConfig, HooksConfig,
+};
+use querymt_agent_runtime::session::pruning::estimate_chat_tokens;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -35,8 +35,8 @@ pub struct Hooks {
     pending_session_stop: Arc<Mutex<HashMap<String, String>>>,
 }
 
-pub use crate::extension::hook_stages::HookNotice;
 pub use querymt_agent_core::HookContextContribution;
+pub use querymt_agent_runtime::extension::hook_stages::HookNotice;
 
 #[derive(Debug, Clone)]
 struct ResolvedHookHandler {
@@ -75,7 +75,9 @@ struct HookInvocationOutcome {
     notices: Vec<HookNotice>,
 }
 
-pub use crate::extension::hook_stages::{PermissionRequestDecision, PreToolPermissionDecision};
+pub use querymt_agent_runtime::extension::hook_stages::{
+    PermissionRequestDecision, PreToolPermissionDecision,
+};
 
 pub use querymt_agent_services::control::delegation_stages::{
     DelegationFailureRequest, DelegationFailureResult, DelegationStartRequest,
@@ -83,9 +85,9 @@ pub use querymt_agent_services::control::delegation_stages::{
     PreDelegationResult, SubagentChangeRequest, SubagentChangeResult, UpdatedDelegation,
 };
 
-pub use crate::extension::hook_stages::{SessionEndRequest, SessionEndResult};
+pub use querymt_agent_runtime::extension::hook_stages::{SessionEndRequest, SessionEndResult};
 
-pub use crate::extension::hook_stages::{
+pub use querymt_agent_runtime::extension::hook_stages::{
     ContextHookRequest, ContextHookResult, PermissionRequestRequest, PermissionRequestResult,
     PostCompactionRequest, PostCompactionResult, PostToolUseRequest, PostToolUseResult,
     PreCompactionRequest, PreCompactionResult, PreToolUseRequest, PreToolUseResult,
@@ -1233,10 +1235,7 @@ impl Hooks {
     ) -> anyhow::Result<ObservingHookResult>
     where
         T: Serialize + Clone,
-        F: Fn(
-            &str,
-        )
-            -> anyhow::Result<Option<crate::hooks::output_parser::ParsedDelegationLifecycle>>,
+        F: Fn(&str) -> anyhow::Result<Option<crate::output_parser::ParsedDelegationLifecycle>>,
     {
         let mut result = ObservingHookResult::default();
         for outcome in self
@@ -1323,7 +1322,7 @@ impl Hooks {
         handler: &ResolvedHookHandler,
         input: &T,
         cwd: Option<&Path>,
-        mcp_tool_state: Option<&Arc<crate::agent::core::McpToolState>>,
+        mcp_tool_state: Option<&Arc<querymt_agent_runtime::agent::core::McpToolState>>,
     ) -> Result<HookInvocationOutcome, HookError> {
         let stdin_json = serde_json::to_string(input)?;
         let started = Instant::now();
@@ -1424,7 +1423,7 @@ struct ObservingHookResult {
 async fn run_mcp_hook<T: Serialize>(
     config: &HookMcpToolConfig,
     input: &T,
-    mcp_tool_state: Option<&Arc<crate::agent::core::McpToolState>>,
+    mcp_tool_state: Option<&Arc<querymt_agent_runtime::agent::core::McpToolState>>,
 ) -> Result<CommandOutput, HookError> {
     use querymt::tool_decorator::CallFunctionTool;
 

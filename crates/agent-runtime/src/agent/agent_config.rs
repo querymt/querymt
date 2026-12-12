@@ -17,7 +17,6 @@ use crate::agent::core::{AgentMode, SnapshotPolicy, ToolConfig};
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
 use crate::config::{DelegationWaitPolicy, McpServerConfig, RuntimeExecutionPolicy, ToolRef};
 use crate::delegation::roster::AgentRoster;
-use crate::hooks::Hooks;
 use crate::middleware::{CompositeDriver, Middleware};
 use crate::session::backend::StorageBackend;
 use crate::session::compaction::SessionCompaction;
@@ -178,10 +177,8 @@ pub struct AgentConfig {
     /// The slash command discovery configuration, retained so workspace-bound
     /// sessions can re-resolve prompt sources from their bound checkout.
     pub slash_commands_config: Option<crate::config::SlashCommandsConfig>,
-    /// Hook command registry for lifecycle policy checks.
-    pub hooks: Hooks,
     /// The handlers of the stages the turn raises (task 7.1). Always set:
-    /// the builder fills it with the hooks, and a runtime that installs its
+    /// the builder starts it empty, and a runtime that installs its
     /// extensions replaces it with its own table (see `StageSlot`).
     pub(crate) stages: crate::extension::StageSlot,
     /// Managed Git worktree workspace service for isolated session creation.

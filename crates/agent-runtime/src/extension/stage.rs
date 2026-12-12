@@ -107,13 +107,15 @@ impl crate::agent::agent_config::AgentConfig {
 
     /// Whether an extension of this config states that it has owner rules
     /// that a turn not acting for the owner would bypass.
-    pub(crate) fn has_owner_rules(&self) -> bool {
+    #[must_use]
+    pub fn has_owner_rules(&self) -> bool {
         self.stages.load().has_owner_rules()
     }
 
     /// Whether an extension of this config states that a handler may modify
     /// the workspace while a tool segment is prepared.
-    pub(crate) fn may_modify_workspace_in_tool_segment(&self) -> bool {
+    #[must_use]
+    pub fn may_modify_workspace_in_tool_segment(&self) -> bool {
         self.stages.load().may_modify_workspace_in_tool_segment()
     }
 }

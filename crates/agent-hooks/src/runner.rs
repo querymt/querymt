@@ -1,4 +1,4 @@
-use crate::hooks::error::HookError;
+use crate::error::HookError;
 use querymt_agent_services::process::{ProcessTree, shell_command};
 use std::collections::BTreeMap;
 use std::path::Path;

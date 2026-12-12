@@ -1,6 +1,6 @@
 //! Typed errors for hook configuration and execution.
 
-use crate::config::HookConfigError;
+use querymt_agent_runtime::config::HookConfigError;
 use thiserror::Error;
 
 /// A hook handler that could not be run or that reported failure.
@@ -44,7 +44,7 @@ pub enum HookError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hooks::{HookEventConfig, HooksConfig};
+    use crate::{HookEventConfig, HooksConfig};
 
     #[test]
     fn invalid_matcher_keeps_its_regex_source() {

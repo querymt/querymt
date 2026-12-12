@@ -3,16 +3,16 @@
 //! that connects them to the engine.
 
 use super::Hooks;
-use crate::extension::hook_stages::{
+use async_trait::async_trait;
+use querymt_agent_core::stage::{Stage, StageError};
+use querymt_agent_runtime::extension::hook_stages::{
     ContextHookRequest, PermissionRequestRequest, PostCompactionRequest, PostToolUseRequest,
     PreCompactionRequest, PreToolUseRequest, SessionEndRequest, SessionStartRequest, StopRequest,
     UserPromptSubmitRequest,
 };
-use crate::extension::{
-    AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx, StageTable,
+use querymt_agent_runtime::extension::{
+    AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx,
 };
-use async_trait::async_trait;
-use querymt_agent_core::stage::{Stage, StageError};
 use querymt_agent_services::control::delegation_stages::{
     DelegationFailureRequest, DelegationStartRequest, PostDelegationRequest, PreDelegationRequest,
     SubagentChangeRequest,
@@ -33,6 +33,12 @@ impl HooksExtension {
             hooks: Arc::new(hooks),
         }
     }
+}
+
+/// The hooks extension for `hooks`, as the composition root lists it
+/// (`LocalAgentHandle::from_config_with`).
+pub fn factory(hooks: Hooks) -> querymt_agent_runtime::extension::ExtensionFactory {
+    Box::new(move |_env| Arc::new(HooksExtension::new(hooks)))
 }
 
 impl Extension for HooksExtension {
@@ -105,18 +111,4 @@ engine_handles! {
     PostDelegationRequest => run_post_delegation,
     DelegationFailureRequest => run_delegation_failure,
     SubagentChangeRequest => run_subagent_change,
-}
-
-/// The handlers of a config built with `hooks` and no runtime yet: only the
-/// hooks. A runtime that installs its extensions replaces this table in its
-/// config (`StageSlot`).
-pub(crate) fn stage_table(hooks: &Hooks) -> Arc<StageTable> {
-    let mut builder = AgentRuntimeBuilder::new();
-    builder
-        .extension(Arc::new(HooksExtension::new(hooks.clone())))
-        .expect("the hooks extension installs on an empty builder");
-    builder
-        .build()
-        .expect("a builder with the hooks extension builds")
-        .stage_table()
 }

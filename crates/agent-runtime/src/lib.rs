@@ -21,7 +21,6 @@ pub mod dotagents;
 pub mod elicitation;
 pub mod error;
 pub mod extension;
-pub mod hooks;
 pub mod knowledge;
 pub mod mcp_auth;
 pub mod middleware;

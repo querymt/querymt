@@ -1,4 +1,4 @@
-use crate::hooks::schema::{
+use crate::schema::{
     BlockDecisionWire, ContextCommandOutputWire, DelegationFailureCommandOutputWire,
     DelegationStartCommandOutputWire, PermissionRequestBehaviorWire,
     PermissionRequestCommandOutputWire, PostCompactionCommandOutputWire,
@@ -29,7 +29,7 @@ pub struct ParsedUpdatedDelegation {
     pub context: Option<String>,
     pub constraints: Option<String>,
     pub expected_output: Option<String>,
-    pub isolation: Option<crate::worktree::DelegationIsolation>,
+    pub isolation: Option<querymt_agent_runtime::worktree::DelegationIsolation>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -399,7 +399,7 @@ fn parsed_updated_delegation(wire: &UpdatedDelegationWire) -> ParsedUpdatedDeleg
         expected_output: wire.expected_output.clone(),
         isolation: wire
             .isolation
-            .map(crate::worktree::DelegationIsolation::from),
+            .map(querymt_agent_runtime::worktree::DelegationIsolation::from),
     }
 }
 
