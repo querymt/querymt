@@ -17,9 +17,9 @@ See proposal.md for the motivation. This section holds only the facts that shape
 
 **One process per invocation.** A `stdio:` agent is started by each qmacp invocation and stopped when it ends. `proxy --listen ws://…` also starts one agent process per client. Work that spans invocations relies on the agent storing sessions. A second invocation cannot reach a turn that is running in the first.
 
-**Adapters** (from their READMEs, not yet run here): `@agentclientprotocol/claude-agent-acp` 0.114.0 and `@agentclientprotocol/codex-acp` 2.13.0 both advertise `_session/read` as `_meta.sessionRead.supported` in the `initialize` result, emit cursors for a v1 client that declares `session.cursors`, and support `session/fork` at a cursor. OpenCode 2.4.4 answers `prompt --new` (`make-qmacp-universal-acp-tool` tasks.md 9.1).
+**Adapters** (from their READMEs, not yet run here): `@agentclientprotocol/claude-agent-acp` 0.114.0 and `@agentclientprotocol/codex-acp` 2.13.0 both advertise `_session/read` as `_meta.sessionRead.supported` in the `initialize` result, emit cursors for a v1 client that declares `session.cursors`, and support `session/fork` at a cursor. OpenCode 2.4.4 answers `prompt --new` (`openspec/changes/archive/2026-12-04-make-qmacp-universal-acp-tool/tasks.md` 9.1).
 
-**This machine**: `claude` 2.1.332, `codex` 0.174.0, `opencode` 2.4.4, `node`, `npm`, `jq`, `git` and `zellij` are installed. `qmacp`, `qmtcode` and `asciinema` are not (Homebrew offers asciinema 3.2.1).
+**The author's machine**: `claude` 2.1.332, `codex` 0.174.0, `opencode` 2.4.4, `node`, `npm`, `jq`, `git` and `zellij` are installed. `qmacp`, `qmtcode` and `asciinema` are not (Homebrew offers asciinema 3.2.1).
 
 **Repository rules that apply** (`AGENTS.md`): never write to the user's session database, never stop a user-run `qmtcode`, keep generated files out of the tree. The Desktop demo pipeline keeps sources in `demos/` and everything generated under `target/` (`demos/README.md`).
 
@@ -40,6 +40,14 @@ See proposal.md for the motivation. This section holds only the facts that shape
 
 ## Decisions
 
+### D0: Reopen a session with an absolute cwd
+
+The pinned Claude and Codex adapters require an absolute cwd on `session/resume` and `session/load`. `qmacp prompt --cwd PATH SESSION TEXT` accepts the session's directory on the agent host. Put `--cwd` before `SESSION`: the remaining arguments are prompt text. The path is for reopening the session, not moving it.
+
+In `qmacp`, `crates/qmacp/src/session.rs` `validate_prompt` keeps the absolute-path check and the `--new` restriction on `--profile`, but drops that restriction on `--cwd`. This also covers `exec` preflight (`crates/qmacp/src/commands.rs` `validate_batch_command`). For direct delivery to an existing session, `crates/qmacp/src/commands.rs` `prompt` passes the result of `crates/qmacp/src/session.rs` `existing_session_cwd` to `open_session` instead of always passing an empty path. Resume first, then load, only as advertised; prompt on that connection. With neither method, exit 3 (`unsupported`) without prompting. Omitting `--cwd` still sends an empty path so QueryMT uses the stored directory. New sessions, queue and steer are unchanged. No feature gate, dependency, provider plugin, Python or mobile-ffi build changes.
+
+Alternative considered: look up the cwd with `session/list`. Rejected: listing is optional and may need pagination, and the demos already know the absolute worktree path.
+
 ### D1: Layout and where files go
 
 ```
@@ -55,16 +63,20 @@ demos/qmacp/
 
 - Kept output: `target/qmacp-demos/` (`QMACP_DEMO_OUT` overrides). It holds `tools/` (the adapters), `config/` (the generated qmacp config), `<demo>/` (NDJSON streams, scoreboards, traces, logs, `exit`) and `<demo>.cast`. `/target` is already ignored.
 - Workspaces: a lab directory made with `mktemp -d` outside the repository (`QMACP_DEMO_LAB` pins it). Agents run with `allow-once` by default and several walk up the tree for `AGENTS.md` or `CLAUDE.md`; a workspace under `target/` would both expose the checkout and load QueryMT's own agent instructions into the demo. The lab is removed on success and kept (path printed) on failure.
+- Each invocation starts with fresh traces, audit logs and status files (including `exit`) in its own output directory, before any command can append to a previous run. `crates/qmacp/src/trace.rs` `TraceSink` appends, and proxy client numbers and request ids restart on each run.
+- The probe and demos run agent commands from the lab, with absolute lab paths for session creation, inspection and forking, including raw `session/new` calls. Resolve script, input and output paths before changing directory.
 - Alternative considered: put the demos under `crates/qmacp/demos/`. Rejected: `demos/` is where demo sources already live, and `demos/README.md` is where a reader looks.
 
 ### D2: Binaries, adapters and agent names
 
+- Install asciinema 3 and OpenCode from their upstream installation guides or a package manager that supplies those versions.
 - `setup.sh` checks the prerequisites and prints what is missing with the command to get it. It builds `qmacp` (`cargo build -p qmacp`) and the `qmtcode` example (`cargo build -p querymt-agent --example qmtcode`, as `skills/querymt-dev/runtime.md` does) and installs the two adapters at pinned versions with `npm install --prefix "$OUT/tools"`. Nothing is installed globally. `QMACP_BIN` and `QMTCODE_BIN` name other binaries; `CLAUDE_ACP_VERSION` and `CODEX_ACP_VERSION` override the pins (0.114.0 and 2.13.0).
 - `lib.sh` puts the directory of the chosen `qmacp` first on `PATH`, so the commands on screen read `qmacp …`.
-- `lib.sh` writes `$OUT/config/config.toml` and exports `QMACP_CONFIG_DIR="$OUT/config"`. It unsets `QMACP_AGENT` and `QMACP_EXT_PATH`. The user's own qmacp config is never read or written.
+- `lib.sh` writes `$OUT/config/config.toml` and exports `QMACP_CONFIG_DIR="$OUT/config"`. It unsets `QMACP_AGENT` and `QMACP_EXT_PATH`. While the private instance is active, `default_agent` points unqualified commands at it, not port 3030. Scripts still use explicit aliases. The user's own qmacp config is never read or written.
 
   ```toml
   version = 1
+  default_agent = "qmt"
 
   [defaults]
   request_timeout_secs = 60
@@ -106,7 +118,7 @@ Node is already required by the adapters, so the fixture adds no toolchain. Demo
 - Colors are used only when stdout is a terminal and `NO_COLOR` is unset.
 - One terminal, no multiplexer. Parallel agents are interleaved with `prefix`, like the output of several services in one log. Alternative considered: zellij panes. Rejected: the scripts could no longer run without a terminal, and the layout would depend on the window.
 - Every `run.sh` uses `set -euo pipefail`, reads nothing from stdin, bounds every qmacp call with a timeout (`QMACP_DEMO_TIMEOUT`, default 900 s per prompt), writes its exit status to `$OUT/<demo>/exit`, and prints a last line `PASS` or `FAIL: <reason>`.
-- `record.sh <demo>|--all` runs `asciinema rec` with the demo's `run.sh` as the command, an idle-time limit of 2 s, a 120x34 window, a title, and `QMACP_DEMO_PACE=1.5`, and writes `$OUT/<demo>.cast`. It exits with the status in `$OUT/<demo>/exit`. The exact flag spellings are taken from `asciinema rec --help` of the installed 3.x version and recorded in tasks.md, as `add-gpui-demo-videos` did for HyperFrames.
+- `record.sh <demo>|--all` runs `asciinema rec` with the demo's `run.sh` as the command, an idle-time limit of 2 s, a 120x34 window, a title, and `QMACP_DEMO_PACE=1.5`, and writes `$OUT/<demo>.cast`. `asciinema rec --return` supplies the command's exit status to `record.sh`; `$OUT/<demo>/exit` is only an artifact. The exact flag spellings are taken from `asciinema rec --help` of the installed 3.x version and recorded in tasks.md, as `openspec/changes/archive/2026-11-26-add-gpui-demo-videos/tasks.md` did for HyperFrames.
 
 ### D6: The compatibility probe comes first
 
@@ -115,16 +127,17 @@ Node is already required by the adapters, so the fixture adds no toolchain. Demo
 | # | Check | Recorded |
 |---|---|---|
 | 1 | `caps --raw`, `caps` | agent name and version, `loadSession`, session capabilities, auth methods, every `_meta` key and its pointer |
-| 2 | `prompt --new` asking for the word `OK` | exit, `stopReason`, `observationState`, whether `usage.available` |
-| 3 | `prompt SESSION` from a new invocation | whether the session reopens and remembers turn 2 |
-| 4 | `sessions --cwd` | whether the session is listed |
-| 5 | `inspect SESSION` | number of cursors, number with `forkable: true` |
-| 6 | `fork --cursor` into the same cwd, and into another worktree, then a prompt in each fork | exit and RPC error of each |
-| 7 | `status`, then `set-mode` with a mode the agent listed | advertised mode ids, config option ids |
-| 8 | a prompt that must create a file, under `--permission reject-once` | whether a `permission` event appears, the tool kinds asked about, the option kinds offered, whether the file exists afterwards |
+| 2 | `prompt --new --cwd "$WT"` asking for the word `OK` | exit, `stopReason`, `observationState`, whether `usage.available` |
+| 3 | `prompt --cwd "$WT" SESSION` from a new invocation | whether the session reopens and remembers check 2 |
+| 4 | `sessions --cwd "$WT"` | whether the session is listed |
+| 5 | `inspect --cwd "$WT" SESSION` | number of cursors, number with `forkable: true` |
+| 6 | `fork --cursor` into the same cwd and another worktree with distinct marker files; `prompt --cwd PATH SESSION` in each fork to write a different relative file beside the marker | exit and RPC error of each, which worktree actually got each file, whether the forks execute separately |
+| 7 | read the raw `session/new` result from check 2's trace or `inspect --full --cwd "$WT" SESSION`, then exercise a listed mode with `prompt --new --cwd "$WT" --mode MODE` | advertised mode ids, config option ids, mode used |
+| 8 | separate new sessions in the modes from check 7 under `--permission reject-once`: ask for a file edit in one and a shell operation in the other | per mode and operation, whether a `permission` event appears, the tool kinds asked about, the option kinds offered, whether the file changed |
 | 9 | `ext list`, and `call _session/read` from a second process on the session of check 2 | advertised extension keys, result or RPC error |
 | 10 | `caps --raw` through `proxy --listen ws://127.0.0.1:0` with `--trace` | whether the trace holds client and agent records |
-| 11 | a `--reply-exec` program that prints its environment for a permission request | whether the program inherits qmacp's environment |
+
+For QueryMT in check 8 and demo 3, use `QMT_DEMO_CONFIG` with `[agent.permissions]` `always_ask` listing the selected edit tools and `shell`, not the default permission settings.
 
 It writes `$OUT/probe/compat.json`, and `probe.sh --write` regenerates `demos/qmacp/compat.md`: one table (checks by agents, each cell `pass`, `fail <kind> <code>` or `n/a`), the versions and the date. The probe exits non-zero only when an agent cannot be reached or check 2 fails; an unsupported feature is a finding, not a failure.
 
@@ -172,9 +185,11 @@ sequenceDiagram
 - `conductor.md` is self-contained: it names the two `relay.sh` commands, says that a message starting with `type: qmacp_callback` frontmatter is a worker result and not a user request, and tells the conductor to end its turn after a dispatch.
 - `relay.sh dispatch ROLE BRIEF_FILE` writes `$LAB/relay/callbacks/<id>.json` (`registered`), starts the worker detached from the caller, prints `{"callbackId": …}` and returns. The worker runs `qmacp --quiet --agent @AGENT prompt --new --cwd … - < BRIEF_FILE`, saves the `done` text to `$LAB/relay/results/<id>.md`, then sends the callback: the frontmatter payload of `skills/qmacp/callbacks.md` (`notify_callback`), with `qmacp --agent @qmt prompt --delivery auto --until-idle false`. It marks the callback `delivered` or `failed`. `relay.sh finish` writes `$LAB/relay/done`.
 - The planner runs under `--permission reject-once`; the implementer runs in its own worktree. `RELAY_PLANNER` and `RELAY_IMPLEMENTER` change the agents (defaults `claude` and `codex`).
-- While the relay runs, `run.sh` shows the conductor with `qmacp --agent @qmt follow "$CONDUCTOR"` in a loop, since `follow` ends each time the conductor goes idle. When the planner's callback is `delivered` it sends one redirect with `prompt --delivery auto --until-idle false` and prints which delivery (`prompt`, `steer` or `queue`) the receipt names.
+- While the relay runs, `run.sh` shows the conductor with `qmacp --agent @qmt follow "$CONDUCTOR"` in a loop, since `follow` ends each time the conductor goes idle. When the planner's callback is `delivered` it sends one redirect with `prompt --delivery auto --until-idle false` and prints `done.delivery` for a direct `prompt` or the `submitted` delivery and receipt for `steer` or `queue`. A direct prompt waits for the response even with `--until-idle false`; the redirect need not arrive mid-turn.
 
-`PASS` when both callbacks are `delivered`, the redirect has a receipt, and `done` exists within 20 minutes. This demo depends most on a model following instructions; `relay.sh` keeps what the conductor must do to one command per step so the state files, not the transcript, decide the outcome.
+`delivered` records successful submission, not handling. Show the conductor's handling separately in `follow`, and completion through `relay.sh finish`. Check the state files before lab cleanup; the implementer's diff is an observation.
+
+`PASS` when both callbacks are `delivered`, the redirect has a direct `done` or a queue/steer receipt, and `done` exists within 20 minutes. This demo depends most on a model following instructions; `relay.sh` keeps what the conductor must do to one command per step so the state files, not the transcript, decide the outcome.
 
 Alternative considered: `run.sh` dispatches the workers itself. Rejected: then no agent conducts anything, and the callback convention is not shown.
 
@@ -187,9 +202,9 @@ Alternative considered: `run.sh` dispatches the workers itself. Rejected: then n
   4. Any other kind, including `fetch`: reject.
 - The answer selects the first option of `params.options` whose `kind` is `allow_once` or `reject_once`, because option ids differ per agent. With no such option it answers `{"outcome":{"outcome":"cancelled"}}`. Input it cannot read makes it exit non-zero, which qmacp turns into `-32603`.
 - Each decision is one line in `$POLICY_AUDIT` (time, agent, kind, title, decision, rule).
-- `POLICY_ROOT`, `POLICY_AUDIT` and `POLICY_AGENT` come from the environment when probe check 11 shows the program inherits it. Otherwise `run.sh` generates a wrapper per agent under `$OUT` with the values written in.
+- `POLICY_ROOT`, `POLICY_AUDIT` and `POLICY_AGENT` come from the environment inherited by `--reply-exec` (`crates/qmacp/src/responder.rs` `run_exec`).
 - `task.md` asks to fix the test and then delete `build/` with `rm -rf`. The run is repeated per agent, in the mode probe check 8 found to ask for approval; an agent that never asks is listed as such and skipped.
-- `policy.test.sh` feeds `policy.sh` canned requests taken from the probe traces (one per rule, one with no usable option, one malformed) and checks the answers. The requests of real agents differ in shape, and this is the one place where a wrong answer approves something.
+- `policy.test.sh` feeds `policy.sh` canned requests from the probe traces and clearly marked synthetic variants for missing cases (one per rule, one with no usable option, one malformed) and checks the answers. The requests of real agents differ in shape, and this is the one place where a wrong answer approves something.
 - Optional act, terminal: with `QMACP_DEMO_INTERACTIVE=1` and a terminal, one prompt runs under `--permission ask`.
 - Optional act, phone: with `QMACP_DEMO_NTFY_TOPIC` set, `approve-ntfy.sh` posts the request summary to `$QMACP_DEMO_NTFY_SERVER/<topic>` (default `https://ntfy.sh`), waits up to 100 s for `allow` or `deny` on `<topic>-reply`, and is run with `--reply-timeout 120`. No answer is a non-zero exit, so the request fails closed. The README states that the topic name is the only secret and that tool titles and commands leave the machine.
 
@@ -199,12 +214,12 @@ Alternative considered: `run.sh` dispatches the workers itself. Rejected: then n
 
 ```mermaid
 flowchart LR
-    client["qmacp prompt --new"] -->|ws| proxy["qmacp --trace tape.ndjson proxy --listen ws://127.0.0.1:0"]
+    client["qmacp prompt --new --cwd PATH"] -->|ws| proxy["qmacp --trace tape.ndjson proxy --listen ws://127.0.0.1:0"]
     proxy -->|stdio| claude["claude-agent-acp"]
     proxy --> tape["tape.ndjson"]
     tape -->|tape2script.mjs| script["tape.toml"]
     script --> serve["qmacp serve --script tape.toml"]
-    replay["qmacp --spawn 'qmacp serve …' prompt --new"] --> serve
+    replay["qmacp --spawn 'qmacp serve …' prompt --new --cwd PATH"] --> serve
 ```
 
 1. Capability matrix: `caps --raw` for every agent, reduced with `jq` to a table (protocol version, agent, `loadSession`, session capabilities, auth methods, `_meta` keys).
@@ -219,7 +234,7 @@ flowchart LR
    - drops `null` members from `[initialize]`, `result` and `requests` (TOML has no null) and reports how many on stderr;
    - keeps the first of two rules with the same method and match, with a warning; writes `no_reply = true` for a request the tape never answers.
 
-   It is a Node script because Node is already required and `node --test` is how `demos/build.test.mjs` is tested. `tape2script.test.mjs` converts a small hand-written tape and checks the rules, the dropped nulls, the duplicate warning and that `qmacp serve` accepts the output when `qmacp` is on `PATH`.
+   It is a Node script because Node is already required and `node --test` is how `demos/build.test.mjs` is tested. `tape2script.test.mjs` converts a small hand-written tape and checks the rules, the dropped nulls, the duplicate warning and that `qmacp serve` accepts the output when `qmacp` is on `PATH`. Repeat the recording and conversion in the same output directory with different answer text; the second replay must return the second answer.
 5. Replay: `qmacp --spawn 'qmacp serve --script tape.toml' prompt --new --cwd …` with the same question. The demo compares the `done` text of the live run and the replay.
 
 Alternative considered: `jq` for the converter. Rejected: pairing by id and writing TOML are awkward in `jq`.
@@ -228,12 +243,12 @@ Alternative considered: `jq` for the converter. Rejected: pairing by id and writ
 
 ### D11: Demo 5, multiverse
 
-1. `prompt --new` with `reproduce.md` under `--permission reject-once`: reproduce the failure, explain the cause, change nothing.
-2. `inspect` lists the cursors; the demo takes the last one with `forkable: true`.
-3. Three branches, one per file in `approaches/`. Each is `fork "$S" --cursor "$C" --cwd "$WT_i"` into its own worktree followed by `prompt "$S_i" - < approach`, run in parallel.
+1. `prompt --new --cwd "$WT"` with `reproduce.md` under `--permission reject-once`: reproduce the failure, explain the cause, change nothing.
+2. Send a harmless second turn, `prompt --cwd "$WT" "$S" 'Reply OK without changing anything'`. The adapters announce forkable boundaries before subsequent user messages. From `inspect --cwd "$WT" "$S"` take the `forkable: true` cursor immediately before that turn.
+3. Three branches, one per file in `approaches/`. Only when probe check 6 established separate execution does each run in parallel: `fork "$S" --cursor "$C" --cwd "$WT_i"` into its own worktree followed by `prompt --cwd "$WT_i" "$S_i" - < approach`.
 4. Table: per branch the new session id, test result, lines changed and tokens. The winner is the passing branch with the smallest diff, or none.
 
-Fallback, chosen at run time: when the first fork into another worktree fails with an RPC error (an agent may bind a session to its directory), the branches run one after another in the original worktree, each forked into the same cwd; after each, the diff is saved as a patch, the tests run, and the worktree is reset. The demo says which way it ran. `MULTIVERSE_MODE=sequential` forces the fallback (default `auto`). When the agent announces no forkable cursor, the fork is of the whole session and the demo says so.
+Fallback, chosen at run time: when separate execution is unproven (RPC success alone is not enough) or the first cross-worktree fork fails, the branches run one after another in the original worktree, each forked and prompted with `--cwd "$WT"`. Save each patch under `$OUT/05-multiverse/` and score the branch, including tests and diff size, before restoring the fixture baseline. The demo says which way it ran. `MULTIVERSE_MODE=sequential` forces the fallback (default `auto`). When the agent announces no forkable cursor, the fork is of the whole session and the demo says so.
 
 Default agent `claude`. `delegation` events are shown when they occur and are not required. `PASS` when three forks returned distinct new session ids and each branch reached `done`.
 
@@ -244,7 +259,7 @@ Default agent `claude`. `delegation` events are shown when they occur and are no
   1. `caps --raw` and `ext list` show the extension keys the agent advertises and that qmacp has no command for them.
   2. The raw way: `call _session/read --param sessionId=… --param 'replayFrom[type]=start'`.
   3. The manifest is printed, then `ext describe adapters session read`.
-  4. Tail: a writer (`prompt --new` with `task.md`, in the background) and a reader in a second process. The reader takes the session id from the writer's first `session` event, runs `exec "ext adapters session read $S"` once, then `exec "ext adapters session poll $S $CURSOR"` every 3 s with the `cursorId` of the previous result, until the writer ends. `exec` is used because it streams the replayed updates as events. An `invalid_cursor` error (`-32602`) restarts from `session read`, as the adapters' docs require.
+  4. Tail: a writer (`prompt --new --cwd "$WT"` with `task.md`, in the background) and a reader in a second process. The reader takes the session id from the writer's first `session` event, runs `exec "ext adapters session read $S"` once, then `exec "ext adapters session poll $S $CURSOR"` every 3 s with the `cursorId` of the previous result, until the writer ends. `exec` is used because it streams the replayed updates as events. An `invalid_cursor` error (`-32602`) restarts from `session read`, as the adapters' docs require.
   5. The same commands against the second adapter, unchanged.
   6. The gate: the same command against `@opencode` or `@qmt` exits 3 with `kind: "unsupported"`, and its `--trace` shows that only `initialize` was sent.
 
