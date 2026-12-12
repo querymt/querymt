@@ -43,6 +43,8 @@ mod persist;
 mod prefs;
 mod requests;
 mod runtime;
+#[cfg(test)]
+mod test_support;
 mod types;
 #[cfg(test)]
 use connection::load_details;
@@ -64,6 +66,8 @@ pub use requests::{
 };
 use requests::{parse_request, recover_elicitations, supports_elicitation_recovery};
 pub use runtime::{AgentRuntime, ConnState, OAuthFlow};
+#[cfg(test)]
+use test_support::next_request;
 use types::agent::same_endpoint;
 pub use types::agent::{AgentConfig, Endpoint, normalize_address};
 pub use types::mesh::{MeshInvite, MeshNode, MeshScope, MeshStatus};
@@ -2435,11 +2439,6 @@ fn strs(v: Option<&Value>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The next request the store sent, as JSON.
-    fn next_request(requests: &async_channel::Receiver<String>) -> Value {
-        serde_json::from_str(&requests.try_recv().expect("a request")).unwrap()
-    }
 
     /// `querymt/models/changed` re-reads only the models (not capabilities
     /// or sessions), and takes the providers whose listing failed.
