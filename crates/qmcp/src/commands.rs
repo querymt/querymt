@@ -267,6 +267,12 @@ pub fn decode(name: &str, mut arguments: Map<String, Value>) -> Result<Command> 
             if text.trim().is_empty() {
                 bail!("text must not be empty");
             }
+            // The MCP schema permits cwd only for new sessions.
+            if !new && cwd.is_some() {
+                bail!(
+                    "cwd applies only when creating a session; an existing session keeps its own cwd"
+                );
+            }
             session::validate_prompt(*new, cwd.as_deref(), true, profile.as_deref(), *delivery)
                 .map_err(anyhow::Error::msg)?;
             validate_timeout(*timeout)?;

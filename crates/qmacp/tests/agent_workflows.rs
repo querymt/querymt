@@ -1225,7 +1225,7 @@ async fn exec_checks_cwd_before_any_mutation_including_nested_commands() {
     for invalid in [
         "new --cwd relative",
         "exec 'new --cwd relative'",
-        "prompt --cwd /tmp worker-b work",
+        "prompt --cwd relative worker-b work",
         "prompt --profile beta worker-b work",
     ] {
         let server = MockServer::start(unexpected).await;
@@ -1237,6 +1237,178 @@ async fn exec_checks_cwd_before_any_mutation_including_nested_commands() {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(server.finish().await.is_empty());
     }
+}
+
+async fn assert_prompt_reopens(
+    init: Value,
+    cwd: Option<&str>,
+    id: &str,
+    resume_fails: bool,
+    expected: &[&str],
+) {
+    let server =
+        MockServer::start_with_init(init, move |request| match request["method"].as_str() {
+            Some("_querymt/session/runtimeState") => runtime("idle", false),
+            Some("session/resume") if resume_fails => Reply::Error(-32601, "Method not found"),
+            Some("session/resume" | "session/load") => Reply::Result(json!({})),
+            Some("session/prompt") => Reply::Result(json!({"stopReason": "end_turn"})),
+            _ => unexpected(request),
+        })
+        .await;
+    let mut command = cli();
+    command.current_dir(std::env::temp_dir()).args([
+        "--url",
+        &server.url,
+        "--quiet",
+        "prompt",
+        "--until-idle",
+        "false",
+    ]);
+    if let Some(path) = cwd {
+        command.args(["--cwd", path]);
+    }
+    let output = invoke(command.args([id, "hi"]), None).await;
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let done = events(&output).pop().unwrap();
+    assert_eq!(done["type"], "done");
+    assert_eq!(done["sessionId"], id);
+    assert_eq!(done["stopReason"], "endTurn");
+
+    // The mock accepts only one connection, so these requests must share it.
+    let requests = server.finish().await;
+    let session_requests: Vec<_> = requests
+        .iter()
+        .filter_map(|request| {
+            let method = request["method"].as_str()?;
+            method
+                .starts_with("session/")
+                .then_some((method, &request["params"]))
+        })
+        .collect();
+    assert_eq!(
+        session_requests
+            .iter()
+            .map(|(method, _)| *method)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for (method, params) in session_requests {
+        assert_eq!(params["sessionId"], id);
+        if method == "session/prompt" {
+            assert_eq!(params["prompt"][0]["text"], "hi");
+        } else {
+            assert_eq!(params["cwd"], cwd.unwrap_or_default());
+        }
+    }
+}
+
+#[tokio::test]
+async fn prompt_reopens_a_load_only_session_with_an_absolute_cwd() {
+    assert_prompt_reopens(
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+        Some("/lab/a"),
+        "s1",
+        false,
+        &["session/load", "session/prompt"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn prompt_reopens_a_resumable_session_with_an_absolute_cwd() {
+    for fallback in [false, true] {
+        let expected = if fallback {
+            &["session/resume", "session/load", "session/prompt"][..]
+        } else {
+            &["session/resume", "session/prompt"][..]
+        };
+        assert_prompt_reopens(
+            json!({"protocolVersion": 1, "agentCapabilities": {
+                "loadSession": fallback, "sessionCapabilities": {"resume": {}}
+            }}),
+            Some("/lab/b"),
+            "s2",
+            fallback,
+            expected,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn prompt_keeps_the_stored_querymt_cwd() {
+    assert_prompt_reopens(
+        json!({"protocolVersion": 1, "agentCapabilities": {
+            "loadSession": true, "sessionCapabilities": {"resume": {}}
+        }, "agentInfo": {"name": "querymt", "version": "test"}}),
+        None,
+        "s1",
+        true,
+        &["session/resume", "session/load", "session/prompt"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn prompt_rejects_a_relative_reopening_cwd() {
+    for args in [
+        &["prompt", "--cwd", "relative", "s1", "hi"][..],
+        &["exec", "queue s1 first", "prompt --cwd relative s1 hi"][..],
+    ] {
+        let (output, requests) = run_with_init(plain_init(), args).await;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(error_json(&output)["kind"], "usage");
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["method"] == "initialize"),
+            "{requests:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn prompt_rejects_a_profile_when_reopening() {
+    let (output, requests) = run_with_init(
+        plain_init(),
+        &["prompt", "--cwd", "/lab/a", "--profile", "beta", "s1", "hi"],
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = error_json(&output);
+    assert_eq!(error["kind"], "usage");
+    assert!(error["error"].as_str().unwrap().contains("profile"));
+    assert!(
+        requests
+            .iter()
+            .all(|request| request["method"] == "initialize"),
+        "{requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn prompt_with_cwd_cannot_reopen_an_unsupported_session() {
+    let (output, requests) = run_with_init(
+        plain_init(),
+        &[
+            "prompt",
+            "--delivery",
+            "prompt",
+            "--cwd",
+            "/lab/a",
+            "s1",
+            "hi",
+        ],
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(error_json(&output)["kind"], "unsupported");
+    assert!(
+        requests
+            .iter()
+            .all(|request| request["method"] == "initialize"),
+        "{requests:?}"
+    );
 }
 
 #[tokio::test]

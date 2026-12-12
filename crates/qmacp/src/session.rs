@@ -94,11 +94,6 @@ pub fn validate_prompt(
     profile: Option<&str>,
     delivery: Delivery,
 ) -> Result<(), &'static str> {
-    if !new && cwd.is_some() {
-        return Err(
-            "cwd applies only when creating a session; an existing session keeps its own cwd",
-        );
-    }
     if !new && profile.is_some() {
         return Err("profile applies only when creating a session");
     }

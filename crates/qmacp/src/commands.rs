@@ -1455,7 +1455,7 @@ struct PromptArgs {
 async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, CliError> {
     let PromptArgs {
         new,
-        cwd,
+        mut cwd,
         profile,
         mode,
         model,
@@ -1470,15 +1470,15 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
     let text = read_prompt_text(text)?;
     session::validate_prompt(new, cwd.as_deref(), false, profile.as_deref(), delivery)
         .map_err(|error| CliError::Usage(error.into()))?;
-    let cwd = if new {
-        Some(session::resolve_cwd(cwd).map_err(CliError::rpc)?)
+    let new_cwd = if new {
+        Some(session::resolve_cwd(cwd.take()).map_err(CliError::rpc)?)
     } else {
         None
     };
     let initialized = client.initialize().await.map_err(CliError::from_request)?;
     let session_id = if new {
         let (created, _) = client
-            .new_session(cwd.clone().unwrap_or_default(), profile.as_deref())
+            .new_session(new_cwd.clone().unwrap_or_default(), profile.as_deref())
             .await
             .map_err(|error| request_failure(error, json!({"stage": "create"})))?;
         created.session_id.to_string()
@@ -1493,7 +1493,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
     if new {
         recovery["creationState"] = json!("created");
         output::write_event(&json!({
-            "type": "session", "sessionId": session_id, "cwd": cwd,
+            "type": "session", "sessionId": session_id, "cwd": new_cwd,
             "creationState": "created",
         }))
         .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
@@ -1507,7 +1507,8 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
     };
     // Queue/steer do not need replay or runtime restoration, even when waiting later.
     if !new && chosen == Delivery::Prompt {
-        open_session(client, session_id.clone(), PathBuf::new())
+        let reopen_cwd = session::existing_session_cwd(cwd).map_err(CliError::rpc)?;
+        open_session(client, session_id.clone(), reopen_cwd)
             .await
             .map_err(|error| error.with_recovery(recovery.clone()))?;
     }
@@ -1516,7 +1517,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
         .map_err(|error| error.with_recovery(recovery.clone()))?;
     recovery["delivery"] = json!(delivery_name(chosen));
     output::write_event(&json!({
-        "type": "session", "sessionId": session_id, "cwd": cwd,
+        "type": "session", "sessionId": session_id, "cwd": new_cwd,
         "delivery": delivery_name(chosen),
     }))
     .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;

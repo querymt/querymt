@@ -6,7 +6,9 @@ Rule for every task from group 3 on: a qmacp defect beyond group 0 is not fixed 
 
 ## 0. Reopen an existing session with `prompt --cwd`
 
-- [ ] 0.1 Implement design D0 in `crates/qmacp/src/session.rs` and `crates/qmacp/src/commands.rs`. In `crates/qmacp/tests/agent_workflows.rs` invoke fresh CLI processes against mock agents; assert the opening method, cwd, same-connection prompt, output and exit. Cover resume and fallback to load. Replace the now-valid `/tmp` prompt case in `exec_checks_cwd_before_any_mutation_including_nested_commands` with a relative cwd.
+The `qmcp` decoder keeps its existing contract: `cwd` is accepted only when creating a session.
+
+- [x] 0.1 Implement design D0 in `crates/qmacp/src/session.rs` and `crates/qmacp/src/commands.rs`. In `crates/qmacp/tests/agent_workflows.rs` invoke fresh CLI processes against mock agents; assert the opening method, cwd, same-connection prompt, output and exit. Cover resume and fallback to load. Replace the now-valid `/tmp` prompt case in `exec_checks_cwd_before_any_mutation_including_nested_commands` with a relative cwd.
   - `qmacp-cli-contract` / Prompt reopens a load-only session with an absolute cwd: `prompt_reopens_a_load_only_session_with_an_absolute_cwd`.
   - `qmacp-cli-contract` / Prompt reopens a resumable session with an absolute cwd: `prompt_reopens_a_resumable_session_with_an_absolute_cwd`.
   - `qmacp-cli-contract` / Prompt keeps the stored QueryMT cwd: `prompt_keeps_the_stored_querymt_cwd` (assert empty cwd on the wire from a different directory).
@@ -14,8 +16,11 @@ Rule for every task from group 3 on: a qmacp defect beyond group 0 is not fixed 
   - `qmacp-cli-contract` / Prompt rejects a profile when reopening: `prompt_rejects_a_profile_when_reopening`.
   - `qmacp-cli-contract` / Prompt with cwd cannot reopen an unsupported session: `prompt_with_cwd_cannot_reopen_an_unsupported_session`.
   - Verify with default features: `cargo check -p qmacp`, then `cargo nextest run -p qmacp -E 'test(/prompt_reopens_|prompt_keeps_the_stored_|prompt_rejects_|prompt_with_cwd_|exec_checks_cwd_before_any_mutation/)'`. Check the error kind and absence of session requests for rejected and unsupported cases.
-- [ ] 0.2 Document `prompt --cwd PATH SESSION TEXT` in `crates/qmacp/README.md` and `skills/qmacp/control.md`; correct any new-session-only cwd guidance in `skills/qmacp/`.
+  - 2026-12-12, default features, isolated test HOME/XDG: `cargo check -p qmacp` passed; `cargo nextest run -p qmacp -E 'test(/prompt_reopens_|prompt_keeps_the_stored_|prompt_rejects_|prompt_with_cwd_|exec_checks_cwd_before_any_mutation/)'` passed (7 passed, 0 failed, 427 skipped). The pre-fix run rejected the new absolute-cwd cases; it also exposed a fixture assertion expecting `end_turn` instead of `endTurn`. Nextest version: 0.9.149.
+- [x] 0.2 Document `prompt --cwd PATH SESSION TEXT` in `crates/qmacp/README.md` and `skills/qmacp/control.md`; correct any new-session-only cwd guidance in `skills/qmacp/`.
   - Verify: examples put flags before `SESSION`, explain QueryMT's omitted cwd and keep `--profile` creation-only. Run `cargo nextest run -p qmacp`, `cargo fmt -p qmacp -- --check`, then `cargo clippy -p qmacp --all-targets -- -D warnings` before building the demos' binary.
+
+  - 2026-12-12, default features, isolated test HOME/XDG: `cargo nextest run -p qmacp` passed (434 passed, 0 failed, 0 skipped); `cargo fmt -p qmacp -- --check` and `cargo clippy -p qmacp --all-targets -- -D warnings` passed. Checked flag order, stored cwd and creation-only profile in both docs.
 
 ## 1. Prerequisites and tool shapes
 
