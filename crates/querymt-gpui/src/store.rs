@@ -80,6 +80,7 @@ pub use prefs::{PickerLayout, QuickPosition, QuickPrefs};
 use references::DelegateReferences;
 pub use requests::{
     FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind, RequestStatus,
+    Requests,
 };
 use requests::{parse_request, recover_elicitations, supports_elicitation_recovery};
 pub use runtime::{AgentRuntime, ConnState, OAuthFlow};
@@ -173,7 +174,7 @@ pub struct AgentsStore {
     /// The sessions open in the app (design D1).
     open_sessions: OpenSessions,
     /// Permission and input requests waiting for the user (the Inbox).
-    pub requests: Vec<PendingRequest>,
+    pub requests: Requests,
     runtime: HashMap<String, AgentRuntime>,
     /// This start is a fresh install (or follows Reset app data), and setup
     /// was not finished or skipped yet.

@@ -602,6 +602,343 @@ pub(super) fn supports_elicitation_recovery(caps: &Value) -> bool {
         && has("notifications", "querymt/elicitation/recoveryAuthority")
 }
 
+/// The permission and elicitation cards of every agent: plain state with no
+/// GPUI, RPC or persistence (design D7). Each operation returns what the store
+/// has to do about it (answer the agent, notify the views).
+#[derive(Default)]
+pub struct Requests {
+    items: Vec<PendingRequest>,
+}
+
+impl std::ops::Deref for Requests {
+    type Target = [PendingRequest];
+
+    fn deref(&self) -> &[PendingRequest] {
+        &self.items
+    }
+}
+
+/// Where the answer of a resolved card goes.
+pub(super) struct Resolved {
+    pub(super) agent_id: String,
+    /// The delivery that can still be answered; `None` when it was gone already.
+    pub(super) rpc_id: Option<Value>,
+}
+
+/// What the store does after [`Requests::receive`].
+pub(super) struct Received {
+    /// A reply to send to the agent: its JSON-RPC id and result.
+    pub(super) answer: Option<(Value, Value)>,
+    pub(super) notify: bool,
+}
+
+/// What [`Requests::elicitation_answer`] decided.
+pub(super) enum ElicitationAnswer {
+    /// No answerable card, an unknown action or a form that cannot be sent.
+    Ignore,
+    /// The draft does not make a valid answer; the card shows why.
+    Invalid,
+    Send {
+        result: Value,
+        resolution: String,
+        expect_ack: bool,
+    },
+}
+
+impl Requests {
+    pub(super) fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    /// Requests still waiting for the user (the Inbox badge).
+    pub(super) fn pending_count(&self) -> usize {
+        self.items.iter().filter(|r| r.is_pending()).count()
+    }
+
+    /// Answerable cards of one session: key and whether it is a question.
+    pub(super) fn answerable_in(&self, agent_id: &str, session_id: &str) -> Vec<(String, bool)> {
+        self.items
+            .iter()
+            .filter(|r| {
+                r.answerable()
+                    && r.agent_id == agent_id
+                    && r.session_id.as_deref() == Some(session_id)
+            })
+            .map(|r| (r.key.clone(), r.is_elicitation()))
+            .collect()
+    }
+
+    /// Keep the card of `key` as resolved; `None` when it cannot be answered.
+    pub(super) fn resolve(
+        &mut self,
+        key: &str,
+        resolution: String,
+        expect_ack: bool,
+    ) -> Option<Resolved> {
+        let req = self
+            .items
+            .iter_mut()
+            .find(|r| r.key == key && r.answerable())?;
+        let rpc_id = req.rpc_id.take();
+        req.status = RequestStatus::Resolved(resolution);
+        req.error = None;
+        req.rejected = false;
+        // Only a stable identity can be re-delivered to this card if the
+        // agent rejects the answer.
+        req.awaiting_ack = expect_ack && req.stable;
+        let agent_id = req.agent_id.clone();
+        self.trim_resolved();
+        Some(Resolved { agent_id, rpc_id })
+    }
+
+    /// Keep at most [`MAX_RESOLVED_REQUESTS`] answered cards (newest first).
+    fn trim_resolved(&mut self) {
+        let mut resolved: Vec<(f64, String)> = self
+            .items
+            .iter()
+            .filter(|r| !r.is_pending() && !r.awaiting_ack)
+            .map(|r| (r.received_ms, r.key.clone()))
+            .collect();
+        if resolved.len() <= MAX_RESOLVED_REQUESTS {
+            return;
+        }
+        resolved.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let drop: std::collections::HashSet<String> = resolved
+            .into_iter()
+            .skip(MAX_RESOLVED_REQUESTS)
+            .map(|(_, k)| k)
+            .collect();
+        self.items.retain(|r| !drop.contains(&r.key));
+    }
+
+    /// A request from the agent: a new card, or the re-delivery of one already
+    /// shown (reconnect, rejected answer), which keeps its card and draft.
+    pub(super) fn receive(&mut self, mut request: PendingRequest) -> Received {
+        let Some(ix) = self.items.iter().position(|r| r.key == request.key) else {
+            self.items.push(request);
+            return Received {
+                answer: None,
+                notify: true,
+            };
+        };
+        let existing = &mut self.items[ix];
+        let mut answer = None;
+        if existing.answerable() {
+            if existing.is_elicitation() {
+                // The question is already answerable here: dismiss the duplicate.
+                return Received {
+                    answer: request
+                        .rpc_id
+                        .take()
+                        .map(|id| (id, json!({ "action": "cancel" }))),
+                    notify: false,
+                };
+            }
+            // A newer delivery of the same permission supersedes the old one.
+            answer = existing
+                .rpc_id
+                .take()
+                .map(|id| (id, json!({ "outcome": { "outcome": "cancelled" } })));
+            existing.rpc_id = request.rpc_id.take();
+        } else if existing.is_pending() || existing.awaiting_ack || existing.rejected {
+            if !existing.is_pending() || (existing.awaiting_ack && !existing.rejected) {
+                existing.error = Some("The agent rejected this answer.".into());
+            } else if !existing.rejected {
+                existing.error = None;
+            }
+            existing.status = RequestStatus::Pending;
+            existing.rpc_id = request.rpc_id.take();
+            existing.offline = false;
+            existing.awaiting_ack = false;
+            existing.rejected = false;
+            if existing.drafts.len() != request.drafts.len() {
+                existing.kind = request.kind;
+                existing.drafts = request.drafts;
+            }
+        } else {
+            // Answered for good earlier: this is a new question with the same id.
+            self.items.remove(ix);
+            self.items.push(request);
+        }
+        Received {
+            answer,
+            notify: true,
+        }
+    }
+
+    /// The agent's connection is gone: no answer is sent for any card. Cards
+    /// with a stable identity wait offline for a re-delivery; others retire.
+    pub(super) fn retire(&mut self, agent_id: &str) {
+        for r in self.items.iter_mut().filter(|r| r.agent_id == agent_id) {
+            r.awaiting_ack = false;
+            if !r.is_pending() {
+                continue;
+            }
+            r.rpc_id = None;
+            if r.stable {
+                r.offline = true;
+            } else {
+                r.status = RequestStatus::Resolved(RESOLVED_GONE.into());
+            }
+        }
+    }
+
+    /// Retire question cards of `session_id` that the agent no longer reports
+    /// as pending. Only cards that existed before recovery began (`boundary`).
+    pub(super) fn reconcile(
+        &mut self,
+        agent_id: &str,
+        session_id: &str,
+        pending: &[String],
+        boundary: &std::collections::HashSet<String>,
+    ) {
+        for r in self.items.iter_mut().filter(|r| {
+            r.agent_id == agent_id
+                && r.session_id.as_deref() == Some(session_id)
+                && r.is_pending()
+                && boundary.contains(&r.key)
+        }) {
+            let Some(identity) = r.identity.as_deref() else {
+                continue;
+            };
+            if !pending.iter().any(|p| p == identity) {
+                r.rpc_id = None;
+                r.offline = false;
+                r.status = RequestStatus::Resolved(RESOLVED_GONE.into());
+            }
+        }
+    }
+
+    /// `querymt/elicitation/{validationFailed,completed}` and ACP
+    /// `elicitation/complete` (`method` without a leading `_`).
+    pub(super) fn on_notification(&mut self, agent_id: &str, method: &str, params: &Value) {
+        let Some(eid) = str_at(params, "elicitation_id")
+            .or_else(|| str_at(params, "elicitationId"))
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        let Some(req) = self
+            .items
+            .iter_mut()
+            .find(|r| r.agent_id == agent_id && r.identity.as_deref() == Some(eid))
+        else {
+            return;
+        };
+        match method {
+            // The agent rejected the submitted answer and keeps the question
+            // pending; it re-delivers it, which makes the card answerable again.
+            "querymt/elicitation/validationFailed" if req.awaiting_ack => {
+                req.status = RequestStatus::Pending;
+                req.rpc_id = None;
+                req.offline = true;
+                req.awaiting_ack = false;
+                req.rejected = true;
+                req.error = Some(match str_at(params, "message").filter(|m| !m.is_empty()) {
+                    Some(m) => format!("The agent rejected this answer: {m}"),
+                    None => "The agent rejected this answer.".into(),
+                });
+            }
+            "querymt/elicitation/completed" | "elicitation/complete" => {
+                req.awaiting_ack = false;
+                if req.is_pending() {
+                    let outcome = match str_at(params, "outcome") {
+                        Some("accept") => RESOLVED_SUBMITTED,
+                        Some("decline") => "Declined",
+                        Some("cancel") => "Cancelled",
+                        _ if method == "elicitation/complete" => "Completed",
+                        _ => RESOLVED_GONE,
+                    };
+                    req.rpc_id = None;
+                    req.offline = false;
+                    req.error = None;
+                    req.status = RequestStatus::Resolved(outcome.into());
+                }
+                self.trim_resolved();
+            }
+            _ => {}
+        }
+    }
+
+    /// Replace the user's answer for one field of a pending question; whether
+    /// the card changed.
+    pub(super) fn set_draft(&mut self, key: &str, field: usize, draft: FieldDraft) -> bool {
+        if let Some(req) = self
+            .items
+            .iter_mut()
+            .find(|r| r.key == key && r.is_pending())
+            && let Some(slot) = req.drafts.get_mut(field)
+        {
+            *slot = draft;
+            req.error = None;
+            return true;
+        }
+        false
+    }
+
+    /// What the card of `key` shows once `option_id` is picked, when it is a
+    /// permission with that option.
+    pub(super) fn permission_choice(&self, key: &str, option_id: &str) -> Option<String> {
+        self.items
+            .iter()
+            .find(|r| r.key == key)
+            .and_then(|r| match &r.kind {
+                RequestKind::Permission { options, .. } => options
+                    .iter()
+                    .find(|o| o.id == option_id)
+                    .map(permission_resolution),
+                RequestKind::Elicitation { .. } => None,
+            })
+    }
+
+    /// `action`: `accept` (with the drafts as content), `decline` or `cancel`.
+    pub(super) fn elicitation_answer(&mut self, key: &str, action: &str) -> ElicitationAnswer {
+        let Some(req) = self
+            .items
+            .iter_mut()
+            .find(|r| r.key == key && r.answerable())
+        else {
+            return ElicitationAnswer::Ignore;
+        };
+        let (result, resolution) = match action {
+            "decline" => (json!({ "action": "decline" }), "Declined"),
+            "cancel" => (json!({ "action": "cancel" }), "Cancelled"),
+            "accept" => {
+                let content = match &req.kind {
+                    RequestKind::Elicitation { url: Some(_), .. } => Ok(None),
+                    // Never submit a form whose fields cannot be represented.
+                    RequestKind::Elicitation {
+                        unsupported: true, ..
+                    }
+                    | RequestKind::Permission { .. } => return ElicitationAnswer::Ignore,
+                    RequestKind::Elicitation { fields, .. } => {
+                        elicitation_content(fields, &req.drafts).map(Some)
+                    }
+                };
+                match content {
+                    Ok(content) => {
+                        let mut result = json!({ "action": "accept" });
+                        if let Some(content) = content {
+                            result["content"] = content;
+                        }
+                        (result, RESOLVED_SUBMITTED)
+                    }
+                    Err(message) => {
+                        req.error = Some(message);
+                        return ElicitationAnswer::Invalid;
+                    }
+                }
+            }
+            _ => return ElicitationAnswer::Ignore,
+        };
+        ElicitationAnswer::Send {
+            result,
+            resolution: resolution.into(),
+            expect_ack: action == "accept",
+        }
+    }
+}
+
 impl AgentsStore {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let loaded = load_persisted();
@@ -616,7 +953,7 @@ impl AgentsStore {
             mcp,
             mcp_live: Default::default(),
             open_sessions: Default::default(),
-            requests: Vec::new(),
+            requests: Requests::default(),
             runtime: HashMap::new(),
             sidebar: Default::default(),
             early_commands: Default::default(),
@@ -660,16 +997,9 @@ impl AgentsStore {
 
     /// Pending prompts of a stopped session are moot.
     pub(super) fn cancel_session_requests(&mut self, session: &SessionKey, cx: &mut Context<Self>) {
-        let keys: Vec<(String, bool)> = self
+        let keys = self
             .requests
-            .iter()
-            .filter(|r| {
-                r.answerable()
-                    && r.agent_id == session.agent.as_str()
-                    && r.session_id.as_deref() == Some(session.session.as_str())
-            })
-            .map(|r| (r.key.clone(), r.is_elicitation()))
-            .collect();
+            .answerable_in(session.agent.as_str(), session.session.as_str());
         for (key, elicitation) in keys {
             if elicitation {
                 self.answer_elicitation(&key, "cancel", cx);
@@ -695,119 +1025,43 @@ impl AgentsStore {
         expect_ack: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(req) = self
-            .requests
-            .iter_mut()
-            .find(|r| r.key == key && r.answerable())
-        else {
+        let Some(done) = self.requests.resolve(key, resolution, expect_ack) else {
             return;
         };
-        let rpc_id = req.rpc_id.take();
-        req.status = RequestStatus::Resolved(resolution);
-        req.error = None;
-        req.rejected = false;
-        // Only a stable identity can be re-delivered to this card if the
-        // agent rejects the answer.
-        req.awaiting_ack = expect_ack && req.stable;
-        let agent = req.agent_id.clone();
-        if let (Some(id), Some(rpc)) =
-            (rpc_id, self.runtime.get(&agent).and_then(|r| r.rpc.clone()))
-        {
+        if let (Some(id), Some(rpc)) = (
+            done.rpc_id,
+            self.runtime.get(&done.agent_id).and_then(|r| r.rpc.clone()),
+        ) {
             rpc.respond(id, Ok(result));
         }
-        self.trim_resolved();
         cx.notify();
-    }
-
-    /// Keep at most [`MAX_RESOLVED_REQUESTS`] answered cards (newest first).
-    fn trim_resolved(&mut self) {
-        let mut resolved: Vec<(f64, String)> = self
-            .requests
-            .iter()
-            .filter(|r| !r.is_pending() && !r.awaiting_ack)
-            .map(|r| (r.received_ms, r.key.clone()))
-            .collect();
-        if resolved.len() <= MAX_RESOLVED_REQUESTS {
-            return;
-        }
-        resolved.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let drop: std::collections::HashSet<String> = resolved
-            .into_iter()
-            .skip(MAX_RESOLVED_REQUESTS)
-            .map(|(_, k)| k)
-            .collect();
-        self.requests.retain(|r| !drop.contains(&r.key));
     }
 
     /// Requests still waiting for the user (the Inbox badge).
     pub fn pending_request_count(&self) -> usize {
-        self.requests.iter().filter(|r| r.is_pending()).count()
+        self.requests.pending_count()
     }
 
     /// A request from the agent: a new card, or the re-delivery of one already
     /// shown (reconnect, rejected answer), which keeps its card and draft.
-    pub(super) fn receive_request(&mut self, mut request: PendingRequest, cx: &mut Context<Self>) {
+    pub(super) fn receive_request(&mut self, request: PendingRequest, cx: &mut Context<Self>) {
         let rpc = self
             .runtime
             .get(&request.agent_id)
             .and_then(|r| r.rpc.clone());
-        let Some(ix) = self.requests.iter().position(|r| r.key == request.key) else {
-            self.requests.push(request);
-            cx.notify();
-            return;
-        };
-        let existing = &mut self.requests[ix];
-        if existing.answerable() {
-            if existing.is_elicitation() {
-                // The question is already answerable here: dismiss the duplicate.
-                if let (Some(rpc), Some(id)) = (rpc, request.rpc_id.take()) {
-                    rpc.respond(id, Ok(json!({ "action": "cancel" })));
-                }
-                return;
-            }
-            // A newer delivery of the same permission supersedes the old one.
-            if let (Some(rpc), Some(id)) = (rpc, existing.rpc_id.take()) {
-                rpc.respond(id, Ok(json!({ "outcome": { "outcome": "cancelled" } })));
-            }
-            existing.rpc_id = request.rpc_id.take();
-        } else if existing.is_pending() || existing.awaiting_ack || existing.rejected {
-            if !existing.is_pending() || (existing.awaiting_ack && !existing.rejected) {
-                existing.error = Some("The agent rejected this answer.".into());
-            } else if !existing.rejected {
-                existing.error = None;
-            }
-            existing.status = RequestStatus::Pending;
-            existing.rpc_id = request.rpc_id.take();
-            existing.offline = false;
-            existing.awaiting_ack = false;
-            existing.rejected = false;
-            if existing.drafts.len() != request.drafts.len() {
-                existing.kind = request.kind;
-                existing.drafts = request.drafts;
-            }
-        } else {
-            // Answered for good earlier: this is a new question with the same id.
-            self.requests.remove(ix);
-            self.requests.push(request);
+        let received = self.requests.receive(request);
+        if let (Some(rpc), Some((id, result))) = (rpc, received.answer) {
+            rpc.respond(id, Ok(result));
         }
-        cx.notify();
+        if received.notify {
+            cx.notify();
+        }
     }
 
     /// The agent's connection is gone: no answer is sent for any card. Cards
     /// with a stable identity wait offline for a re-delivery; others retire.
     pub(super) fn retire_requests(&mut self, agent_id: &str) {
-        for r in self.requests.iter_mut().filter(|r| r.agent_id == agent_id) {
-            r.awaiting_ack = false;
-            if !r.is_pending() {
-                continue;
-            }
-            r.rpc_id = None;
-            if r.stable {
-                r.offline = true;
-            } else {
-                r.status = RequestStatus::Resolved(RESOLVED_GONE.into());
-            }
-        }
+        self.requests.retire(agent_id);
     }
 
     /// Retire question cards of `session_id` that the agent no longer reports
@@ -819,21 +1073,8 @@ impl AgentsStore {
         pending: &[String],
         boundary: &std::collections::HashSet<String>,
     ) {
-        for r in self.requests.iter_mut().filter(|r| {
-            r.agent_id == agent_id
-                && r.session_id.as_deref() == Some(session_id)
-                && r.is_pending()
-                && boundary.contains(&r.key)
-        }) {
-            let Some(identity) = r.identity.as_deref() else {
-                continue;
-            };
-            if !pending.iter().any(|p| p == identity) {
-                r.rpc_id = None;
-                r.offline = false;
-                r.status = RequestStatus::Resolved(RESOLVED_GONE.into());
-            }
-        }
+        self.requests
+            .reconcile(agent_id, session_id, pending, boundary);
     }
 
     /// `querymt/elicitation/*` notifications (and ACP `elicitation/complete`).
@@ -857,52 +1098,7 @@ impl AgentsStore {
             }
             return;
         }
-        let Some(eid) = str_at(params, "elicitation_id")
-            .or_else(|| str_at(params, "elicitationId"))
-            .filter(|s| !s.is_empty())
-        else {
-            return;
-        };
-        let Some(req) = self
-            .requests
-            .iter_mut()
-            .find(|r| r.agent_id == agent_id && r.identity.as_deref() == Some(eid))
-        else {
-            return;
-        };
-        match method {
-            // The agent rejected the submitted answer and keeps the question
-            // pending; it re-delivers it, which makes the card answerable again.
-            "querymt/elicitation/validationFailed" if req.awaiting_ack => {
-                req.status = RequestStatus::Pending;
-                req.rpc_id = None;
-                req.offline = true;
-                req.awaiting_ack = false;
-                req.rejected = true;
-                req.error = Some(match str_at(params, "message").filter(|m| !m.is_empty()) {
-                    Some(m) => format!("The agent rejected this answer: {m}"),
-                    None => "The agent rejected this answer.".into(),
-                });
-            }
-            "querymt/elicitation/completed" | "elicitation/complete" => {
-                req.awaiting_ack = false;
-                if req.is_pending() {
-                    let outcome = match str_at(params, "outcome") {
-                        Some("accept") => RESOLVED_SUBMITTED,
-                        Some("decline") => "Declined",
-                        Some("cancel") => "Cancelled",
-                        _ if method == "elicitation/complete" => "Completed",
-                        _ => RESOLVED_GONE,
-                    };
-                    req.rpc_id = None;
-                    req.offline = false;
-                    req.error = None;
-                    req.status = RequestStatus::Resolved(outcome.into());
-                }
-                self.trim_resolved();
-            }
-            _ => {}
-        }
+        self.requests.on_notification(agent_id, method, params);
     }
 
     /// Replace the user's answer for one field of a pending question.
@@ -913,31 +1109,13 @@ impl AgentsStore {
         draft: FieldDraft,
         cx: &mut Context<Self>,
     ) {
-        if let Some(req) = self
-            .requests
-            .iter_mut()
-            .find(|r| r.key == key && r.is_pending())
-            && let Some(slot) = req.drafts.get_mut(field)
-        {
-            *slot = draft;
-            req.error = None;
+        if self.requests.set_draft(key, field, draft) {
             cx.notify();
         }
     }
 
     pub fn answer_permission(&mut self, key: &str, option_id: &str, cx: &mut Context<Self>) {
-        let Some(resolution) =
-            self.requests
-                .iter()
-                .find(|r| r.key == key)
-                .and_then(|r| match &r.kind {
-                    RequestKind::Permission { options, .. } => options
-                        .iter()
-                        .find(|o| o.id == option_id)
-                        .map(permission_resolution),
-                    RequestKind::Elicitation { .. } => None,
-                })
-        else {
+        let Some(resolution) = self.requests.permission_choice(key, option_id) else {
             return;
         };
         self.resolve_request(
@@ -951,46 +1129,15 @@ impl AgentsStore {
 
     /// `action`: `accept` (with `content`), `decline` or `cancel`.
     pub fn answer_elicitation(&mut self, key: &str, action: &str, cx: &mut Context<Self>) {
-        let Some(req) = self
-            .requests
-            .iter_mut()
-            .find(|r| r.key == key && r.answerable())
-        else {
-            return;
-        };
-        let (result, resolution) = match action {
-            "decline" => (json!({ "action": "decline" }), "Declined"),
-            "cancel" => (json!({ "action": "cancel" }), "Cancelled"),
-            "accept" => {
-                let content = match &req.kind {
-                    RequestKind::Elicitation { url: Some(_), .. } => Ok(None),
-                    // Never submit a form whose fields cannot be represented.
-                    RequestKind::Elicitation {
-                        unsupported: true, ..
-                    }
-                    | RequestKind::Permission { .. } => return,
-                    RequestKind::Elicitation { fields, .. } => {
-                        elicitation_content(fields, &req.drafts).map(Some)
-                    }
-                };
-                match content {
-                    Ok(content) => {
-                        let mut result = json!({ "action": "accept" });
-                        if let Some(content) = content {
-                            result["content"] = content;
-                        }
-                        (result, RESOLVED_SUBMITTED)
-                    }
-                    Err(message) => {
-                        req.error = Some(message);
-                        cx.notify();
-                        return;
-                    }
-                }
-            }
-            _ => return,
-        };
-        self.resolve_request(key, result, resolution.into(), action == "accept", cx);
+        match self.requests.elicitation_answer(key, action) {
+            ElicitationAnswer::Ignore => {}
+            ElicitationAnswer::Invalid => cx.notify(),
+            ElicitationAnswer::Send {
+                result,
+                resolution,
+                expect_ack,
+            } => self.resolve_request(key, result, resolution, expect_ack, cx),
+        }
     }
 }
 
@@ -1316,5 +1463,89 @@ mod tests {
         assert!(recovery_transport_ok(&ws("[::1]:3030", false)));
         assert!(recovery_transport_ok(&ws("example.com:443", true)));
         assert!(!recovery_transport_ok(&ws("10.0.0.2:3030", false)));
+    }
+
+    /// A pending question of `agent` for session `s1`, delivered as request `rpc`.
+    fn card(agent: &str, id: &str, rpc: u64) -> PendingRequest {
+        let mut params = question(false);
+        params["_meta"]["querymt"]["elicitation_id"] = json!(id);
+        parse_request(agent, json!(rpc), "elicitation/create", &params).unwrap()
+    }
+
+    fn card_of<'a>(requests: &'a Requests, key: &str) -> &'a PendingRequest {
+        requests.iter().find(|r| r.key == key).unwrap()
+    }
+
+    #[test]
+    fn resolved_requests_are_trimmed_to_the_cap() {
+        let mut requests = Requests::default();
+        let total = MAX_RESOLVED_REQUESTS + 5;
+        for n in 0..total {
+            let mut r = card("a", &format!("q{n}"), n as u64);
+            r.received_ms = n as f64;
+            requests.receive(r);
+        }
+        requests.receive(card("a", "waiting", 999));
+        for n in 0..total {
+            let done = requests.resolve(&format!("a:q{n}"), "Declined".into(), false);
+            assert_eq!(done.unwrap().rpc_id, Some(json!(n as u64)));
+        }
+        // The newest answered cards stay; the pending one is never trimmed.
+        assert_eq!(requests.len(), MAX_RESOLVED_REQUESTS + 1);
+        assert!(
+            requests
+                .iter()
+                .all(|r| !matches!(r.key.as_str(), "a:q0" | "a:q4"))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|r| r.key == format!("a:q{}", total - 1))
+        );
+        assert_eq!(requests.pending_count(), 1);
+        assert!(card_of(&requests, "a:waiting").is_pending());
+    }
+
+    #[test]
+    fn retire_marks_an_agents_requests_offline() {
+        let mut requests = Requests::default();
+        requests.receive(card("a", "stable", 1));
+        let mut loose = card("a", "loose", 2);
+        loose.stable = false;
+        requests.receive(loose);
+        requests.receive(card("b", "other", 3));
+
+        requests.retire("a");
+
+        let stable = card_of(&requests, "a:stable");
+        assert!(stable.is_pending() && stable.offline && !stable.answerable());
+        // Without a stable identity nothing can come back to the card.
+        assert_eq!(
+            card_of(&requests, "a:loose").status,
+            RequestStatus::Resolved(RESOLVED_GONE.into())
+        );
+        // Another agent's card is untouched.
+        let other = card_of(&requests, "b:other");
+        assert!(other.is_pending() && !other.offline && other.answerable());
+    }
+
+    #[test]
+    fn reconcile_drops_elicitations_the_agent_no_longer_has() {
+        let mut requests = Requests::default();
+        requests.receive(card("a", "q1", 1));
+        requests.receive(card("a", "q2", 2));
+        let boundary: std::collections::HashSet<String> =
+            requests.iter().map(|r| r.key.clone()).collect();
+        // Delivered after recovery began: not judged by the agent's older list.
+        requests.receive(card("a", "q3", 3));
+
+        requests.reconcile("a", "s1", &["q1".to_string()], &boundary);
+
+        assert!(card_of(&requests, "a:q1").is_pending());
+        assert_eq!(
+            card_of(&requests, "a:q2").status,
+            RequestStatus::Resolved(RESOLVED_GONE.into())
+        );
+        assert!(card_of(&requests, "a:q3").is_pending());
     }
 }

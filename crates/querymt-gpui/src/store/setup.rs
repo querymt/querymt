@@ -328,7 +328,7 @@ mod tests {
             mcp: Default::default(),
             mcp_live: Default::default(),
             open_sessions: Default::default(),
-            requests: Vec::new(),
+            requests: Default::default(),
             runtime: HashMap::from([("a".to_string(), AgentRuntime { state, ..runtime })]),
             first_run: false,
             join: None,
