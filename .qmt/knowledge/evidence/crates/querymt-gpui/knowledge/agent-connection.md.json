@@ -191,7 +191,7 @@
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:08a160a9bceadb90",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
-      "text": "sha256-v1:f9f4b55b27a0e1ce090f7882831250da3333ce7dd8e5e3a22cbb5073b837ee04"
+      "text": "sha256-v1:9d3e964989bc8c9374710fbd1e9c6114dc2eb996837b6b0b6af9ed3ffeecb470"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Joining and leaving a mesh\"]": {
       "dependencies": {

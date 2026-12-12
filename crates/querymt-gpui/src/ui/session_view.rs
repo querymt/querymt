@@ -75,6 +75,11 @@ const TRANSCRIPT_TOP_FADE_H: f32 = COMPOSER_HALO_SPREAD + COMPOSER_HALO_BLUR;
 /// Attached tool cards scroll inside fixed-height blocks, like the desktop:
 /// read and terminal output `max-height: 18rem`, diffs 40 lines tall.
 pub(super) const TOOL_LINE_H: f32 = 18.;
+/// Code size of every tool card (shell, read, search, edit header, ...), in
+/// design px at the default Code size: the theme's own 13 px, which is also
+/// what the edit card's diff lines use. Pass it to `mono_px`/`mono_px_at` so
+/// the Code size setting still scales it.
+pub(super) const CODE_PX: f32 = 13.;
 const READ_BLOCK_MAX_H: f32 = 288.;
 const TERMINAL_BLOCK_MAX_H: f32 = 288.;
 const DIFF_BLOCK_MAX_H: f32 = TOOL_LINE_H * 40.;
@@ -1785,7 +1790,7 @@ fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div
         .border_1()
         .border_color(p.border)
         .font_family(mono.clone())
-        .text_size(kit::mono_px_at(scale, 12.))
+        .text_size(kit::mono_px_at(scale, CODE_PX))
         .text_color(p.muted)
         // An empty child would still take a line (an empty first row).
         .when(!text.is_empty(), |el| el.child(text))
@@ -1795,6 +1800,7 @@ fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div
 /// density's diff block, which then scrolls.
 fn diff_card_heights(
     cards: &HashMap<String, super::diff_view::DiffView>,
+    expanded: &HashSet<String>,
     density: Density,
     window: &Window,
     cx: &App,
@@ -1802,7 +1808,12 @@ fn diff_card_heights(
     let max = kit::mono_px_at(kit::mono_scale(cx), density.diff_block_h());
     cards
         .iter()
-        .map(|(id, view)| (id.clone(), view.card_height(window, cx).min(max)))
+        .map(|(id, view)| {
+            // Wrapped lines take as many rows as they wrap to, which the
+            // viewer counts; a card that grows past the block scrolls in it.
+            let wrapped = expanded.contains(&tool_cards::wrap_key(id));
+            (id.clone(), view.card_height(wrapped, window, cx).min(max))
+        })
         .collect()
 }
 
@@ -1819,23 +1830,52 @@ fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
         .copied()
         .unwrap_or_else(|| rc.diff_block_h());
     let selector = format!("diff-card-{}", call.id);
+    let wrap_id = tool_cards::wrap_key(&call.id);
+    let wrapped = rc.expanded.contains(&wrap_id);
     let body = match rc.diff_cards.get(&call.id) {
         Some(view) => div()
             .relative()
             .w_full()
             .h(height)
             .debug_selector(move || selector)
-            .child(
-                view.element(&rc.p, rc.mono.clone(), rc.mono_px(11.5), true)
+            .child(super::diff_view::PinRem::new(
+                view.element(&rc.p, rc.mono.clone(), rc.mono_px(CODE_PX), true, wrapped)
                     .size_full(),
-            )
+            ))
             // Whether the lines scroll sideways follows the card's width.
             .child(view.width_probe(rc.weak.clone()))
             .into_any_element(),
         // The viewer is made when the card expands; this frame has none yet.
         None => div().w_full().h(height).into_any_element(),
     };
-    v_flex().w_full().child(body)
+    // The shell card's footer, with the wrap toggle alone.
+    let weak = rc.weak.clone();
+    let footer = h_flex()
+        .debug_selector(|| "diff-footer".into())
+        .w_full()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .border_t_1()
+        .border_color(rc.p.border)
+        .text_xs()
+        .text_color(rc.p.dim)
+        .child(div().flex_1())
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("diff-wrap-{}", call.id)),
+                IconName::TextWrap,
+                if wrapped {
+                    "Do not wrap lines"
+                } else {
+                    "Wrap lines"
+                },
+            )
+            .xsmall()
+            .selected(wrapped)
+            .on_click(move |_, _, cx| toggle_expanded(&weak, wrap_id.clone(), cx)),
+        );
+    v_flex().w_full().child(body).child(footer)
 }
 
 /// The call has a card of its own (diff, shell, read, fetch, search hits,
@@ -1900,14 +1940,18 @@ fn flat_frame(p: &Palette, mono: &SharedString, scale: f32) -> Div {
         .px_3()
         .py_2()
         .font_family(mono.clone())
-        .text_size(kit::mono_px_at(scale, 12.))
+        .text_size(kit::mono_px_at(scale, CODE_PX))
         .line_height(kit::mono_px_at(scale, TOOL_LINE_H))
         .text_color(p.muted)
 }
 
-/// Borderless output block inside an attached tool card.
-fn flat_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div {
-    flat_frame(p, mono, scale).child(text)
+/// Borderless output block inside an attached tool card: `text`, a
+/// selectable text per line.
+fn flat_text(text: &str, p: &Palette, mono: &SharedString, scale: f32) -> Div {
+    flat_frame(p, mono, scale).children(
+        text.lines()
+            .map(|line| super::selectable::text(line.to_owned())),
+    )
 }
 
 /// First line of an attached card (the shell command, the fetched URL):
@@ -1929,7 +1973,7 @@ fn card_heading(
                 .px_3()
                 .pt_2()
                 .font_family(mono.clone())
-                .text_size(kit::mono_px_at(scale, 12.))
+                .text_size(kit::mono_px_at(scale, CODE_PX))
                 .child(div().flex_none().text_color(p.dim).child(prefix))
                 .child(
                     div()
@@ -2067,7 +2111,7 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
                 div()
                     .text_sm()
                     .text_color(p.muted)
-                    .child(skill.description.to_string()),
+                    .child(super::selectable::text(skill.description.to_string())),
             )
         })
         .when(!skill.base_path.is_empty(), |el| {
@@ -2080,7 +2124,7 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
                         div()
                             .font_family(rc.mono.clone())
                             .text_color(p.muted)
-                            .child(skill.base_path.to_string()),
+                            .child(super::selectable::text(skill.base_path.to_string())),
                     ),
             )
         })
@@ -2094,7 +2138,7 @@ fn render_skill_content(call: &ToolCall, skill: &SkillContent<'_>, rc: &RenderCt
                         div()
                             .font_family(rc.mono.clone())
                             .text_color(p.muted)
-                            .child(files.to_string()),
+                            .child(super::selectable::text(files.to_string())),
                     ),
             )
         })
@@ -2379,7 +2423,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
                 let (text, more) =
                     clipped_with_more(&call.id, output, rc.density.output_lines(), rc);
                 el.child(
-                    flat_block(text, p, &rc.mono, rc.mono_scale)
+                    flat_text(&text, p, &rc.mono, rc.mono_scale)
                         .border_t_1()
                         .border_color(p.border)
                         .text_color(p.danger),
@@ -2428,11 +2472,25 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
             let (text, more) = clipped_with_more(id, output, rc.density.read_lines(), rc);
             let block = flat_frame(p, &rc.mono, rc.mono_scale)
                 .when(call.failed(), |el| el.text_color(p.danger))
-                .child(linked_text(
-                    SharedString::from(format!("fetch-out-{id}")),
-                    text,
-                    p,
-                ));
+                // A line with a link keeps the link's click; the others
+                // select and copy.
+                .children(
+                    text.lines()
+                        .enumerate()
+                        .map(|(ix, line)| {
+                            if link_ranges(line).is_empty() {
+                                super::selectable::text(line.to_owned()).into_any_element()
+                            } else {
+                                linked_text(
+                                    SharedString::from(format!("fetch-out-{id}-{ix}")),
+                                    line.to_owned(),
+                                    p,
+                                )
+                                .into_any_element()
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                );
             v_flex()
                 .w_full()
                 .child(scroll_area(
@@ -2459,7 +2517,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     if call.failed() {
         let (text, more) = clipped_with_more(&call.id, output, rc.density.output_lines(), rc);
         return body
-            .child(flat_block(text, p, &rc.mono, rc.mono_scale).text_color(p.danger))
+            .child(flat_text(&text, p, &rc.mono, rc.mono_scale).text_color(p.danger))
             .children(more);
     }
     let path = call.summary();
@@ -2940,7 +2998,11 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             .debug_selector(move || card_selector)
             .child(row)
             .children(strip)
-            .child(attached_content(call, rc))
+            // The card's text selects and copies as one piece.
+            .child(super::selectable::block(
+                SharedString::from(format!("sel-{}", call.id)),
+                attached_content(call, rc),
+            ))
             // GPUI clips children to rectangles, so tinted diff rows would show
             // square corners past the rounded border: paint the transcript
             // background over them (inner radius = 8 - 1px border). The
@@ -4210,7 +4272,11 @@ fn render_command(
         .when(has_output, |el| {
             el.child(match reply {
                 // A reply with a card (design D8): the card, not its text.
-                Some(reply) => tool_cards::reply_card(&item.key, reply, output, rc),
+                Some(reply) => super::selectable::block(
+                    SharedString::from(format!("sel-{}", item.key)),
+                    tool_cards::reply_card(&item.key, reply, output, rc),
+                )
+                .into_any_element(),
                 None => v_flex()
                     .w_full()
                     .child(
@@ -6527,7 +6593,8 @@ impl SessionPane {
         let diff_open = self
             .turn_diff_range(cx)
             .and_then(|r| turn_end.keys().copied().filter(|ix| r.contains(ix)).max());
-        let diff_card_h = diff_card_heights(&self.diff_cards, self.density, window, cx);
+        let diff_card_h =
+            diff_card_heights(&self.diff_cards, &self.expanded, self.density, window, cx);
         let rc = Rc::new(RenderCtx {
             p,
             syntax: crate::theme::syntax(&p),
@@ -7839,6 +7906,7 @@ mod compact_tests {
     use super::super::session_pane::{SessionPane, open_pane_with_density_for_test};
     use super::Density;
     use super::perf::big_session;
+    use gpui_kit::ParentElement as _;
 
     fn pane(
         cx: &mut gpui_kit::TestAppContext,
@@ -7907,7 +7975,8 @@ mod compact_tests {
                     AvailableSpace::Definite(px(600.)),
                 ),
                 |_, _| {
-                    super::flat_block("a\nb\nc".into(), &p, &mono, 1.)
+                    super::flat_frame(&p, &mono, 1.)
+                        .child("a\nb\nc")
                         .debug_selector(|| "tool-lines".into())
                 },
             );
@@ -7940,7 +8009,8 @@ mod compact_tests {
                     AvailableSpace::Definite(px(600.)),
                 ),
                 |_, _| {
-                    super::flat_block("a\nb\nc".into(), &p, &mono, scale)
+                    super::flat_frame(&p, &mono, scale)
+                        .child("a\nb\nc")
                         .debug_selector(|| "tool-lines".into())
                 },
             );
@@ -8076,7 +8146,7 @@ mod compact_tests {
         // Only the card's frame fills; the blocks inside it do not.
         assert!(fill_of(super::flat_frame(&p, &mono, 1.)).is_none());
         assert!(fill_of(super::flat_note("note", &p)).is_none());
-        assert!(fill_of(super::flat_block("a".into(), &p, &mono, 1.)).is_none());
+        assert!(fill_of(super::flat_frame(&p, &mono, 1.).child("a")).is_none());
         assert!(fill_of(super::tool_card_frame(&p)).is_some());
 
         let (handle, pane) = pane(cx, 1, Density::Compact);
@@ -8129,7 +8199,7 @@ mod compact_tests {
             );
             assert_eq!((view.added, view.removed, view.sections), (1, 1, 1));
             // One fill per card: the viewer paints none over the card's.
-            let mut card = view.element(&p, "Mono".into(), gpui_kit::px(12.), true);
+            let mut card = view.element(&p, "Mono".into(), gpui_kit::px(12.), true, false);
             assert_eq!(
                 card.style().background,
                 Some(gpui_kit::transparent_black().into())
@@ -9931,6 +10001,178 @@ mod diff_card_tests {
         );
     }
 
+    /// Height of the expanded edit card `id`'s viewer, after `frames` frames.
+    fn diff_card_height(
+        cx: &mut gpui_kit::TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        id: &str,
+    ) -> gpui_kit::Pixels {
+        cx.update_window(handle, |_, window, cx| {
+            window.refresh();
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // `debug_bounds` takes static selectors; a test leaks these few.
+        vcx.debug_bounds(format!("diff-card-{id}").leak())
+            .expect("the edit card's viewer is drawn")
+            .size
+            .height
+    }
+
+    fn toggle_wrap(
+        cx: &mut gpui_kit::TestAppContext,
+        pane: &gpui_kit::Entity<SessionPane>,
+        id: &str,
+    ) {
+        cx.update(|cx| {
+            pane.update(cx, |pane, cx| {
+                let key = crate::ui::session_view::tool_cards::wrap_key(id);
+                if !pane.expanded.remove(&key) {
+                    pane.expanded.insert(key);
+                }
+                cx.notify();
+            })
+        });
+    }
+
+    /// With `layout` and wrapping on, the height of the card of one added
+    /// long line, and the height of the row the kit laid that line out in:
+    /// the card is that row and the hunk's bar, nothing more or less.
+    fn wrapped_card(
+        cx: &mut gpui_kit::TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        pane: &gpui_kit::Entity<SessionPane>,
+        layout: crate::store::DiffLayout,
+    ) -> (f32, f32) {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.update(|cx| {
+            let store = pane.read(cx).store.clone();
+            store.update(cx, |s, cx| {
+                s.update_prefs(|p| p.diff_layout = Some(layout), cx)
+            });
+        });
+        expand(cx, handle, pane, "e1");
+        toggle_wrap(cx, pane, "e1");
+        let card = f32::from(diff_card_height(cx, handle, "e1"));
+        let row = cx
+            .update_window(handle, |_, window, _| {
+                // The tallest text cell: the taller side of the pair.
+                window
+                    .find_all("source")
+                    .iter()
+                    .map(|s| f32::from(s.bounds().size.height))
+                    .fold(0., f32::max)
+            })
+            .unwrap();
+        (card, row)
+    }
+
+    // desktop-diff-view / Edit card wraps long lines on request
+    #[gpui_kit::test]
+    fn a_wrapped_edit_card_is_as_tall_as_its_wrapped_rows(cx: &mut gpui_kit::TestAppContext) {
+        let long = "word ".repeat(80);
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", "", &format!("{long}\n"))])],
+            Density::Comfortable,
+        );
+        let max = f32::from(cx.update(|cx| block_max(Density::Comfortable, cx)));
+        let code = cx.update(|cx| f32::from(gpui_kit::component::Theme::global(cx).mono_font_size));
+        let (card, row) = wrapped_card(cx, handle, &pane, crate::store::DiffLayout::Unified);
+        let bar = 16. * 1.5;
+        assert!(row > 2. * code * 1.6, "the line wraps: its row is {row}px");
+        assert!(card < max, "{card}px, block {max}px");
+        assert!(
+            (card - (row + bar)).abs() < 1.5,
+            "{card}px for a {row}px row and a {bar}px bar"
+        );
+    }
+
+    // desktop-diff-view / Edit card wraps long lines on request (split)
+    #[gpui_kit::test]
+    fn a_wrapped_split_edit_card_is_as_tall_as_its_wrapped_rows(cx: &mut gpui_kit::TestAppContext) {
+        let long = "word ".repeat(80);
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", "x\n", &format!("{long}\n"))])],
+            Density::Comfortable,
+        );
+        let (card, row) = wrapped_card(cx, handle, &pane, crate::store::DiffLayout::Split);
+        let bar = 16. * 1.5;
+        assert!(
+            (card - (row + bar)).abs() < 1.5,
+            "{card}px for a {row}px row and a {bar}px bar"
+        );
+    }
+
+    // A long wrapped diff stops at the block and scrolls in it.
+    #[gpui_kit::test]
+    fn a_long_wrapped_edit_card_stops_at_the_block(cx: &mut gpui_kit::TestAppContext) {
+        let long = "word ".repeat(80);
+        let new: String = (0..60).map(|n| format!("{n} {long}\n")).collect();
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", "x\n", &new)])],
+            Density::Comfortable,
+        );
+        expand(cx, handle, &pane, "e1");
+        toggle_wrap(cx, &pane, "e1");
+        let max = cx.update(|cx| block_max(Density::Comfortable, cx));
+        assert_eq!(diff_card_height(cx, handle, "e1"), max);
+    }
+
+    // desktop-diff-view / Edit card wraps long lines on request
+    #[gpui_kit::test]
+    fn wrapping_an_edit_card_with_short_lines_keeps_its_height(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", "a\nb\n", "a\nc\n")])],
+            Density::Comfortable,
+        );
+        expand(cx, handle, &pane, "e1");
+        let unwrapped = diff_card_height(cx, handle, "e1");
+        toggle_wrap(cx, &pane, "e1");
+        assert_eq!(diff_card_height(cx, handle, "e1"), unwrapped);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("diff-footer").is_some(), "the footer");
+    }
+
+    // appearance / Code size: an edit card's code follows the code size only,
+    // not the interface size, like the other tool cards
+    #[gpui_kit::test]
+    fn edit_card_code_ignores_the_interface_size(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", "a\nb\nc\n", "a\nB\nc\n")])],
+            Density::Comfortable,
+        );
+        super::super::diff_view::probe::LINES.with(|l| *l.borrow_mut() = Some(("f0".into(), 3)));
+        expand(cx, handle, &pane, "e1");
+        let at_16 = diff_card_height(cx, handle, "e1");
+        for rem in [12., 24., 32.] {
+            cx.update(|cx| {
+                gpui_kit::component::Theme::update(cx, |t| t.font_size = gpui_kit::px(rem))
+            });
+            assert_eq!(diff_card_height(cx, handle, "e1"), at_16, "interface {rem}");
+        }
+        // The rows are the code size's 1.6 lines, the same at any rem.
+        let code = cx.update(|cx| f32::from(gpui_kit::component::Theme::global(cx).mono_font_size));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let (first, last) = (
+            vcx.debug_bounds("diff-line-1").expect("first line"),
+            vcx.debug_bounds("diff-line-3").expect("last line"),
+        );
+        let row = f32::from(last.bottom() - first.top()) / 4.;
+        assert!(
+            (row - code * 1.6).abs() < 1.,
+            "a row is {row}px at code size {code}"
+        );
+    }
+
     // desktop-diff-view / Switch to split (an edit card fits the new layout)
     #[gpui_kit::test]
     fn split_layout_refits_the_card(cx: &mut gpui_kit::TestAppContext) {
@@ -10829,6 +11071,220 @@ mod tool_card_tests {
         vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
         let copied = vcx.read_from_clipboard().and_then(|i| i.text());
         assert_eq!(copied.as_deref(), Some("a\nb\nc"));
+    }
+
+    /// Drag over the card's text from the left of the line `above` lines over
+    /// `line` to its right end, and the text selected afterwards.
+    fn drag_over(
+        cx: &mut gpui_kit::TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        line: &'static str,
+        above: usize,
+    ) -> String {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let b = vcx.debug_bounds(line).expect("the line");
+        let y = b.center().y;
+        let from = gpui_kit::point(
+            b.left() + gpui_kit::px(1.),
+            y - b.size.height * above as f32,
+        );
+        let to = gpui_kit::point(b.right() - gpui_kit::px(1.), y);
+        vcx.simulate_mouse_down(
+            from,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        vcx.simulate_mouse_move(
+            to,
+            Some(gpui_kit::MouseButton::Left),
+            gpui_kit::Modifiers::none(),
+        );
+        vcx.simulate_mouse_up(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+        });
+        vcx.update(gpui_kit::base::TextSelection::selected_text)
+    }
+
+    /// The text selected by a drag from `start` inside the top left of the
+    /// block `from` to `end` inside the bottom left of the block `to`. A
+    /// drag must touch text at one end at least to select anything.
+    fn drag_region(
+        cx: &mut gpui_kit::TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        (from, start): (&'static str, (f32, f32)),
+        (to, end): (&'static str, (f32, f32)),
+    ) -> String {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let (a, b) = (
+            vcx.debug_bounds(from).expect("the first block"),
+            vcx.debug_bounds(to).expect("the last block"),
+        );
+        let start = gpui_kit::point(
+            a.left() + gpui_kit::px(start.0),
+            a.top() + gpui_kit::px(start.1),
+        );
+        let end = gpui_kit::point(
+            b.left() + gpui_kit::px(end.0),
+            b.bottom() - gpui_kit::px(end.1),
+        );
+        vcx.simulate_mouse_down(
+            start,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        vcx.simulate_mouse_move(
+            end,
+            Some(gpui_kit::MouseButton::Left),
+            gpui_kit::Modifiers::none(),
+        );
+        vcx.simulate_mouse_up(
+            end,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        vcx.update(|window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+        });
+        vcx.update(gpui_kit::base::TextSelection::selected_text)
+    }
+
+    // Every kind of card's text can be selected and copied.
+    #[gpui_kit::test]
+    fn dragging_over_a_search_card_selects_its_paths_and_hits(cx: &mut gpui_kit::TestAppContext) {
+        let text =
+            "src/a.rs\n10-fn f() {\n11:    foo();\n12-}\n\nsrc/b.rs\n3:foo\n(2 files, 2 matches)";
+        let view = with_call(
+            "Search text",
+            "search",
+            "completed",
+            json!({"pattern": "foo", "fixed_strings": true}),
+            text,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let selected = drag_region(
+            cx,
+            handle,
+            ("search-hits", (1., 1.)),
+            ("search-hits", (60., 6.)),
+        );
+        for part in ["src/a.rs", "foo();", "src/b.rs"] {
+            assert!(selected.contains(part), "{part:?} in {selected:?}");
+        }
+        // In reading order, and without the line numbers.
+        assert!(selected.find("src/a.rs") < selected.find("src/b.rs"));
+        assert!(!selected.contains("11"), "{selected:?}");
+    }
+
+    #[gpui_kit::test]
+    fn dragging_over_a_question_card_selects_the_questions(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "question",
+            "other",
+            "failed",
+            asked(),
+            "Error: Provider error: User declined question",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let selected = drag_region(
+            cx,
+            handle,
+            ("question-card", (1., 1.)),
+            ("question-option", (34., 9.)),
+        );
+        for part in [
+            "Ship to staging first?",
+            "Staging",
+            "Run it there for a day.",
+            "Who should hear about it?",
+            "Chat",
+        ] {
+            assert!(selected.contains(part), "{part:?} in {selected:?}");
+        }
+        // As read: each question before its options, the first before the
+        // second, a description after its option.
+        let at = |part: &str| selected.find(part).expect(part);
+        assert!(at("Ship to staging first?") < at("Staging"));
+        assert!(at("Staging") < at("Run it there for a day."));
+        assert!(at("Hold the release.") < at("Who should hear about it?"));
+        assert!(at("Who should hear about it?") < at("Email"));
+    }
+
+    #[gpui_kit::test]
+    fn dragging_over_a_paths_card_selects_the_names(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "Find files",
+            "search",
+            "completed",
+            json!({"pattern": "**/*.rs"}),
+            "src/a.rs\nsrc/ui/b.rs\n(2 matches)",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let selected = drag_region(
+            cx,
+            handle,
+            ("path-group-", (22., 8.)),
+            ("path-group-ui", (400., 8.)),
+        );
+        // The names in their rows, the folder's name between: as shown.
+        assert_eq!(selected, "a.rs\nui/\nb.rs");
+    }
+
+    #[gpui_kit::test]
+    fn dragging_over_a_generic_card_selects_parameters_and_result(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let view = with_call(
+            "mcp_x_status",
+            "other",
+            "completed",
+            json!({"job": "build"}),
+            r#"{"ok": true, "count": 3}"#,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let args = drag_region(
+            cx,
+            handle,
+            ("tool-args", (1., 1.)),
+            ("tool-args", (700., 6.)),
+        );
+        assert!(args.contains("build"), "{args:?}");
+        let result = drag_region(
+            cx,
+            handle,
+            ("tool-result", (1., 1.)),
+            ("tool-result", (700., 14.)),
+        );
+        assert!(result.contains("count"), "{result:?}");
+    }
+
+    // A drag over shell output selects it, and across lines it is one
+    // selection, stdout then stderr.
+    #[gpui_kit::test]
+    fn dragging_over_shell_output_selects_it(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            shell(
+                0,
+                "alpha beta\ngamma delta",
+                "oops",
+                json!({"command": "x"}),
+            ),
+        );
+        expand(cx, handle, &pane, "t1");
+        let one = drag_over(cx, handle, "shell-line-stdout", 0);
+        assert_eq!(one, "gamma delta");
+        let two = drag_over(cx, handle, "shell-line-stdout", 1);
+        assert!(
+            two.contains("alpha beta") && two.contains("gamma delta"),
+            "{two:?}"
+        );
     }
 
     // desktop-tool-results / Scrolling past a large search result

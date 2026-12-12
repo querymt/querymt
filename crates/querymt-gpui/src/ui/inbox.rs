@@ -4,8 +4,9 @@
 //! cards that keep the submitted answer, offline and rejected-answer states.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -940,10 +941,28 @@ impl RequestCards {
                     }));
                 }))
         });
+        // The whole question as text, answered or not (spec
+        // `desktop-input-request-help`); a permission has none.
+        let copy_text = (!collapsed)
+            .then(|| crate::store::request_help::request_text(&req))
+            .flatten()
+            .map(|text| {
+                div()
+                    .debug_selector(|| "request-copy".into())
+                    .flex_none()
+                    .child(
+                        Clipboard::new(kit::keyed("req-copy", key.to_string()))
+                            .value(text)
+                            .accessibility_label("Copy question")
+                            .tooltip("Copy question")
+                            .xsmall(),
+                    )
+            });
         let end = h_flex()
             .flex_none()
             .ml_auto()
             .gap_2()
+            .children(copy_text)
             .when(page && !collapsed && show_agent, |el| {
                 el.child(badge(agent_name.clone(), flat, &p, &t))
             })

@@ -128,6 +128,13 @@ Two panes showing the same session share the `OpenSession` and nothing else.
   (`window.viewport_size()`: the column holds its content's height, so a relative max height
   would have nothing to resolve to) and scrolls from its top, so a long elicitation form
   keeps its question inside the window.
+- An elicitation card (not a permission card) has a "Copy question" button (`request-copy`,
+  the kit's `Clipboard`) at the end of its header, answered or not. It copies
+  `store::request_help::request_text`: `# title`, the detail, the URL of a URL-mode request,
+  then per field `## label (one choice | several choices | yes or no | a number | typed text)`
+  with `(required)`, its description, one `- option: description` item per option and
+  "Typed answers are accepted." when custom answers are allowed. A permission has no such text,
+  so no button.
 - A permission request for `accept_delegation_result` (`RequestKind::Permission::accept`,
   `session::accept::AcceptAsk`) is titled "Accept result" and shows, instead of the arguments'
   JSON, what it would merge (`accept_body` in `ui/inbox.rs`): the delegation's objective and
@@ -203,12 +210,22 @@ to the row renderer through `RenderCtx.diff_cards`. An edit card is as tall as i
 to `Density::diff_block_h` (scaled with the code size), and scrolls beyond it: the kit's list
 cannot size itself to its rows, so `diff_view::section_rows` counts the rows the kit
 projects from each section's patch (hunk and fold rows, code rows per layout) and
-`DiffView::card_height` sizes them as the kit does, in device pixels. Keep `CONTEXT_LINES` and
+`DiffView::card_height` sizes them as the kit does, in device pixels, with the rem pinned at
+`DIFF_REM` (the viewer is drawn under `PinRem`). Keep `CONTEXT_LINES` and
 `MIN_COLLAPSED_LINES` set on the state, or the count drifts from the drawing. When the
 lines scroll sideways the kit's horizontal scrollbar lies over the viewer's bottom, so the
 card adds `Scrollbar::width()`; overflow is estimated as the kit does (widest lines shaped
 in the code font, plus gutters) against the card's width as last laid out
-(`DiffView::width_probe`, a canvas that re-renders the pane when it changes). The heights
+(`DiffView::width_probe`, a canvas that re-renders the pane when it changes). An edit card's
+footer holds one control, the wrap toggle (`diff-wrap-<id>`; `wrap:<call id>` in `expanded`,
+the shell card's key, present means wrapped), which turns on the kit's `soft_wrap`. A wrapped
+card has no sideways scrollbar and its height counts wrapped rows: `section_layout` keeps the
+text of every row shown (`WrapRow`, tabs expanded; skipped for a file whose patch text is over
+`WRAP_TEXT_LIMIT`, which then takes the whole block, capped as always), and `wrapped_rows`
+shapes each text at the card's text width (the kit's gutters and padding taken off, per column
+in split; a row is as many lines as its taller side in split, the sum of both sides in
+unified), cached per `WrapKey` (width, code font, layout) and dropped by `set_patch`. Until the
+card has a width each row counts as one. The heights
 travel in `RenderCtx.diff_card_h` and are part of the row signature, so a layout switch or a
 folded file measures the card again. Colours come from `highlight::highlight_code` with the file's `language_for_path`, so
 they match code blocks; `DiffView::sync` (each render) re-installs the highlighter when the
@@ -781,6 +798,22 @@ Settings > Appearance (font pickers, size inputs, presets).
   interface size in the main view, the fixed prose size in the HUD), not with the code size.
   Mono text that only names the family and inherits its size (ids, labels) follows the
   interface size.
+- **Tool cards share one code size**, `session_view::CODE_PX` (13 design px, the theme's
+  own code size), for every card's text and the edit card's file header. The kit's diff
+  viewer sizes its code from the window rem (`rem * mono_font_size / 16`), so
+  `diff_view::PinRem` lays it out with the rem pinned at `DIFF_REM` (16): diff code is the
+  code size at any interface size, and `card_height` measures with the same rem. With the
+  edit card's wrap toggle on, `card_height` counts the rows each line wraps to
+  (`section_layout` keeps the text of every row shown; the lines are shaped at the card's
+  text width, the taller side of a pair in split), so a short diff stays short.
+- **Selecting text in a card.** `src/ui/selectable.rs`: a card's body is one `block`, one
+  participant of the window's text selection (as the kit's markdown view is), and every
+  `selectable::text`/`styled` laid out inside it is one of its runs, read in the order it is
+  drawn (rows from the top, then left to right). A drag selects across lines and parts of a
+  card; copy joins the parts with a line break between rows and a space across a gap. No
+  numbering, no per-card state on the pane. Outside a block such a text is plain styled
+  text. The kit numbers its markdown views by paint order, which the app cannot join, so
+  a selection over a message and a card copies the card after the message.
 - `RenderCtx` carries the scale and the rem and hashes both, so a size change invalidates
   the row cache. Compact density keeps the system font (`kit::SYSTEM_UI`).
 
@@ -796,13 +829,15 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
 | `../src/ui/session_view.rs` | Session page, header title and actions, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
-| `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`). |
-| `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme); `SessionPane::sync_diff_cards`. |
-| `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`. |
+| `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
+| `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
+| `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
+| `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
-| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline); a permission's command summary fill (`summary_fill`). |
+| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button; a permission's command summary fill (`summary_fill`). |
+| `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
 | `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root) and the palette (session, command and slash scopes). |

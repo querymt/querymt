@@ -267,10 +267,16 @@ impl SessionPane {
                 .id("turn-diff-body")
                 .debug_selector(|| "turn-diff-body".into())
                 .size_full()
-                .child(
-                    diff.element(p, kit::mono_family(cx), kit::mono_px(cx, 11.5), false)
-                        .size_full(),
-                )
+                .child(super::diff_view::PinRem::new(
+                    diff.element(
+                        p,
+                        kit::mono_family(cx),
+                        kit::mono_px(cx, super::session_view::CODE_PX),
+                        false,
+                        false,
+                    )
+                    .size_full(),
+                ))
                 .into_any_element(),
             None => div()
                 .id("turn-diff-body")

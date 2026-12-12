@@ -27,6 +27,7 @@ mod plans;
 pub(crate) mod plugins;
 pub(crate) mod recipes;
 pub(crate) mod remote_usage;
+pub(crate) mod request_help;
 pub(crate) mod setup;
 pub(crate) mod sidebar;
 mod titles;

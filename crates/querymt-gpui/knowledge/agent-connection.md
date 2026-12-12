@@ -104,7 +104,9 @@ mark, which a disconnect does not clear.
   old RPC id, a rejected answer re-opens the card keeping its draft. On disconnect,
   `retire_requests` leaves cards with a stable identity `offline` (waiting for re-delivery)
   and resolves the rest as "No longer pending". Cards render in the Inbox and inline in the
-  session (`src/ui/inbox.rs`).
+  session (`src/ui/inbox.rs`). An elicitation card's Copy button puts
+  `store::request_help::request_text(&req)` on the clipboard: the request as plain text
+  (title, detail, each field with what it takes and its options); a permission has none.
 - **Session notifications** are addressed with `SessionKey::from_update(agent, params)`. A
   live `OpenSession` queues its inputs (`session/update`, `stateUpdate`, `runtimeChanged`,
   `inputState`) and schedules its own flush. Updates for a session no surface holds change

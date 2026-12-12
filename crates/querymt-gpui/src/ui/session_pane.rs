@@ -1128,6 +1128,71 @@ mod tests {
         assert_eq!(listed(cx, &cards, mine), 0);
     }
 
+    // desktop-input-request-help / Copy a question with options (the card's
+    // Copy puts the request's text on the clipboard)
+    #[gpui_kit::test]
+    fn copy_on_an_elicitation_card_copies_the_question(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+        use gpui_kit::test::TestWindowExt as _;
+
+        let rig = rig(cx);
+        cx.update(|cx| {
+            rig.store.update(cx, |s, cx| {
+                s.request_for_test(
+                    "test-agent",
+                    7,
+                    "elicitation/create",
+                    json!({
+                        "sessionId": "p",
+                        "message": "Which store should the cache use?",
+                        "requestedSchema": {
+                            "type": "object", "title": "Pick a database",
+                            "properties": { "store": { "type": "string", "title": "Store",
+                                "oneOf": [ { "const": "sqlite", "title": "SQLite" },
+                                           { "const": "redis", "title": "Redis" } ] } },
+                        },
+                    }),
+                    cx,
+                )
+            })
+        });
+        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        let mut vcx = VisualTestContext::from_window(rig.window, cx);
+        let copy = vcx
+            .debug_bounds("request-copy")
+            .expect("the card's Copy button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let expected = rig.store.read_with(cx, |s, _| {
+            crate::store::request_help::request_text(&s.requests[0]).unwrap()
+        });
+        assert_eq!(copied, expected);
+        assert!(
+            copied.contains("Which store should the cache use?"),
+            "{copied}"
+        );
+        assert!(copied.contains("- SQLite\n- Redis\n"), "{copied}");
+    }
+
+    // desktop-input-request-help / Permission cards have no copy action
+    #[gpui_kit::test]
+    fn permission_cards_have_no_copy_action(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+        use gpui_kit::test::TestWindowExt as _;
+
+        let rig = rig(cx);
+        ask(cx, &rig.store, 1, "p");
+        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        let mut vcx = VisualTestContext::from_window(rig.window, cx);
+        assert!(vcx.debug_bounds("request-cards").is_some(), "the card");
+        assert!(vcx.debug_bounds("request-copy").is_none());
+    }
+
     /// An elicitation taller than the window is capped above the composer
     /// and scrolls, so its top (the question) stays inside the window.
     #[gpui_kit::test]

@@ -147,9 +147,6 @@ impl HighlightedLines {
             return div().into_any_element();
         };
         let raw = &self.text[range.clone()];
-        if raw.is_empty() {
-            return div().child(" ").into_any_element();
-        }
         let mut runs = self.runs_of(&range);
         if let (Some(bg), false) = (mark_bg, marks.is_empty()) {
             runs = overlay(runs, marks, bg, raw.len());
@@ -207,12 +204,20 @@ pub(crate) fn runs_within<T: Clone>(
         .collect()
 }
 
-/// `raw`, one line, as text in the colours of `runs`, its tabs expanded.
+/// `raw`, one line, as text in the colours of `runs`, its tabs expanded:
+/// selectable inside a tool card ([`super::selectable`]).
 fn styled(raw: &str, runs: Vec<(Range<usize>, HighlightStyle)>) -> AnyElement {
+    let (text, runs) = expanded(raw, runs);
+    super::selectable::styled(text, runs).into_any_element()
+}
+
+/// `raw` with its tabs expanded, and `runs` moved to the new offsets.
+fn expanded(
+    raw: &str,
+    runs: Vec<(Range<usize>, HighlightStyle)>,
+) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
     if !raw.contains('\t') {
-        return StyledText::new(raw.to_string())
-            .with_highlights(runs)
-            .into_any_element();
+        return (raw.to_string(), runs);
     }
     // Expanding tabs shifts byte offsets: rebuild runs against the new text.
     let mut out = String::with_capacity(raw.len() + 16);
@@ -234,10 +239,9 @@ fn styled(raw: &str, runs: Vec<(Range<usize>, HighlightStyle)>) -> AnyElement {
     let runs = runs
         .into_iter()
         .map(|(r, s)| (map[r.start]..map[r.end], s))
-        .filter(|(r, _)| !r.is_empty());
-    StyledText::new(out)
-        .with_highlights(runs)
-        .into_any_element()
+        .filter(|(r, _)| !r.is_empty())
+        .collect();
+    (out, runs)
 }
 
 /// `runs` (ascending, disjoint) with `bg` set under every part of them that
@@ -437,7 +441,7 @@ fn code_card(
                 })
                 .when(!numbered, |el| el.pl_3())
                 .font_family(mono.clone())
-                .text_size(kit::mono_px_at(scale, 12.))
+                .text_size(kit::mono_px_at(scale, super::session_view::CODE_PX))
                 .children(rows),
         )
         .into_any_element();
@@ -505,7 +509,7 @@ pub fn read_output(
                 if !flat {
                     body = body.child(
                         pad(div())
-                            .text_size(kit::mono_px_at(scale, 12.))
+                            .text_size(kit::mono_px_at(scale, super::session_view::CODE_PX))
                             .font_family(mono.clone())
                             .text_color(p.dim)
                             .truncate()

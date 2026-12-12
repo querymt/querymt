@@ -22,6 +22,7 @@ use crate::session::worktree_reply::{
     WorktreeReply, short_sha, tidy_workspace_error,
 };
 use crate::ui::code::{HighlightedLines, language_for_path, runs_within};
+use crate::ui::selectable;
 
 // ---------------------------------------------------------------- terminal
 
@@ -94,17 +95,11 @@ fn ansi_highlight(style: &AnsiStyle, p: &Palette) -> HighlightStyle {
 
 /// Line `ix` of `text` with its colours and styles.
 pub(super) fn ansi_line(text: &StyledText, ix: usize, p: &Palette) -> AnyElement {
-    let line = text.line(ix);
-    if line.is_empty() {
-        return div().child(" ").into_any_element();
-    }
     let runs = text
         .line_runs(ix)
         .into_iter()
         .map(|(range, style)| (range, ansi_highlight(&style, p)));
-    gpui_kit::StyledText::new(line.to_string())
-        .with_highlights(runs)
-        .into_any_element()
+    selectable::styled(text.line(ix).to_string(), runs).into_any_element()
 }
 
 /// Line `ix` of `text` cut at byte `at` into the part before it and the part
@@ -125,9 +120,7 @@ fn ansi_line_parts(
         let styles = runs_within(&runs, range.clone())
             .into_iter()
             .map(|(r, style)| (r, ansi_highlight(&style, p)));
-        gpui_kit::StyledText::new(line[range].to_string())
-            .with_highlights(styles)
-            .into_any_element()
+        selectable::styled(line[range].to_string(), styles).into_any_element()
     };
     Some((part(0..at), part(at..line.len())))
 }
@@ -171,9 +164,9 @@ fn mono_text(text: impl Into<SharedString>, rc: &RenderCtx) -> Div {
     div()
         .min_w_0()
         .font_family(rc.mono.clone())
-        .text_size(rc.mono_px(12.))
+        .text_size(rc.mono_px(CODE_PX))
         .text_color(rc.p.text)
-        .child(text.into())
+        .child(selectable::text(text))
 }
 
 // ----------------------------------------------------------------- generic
@@ -369,7 +362,7 @@ fn result_block(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             .output()
             .lines()
             .take(cap)
-            .map(|line| div().child(line.to_owned()).into_any_element())
+            .map(|line| selectable::text(line.to_owned()).into_any_element())
             .collect(),
     };
     let gutter = call.failed().then(|| p.danger.opacity(0.55));
@@ -835,18 +828,24 @@ pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderC
                         .gap_1p5()
                         .child(kit::icon(file_icon(&name, false), 12., p.dim))
                         .child(
-                            h_flex()
+                            // The path as one run: the folder quiet, the name bold.
+                            div()
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_hidden()
-                                .child(div().min_w_0().truncate().text_color(p.dim).child(dir))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .font_semibold()
-                                        .text_color(p.text.opacity(0.88))
-                                        .child(name),
-                                ),
+                                .whitespace_nowrap()
+                                .text_color(p.dim)
+                                .child(selectable::styled(
+                                    format!("{dir}{name}"),
+                                    [(
+                                        dir.len()..dir.len() + name.len(),
+                                        HighlightStyle {
+                                            color: Some(p.text.opacity(0.88)),
+                                            font_weight: Some(FontWeight::SEMIBOLD),
+                                            ..HighlightStyle::default()
+                                        },
+                                    )],
+                                )),
                         )
                         .child(div().flex_none().text_color(p.dim).child(format!(
                             "{count} {}",
@@ -1281,7 +1280,13 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
                             .truncate()
                             .pl_0p5()
                             .text_color(if entry.dir { p.muted } else { p.text })
-                            .child(entry.path.clone()),
+                            // A folder's row opens it on a click: only the
+                            // files' names select.
+                            .child(if entry.dir {
+                                entry.path.clone().into_any_element()
+                            } else {
+                                selectable::text(entry.path.clone()).into_any_element()
+                            }),
                     )
                     .when(entry.dir, |el| {
                         let weak = rc.weak.clone();
@@ -1315,7 +1320,7 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
             .max()
             .unwrap_or(0)
             .clamp(8, 40);
-        let char_w = f32::from(rc.mono_px(12.)) * 0.62;
+        let char_w = f32::from(rc.mono_px(CODE_PX)) * 0.62;
         let cell_w = px(char_w * widest as f32 + f32::from(rc.mono_px(13.)) + 18.);
         let mut ix = 0;
         for group in &groups {
@@ -1345,7 +1350,7 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
                                 .min_w_0()
                                 .truncate()
                                 .text_color(p.text)
-                                .child(name.clone()),
+                                .child(selectable::text(name.clone())),
                         )
                         .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx)),
                 );
@@ -1362,7 +1367,7 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
                                 .gap_1p5()
                                 .text_color(p.dim)
                                 .child(kit::icon(IconName::Folder, 13., p.dim))
-                                .child(format!("{}/", group.dir))
+                                .child(selectable::text(format!("{}/", group.dir)))
                                 .child(
                                     div()
                                         .text_xs()
@@ -1395,7 +1400,7 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
         empty_state(IconName::FolderSearch, "No files found", rc).into_any_element()
     } else {
         flat_frame(p, &rc.mono, rc.mono_scale)
-            .text_size(rc.mono_px(12.))
+            .text_size(rc.mono_px(CODE_PX))
             .child(list)
             .into_any_element()
     };
@@ -1740,7 +1745,7 @@ pub(super) fn shell_preview(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElemen
 fn file_row(path: &str, rc: &RenderCtx) -> Div {
     h_flex()
         .gap_1p5()
-        .text_size(rc.mono_px(12.))
+        .text_size(rc.mono_px(CODE_PX))
         .font_family(rc.mono.clone())
         .child(kit::icon(file_icon(path, false), 13., rc.p.dim))
         .child(
@@ -1748,7 +1753,7 @@ fn file_row(path: &str, rc: &RenderCtx) -> Div {
                 .min_w_0()
                 .truncate()
                 .text_color(rc.p.text)
-                .child(path.to_owned()),
+                .child(selectable::text(path.to_owned())),
         )
 }
 
@@ -1792,7 +1797,7 @@ fn change_row(c: &ChangedPath, rc: &RenderCtx) -> Div {
     let (mark, tone) = kit::change_mark(&c.kind, p);
     h_flex()
         .gap_1p5()
-        .text_size(rc.mono_px(12.))
+        .text_size(rc.mono_px(CODE_PX))
         .font_family(rc.mono.clone())
         .child(kit::icon(file_icon(&c.path, false), 13., p.dim))
         .child(
@@ -1806,15 +1811,20 @@ fn change_row(c: &ChangedPath, rc: &RenderCtx) -> Div {
                             .min_w_0()
                             .truncate()
                             .text_color(p.dim)
-                            .child(dir.to_owned()),
+                            .child(selectable::text(dir.to_owned())),
                     )
                 })
-                .child(div().flex_none().text_color(p.text).child(name.to_owned())),
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(p.text)
+                        .child(selectable::text(name.to_owned())),
+                ),
         )
         .child(
             div()
                 .flex_none()
-                .w(rc.mono_px(12.))
+                .w(rc.mono_px(CODE_PX))
                 .font_semibold()
                 .text_color(tone)
                 .child(mark),
@@ -1960,8 +1970,8 @@ fn workspaces_table(all: &[Workspace], rc: &RenderCtx) -> AnyElement {
         let owner = w.owner_session_id.clone();
         TableRow::new()
             .child(TableCell::new().child(mono_text(w.branch.clone(), rc)))
-            .child(TableCell::new().child(w.lifecycle.clone()))
-            .child(TableCell::new().child(w.project.clone()))
+            .child(TableCell::new().child(selectable::text(w.lifecycle.clone())))
+            .child(TableCell::new().child(selectable::text(w.project.clone())))
             .child(TableCell::new().child(match owner {
                 Some(id) => {
                     let tip = id.clone();
@@ -2182,9 +2192,9 @@ fn summary_card(rows: &[crate::session::worktree_reply::SummaryRow], rc: &Render
                 .map(|row| {
                     let value = match &row.value {
                         SummaryValue::Text(t) => div()
-                            .text_size(rc.mono_px(12.))
+                            .text_size(rc.mono_px(CODE_PX))
                             .text_color(rc.p.text)
-                            .child(t.clone())
+                            .child(selectable::text(t.clone()))
                             .into_any_element(),
                         SummaryValue::Code(t) => mono_text(t.clone(), rc).into_any_element(),
                         SummaryValue::List(items) => v_flex()
@@ -2252,7 +2262,12 @@ pub(super) fn accept_card(call: &ToolCall, view: &AcceptView, rc: &RenderCtx) ->
             .child(outcome_icon(IconName::TriangleAlert, p.running))
             .child(said("Refused", p.running))
             .child(mono_text(code.clone(), rc).text_color(p.dim))
-            .child(div().min_w_0().text_color(p.text).child(message.clone())),
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(p.text)
+                    .child(selectable::text(message.clone())),
+            ),
     };
     // The worktree's fate ends the outcome line; a failed step's reason
     // follows it as a note.
@@ -2475,7 +2490,12 @@ pub(super) fn question_card(call: &ToolCall, rc: &RenderCtx) -> Div {
                             .child(q.header.to_uppercase()),
                     )
                 })
-                .child(div().text_sm().text_color(p.text).child(q.text.clone()))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.text)
+                        .child(selectable::text(q.text.clone())),
+                )
                 .child(
                     v_flex()
                         .pt_1()
@@ -2568,14 +2588,14 @@ fn answer_row(
                                     FontWeight::NORMAL
                                 })
                                 .text_color(p.text)
-                                .child(label),
+                                .child(selectable::text(label)),
                         )
                         .when(typed, |el| {
                             el.child(div().text_xs().text_color(p.dim).child("typed"))
                         }),
                 )
                 .when_some(description, |el, d| {
-                    el.child(div().text_xs().text_color(p.dim).child(d))
+                    el.child(div().text_xs().text_color(p.dim).child(selectable::text(d)))
                 }),
         )
 }

@@ -31,6 +31,79 @@ use crate::session::result_view::ResultView;
 use crate::store::DiffLayout;
 use crate::theme::Palette;
 
+/// The rem the viewer is laid out with, whatever the interface size is. The
+/// kit sizes its code from the window's rem (`rem * mono_font_size / 16`), so
+/// at the default rem of 16 the code is exactly the Code size, as in every
+/// other tool card; at another interface size the diff would grow or shrink
+/// with it. Code follows the code size only (see Typography in
+/// `knowledge/ui.md`), so the viewer, and the arithmetic that fits a card to
+/// it, use this rem.
+pub(super) const DIFF_REM: f32 = 16.;
+
+/// `child` laid out, prepared and painted with the rem [`DIFF_REM`].
+pub(super) struct PinRem {
+    child: AnyElement,
+}
+
+impl PinRem {
+    pub(super) fn new(child: impl IntoElement) -> Self {
+        Self {
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl Element for PinRem {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout = window.with_rem_size(Some(px(DIFF_REM)), |window| {
+            self.child.request_layout(window, cx)
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(Some(px(DIFF_REM)), |window| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(Some(px(DIFF_REM)), |window| self.child.paint(window, cx));
+    }
+}
+
 /// A file with more changed lines than this is shown without syntax colours.
 pub(super) const MAX_HIGHLIGHT_LINES: usize = 5000;
 /// Longest line, in bytes, given syntax colours or word emphasis.
@@ -60,12 +133,25 @@ pub(super) struct SectionRows {
 }
 
 /// One row of the kit's side-by-side alignment.
-#[derive(Clone, Copy)]
 struct Pair {
     changed: bool,
-    original: bool,
-    modified: bool,
+    original: Option<String>,
+    modified: Option<String>,
 }
+
+/// The text of one row of a file as the viewer lays it out, tabs expanded:
+/// one per line pair. A changed pair is a row per side in the unified
+/// layout, and one row of two columns in the split layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WrapRow {
+    pub(super) changed: bool,
+    pub(super) original: Option<SharedString>,
+    pub(super) modified: Option<SharedString>,
+}
+
+/// Files whose patch text is longer than this keep no row texts: wrapping
+/// their lines is not measured, so a wrapped card takes its whole block.
+const WRAP_TEXT_LIMIT: usize = 200_000;
 
 /// The rows the kit lays out for the single-file patch `text`, following its
 /// projection (gpui-component 0.12 `diff/parser.rs` pairing, `diff/state.rs`
@@ -74,16 +160,37 @@ struct Pair {
 /// [`CONTEXT_LINES`] from a change fold into one row per run, unless the run
 /// is shorter than [`MIN_COLLAPSED_LINES`]. With `fold` off (a viewer of
 /// snippets only, see [`Parsed::fold`]) nothing folds.
+#[cfg(test)]
 pub(super) fn section_rows(text: &str, fold: bool) -> SectionRows {
-    fn flush(pairs: &mut Vec<Pair>, del: &mut usize, add: &mut usize) {
-        pairs.extend((0..(*del).max(*add)).map(|i| Pair {
-            changed: true,
-            original: i < *del,
-            modified: i < *add,
-        }));
-        (*del, *add) = (0, 0);
+    section_layout(text, fold, false).0
+}
+
+/// [`section_rows`], and with `keep` the text of every row shown.
+pub(super) fn section_layout(text: &str, fold: bool, keep: bool) -> (SectionRows, Vec<WrapRow>) {
+    fn flush(pairs: &mut Vec<Pair>, del: &mut Vec<String>, add: &mut Vec<String>) {
+        let (mut del, mut add) = (
+            std::mem::take(del).into_iter(),
+            std::mem::take(add).into_iter(),
+        );
+        loop {
+            let (original, modified) = (del.next(), add.next());
+            if original.is_none() && modified.is_none() {
+                break;
+            }
+            pairs.push(Pair {
+                changed: true,
+                original,
+                modified,
+            });
+        }
     }
-    fn count(pairs: &[Pair], fold: bool, rows: &mut SectionRows) {
+    fn count(
+        pairs: &[Pair],
+        fold: bool,
+        keep: bool,
+        rows: &mut SectionRows,
+        texts: &mut Vec<WrapRow>,
+    ) {
         let n = pairs.len();
         let mut visible = vec![!fold; n];
         let mut i = 0;
@@ -122,25 +229,36 @@ pub(super) fn section_rows(text: &str, fold: bool) -> SectionRows {
                 rows.bars += 1;
                 continue;
             }
-            let pair = pairs[i];
+            let pair = &pairs[i];
             rows.split += 1;
             rows.unified += if pair.changed {
-                usize::from(pair.original) + usize::from(pair.modified)
+                usize::from(pair.original.is_some()) + usize::from(pair.modified.is_some())
             } else {
                 1
             };
+            if keep {
+                let text = |t: &Option<String>| t.as_deref().map(|t| expand_tabs(t).into());
+                texts.push(WrapRow {
+                    changed: pair.changed,
+                    original: text(&pair.original),
+                    modified: text(&pair.modified),
+                });
+            }
             i += 1;
         }
     }
 
     let mut rows = SectionRows::default();
+    let mut texts = Vec::new();
     let mut hunk: Option<Vec<Pair>> = None;
-    let (mut del, mut add) = (0, 0);
+    let (mut del, mut add): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    // The text of a line without its `+`, `-` or space.
+    let body = |line: &str| line.get(1..).unwrap_or_default().to_owned();
     for line in text.lines() {
         if line.starts_with("@@") {
             if let Some(mut pairs) = hunk.take() {
                 flush(&mut pairs, &mut del, &mut add);
-                count(&pairs, fold, &mut rows);
+                count(&pairs, fold, keep, &mut rows, &mut texts);
             }
             hunk = Some(Vec::new());
             rows.bars += 1;
@@ -151,27 +269,28 @@ pub(super) fn section_rows(text: &str, fold: bool) -> SectionRows {
             continue;
         };
         match line.as_bytes().first() {
-            Some(b'+') => add += 1,
-            Some(b'-') => del += 1,
+            Some(b'+') => add.push(if keep { body(line) } else { String::new() }),
+            Some(b'-') => del.push(if keep { body(line) } else { String::new() }),
             // "\ No newline at end of file"
             Some(b'\\') => {}
             // A context line, also one whose space an editor stripped.
             _ => {
                 flush(pairs, &mut del, &mut add);
+                let text = if keep { body(line) } else { String::new() };
                 pairs.push(Pair {
                     changed: false,
-                    original: true,
-                    modified: true,
+                    original: Some(text.clone()),
+                    modified: Some(text),
                 });
             }
         }
     }
     if let Some(mut pairs) = hunk.take() {
         flush(&mut pairs, &mut del, &mut add);
-        count(&pairs, fold, &mut rows);
+        count(&pairs, fold, keep, &mut rows, &mut texts);
     }
     rows.notice = rows.unified == 0;
-    rows
+    (rows, texts)
 }
 
 /// What a file header shows, by the section's key.
@@ -222,6 +341,12 @@ pub(super) struct DiffView {
     pub(super) plain: Vec<SharedString>,
     /// The rows each file lays out, by key: an edit card is fitted to them.
     rows: Rc<HashMap<SharedString, SectionRows>>,
+    /// The text of the rows of each file, to count the rows its lines take
+    /// when they wrap. A file without an entry is too large to measure.
+    texts: Rc<HashMap<SharedString, Vec<WrapRow>>>,
+    /// The code rows each file takes with its lines wrapped, as last
+    /// measured for [`WrapKey`].
+    wrapped: Rc<RefCell<Option<WrappedRows>>>,
     /// The lines whose width decides whether an edit card scrolls sideways.
     wide: Rc<WideLines>,
     /// The edit card's width as last laid out; zero before.
@@ -247,6 +372,57 @@ struct WideLines {
 
 /// A code font: the rem and font size (as bits) and the family.
 type FontKey = (u32, u32, SharedString);
+
+/// What the wrapped rows of a card depend on: the width the text wraps at and
+/// the code font (as bits and family), and the layout.
+type WrapKey = (u32, u32, SharedString, bool);
+
+/// The code rows each file takes wrapped, by file, as measured for a key.
+type WrappedRows = (WrapKey, HashMap<SharedString, usize>);
+
+/// The rows `row` takes, `lines` giving the lines of one text.
+fn row_count(row: &WrapRow, split: bool, lines: impl Fn(&str) -> usize) -> usize {
+    let side = |t: &Option<SharedString>| t.as_deref().map_or(0, &lines);
+    if !row.changed {
+        // An unchanged line is one text on both sides.
+        return side(&row.modified).max(1);
+    }
+    if split {
+        side(&row.original).max(side(&row.modified)).max(1)
+    } else {
+        side(&row.original) + side(&row.modified)
+    }
+}
+
+/// The lines `text` takes when it wraps at `width`, in the code font.
+fn wrapped_lines(
+    text: &str,
+    font: &Font,
+    font_size: Pixels,
+    width: Pixels,
+    window: &Window,
+) -> usize {
+    if text.is_empty() {
+        return 1;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_text(text.to_owned().into(), font_size, &[run], Some(width), None)
+        .map_or(1, |lines| {
+            lines
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum()
+        })
+}
 
 impl WideLines {
     fn of(files: &[DiffFile]) -> Self {
@@ -365,6 +541,7 @@ fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
     let mut headers = HashMap::new();
     let mut plain = Vec::new();
     let mut rows = HashMap::new();
+    let mut texts = HashMap::new();
     for file in &patch.files {
         let language = if file.added + file.removed > MAX_HIGHLIGHT_LINES {
             None
@@ -394,7 +571,12 @@ fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
                 if language.is_none() {
                     plain.push(key.clone());
                 }
-                rows.insert(key.clone(), section_rows(&section.text, fold));
+                let keep = section.text.len() <= WRAP_TEXT_LIMIT;
+                let (section_rows, section_texts) = section_layout(&section.text, fold, keep);
+                rows.insert(key.clone(), section_rows);
+                if keep {
+                    texts.insert(key.clone(), section_texts);
+                }
                 headers.insert(
                     key,
                     HeaderInfo {
@@ -413,6 +595,7 @@ fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
         headers,
         plain,
         rows,
+        texts,
         fold,
     }
 }
@@ -426,6 +609,8 @@ struct Parsed {
     headers: HashMap<SharedString, HeaderInfo>,
     plain: Vec<SharedString>,
     rows: HashMap<SharedString, SectionRows>,
+    /// The text of the rows of each file (see [`WRAP_TEXT_LIMIT`]).
+    texts: HashMap<SharedString, Vec<WrapRow>>,
 }
 
 impl DiffView {
@@ -443,6 +628,7 @@ impl DiffView {
             headers,
             plain,
             rows,
+            texts,
             fold,
         } = parse(patch, cwd);
         let headers_len = files.len();
@@ -473,6 +659,8 @@ impl DiffView {
             removed: patch.removed(),
             plain,
             rows: Rc::new(rows),
+            texts: Rc::new(texts),
+            wrapped: Rc::default(),
             wide: Rc::new(wide),
             card_width: Rc::default(),
             top: Rc::default(),
@@ -535,8 +723,8 @@ impl DiffView {
     /// only; lines a reader reveals from a fold scroll inside this height.
     /// When the lines scroll sideways, the kit's horizontal scrollbar lies
     /// over the bottom of the viewer: the height leaves room for it.
-    pub(super) fn card_height(&self, window: &Window, cx: &App) -> Pixels {
-        let (rem, scale) = (window.rem_size(), window.scale_factor());
+    pub(super) fn card_height(&self, wrap: bool, window: &Window, cx: &App) -> Pixels {
+        let (rem, scale) = (px(DIFF_REM), window.scale_factor());
         let device = |h: Pixels| px((f32::from(h) * scale).round() / scale);
         let mono = Theme::global(cx).mono_font_size;
         let row = device(rem * (f32::from(mono) / 16.) * 1.6);
@@ -559,13 +747,82 @@ impl DiffView {
                 height += notice;
                 continue;
             }
-            let code = if split { rows.split } else { rows.unified };
+            let code = if !wrap {
+                if split { rows.split } else { rows.unified }
+            } else if let Some(code) = self.wrapped_rows(file.path(), split, window, cx) {
+                code
+            } else {
+                // Lines this file wraps were not measured: take it all, up
+                // to the block the card is capped at.
+                return px(1.0e6);
+            };
             height += bar * rows.bars as f32 + row * code as f32;
         }
-        if self.scrolls_sideways(rem, split, window, cx) {
+        // Wrapped lines have no sideways scrollbar.
+        if !wrap && self.scrolls_sideways(rem, split, window, cx) {
             height += Scrollbar::width();
         }
         height
+    }
+
+    /// The code rows `path` takes with its lines wrapped to the card's width:
+    /// a row is as many as its text has lines, and in the split layout a pair
+    /// is as many as its taller side. `None` while the card has no width yet
+    /// and for a file whose rows were not kept.
+    fn wrapped_rows(
+        &self,
+        path: &SharedString,
+        split: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<usize> {
+        let card = self.card_width.get();
+        let texts = self.texts.get(path)?;
+        let theme = Theme::global(cx);
+        let (rem, font_size) = (
+            px(DIFF_REM),
+            px(DIFF_REM) * (f32::from(theme.mono_font_size) / 16.),
+        );
+        // The kit's own widths (`diff/mod.rs` `code_width`): a gutter per
+        // side and `2 rem` of padding, in each column for split.
+        let gutter = font_size * 0.7 * self.wide.digits as f32 + rem;
+        let text = if split {
+            card / 2. - gutter - rem * 2.
+        } else {
+            card - gutter * 2. - rem * 2.
+        };
+        if card <= px(0.) || text <= px(1.) {
+            // No layout yet: a row each, until the card is measured.
+            return Some(texts.iter().map(|r| row_count(r, split, |_| 1)).sum());
+        }
+        let key: WrapKey = (
+            f32::from(text).to_bits(),
+            f32::from(font_size).to_bits(),
+            theme.mono_font_family.clone(),
+            split,
+        );
+        let mut cache = self.wrapped.borrow_mut();
+        if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+            *cache = Some((key, HashMap::new()));
+        }
+        let (_, files) = cache.as_mut()?;
+        if let Some(rows) = files.get(path) {
+            return Some(*rows);
+        }
+        let font = Font {
+            family: theme.mono_font_family.clone(),
+            ..Default::default()
+        };
+        let rows = texts
+            .iter()
+            .map(|r| {
+                row_count(r, split, |t| {
+                    wrapped_lines(t, &font, font_size, text, window)
+                })
+            })
+            .sum();
+        files.insert(path.clone(), rows);
+        Some(rows)
     }
 
     /// The file at the top of the viewer as of the last frame, by key.
@@ -589,10 +846,13 @@ impl DiffView {
             headers,
             plain,
             rows,
+            texts,
             fold,
         } = parse(patch, cwd);
         self.sections = files.len();
         self.rows = Rc::new(rows);
+        self.texts = Rc::new(texts);
+        self.wrapped = Rc::default();
         self.wide = Rc::new(WideLines::of(&files));
         // `set_files` resets the viewport; a file no longer present is not
         // scrolled to.
@@ -651,12 +911,16 @@ impl DiffView {
     /// The viewer element. `card`: inside an attached tool card, which paints
     /// the fill (design D7), so the viewer paints none and has no frame, and
     /// its headers scroll with the lines instead of pinning over them.
+    ///
+    /// `wrap`: long lines wrap to the viewer's width (the kit's soft wrap)
+    /// instead of scrolling sideways.
     pub(super) fn element(
         &self,
         p: &Palette,
         mono: SharedString,
         mono_size: Pixels,
         card: bool,
+        wrap: bool,
     ) -> Diff {
         let headers = self.headers.clone();
         let (p, state) = (*p, self.state.clone());
@@ -668,6 +932,7 @@ impl DiffView {
         diff
             // A card's tool row names a single file already.
             .header_visible(self.headers_visible(card))
+            .soft_wrap(wrap)
             .hunk_separator(DiffHunkSeparator::Metadata)
             .change_indicator(DiffChangeIndicator::Bars)
             .sticky_header(!card)
@@ -917,6 +1182,55 @@ mod tests {
                 notice: false,
             }
         );
+    }
+
+    // The text of every row shown is kept, to count what wrapping adds.
+    #[test]
+    fn row_texts_follow_the_rows() {
+        let patch = patch_text(Some("a\nb\n\tc\n"), "a\nB\n\tc\n");
+        let (rows, texts) = super::section_layout(&patch, true, true);
+        assert_eq!(texts.len(), rows.split);
+        let row = |changed, original: Option<&str>, modified: Option<&str>| super::WrapRow {
+            changed,
+            original: original.map(Into::into),
+            modified: modified.map(Into::into),
+        };
+        assert_eq!(
+            texts,
+            vec![
+                row(false, Some("a"), Some("a")),
+                row(true, Some("b"), Some("B")),
+                // Tabs expand to 4-column stops, as the kit lays them out.
+                row(false, Some("    c"), Some("    c")),
+            ]
+        );
+        // Nothing is kept unless asked.
+        assert!(super::section_layout(&patch, true, false).1.is_empty());
+    }
+
+    // A changed pair is a row per side in unified and the taller side in
+    // split; an unchanged line is one row.
+    #[test]
+    fn wrapped_rows_of_a_pair() {
+        let row = |changed, original: Option<&str>, modified: Option<&str>| super::WrapRow {
+            changed,
+            original: original.map(Into::into),
+            modified: modified.map(Into::into),
+        };
+        let by_len = |t: &str| t.len().div_ceil(10).max(1);
+        let pair = row(true, Some(&"x".repeat(25)), Some(&"y".repeat(35)));
+        assert_eq!(super::row_count(&pair, false, by_len), 3 + 4);
+        assert_eq!(super::row_count(&pair, true, by_len), 4);
+        let same = row(false, Some(&"z".repeat(25)), Some(&"z".repeat(25)));
+        assert_eq!(super::row_count(&same, false, by_len), 3);
+        assert_eq!(super::row_count(&same, true, by_len), 3);
+        // An added line has nothing on its original side.
+        let added = row(true, None, Some(&"y".repeat(35)));
+        assert_eq!(super::row_count(&added, false, by_len), 4);
+        assert_eq!(super::row_count(&added, true, by_len), 4);
+        // A blank line is a row.
+        let blank = row(false, Some(""), Some(""));
+        assert_eq!(super::row_count(&blank, false, by_len), 1);
     }
 
     // Unchanged lines beyond the context fold into one row per run.
