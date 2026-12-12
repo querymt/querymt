@@ -425,17 +425,26 @@ pub fn apply(crate_dir: &Path, plan: &Plan, indexes: &[&Index]) -> Result<Vec<Pa
                 rendered.join("\n\n") + "\n"
             }
         };
+        // One `super::` per level below the split file, so that a module
+        // `store/types/agent` sees `store` and not just `store::types`.
+        let depth = module
+            .path
+            .strip_prefix(&format!("{parent_module}/"))
+            .unwrap_or(&module.path)
+            .split('/')
+            .count();
+        let glob = format!("use {}*;", "super::".repeat(depth));
         let content = if target.exists() {
             let old = std::fs::read_to_string(&target)?;
             let mut out = old.clone();
-            if !old.contains("use super::*;") {
-                out = insert_glob_import(&old);
+            if !old.contains(&glob) {
+                out = insert_glob_import(&old, &glob);
             }
             format!("{}\n\n{body}", out.trim_end())
         } else if self_bodies.contains_key(&mi) {
             body
         } else {
-            format!("use super::*;\n\n{body}")
+            format!("{glob}\n\n{body}")
         };
         std::fs::write(&target, content)?;
         written.push(target.strip_prefix(crate_dir)?.to_path_buf());
@@ -460,7 +469,7 @@ pub fn apply(crate_dir: &Path, plan: &Plan, indexes: &[&Index]) -> Result<Vec<Pa
     Ok(written)
 }
 
-fn insert_glob_import(old: &str) -> String {
+fn insert_glob_import(old: &str, glob: &str) -> String {
     let mut head = 0;
     for line in old.split_inclusive('\n') {
         if line.starts_with("//!") || line.starts_with("#![") {
@@ -469,7 +478,7 @@ fn insert_glob_import(old: &str) -> String {
             break;
         }
     }
-    format!("{}use super::*;\n{}", &old[..head], &old[head..])
+    format!("{}{glob}\n{}", &old[..head], &old[head..])
 }
 
 /// Removal of a node with its indentation and line break.
@@ -632,6 +641,25 @@ mod tests {
         )
         .unwrap();
         assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn a_nested_module_sees_the_split_file_not_its_parent() {
+        let fx = Fixture::new(
+            "nested",
+            "const BASE: u8 = 1;\n\n#[derive(Debug)]\nstruct Item;\n\nfn double() -> u8 {\n    BASE * 2\n}\n\nfn main() {\n    println!(\"{} {:?}\", double(), Item);\n}\n",
+        );
+        let (_, idx) = fx.index("before");
+        let version = index::tool_version(&idx).unwrap();
+        let plan = plan(&version, &[("a/b", &["double()."]), ("a/c", &["Item#"])]);
+        run_move(&fx.env(), &plan, &[&idx], &[None]).unwrap();
+
+        // `a/b` is two levels below `main.rs`: one `super::` per level.
+        assert!(fx.read("src/a/b.rs").starts_with("use super::super::*;"));
+        // `a/c` uses nothing of `main.rs`, so the unused glob is dropped again.
+        assert!(!fx.read("src/a/c.rs").contains("use super::"));
+        assert!(fx.read("src/a.rs").contains("mod b;"));
+        fx.cargo_check_ok();
     }
 
     #[test]
