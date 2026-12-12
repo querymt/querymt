@@ -339,47 +339,6 @@ impl ToolResult {
     }
 }
 
-/// Describes why execution is waiting.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WaitReason {
-    Delegation,
-}
-
-/// Condition describing when execution should resume.
-#[derive(Debug, Clone)]
-pub struct WaitCondition {
-    pub reason: WaitReason,
-    pub correlation_ids: Vec<String>,
-}
-
-impl WaitCondition {
-    pub fn delegation(id: String) -> Self {
-        Self {
-            reason: WaitReason::Delegation,
-            correlation_ids: vec![id],
-        }
-    }
-
-    pub fn merge(mut conditions: Vec<WaitCondition>) -> Option<Self> {
-        let mut reason: Option<WaitReason> = None;
-        let mut correlation_ids = Vec::new();
-
-        for condition in conditions.drain(..) {
-            if reason.is_none() {
-                reason = Some(condition.reason.clone());
-            }
-            if reason.as_ref() == Some(&condition.reason) {
-                correlation_ids.extend(condition.correlation_ids);
-            }
-        }
-
-        reason.map(|reason| Self {
-            reason,
-            correlation_ids,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -545,7 +545,6 @@ fn inherit_runtime(
     ctx: &MemberContext,
 ) -> anyhow::Result<AgentConfigBuilder> {
     let params = &ctx.params;
-    let settings = &ctx.settings;
     b = b.with_snapshot_policy(params.snapshot_policy);
     if params.snapshot_policy != SnapshotPolicy::None {
         b = b.with_snapshot_backend(Arc::new(GitSnapshotBackend::new()));
@@ -553,7 +552,6 @@ fn inherit_runtime(
     b = b
         .with_agent_mode(spec.mode)
         .with_snapshot_from_execution(&spec.execution)
-        .with_delegation_wait_policy(settings.wait_policy.clone())
         .with_permissions(spec.permissions.clone());
     apply_middleware_from_config(&mut b, &spec.middleware)?;
     if let Some(service) = params.workspace_service.clone() {

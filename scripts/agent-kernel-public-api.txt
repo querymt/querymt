@@ -24,7 +24,6 @@ agent/agent_config.rs: field struct AgentConfig::compaction
 agent/agent_config.rs: field struct AgentConfig::default_mode
 agent/agent_config.rs: field struct AgentConfig::default_reasoning_effort
 agent/agent_config.rs: field struct AgentConfig::delegate_model_overrides
-agent/agent_config.rs: field struct AgentConfig::delegation_wait_policy
 agent/agent_config.rs: field struct AgentConfig::event_sink
 agent/agent_config.rs: field struct AgentConfig::execution_policy
 agent/agent_config.rs: field struct AgentConfig::execution_timeout_secs
@@ -120,7 +119,6 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_confi
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_enabled
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_management
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_delegate_model_overrides
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_delegation_wait_policy
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_denied_tools
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_event_fanout
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_policy
@@ -293,8 +291,7 @@ agent/execution/turn.rs: field Turn::run_objective
 agent/execution/turn.rs: field Turn::snapshot
 agent/execution/turn.rs: field Turn::state
 agent/execution/turn.rs: field Turn::stats
-agent/execution/turn.rs: field Turn::suspended_delegations
-agent/execution/turn.rs: field Turn::suspended_recovery
+agent/execution/turn.rs: field Turn::waits
 agent/execution/turn.rs: field TurnEnv::cancellation_token
 agent/execution/turn.rs: field TurnEnv::cycle_accounting
 agent/execution/turn.rs: field TurnEnv::event_sink
@@ -1708,7 +1705,6 @@ middleware/mod.rs: use parallel_edit_guard::{ParallelEditGuard, ParallelEditGuar
 middleware/mod.rs: use presets::MiddlewarePresets
 middleware/mod.rs: use querymt_agent_services::model_info::{CapabilityError, ModelInfoSource}
 middleware/mod.rs: use state::{
-middleware/state.rs: enum WaitReason
 middleware/state.rs: field struct AgentStats::budget_cost_usd
 middleware/state.rs: field struct AgentStats::cache_read_cost_usd
 middleware/state.rs: field struct AgentStats::cache_read_tokens
@@ -1756,8 +1752,6 @@ middleware/state.rs: field struct ToolResult::snapshot_part
 middleware/state.rs: field struct ToolResult::tool_arguments
 middleware/state.rs: field struct ToolResult::tool_name
 middleware/state.rs: field struct ToolResult::tool_source
-middleware/state.rs: field struct WaitCondition::correlation_ids
-middleware/state.rs: field struct WaitCondition::reason
 middleware/state.rs: fn apply_usage_to_stats
 middleware/state.rs: fn calculate_context_tokens
 middleware/state.rs: fn first_known_window
@@ -1778,8 +1772,6 @@ middleware/state.rs: fn impl ToolResult::text_content
 middleware/state.rs: fn impl ToolResult::with_execution
 middleware/state.rs: fn impl ToolResult::with_hook_contexts
 middleware/state.rs: fn impl ToolResult::with_snapshot
-middleware/state.rs: fn impl WaitCondition::delegation
-middleware/state.rs: fn impl WaitCondition::merge
 middleware/state.rs: struct AgentStats
 middleware/state.rs: struct LlmResponse
 middleware/state.rs: struct ModelProfile
@@ -1788,7 +1780,6 @@ middleware/state.rs: struct PreparedModelRequest
 middleware/state.rs: struct ToolCall
 middleware/state.rs: struct ToolFunction
 middleware/state.rs: struct ToolResult
-middleware/state.rs: struct WaitCondition
 send_agent.rs: fn trait SendAgent::as_any
 send_agent.rs: fn trait SendAgent::authenticate
 send_agent.rs: fn trait SendAgent::available_slash_commands

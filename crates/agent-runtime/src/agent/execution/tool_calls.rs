@@ -7,6 +7,7 @@ use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::SnapshotPolicy;
 use crate::agent::execution::Stage;
 use crate::agent::execution::TurnError;
+use crate::agent::execution::after_call::TurnAfterCall;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::agent::snapshots::{SnapshotState, snapshot_metadata};
 use crate::agent::utils::genai;
@@ -16,7 +17,7 @@ use crate::extension::hook_stages::{
     PermissionRequestDecision, PostToolUseRequest, PreToolUseRequest,
 };
 use crate::middleware::ToolCall as MiddlewareToolCall;
-use crate::middleware::{ToolResult, WaitCondition};
+use crate::middleware::ToolResult;
 use crate::session::domain::TaskStatus;
 use crate::tools::Tool;
 use crate::tools::args::{Repair, normalize_arguments};
@@ -25,7 +26,7 @@ use querymt::chat::ChatRole;
 use querymt::mcp::adapter::McpToolAdapter;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
-use querymt_agent_services::control::delegation_stages::{PreDelegationRequest, UpdatedDelegation};
+use querymt_agent_services::tools::{AfterCallError, WaitTicket};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1952,10 +1953,11 @@ impl Drop for PendingPermissionGuard {
     }
 }
 
-/// Record side effects of a tool execution (artifacts, delegations).
+/// Record side effects of a tool execution (artifacts, delegations): the tool
+/// that made the call is asked ([`Tool::after_call`]).
 ///
-/// Returns a wait condition if the tool initiated an action that requires waiting
-/// (e.g., delegation).
+/// Returns a ticket if the tool started something that the turn waits for
+/// (e.g., a delegation).
 #[instrument(
     name = "agent.tool.side_effects",
     level = "debug",
@@ -1970,277 +1972,27 @@ pub(super) async fn record_tool_side_effects(
     config: &AgentConfig,
     result: &mut ToolResult,
     env: &TurnEnv,
-    turn: &Turn,
-    batch_id: Option<&str>,
-) -> Result<Option<WaitCondition>, anyhow::Error> {
+    turn: &mut Turn,
+    batch_id: &str,
+) -> Result<Option<WaitTicket>, anyhow::Error> {
     if result.execution_is_error {
         return Ok(None);
     }
-
-    let Some(tool_name) = result.tool_name.as_ref() else {
+    let Some(tool) = result
+        .tool_name
+        .as_deref()
+        .and_then(|name| env.tool_set().find(name))
+    else {
         return Ok(None);
     };
-
-    if tool_name == "write_file" || tool_name == "apply_patch" {
-        let args: serde_json::Value =
-            serde_json::from_str(result.tool_arguments.as_deref().unwrap_or("{}"))
-                .unwrap_or_default();
-        let path = args
-            .get("path")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-
-        if let Ok(artifact) = turn
-            .state
-            .record_artifact(
-                "file".to_string(),
-                None,
-                path.clone(),
-                Some(format!("Produced by {}", tool_name)),
-            )
-            .await
-        {
-            config.emit_event(
-                &env.session_id,
-                AgentEventKind::ArtifactRecorded { artifact },
-            );
-        }
-    }
-
-    if tool_name == "delegate" {
-        if !env.allows_tool(tool_name) {
-            return Err(crate::error::AgentError::MeshAccessDenied.into());
-        }
-        let args: serde_json::Value =
-            serde_json::from_str(result.tool_arguments.as_deref().unwrap_or("{}"))
-                .unwrap_or_default();
-        let target_agent_id = args
-            .get("target_agent_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
-        let objective = args
-            .get("objective")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
-        let context_val = args
-            .get("context")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let constraints = args
-            .get("constraints")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let expected_output = args
-            .get("expected_output")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let isolation = args
-            .get("isolation")
-            .and_then(|v| v.as_str())
-            .map(|s| s.parse::<crate::worktree::DelegationIsolation>())
-            .transpose()
-            .unwrap_or_default()
-            .unwrap_or_default();
-        // Read-only for hooks: a hook may block a handoff but never redirect
-        // the delegate into another worktree.
-        let handoff_from = args
-            .get("handoff_from")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned);
-        if handoff_from.is_some() && env.policy().restricted {
-            result.content = vec![querymt::chat::ToolResultPart::Text {
-                text: "Delegation blocked: handoff_from is not available in a restricted mesh turn, which always runs delegates in the shared checkout.".to_string(),
-            }];
-            result.is_error = false;
-            return Ok(None);
-        }
-
-        env.require_turn_authority().await?;
-        let pre_hook = config
-            .raise(PreDelegationRequest {
-                session_id: env.session_id.clone(),
-                turn_id: env.turn_id().to_string(),
-                cwd: env.cwd().map(|path| path.to_path_buf()),
-                model: env
-                    .llm_config()
-                    .map(|cfg| cfg.model.clone())
-                    .unwrap_or_default(),
-                permission_mode: env.permission_mode().to_string(),
-                tool_use_id: result.call_id.clone(),
-                target_agent_id: target_agent_id.clone(),
-                objective: objective.clone(),
-                context: context_val.clone(),
-                constraints: constraints.clone(),
-                expected_output: expected_output.clone(),
-                isolation,
-                handoff_from: handoff_from.clone(),
-            })
-            .await
-            .map_err(handler_cause)?;
-        for notice in pre_hook.notices {
-            config.emit_event(
-                &env.session_id,
-                AgentEventKind::HookNotice {
-                    event_name: notice.event_name,
-                    message: notice.message,
-                    is_error: notice.is_error,
-                },
-            );
-        }
-
-        let UpdatedDelegation {
-            target_agent_id: updated_target_agent_id,
-            objective: updated_objective,
-            context: updated_context,
-            constraints: updated_constraints,
-            expected_output: updated_expected_output,
-            isolation: updated_isolation,
-        } = pre_hook.updated_delegation.unwrap_or_default();
-
-        let target_agent_id = updated_target_agent_id.unwrap_or(target_agent_id);
-        let objective = updated_objective.unwrap_or(objective);
-        let mut context_val = updated_context.or(context_val);
-        let constraints = updated_constraints.or(constraints);
-        let expected_output = updated_expected_output.or(expected_output);
-        let requested_isolation = if env.policy().restricted {
-            crate::worktree::DelegationIsolation::Shared
-        } else if handoff_from.is_some() {
-            // A handoff always continues an isolated worktree, whatever a hook
-            // or the member's configured default would otherwise choose.
-            crate::worktree::DelegationIsolation::Isolated
-        } else {
-            updated_isolation.unwrap_or(isolation)
-        };
-
-        if !pre_hook.additional_contexts.is_empty() {
-            let extra_context = pre_hook.additional_contexts.join("\n\n");
-            context_val = Some(match context_val {
-                Some(existing) if !existing.is_empty() => {
-                    format!("{}\n\n{}", existing, extra_context)
-                }
-                _ => extra_context,
-            });
-        }
-
-        if pre_hook.should_block {
-            let reason = pre_hook
-                .block_reason
-                .unwrap_or_else(|| "delegation blocked by hook".to_string());
-            result.content = vec![querymt::chat::ToolResultPart::Text {
-                text: format!("Delegation blocked by hook: {}", reason),
-            }];
-            result.is_error = false;
-            return Ok(None);
-        }
-
-        // Resolve the delegation isolation policy (design decision 2): an
-        // explicit request wins; an inherited request follows the parent's
-        // execution mode. The resolved policy is persisted with the request
-        // and disclosed to the caller.
-        let parent_mode = match config.workspace_service() {
-            Some(service) => match service.session_execution_mode(&env.session_id).await {
-                Ok(mode) => mode,
-                Err(err) => {
-                    return Err(anyhow::anyhow!(
-                        "cannot resolve delegation workspace policy: {err}"
-                    ));
-                }
-            },
-            None => crate::worktree::ExecutionMode::Local,
-        };
-        let configured_isolation = config
-            .roster()
-            .and_then(|roster| {
-                roster
-                    .snapshot()
-                    .get(&target_agent_id)
-                    .map(|member| member.info().isolation)
-            })
-            .unwrap_or_default();
-        let (resolved_isolation, isolation_source) = crate::worktree::resolve_delegation_policy(
-            parent_mode,
-            requested_isolation,
-            configured_isolation,
-        );
-
-        if let Ok(serialized_args) = serde_json::to_string(&serde_json::json!({
-            "target_agent_id": target_agent_id,
-            "objective": objective,
-            "context": context_val,
-            "constraints": constraints,
-            "expected_output": expected_output,
-            "isolation": resolved_isolation_label(resolved_isolation),
-            "isolation_source": isolation_source.label(),
-            "handoff_from": handoff_from,
-        })) {
-            result.tool_arguments = Some(serialized_args);
-        }
-
-        // Disclose the resolved execution mode: shared execution is never
-        // presented as isolated and explicit overrides are visible.
-        if let Some(source_delegation) = handoff_from.as_deref() {
-            result.content.push(querymt::chat::ToolResultPart::Text {
-                text: format!(
-                    "Execution workspace (handoff): runs in the existing worktree of delegation {source_delegation} (not a new or shared checkout); ownership moves to the new delegate and the previous owner becomes read-only."
-                ),
-            });
-        } else {
-            result.content.push(querymt::chat::ToolResultPart::Text {
-                text: format!(
-                    "Execution workspace ({} policy): {}.",
-                    isolation_source.label(),
-                    match resolved_isolation {
-                        crate::worktree::ResolvedIsolation::Isolated => {
-                            "isolated (private Git worktree checkout seeded from this session's current code state)"
-                        }
-                        crate::worktree::ResolvedIsolation::Shared => {
-                            "shared (this session's checkout; an explicit shared override is disclosed as shared, never isolated)"
-                        }
-                    }
-                ),
-            });
-        }
-
-        env.require_turn_authority().await?;
-        if let Ok(delegation) = turn
-            .state
-            .record_delegation(
-                target_agent_id.clone(),
-                objective.clone(),
-                context_val.clone(),
-                constraints,
-                expected_output,
-                match resolved_isolation {
-                    crate::worktree::ResolvedIsolation::Isolated => {
-                        crate::worktree::DelegationIsolation::Isolated
-                    }
-                    crate::worktree::ResolvedIsolation::Shared => {
-                        crate::worktree::DelegationIsolation::Shared
-                    }
-                },
-                env.turn_authority().stored_origin(),
-            )
-            .await
-        {
-            config.emit_event(
-                &env.session_id,
-                AgentEventKind::DelegationRequested {
-                    delegation: delegation.clone(),
-                    tool_call_id: Some(result.call_id.clone()),
-                    batch_id: batch_id.map(str::to_owned),
-                    cycle_id: Some(env.cycle_accounting.cycle_id().to_string()),
-                    handoff_from: handoff_from.clone(),
-                },
-            );
-            return Ok(Some(WaitCondition::delegation(delegation.public_id)));
-        }
-    }
-
-    Ok(None)
+    let mut cx = TurnAfterCall::new(config, env, &mut turn.state, result, batch_id);
+    let ticket = match tool.after_call(&mut cx).await {
+        Ok(ticket) => ticket,
+        Err(AfterCallError::Other(error)) => return Err(error),
+        Err(refused) => return Err(anyhow::anyhow!(refused.to_string())),
+    };
+    cx.finish();
+    Ok(ticket)
 }
 
 /// Return `results` stable-sorted by the position of each `call_id` in the last
@@ -2276,14 +2028,6 @@ fn order_results_by_call_position(
     ordered
 }
 
-/// Serialize the resolved isolation for persisted tool arguments.
-fn resolved_isolation_label(resolved: crate::worktree::ResolvedIsolation) -> &'static str {
-    match resolved {
-        crate::worktree::ResolvedIsolation::Shared => "shared",
-        crate::worktree::ResolvedIsolation::Isolated => "isolated",
-    }
-}
-
 /// Store all completed tool results back into conversation history.
 ///
 /// This function:
@@ -2310,7 +2054,7 @@ pub(super) async fn store_all_tool_results(
         results.len()
     );
 
-    let mut wait_conditions = Vec::new();
+    let mut tickets = Vec::new();
 
     // Middleware may pre-fill `results` (e.g. rejected calls), so the incoming
     // order is not necessarily the order of the assistant's tool calls. Store
@@ -2326,10 +2070,10 @@ pub(super) async fn store_all_tool_results(
     }
     let mut adjusted_results = Vec::with_capacity(ordered_results.len());
     for mut result in ordered_results.iter().cloned() {
-        if let Some(wait_condition) =
-            record_tool_side_effects(config, &mut result, env, turn, Some(&batch_id)).await?
+        if let Some(ticket) =
+            record_tool_side_effects(config, &mut result, env, turn, &batch_id).await?
         {
-            wait_conditions.push(wait_condition);
+            tickets.push(ticket);
         }
         // Native repository cards draw from the turn's shared budget in
         // stable tool-call order (not completion order). Cards that do not
@@ -2413,8 +2157,8 @@ pub(super) async fn store_all_tool_results(
         turn.changed_paths.merge(combined);
     }
 
-    if let Some(wait_condition) = WaitCondition::merge(wait_conditions) {
-        return Ok(Stage::Waiting(wait_condition));
+    if !tickets.is_empty() {
+        return Ok(Stage::Waiting(tickets));
     }
 
     Ok(Stage::BeforeRequest)

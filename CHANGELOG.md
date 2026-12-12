@@ -13,6 +13,16 @@
 
 ### Changed
 
+- **What a finished tool call sets off is asked of the tool, not matched by
+  name.** A tool named `apply_patch` that is not a built-in (an MCP or
+  provider tool) no longer records a file artifact (`ArtifactRecorded`); no
+  built-in of that name exists. A tool named `delegate` that is not the
+  built-in no longer starts a delegation: only the built-in `delegate` tool
+  of a runtime with delegation does. `write_file` records its artifact as
+  before. Known limit: the tool is found by the call's name, so under
+  `ToolPolicy::ProviderOnly` an MCP or provider tool named `write_file` or
+  `delegate` in a runtime that has that built-in still gets the built-in's
+  effect (a file artifact, a delegation).
 - **BREAKING (mesh wire): session messages have new ids; all nodes of a mesh
   must run a build with the same session messages.** Every message a node
   sends to a session on another node is now a wire message with the id

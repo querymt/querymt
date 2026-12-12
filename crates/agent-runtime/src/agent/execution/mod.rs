@@ -58,10 +58,11 @@ pub(crate) mod tool_history;
 mod transitions;
 pub(crate) mod turn;
 pub use turn::ExecutionOrigin;
+mod after_call;
 mod wait;
 mod wave_plan;
 pub(crate) use stage::{Stage, Step, resolve_model, resolve_model_once, run_turn, stopping};
-pub(crate) use wait::DelegationRecovery;
+pub(crate) use wait::OpenWait;
 
 use crate::acp::protocol::StopReason;
 use crate::agent::execution::turn::{Turn, TurnEnv};

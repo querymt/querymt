@@ -20,13 +20,13 @@ use crate::agent::turn_control::RunPhase;
 use crate::agent::utils::u32_from_usize;
 use crate::middleware::{
     EndVerdict, Folded, LlmResponse, PreparedModelRequest, ReplyVerdict, StepVerdict, Stop,
-    StopVerdict, ToolCall, ToolResult, TurnInfo, TurnStack, WaitCondition, WaitReason,
+    StopVerdict, ToolCall, ToolResult, TurnInfo, TurnStack,
 };
 use crate::session::provider::{ResolvedModel, SessionHandle};
 use log::{debug, info, warn};
-use querymt_agent_core::events::{AgentEventKind, EventEnvelope, ExecutionMetrics, StopType};
+use querymt_agent_core::events::{AgentEventKind, ExecutionMetrics, StopType};
+use querymt_agent_services::tools::WaitTicket;
 use std::ops::ControlFlow;
-use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug_span, info_span, instrument};
 
@@ -46,8 +46,9 @@ pub(crate) enum Stage {
         calls: Vec<ToolCall>,
         results: Vec<ToolResult>,
     },
-    /// Wait for delegations to report back.
-    Waiting(WaitCondition),
+    /// Wait for what finished tool calls started. With no tickets, for the
+    /// waits a steer parked (a run end deferred for them).
+    Waiting(Vec<WaitTicket>),
     /// The reply ended the turn: steering, end-of-run middleware, Stop hook,
     /// completion guard, pruning.
     Ending,
@@ -81,13 +82,11 @@ pub(crate) fn after_step(folded: Folded<StepVerdict>) -> Step {
 }
 
 /// What a run holds besides its environment and its state: the middleware of
-/// the run and the agent's event stream (read while waiting for delegations).
-/// The model the run talks to is not here: it is resolved before the run's
+/// the run. The model the run talks to is not here: it is resolved before the run's
 /// environment exists and lives in [`TurnEnv::model`].
 pub(crate) struct Run<'a> {
     config: &'a AgentConfig,
     stack: TurnStack,
-    events: broadcast::Receiver<std::sync::Arc<EventEnvelope>>,
 }
 
 /// Run the loop to its outcome.
@@ -133,16 +132,11 @@ async fn run_turn_unboxed(
             .create_driver()
             .begin_turn(&TurnInfo::new(&env.session_id, session_mode))
     });
-    let events = config.event_sink.fanout().subscribe();
     turn.stats = crate::middleware::AgentStats {
         turns: turn.history.user_turns(),
         ..Default::default()
     };
-    let mut run = Run {
-        config,
-        stack,
-        events,
-    };
+    let mut run = Run { config, stack };
 
     let mut stage = match run.first(env, turn).await? {
         ControlFlow::Continue(stage) => stage,
@@ -253,10 +247,9 @@ impl Stage {
             Stage::ToolCalls { calls, results } => {
                 run.tool_calls(&calls, &results, env, turn).await
             }
-            Stage::Waiting(wait) => {
+            Stage::Waiting(tickets) => {
                 env.report_phase(RunPhase::Waiting);
-                wait::transition_waiting_for_event(run.config, &wait, env, turn, &mut run.events)
-                    .await
+                wait::transition_waiting_for_event(run.config, tickets, env, turn).await
             }
             Stage::Ending => run.ending(env, turn).await,
             Stage::Stopping(stop) => run.stopping(stop, env, turn).await,
@@ -299,7 +292,7 @@ impl Run<'_> {
         let step_started = std::time::Instant::now();
         env.report_phase(RunPhase::Model);
         if !env.policy().restricted {
-            wait::reconcile_suspended_delegations(config, env, turn, &mut self.events).await?;
+            wait::reconcile_waits(config, env, turn).await?;
         }
         apply_pending_steering(config, env, turn, SteeringBoundary::NextRequest, false).await?;
         let steps = turn.stats.steps;
@@ -473,24 +466,20 @@ impl Run<'_> {
         if apply_pending_steering(config, env, turn, SteeringBoundary::RunEnd, true).await? {
             return again();
         }
-        // Delegations suspended by a steer still owe this run their results:
-        // ending now would drop them. Wait for them instead; the wait reports
-        // each outcome (also one that ended meanwhile, from the journal) and
-        // suspends them again on a new steer.
-        if !env.policy().restricted && !turn.suspended_delegations.is_empty() {
-            let correlation_ids: Vec<String> = std::mem::take(&mut turn.suspended_delegations)
-                .into_iter()
-                .collect();
-            turn.suspended_recovery = None;
+        // Waits parked by a steer still owe this run their results: ending
+        // now would drop them. Wait for them instead; the wait reports each
+        // outcome (also one that ended meanwhile) and parks them again on a
+        // new steer.
+        if !env.policy().restricted {
+            turn.waits.retain_mut(wait::OpenWait::owes);
+        }
+        if !env.policy().restricted && !turn.waits.is_empty() {
             turn.run_end_wait = true;
             debug!(
-                "Run end deferred: waiting for {} suspended delegation(s)",
-                correlation_ids.len()
+                "Run end deferred: waiting for {} parked wait(s)",
+                turn.waits.len()
             );
-            return Ok(ControlFlow::Continue(Stage::Waiting(WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids,
-            })));
+            return Ok(ControlFlow::Continue(Stage::Waiting(Vec::new())));
         }
         let ended = {
             let mut cx = turn.hook_cx(env);

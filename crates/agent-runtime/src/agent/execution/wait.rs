@@ -1,76 +1,56 @@
-//! Event waiting and delegation completion handling
+//! What a turn waits for after a tool call
 //!
-//! This module handles the WaitingForEvent state, where the agent pauses execution
-//! to wait for external events (like delegation completions).
+//! A finished call can hand the kernel a [`WaitTicket`]. The kernel groups the
+//! tickets of a turn by waiter and keeps one [`WaitSet`] for each. It
+//! suspends the turn on them, parks them when a steer arrives, reconciles
+//! them before each request and waits for them again at run end. What a wait
+//! matches, recovers and tells the model is the waiter's (the delegation
+//! waiter is `delegation/wait.rs`).
 
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::execution::TurnError;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::agent::execution::{CycleOutcome, Stage, Step};
-use crate::delegation::{format_delegation_completion_message, format_delegation_failure_message};
-use crate::middleware::{WaitCondition, WaitReason};
-use log::{debug, warn};
+use log::debug;
 use querymt::chat::ChatRole;
-use querymt_agent_core::events::{AgentEventKind, StopType};
+use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
-use std::collections::HashSet;
+use querymt_agent_services::tools::{WaitReport, WaitSet, WaitTicket, Waiter};
+use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) struct DelegationRecovery {
-    /// Wrapped so that a run (`Turn`) holding it stays `Sync`: the tool wave
-    /// shares the run by `&`. Only `&mut` access ever polls it.
-    outcomes:
-        sync_wrapper::SyncWrapper<futures_util::future::BoxFuture<'static, Vec<WaitEventOutcome>>>,
-    ids: HashSet<String>,
-    dirty: bool,
+/// The waits of a turn, each with the waiter that opened it. The turn keeps
+/// the ones a steer parked; a wait of the turn is one set for every ticket of
+/// one waiter.
+pub(crate) struct OpenWait {
+    waiter: Arc<dyn Waiter>,
+    /// Wrapped so that a run holding it stays `Sync`: the tool wave shares
+    /// the run by `&`. Only `&mut` access ever polls it.
+    set: sync_wrapper::SyncWrapper<Box<dyn WaitSet>>,
 }
 
-impl DelegationRecovery {
-    fn new(config: &AgentConfig, session_id: &str, ids: Vec<String>) -> Self {
-        let journal = config.event_sink.journal().clone();
-        let session_id = session_id.to_string();
-        let covered_ids = ids.iter().cloned().collect();
+impl OpenWait {
+    /// A set of `waiter` for `ids`.
+    pub(crate) fn open(waiter: Arc<dyn Waiter>, session_id: &str, ids: Vec<String>) -> Self {
+        let set = waiter.open(session_id, ids);
         Self {
-            ids: covered_ids,
-            dirty: false,
-            outcomes: sync_wrapper::SyncWrapper::new(Box::pin(async move {
-                let mut delay = std::time::Duration::from_millis(100);
-                loop {
-                    match durable_wait_outcomes(journal.as_ref(), &session_id, &ids).await {
-                        Ok(outcomes) => return outcomes,
-                        Err(error) => warn!(
-                            "Delegation terminal recovery unavailable for {session_id}: {error}"
-                        ),
-                    }
-                    tokio::time::sleep(delay).await;
-                    delay = (delay * 2).min(std::time::Duration::from_secs(1));
-                }
-            })),
+            waiter,
+            set: sync_wrapper::SyncWrapper::new(set),
         }
     }
-}
 
-async fn recovery_outcomes(recovery: &mut Option<DelegationRecovery>) -> Vec<WaitEventOutcome> {
-    match recovery {
-        Some(recovery) => recovery.outcomes.get_mut().as_mut().await,
-        None => std::future::pending().await,
+    fn set(&mut self) -> &mut dyn WaitSet {
+        &mut **self.set.get_mut()
     }
-}
 
-enum WaitEventOutcome {
-    Completed {
-        delegation_id: String,
-        result: Option<String>,
-    },
-    Failed {
-        delegation_id: String,
-        error: String,
-    },
-    Cancelled {
-        delegation_id: String,
-        /// Why the runtime cancelled it (`DelegationCancelled.reason`).
-        reason: Option<String>,
-    },
+    fn of(&self, waiter: &Arc<dyn Waiter>) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&self.waiter), Arc::as_ptr(waiter))
+    }
+
+    /// Whether the set still awaits something.
+    pub(crate) fn owes(&mut self) -> bool {
+        !self.set().pending().is_empty()
+    }
 }
 
 /// Resolves once steering input is pending for the run.
@@ -92,458 +72,150 @@ async fn wait_for_pending_steering(env: &TurnEnv) {
 
 /// Handle the WaitingForEvent state transition.
 ///
-/// This function blocks until matching events are received or execution is cancelled.
-/// For delegation waits, policy controls whether we resume on first result (Any)
-/// or wait for all requested delegations (All). The wait has no timer of its own:
-/// a stalled delegate is cancelled by the delegation orchestrator, and that
-/// cancellation arrives here like any other outcome.
+/// This function blocks until a set reports, a steer parks the sets or
+/// execution is cancelled. Each set decides by its own policy (any or all)
+/// when it reports. The wait has no timer of its own: whatever ends a wait
+/// (a stalled delegate is cancelled by the delegation orchestrator) arrives
+/// here as the set's report.
 pub(super) async fn transition_waiting_for_event(
     config: &AgentConfig,
-    wait: &WaitCondition,
+    tickets: Vec<WaitTicket>,
     env: &TurnEnv,
     turn: &mut Turn,
-    event_rx: &mut tokio::sync::broadcast::Receiver<
-        std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
-    >,
 ) -> Result<Step, TurnError> {
     debug!(
-        "WaitingForEvent: session={}, reason={:?}",
-        env.session_id, wait.reason
+        "WaitingForEvent: session={}, tickets={}",
+        env.session_id,
+        tickets.len()
     );
 
     if env.cancellation_token.is_cancelled() {
         return Ok(Step::Break(CycleOutcome::Cancelled));
     }
 
-    // Set by a run end deferred for suspended delegations (see `Run::ending`).
+    // Set by a run end deferred for parked waits (see `Run::ending`): the
+    // parked sets are waited for again.
     let run_end_wait = std::mem::take(&mut turn.run_end_wait);
-
-    if wait.reason != WaitReason::Delegation {
-        return Ok(Step::Continue(Stage::BeforeRequest));
-    }
-
-    if config.delegation_wait_policy == crate::config::DelegationWaitPolicy::Any {
-        let mut recovery = Some(DelegationRecovery::new(
-            config,
-            &env.session_id,
-            wait.correlation_ids.clone(),
-        ));
-        loop {
-            tokio::select! {
-                biased;
-                _ = env.cancellation_token.cancelled() => {
-                    return Ok(Step::Break(CycleOutcome::Cancelled));
-                }
-                _ = wait_for_pending_steering(env) => {
-                    turn
-                        .suspended_delegations
-                        .extend(wait.correlation_ids.iter().cloned());
-                    let pending = wait.correlation_ids.join(", ");
-                    let message = format!(
-                        "New user steering was received. Delegations still running and awaiting later reconciliation: {pending}"
-                    );
-                    inject_wait_message(config, env, &mut turn.history, message).await?;
-                    return Ok(Step::Continue(Stage::BeforeRequest));
-                }
-                recovered = recovery_outcomes(&mut recovery) => {
-                    let dirty = recovery.take().is_some_and(|read| read.dirty);
-                    if dirty {
-                        recovery = Some(DelegationRecovery::new(config, &env.session_id, wait.correlation_ids.clone()));
-                    }
-                    if let Some(outcome) = recovered.into_iter().next() {
-                        if run_end_wait {
-                            resuspend_unreported(turn, wait, outcome_id(&outcome));
-                        }
-                        inject_wait_message(config, env, &mut turn.history, format_wait_outcome(&outcome)).await?;
-                        return Ok(Step::Continue(Stage::BeforeRequest));
-                    }
-                }
-                event = event_rx.recv() => {
-                    let event = match event {
-                        Ok(event) => event,
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            if let Some(read) = &mut recovery {
-                                read.dirty = true;
-                            } else {
-                                recovery = Some(DelegationRecovery::new(config, &env.session_id, wait.correlation_ids.clone()));
-                            }
-                            continue;
-                        },
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            return Ok(super::stopping(
-                                StopType::Other,
-                                "Event stream closed while waiting",
-                            ));
-                        }
-                    };
-
-                    if event.session_id() != env.session_id {
-                        continue;
-                    }
-
-                    if let Some(outcome) = match_wait_event(wait, &event) {
-                        if run_end_wait {
-                            resuspend_unreported(turn, wait, outcome_id(&outcome));
-                        }
-                        let message = format_wait_outcome(&outcome);
-                        inject_wait_message(config, env, &mut turn.history, message).await?;
-                        return Ok(Step::Continue(Stage::BeforeRequest));
-                    }
-                }
-            }
+    let mut active = if run_end_wait {
+        std::mem::take(&mut turn.waits)
+    } else {
+        Vec::new()
+    };
+    let mut opened = Vec::new();
+    // One set for every ticket of a waiter: a ticket of a waiter that has a
+    // set (open here or parked) is added to it.
+    for ticket in tickets {
+        let mut sets = active.iter_mut().chain(opened.iter_mut());
+        if let Some(open) = sets.find(|open| open.of(&ticket.waiter)) {
+            open.set().add(vec![ticket.id]);
+        } else if let Some(position) = turn.waits.iter().position(|open| open.of(&ticket.waiter)) {
+            let mut open = turn.waits.remove(position);
+            open.set().add(vec![ticket.id]);
+            active.push(open);
+        } else {
+            opened.push(OpenWait::open(
+                ticket.waiter,
+                &env.session_id,
+                vec![ticket.id],
+            ));
         }
     }
-
-    let mut pending: HashSet<String> = wait.correlation_ids.iter().cloned().collect();
-    if pending.is_empty() {
+    active.retain_mut(OpenWait::owes);
+    opened.retain_mut(OpenWait::owes);
+    // The sets a steer had parked come first, then those opened here.
+    let parked = active.len();
+    active.append(&mut opened);
+    if active.is_empty() {
         return Ok(Step::Continue(Stage::BeforeRequest));
     }
 
-    let mut outcomes: Vec<String> = Vec::new();
-    let mut recovery = Some(DelegationRecovery::new(
-        config,
-        &env.session_id,
-        pending.iter().cloned().collect(),
-    ));
-
-    loop {
+    let ended = {
+        let waits: Vec<_> = active.iter_mut().map(|open| open.set().wait()).collect();
         tokio::select! {
             biased;
-            _ = env.cancellation_token.cancelled() => {
-                return Ok(Step::Break(CycleOutcome::Cancelled));
-            }
-            _ = wait_for_pending_steering(env) => {
-                turn
-                    .suspended_delegations
-                    .extend(pending.iter().cloned());
-                let message = format!(
-                    "New user steering was received. Delegations still running and awaiting later reconciliation: {}",
-                    pending.iter().cloned().collect::<Vec<_>>().join(", ")
-                );
-                inject_wait_message(config, env, &mut turn.history, message).await?;
-                return Ok(Step::Continue(Stage::BeforeRequest));
-            }
-            recovered = recovery_outcomes(&mut recovery) => {
-                let dirty = recovery.take().is_some_and(|read| read.dirty);
-                for outcome in recovered {
-                    if pending.remove(outcome_id(&outcome)) {
-                        outcomes.push(format_wait_all_item(&outcome));
-                    }
-                }
-                if pending.is_empty() {
-                    inject_wait_message(config, env, &mut turn.history, format_wait_all_summary(&outcomes)).await?;
-                    return Ok(Step::Continue(Stage::BeforeRequest));
-                }
-                if dirty {
-                    recovery = Some(DelegationRecovery::new(config, &env.session_id, pending.iter().cloned().collect()));
-                }
-            }
-            event = event_rx.recv() => {
-                let event = match event {
-                    Ok(event) => event,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        if let Some(read) = &mut recovery {
-                            read.dirty = true;
-                        } else {
-                            recovery = Some(DelegationRecovery::new(config, &env.session_id, pending.iter().cloned().collect()));
-                        }
-                        continue;
-                    },
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        return Ok(super::stopping(
-                            StopType::Other,
-                            "Event stream closed while waiting",
-                        ));
-                    }
-                };
-
-                if event.session_id() != env.session_id {
-                    continue;
-                }
-
-                let Some(outcome) = match_wait_event(wait, &event) else {
-                    continue;
-                };
-
-                if !pending.remove(outcome_id(&outcome)) {
-                    continue;
-                }
-
-                outcomes.push(format_wait_all_item(&outcome));
-                if pending.is_empty() {
-                    let message = format_wait_all_summary(&outcomes);
-                    inject_wait_message(config, env, &mut turn.history, message).await?;
-                    return Ok(Step::Continue(Stage::BeforeRequest));
-                }
+            _ = env.cancellation_token.cancelled() => WaitEnd::Cancelled,
+            _ = wait_for_pending_steering(env) => WaitEnd::Steered,
+            (report, index, _) = futures_util::future::select_all(waits) => {
+                WaitEnd::Reported(report, index)
             }
         }
-    }
-}
-
-/// A run-end wait under the `any` policy ends on its first outcome. The
-/// delegations it did not report are still owed to the run, so they go back
-/// to the suspended set and the next run end waits for them again.
-fn resuspend_unreported(turn: &mut Turn, wait: &WaitCondition, reported: &str) {
-    turn.suspended_delegations.extend(
-        wait.correlation_ids
-            .iter()
-            .filter(|id| id.as_str() != reported)
-            .cloned(),
-    );
-}
-
-pub(super) async fn reconcile_suspended_delegations(
-    config: &AgentConfig,
-    env: &TurnEnv,
-    turn: &mut Turn,
-    event_rx: &mut tokio::sync::broadcast::Receiver<
-        std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
-    >,
-) -> Result<(), anyhow::Error> {
-    if turn.suspended_delegations.is_empty() {
-        turn.suspended_recovery = None;
-        return Ok(());
-    }
-    let mut lagged = false;
-    // Only a consumed outcome changes the suspended set, so the condition is
-    // built once and rebuilt then, not for every event of the session.
-    let mut wait = suspended_wait(&turn.suspended_delegations);
-    loop {
-        let event = match event_rx.try_recv() {
-            Ok(event) => event,
-            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
-                lagged = true;
-                continue;
-            }
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-            | Err(tokio::sync::broadcast::error::TryRecvError::Closed) => break,
-        };
-        if event.session_id() != env.session_id {
-            continue;
-        }
-        let Some(condition) = &wait else {
-            break;
-        };
-        let Some(outcome) = match_wait_event(condition, &event) else {
-            continue;
-        };
-        turn.suspended_delegations.remove(outcome_id(&outcome));
-        wait = suspended_wait(&turn.suspended_delegations);
-        inject_wait_message(
-            config,
-            env,
-            &mut turn.history,
-            format_wait_outcome(&outcome),
-        )
-        .await?;
-    }
-    recover_suspended(config, env, turn, lagged).await
-}
-
-/// The wait that matches any of `suspended`, or `None` when nothing is
-/// suspended (an empty condition would match every delegation).
-fn suspended_wait(suspended: &HashSet<String>) -> Option<WaitCondition> {
-    (!suspended.is_empty()).then(|| WaitCondition {
-        reason: WaitReason::Delegation,
-        correlation_ids: suspended.iter().cloned().collect(),
-    })
-}
-
-async fn recover_suspended(
-    config: &AgentConfig,
-    env: &TurnEnv,
-    turn: &mut Turn,
-    lagged: bool,
-) -> Result<(), anyhow::Error> {
-    let ids: Vec<_> = turn.suspended_delegations.iter().cloned().collect();
-    let recovery = &mut turn.suspended_recovery;
-    if ids.is_empty() {
-        *recovery = None;
-        return Ok(());
-    }
-    if let Some(read) = recovery.as_mut() {
-        read.dirty |= lagged || ids.iter().any(|id| !read.ids.contains(id));
-    } else {
-        *recovery = Some(DelegationRecovery::new(config, &env.session_id, ids));
-    }
-    // Keep the captured read, but remember newer lag/IDs need one follow-up.
-    // Both reads share a bounded BeforeModel budget, including across boundaries.
-    let budget = tokio::time::sleep(std::time::Duration::from_millis(50));
-    tokio::pin!(budget);
-    loop {
-        let outcomes = tokio::select! {
-            biased;
-            _ = env.cancellation_token.cancelled() => return Ok(()),
-            _ = &mut budget => return Ok(()),
-            outcomes = recovery_outcomes(recovery) => outcomes,
-        };
-        let dirty = recovery.take().is_some_and(|read| read.dirty);
-        for outcome in outcomes {
-            if turn.suspended_delegations.remove(outcome_id(&outcome)) {
-                inject_wait_message(
-                    config,
-                    env,
-                    &mut turn.history,
-                    format_wait_outcome(&outcome),
-                )
-                .await?;
-            }
-        }
-        if !dirty {
-            return Ok(());
-        }
-        let ids = turn
-            .suspended_delegations
-            .iter()
-            .cloned()
-            .collect::<Vec<_>>();
-        if ids.is_empty() {
-            return Ok(());
-        }
-        *recovery = Some(DelegationRecovery::new(config, &env.session_id, ids));
-    }
-}
-
-fn outcome_id(outcome: &WaitEventOutcome) -> &str {
-    match outcome {
-        WaitEventOutcome::Completed { delegation_id, .. }
-        | WaitEventOutcome::Failed { delegation_id, .. }
-        | WaitEventOutcome::Cancelled { delegation_id, .. } => delegation_id,
-    }
-}
-
-async fn durable_wait_outcomes(
-    journal: &dyn crate::session::projection::EventJournal,
-    session_id: &str,
-    ids: &[String],
-) -> Result<Vec<WaitEventOutcome>, anyhow::Error> {
-    let wait = WaitCondition {
-        reason: WaitReason::Delegation,
-        correlation_ids: ids.to_vec(),
     };
-    let events = journal.load_delegation_terminals(session_id, ids).await?;
-    let mut seen = HashSet::new();
-    Ok(events
-        .into_iter()
-        .filter_map(|event| {
-            let outcome = match_wait_event(
-                &wait,
-                &querymt_agent_core::events::EventEnvelope::Durable(event),
-            )?;
-            seen.insert(outcome_id(&outcome).to_string())
-                .then_some(outcome)
-        })
-        .collect())
-}
-
-fn match_wait_event(
-    wait: &WaitCondition,
-    event: &querymt_agent_core::events::EventEnvelope,
-) -> Option<WaitEventOutcome> {
-    match wait.reason {
-        WaitReason::Delegation => match event.kind() {
-            AgentEventKind::DelegationCompleted {
-                delegation_id,
-                result,
-            } => {
-                if !wait.correlation_ids.is_empty() && !wait.correlation_ids.contains(delegation_id)
-                {
-                    return None;
-                }
-                Some(WaitEventOutcome::Completed {
-                    delegation_id: delegation_id.clone(),
-                    result: result.clone(),
-                })
+    match ended {
+        WaitEnd::Cancelled => Ok(Step::Break(CycleOutcome::Cancelled)),
+        WaitEnd::Steered => {
+            let notices: Vec<String> = active
+                .iter_mut()
+                .map(|open| open.set().parked_notice())
+                .collect();
+            turn.waits.extend(active);
+            for notice in notices {
+                inject_wait_message(config, env, &mut turn.history, notice).await?;
             }
-            AgentEventKind::DelegationFailed {
-                delegation_id,
-                error,
-            } => {
-                if !wait.correlation_ids.is_empty() && !wait.correlation_ids.contains(delegation_id)
-                {
-                    return None;
-                }
-                Some(WaitEventOutcome::Failed {
-                    delegation_id: delegation_id.clone(),
-                    error: error.clone(),
-                })
-            }
-            AgentEventKind::DelegationCancelled {
-                delegation_id,
-                reason,
-            } => {
-                if !wait.correlation_ids.is_empty() && !wait.correlation_ids.contains(delegation_id)
-                {
-                    return None;
-                }
-                Some(WaitEventOutcome::Cancelled {
-                    delegation_id: delegation_id.clone(),
-                    reason: reason.clone(),
-                })
-            }
-            _ => None,
-        },
-    }
-}
-
-fn format_wait_outcome(outcome: &WaitEventOutcome) -> String {
-    match outcome {
-        WaitEventOutcome::Completed {
-            delegation_id,
-            result,
-        } => {
-            let summary = result.as_deref().unwrap_or("No summary provided.");
-            format_delegation_completion_message(delegation_id, summary)
+            Ok(Step::Continue(Stage::BeforeRequest))
         }
-        WaitEventOutcome::Failed {
-            delegation_id,
-            error,
-        } => format_delegation_failure_message(delegation_id, error),
-        WaitEventOutcome::Cancelled {
-            delegation_id,
-            reason,
-        } => {
-            let mut message = format!("Delegation cancelled.\n\nDelegation ID: {}", delegation_id);
-            if let Some(reason) = reason {
-                message.push_str(&format!("\n\nReason: {reason}"));
+        WaitEnd::Reported(report, index) => {
+            let mut reporter = active.remove(index);
+            // The other waits are still owed to the run.
+            turn.waits.extend(active);
+            // What a run-end wait or a set a steer had parked did not report
+            // is still owed (the next run end waits for it again); a set
+            // opened for an ordinary wait hands nothing back.
+            if (run_end_wait || index < parked) && reporter.owes() {
+                turn.waits.push(reporter);
             }
-            message
+            inject_wait_message(config, env, &mut turn.history, report.message).await?;
+            Ok(Step::Continue(Stage::BeforeRequest))
         }
     }
 }
 
-fn format_wait_all_item(outcome: &WaitEventOutcome) -> String {
-    match outcome {
-        WaitEventOutcome::Completed {
-            delegation_id,
-            result,
-        } => {
-            let summary = result.as_deref().unwrap_or("No summary provided.");
-            format!("- {}: completed ({})", delegation_id, summary)
-        }
-        WaitEventOutcome::Failed {
-            delegation_id,
-            error,
-        } => format!("- {}: failed ({})", delegation_id, error),
-        WaitEventOutcome::Cancelled {
-            delegation_id,
-            reason,
-        } => match reason {
-            Some(reason) => format!("- {}: cancelled ({})", delegation_id, reason),
-            None => format!("- {}: cancelled", delegation_id),
-        },
-    }
+/// How a turn's wait ended.
+enum WaitEnd {
+    Cancelled,
+    Steered,
+    /// The report of the set at the index.
+    Reported(WaitReport, usize),
 }
 
-fn format_wait_all_summary(items: &[String]) -> String {
-    let mut msg = String::from("Delegation batch completed.\n\nResults:\n");
-    for item in items {
-        msg.push_str(item);
-        msg.push('\n');
+/// What ended since the last pass, from the sets a steer parked. The pass has
+/// one bounded budget, shared by all sets; a read that is slower goes on in
+/// the next pass.
+pub(super) async fn reconcile_waits(
+    config: &AgentConfig,
+    env: &TurnEnv,
+    turn: &mut Turn,
+) -> Result<(), anyhow::Error> {
+    turn.waits.retain_mut(OpenWait::owes);
+    if turn.waits.is_empty() {
+        return Ok(());
     }
-    msg.push_str("\nPlease review outcomes and decide next actions.");
-    msg
+    let deadline = tokio::time::Instant::now() + RECONCILE_BUDGET;
+    let mut waits = std::mem::take(&mut turn.waits);
+    let passed = async {
+        for open in &mut waits {
+            loop {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let report = tokio::select! {
+                    biased;
+                    _ = env.cancellation_token.cancelled() => return Ok(()),
+                    report = open.set().reconcile(left) => report,
+                };
+                let Some(report) = report else {
+                    break;
+                };
+                inject_wait_message(config, env, &mut turn.history, report.message).await?;
+            }
+        }
+        Ok::<(), TurnError>(())
+    }
+    .await;
+    waits.retain_mut(OpenWait::owes);
+    turn.waits = waits;
+    Ok(passed?)
 }
+
+/// The budget of one reconcile pass before a request.
+const RECONCILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Store a wait completion message as a user message of the run.
 async fn inject_wait_message(
@@ -585,6 +257,42 @@ mod tests {
     use super::*;
     use crate::session::{backend::StorageBackend, sqlite_storage::SqliteStorage};
     use std::sync::Arc;
+
+    type Receiver =
+        tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>;
+
+    /// The delegation waiter over the config's journal and a receiver the
+    /// test subscribed before the wait began (the receiver of the first set).
+    fn waiter(
+        config: &AgentConfig,
+        rx: Receiver,
+        policy: crate::config::DelegationWaitPolicy,
+    ) -> Arc<dyn Waiter> {
+        crate::delegation::wait::waiter_over(config.event_sink.journal().clone(), rx, policy)
+    }
+
+    fn tickets_of(waiter: &Arc<dyn Waiter>, ids: &[&str]) -> Vec<WaitTicket> {
+        ids.iter()
+            .map(|id| WaitTicket {
+                id: (*id).to_string(),
+                waiter: waiter.clone(),
+            })
+            .collect()
+    }
+
+    /// What a steer does to a wait: a parked set for `ids`.
+    fn park(turn: &mut Turn, session_id: &str, waiter: &Arc<dyn Waiter>, ids: &[&str]) {
+        let ids = ids.iter().map(ToString::to_string).collect();
+        turn.waits
+            .push(OpenWait::open(waiter.clone(), session_id, ids));
+    }
+
+    fn parked_ids(turn: &mut Turn) -> Vec<String> {
+        turn.waits
+            .iter_mut()
+            .flat_map(|open| open.set().pending())
+            .collect()
+    }
 
     /// A watchdog reason, as the orchestrator puts it on `DelegationCancelled`.
     const STALL_REASON: &str =
@@ -649,21 +357,17 @@ mod tests {
             crate::config::DelegationWaitPolicy::Any,
             crate::config::DelegationWaitPolicy::All,
         ] {
-            let (mut config, exec, mut turn, _dir) = fixture().await;
-            config.delegation_wait_policy = policy.clone();
+            let (config, exec, mut turn, _dir) = fixture().await;
             config
                 .emit_event_persisted(&exec.session_id, stalled("stalled-child"))
                 .await
                 .unwrap();
             // Entered after the event: only the journal still has it.
-            let mut rx = config.subscribe_events();
-            let wait = WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids: vec!["stalled-child".into()],
-            };
+            let rx = config.subscribe_events();
+            let wait = tickets_of(&waiter(&config, rx, policy.clone()), &["stalled-child"]);
             let result = tokio::time::timeout(
                 std::time::Duration::from_millis(500),
-                transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx),
+                transition_waiting_for_event(&config, wait, &exec, &mut turn),
             )
             .await;
             assert!(
@@ -679,17 +383,16 @@ mod tests {
     async fn stalled_delegate_that_is_not_being_waited_for() {
         let (config, exec, mut turn, _dir) = fixture().await;
         // What steering does to a wait: the pending delegations are suspended.
-        turn.suspended_delegations.insert("quiet-child".into());
-        let mut rx = config.subscribe_events();
+        let rx = config.subscribe_events();
+        let waiter = waiter(&config, rx, Default::default());
+        park(&mut turn, &exec.session_id, &waiter, &["quiet-child"]);
         // The watchdog cancels it while no wait is running.
         config
             .emit_event_persisted(&exec.session_id, stalled("quiet-child"))
             .await
             .unwrap();
-        reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
-            .await
-            .unwrap();
-        assert!(turn.suspended_delegations.is_empty());
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
+        assert!(turn.waits.is_empty());
         let text = last_message_text(&config, &exec.session_id).await;
         assert!(text.contains("Delegation cancelled"), "{text}");
         assert!(text.contains(STALL_REASON), "{text}");
@@ -699,15 +402,14 @@ mod tests {
     /// on its outcome.
     #[tokio::test]
     async fn waiting_does_not_cancel_an_active_delegate() {
-        let (mut config, exec, mut turn, _dir) = fixture().await;
-        config.delegation_wait_policy = crate::config::DelegationWaitPolicy::All;
-        let mut rx = config.subscribe_events();
-        let wait = WaitCondition {
-            reason: WaitReason::Delegation,
-            correlation_ids: vec!["busy-child".into()],
-        };
+        let (config, exec, mut turn, _dir) = fixture().await;
+        let rx = config.subscribe_events();
+        let wait = tickets_of(
+            &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+            &["busy-child"],
+        );
         tokio::time::pause();
-        let waiting = transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+        let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
         tokio::pin!(waiting);
         // Ten hours pass on the paused clock.
         assert!(
@@ -738,8 +440,7 @@ mod tests {
             crate::config::DelegationWaitPolicy::All,
         ] {
             for late_entry in [false, true] {
-                let (mut config, exec, mut turn, _dir) = fixture().await;
-                config.delegation_wait_policy = policy.clone();
+                let (config, exec, mut turn, _dir) = fixture().await;
                 let mut rx = config.subscribe_events();
                 config
                     .emit_event_persisted(
@@ -773,13 +474,10 @@ mod tests {
                         Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
                     ));
                 }
-                let wait = WaitCondition {
-                    reason: WaitReason::Delegation,
-                    correlation_ids: vec!["finished-child".into()],
-                };
+                let wait = tickets_of(&waiter(&config, rx, policy.clone()), &["finished-child"]);
                 let result = tokio::time::timeout(
                     std::time::Duration::from_millis(200),
-                    transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx),
+                    transition_waiting_for_event(&config, wait, &exec, &mut turn),
                 )
                 .await;
                 assert!(
@@ -796,15 +494,11 @@ mod tests {
             crate::config::DelegationWaitPolicy::Any,
             crate::config::DelegationWaitPolicy::All,
         ] {
-            let (mut config, exec, mut turn, _dir) = fixture().await;
-            config.delegation_wait_policy = policy;
-            let mut rx = config.subscribe_events();
+            let (config, exec, mut turn, _dir) = fixture().await;
+            let rx = config.subscribe_events();
             let mut lag_witness = config.subscribe_events();
-            let wait = WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids: vec!["mid-wait-child".into()],
-            };
-            let waiting = transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+            let wait = tickets_of(&waiter(&config, rx, policy), &["mid-wait-child"]);
+            let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
             tokio::pin!(waiting);
             assert!(
                 tokio::time::timeout(std::time::Duration::from_millis(30), &mut waiting)
@@ -1004,7 +698,6 @@ mod tests {
     async fn delayed_durable_recovery_preserves_cancellation_and_cancelled_outcome() {
         for cancel in [true, false] {
             let (mut config, exec, mut turn, _dir) = fixture().await;
-            config.delegation_wait_policy = crate::config::DelegationWaitPolicy::All;
             let gate = Arc::new(TerminalReadGate::new(
                 config.event_sink.journal().clone(),
                 0,
@@ -1013,11 +706,11 @@ mod tests {
                 gate.clone(),
                 Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
             ));
-            let mut rx = config.subscribe_events();
-            let wait = WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids: vec!["stalled-child".into()],
-            };
+            let rx = config.subscribe_events();
+            let wait = tickets_of(
+                &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+                &["stalled-child"],
+            );
             let token = exec.cancellation_token.clone();
             let trigger_gate = gate.clone();
             let sink = config.event_sink.clone();
@@ -1034,7 +727,7 @@ mod tests {
             });
             let result = tokio::time::timeout(
                 std::time::Duration::from_millis(1500),
-                transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx),
+                transition_waiting_for_event(&config, wait, &exec, &mut turn),
             )
             .await;
             gate.release.notify_waiters();
@@ -1081,15 +774,10 @@ mod tests {
         ] {
             for lag in [false, true] {
                 let (mut config, exec, mut turn, _dir) = fixture().await;
-                config.delegation_wait_policy = policy.clone();
                 let gate = gated_sink(&mut config, usize::from(lag));
-                let mut rx = config.subscribe_events();
-                let wait = WaitCondition {
-                    reason: WaitReason::Delegation,
-                    correlation_ids: vec!["live-child".into()],
-                };
-                let waiting =
-                    transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+                let rx = config.subscribe_events();
+                let wait = tickets_of(&waiter(&config, rx, policy.clone()), &["live-child"]);
+                let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
                 tokio::pin!(waiting);
                 tokio::select! {
                     _ = gate.entered.notified() => {},
@@ -1154,14 +842,13 @@ mod tests {
     #[tokio::test]
     async fn live_all_outcomes_are_consumed_while_recovery_is_pending() {
         let (mut config, exec, mut turn, _dir) = fixture().await;
-        config.delegation_wait_policy = crate::config::DelegationWaitPolicy::All;
         let gate = gated_sink(&mut config, 0);
-        let mut rx = config.subscribe_events();
-        let wait = WaitCondition {
-            reason: WaitReason::Delegation,
-            correlation_ids: vec!["a".into(), "b".into()],
-        };
-        let waiting = transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+        let rx = config.subscribe_events();
+        let wait = tickets_of(
+            &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+            &["a", "b"],
+        );
+        let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
         tokio::pin!(waiting);
         tokio::select! { _ = gate.entered.notified() => {}, _ = &mut waiting => panic!("early wait exit") }
         for id in ["a", "b"] {
@@ -1208,18 +895,13 @@ mod tests {
         ] {
             for lag in [false, true] {
                 let (mut config, exec, mut turn, _dir) = fixture().await;
-                config.delegation_wait_policy = policy.clone();
                 let gate = gated_sink(&mut config, usize::MAX);
-                let mut rx = config.subscribe_events();
-                let wait = WaitCondition {
-                    reason: WaitReason::Delegation,
-                    correlation_ids: vec!["retry-child".into()],
-                };
+                let rx = config.subscribe_events();
+                let wait = tickets_of(&waiter(&config, rx, policy.clone()), &["retry-child"]);
                 if !lag {
                     gate.failures.store(1, Ordering::SeqCst);
                 }
-                let waiting =
-                    transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+                let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
                 tokio::pin!(waiting);
                 assert!(
                     tokio::time::timeout(std::time::Duration::from_millis(25), &mut waiting)
@@ -1272,18 +954,21 @@ mod tests {
             )
             .await
             .unwrap();
-        turn.suspended_delegations.insert("saved".into());
-        let mut rx = config.subscribe_events();
+        let rx = config.subscribe_events();
+        park(
+            &mut turn,
+            &exec.session_id,
+            &waiter(&config, rx, Default::default()),
+            &["saved"],
+        );
         gate.failures.store(1, Ordering::SeqCst);
-        reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
+        reconcile_waits(&config, &exec, &mut turn)
             .await
             .expect("transient read must not fail BeforeModel");
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-        reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
-            .await
-            .unwrap();
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
         assert!(
-            turn.suspended_delegations.is_empty(),
+            turn.waits.is_empty(),
             "pending IDs must survive and retry durable recovery"
         );
     }
@@ -1292,8 +977,13 @@ mod tests {
     async fn suspended_live_progress_does_not_wait_for_stalled_recovery() {
         let (mut config, exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, 0);
-        turn.suspended_delegations.insert("live".into());
-        let mut rx = config.subscribe_events();
+        let rx = config.subscribe_events();
+        park(
+            &mut turn,
+            &exec.session_id,
+            &waiter(&config, rx, Default::default()),
+            &["live"],
+        );
         // The stream base resolves off the caller's path; wait for it so the
         // ephemeral event below is published inline.
         config
@@ -1312,14 +1002,14 @@ mod tests {
             matches!(
                 tokio::time::timeout(
                     std::time::Duration::from_millis(150),
-                    reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
+                    reconcile_waits(&config, &exec, &mut turn)
                 )
                 .await,
                 Ok(Ok(_))
             ),
             "BeforeModel blocked by a supplementary recovery read"
         );
-        assert!(turn.suspended_delegations.is_empty());
+        assert!(turn.waits.is_empty());
         drop(gate);
     }
 
@@ -1331,16 +1021,12 @@ mod tests {
             crate::config::DelegationWaitPolicy::All,
         ] {
             let (mut config, exec, mut turn, _dir) = fixture().await;
-            config.delegation_wait_policy = policy;
             let gate = gated_sink(&mut config, 0);
             gate.snapshot_before_wait.store(true, Ordering::SeqCst);
-            let mut rx = config.subscribe_events();
+            let rx = config.subscribe_events();
             let mut witness = config.subscribe_events();
-            let wait = WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids: vec!["lost-after-snapshot".into()],
-            };
-            let waiting = transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+            let wait = tickets_of(&waiter(&config, rx, policy), &["lost-after-snapshot"]);
+            let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
             tokio::pin!(waiting);
             tokio::select! { _ = gate.entered.notified() => {}, _ = &mut waiting => panic!("early wait exit") }
             // The actual query has already returned an empty snapshot; only its delivery is held.
@@ -1392,16 +1078,21 @@ mod tests {
         let (mut config, exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, 0);
         gate.snapshot_before_wait.store(true, Ordering::SeqCst);
-        turn.suspended_delegations.insert("older".into());
-        let mut rx = config.subscribe_events();
+        let rx = config.subscribe_events();
+        park(
+            &mut turn,
+            &exec.session_id,
+            &waiter(&config, rx, Default::default()),
+            &["older"],
+        );
         tokio::time::timeout(
             std::time::Duration::from_millis(150),
-            reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx),
+            reconcile_waits(&config, &exec, &mut turn),
         )
         .await
         .unwrap()
         .unwrap();
-        turn.suspended_delegations.insert("newer".into());
+        turn.waits[0].set().add(vec!["newer".into()]);
         for id in ["older", "newer"] {
             config
                 .emit_event_persisted(
@@ -1423,9 +1114,7 @@ mod tests {
                 },
             );
         }
-        reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
-            .await
-            .unwrap();
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
         assert_eq!(
             gate.reads.load(Ordering::SeqCst),
             1,
@@ -1433,21 +1122,52 @@ mod tests {
         );
         gate.blocking.store(false, Ordering::SeqCst);
         gate.release.notify_one();
-        reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
-            .await
-            .unwrap();
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
         assert!(
-            turn.suspended_delegations.is_empty(),
+            turn.waits.is_empty(),
             "lag and new IDs must survive the old query result"
         );
         assert_eq!(gate.reads.load(Ordering::SeqCst), 2);
+    }
+
+    /// What a first journal read found is reported in the same pass, even when
+    /// the follow-up read (for an id added meanwhile) outlives the budget.
+    #[tokio::test]
+    async fn outcome_of_a_first_read_is_reported_while_the_follow_up_read_is_slow() {
+        use std::sync::atomic::Ordering;
+        let (mut config, exec, mut turn, _dir) = fixture().await;
+        let gate = gated_sink(&mut config, 1);
+        completed(&config, &exec.session_id, "older").await;
+        let rx = config.subscribe_events();
+        park(
+            &mut turn,
+            &exec.session_id,
+            &waiter(&config, rx, Default::default()),
+            &["older"],
+        );
+        // Added before the first read ran: it needs a follow-up read.
+        turn.waits[0].set().add(vec!["newer".into()]);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            reconcile_waits(&config, &exec, &mut turn),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            gate.reads.load(Ordering::SeqCst),
+            2,
+            "the follow-up read runs"
+        );
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("Delegation ID: older"), "{text}");
+        assert_eq!(parked_ids(&mut turn), ["newer"]);
     }
 
     #[tokio::test]
     async fn duplicate_live_and_recovered_outcomes_are_summarised_once() {
         use std::sync::atomic::Ordering;
         let (mut config, exec, mut turn, _dir) = fixture().await;
-        config.delegation_wait_policy = crate::config::DelegationWaitPolicy::All;
         let gate = gated_sink(&mut config, 0);
         config
             .emit_event_persisted(
@@ -1460,12 +1180,12 @@ mod tests {
             .await
             .unwrap();
         gate.snapshot_before_wait.store(true, Ordering::SeqCst);
-        let mut rx = config.subscribe_events();
-        let wait = WaitCondition {
-            reason: WaitReason::Delegation,
-            correlation_ids: vec!["a".into(), "b".into()],
-        };
-        let waiting = transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+        let rx = config.subscribe_events();
+        let wait = tickets_of(
+            &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+            &["a", "b"],
+        );
+        let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
         tokio::pin!(waiting);
         tokio::select! { _ = gate.entered.notified() => {}, _ = &mut waiting => panic!("early wait exit") }
         assert!(
@@ -1527,15 +1247,14 @@ mod tests {
         use std::sync::atomic::Ordering;
         for cancel in [true, false] {
             let (mut config, exec, mut turn, _dir) = fixture().await;
-            config.delegation_wait_policy = crate::config::DelegationWaitPolicy::All;
             let gate = gated_sink(&mut config, usize::MAX);
             gate.failures.store(usize::MAX, Ordering::SeqCst);
-            let mut rx = config.subscribe_events();
-            let wait = WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids: vec!["pending".into()],
-            };
-            let waiting = transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+            let rx = config.subscribe_events();
+            let wait = tickets_of(
+                &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+                &["pending"],
+            );
+            let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
             tokio::pin!(waiting);
             assert!(
                 tokio::time::timeout(std::time::Duration::from_millis(250), &mut waiting)
@@ -1581,21 +1300,23 @@ mod tests {
         let (mut config, exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, usize::MAX);
         gate.failures.store(usize::MAX, Ordering::SeqCst);
-        turn.suspended_delegations.insert("pending".into());
-        let mut rx = config.subscribe_events();
+        let rx = config.subscribe_events();
+        park(
+            &mut turn,
+            &exec.session_id,
+            &waiter(&config, rx, Default::default()),
+            &["pending"],
+        );
         tokio::time::timeout(
             std::time::Duration::from_millis(150),
-            reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx),
+            reconcile_waits(&config, &exec, &mut turn),
         )
         .await
         .unwrap()
         .unwrap();
-        assert!(turn.suspended_delegations.contains("pending"));
-        assert!(turn.suspended_recovery.is_some());
+        assert_eq!(parked_ids(&mut turn), vec!["pending".to_string()]);
         exec.cancellation_token.cancel();
-        reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
-            .await
-            .unwrap();
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
         assert_eq!(gate.reads.load(Ordering::SeqCst), 1);
     }
 
@@ -1607,21 +1328,16 @@ mod tests {
             crate::config::DelegationWaitPolicy::All,
         ] {
             let (mut config, mut exec, mut turn, _dir) = fixture().await;
-            config.delegation_wait_policy = policy.clone();
             let gate = gated_sink(&mut config, usize::MAX);
             gate.failures.store(usize::MAX, Ordering::SeqCst);
             let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
                 querymt_agent_core::model::TurnId::new(),
             ));
             exec.steering = Some(inbox.clone());
-            let mut rx = config.subscribe_events();
-            let wait = WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids: vec!["a".into(), "b".into()],
-            };
+            let rx = config.subscribe_events();
+            let wait = tickets_of(&waiter(&config, rx, policy.clone()), &["a", "b"]);
             {
-                let waiting =
-                    transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+                let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
                 tokio::pin!(waiting);
                 tokio::select! { _ = gate.entered.notified() => {}, _ = &mut waiting => panic!("early wait exit") }
                 if policy == crate::config::DelegationWaitPolicy::All {
@@ -1655,10 +1371,10 @@ mod tests {
                         .unwrap();
                 assert!(matches!(result, Step::Continue(Stage::BeforeRequest)));
             }
-            let suspended = turn.suspended_delegations.clone();
-            assert!(suspended.contains("b"));
+            let suspended = parked_ids(&mut turn);
+            assert!(suspended.contains(&"b".to_string()));
             assert_eq!(
-                suspended.contains("a"),
+                suspended.contains(&"a".to_string()),
                 policy == crate::config::DelegationWaitPolicy::Any
             );
             assert_eq!(
@@ -1679,10 +1395,8 @@ mod tests {
                     .await
                     .unwrap();
             }
-            reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
-                .await
-                .unwrap();
-            assert!(turn.suspended_delegations.is_empty());
+            reconcile_waits(&config, &exec, &mut turn).await.unwrap();
+            assert!(turn.waits.is_empty());
         }
     }
 
@@ -1691,14 +1405,13 @@ mod tests {
     #[tokio::test]
     async fn run_end_wait_under_any_hands_back_the_unreported_delegations() {
         for run_end_wait in [true, false] {
-            let (mut config, exec, mut turn, _dir) = fixture().await;
-            config.delegation_wait_policy = crate::config::DelegationWaitPolicy::Any;
+            let (config, exec, mut turn, _dir) = fixture().await;
             turn.run_end_wait = run_end_wait;
-            let mut rx = config.subscribe_events();
-            let wait = WaitCondition {
-                reason: WaitReason::Delegation,
-                correlation_ids: vec!["a".into(), "b".into()],
-            };
+            let rx = config.subscribe_events();
+            let wait = tickets_of(
+                &waiter(&config, rx, crate::config::DelegationWaitPolicy::Any),
+                &["a", "b"],
+            );
             config.event_sink.emit_ephemeral(
                 &exec.session_id,
                 AgentEventKind::DelegationCompleted {
@@ -1708,19 +1421,20 @@ mod tests {
             );
             let step = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx),
+                transition_waiting_for_event(&config, wait, &exec, &mut turn),
             )
             .await
             .expect("the wait ends on the first outcome")
             .unwrap();
             assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
             assert!(!turn.run_end_wait, "the flag is consumed by the wait");
+            let parked = parked_ids(&mut turn);
             assert_eq!(
-                turn.suspended_delegations.contains("b"),
+                parked.contains(&"b".to_string()),
                 run_end_wait,
                 "run_end_wait = {run_end_wait}"
             );
-            assert!(!turn.suspended_delegations.contains("a"));
+            assert!(!parked.contains(&"a".to_string()));
         }
     }
 
@@ -1728,12 +1442,9 @@ mod tests {
     async fn live_completion_still_propagates_real_wait_message_write_failure() {
         let (mut config, exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, 0);
-        let mut rx = config.subscribe_events();
-        let wait = WaitCondition {
-            reason: WaitReason::Delegation,
-            correlation_ids: vec!["live".into()],
-        };
-        let waiting = transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx);
+        let rx = config.subscribe_events();
+        let wait = tickets_of(&waiter(&config, rx, Default::default()), &["live"]);
+        let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
         tokio::pin!(waiting);
         tokio::select! { _ = gate.entered.notified() => {}, _ = &mut waiting => panic!("early wait exit") }
         config
@@ -1763,7 +1474,6 @@ mod tests {
     #[tokio::test]
     async fn suspended_delegation_recovery_does_not_depend_on_live_receiver() {
         let (config, exec, mut turn, _dir) = fixture().await;
-        turn.suspended_delegations.insert("finished-child".into());
         config
             .emit_event_persisted(
                 &exec.session_id,
@@ -1774,13 +1484,475 @@ mod tests {
             )
             .await
             .unwrap();
-        let mut rx = config.subscribe_events();
-        reconcile_suspended_delegations(&config, &exec, &mut turn, &mut rx)
+        // Subscribed after the event: only the journal has it.
+        let rx = config.subscribe_events();
+        park(
+            &mut turn,
+            &exec.session_id,
+            &waiter(&config, rx, Default::default()),
+            &["finished-child"],
+        );
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
+        assert!(
+            turn.waits.is_empty(),
+            "durable result must resolve suspended steering wait"
+        );
+    }
+
+    // ── A later wait of a turn whose earlier wait a steer parked ──────────
+    // As before the split (`Turn::suspended_delegations`): the parked
+    // delegations are not counted by a later wait's policy, they stay owed
+    // to the run and are reported one by one when reconciled.
+
+    /// Gives the run a steer that is pending, so the next wait parks at once.
+    async fn pending_steer(exec: &mut TurnEnv) {
+        let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
+            querymt_agent_core::model::TurnId::new(),
+        ));
+        inbox
+            .push(
+                "steering".into(),
+                None,
+                vec![crate::acp::protocol::ContentBlock::Text(
+                    crate::acp::protocol::TextContent::new("continue"),
+                )],
+            )
             .await
             .unwrap();
+        exec.steering = Some(inbox);
+    }
+
+    async fn completed(config: &AgentConfig, session_id: &str, id: &str) {
+        config
+            .emit_event_persisted(
+                session_id,
+                AgentEventKind::DelegationCompleted {
+                    delegation_id: id.into(),
+                    result: Some(format!("result of {id}")),
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    /// Steers the wait for `parked` and leaves the run without steering.
+    async fn park_by_steer(
+        config: &AgentConfig,
+        exec: &mut TurnEnv,
+        turn: &mut Turn,
+        waiter: &Arc<dyn Waiter>,
+        parked: &[&str],
+    ) {
+        pending_steer(exec).await;
+        let step = transition_waiting_for_event(config, tickets_of(waiter, parked), exec, turn)
+            .await
+            .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        exec.steering = None;
+    }
+
+    #[tokio::test]
+    async fn all_wait_after_a_steer_does_not_wait_for_the_parked_delegations() {
+        let (config, mut exec, mut turn, _dir) = fixture().await;
+        let rx = config.subscribe_events();
+        let waiter = waiter(&config, rx, crate::config::DelegationWaitPolicy::All);
+        park_by_steer(&config, &mut exec, &mut turn, &waiter, &["b"]).await;
+        completed(&config, &exec.session_id, "b").await;
+        completed(&config, &exec.session_id, "e").await;
+        let step = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            transition_waiting_for_event(&config, tickets_of(&waiter, &["e"]), &exec, &mut turn),
+        )
+        .await
+        .expect("the wait ends when its own delegations ended")
+        .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("- e: completed (result of e)"), "{text}");
+        assert!(!text.contains("- b:"), "{text}");
+        assert_eq!(parked_ids(&mut turn), ["b"]);
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
+        assert!(turn.waits.is_empty());
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("Delegation ID: b"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn any_wait_after_a_steer_keeps_the_parked_delegations_owed() {
+        let (config, mut exec, mut turn, _dir) = fixture().await;
+        let rx = config.subscribe_events();
+        let waiter = waiter(&config, rx, crate::config::DelegationWaitPolicy::Any);
+        park_by_steer(&config, &mut exec, &mut turn, &waiter, &["b"]).await;
+        // `b` ends first, but only `e` is what this wait counts.
+        completed(&config, &exec.session_id, "b").await;
+        completed(&config, &exec.session_id, "e").await;
+        let step = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            transition_waiting_for_event(&config, tickets_of(&waiter, &["e"]), &exec, &mut turn),
+        )
+        .await
+        .expect("the wait ends on its own outcome")
+        .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("Delegation ID: e"), "{text}");
+        assert_eq!(
+            parked_ids(&mut turn),
+            ["b"],
+            "the parked delegation is still owed"
+        );
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
+        assert!(turn.waits.is_empty());
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("Delegation ID: b"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn parked_notice_names_the_delegations_of_the_interrupted_wait() {
+        let (config, mut exec, mut turn, _dir) = fixture().await;
+        let rx = config.subscribe_events();
+        let waiter = waiter(&config, rx, Default::default());
+        park_by_steer(&config, &mut exec, &mut turn, &waiter, &["b"]).await;
+        let text = last_message_text(&config, &exec.session_id).await;
         assert!(
-            turn.suspended_delegations.is_empty(),
-            "durable result must resolve suspended steering wait"
+            text.contains("awaiting later reconciliation: b\""),
+            "{text}"
+        );
+        park_by_steer(&config, &mut exec, &mut turn, &waiter, &["e"]).await;
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(
+            text.contains("awaiting later reconciliation: e\""),
+            "{text}"
+        );
+        let mut parked = parked_ids(&mut turn);
+        parked.sort();
+        assert_eq!(parked, ["b", "e"]);
+    }
+
+    /// What an `all` wait collected before a steer parked it is dropped with
+    /// it: the run-end summary lists what ended in the run-end wait
+    /// (deviations.md DEV-90).
+    ///
+    /// This pins a known defect, kept for behaviour parity with the code
+    /// before the split; it is not the contract (design D6: a dropped `wait`
+    /// loses no outcome). Under `all`, a delegate that finished before the
+    /// steer is never reported to the parent model. Follow-up (design, Open
+    /// Questions; DEV-90 option (B)): report the collected outcomes at the
+    /// next reconcile. That fix changes this test on purpose.
+    #[tokio::test]
+    async fn steer_drops_what_an_all_wait_collected() {
+        let (config, mut exec, mut turn, _dir) = fixture().await;
+        let rx = config.subscribe_events();
+        let waiter = waiter(&config, rx, crate::config::DelegationWaitPolicy::All);
+        let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
+            querymt_agent_core::model::TurnId::new(),
+        ));
+        exec.steering = Some(inbox.clone());
+        {
+            let waiting = transition_waiting_for_event(
+                &config,
+                tickets_of(&waiter, &["a", "b"]),
+                &exec,
+                &mut turn,
+            );
+            tokio::pin!(waiting);
+            completed(&config, &exec.session_id, "a").await;
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(200), &mut waiting)
+                    .await
+                    .is_err()
+            );
+            inbox
+                .push(
+                    "steering".into(),
+                    None,
+                    vec![crate::acp::protocol::ContentBlock::Text(
+                        crate::acp::protocol::TextContent::new("continue"),
+                    )],
+                )
+                .await
+                .unwrap();
+            let step = tokio::time::timeout(std::time::Duration::from_secs(5), &mut waiting)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        }
+        exec.steering = None;
+        assert_eq!(parked_ids(&mut turn), ["b"]);
+        completed(&config, &exec.session_id, "b").await;
+        turn.run_end_wait = true;
+        let step = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            transition_waiting_for_event(&config, Vec::new(), &exec, &mut turn),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("- b: completed (result of b)"), "{text}");
+        assert!(!text.contains("- a:"), "{text}");
+        assert!(turn.waits.is_empty());
+    }
+
+    // ── What the kernel keeps, with a fake `WaitSet` ──────────────────────
+
+    use async_trait::async_trait;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Shared {
+        opens: AtomicUsize,
+        adds: Mutex<Vec<String>>,
+        budgets: Mutex<Vec<Duration>>,
+    }
+
+    /// A waiter whose sets report once, when told to, and otherwise wait
+    /// forever.
+    struct FakeWaiter {
+        shared: Arc<Shared>,
+        report: Mutex<Option<WaitReport>>,
+        /// The first reconcile pass reads slower than its budget.
+        slow_first_reconcile: bool,
+    }
+
+    impl FakeWaiter {
+        fn new(shared: &Arc<Shared>) -> Arc<Self> {
+            Arc::new(Self {
+                shared: shared.clone(),
+                report: Mutex::new(None),
+                slow_first_reconcile: false,
+            })
+        }
+    }
+
+    impl Waiter for FakeWaiter {
+        fn open(&self, _session_id: &str, ids: Vec<String>) -> Box<dyn WaitSet> {
+            self.shared.opens.fetch_add(1, AtomicOrdering::SeqCst);
+            Box::new(FakeSet {
+                ids,
+                shared: self.shared.clone(),
+                report: self.report.lock().unwrap().take(),
+                slow_first_reconcile: self.slow_first_reconcile,
+                reconciles: 0,
+            })
+        }
+    }
+
+    struct FakeSet {
+        ids: Vec<String>,
+        shared: Arc<Shared>,
+        report: Option<WaitReport>,
+        slow_first_reconcile: bool,
+        reconciles: usize,
+    }
+
+    #[async_trait]
+    impl WaitSet for FakeSet {
+        fn pending(&self) -> Vec<String> {
+            self.ids.clone()
+        }
+
+        fn add(&mut self, ids: Vec<String>) {
+            self.shared.adds.lock().unwrap().extend(ids.clone());
+            self.ids.extend(ids);
+        }
+
+        async fn wait(&mut self) -> WaitReport {
+            match self.report.take() {
+                Some(report) => {
+                    self.ids.retain(|id| !report.ended.contains(id));
+                    report
+                }
+                None => std::future::pending().await,
+            }
+        }
+
+        async fn reconcile(&mut self, budget: Duration) -> Option<WaitReport> {
+            self.shared.budgets.lock().unwrap().push(budget);
+            self.reconciles += 1;
+            if self.slow_first_reconcile && self.reconciles == 1 {
+                // The read outlived the pass's budget: it goes on in the next.
+                return None;
+            }
+            let ended = std::mem::take(&mut self.ids);
+            (!ended.is_empty()).then(|| WaitReport {
+                message: "fake reconciled".into(),
+                ended,
+            })
+        }
+
+        fn parked_notice(&self) -> String {
+            format!("fake parked: {}", self.ids.join(","))
+        }
+    }
+
+    fn fake_ticket(waiter: &Arc<FakeWaiter>, id: &str) -> WaitTicket {
+        let waiter: Arc<dyn Waiter> = waiter.clone();
+        WaitTicket {
+            id: id.into(),
+            waiter,
+        }
+    }
+
+    /// A steer parks the open sets (the same objects, with what they still
+    /// await) and tells the model what the set says in `parked_notice`.
+    #[tokio::test]
+    async fn wait_set_is_parked_on_a_steer() {
+        let (config, mut exec, mut turn, _dir) = fixture().await;
+        let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
+            querymt_agent_core::model::TurnId::new(),
+        ));
+        exec.steering = Some(inbox.clone());
+        inbox
+            .push(
+                "steering".into(),
+                None,
+                vec![crate::acp::protocol::ContentBlock::Text(
+                    crate::acp::protocol::TextContent::new("continue"),
+                )],
+            )
+            .await
+            .unwrap();
+        let shared = Arc::new(Shared::default());
+        let waiter = FakeWaiter::new(&shared);
+        let wait = vec![fake_ticket(&waiter, "a"), fake_ticket(&waiter, "b")];
+        let step = transition_waiting_for_event(&config, wait, &exec, &mut turn)
+            .await
+            .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        assert_eq!(parked_ids(&mut turn), ["a", "b"]);
+        assert_eq!(shared.opens.load(AtomicOrdering::SeqCst), 1);
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("fake parked: a,b"), "{text}");
+        assert_eq!(
+            inbox.pending_count().await,
+            1,
+            "waiting must not consume accepted steering"
+        );
+    }
+
+    /// A pass has one budget. A read that is slower than it ends in no
+    /// report, the set stays parked and a later pass reports it.
+    #[tokio::test]
+    async fn reconcile_read_slower_than_its_budget_finishes_in_a_later_pass() {
+        let (config, exec, mut turn, _dir) = fixture().await;
+        let shared = Arc::new(Shared::default());
+        let waiter: Arc<dyn Waiter> = Arc::new(FakeWaiter {
+            shared: shared.clone(),
+            report: Mutex::new(None),
+            slow_first_reconcile: true,
+        });
+        turn.waits.push(OpenWait::open(
+            waiter,
+            &exec.session_id,
+            vec!["slow".into()],
+        ));
+        let stored = turn.history.as_slice().len();
+
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
+        assert_eq!(turn.history.as_slice().len(), stored, "nothing ended yet");
+        assert_eq!(parked_ids(&mut turn), ["slow"], "the set is kept");
+
+        reconcile_waits(&config, &exec, &mut turn).await.unwrap();
+        assert!(turn.waits.is_empty(), "the later pass reported it");
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("fake reconciled"), "{text}");
+        let budgets = shared.budgets.lock().unwrap().clone();
+        assert!(budgets.iter().all(|budget| *budget <= RECONCILE_BUDGET));
+    }
+
+    /// The kernel opens one set for every ticket of a waiter.
+    #[tokio::test]
+    async fn tickets_of_one_waiter_share_one_set() {
+        let (config, exec, mut turn, _dir) = fixture().await;
+        let shared = Arc::new(Shared::default());
+        let waiter = FakeWaiter::new(&shared);
+        let other = FakeWaiter::new(&shared);
+        *waiter.report.lock().unwrap() = Some(WaitReport {
+            message: "fake ended".into(),
+            ended: vec!["a1".into()],
+        });
+        let tickets = vec![
+            fake_ticket(&waiter, "a1"),
+            fake_ticket(&other, "b1"),
+            fake_ticket(&waiter, "a2"),
+        ];
+        let step = transition_waiting_for_event(&config, tickets, &exec, &mut turn)
+            .await
+            .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        // One set for `waiter` (a1 asked for at open, a2 added) and one for
+        // `other`.
+        assert_eq!(shared.opens.load(AtomicOrdering::SeqCst), 2);
+        assert_eq!(*shared.adds.lock().unwrap(), ["a2"]);
+        // The set of `waiter` reported; the other is still owed and parked.
+        assert_eq!(parked_ids(&mut turn), ["b1"]);
+    }
+
+    /// What `WaitCondition::merge` did for two delegations (kept under its
+    /// name): tickets of the same waiter in one batch are one wait for both
+    /// ids, and no ticket is no wait.
+    #[tokio::test]
+    async fn test_wait_condition_merge() {
+        let (config, exec, mut turn, _dir) = fixture().await;
+        let shared = Arc::new(Shared::default());
+        let waiter = FakeWaiter::new(&shared);
+        *waiter.report.lock().unwrap() = Some(WaitReport {
+            message: "fake ended".into(),
+            ended: vec!["del-1".into(), "del-2".into()],
+        });
+        let tickets = vec![fake_ticket(&waiter, "del-1"), fake_ticket(&waiter, "del-2")];
+        let _ = transition_waiting_for_event(&config, tickets, &exec, &mut turn)
+            .await
+            .unwrap();
+        assert_eq!(shared.opens.load(AtomicOrdering::SeqCst), 1);
+        assert_eq!(*shared.adds.lock().unwrap(), ["del-2"]);
+
+        let step = transition_waiting_for_event(&config, Vec::new(), &exec, &mut turn)
+            .await
+            .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        assert_eq!(
+            shared.opens.load(AtomicOrdering::SeqCst),
+            1,
+            "no ticket, no set"
+        );
+    }
+
+    /// A run end deferred for parked sets waits for them again: the set that
+    /// reports is dropped once it awaits nothing, and one that still awaits
+    /// something goes back.
+    #[tokio::test]
+    async fn wait_resumes_at_run_end() {
+        let (config, exec, mut turn, _dir) = fixture().await;
+        let shared = Arc::new(Shared::default());
+        let waiter = FakeWaiter::new(&shared);
+        *waiter.report.lock().unwrap() = Some(WaitReport {
+            message: "fake ended at run end".into(),
+            ended: vec!["a".into()],
+        });
+        let parked: Arc<dyn Waiter> = waiter.clone();
+        turn.waits.push(OpenWait::open(
+            parked,
+            &exec.session_id,
+            vec!["a".into(), "b".into()],
+        ));
+        turn.run_end_wait = true;
+        let step = transition_waiting_for_event(&config, Vec::new(), &exec, &mut turn)
+            .await
+            .unwrap();
+        assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+        assert!(!turn.run_end_wait, "the flag is consumed by the wait");
+        let text = last_message_text(&config, &exec.session_id).await;
+        assert!(text.contains("fake ended at run end"), "{text}");
+        assert_eq!(
+            parked_ids(&mut turn),
+            ["b"],
+            "what it did not report goes back"
         );
     }
 }

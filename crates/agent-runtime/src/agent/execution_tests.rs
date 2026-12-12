@@ -220,15 +220,26 @@ impl TestHarness {
                 .expect("create event journal storage"),
         );
 
-        let config = Arc::new(
-            crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-                event_journal_storage.clone(),
-                provider_context,
-                event_journal_storage.event_journal(),
-            )
-            .with_tool_policy(ToolPolicy::ProviderOnly)
-            .build(),
-        );
+        let mut builder = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+            event_journal_storage.clone(),
+            provider_context,
+            event_journal_storage.event_journal(),
+        )
+        .with_tool_policy(ToolPolicy::ProviderOnly);
+        // The turn asks the `delegate` tool what a finished call sets off, so
+        // the harness registers it (its calls still run on the mock provider).
+        let (roster, _roster_dir) = crate::delegation::roster::test_roster().await;
+        let waiter = Arc::new(crate::delegation::wait::DelegationWaiter::new(
+            event_journal_storage.event_journal(),
+            builder.event_fanout(),
+            Default::default(),
+        ));
+        builder
+            .tool_registry_mut()
+            .add(Arc::new(crate::agent::builtin_tools::DelegateTool::new(
+                roster, waiter,
+            )));
+        let config = Arc::new(builder.build());
 
         // Create a SessionRuntime for the execution context
         let session_runtime = crate::agent::core::SessionRuntime::new(
@@ -237,8 +248,9 @@ impl TestHarness {
             crate::agent::core::McpToolState::empty(),
         );
 
-        let (env, turn) =
+        let (mut env, turn) =
             crate::test_utils::turn_parts(&config, context, session_runtime, runtime_context).await;
+        env.tool_config.policy = ToolPolicy::ProviderOnly;
 
         Self {
             env_config: config.clone(),

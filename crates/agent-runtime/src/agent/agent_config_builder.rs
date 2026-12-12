@@ -9,8 +9,8 @@ use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::{AgentMode, ClientState, SnapshotPolicy, ToolConfig, ToolPolicy};
 use crate::agent::session_mcp::{NoopSessionMcpAttachmentSource, SessionMcpAttachmentSource};
 use crate::config::{
-    CompactionConfig, DelegationWaitPolicy, McpServerConfig, Permissions, PruningConfig,
-    RateLimitConfig, RuntimeExecutionPolicy, ToolOutputConfig, ToolSpec,
+    CompactionConfig, McpServerConfig, Permissions, PruningConfig, RateLimitConfig,
+    RuntimeExecutionPolicy, ToolOutputConfig, ToolSpec,
 };
 use crate::delegation::roster::AgentRoster;
 use crate::middleware::{
@@ -56,7 +56,6 @@ pub struct AgentConfigBuilder {
     delegate_model_overrides: crate::delegation::DelegateModelOverrideStore,
     workspace_manager_actor: kameo::actor::ActorRef<WorkspaceIndexManagerActor>,
     execution_timeout_secs: u64,
-    delegation_wait_policy: DelegationWaitPolicy,
     execution_policy: RuntimeExecutionPolicy,
     compaction: SessionCompaction,
     snapshot_backend: Option<Arc<dyn querymt_agent_services::snapshot::SnapshotBackend>>,
@@ -124,7 +123,6 @@ impl AgentConfigBuilder {
                 WorkspaceIndexManagerConfig::default(),
             ),
             execution_timeout_secs: 300,
-            delegation_wait_policy: DelegationWaitPolicy::default(),
             execution_policy: RuntimeExecutionPolicy::default(),
             compaction: SessionCompaction::new(),
             snapshot_backend: None,
@@ -179,7 +177,6 @@ impl AgentConfigBuilder {
                 WorkspaceIndexManagerConfig::default(),
             ),
             execution_timeout_secs: 300,
-            delegation_wait_policy: DelegationWaitPolicy::default(),
             execution_policy: RuntimeExecutionPolicy::default(),
             compaction: SessionCompaction::new(),
             snapshot_backend: None,
@@ -256,7 +253,6 @@ impl AgentConfigBuilder {
             permissions: self.permissions,
             max_prompt_bytes: self.max_prompt_bytes,
             execution_timeout_secs: self.execution_timeout_secs,
-            delegation_wait_policy: self.delegation_wait_policy,
             execution_policy: self.execution_policy,
             compaction: self.compaction,
             snapshot_backend: self.snapshot_backend,
@@ -368,12 +364,6 @@ impl AgentConfigBuilder {
     /// Sets the execution timeout in seconds.
     pub fn with_execution_timeout_secs(mut self, secs: u64) -> Self {
         self.execution_timeout_secs = secs;
-        self
-    }
-
-    /// Configure delegation wait behavior for this agent.
-    pub fn with_delegation_wait_policy(mut self, policy: DelegationWaitPolicy) -> Self {
-        self.delegation_wait_policy = policy;
         self
     }
 
@@ -738,6 +728,11 @@ impl AgentConfigBuilder {
     /// The event stream this config will be built on.
     pub fn event_fanout(&self) -> Arc<EventFanout> {
         self.event_fanout.clone()
+    }
+
+    /// The workspace service set so far.
+    pub(crate) fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
+        self.workspace_service.clone()
     }
 
     /// The tool selection built so far.

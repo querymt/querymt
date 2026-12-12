@@ -567,6 +567,10 @@ impl TestHarness {
                 .expect("unique delegate id");
         }
 
+        let (settings, wait_timeout) = match watchdog {
+            Some((settings, wait_timeout)) => (settings, Some(wait_timeout)),
+            None => (Default::default(), None),
+        };
         let mut config_builder =
             crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
                 shared_storage.clone(),
@@ -578,6 +582,19 @@ impl TestHarness {
         if let Some(service) = &workspace_service {
             config_builder = config_builder.with_workspace_service(service.clone());
         }
+        // The turn asks the `delegate` tool what a finished call sets off, so
+        // the harness registers the tool `build_root` registers (its calls
+        // still run on the mock provider).
+        let waiter = Arc::new(crate::delegation::wait::DelegationWaiter::new(
+            shared_storage.event_journal(),
+            config_builder.event_fanout(),
+            settings.wait_policy.clone(),
+        ));
+        let parent_workspace = config_builder.workspace_service();
+        config_builder.tool_registry_mut().add(Arc::new(
+            crate::agent::builtin_tools::DelegateTool::new(roster.clone(), waiter)
+                .with_workspace_service(parent_workspace),
+        ));
         let config = Arc::new(config_builder.build());
 
         // The root handle owns its own session registry.
@@ -586,10 +603,6 @@ impl TestHarness {
             stages.map(|stages| stages.factories()).unwrap_or_default(),
         ));
 
-        let (settings, wait_timeout) = match watchdog {
-            Some((settings, wait_timeout)) => (settings, Some(wait_timeout)),
-            None => (Default::default(), None),
-        };
         let mut orchestrator = DelegationOrchestrator::new(&delegator, roster, &settings, None)
             .with_delegate_model_overrides(config.delegate_model_overrides.clone());
         if let Some(wait_timeout) = wait_timeout {
@@ -611,8 +624,12 @@ impl TestHarness {
             crate::agent::core::McpToolState::empty(),
         );
 
-        let (env, turn) =
+        let (mut env, turn) =
             crate::test_utils::turn_parts(&config, context, session_runtime, runtime_context).await;
+        // The `delegate` tool is registered only for its `after_call`: the
+        // calls of the harness still run on the mock provider and the
+        // request does not offer the tool.
+        env.tool_config.policy = ToolPolicy::ProviderOnly;
 
         Self {
             config,

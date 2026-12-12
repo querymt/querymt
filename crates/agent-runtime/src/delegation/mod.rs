@@ -8,6 +8,7 @@ pub mod root;
 pub mod roster;
 use querymt_agent_core::delegation::model_overrides;
 mod summarizer;
+pub(crate) mod wait;
 pub(crate) mod watchdog;
 
 // Re-export public items from core

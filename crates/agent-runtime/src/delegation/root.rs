@@ -15,6 +15,7 @@ use crate::config::{
     DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
     SkillsConfig, ToolRef,
 };
+use crate::delegation::wait::DelegationWaiter;
 use crate::delegation::{DelegationOrchestrator, DelegationSummarizer};
 use crate::middleware::Middleware;
 use crate::session::provider::SessionProvider;
@@ -134,13 +135,19 @@ pub async fn build_root(
     let roster = build_roster(member_ctx, &mut parts, enabled)?;
     let delegation = parts;
 
-    builder = builder
-        .with_roster(roster.clone())
-        .with_delegation_wait_policy(delegation.settings.wait_policy.clone());
+    builder = builder.with_roster(roster.clone());
     if enabled {
+        let waiter = Arc::new(DelegationWaiter::new(
+            builder.event_journal(),
+            builder.event_fanout(),
+            delegation.settings.wait_policy.clone(),
+        ));
         let workspace = builder.workspace_present();
+        let service = builder.workspace_service();
         builder.tool_registry_mut().add(Arc::new(
-            DelegateTool::new(roster.clone()).with_workspace_flag(workspace),
+            DelegateTool::new(roster.clone(), waiter)
+                .with_workspace_flag(workspace)
+                .with_workspace_service(service),
         ));
     }
 

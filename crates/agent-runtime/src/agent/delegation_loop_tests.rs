@@ -1334,16 +1334,16 @@ mod watchdog {
         limit: Duration,
     ) -> (TestHarness, Gate) {
         let gate = Gate::new();
-        let mut h = TestHarness::new_with_watchdog(
+        let h = TestHarness::new_with_watchdog(
             vec![gate.member("agent")],
             false,
-            settings(5),
+            crate::config::DelegationSettings {
+                wait_policy,
+                ..settings(5)
+            },
             Some(limit),
         )
         .await;
-        let mut config = (*h.config).clone();
-        config.delegation_wait_policy = wait_policy;
-        h.config = Arc::new(config);
         (h, gate)
     }
 
@@ -2007,13 +2007,13 @@ async fn watchdog_cancellation_resolves_child_and_preserves_reopen() {
             None,
         )],
         false,
-        Default::default(),
+        crate::config::DelegationSettings {
+            wait_policy: crate::config::DelegationWaitPolicy::All,
+            ..Default::default()
+        },
         Some(std::time::Duration::from_millis(300)),
     )
     .await;
-    let mut config = (*harness.config).clone();
-    config.delegation_wait_policy = crate::config::DelegationWaitPolicy::All;
-    harness.config = Arc::new(config);
     let store = harness.config.provider.history_store();
     let parent_session_id = harness.env.session_id.clone();
     let mut run = Box::pin(harness.run_single_delegation());

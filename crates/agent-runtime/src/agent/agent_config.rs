@@ -15,7 +15,7 @@ use crate::acp::client_bridge::ClientBridgeSender;
 use crate::acp::protocol::AuthMethod;
 use crate::agent::core::{AgentMode, SnapshotPolicy, ToolConfig};
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
-use crate::config::{DelegationWaitPolicy, McpServerConfig, RuntimeExecutionPolicy, ToolRef};
+use crate::config::{McpServerConfig, RuntimeExecutionPolicy, ToolRef};
 use crate::delegation::roster::AgentRoster;
 use crate::middleware::{CompositeDriver, Middleware};
 use crate::session::backend::StorageBackend;
@@ -150,7 +150,6 @@ pub struct AgentConfig {
     pub permissions: crate::config::Permissions,
     pub max_prompt_bytes: Option<usize>,
     pub execution_timeout_secs: u64,
-    pub delegation_wait_policy: DelegationWaitPolicy,
     /// Grouped execution policy: tool output, pruning, compaction, rate limit.
     pub execution_policy: RuntimeExecutionPolicy,
     pub compaction: SessionCompaction,

@@ -14,7 +14,7 @@
 use crate::acp::client_bridge::ClientBridgeSender;
 use crate::agent::agent_config::AgentConfig;
 use crate::agent::core::{AgentMode, SessionRuntime, ToolConfig, TurnSnapshot};
-use crate::agent::execution::DelegationRecovery;
+use crate::agent::execution::OpenWait;
 use crate::agent::objective::RunObjective;
 use crate::agent::session_actor::TurnAuthority;
 use crate::agent::turn_control::{RunPhase, RunSignal, SteeringInbox};
@@ -35,7 +35,6 @@ use querymt_agent_services::accounting::{BudgetWarnings, CycleAccounting};
 use querymt_agent_services::event_sink::EventSink;
 use querymt_agent_services::snapshot::{SnapshotId, SnapshotResult};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -299,13 +298,11 @@ pub(crate) struct Turn {
     pub request_overrides: GenerationOptions,
     /// Options the most recent model request was sent with.
     pub last_applied: GenerationOptions,
-    /// Delegations left running when steering interrupts a wait.
-    pub suspended_delegations: HashSet<String>,
-    /// Retains a supplementary terminal read across bounded BeforeModel
-    /// reconciliation.
-    pub suspended_recovery: Option<DelegationRecovery>,
-    /// The next wait comes from a run end deferred for suspended
-    /// delegations: it hands back the ones it does not report.
+    /// The waits a steer parked: one set for each waiter, reconciled before
+    /// each request and waited for again at run end.
+    pub waits: Vec<OpenWait>,
+    /// The next wait comes from a run end deferred for parked waits: it
+    /// hands back what it does not report.
     pub run_end_wait: bool,
     /// Per-run budget for native repository-knowledge delivery, created on
     /// first use from the host's delivery settings.
@@ -357,8 +354,7 @@ impl Turn {
             pending_notices: Vec::new(),
             request_overrides: GenerationOptions::NONE,
             last_applied: GenerationOptions::NONE,
-            suspended_delegations: HashSet::new(),
-            suspended_recovery: None,
+            waits: Vec::new(),
             run_end_wait: false,
             delivery_budget: None,
             budget_warnings: BudgetWarnings::default(),

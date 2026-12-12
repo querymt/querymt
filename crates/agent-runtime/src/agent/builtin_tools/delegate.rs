@@ -7,6 +7,9 @@
 use crate::tools::{CapabilityRequirement, Tool as ToolTrait, ToolContext, ToolError};
 use async_trait::async_trait;
 use querymt::chat::{FunctionTool, Tool, ToolResultPart};
+use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_services::control::delegation_stages::{PreDelegationRequest, UpdatedDelegation};
+use querymt_agent_services::tools::{AfterCallCx, AfterCallError, WaitTicket, Waiter};
 use serde_json::{Value, json};
 
 /// The `delegate` tool. It holds the roster of the runtime it belongs to, so
@@ -17,16 +20,35 @@ pub struct DelegateTool {
     /// True when the runtime has a workspace service: a restricted turn then
     /// does not offer `delegate`.
     workspace_present: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The workspace service of the runtime, which says how the parent
+    /// session executes (the default of a delegate's isolation).
+    workspace: Option<std::sync::Arc<crate::worktree::WorkspaceService>>,
+    /// The waiter of the turn's wait for the delegations this tool starts.
+    waiter: std::sync::Arc<dyn Waiter>,
 }
 
 impl DelegateTool {
     pub const NAME: &'static str = "delegate";
 
-    pub(crate) fn new(roster: std::sync::Arc<crate::delegation::roster::AgentRoster>) -> Self {
+    pub(crate) fn new(
+        roster: std::sync::Arc<crate::delegation::roster::AgentRoster>,
+        waiter: std::sync::Arc<dyn Waiter>,
+    ) -> Self {
         Self {
             roster,
             workspace_present: None,
+            workspace: None,
+            waiter,
         }
+    }
+
+    /// Give the tool the runtime's workspace service.
+    pub(crate) fn with_workspace_service(
+        mut self,
+        service: Option<std::sync::Arc<crate::worktree::WorkspaceService>>,
+    ) -> Self {
+        self.workspace = service;
+        self
     }
 
     /// Tell the tool where to read whether a workspace service exists.
@@ -101,6 +123,243 @@ impl ToolTrait for DelegateTool {
         definition.function.parameters["properties"]["isolation"] =
             serde_json::json!({"type": "string", "enum": ["shared"]});
         Some(definition)
+    }
+
+    /// Records the delegation the call asked for and hands the turn a ticket
+    /// to wait for it. The hook may rewrite the request or block it; the
+    /// result discloses the execution workspace the delegate got.
+    async fn after_call(
+        &self,
+        cx: &mut dyn AfterCallCx,
+    ) -> Result<Option<WaitTicket>, AfterCallError> {
+        use crate::worktree::{DelegationIsolation, ResolvedIsolation};
+
+        if !cx.allows_tool(Self::NAME) {
+            return Err(AfterCallError::Other(
+                crate::error::AgentError::MeshAccessDenied.into(),
+            ));
+        }
+        let args = cx.stored_args().clone();
+        let text_arg = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+        };
+        let target_agent_id = text_arg("target_agent_id").unwrap_or_default();
+        let objective = text_arg("objective").unwrap_or_default();
+        let context_val = text_arg("context");
+        let constraints = text_arg("constraints");
+        let expected_output = text_arg("expected_output");
+        let isolation = args
+            .get("isolation")
+            .and_then(Value::as_str)
+            .map(|s| s.parse::<DelegationIsolation>())
+            .transpose()
+            .unwrap_or_default()
+            .unwrap_or_default();
+        // Read-only for hooks: a hook may block a handoff but never redirect
+        // the delegate into another worktree.
+        let handoff_from = args
+            .get("handoff_from")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+        let restricted = cx.policy().restricted;
+        if handoff_from.is_some() && restricted {
+            cx.set_result(
+                vec![ToolResultPart::Text {
+                    text: "Delegation blocked: handoff_from is not available in a restricted mesh turn, which always runs delegates in the shared checkout.".to_string(),
+                }],
+                false,
+            );
+            return Ok(None);
+        }
+
+        cx.require_authority().await?;
+        let pre_hook = cx
+            .raiser()
+            .raise(PreDelegationRequest {
+                session_id: cx.session_id().to_string(),
+                turn_id: cx.turn_id().to_string(),
+                cwd: cx.cwd().map(|path| path.to_path_buf()),
+                model: cx.model().to_string(),
+                permission_mode: crate::extension::hook_stages::permission_mode_label(
+                    cx.permission_mode(),
+                )
+                .to_string(),
+                tool_use_id: cx.call_id().to_string(),
+                target_agent_id: target_agent_id.clone(),
+                objective: objective.clone(),
+                context: context_val.clone(),
+                constraints: constraints.clone(),
+                expected_output: expected_output.clone(),
+                isolation,
+                handoff_from: handoff_from.clone(),
+            })
+            .await
+            .map_err(|error| AfterCallError::Other(crate::extension::handler_cause(error)))?;
+        for notice in pre_hook.notices {
+            cx.emit(AgentEventKind::HookNotice {
+                event_name: notice.event_name,
+                message: notice.message,
+                is_error: notice.is_error,
+            })
+            .await;
+        }
+
+        let UpdatedDelegation {
+            target_agent_id: updated_target_agent_id,
+            objective: updated_objective,
+            context: updated_context,
+            constraints: updated_constraints,
+            expected_output: updated_expected_output,
+            isolation: updated_isolation,
+        } = pre_hook.updated_delegation.unwrap_or_default();
+
+        let target_agent_id = updated_target_agent_id.unwrap_or(target_agent_id);
+        let objective = updated_objective.unwrap_or(objective);
+        let mut context_val = updated_context.or(context_val);
+        let constraints = updated_constraints.or(constraints);
+        let expected_output = updated_expected_output.or(expected_output);
+        let requested_isolation = if restricted {
+            DelegationIsolation::Shared
+        } else if handoff_from.is_some() {
+            // A handoff always continues an isolated worktree, whatever a hook
+            // or the member's configured default would otherwise choose.
+            DelegationIsolation::Isolated
+        } else {
+            updated_isolation.unwrap_or(isolation)
+        };
+
+        if !pre_hook.additional_contexts.is_empty() {
+            let extra_context = pre_hook.additional_contexts.join("\n\n");
+            context_val = Some(match context_val {
+                Some(existing) if !existing.is_empty() => {
+                    format!("{}\n\n{}", existing, extra_context)
+                }
+                _ => extra_context,
+            });
+        }
+
+        if pre_hook.should_block {
+            let reason = pre_hook
+                .block_reason
+                .unwrap_or_else(|| "delegation blocked by hook".to_string());
+            cx.set_result(
+                vec![ToolResultPart::Text {
+                    text: format!("Delegation blocked by hook: {}", reason),
+                }],
+                false,
+            );
+            return Ok(None);
+        }
+
+        // Resolve the delegation isolation policy (design decision 2): an
+        // explicit request wins; an inherited request follows the parent's
+        // execution mode. The resolved policy is persisted with the request
+        // and disclosed to the caller.
+        let parent_mode = match &self.workspace {
+            Some(service) => service
+                .session_execution_mode(cx.session_id())
+                .await
+                .map_err(|err| {
+                    AfterCallError::Other(anyhow::anyhow!(
+                        "cannot resolve delegation workspace policy: {err}"
+                    ))
+                })?,
+            None => crate::worktree::ExecutionMode::Local,
+        };
+        let configured_isolation = self
+            .roster
+            .snapshot()
+            .get(&target_agent_id)
+            .map(|member| member.info().isolation)
+            .unwrap_or_default();
+        let (resolved_isolation, isolation_source) = crate::worktree::resolve_delegation_policy(
+            parent_mode,
+            requested_isolation,
+            configured_isolation,
+        );
+
+        cx.set_stored_args(json!({
+            "target_agent_id": target_agent_id,
+            "objective": objective,
+            "context": context_val,
+            "constraints": constraints,
+            "expected_output": expected_output,
+            "isolation": match resolved_isolation {
+                ResolvedIsolation::Shared => "shared",
+                ResolvedIsolation::Isolated => "isolated",
+            },
+            "isolation_source": isolation_source.label(),
+            "handoff_from": handoff_from,
+        }));
+
+        // Disclose the resolved execution mode: shared execution is never
+        // presented as isolated and explicit overrides are visible.
+        let mut content = cx.result().to_vec();
+        if let Some(source_delegation) = handoff_from.as_deref() {
+            content.push(ToolResultPart::Text {
+                text: format!(
+                    "Execution workspace (handoff): runs in the existing worktree of delegation {source_delegation} (not a new or shared checkout); ownership moves to the new delegate and the previous owner becomes read-only."
+                ),
+            });
+        } else {
+            content.push(ToolResultPart::Text {
+                text: format!(
+                    "Execution workspace ({} policy): {}.",
+                    isolation_source.label(),
+                    match resolved_isolation {
+                        ResolvedIsolation::Isolated => {
+                            "isolated (private Git worktree checkout seeded from this session's current code state)"
+                        }
+                        ResolvedIsolation::Shared => {
+                            "shared (this session's checkout; an explicit shared override is disclosed as shared, never isolated)"
+                        }
+                    }
+                ),
+            });
+        }
+        let is_error = cx.result_is_error();
+        cx.set_result(content, is_error);
+
+        cx.require_authority().await?;
+        let origin = cx.origin().stored();
+        if let Ok(delegation) = cx
+            .records()
+            .record_delegation(
+                target_agent_id.clone(),
+                objective.clone(),
+                context_val.clone(),
+                constraints,
+                expected_output,
+                match resolved_isolation {
+                    ResolvedIsolation::Isolated => DelegationIsolation::Isolated,
+                    ResolvedIsolation::Shared => DelegationIsolation::Shared,
+                },
+                origin,
+            )
+            .await
+        {
+            let tool_call_id = Some(cx.call_id().to_string());
+            let batch_id = Some(cx.batch_id().to_string());
+            let cycle_id = Some(cx.cycle_id().to_string());
+            let id = delegation.public_id.clone();
+            cx.emit(AgentEventKind::DelegationRequested {
+                delegation,
+                tool_call_id,
+                batch_id,
+                cycle_id,
+                handoff_from: handoff_from.clone(),
+            })
+            .await;
+            return Ok(Some(WaitTicket {
+                id,
+                waiter: self.waiter.clone(),
+            }));
+        }
+        Ok(None)
     }
 
     fn definition(&self) -> Tool {
@@ -295,7 +554,22 @@ mod tests {
         for id in ids {
             roster.add(test_member(id, MemberOrigin::Config)).unwrap();
         }
-        (DelegateTool::new(roster), dir)
+        (DelegateTool::new(roster, no_waiter()), dir)
+    }
+
+    /// A waiter for tools whose `after_call` is not under test.
+    fn no_waiter() -> std::sync::Arc<dyn Waiter> {
+        struct Unused;
+        impl Waiter for Unused {
+            fn open(
+                &self,
+                _session_id: &str,
+                _ids: Vec<String>,
+            ) -> Box<dyn querymt_agent_services::tools::WaitSet> {
+                unreachable!("these tests do not wait")
+            }
+        }
+        std::sync::Arc::new(Unused)
     }
 
     #[tokio::test]
@@ -411,7 +685,7 @@ mod tests {
         roster
             .add(test_member("coder", MemberOrigin::Config))
             .unwrap();
-        let tool = DelegateTool::new(roster.clone());
+        let tool = DelegateTool::new(roster.clone(), no_waiter());
         let first = serde_json::to_string(&tool.definition()).unwrap();
         let second = serde_json::to_string(&tool.definition()).unwrap();
         assert_eq!(first, second);

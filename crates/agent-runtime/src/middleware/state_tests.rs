@@ -1,7 +1,5 @@
 use crate::agent::execution::Stage;
-use crate::middleware::{
-    AgentStats, LlmResponse, PreparedModelRequest, Stop, ToolResult, WaitCondition, WaitReason,
-};
+use crate::middleware::{AgentStats, LlmResponse, PreparedModelRequest, Stop, ToolResult};
 use crate::test_utils::mock_tool_call;
 use querymt::chat::{FinishReason, ToolResultPart};
 use querymt_agent_core::events::StopType;
@@ -35,10 +33,7 @@ fn stage_names_all_variants() {
             },
             "ToolCalls",
         ),
-        (
-            Stage::Waiting(WaitCondition::delegation("del-1".to_string())),
-            "Waiting",
-        ),
+        (Stage::Waiting(Vec::new()), "Waiting"),
         (Stage::Ending, "Ending"),
         (
             Stage::Stopping(Stop::new(StopType::Other, "done")),
@@ -83,22 +78,6 @@ fn test_tool_result_with_snapshot() {
     });
 
     assert!(updated.snapshot_part.is_some());
-}
-
-#[test]
-fn test_wait_condition_merge() {
-    let conditions = vec![
-        WaitCondition::delegation("del-1".to_string()),
-        WaitCondition::delegation("del-2".to_string()),
-    ];
-    let merged = WaitCondition::merge(conditions).unwrap();
-
-    assert_eq!(merged.reason, WaitReason::Delegation);
-    assert_eq!(merged.correlation_ids.len(), 2);
-    assert!(merged.correlation_ids.contains(&"del-1".to_string()));
-    assert!(merged.correlation_ids.contains(&"del-2".to_string()));
-
-    assert!(WaitCondition::merge(vec![]).is_none());
 }
 
 #[test]
