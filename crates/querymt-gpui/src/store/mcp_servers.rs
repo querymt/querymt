@@ -740,12 +740,7 @@ impl AgentsStore {
     /// saved list or an attached list changed, since a reload builds its
     /// request from the snapshot.
     pub(crate) fn sync_mcp_snapshots(&mut self, cx: &mut Context<Self>) {
-        let live: Vec<_> = self
-            .open_sessions
-            .hub
-            .values()
-            .filter_map(WeakEntity::upgrade)
-            .collect();
+        let live: Vec<_> = self.open_sessions.all().collect();
         for session in live {
             let key = session.read(cx).key.clone();
             let snapshot = self.mcp_snapshot(&key);

@@ -52,9 +52,7 @@ impl AgentsStore {
         let key = crate::session::open::SessionKey::new(&summary.agent_id, &summary.id);
         let live = self
             .open_sessions
-            .hub
             .get(&key)
-            .and_then(WeakEntity::upgrade)
             .and_then(|open| PlanDigest::from_entries(&open.read(cx).view.plan));
         live.or_else(|| PlanDigest::from_plans(&summary.plans))
     }

@@ -61,12 +61,8 @@ impl AgentsStore {
             return false;
         };
         let cache = &rt.delegate_references;
-        ids.iter().any(|id| {
-            self.reference_on(rt, id).is_none()
-                && !cache.wanted.contains(id)
-                && !cache.deleted.contains(id)
-                && cache.misses.get(id).is_none_or(|until| *until <= now_ms())
-        })
+        ids.iter()
+            .any(|id| self.reference_on(rt, id).is_none() && cache.wants(id, now_ms()))
     }
 
     /// Share a resumable metadata-only scan across rendered messages and panes.
@@ -76,9 +72,7 @@ impl AgentsStore {
         ids: &[String],
         cx: &mut Context<Self>,
     ) {
-        use querymt_agent_session_core::reference::{
-            LookupResponse, LookupResult, MAX_LOOKUP_IDS, ReferenceLocation,
-        };
+        use querymt_agent_session_core::reference::{LookupResponse, MAX_LOOKUP_IDS};
         if !self.wants_delegate_references(agent, ids) {
             return;
         }
@@ -91,12 +85,9 @@ impl AgentsStore {
             return;
         };
         let Some(rpc) = rt.rpc.clone() else { return };
-        let cache = &mut rt.delegate_references;
-        cache.wanted.extend(wanted);
-        if cache.running {
+        if !rt.delegate_references.want(wanted) {
             return;
         }
-        cache.running = true;
         let (agent, generation) = (agent.to_owned(), rt.generation);
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -104,19 +95,7 @@ impl AgentsStore {
                 .await;
             while let Ok(Some(batch)) = this.update(cx, |store, _| {
                 let rt = store.live(&agent, generation)?;
-                let cache = &mut rt.delegate_references;
-                if cache.wanted.is_empty() {
-                    cache.running = false;
-                    return None;
-                }
-                Some(
-                    cache
-                        .wanted
-                        .iter()
-                        .take(MAX_LOOKUP_IDS)
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                )
+                rt.delegate_references.next_batch(MAX_LOOKUP_IDS)
             }) {
                 let result = rpc
                     .request("_querymt/session/lookup", json!({"sessionIds": batch}))
@@ -127,53 +106,12 @@ impl AgentsStore {
                     let Some(rt) = store.live(&agent, generation) else {
                         return;
                     };
-                    let cache = &mut rt.delegate_references;
-                    cache.misses.retain(|_, until| *until > now_ms());
-                    for id in &batch {
-                        if cache.wanted.remove(id) && !cache.deleted.contains(id) {
-                            cache.misses.insert(id.clone(), now_ms() + 30_000.);
-                        }
+                    if rt
+                        .delegate_references
+                        .apply_lookup(&agent, &batch, result, now_ms())
+                    {
+                        cx.notify();
                     }
-                    let Some(result) = result else { return };
-                    for found in result.sessions {
-                        let id = found.session_id;
-                        if !batch.contains(&id) || cache.deleted.contains(&id) {
-                            continue;
-                        }
-                        match found.result {
-                            LookupResult::Found { metadata, .. } => {
-                                let remote = match metadata.location {
-                                    ReferenceLocation::Local => None,
-                                    ReferenceLocation::Remote { owner } => Some(RemoteOwner {
-                                        node_id: owner.node_id,
-                                        label: owner.label,
-                                        connected: false,
-                                    }),
-                                };
-                                cache.sessions.insert(
-                                    id.clone(),
-                                    SessionSummary {
-                                        agent_id: agent.clone(),
-                                        id: id.clone(),
-                                        cwd: metadata.cwd.unwrap_or_default(),
-                                        title: metadata.title.unwrap_or_default(),
-                                        fork_origin: metadata.fork_origin,
-                                        remote,
-                                        ..SessionSummary::default()
-                                    },
-                                );
-                                cache.ambiguous.remove(&id);
-                                cache.misses.remove(&id);
-                            }
-                            LookupResult::Ambiguous => {
-                                cache.ambiguous.insert(id);
-                            }
-                            LookupResult::NotFound => {
-                                cache.ambiguous.remove(&id);
-                            }
-                        }
-                    }
-                    cx.notify();
                 });
             }
         });
@@ -228,21 +166,14 @@ impl AgentsStore {
         let remote = summary.remote.as_ref().map(|r| r.node_id.clone());
         let id = summary.id.clone();
         if remote.is_none()
-            && let Some((at, glance)) = references.glances.get(&id)
-            && now_ms() - at < 30_000.
+            && let Some(glance) = references.cached_glance(&id, now_ms())
         {
-            let _ = send.send(Some(glance.clone()));
+            let _ = send.send(Some(glance));
             return Some(receive);
         }
         // Never join an authorization check from an earlier remote hover.
-        if !references.glance_in_flight.insert(id.clone()) {
-            return None;
-        }
-        let (agent, generation, revision) = (
-            summary.agent_id.clone(),
-            rt.generation,
-            *references.glance_revisions.entry(id.clone()).or_default(),
-        );
+        let revision = references.begin_glance(&id)?;
+        let (agent, generation) = (summary.agent_id.clone(), rt.generation);
         cx.spawn(async move |store, cx| {
             let request = rpc.request(
                 "_querymt/session/lookup",
@@ -281,19 +212,13 @@ impl AgentsStore {
             let glance = store
                 .update(cx, |store, _| {
                     let rt = store.live(&agent, generation)?;
-                    let cache = &mut rt.delegate_references;
-                    cache.glance_in_flight.remove(&id);
-                    let glance = glance.filter(|_| {
-                        cache.glance_revisions.get(&id) == Some(&revision)
-                            && !cache.deleted.contains(&id.to_ascii_lowercase())
-                    })?;
-                    if remote.is_none() {
-                        cache.glances.retain(|_, (at, _)| now_ms() - *at < 30_000.);
-                        if cache.glances.len() < 64 {
-                            cache.glances.insert(id, (now_ms(), glance.clone()));
-                        }
-                    }
-                    Some(glance)
+                    rt.delegate_references.finish_glance(
+                        &id,
+                        revision,
+                        glance,
+                        remote.is_none(),
+                        now_ms(),
+                    )
                 })
                 .ok()
                 .flatten();
@@ -305,15 +230,20 @@ impl AgentsStore {
 
     pub(super) fn invalidate_reference_glance(&mut self, key: &SessionKey) {
         if let Some(rt) = self.runtime.get_mut(key.agent.as_str()) {
-            let cache = &mut rt.delegate_references;
-            cache.glances.remove(key.session.as_str());
-            if let Some(revision) = cache.glance_revisions.get_mut(key.session.as_str()) {
-                *revision = revision.wrapping_add(1);
-            }
+            rt.delegate_references
+                .invalidate_glance(key.session.as_str());
         }
     }
 }
 
+/// How long a local glance, or a lookup that found nothing, is trusted.
+const REFERENCE_TTL_MS: f64 = 30_000.;
+/// Glances kept at most.
+const MAX_GLANCES: usize = 64;
+
+/// What the app knows about sessions that a transcript names (delegations,
+/// forks): what to ask the agent, what it answered, and the hover glances.
+/// Plain state (design D7); the store runs the lookups.
 #[derive(Default)]
 pub(super) struct DelegateReferences {
     pub(super) sessions: HashMap<String, SessionSummary>,
@@ -328,9 +258,291 @@ pub(super) struct DelegateReferences {
     running: bool,
 }
 
+impl DelegateReferences {
+    /// An id worth asking the agent about: not asked for already, not deleted
+    /// and not a miss that is still fresh.
+    pub(super) fn wants(&self, id: &str, now: f64) -> bool {
+        !self.wanted.contains(id)
+            && !self.deleted.contains(id)
+            && self.misses.get(id).is_none_or(|until| *until <= now)
+    }
+
+    /// Queue `ids`; whether a scan has to be started (none is running).
+    pub(super) fn want(&mut self, ids: Vec<String>) -> bool {
+        self.wanted.extend(ids);
+        if self.running {
+            return false;
+        }
+        self.running = true;
+        true
+    }
+
+    /// The next ids to ask for, or `None` (and the scan ends) when none is queued.
+    pub(super) fn next_batch(&mut self, limit: usize) -> Option<Vec<String>> {
+        if self.wanted.is_empty() {
+            self.running = false;
+            return None;
+        }
+        Some(self.wanted.iter().take(limit).cloned().collect())
+    }
+
+    /// Take the agent's answer for `batch`: whatever it did not answer is a
+    /// miss for a while. Whether there was an answer to take.
+    pub(super) fn apply_lookup(
+        &mut self,
+        agent: &str,
+        batch: &[String],
+        result: Option<querymt_agent_session_core::reference::LookupResponse>,
+        now: f64,
+    ) -> bool {
+        use querymt_agent_session_core::reference::{LookupResult, ReferenceLocation};
+        self.misses.retain(|_, until| *until > now);
+        for id in batch {
+            if self.wanted.remove(id) && !self.deleted.contains(id) {
+                self.misses.insert(id.clone(), now + REFERENCE_TTL_MS);
+            }
+        }
+        let Some(result) = result else { return false };
+        for found in result.sessions {
+            let id = found.session_id;
+            if !batch.contains(&id) || self.deleted.contains(&id) {
+                continue;
+            }
+            match found.result {
+                LookupResult::Found { metadata, .. } => {
+                    let remote = match metadata.location {
+                        ReferenceLocation::Local => None,
+                        ReferenceLocation::Remote { owner } => Some(RemoteOwner {
+                            node_id: owner.node_id,
+                            label: owner.label,
+                            connected: false,
+                        }),
+                    };
+                    self.sessions.insert(
+                        id.clone(),
+                        SessionSummary {
+                            agent_id: agent.to_owned(),
+                            id: id.clone(),
+                            cwd: metadata.cwd.unwrap_or_default(),
+                            title: metadata.title.unwrap_or_default(),
+                            fork_origin: metadata.fork_origin,
+                            remote,
+                            ..SessionSummary::default()
+                        },
+                    );
+                    self.ambiguous.remove(&id);
+                    self.misses.remove(&id);
+                }
+                LookupResult::Ambiguous => {
+                    self.ambiguous.insert(id);
+                }
+                LookupResult::NotFound => {
+                    self.ambiguous.remove(&id);
+                }
+            }
+        }
+        true
+    }
+
+    /// A local glance that is still fresh.
+    pub(super) fn cached_glance(
+        &self,
+        id: &str,
+        now: f64,
+    ) -> Option<querymt_agent_session_core::reference::SessionGlance> {
+        let (at, glance) = self.glances.get(id)?;
+        (now - at < REFERENCE_TTL_MS).then(|| glance.clone())
+    }
+
+    /// Start reading the glance of `id`: its revision, or `None` when a read
+    /// is already in flight.
+    pub(super) fn begin_glance(&mut self, id: &str) -> Option<u64> {
+        if !self.glance_in_flight.insert(id.to_string()) {
+            return None;
+        }
+        Some(*self.glance_revisions.entry(id.to_string()).or_default())
+    }
+
+    /// The read of `id` ended with `glance`: kept (and cached, for a local
+    /// session) unless the glance was invalidated or the session deleted
+    /// meanwhile.
+    pub(super) fn finish_glance(
+        &mut self,
+        id: &str,
+        revision: u64,
+        glance: Option<querymt_agent_session_core::reference::SessionGlance>,
+        cache_it: bool,
+        now: f64,
+    ) -> Option<querymt_agent_session_core::reference::SessionGlance> {
+        self.glance_in_flight.remove(id);
+        let glance = glance.filter(|_| {
+            self.glance_revisions.get(id) == Some(&revision)
+                && !self.deleted.contains(&id.to_ascii_lowercase())
+        })?;
+        if cache_it {
+            self.glances
+                .retain(|_, (at, _)| now - *at < REFERENCE_TTL_MS);
+            if self.glances.len() < MAX_GLANCES {
+                self.glances.insert(id.to_string(), (now, glance.clone()));
+            }
+        }
+        Some(glance)
+    }
+
+    /// Forget the glance of `id` and make a read that is in flight stale.
+    pub(super) fn invalidate_glance(&mut self, id: &str) {
+        self.glances.remove(id);
+        if let Some(revision) = self.glance_revisions.get_mut(id) {
+            *revision = revision.wrapping_add(1);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lookup(entries: Value) -> querymt_agent_session_core::reference::LookupResponse {
+        serde_json::from_value(json!({ "sessions": entries })).unwrap()
+    }
+
+    #[test]
+    fn an_invalidated_glance_is_forgotten_and_a_read_in_flight_goes_stale() {
+        use querymt_agent_session_core::reference::SessionGlance;
+        let mut refs = DelegateReferences::default();
+        let first = refs.begin_glance("s").unwrap();
+        assert!(refs.begin_glance("s").is_none(), "one read at a time");
+        refs.invalidate_glance("s");
+        // The read that began before the invalidation ends: its answer is dropped.
+        assert!(
+            refs.finish_glance("s", first, Some(SessionGlance::default()), true, 0.)
+                .is_none()
+        );
+        assert!(refs.cached_glance("s", 0.).is_none());
+
+        let second = refs.begin_glance("s").unwrap();
+        assert_eq!(second, first + 1);
+        assert!(
+            refs.finish_glance("s", second, Some(SessionGlance::default()), true, 10.)
+                .is_some()
+        );
+        assert!(refs.cached_glance("s", 10.).is_some());
+        refs.invalidate_glance("s");
+        assert!(refs.cached_glance("s", 11.).is_none());
+    }
+
+    #[test]
+    fn a_local_glance_expires_and_a_remote_one_is_not_cached() {
+        use querymt_agent_session_core::reference::SessionGlance;
+        let mut refs = DelegateReferences::default();
+        let local = refs.begin_glance("local").unwrap();
+        refs.finish_glance("local", local, Some(SessionGlance::default()), true, 100.);
+        assert!(
+            refs.cached_glance("local", 100. + REFERENCE_TTL_MS - 1.)
+                .is_some()
+        );
+        assert!(
+            refs.cached_glance("local", 100. + REFERENCE_TTL_MS)
+                .is_none()
+        );
+
+        // A remote glance is returned but never kept: its owner decides each time.
+        let remote = refs.begin_glance("remote").unwrap();
+        let glance = refs.finish_glance(
+            "remote",
+            remote,
+            Some(SessionGlance::default()),
+            false,
+            100.,
+        );
+        assert!(glance.is_some() && refs.cached_glance("remote", 100.).is_none());
+        // The read ended, so the next one may begin.
+        assert!(refs.begin_glance("remote").is_some());
+    }
+
+    #[test]
+    fn a_session_deleted_during_a_glance_read_is_not_cached() {
+        use querymt_agent_session_core::reference::SessionGlance;
+        let mut refs = DelegateReferences::default();
+        let revision = refs.begin_glance("abc").unwrap();
+        refs.deleted.insert("abc".into());
+        assert!(
+            refs.finish_glance("abc", revision, Some(SessionGlance::default()), true, 0.)
+                .is_none()
+        );
+        assert!(refs.glances.is_empty());
+    }
+
+    #[test]
+    fn a_lookup_miss_is_remembered_until_it_expires() {
+        let mut refs = DelegateReferences::default();
+        assert!(refs.wants("x", 0.));
+        assert!(refs.want(vec!["x".into()]), "the first want starts a scan");
+        assert!(!refs.want(vec!["y".into()]), "a scan is running");
+        assert!(!refs.wants("x", 0.), "already queued");
+
+        let batch = refs.next_batch(10).unwrap();
+        assert_eq!(batch.len(), 2);
+        // The agent answers without `x` (and `y`): both are misses for a while.
+        assert!(refs.apply_lookup("a", &batch, Some(lookup(json!([]))), 100.));
+        assert!(!refs.wants("x", 100.));
+        assert!(refs.wants("x", 100. + REFERENCE_TTL_MS));
+        // Nothing queued: the scan ends and the next want starts one again.
+        assert!(refs.next_batch(10).is_none());
+        assert!(refs.want(vec!["z".into()]));
+
+        // No answer at all (the request failed) is no news for the views.
+        let batch = refs.next_batch(10).unwrap();
+        assert!(!refs.apply_lookup("a", &batch, None, 200.));
+    }
+
+    #[test]
+    fn a_found_reference_replaces_an_ambiguous_one() {
+        let mut refs = DelegateReferences::default();
+        let batch = vec!["s1".to_string()];
+        refs.apply_lookup(
+            "a",
+            &batch,
+            Some(lookup(
+                json!([{ "sessionId": "s1", "status": "ambiguous" }]),
+            )),
+            0.,
+        );
+        assert!(refs.ambiguous.contains("s1") && refs.sessions.is_empty());
+
+        refs.apply_lookup(
+            "a",
+            &batch,
+            Some(lookup(
+                json!([{ "sessionId": "s1", "status": "found", "location": "local",
+                "title": "Delegate", "cwd": "/work", "forkOrigin": "delegation" }]),
+            )),
+            1.,
+        );
+        assert!(!refs.ambiguous.contains("s1"));
+        let found = &refs.sessions["s1"];
+        assert_eq!(
+            (
+                found.cwd.as_str(),
+                found.title.as_str(),
+                found.agent_id.as_str()
+            ),
+            ("/work", "Delegate", "a")
+        );
+
+        // An id that was not asked for, or was deleted, is ignored.
+        refs.deleted.insert("s2".into());
+        refs.apply_lookup(
+            "a",
+            &["s2".to_string()],
+            Some(lookup(
+                json!([{ "sessionId": "s2", "status": "found", "location": "local" },
+                               { "sessionId": "s3", "status": "found", "location": "local" }]),
+            )),
+            2.,
+        );
+        assert!(!refs.sessions.contains_key("s2") && !refs.sessions.contains_key("s3"));
+    }
 
     #[gpui_kit::test]
     fn rendered_messages_share_exact_discovery(cx: &mut gpui_kit::TestAppContext) {

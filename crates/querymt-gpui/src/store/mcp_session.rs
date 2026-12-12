@@ -561,10 +561,8 @@ impl AgentsStore {
 
     fn open_sessions_selecting(&self, id: &str) -> Vec<SessionKey> {
         self.open_sessions
-            .hub
-            .iter()
-            .filter(|(_, session)| session.upgrade().is_some())
-            .map(|(key, _)| key.clone())
+            .live_keys()
+            .into_iter()
             .filter(|key| self.mcp_selection(key).iter().any(|s| s == id))
             .collect()
     }

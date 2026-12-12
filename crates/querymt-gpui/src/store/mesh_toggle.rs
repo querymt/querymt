@@ -100,9 +100,7 @@ impl AgentsStore {
     /// live connection, so the user is asked first.
     pub fn open_session_count(&self, agent_id: &str, cx: &App) -> usize {
         self.open_sessions
-            .hub
-            .values()
-            .filter_map(WeakEntity::upgrade)
+            .all()
             .filter(|session| session.read(cx).key.agent.as_str() == agent_id)
             .count()
     }

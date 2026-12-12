@@ -4,7 +4,7 @@ use super::*;
 /// some surface holds its entity.
 #[derive(Default)]
 pub(super) struct OpenSessions {
-    pub(super) hub: HashMap<SessionKey, WeakEntity<OpenSession>>,
+    hub: HashMap<SessionKey, WeakEntity<OpenSession>>,
     /// What the store hears from each live session.
     subs: HashMap<SessionKey, Subscription>,
     /// A session a test window starts with in its main pane.
@@ -12,25 +12,69 @@ pub(super) struct OpenSessions {
     pub(super) test_main: Option<Entity<OpenSession>>,
 }
 
-impl AgentsStore {
-    /// The live entity of `key`; a dead index entry is pruned.
-    pub(super) fn live_session(&mut self, key: &SessionKey) -> Option<Entity<OpenSession>> {
-        match self.open_sessions.hub.get(key)?.upgrade() {
+/// The index: what is open is known by key, weakly, so the entity lives as long
+/// as some surface holds it (design D7: plain bookkeeping, no `Context`).
+impl OpenSessions {
+    /// The entity of `key`, when it is still held by someone.
+    pub(super) fn get(&self, key: &SessionKey) -> Option<Entity<OpenSession>> {
+        self.hub.get(key)?.upgrade()
+    }
+
+    /// The live entity of `key`; a dead index entry is pruned with its
+    /// subscription.
+    pub(super) fn live(&mut self, key: &SessionKey) -> Option<Entity<OpenSession>> {
+        match self.get(key) {
             Some(entity) => Some(entity),
             None => {
-                self.open_sessions.hub.remove(key);
-                self.open_sessions.subs.remove(key);
+                self.hub.remove(key);
+                self.subs.remove(key);
                 None
             }
         }
     }
 
+    /// Every session that is still held.
+    pub(super) fn all(&self) -> impl Iterator<Item = Entity<OpenSession>> + '_ {
+        self.hub.values().filter_map(WeakEntity::upgrade)
+    }
+
+    /// Keys of the sessions that are still held.
+    pub(super) fn live_keys(&self) -> Vec<SessionKey> {
+        self.hub
+            .iter()
+            .filter(|(_, session)| session.upgrade().is_some())
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Index `session` under `key`, with what the store hears from it; an
+    /// entry of the same key is replaced.
+    pub(super) fn insert(
+        &mut self,
+        key: SessionKey,
+        session: WeakEntity<OpenSession>,
+        subscription: Subscription,
+    ) {
+        self.hub.insert(key.clone(), session);
+        self.subs.insert(key, subscription);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> (usize, usize) {
+        (self.hub.len(), self.subs.len())
+    }
+}
+
+impl AgentsStore {
+    /// The live entity of `key`; a dead index entry is pruned.
+    pub(super) fn live_session(&mut self, key: &SessionKey) -> Option<Entity<OpenSession>> {
+        self.open_sessions.live(key)
+    }
+
     /// Some open session is waiting for its load response.
     pub(super) fn any_session_loading(&self, cx: &App) -> bool {
         self.open_sessions
-            .hub
-            .values()
-            .filter_map(WeakEntity::upgrade)
+            .all()
             .any(|session| session.read(cx).view.loading)
     }
 
@@ -88,9 +132,7 @@ impl AgentsStore {
         self.sync_mcp_snapshots(cx);
         let live: Vec<Entity<OpenSession>> = self
             .open_sessions
-            .hub
-            .values()
-            .filter_map(WeakEntity::upgrade)
+            .all()
             .filter(|session| session.read(cx).key.agent.as_str() == agent_id)
             .collect();
         for session in live {
@@ -115,7 +157,7 @@ impl AgentsStore {
         cx: &App,
         read: impl FnOnce(&SessionView) -> R,
     ) -> Option<R> {
-        let session = self.open_sessions.hub.get(key)?.upgrade()?;
+        let session = self.open_sessions.get(key)?;
         Some(read(&session.read(cx).view))
     }
 
@@ -131,13 +173,11 @@ impl AgentsStore {
         // An inventory kept from an earlier opening may be stale: read anew.
         self.mcp_live.tools.forget(&key);
         let session = cx.new(|_| OpenSession::new(view, link, mcp));
-        self.open_sessions
-            .hub
-            .insert(key.clone(), session.downgrade());
         let subscription = cx.subscribe(&session, |this, session, event: &OpenSessionEvent, cx| {
             this.on_session_event(&session, event, cx)
         });
-        self.open_sessions.subs.insert(key, subscription);
+        self.open_sessions
+            .insert(key, session.downgrade(), subscription);
         session
     }
 
@@ -351,5 +391,94 @@ impl AgentsStore {
         // a known model has nothing to return to.
         let follow = before.or_else(|| is_mode.then(String::new));
         session.update(cx, |o, cx| o.set_option(config_id, value, None, follow, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::AppContext as _;
+
+    fn adopt(
+        store: &Entity<AgentsStore>,
+        cx: &mut gpui_kit::TestAppContext,
+        agent: &str,
+        id: &str,
+    ) -> Entity<OpenSession> {
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.adopt(SessionView::new(agent, id, "/w", "title"), cx)
+            })
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_dropped_session_is_pruned_with_its_subscription(cx: &mut gpui_kit::TestAppContext) {
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        let key = SessionKey::new("a", "s1");
+        let session = adopt(&store, cx, "a", "s1");
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                assert_eq!(s.live_session(&key), Some(session.clone()));
+                assert_eq!(s.open_sessions.len(), (1, 1));
+            })
+        });
+
+        // Nobody shows the session any more: the weak entry is stale until
+        // someone asks for it, and then it goes, subscription included.
+        drop(session);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                assert_eq!(s.open_sessions.len(), (1, 1), "still indexed");
+                assert!(s.open_sessions.get(&key).is_none());
+                assert!(s.open_sessions.live_keys().is_empty());
+                assert!(s.live_session(&key).is_none());
+                assert_eq!(s.open_sessions.len(), (0, 0), "pruned");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn adopting_the_same_key_again_points_the_index_at_the_new_entity(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        let key = SessionKey::new("a", "s1");
+        let first = adopt(&store, cx, "a", "s1");
+        let second = adopt(&store, cx, "a", "s1");
+        assert_ne!(first.entity_id(), second.entity_id());
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                assert_eq!(s.open_sessions.len(), (1, 1));
+                assert_eq!(s.live_session(&key), Some(second.clone()));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn open_sessions_are_found_by_key_and_by_agent(cx: &mut gpui_kit::TestAppContext) {
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        let _held = [
+            adopt(&store, cx, "a", "s1"),
+            adopt(&store, cx, "a", "s2"),
+            adopt(&store, cx, "b", "s3"),
+        ];
+        cx.update(|cx| {
+            let s = store.read(cx);
+            assert_eq!(s.open_sessions.all().count(), 3);
+            assert_eq!(s.open_sessions.live_keys().len(), 3);
+            assert_eq!(s.open_session_count("a", cx), 2);
+            assert_eq!(s.open_session_count("b", cx), 1);
+            assert_eq!(s.open_session_count("c", cx), 0);
+            assert!(
+                s.with_session(&SessionKey::new("b", "s3"), cx, |v| v.session_id.clone())
+                    == Some("s3".to_string())
+            );
+            assert!(
+                s.with_session(&SessionKey::new("b", "s1"), cx, |_| ())
+                    .is_none()
+            );
+        });
     }
 }
