@@ -247,7 +247,8 @@ pub fn apply(crate_dir: &Path, plan: &Plan, indexes: &[&Index]) -> Result<Vec<Pa
     let mut blocks: Vec<Vec<Block>> = plan.module.iter().map(|_| Vec::new()).collect();
     let mut impl_slot: BTreeMap<(usize, String), usize> = BTreeMap::new();
     let mut mod_slot: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    let mut exports: BTreeMap<(usize, String), Vec<String>> = BTreeMap::new();
+    // (module, visibility, `#[cfg(..)]` lines) -> names: a gated item is re-exported under its gate
+    let mut exports: BTreeMap<(usize, String, String), Vec<String>> = BTreeMap::new();
     let mut self_decls: Vec<(usize, String)> = Vec::new();
     let mut self_bodies: BTreeMap<usize, String> = BTreeMap::new();
 
@@ -296,7 +297,14 @@ pub fn apply(crate_dir: &Path, plan: &Plan, indexes: &[&Index]) -> Result<Vec<Pa
                         }
                     }
                     let name = name_text(&r.node).context("item without a name")?;
-                    exports.entry((r.module, vis_text.split_whitespace().collect())).or_default().push(name);
+                    let gates: Vec<String> = r
+                        .node
+                        .children()
+                        .filter(|c| c.kind() == SyntaxKind::ATTR)
+                        .map(|c| text_of(&c))
+                        .filter(|a| a.split_whitespace().collect::<String>().starts_with("#[cfg("))
+                        .collect();
+                    exports.entry((r.module, vis_text.split_whitespace().collect(), gates.join("\n"))).or_default().push(name);
                 }
                 blocks[r.module].push(Block::Text(text));
                 edits.push(removal(&source, &r.node));
@@ -387,13 +395,14 @@ pub fn apply(crate_dir: &Path, plan: &Plan, indexes: &[&Index]) -> Result<Vec<Pa
         decls.push(decl.trim_start().to_string());
     }
     let mut reexports: Vec<String> = Vec::new();
-    for ((mi, vis), names) in &exports {
+    for ((mi, vis, gates), names) in &exports {
         let module = &plan.module[*mi];
         let rel = module.path.strip_prefix(&format!("{parent_module}/")).unwrap_or(&module.path);
         let path = rel.replace('/', "::");
         let vis = if vis.is_empty() { String::new() } else { format!("{vis} ") };
         let list = if names.len() == 1 { names[0].clone() } else { format!("{{{}}}", names.join(", ")) };
-        reexports.push(format!("{vis}use {path}::{list};"));
+        let gates = if gates.is_empty() { String::new() } else { format!("{gates}\n") };
+        reexports.push(format!("{gates}{vis}use {path}::{list};"));
     }
     let insert_at = parent_insertion_point(&source, &tree);
     if !decls.is_empty() || !reexports.is_empty() {
@@ -681,9 +690,17 @@ mod tests {
         assert!(m.find("struct First").unwrap() < m.find("fn second").unwrap());
         assert_eq!(m.matches("#[cfg(not(target_family = \"wasm\"))]").count(), 2, "{m}");
         let main = fx.read("src/main.rs");
-        for gone in ["Doc of", "#[inline]", "cfg(not", "#[derive", "const THIRD", "struct First"] {
+        for gone in ["Doc of", "#[inline]", "#[derive", "const THIRD", "struct First"] {
             assert!(!main.contains(gone), "{gone} was left behind in\n{main}");
         }
+        // A gated item is re-exported under its gate, so that the other target
+        // still compiles: the gate stays, on a `use` line only.
+        let lines: Vec<&str> = main.lines().collect();
+        for (i, l) in lines.iter().enumerate().filter(|(_, l)| l.contains("cfg(not")) {
+            assert!(lines[i + 1].starts_with("use ") || lines[i + 1].starts_with("pub"), "{l}\n{main}");
+            assert!(lines[i + 1].contains("use "), "{l}\n{main}");
+        }
+        assert!(main.contains("cfg(not"), "the gate of the re-export is gone:\n{main}");
         assert!(main.contains("fn keep_one") && main.contains("fn keep_two"), "{main}");
         fx.cargo_check_ok();
     }
