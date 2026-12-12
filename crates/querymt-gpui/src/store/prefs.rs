@@ -381,6 +381,104 @@ pub enum ImageSendMode {
     Resource,
 }
 
+/// How many models a recent list keeps.
+pub(super) const RECENT_MODELS: usize = 5;
+
+/// The setters: plain state changes (design D7). Where it matters they answer
+/// whether anything changed; the store saves and notifies on top.
+impl Prefs {
+    /// Record an explicit pick of `key` (a selection key): first in the agent's
+    /// recent picks and, when a mode is given, that mode's model.
+    pub(super) fn record_pick(&mut self, agent_id: &str, mode: Option<&str>, key: &str) {
+        let recent = self.recent_models.entry(agent_id.to_string()).or_default();
+        recent.retain(|k| k != key);
+        recent.insert(0, key.to_string());
+        recent.truncate(RECENT_MODELS);
+        if let Some(mode) = mode {
+            self.mode_picks
+                .entry(agent_id.to_string())
+                .or_default()
+                .insert(mode.to_string(), key.to_string());
+        }
+    }
+
+    pub(super) fn set_primary_agent(&mut self, id: &str) {
+        self.primary_agent = Some(id.to_string());
+    }
+
+    pub(super) fn set_launch_mode(&mut self, mode: &str) {
+        self.launch_mode = mode.to_string();
+    }
+
+    pub(super) fn set_launch_reasoning(&mut self, reasoning: &str) {
+        self.launch_reasoning = reasoning.to_string();
+    }
+
+    /// Include or exclude one mesh peer's sessions.
+    pub(super) fn set_remote_session_peer(&mut self, node: &str, on: bool) {
+        self.remote_session_peers.retain(|p| p != node);
+        if on {
+            self.remote_session_peers.push(node.to_string());
+        }
+    }
+
+    pub(super) fn set_quick_enabled(&mut self, on: bool) -> bool {
+        let changed = self.quick.enabled != on;
+        self.quick.enabled = on;
+        changed
+    }
+
+    pub(super) fn set_quick_shortcut(&mut self, shortcut: &str) -> bool {
+        let changed = self.quick.shortcut != shortcut;
+        if changed {
+            self.quick.shortcut = shortcut.to_owned();
+        }
+        changed
+    }
+
+    pub(super) fn remember_quick_position(&mut self, display: String, position: QuickPosition) {
+        self.quick.positions.insert(display, position);
+    }
+
+    pub(super) fn set_quick_picker_layout(&mut self, layout: PickerLayout) -> bool {
+        let changed = self.quick.picker_layout != layout;
+        self.quick.picker_layout = layout;
+        changed
+    }
+
+    pub(super) fn set_schedule_timezone(&mut self, zone: String) -> bool {
+        let changed = self.schedule_timezone != zone;
+        if changed {
+            self.schedule_timezone = zone;
+        }
+        changed
+    }
+
+    /// Save a workspace folder first in the list; false when it was there.
+    pub(super) fn add_workspace(&mut self, path: String) -> bool {
+        if self.workspaces.contains(&path) {
+            return false;
+        }
+        self.workspaces.insert(0, path);
+        true
+    }
+
+    /// Forget a saved workspace; whether it was there.
+    pub(super) fn remove_workspace(&mut self, path: &str) -> bool {
+        let before = self.workspaces.len();
+        self.workspaces.retain(|w| w != path);
+        self.workspaces.len() != before
+    }
+
+    pub(super) fn set_cwd(&mut self, cwd: String) -> bool {
+        let changed = self.cwd != cwd;
+        if changed {
+            self.cwd = cwd;
+        }
+        changed
+    }
+}
+
 impl AgentsStore {
     /// [`Self::primary_agent`], borrowed (no list of connected agents is built).
     pub fn primary_agent_id(&self) -> Option<&str> {
@@ -420,11 +518,7 @@ impl AgentsStore {
 
     /// Include or exclude one mesh peer's sessions, then reload the catalogs.
     pub fn set_remote_session_peer(&mut self, node: &str, on: bool, cx: &mut Context<Self>) {
-        let peers = &mut self.prefs.remote_session_peers;
-        peers.retain(|p| p != node);
-        if on {
-            peers.push(node.to_string());
-        }
+        self.prefs.set_remote_session_peer(node, on);
         self.save();
         if self.prefs.show_remote_sessions {
             self.refresh_all(cx);
@@ -452,8 +546,7 @@ impl AgentsStore {
     /// Turn the quick panel on or off.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub fn set_quick_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.prefs.quick.enabled != on {
-            self.prefs.quick.enabled = on;
+        if self.prefs.set_quick_enabled(on) {
             self.save();
             cx.notify();
         }
@@ -462,8 +555,7 @@ impl AgentsStore {
     /// The shortcut of the quick panel (`global-hotkey` form).
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub fn set_quick_shortcut(&mut self, shortcut: &str, cx: &mut Context<Self>) {
-        if self.prefs.quick.shortcut != shortcut {
-            self.prefs.quick.shortcut = shortcut.to_owned();
+        if self.prefs.set_quick_shortcut(shortcut) {
             self.save();
             cx.notify();
         }
@@ -473,40 +565,38 @@ impl AgentsStore {
     /// panel writes it to disk once the window stops moving.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub fn remember_quick_position(&mut self, display: String, position: QuickPosition) {
-        self.prefs.quick.positions.insert(display, position);
+        self.prefs.remember_quick_position(display, position);
     }
 
     /// The layout of the quick panel's session picker.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub fn set_quick_picker_layout(&mut self, layout: PickerLayout, cx: &mut Context<Self>) {
-        if self.prefs.quick.picker_layout != layout {
-            self.prefs.quick.picker_layout = layout;
+        if self.prefs.set_quick_picker_layout(layout) {
             self.save();
             cx.notify();
         }
     }
 
     pub fn set_primary_agent(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.prefs.primary_agent = Some(id.to_string());
+        self.prefs.set_primary_agent(id);
         self.save();
         cx.notify();
     }
 
     pub fn set_launch_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
-        self.prefs.launch_mode = mode.to_string();
+        self.prefs.set_launch_mode(mode);
         self.save();
         cx.notify();
     }
 
     pub fn set_launch_reasoning(&mut self, reasoning: &str, cx: &mut Context<Self>) {
-        self.prefs.launch_reasoning = reasoning.to_string();
+        self.prefs.set_launch_reasoning(reasoning);
         self.save();
         cx.notify();
     }
 
     pub fn set_schedule_timezone(&mut self, zone: String) {
-        if self.prefs.schedule_timezone != zone {
-            self.prefs.schedule_timezone = zone;
+        if self.prefs.set_schedule_timezone(zone) {
             self.save();
         }
     }
@@ -514,10 +604,9 @@ impl AgentsStore {
     /// Save a workspace folder (already validated), first in the list.
     /// Returns false when it was saved before.
     pub fn add_workspace(&mut self, path: String, cx: &mut Context<Self>) -> bool {
-        if self.prefs.workspaces.contains(&path) {
+        if !self.prefs.add_workspace(path) {
             return false;
         }
-        self.prefs.workspaces.insert(0, path);
         self.save();
         cx.notify();
         true
@@ -525,17 +614,14 @@ impl AgentsStore {
 
     /// Forget a saved workspace; the folder itself is untouched.
     pub fn remove_workspace(&mut self, path: &str, cx: &mut Context<Self>) {
-        let before = self.prefs.workspaces.len();
-        self.prefs.workspaces.retain(|w| w != path);
-        if self.prefs.workspaces.len() != before {
+        if self.prefs.remove_workspace(path) {
             self.save();
             cx.notify();
         }
     }
 
     pub fn set_cwd(&mut self, cwd: String) {
-        if self.prefs.cwd != cwd {
-            self.prefs.cwd = cwd;
+        if self.prefs.set_cwd(cwd) {
             self.save();
         }
     }
@@ -556,5 +642,73 @@ impl AgentsStore {
         f(&mut self.prefs);
         self.save();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pick_is_recorded_per_mode_and_recent() {
+        let mut prefs = Prefs::default();
+        prefs.record_pick("a", Some("plan"), "m1");
+        prefs.record_pick("a", Some("build"), "m2");
+        // A pick without a mode only joins the recent list.
+        prefs.record_pick("a", None, "m3");
+        prefs.record_pick("b", Some("plan"), "other");
+
+        assert_eq!(prefs.mode_picks["a"]["plan"], "m1");
+        assert_eq!(prefs.mode_picks["a"]["build"], "m2");
+        assert_eq!(prefs.recent_models["a"], ["m3", "m2", "m1"]);
+        assert_eq!(prefs.recent_models["b"], ["other"]);
+
+        // A repeated pick moves to the front once; the list keeps five.
+        prefs.record_pick("a", Some("plan"), "m1");
+        assert_eq!(prefs.recent_models["a"], ["m1", "m3", "m2"]);
+        for n in 0..RECENT_MODELS + 2 {
+            prefs.record_pick("a", None, &format!("x{n}"));
+        }
+        assert_eq!(prefs.recent_models["a"].len(), RECENT_MODELS);
+        assert_eq!(
+            prefs.recent_models["a"][0],
+            format!("x{}", RECENT_MODELS + 1)
+        );
+        // The mode's own pick is not forgotten when it leaves the recent list.
+        assert_eq!(prefs.mode_picks["a"]["plan"], "m1");
+    }
+
+    #[test]
+    fn workspaces_are_unique_and_ordered() {
+        let mut prefs = Prefs::default();
+        assert!(prefs.add_workspace("/a".into()));
+        assert!(prefs.add_workspace("/b".into()));
+        assert!(!prefs.add_workspace("/a".into()), "saved before");
+        // Newest first.
+        assert_eq!(prefs.workspaces, ["/b", "/a"]);
+
+        assert!(!prefs.remove_workspace("/missing"));
+        assert!(prefs.remove_workspace("/b"));
+        assert_eq!(prefs.workspaces, ["/a"]);
+    }
+
+    #[test]
+    fn setters_report_whether_anything_changed() {
+        let mut prefs = Prefs::default();
+        let enabled = prefs.quick.enabled;
+        assert!(prefs.set_quick_enabled(!enabled));
+        assert!(!prefs.set_quick_enabled(!enabled));
+        assert!(prefs.set_quick_shortcut("Alt+Space"));
+        assert!(!prefs.set_quick_shortcut("Alt+Space"));
+        assert!(prefs.set_cwd("/w".into()));
+        assert!(!prefs.set_cwd("/w".into()));
+        assert!(prefs.set_schedule_timezone("Europe/Berlin".into()));
+        assert!(!prefs.set_schedule_timezone("Europe/Berlin".into()));
+
+        prefs.set_remote_session_peer("n1", true);
+        prefs.set_remote_session_peer("n1", true);
+        assert_eq!(prefs.remote_session_peers, ["n1"]);
+        prefs.set_remote_session_peer("n1", false);
+        assert!(prefs.remote_session_peers.is_empty());
     }
 }

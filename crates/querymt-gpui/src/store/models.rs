@@ -3,9 +3,6 @@ use super::*;
 /// A load response larger than this is decoded off the UI thread (native).
 pub(crate) const HYDRATE_BYTES: usize = 256 * 1024;
 
-/// How many models a recent list keeps.
-pub(super) const RECENT_MODELS: usize = 5;
-
 impl AgentsStore {
     /// Display name of the mesh node serving `m` on `agent`: the catalog's
     /// label, else [`AgentRuntime::peer_name`]. `None` for the agent's own
@@ -77,21 +74,7 @@ impl AgentsStore {
     /// agent's recent picks and, when a mode is given, that mode's model.
     /// The one place that writes either; saves.
     pub fn note_pick(&mut self, agent_id: &str, mode: Option<&str>, key: &str) {
-        let recent = self
-            .prefs
-            .recent_models
-            .entry(agent_id.to_string())
-            .or_default();
-        recent.retain(|k| k != key);
-        recent.insert(0, key.to_string());
-        recent.truncate(RECENT_MODELS);
-        if let Some(mode) = mode {
-            self.prefs
-                .mode_picks
-                .entry(agent_id.to_string())
-                .or_default()
-                .insert(mode.to_string(), key.to_string());
-        }
+        self.prefs.record_pick(agent_id, mode, key);
         self.save();
     }
 
