@@ -213,6 +213,14 @@ fn facts(side: &Side) -> Facts {
             } else if definition {
                 *out.defs.entry(canonical(&occ.symbol)).or_insert(0) += 1;
             } else {
+                // A reference to a module outside every definition is no
+                // reference of the code: in code that the build configures out,
+                // rust-analyzer resolves each `self` to the enclosing module (so
+                // moving that code moves the references to another module), and
+                // the `use` paths are skipped above.
+                if descriptor(&occ.symbol).is_some_and(|d| d.ends_with('/')) && owner(&at).is_none() {
+                    continue;
+                }
                 *out.refs
                     .entry(canonical(&occ.symbol))
                     .or_default()
@@ -273,7 +281,15 @@ pub fn check(before: &Side, after: &Side, plan: &Plan) -> Result<Vec<String>> {
         if &want != new_refs && !is_allowed {
             let (a, b): (usize, usize) = (want.values().sum(), new_refs.values().sum());
             let detail = if a != b {
-                format!("{a} references before, {b} after")
+                let differ: Vec<String> = want
+                    .keys()
+                    .chain(new_refs.keys())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .filter(|k| want.get(*k) != new_refs.get(*k))
+                    .map(|k| format!("{k:?} {}->{}", want.get(k).unwrap_or(&0), new_refs.get(k).unwrap_or(&0)))
+                    .collect();
+                format!("{a} references before, {b} after (by enclosing definition: {})", differ.join(", "))
             } else {
                 let moved: Vec<String> = want
                     .iter()
