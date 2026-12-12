@@ -117,6 +117,17 @@ impl<'a> Mapper<'a> {
         if let Some(new) = self.nested.get(desc) {
             return new.clone();
         }
+        // `store/Count#0.`, a variant or a field: no extent of its own, it
+        // follows the type that holds it.
+        for (i, _) in desc.match_indices('#') {
+            let parent = &desc[..=i];
+            if parent.len() == desc.len() {
+                continue;
+            }
+            if let Some(moved) = self.plan.map(parent).or_else(|| self.nested.get(parent).cloned()) {
+                return format!("{moved}{}", &desc[i + 1..]);
+            }
+        }
         // `store/impl#[Kind][PartialEq]eq().` without a definition of its own:
         // derived for `store/Kind#`, so it follows the type.
         if !self.defined.contains(desc) {

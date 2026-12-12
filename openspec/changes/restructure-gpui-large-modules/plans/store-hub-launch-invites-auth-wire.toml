@@ -1,6 +1,9 @@
 # Move plan for design D5, task 4.9.
 rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
 source = "store"
+# `launch()` now sits in `launch.rs`, whose `use gpui_kit::*` brings anyhow's `Result`
+# alias in place of the prelude's: the same type, as `launch()` always names the error.
+allow_changed = ["Result#", "result/Result#"]
 
 [[module]]
 path = "store/hub"
@@ -8,7 +11,7 @@ items = ["store/OpenSessions#", "store/impl#[AgentsStore]live_session().", "stor
 
 [[module]]
 path = "store/launch"
-items = ["store/LaunchState#", "store/impl#[AgentsStore]launch_profile().", "store/impl#[AgentsStore]set_launch_profile().", "store/impl#[AgentsStore]launch().", "store/tests/new_session_params_send_only_non_default_profiles()."]
+items = ["store/LaunchState#", "store/impl#[AgentsStore]launch_profile().", "store/impl#[AgentsStore]set_launch_profile().", "store/impl#[AgentsStore]launch()."]
 
 [[module]]
 path = "store/invites"
