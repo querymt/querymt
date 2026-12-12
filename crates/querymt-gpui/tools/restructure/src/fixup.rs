@@ -39,6 +39,67 @@ pub struct PrivateError {
     /// crate directory, one-based line and column): the fallback when
     /// rust-analyzer offers no assist, for example inside a macro call.
     pub definition: Option<(String, (u32, u32))>,
+    /// E0451 about a struct-update base (`..Default::default()`) names the
+    /// private fields in its message and gives no definition span.
+    pub private_fields: Option<PrivateFields>,
+}
+
+/// The private fields of a struct, as named by an E0451 message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrivateFields {
+    /// Module path of the struct below the crate root, e.g. `["store", "runtime"]`.
+    pub module: Vec<String>,
+    pub name: String,
+    pub fields: Vec<String>,
+}
+
+/// Read "fields `a` and `b` of struct `store::runtime::T` are private".
+pub fn parse_private_fields(message: &str) -> Option<PrivateFields> {
+    if !message.starts_with("field") || !message.contains(" of struct ") {
+        return None;
+    }
+    let mut quoted: Vec<&str> = message.split('`').skip(1).step_by(2).collect();
+    let path = quoted.pop()?;
+    let mut segments: Vec<String> = path.split("::").map(str::to_string).collect();
+    let name = segments.pop()?;
+    if quoted.is_empty() {
+        return None;
+    }
+    Some(PrivateFields { module: segments, name, fields: quoted.into_iter().map(str::to_string).collect() })
+}
+
+/// One-based line and character column of the names of `fields` in the
+/// record struct `name` of `text`, for those without a visibility.
+pub fn field_name_positions(text: &str, name: &str, fields: &[String]) -> Vec<(u32, u32)> {
+    use ra_ap_syntax::ast::{self, HasName, HasVisibility};
+    use ra_ap_syntax::{AstNode, Edition, SourceFile};
+    let file = SourceFile::parse(text, Edition::CURRENT).tree();
+    let mut found = Vec::new();
+    for s in file.syntax().descendants().filter_map(ast::Struct::cast) {
+        if s.name().is_none_or(|n| n.text() != name) {
+            continue;
+        }
+        let Some(ast::FieldList::RecordFieldList(list)) = s.field_list() else { continue };
+        for field in list.fields() {
+            let Some(fname) = field.name() else { continue };
+            if field.visibility().is_some() || !fields.iter().any(|f| fname.text() == f.as_str()) {
+                continue;
+            }
+            let off = usize::from(fname.syntax().text_range().start());
+            let line = text[..off].matches('\n').count() as u32 + 1;
+            let col = text[text[..off].rfind('\n').map_or(0, |i| i + 1)..off].chars().count() as u32 + 1;
+            found.push((line, col));
+        }
+    }
+    found
+}
+
+/// The file of module `module` below `src/`: `src/a/b.rs` or `src/a/b/mod.rs`.
+fn module_file(crate_dir: &Path, module: &[String]) -> Option<String> {
+    let joined = module.join("/");
+    [format!("src/{joined}.rs"), format!("src/{joined}/mod.rs")]
+        .into_iter()
+        .find(|rel| !module.is_empty() && crate_dir.join(rel).is_file())
 }
 
 #[derive(Debug, Default)]
@@ -85,6 +146,9 @@ pub fn parse_messages(stdout: &str, cwd: &Path, crate_dir: &Path) -> Result<Chec
                     end: (n("line_end"), n("column_end")),
                     code: code.to_string(),
                     definition: definition_of(msg, cwd, crate_dir),
+                    private_fields: (code == "E0451")
+                        .then(|| parse_private_fields(msg["message"].as_str().unwrap_or("")))
+                        .flatten(),
                 };
                 if !outcome.private.contains(&err) {
                     outcome.private.push(err);
@@ -423,7 +487,33 @@ pub fn fix_visibility(env: &Env, targets: &[Option<&str>], max_rounds: usize) ->
                             None => edits_by_file.push((path, vec![edit])),
                         }
                     }
-                    None => unfixed.push(format!("{} {}:{}:{}", err.code, err.file, err.start.0, err.start.1)),
+                    None => {
+                        let placed = match &err.private_fields {
+                            Some(pf) => match module_file(&env.crate_dir, &pf.module) {
+                                Some(def_file) => {
+                                    let path = env.crate_dir.join(&def_file);
+                                    let text = std::fs::read_to_string(&path)?;
+                                    let positions = field_name_positions(&text, &pf.name, &pf.fields);
+                                    for (line, col) in &positions {
+                                        let at = (line - 1, utf16_col(&text, (*line, *col)));
+                                        let new_text = narrow("pub(crate) ", &err.file, &def_file);
+                                        eprintln!("fallback: {new_text}at {def_file}:{line}:{col} (field)");
+                                        let edit = FileEdit { path: path.clone(), start: at, end: at, new_text };
+                                        match edits_by_file.iter_mut().find(|(p, _)| *p == path) {
+                                            Some((_, v)) => v.push(edit),
+                                            None => edits_by_file.push((path.clone(), vec![edit])),
+                                        }
+                                    }
+                                    !positions.is_empty()
+                                }
+                                None => false,
+                            },
+                            None => false,
+                        };
+                        if !placed {
+                            unfixed.push(format!("{} {}:{}:{}", err.code, err.file, err.start.0, err.start.1));
+                        }
+                    }
                 },
             }
         }
@@ -662,6 +752,28 @@ mod tests {
             apply_edits(text, &edits),
             "struct S {\n    pub(super) count: u32,\n    pub(super) other: u8,\n}\n"
         );
+    }
+
+    #[test]
+    fn private_fields_are_read_from_an_e0451_message() {
+        let pf = parse_private_fields(
+            "fields `models_read_started` and `models_read_applied` of struct `store::runtime::AgentRuntime` are private",
+        )
+        .unwrap();
+        assert_eq!(pf.module, ["store", "runtime"]);
+        assert_eq!(pf.name, "AgentRuntime");
+        assert_eq!(pf.fields, ["models_read_started", "models_read_applied"]);
+        let one = parse_private_fields("field `a` of struct `T` is private").unwrap();
+        assert!(one.module.is_empty() && one.fields == ["a"]);
+        assert!(parse_private_fields("function `f` is private").is_none());
+    }
+
+    #[test]
+    fn field_names_are_located_unless_they_have_a_visibility() {
+        let text = "struct Other {\n    a: u8,\n}\n\nstruct T {\n    /// doc\n    a: u8,\n    pub b: u8,\n    é: u8,\n    c: u8,\n}\n";
+        let fields = ["a".to_string(), "b".to_string(), "é".to_string(), "c".to_string()];
+        // `Other::a` is another struct's; `b` already has a visibility.
+        assert_eq!(field_name_positions(text, "T", &fields), vec![(7, 5), (9, 5), (10, 5)]);
     }
 
     #[test]
