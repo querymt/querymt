@@ -1,33 +1,8 @@
 //! Load options for `.agents` Protocol discovery.
 
-use super::DotagentsTaskTrustPolicy;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use querymt_agent_runtime::config::{DotagentsStrictness, DotagentsTaskTrustPolicy};
+
 use std::path::PathBuf;
-
-/// How strictly the loader treats error diagnostics during resolution.
-///
-/// This controls whether an error diagnostic is fatal for the resolved
-/// configuration as a whole, or whether unaffected valid entries remain
-/// available. Runtime activation (see the runtime adapters) additionally uses
-/// this to decide whether construction fails or continues with warnings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DotagentsStrictness {
-    /// Activate valid entries, return structured warnings, and fail only when
-    /// the selected root configuration cannot be applied safely.
-    #[default]
-    Compatibility,
-    /// Fail resolution when any error diagnostic is present.
-    Strict,
-}
-
-impl DotagentsStrictness {
-    /// Whether this policy treats error diagnostics as fatal.
-    pub fn is_strict(self) -> bool {
-        matches!(self, DotagentsStrictness::Strict)
-    }
-}
 
 /// Which skills the resolved manifest lists.
 ///
@@ -55,7 +30,7 @@ pub enum DotagentsSkillScan {
 
 impl DotagentsSkillScan {
     /// The scan an agent's skills configuration selects.
-    pub fn from_config(skills: &crate::config::SkillsConfig) -> Self {
+    pub fn from_config(skills: &querymt_agent_runtime::config::SkillsConfig) -> Self {
         Self::Configured {
             include_external: skills.include_external,
             paths: skills.paths.clone(),

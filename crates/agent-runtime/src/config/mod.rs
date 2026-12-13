@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod delegates;
 mod dotagents_plan;
+mod dotagents_settings;
 mod extensions;
 mod hooks;
 mod loader;
@@ -36,6 +37,7 @@ pub use crate::knowledge::repository::settings::{
 pub use crate::worktree::storage_root::resolved_storage_root;
 pub use delegates::*;
 pub use dotagents_plan::{DotagentsLlmOverlay, DotagentsSubAgentPlan, DotagentsSubAgentPlans};
+pub use dotagents_settings::{DotagentsSettings, DotagentsStrictness, DotagentsTaskTrustPolicy};
 pub use extensions::*;
 pub use hooks::*;
 pub use loader::{ConfigSource, interpolate_env_vars, load_config};
@@ -92,7 +94,7 @@ impl Config {
 
     /// Protocol (`.agents/`) settings of the configuration.
     #[doc(hidden)]
-    pub fn dotagents(&self) -> &crate::dotagents::DotagentsSettings {
+    pub fn dotagents(&self) -> &DotagentsSettings {
         match self {
             Self::Single(config) => &config.dotagents,
             Self::Multi(config) => &config.dotagents,

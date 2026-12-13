@@ -923,8 +923,8 @@ pub fn parse_task_document(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dotagents::DotagentsManifest;
-    use crate::dotagents::layer::DotagentsLayer;
+    use crate::DotagentsManifest;
+    use crate::layer::DotagentsLayer;
 
     fn workspace_source(path: &str) -> DotagentsSource {
         DotagentsSource::singleton(DotagentsLayer::Workspace, path)

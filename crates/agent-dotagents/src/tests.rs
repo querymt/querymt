@@ -139,11 +139,11 @@ fn manifest_exposes_every_supported_collection() {
 
     manifest.skills.insert(
         "review".to_string(),
-        crate::skills::SkillInventoryEntry {
+        querymt_agent_runtime::skills::SkillInventoryEntry {
             id: "review".to_string(),
             name: "review".to_string(),
             description: "review code".to_string(),
-            source_kind: crate::skills::SkillSourceKind::Project,
+            source_kind: querymt_agent_runtime::skills::SkillSourceKind::Project,
             source_folder: "/ws/.agents/skills".into(),
             directory: "/ws/.agents/skills/review".into(),
             link_target: None,
@@ -383,7 +383,7 @@ fn approved_workspace_mcp_stdio_conversion_uses_existing_process_config() {
 
     let config = adapters::convert_server_with_workspace_stdio_approval(&server, true)
         .expect("approved conversion succeeds");
-    let Some(crate::config::McpServerConfig::Stdio {
+    let Some(querymt_agent_runtime::config::McpServerConfig::Stdio {
         name,
         command,
         args,
@@ -408,9 +408,9 @@ fn http_mcp_conversion_carries_oauth_auth_extension() {
         serde_json::json!({"type": "oauth", "scopes": ["read"], "strict_scopes": true}),
     );
     let config = adapters::convert_server(&server).expect("conversion succeeds");
-    let Some(crate::config::McpServerConfig::Http {
+    let Some(querymt_agent_runtime::config::McpServerConfig::Http {
         auth:
-            Some(crate::config::McpAuth::OAuth {
+            Some(querymt_agent_runtime::config::McpAuth::OAuth {
                 scopes,
                 strict_scopes,
                 ..
@@ -468,7 +468,7 @@ fn mcp_streamable_http_conversion_uses_existing_http_config() {
         .insert("Authorization".to_string(), "Bearer x".to_string());
 
     let config = adapters::convert_server(&server).expect("conversion succeeds");
-    let Some(crate::config::McpServerConfig::Http {
+    let Some(querymt_agent_runtime::config::McpServerConfig::Http {
         name, url, headers, ..
     }) = config
     else {
@@ -497,7 +497,7 @@ fn mcp_plan_rejects_non_loopback_http_headers() {
     assert_eq!(plan.diagnostics.len(), 1);
     assert_eq!(
         plan.diagnostics[0].severity,
-        crate::dotagents::DotagentsSeverity::Error
+        crate::DotagentsSeverity::Error
     );
     assert_eq!(
         plan.diagnostics[0]
@@ -586,11 +586,11 @@ fn mcp_plan_converts_enabled_servers_and_orders_by_name() {
     assert_eq!(names, vec!["alpha", "zulu"]);
     assert!(matches!(
         &plan.servers[0],
-        crate::config::McpServerConfig::Http { .. }
+        querymt_agent_runtime::config::McpServerConfig::Http { .. }
     ));
     assert!(matches!(
         &plan.servers[1],
-        crate::config::McpServerConfig::Stdio { .. }
+        querymt_agent_runtime::config::McpServerConfig::Stdio { .. }
     ));
 }
 
@@ -619,7 +619,7 @@ fn mcp_activation_interpolates_env_and_headers() {
     let stdio_config = adapters::convert_server_with_workspace_stdio_approval(&stdio, true)
         .expect("converts")
         .unwrap();
-    let crate::config::McpServerConfig::Stdio { env, .. } = &stdio_config else {
+    let querymt_agent_runtime::config::McpServerConfig::Stdio { env, .. } = &stdio_config else {
         panic!("expected stdio config");
     };
     assert_eq!(
@@ -628,7 +628,7 @@ fn mcp_activation_interpolates_env_and_headers() {
     );
 
     let http_config = adapters::convert_server(&http).expect("converts").unwrap();
-    let crate::config::McpServerConfig::Http { headers, .. } = &http_config else {
+    let querymt_agent_runtime::config::McpServerConfig::Http { headers, .. } = &http_config else {
         panic!("expected http config");
     };
     assert_eq!(
@@ -653,7 +653,7 @@ fn mcp_activation_supports_default_fallback() {
     let config = adapters::convert_server_with_workspace_stdio_approval(&server, true)
         .expect("converts")
         .unwrap();
-    let crate::config::McpServerConfig::Stdio { env, .. } = &config else {
+    let querymt_agent_runtime::config::McpServerConfig::Stdio { env, .. } = &config else {
         panic!("expected stdio config");
     };
     assert_eq!(env.get("TOKEN").map(String::as_str), Some("fallback-value"));
@@ -1264,7 +1264,8 @@ fn subagent_plan_is_isolated_per_target() {
 #[tokio::test]
 async fn model_preset_provider_availability_is_validated() {
     // Unavailable provider: models.json does not install providers.
-    let (empty_registry, _dir) = crate::test_utils::empty_plugin_registry().unwrap();
+    let (empty_registry, _dir) =
+        querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
     let manifest = preset_manifest("not-installed", None);
     let err = adapters::validate_preset_provider(&empty_registry, &manifest, "fast")
         .await
@@ -1274,8 +1275,9 @@ async fn model_preset_provider_availability_is_validated() {
     assert!(err.message.contains("fast"));
 
     // Available provider validates successfully.
-    let (mock_registry, _dir2) = crate::test_utils::empty_plugin_registry().unwrap();
-    crate::test_utils::register_mock_provider(&mock_registry);
+    let (mock_registry, _dir2) =
+        querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
+    querymt_agent_runtime::test_utils::register_mock_provider(&mock_registry);
     let manifest = preset_manifest("mock", None);
     adapters::validate_preset_provider(&mock_registry, &manifest, "fast")
         .await
@@ -1383,7 +1385,10 @@ mod skill_inventory {
         let manifest = load(workspace.path());
 
         let entry = &manifest.skills["review"];
-        assert_eq!(entry.source_kind, crate::skills::SkillSourceKind::Project);
+        assert_eq!(
+            entry.source_kind,
+            querymt_agent_runtime::skills::SkillSourceKind::Project
+        );
         assert_eq!(entry.source_folder, folder);
         assert_eq!(entry.directory, folder.join("review"));
         assert_eq!(entry.link_target, None);

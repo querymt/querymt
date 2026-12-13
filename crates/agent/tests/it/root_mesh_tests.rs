@@ -9,7 +9,7 @@ use querymt_agent_runtime::test_utils::MockLlmProvider;
 
 async fn root_with_members(
     tools: &[&str],
-    protocol_plans: Option<querymt_agent_runtime::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_dotagents::DotagentsSubAgentPlans>,
     preregistered: Vec<querymt_agent_delegation::roster::Member>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
     let (root, dir, _storage) =
@@ -19,7 +19,7 @@ async fn root_with_members(
 
 async fn root_with_members_and_storage(
     tools: &[&str],
-    protocol_plans: Option<querymt_agent_runtime::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_dotagents::DotagentsSubAgentPlans>,
     preregistered: Vec<querymt_agent_delegation::roster::Member>,
 ) -> (
     Arc<LocalAgentHandle>,

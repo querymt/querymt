@@ -116,6 +116,19 @@
 - **BREAKING (Rust API, `querymt-agent-runtime`): `dotagents` no longer
   exports `merge_protocol_targets`, `DotagentsTargetMerge` and
   `protocol_layer_collision`.** They had no user outside their tests.
+- **BREAKING (log targets): the `.agents` Protocol logs under
+  `querymt_agent_dotagents`.** It moved to the package `querymt-agent-dotagents`,
+  so its log and tracing targets start with `querymt_agent_dotagents::` and not
+  `querymt_agent_runtime::dotagents`. A bare `querymt_agent=debug` filter still
+  matches them; a filter written against `querymt_agent_runtime::dotagents` no
+  longer does.
+- **BREAKING (Rust API, `querymt-agent-runtime`): the runtime no longer has
+  `dotagents`.** `querymt_agent_runtime::dotagents` is the package
+  `querymt-agent-dotagents`; `querymt_agent::dotagents` keeps its path.
+  `DotagentsSettings`, `DotagentsStrictness` and `DotagentsTaskTrustPolicy` are
+  plain configuration data in `querymt_agent_runtime::config` (re-exported from
+  `dotagents`), and `DotagentsSettings::load_options()` is the function
+  `dotagents::load_options(&settings)`.
 - **BREAKING (Rust API, `querymt-agent`): the scheduler API is on the
   `Schedules` extension value.** `LocalAgentHandle::schedules()` and
   `AgentConfig::schedule_repository` (with `AgentConfigBuilder::with_schedule_repository`)

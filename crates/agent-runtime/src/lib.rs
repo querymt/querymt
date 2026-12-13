@@ -16,7 +16,6 @@ pub mod auth;
 pub mod chat_session;
 pub mod config;
 pub mod control;
-pub mod dotagents;
 pub mod elicitation;
 pub mod error;
 pub mod extension;

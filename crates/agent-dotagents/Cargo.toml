@@ -1,0 +1,53 @@
+[package]
+name = "querymt-agent-dotagents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The .agents Protocol of the querymt agent: discovery, parsing, layering, adaptation and reconciliation of portable .agents/ configuration"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_dotagents"
+path = "src/lib.rs"
+
+[features]
+# The SQLite repositories of protocol tasks and automations, for the tests of
+# the packages above.
+test-support = [
+    "querymt-agent-runtime/test-support",
+    "querymt-agent-core/test-support",
+    "dep:querymt-agent-sqlite",
+]
+
+[dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+# Until task 8.4 the package reads the runtime's `skills` paths; after it, `querymt-agent-skills`.
+querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-sqlite = { path = "../agent-sqlite", optional = true }
+async-trait.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+hex = "0.4"
+time.workspace = true
+parking_lot = "0.13"
+tokio = { version = "1.0", features = ["full"] }
+uuid.workspace = true
+dirs.workspace = true
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
+querymt-agent-knowledge = { path = "../agent-knowledge" }
+tempfile = "3.0"
+toml.workspace = true
+rusqlite = { workspace = true, features = ["uuid", "time"] }
+log.workspace = true
+tracing = "0.1"
+env_logger = "0.11"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

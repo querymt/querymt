@@ -63,7 +63,7 @@ pub struct SingleAgentConfig {
 
     /// Optional `.agents` Protocol loading settings (disabled by default).
     #[serde(default)]
-    pub dotagents: crate::dotagents::DotagentsSettings,
+    pub dotagents: super::DotagentsSettings,
 
     /// Member agents the root agent can delegate to. Each entry has the keys
     /// of a `[[delegates]]` entry of a `[quorum]` configuration.

@@ -4,12 +4,12 @@
 //! It needs `DotagentsLoader` (runtime) next to the services-layer repository
 //! tools, so it lives here instead of in `tools/builtins/repo_knowledge.rs`.
 
-use crate::config::RepositoryKnowledgeSettings;
-use crate::dotagents::{DotagentsLoadOptions, DotagentsLoader};
-use crate::knowledge::repository::RepositoryKnowledgeRegistry;
-use crate::tools::builtins::repo_knowledge::RepoKnowledgeQueryTool;
-use crate::tools::{AgentToolContext, Tool as ToolTrait, ToolError};
+use crate::{DotagentsLoadOptions, DotagentsLoader};
 use querymt::chat::ToolResultPart;
+use querymt_agent_knowledge::RepositoryKnowledgeRegistry;
+use querymt_agent_runtime::config::RepositoryKnowledgeSettings;
+use querymt_agent_runtime::tools::builtins::repo_knowledge::RepoKnowledgeQueryTool;
+use querymt_agent_runtime::tools::{AgentToolContext, Tool as ToolTrait, ToolError};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;

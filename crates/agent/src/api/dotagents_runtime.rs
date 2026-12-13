@@ -1,6 +1,7 @@
 //! Runtime adapters for post-construction `.agents` activation.
 //!
-//! Delegation target construction lives in runtime `dotagents::target_factory`; this module is
+//! Delegation targets come from `dotagents::plans_from_manifest` and
+//! `querymt_agent_delegation::protocol_targets`; this module is
 //! intentionally separate because activation targets and startup triggering are
 //! runtime lifecycle concerns, not delegation registry concerns.
 

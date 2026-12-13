@@ -2,7 +2,7 @@
 
 use super::{
     DotagentsDiagnostic, DotagentsDiagnosticCode, DotagentsSource, DotagentsStrictness,
-    DotagentsTask, DotagentsTaskKind, normalize_id,
+    DotagentsTask, DotagentsTaskKind, DotagentsTaskTrustPolicy, normalize_id,
 };
 use async_trait::async_trait;
 pub use querymt_agent_core::dotagents_tasks::{
@@ -12,8 +12,6 @@ pub use querymt_agent_core::dotagents_tasks::{
 #[cfg(any(test, feature = "test-support"))]
 #[allow(unused_imports)]
 pub use querymt_agent_sqlite::repo_dotagents_tasks::SqliteDotagentsTaskStateRepository;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -48,19 +46,6 @@ pub fn task_execution_fingerprint(task: &DotagentsTask) -> String {
 fn hash_field(hasher: &mut Sha256, value: &str) {
     hasher.update((value.len() as u64).to_be_bytes());
     hasher.update(value.as_bytes());
-}
-
-/// Host policy for workspace protocol tasks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DotagentsTaskTrustPolicy {
-    /// Ask the host and remain pending when no approval mechanism exists.
-    #[default]
-    Prompt,
-    /// Never activate workspace protocol tasks.
-    Deny,
-    /// Activate without approval. This is intentionally and explicitly unsafe.
-    Allow,
 }
 
 /// Maximum number of prompt characters disclosed in an approval request.
@@ -857,7 +842,7 @@ pub fn classify_activation_unavailable(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dotagents::{DotagentsLayer, DotagentsSeverity, DotagentsTask, DotagentsTaskKind};
+    use crate::{DotagentsLayer, DotagentsSeverity, DotagentsTask, DotagentsTaskKind};
     use parking_lot::Mutex;
     use rusqlite::Connection;
     use std::collections::BTreeMap;
@@ -927,7 +912,7 @@ mod tests {
     #[tokio::test]
     async fn sqlite_state_is_fingerprint_bound_and_separate_from_user_records() {
         let mut conn = Connection::open_in_memory().unwrap();
-        crate::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
         let repository = SqliteDotagentsTaskStateRepository::new(Arc::new(Mutex::new(conn)));
         let identity =
             DotagentsTaskIdentity::new(DotagentsLayer::Workspace, Some("/workspace"), "nightly");
@@ -1096,7 +1081,7 @@ mod tests {
         // A state repository is deliberately never involved in trust
         // evaluation: previewing or prompting must not create records.
         let mut conn = Connection::open_in_memory().unwrap();
-        crate::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
         let repository = SqliteDotagentsTaskStateRepository::new(Arc::new(Mutex::new(conn)));
 
         let approver = FixedApprover(DotagentsTaskApprovalDecision::Approve);
@@ -1381,7 +1366,7 @@ mod tests {
         // Exercises the persisted ownership round trip that drives restart
         // idempotency: one Create, then Unchanged on every subsequent startup.
         let mut conn = Connection::open_in_memory().unwrap();
-        crate::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
         let repository = SqliteDotagentsTaskStateRepository::new(Arc::new(Mutex::new(conn)));
         let activation = activation();
 
@@ -1546,7 +1531,7 @@ mod tests {
         // The ownership table is the only source of retire/pause candidates, so
         // user-created tasks and schedules are structurally unreachable.
         let mut conn = Connection::open_in_memory().unwrap();
-        crate::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
         let conn = Arc::new(Mutex::new(conn));
 
         // A user-created session, task, and schedule with no protocol key.

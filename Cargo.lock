@@ -14916,6 +14916,7 @@ dependencies = [
  "querymt",
  "querymt-agent-core",
  "querymt-agent-delegation",
+ "querymt-agent-dotagents",
  "querymt-agent-hooks",
  "querymt-agent-index",
  "querymt-agent-mesh",
@@ -15023,6 +15024,35 @@ dependencies = [
  "toml 1.2.2+spec-1.1.0",
  "tracing",
  "tracing-opentelemetry",
+ "tracing-subscriber",
+ "uuid 1.29.3",
+]
+
+[[package]]
+name = "querymt-agent-dotagents"
+version = "0.6.0"
+dependencies = [
+ "async-trait",
+ "dirs 7.0.0",
+ "env_logger",
+ "hex",
+ "log",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-knowledge",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-agent-sqlite",
+ "querymt-workspace-hack",
+ "rusqlite",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "time",
+ "tokio",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
  "tracing-subscriber",
  "uuid 1.29.3",
 ]

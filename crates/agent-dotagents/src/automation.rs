@@ -15,17 +15,17 @@
 //! Sessions created here are tagged with [`AUTOMATION_SESSION_KIND`] so hosts can
 //! distinguish protocol-owned automation from user sessions.
 
-use crate::session::error::SessionResult;
 pub use querymt_agent_core::dotagents_automation::{
     AUTOMATION_SESSION_KIND, DotagentsAutomationIdentity, DotagentsAutomationRepository,
 };
+use querymt_agent_runtime::session::error::SessionResult;
 #[cfg(any(test, feature = "test-support"))]
 pub use querymt_agent_sqlite::repo_dotagents_automation::SqliteDotagentsAutomationRepository;
 
 /// Bind the persisted automation session to a profile so scheduler execution
 /// routes through the profile runtime rather than the root agent.
 pub async fn bind_automation_session_profile(
-    store: &dyn crate::session::store::SessionStore,
+    store: &dyn querymt_agent_runtime::session::store::SessionStore,
     session_public_id: &str,
     profile_id: &str,
 ) -> SessionResult<()> {
@@ -37,9 +37,9 @@ pub async fn bind_automation_session_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::backend::StorageBackend;
-    use crate::session::sqlite_storage::SqliteStorage;
     use querymt_agent_core::dotagents::layer::DotagentsLayer;
+    use querymt_agent_runtime::session::backend::StorageBackend;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use std::path::{Path, PathBuf};
 
     async fn storage() -> (SqliteStorage, tempfile::TempDir) {

@@ -51,7 +51,7 @@ pub struct QuorumConfig {
 
     /// Optional `.agents` Protocol loading settings (disabled by default).
     #[serde(default)]
-    pub dotagents: crate::dotagents::DotagentsSettings,
+    pub dotagents: super::DotagentsSettings,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq, Default)]

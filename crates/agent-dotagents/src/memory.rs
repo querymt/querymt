@@ -336,7 +336,7 @@ pub struct DotagentsStoredMemory {
 
 impl DotagentsStoredMemory {
     /// Build a stored-memory view from a listed protocol entry.
-    pub fn from_entry(entry: &crate::knowledge::KnowledgeEntry) -> Option<Self> {
+    pub fn from_entry(entry: &querymt_agent_core::knowledge::KnowledgeEntry) -> Option<Self> {
         Some(Self {
             source_key: entry.protocol_source_key.clone()?,
             fingerprint: entry.protocol_fingerprint.clone(),
@@ -519,7 +519,7 @@ impl DotagentsMemoryReconcileReport {
 /// protocol features: prompts, skills, and sub-agents activate independently.
 pub async fn reconcile_memories(
     plan: DotagentsMemoryPlan,
-    store: Option<&std::sync::Arc<dyn crate::knowledge::KnowledgeStore>>,
+    store: Option<&std::sync::Arc<dyn querymt_agent_core::knowledge::KnowledgeStore>>,
     scope: &str,
 ) -> DotagentsMemoryReconcileReport {
     let mut report = DotagentsMemoryReconcileReport {
@@ -582,7 +582,7 @@ pub async fn reconcile_memories(
             continue;
         };
 
-        let request = crate::knowledge::IngestRequest {
+        let request = querymt_agent_core::knowledge::IngestRequest {
             source: ingest.source.clone(),
             raw_text: ingest.raw_text.clone(),
             summary: ingest.summary.clone(),
@@ -660,7 +660,7 @@ fn diagnostic_order(a: &DotagentsDiagnostic, b: &DotagentsDiagnostic) -> std::cm
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dotagents::{DotagentsMemory, DotagentsSeverity};
+    use crate::{DotagentsMemory, DotagentsSeverity};
 
     fn source(id: &str) -> DotagentsSource {
         DotagentsSource::entry(
@@ -968,7 +968,7 @@ mod tests {
     fn stored_memory_view_ignores_user_entries() {
         // User-created entries carry no protocol source key and are never
         // reconciliation candidates.
-        let user = crate::knowledge::KnowledgeEntry {
+        let user = querymt_agent_core::knowledge::KnowledgeEntry {
             id: 1,
             public_id: "user-entry".into(),
             scope: "scope".into(),
@@ -1026,13 +1026,13 @@ mod tests {
 
     #[tokio::test]
     async fn empty_plan_deactivates_stale_protocol_memories() {
-        use crate::knowledge::sqlite::SqliteKnowledgeStore;
         use parking_lot::Mutex;
+        use querymt_agent_sqlite::knowledge::sqlite::SqliteKnowledgeStore;
         use std::sync::Arc;
 
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        crate::session::schema::init_schema(&mut conn).unwrap();
-        let store: Arc<dyn crate::knowledge::KnowledgeStore> =
+        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        let store: Arc<dyn querymt_agent_core::knowledge::KnowledgeStore> =
             Arc::new(SqliteKnowledgeStore::new(Arc::new(Mutex::new(conn))));
 
         let initial = DotagentsMemoryPlan {
@@ -1052,13 +1052,13 @@ mod tests {
 
     #[tokio::test]
     async fn available_store_imports_and_reports_counts() {
-        use crate::knowledge::sqlite::SqliteKnowledgeStore;
         use parking_lot::Mutex;
+        use querymt_agent_sqlite::knowledge::sqlite::SqliteKnowledgeStore;
         use std::sync::Arc;
 
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        crate::session::schema::init_schema(&mut conn).unwrap();
-        let store: Arc<dyn crate::knowledge::KnowledgeStore> =
+        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        let store: Arc<dyn querymt_agent_core::knowledge::KnowledgeStore> =
             Arc::new(SqliteKnowledgeStore::new(Arc::new(Mutex::new(conn))));
 
         let plan = DotagentsMemoryPlan {

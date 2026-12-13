@@ -1154,7 +1154,7 @@ strictness = "strict"
     );
     assert_eq!(
         config.dotagents.strictness,
-        crate::dotagents::DotagentsStrictness::Strict
+        super::DotagentsStrictness::Strict
     );
 }
 

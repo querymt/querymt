@@ -23,14 +23,17 @@ pub use api as simple;
 // Runtime layer.
 /// Delegation (`querymt-agent-delegation`), at the path it had before the split.
 pub use querymt_agent_delegation as delegation;
+/// The `.agents` Protocol (`querymt-agent-dotagents`), at the path it had before
+/// the split.
+pub use querymt_agent_dotagents as dotagents;
 /// The hook engine and its extension (`querymt-agent-hooks`), at the path it
 /// had before the split.
 pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
-    auth, chat_session, config, dotagents, elicitation, error, mcp_auth, middleware,
-    model_inventory, model_registry, profile_host, send_agent, skills, slash_commands, template,
+    auth, chat_session, config, elicitation, error, mcp_auth, middleware, model_inventory,
+    model_registry, profile_host, send_agent, skills, slash_commands, template,
 };
 /// Control requests: the runtime's, and with the mesh its `mesh` and `remote` modules.
 pub mod control {

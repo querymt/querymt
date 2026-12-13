@@ -31,8 +31,8 @@ use super::manifest::{
     DotagentsAgent, DotagentsAgentConnectionType, DotagentsAgentRole, DotagentsManifest,
     DotagentsMcpServer,
 };
-use crate::config::McpServerConfig;
 use querymt_agent_core::delegation::roster::AgentInfo;
+use querymt_agent_runtime::config::McpServerConfig;
 
 /// Fields honored in an agent's adjacent `config.json`.
 ///
@@ -43,7 +43,7 @@ const SUPPORTED_AGENT_CONFIG_FIELDS: &[&str] =
 
 // The plan types are in `config/` (`dotagents_plan.rs`), below delegation,
 // which reads them (design D1, task 8.3).
-pub use crate::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
+pub use querymt_agent_runtime::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 
 /// Convert every enabled, supported protocol agent profile.
 ///

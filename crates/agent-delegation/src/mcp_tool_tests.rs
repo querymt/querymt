@@ -136,10 +136,8 @@ struct ProtocolTargetFixture {
 async fn protocol_target_fixture() -> ProtocolTargetFixture {
     use crate::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
     use crate::roster::{Member, MemberAgent, MemberOrigin, test_roster_on};
-    use querymt_agent_runtime::config::SkillsConfig;
-    use querymt_agent_runtime::dotagents::{
-        DotagentsLayer, DotagentsSource, DotagentsSubAgentPlan,
-    };
+    use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
+    use querymt_agent_runtime::config::{DotagentsSubAgentPlan, SkillsConfig};
     use querymt_agent_runtime::test_utils::mcp_harness::ScriptedSkill;
 
     let harness = McpHarness::start(HarnessOptions {

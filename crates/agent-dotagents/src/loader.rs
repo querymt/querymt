@@ -40,7 +40,7 @@ use super::{
     DotagentsLoadOptions, DotagentsSkillScan, DotagentsStrictness, ResolvedLayerRoot,
     discover_layer_roots, merge_layers,
 };
-use crate::skills::{SkillInventoryEntry, SkillProblemKind};
+use querymt_agent_runtime::skills::{SkillInventoryEntry, SkillProblemKind};
 use std::path::{Path, PathBuf};
 
 /// Top-level protocol entry names this implementation does not interpret.
@@ -168,13 +168,13 @@ fn scan_skills(
     std::collections::BTreeMap<String, SkillInventoryEntry>,
     Vec<DotagentsDiagnostic>,
 ) {
-    use crate::skills::{SkillSource, discovery};
+    use querymt_agent_runtime::skills::{SkillSource, discovery};
 
     let defaults;
     let (include_external, paths, nested_depth) = match options.skill_scan() {
         DotagentsSkillScan::Disabled => return Default::default(),
         DotagentsSkillScan::Defaults => {
-            defaults = crate::config::SkillsConfig::default();
+            defaults = querymt_agent_runtime::config::SkillsConfig::default();
             (
                 defaults.include_external,
                 defaults.paths.as_slice(),

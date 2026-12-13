@@ -139,6 +139,11 @@ MOVED_FILES = {
         r"src/delegation/",
         r"agent/handle/(?:ext_roster|roster_changes)\.rs",
     ],
+    "querymt-agent-dotagents": [
+        r"\bcrate::dotagents\b",
+        r"\bquerymt_agent_runtime::dotagents\b",
+        r"src/dotagents/",
+    ],
     "querymt-agent-mesh": [
         r"\bagent::remote\b",
         r"\bcontrol::(?:mesh|remote)\b",
@@ -522,6 +527,13 @@ def defined_names(files, pattern):
 IGNORED_FNS = {
     "querymt-agent-scheduler": {"create_schedule", "list_schedules"},
 }
+# The same, ignored only in the files of one other feature package (moved
+# package, scanned package) -> names; kernel files are still scanned for them.
+# The dotagents reconciler calls `get_schedule` and `delete_schedule` on the
+# `ScheduleRepository` of `querymt-agent-core`, not on the scheduler.
+IGNORED_FNS_IN = {
+    ("querymt-agent-scheduler", "querymt-agent-dotagents"): {"delete_schedule", "get_schedule"},
+}
 
 
 def moved_package_items(root: Path, name: str, directory: Path, kernel_defs):
@@ -599,8 +611,9 @@ def reference_scan(root: Path, allowance):
             if other == name or name in allowed.get(other, []):
                 continue
             other_dir = dirs[other]
+            other_fns = fns - IGNORED_FNS_IN.get((name, other), set())
             for rel, path in source_files(other_dir / "src"):
-                for number, what, text in scan_lines(code_lines(path), patterns, types, fns, crate_ident):
+                for number, what, text in scan_lines(code_lines(path), patterns, types, other_fns, crate_ident):
                     where = f"{other_dir.relative_to(root).as_posix()}/src/{rel}:{number}"
                     found.append(f"{where}: names {what}: {text.strip()}")
                     errors.append(f"{other} ({where}) names {what} of {name}, which design D1 does not allow")

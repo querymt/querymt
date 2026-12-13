@@ -135,13 +135,16 @@ fn lexical_normalize_path(path: &std::path::Path) -> std::path::PathBuf {
     normalized
 }
 pub use merge::{DotagentsLayerContent, insert_unique, merge_layers, normalize_id, source_of};
-pub use options::{DotagentsLoadOptions, DotagentsSkillScan, DotagentsStrictness};
+pub use options::{DotagentsLoadOptions, DotagentsSkillScan};
 pub use parsers::{
     ParsedAgentDocument, ParsedMcpDocument, ParsedModelsDocument, fingerprint, parse_agent_config,
     parse_agent_document, parse_mcp_document, parse_memory_document, parse_models_document,
     parse_prompt_document, parse_task_document,
 };
-pub use settings::DotagentsSettings;
+pub use querymt_agent_runtime::config::{
+    DotagentsSettings, DotagentsStrictness, DotagentsTaskTrustPolicy,
+};
+pub use settings::load_options;
 pub use subagent::{
     DotagentsSubAgentPlan, DotagentsSubAgentPlans, plan_agent as plan_sub_agent,
     plans_from_manifest,
@@ -154,10 +157,9 @@ pub use tasks::{
     DotagentsTaskApprover, DotagentsTaskIdentity, DotagentsTaskOwnership,
     DotagentsTaskReconcileAction, DotagentsTaskReconcileOutcome, DotagentsTaskRecord,
     DotagentsTaskRetireAction, DotagentsTaskRetireOutcome, DotagentsTaskRetireReason,
-    DotagentsTaskStateRepository, DotagentsTaskTrustOutcome, DotagentsTaskTrustPolicy,
-    classify_activation_unavailable, decide_task_reconciliation, evaluate_task_trust,
-    plan_startup_fire, plan_task_activation, plan_task_retirement, summarize_prompt,
-    task_execution_fingerprint,
+    DotagentsTaskStateRepository, DotagentsTaskTrustOutcome, classify_activation_unavailable,
+    decide_task_reconciliation, evaluate_task_trust, plan_startup_fire, plan_task_activation,
+    plan_task_retirement, summarize_prompt, task_execution_fingerprint,
 };
 
 #[cfg(test)]
@@ -165,3 +167,81 @@ mod tests;
 
 #[cfg(test)]
 mod repo_knowledge_independence_tests;
+
+/// Log and tracing targets come from module paths. The `.agents` Protocol paths
+/// start with `querymt_agent_dotagents` since task 8.5, so a bare
+/// `querymt_agent=debug` filter keeps matching them (`env_logger` and
+/// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
+/// filter written against the old `querymt_agent_runtime::dotagents` path no
+/// longer does.
+#[cfg(test)]
+mod log_target_tests {
+    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const DOTAGENTS_PATH: &str = module_path!();
+
+    fn loader_target() -> String {
+        // The module path of `loader`, where the protocol loader logs.
+        let parent = DOTAGENTS_PATH
+            .strip_suffix("::log_target_tests")
+            .expect("test module path ends with ::log_target_tests");
+        format!("{parent}::loader")
+    }
+
+    fn env_logger_enables(filter: &str, target: &str) -> bool {
+        use log::Log;
+        let logger = env_logger::Builder::new().parse_filters(filter).build();
+        let metadata = log::Metadata::builder()
+            .level(log::Level::Debug)
+            .target(target)
+            .build();
+        logger.enabled(&metadata)
+    }
+
+    /// Evaluates `tracing::enabled!` at a fresh call site (tracing caches
+    /// interest per call site) under an `EnvFilter` built from `$filter`.
+    macro_rules! tracing_enables {
+        ($filter:expr) => {{
+            let subscriber = tracing_subscriber::registry().with(EnvFilter::new($filter));
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::enabled!(target: DOTAGENTS_PATH, tracing::Level::DEBUG)
+            })
+        }};
+    }
+
+    #[test]
+    fn agent_log_targets_keep_querymt_agent_prefix() {
+        assert!(
+            DOTAGENTS_PATH.starts_with("querymt_agent"),
+            "dotagents log targets must keep the `querymt_agent` prefix, got {DOTAGENTS_PATH}"
+        );
+        assert_eq!(DOTAGENTS_PATH, "querymt_agent_dotagents::log_target_tests");
+        assert_eq!(loader_target(), "querymt_agent_dotagents::loader");
+    }
+
+    #[test]
+    fn env_logger_filters_match_dotagents_targets() {
+        let target = loader_target();
+        assert!(env_logger_enables("querymt_agent=debug", &target));
+        assert!(env_logger_enables("querymt_agent_dotagents=debug", &target));
+        assert!(env_logger_enables(
+            "querymt_agent_dotagents::loader=debug",
+            &target
+        ));
+        // A filter written against the old runtime path no longer matches.
+        assert!(!env_logger_enables(
+            "querymt_agent_runtime::dotagents=debug",
+            &target
+        ));
+        assert!(!env_logger_enables("libp2p=debug", &target));
+    }
+
+    #[test]
+    fn tracing_env_filters_match_dotagents_targets() {
+        assert!(tracing_enables!("querymt_agent=debug"));
+        assert!(tracing_enables!("querymt_agent_dotagents=debug"));
+        assert!(!tracing_enables!("querymt_agent_runtime::dotagents=debug"));
+        assert!(!tracing_enables!("libp2p=debug"));
+    }
+}

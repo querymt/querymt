@@ -2127,7 +2127,7 @@ impl Agent {
         config: SingleAgentConfig,
         dotagents_workspace: Option<&std::path::Path>,
     ) -> Result<AgentBuilder> {
-        let dotagents_options = config.dotagents.load_options();
+        let dotagents_options = crate::dotagents::load_options(&config.dotagents);
         let dotagents_options = match dotagents_workspace {
             Some(workspace) => dotagents_options.with_workspace_fallback(workspace),
             None => dotagents_options,
@@ -2248,7 +2248,7 @@ impl Agent {
         };
         let mut builder = AgentBuilder::new()
             .provider(config.planner.provider, config.planner.model)
-            .dotagents_options(config.dotagents.load_options());
+            .dotagents_options(crate::dotagents::load_options(&config.dotagents));
         builder.root_id = Some("planner".to_string());
         builder.git_snapshots = true;
         builder.require_skills_for_skill_tool = true;

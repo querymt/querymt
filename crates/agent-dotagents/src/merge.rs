@@ -224,7 +224,7 @@ pub use querymt_agent_core::dotagents_tasks::normalize_id;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dotagents::manifest::{DotagentsAgentRole, DotagentsMcpTransport};
+    use crate::manifest::{DotagentsAgentRole, DotagentsMcpTransport};
     use std::path::PathBuf;
 
     fn source(layer: DotagentsLayer, path: &str, id: Option<&str>) -> DotagentsSource {
@@ -274,7 +274,7 @@ mod tests {
         DotagentsTask {
             id: id.to_string(),
             name: id.to_string(),
-            kind: crate::dotagents::manifest::DotagentsTaskKind::Task,
+            kind: crate::manifest::DotagentsTaskKind::Task,
             enabled: true,
             run_on_startup: false,
             interval_minutes: Some(60),

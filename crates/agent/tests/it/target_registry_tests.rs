@@ -7,8 +7,8 @@ use querymt_agent_delegation::protocol_targets::*;
 use querymt_agent_delegation::roster::{
     AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot, test_roster,
 };
-use querymt_agent_runtime::dotagents::plans_from_manifest;
-use querymt_agent_runtime::dotagents::{
+use querymt_agent_dotagents::plans_from_manifest;
+use querymt_agent_dotagents::{
     DotagentsAgent, DotagentsAgentConfig, DotagentsAgentConnection, DotagentsAgentConnectionType,
     DotagentsAgentRole, DotagentsLayer, DotagentsManifest, DotagentsSource, DotagentsSubAgentPlans,
 };
@@ -77,7 +77,7 @@ fn manifest_with_agents(ids: &[&str]) -> DotagentsManifest {
 fn plan_in_layer(
     id: &str,
     layer: DotagentsLayer,
-) -> querymt_agent_runtime::dotagents::DotagentsSubAgentPlan {
+) -> querymt_agent_dotagents::DotagentsSubAgentPlan {
     let mut manifest = DotagentsManifest::default();
     let mut agent = protocol_agent(id);
     agent.source = DotagentsSource::entry(
@@ -94,7 +94,7 @@ fn plan_in_layer(
 }
 
 fn plans_from(
-    items: Vec<querymt_agent_runtime::dotagents::DotagentsSubAgentPlan>,
+    items: Vec<querymt_agent_dotagents::DotagentsSubAgentPlan>,
 ) -> DotagentsSubAgentPlans {
     let mut plans = DotagentsSubAgentPlans::default();
     for plan in items {

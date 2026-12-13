@@ -46,6 +46,7 @@ jobs:
       scheduler: ${{ steps.affected.outputs.scheduler }}
       hooks: ${{ steps.affected.outputs.hooks }}
       delegation: ${{ steps.affected.outputs.delegation }}
+      dotagents: ${{ steps.affected.outputs.dotagents }}
       agent: ${{ steps.affected.outputs.agent }}
       test_args: ${{ steps.affected.outputs.test_args }}
       features: ${{ steps.affected.outputs.features }}
@@ -96,6 +97,8 @@ jobs:
               - 'crates/agent-scheduler/**'
             delegation:
               - 'crates/agent-delegation/**'
+            dotagents:
+              - 'crates/agent-dotagents/**'
             hooks:
               - 'crates/agent-hooks/**'
             agent:
@@ -129,6 +132,7 @@ jobs:
           F_SCHEDULER: ${{ steps.filter.outputs.scheduler }}
           F_HOOKS: ${{ steps.filter.outputs.hooks }}
           F_DELEGATION: ${{ steps.filter.outputs.delegation }}
+          F_DOTAGENTS: ${{ steps.filter.outputs.dotagents }}
           F_AGENT: ${{ steps.filter.outputs.agent }}
           F_AGENT_READ: ${{ steps.filter.outputs.agent_read }}
           F_CORPUS: ${{ steps.filter.outputs.corpus }}
@@ -440,6 +444,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/codecov-querymt-agent-delegation.json
           flags: agent-delegation
+          fail_ci_if_error: false
+
+      - name: Upload coverage (dotagents)
+        if: ${{ needs.detect.outputs.dotagents == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-dotagents.json
+          flags: agent-dotagents
           fail_ci_if_error: false
 
       - name: Upload coverage (agent)

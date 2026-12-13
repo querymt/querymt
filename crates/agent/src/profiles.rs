@@ -1258,7 +1258,7 @@ where
             .mcp_servers()
             .map(|server| (source.clone(), server.clone()))
             .collect();
-        let mut options = config.dotagents().load_options();
+        let mut options = crate::dotagents::load_options(config.dotagents());
         if let Some(workspace) = config.cwd().or(self.dotagents_workspace.as_deref()) {
             options = options.with_workspace_fallback(workspace);
         }
