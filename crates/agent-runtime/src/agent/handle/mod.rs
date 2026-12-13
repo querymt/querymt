@@ -60,7 +60,6 @@ use anyhow::Result;
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use kameo::actor::ActorRef;
-use parking_lot::Mutex as ParkingMutex;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::AgentEventKind;
@@ -128,9 +127,6 @@ pub struct LocalAgentHandle {
 
     /// Guard to ensure `shutdown()` only runs its body once.
     shutdown_done: AtomicBool,
-
-    /// Watcher of the global slash command folder; ends with the handle.
-    pub(crate) slash_global_watch: ParkingMutex<Option<crate::agent::slash_reload::AbortOnDrop>>,
 }
 
 #[doc(hidden)]

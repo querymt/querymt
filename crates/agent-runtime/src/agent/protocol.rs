@@ -48,7 +48,7 @@ pub(crate) struct ConnectedServer {
     running: McpConnection,
     tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
     /// `None`: not eligible or the listing failed; keep the current skills.
-    skills: Option<Vec<Arc<crate::skills::mcp::McpSkill>>>,
+    skills: Option<Vec<Arc<crate::agent::mcp_skills::McpSkill>>>,
     skill_peer: Option<rmcp::service::Peer<RoleClient>>,
     oauth: bool,
     pending: crate::agent::core::PendingConnection,
@@ -246,7 +246,7 @@ pub(crate) async fn connect_server(
         .await?;
         let router = running.service().router();
         let (tools, skills) = list_server(&name, running.peer(), &router).await?;
-        let skill_peer = crate::skills::mcp::is_skill_server(&name, running.peer())
+        let skill_peer = crate::agent::mcp_skills::is_skill_server(&name, running.peer())
             .then(|| running.peer().clone());
         Ok::<_, Error>(ConnectedServer {
             name,
@@ -410,7 +410,7 @@ pub(crate) async fn merge_connected_mcp_peers(
         // or timed-out skills listing never fails the merge (it is logged
         // inside) and keeps the current skills.
         let skill_peer =
-            crate::skills::mcp::is_skill_server(&connected.server_name, &connected.peer)
+            crate::agent::mcp_skills::is_skill_server(&connected.server_name, &connected.peer)
                 .then(|| connected.peer.clone());
         tool_state.publish_server(
             crate::agent::core::ServerPublication {
@@ -422,9 +422,11 @@ pub(crate) async fn merge_connected_mcp_peers(
             },
             None,
         );
-        let skills =
-            crate::skills::mcp::discover_server_skills(&connected.server_name, &connected.peer)
-                .await;
+        let skills = crate::agent::mcp_skills::discover_server_skills(
+            &connected.server_name,
+            &connected.peer,
+        )
+        .await;
         tool_state.replace_server(&connected.server_name, None, skills.as_deref());
     }
 
@@ -441,7 +443,7 @@ async fn list_server(
 ) -> Result<
     (
         Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
-        Option<Vec<Arc<crate::skills::mcp::McpSkill>>>,
+        Option<Vec<Arc<crate::agent::mcp_skills::McpSkill>>>,
     ),
     Error,
 > {
@@ -457,7 +459,7 @@ async fn list_server(
         .with_router(router.clone());
         adapters.push(Arc::new(adapter));
     }
-    let skills = crate::skills::mcp::discover_server_skills(server_name, peer).await;
+    let skills = crate::agent::mcp_skills::discover_server_skills(server_name, peer).await;
     Ok((adapters, skills))
 }
 

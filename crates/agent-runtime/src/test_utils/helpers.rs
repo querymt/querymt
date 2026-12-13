@@ -502,13 +502,16 @@ impl UndoTestFixture {
         if !middleware.is_empty() {
             builder = builder.with_middlewares(middleware);
         }
-        if let Some(commands) = slash_commands {
-            builder = builder.with_slash_command_registry(commands);
-        }
         builder = configure(builder);
 
         let config = Arc::new(builder.build());
-        let handle = AgentHandle::from_config_with(config, stages.factories());
+        let mut factories = stages.factories();
+        if let Some(commands) = slash_commands {
+            factories.push(crate::skills::extension::factory(
+                crate::skills::extension::SkillsSetup::with_registry(commands),
+            ));
+        }
+        let handle = AgentHandle::from_config_with(config, factories);
 
         Ok(Self {
             worktree,

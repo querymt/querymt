@@ -59,7 +59,9 @@ fn handle_of(
 }
 
 fn catalog_of(h: &LocalAgentHandle) -> Option<Arc<querymt_agent_runtime::skills::SkillCatalog>> {
-    h.config.skill_catalog.clone()
+    h.runtime_state()
+        .get::<querymt_agent_runtime::skills::extension::SkillsState>()
+        .and_then(|state| state.catalog.clone())
 }
 
 #[tokio::test]

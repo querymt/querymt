@@ -3768,9 +3768,7 @@ mod tests {
     /// registry, loaded from its folder at startup, holds `explain`.
     #[tokio::test]
     async fn remote_session_opened_while_its_owner_was_unreachable() {
-        use querymt_agent_runtime::slash_commands::{
-            SlashCommand, SlashCommandRegistry, SlashCommandSource,
-        };
+        use querymt_agent_runtime::extension::scripted_commands_tests::ScriptedCommands;
 
         fn catalog_names(
             notification: &querymt_agent_core::protocol::SessionNotification,
@@ -3785,24 +3783,9 @@ mod tests {
         }
 
         let fixture = RestartingOwner::attached().await;
-        let mut registry = SlashCommandRegistry::new();
-        registry.register(SlashCommand {
-            arguments: None,
-            name: "explain".into(),
-            source: SlashCommandSource::Global("/viewer".into()),
-            path: "/viewer/.qmt/commands/explain.md".into(),
-            description: "explain (viewer folder)".into(),
-            argument_hint: None,
-            tags: Vec::new(),
-            template: "EXPLAIN: $ARGUMENTS".into(),
-            script: None,
-            requires_script: false,
-        });
-        fixture
-            .viewer
-            .config
-            .slash_command_registry
-            .store(Arc::new(registry));
+        // The viewer's own provider of commands holds `explain`.
+        ScriptedCommands::new(&[("explain", "EXPLAIN: $ARGUMENTS")])
+            .install_on(&fixture.viewer.config);
 
         let mut attached = catalog_names(
             &fixture

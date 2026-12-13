@@ -149,21 +149,25 @@ impl TurnEnv {
         }
     }
 
-    /// The run's tool lookup: the session-bound `skill` tool (when the agent
-    /// has a skill catalog) over the agent's tool registry.
+    /// The run's tool lookup: the tools the `SessionTools` providers bind
+    /// for the session, over the agent's tool registry.
     pub fn build_tool_set(
         config: &AgentConfig,
         runtime: &SessionRuntime,
+        session_id: &str,
         tool_config: &ToolConfig,
     ) -> ToolSet {
+        let cx = crate::extension::SessionToolsCx::of_runtime(
+            config,
+            runtime,
+            session_id,
+            Some(tool_config),
+        );
         let mut session_tools = ToolRegistry::new();
-        if let Some(catalog) = &config.skill_catalog {
-            session_tools.add(Arc::new(catalog.bind(
-                runtime.cwd.as_deref(),
-                Arc::clone(&runtime.mcp_tool_state),
-                tool_config.clone(),
-                Arc::clone(&runtime.skill_grants),
-            )));
+        for provider in config.turn_ports.load().session_tools() {
+            for tool in provider.bind(&cx) {
+                session_tools.add(tool);
+            }
         }
         ToolSet::new(Arc::clone(&config.tool_registry), session_tools)
     }

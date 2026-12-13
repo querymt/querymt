@@ -137,6 +137,8 @@ querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 env_logger = "0.11"
+# `genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span` (tests/it) reads span attributes.
+opentelemetry = "0.33"
 clap = { version = "4.5", features = ["derive", "env"] }
 criterion = { version = "0.8", features = ["async_tokio"] }
 tower = { version = "0.5", features = ["util"] }

@@ -1799,22 +1799,14 @@ mod session_actor_ref_remote_tests {
     async fn remote_session_catalog_lists_only_compact() {
         let (session_ref, _local, _host_config, session_id) =
             remote_session_ref_with_host("e13").await;
-        let mut user = crate::slash_commands::SlashCommandRegistry::new();
-        user.register(crate::slash_commands::SlashCommand {
-            arguments: None,
-            name: "deploy".into(),
-            source: crate::slash_commands::SlashCommandSource::Global("/tmp".into()),
-            path: "/tmp/deploy.md".into(),
-            description: "Deploy".into(),
-            argument_hint: None,
-            tags: Vec::new(),
-            template: "Deploy".into(),
-            script: None,
-            requires_script: false,
-        });
-        let alpha = crate::test_utils::TestAgent::with_slash_command_registry(user)
+        let alpha = crate::test_utils::TestAgent::new()
             .await
             .with_extensions(querymt_agent_mesh::extension::factories());
+        // This node's own provider of commands holds `deploy`.
+        querymt_agent_runtime::extension::scripted_commands_tests::ScriptedCommands::new(&[(
+            "deploy", "Deploy",
+        )])
+        .install_on(&alpha.config);
         let names = |n: &crate::acp::protocol::SessionNotification| -> Vec<String> {
             serde_json::to_value(n).unwrap()["update"]["availableCommands"]
                 .as_array()

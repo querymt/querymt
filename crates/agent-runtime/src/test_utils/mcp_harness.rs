@@ -23,7 +23,7 @@
 //! rejects the whole listing if one entry is invalid, so entries that break the
 //! structural or naming rules (for example a manifest without `SKILL.md`, or a
 //! name containing `.`) surface as server-side errors rather than as bad data.
-//! The client-side filter is covered by unit tests in `skills::mcp`.
+//! The client-side filter is covered by unit tests in `agent::mcp_skills`.
 
 use crate::agent::core::McpToolState;
 use crate::agent::protocol::serve_mcp_client;
@@ -645,7 +645,8 @@ impl McpHarness {
                 .with_router(router.clone());
             adapters.insert(adapter.descriptor().function.name, Arc::new(adapter));
         }
-        let skills = crate::skills::mcp::discover_server_skills(options.server_name, &peer).await;
+        let skills =
+            crate::agent::mcp_skills::discover_server_skills(options.server_name, &peer).await;
         // Publish the adapters like `build_mcp_state` does, so agent-level
         // tests can execute them through the tool pipeline.
         let mut skill_servers = HashMap::new();
@@ -1547,7 +1548,7 @@ mod tests {
         let state = McpToolState::empty();
         for (name, h) in [("one", &one), ("two", &two)] {
             let peer = h.running.peer().clone();
-            let skills = crate::skills::mcp::discover_server_skills(name, &peer)
+            let skills = crate::agent::mcp_skills::discover_server_skills(name, &peer)
                 .await
                 .unwrap();
             state.publish_server(
@@ -1638,7 +1639,7 @@ mod tests {
         let h = McpHarness::start(skills_on(vec![ScriptedSkill::new("a", "A")])).await;
         let state = h.tool_state.clone();
         let peer = h.running.peer().clone();
-        let skills = crate::skills::mcp::discover_server_skills("harness", &peer)
+        let skills = crate::agent::mcp_skills::discover_server_skills("harness", &peer)
             .await
             .unwrap();
         let tools: Vec<_> = h.adapters.values().cloned().collect();

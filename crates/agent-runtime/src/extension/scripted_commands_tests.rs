@@ -1,0 +1,89 @@
+//! A scripted provider of the two ports `PromptExpansion` and
+//! `CommandCatalog`, named for no feature (task 7.4a, DEV-80). Kernel tests
+//! that are about the kernel's reaction to an expansion or to a catalog use
+//! it in place of the skills extension. It holds no test (rule of 11.3).
+
+use super::{
+    CommandCatalog, Expansion, PromptExpansion, SessionToolsCx, SteerRejection, TurnPorts,
+};
+use crate::acp::protocol::AvailableCommand;
+use crate::agent::agent_config::AgentConfig;
+use querymt_agent_core::events::{SlashCommandEffect, SlashCommandRecord, SlashCommandSource};
+use std::sync::Arc;
+
+/// Commands that expand `/<name> <arguments>` into a template where
+/// `$ARGUMENTS` stands for the arguments, and that a session advertises.
+pub struct ScriptedCommands {
+    commands: Vec<(String, String)>,
+}
+
+impl ScriptedCommands {
+    /// A provider of the commands `(name, template)`.
+    #[must_use]
+    pub fn new(commands: &[(&str, &str)]) -> Arc<Self> {
+        Arc::new(Self {
+            commands: commands
+                .iter()
+                .map(|(name, template)| ((*name).to_owned(), (*template).to_owned()))
+                .collect(),
+        })
+    }
+
+    /// Makes `config`'s turns ask this provider for both ports, in place of
+    /// what its table held for them (the session-tool providers stay).
+    pub fn install_on(self: &Arc<Self>, config: &AgentConfig) {
+        let held = config.turn_ports.load();
+        config.turn_ports.store(Arc::new(TurnPorts {
+            session_tools: held.session_tools.clone(),
+            prompt_expansion: Some(self.clone()),
+            command_catalogs: vec![self.clone()],
+        }));
+    }
+
+    fn parse<'a>(&self, text: &'a str) -> Option<(&str, &'a str, &str)> {
+        let rest = text.trim_start().strip_prefix('/')?;
+        let (name, arguments) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let (known, template) = self.commands.iter().find(|(known, _)| known == name)?;
+        Some((known.as_str(), arguments.trim(), template.as_str()))
+    }
+}
+
+impl PromptExpansion for ScriptedCommands {
+    fn expand(&self, _: &SessionToolsCx<'_>, text: &str) -> Expansion {
+        match self.parse(text) {
+            Some((name, arguments, template)) => Expansion {
+                text: template.replace("$ARGUMENTS", arguments),
+                record: Some(SlashCommandRecord {
+                    name: name.to_owned(),
+                    arguments: arguments.to_owned(),
+                    source: SlashCommandSource::Global,
+                    effect: SlashCommandEffect::Prompt,
+                    client_prompt_id: None,
+                }),
+            },
+            None => Expansion {
+                text: text.to_owned(),
+                record: None,
+            },
+        }
+    }
+
+    fn reject_steered(&self, _: &SessionToolsCx<'_>, text: &str) -> Result<(), SteerRejection> {
+        match self.parse(text) {
+            Some((name, ..)) => Err(SteerRejection {
+                name: name.to_owned(),
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl CommandCatalog for ScriptedCommands {
+    fn advertised(&self, _: &SessionToolsCx<'_>) -> Vec<AvailableCommand> {
+        self.commands
+            .iter()
+            .map(|(name, _)| AvailableCommand::new(name.clone(), format!("{name} command")))
+            .collect()
+    }
+}

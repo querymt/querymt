@@ -1077,13 +1077,11 @@ impl AgentBuilder {
         }
 
         let skills_project_root = cwd.as_deref().unwrap_or_else(|| std::path::Path::new("."));
-        if let Some(catalog) = crate::skills::SkillCatalog::for_agent(
+        let skills_catalog = crate::skills::SkillCatalog::for_agent(
             self.skills_config.as_ref(),
             &self.tools,
             skills_project_root,
-        ) {
-            builder = builder.with_skill_catalog(catalog);
-        }
+        );
         // The folder the skills of the delegates are discovered from.
         builder = builder.with_project_root(skills_project_root.to_path_buf());
 
@@ -1160,14 +1158,35 @@ impl AgentBuilder {
             .map(crate::hooks::Hooks::new)
             .transpose()?;
 
-        // Set when the global command folder is read, so it is watched too.
-        let mut global_commands_watch: Option<crate::config::SlashCommandsConfig> = None;
+        // The skills extension owns the catalog, the agent-level slash registry,
+        // the discovery configuration and the watch of the global command folder.
+        let mut skills_setup = crate::skills::extension::SkillsSetup {
+            catalog: skills_catalog,
+            registry: crate::slash_commands::SlashCommandRegistry::empty(),
+            slash_config: None,
+            global_watch: None,
+        };
+        let mut slash_enabled = false;
         if let Some(slash_config) = self.slash_commands_config
             && slash_config.enabled
         {
             let (registry, diagnostics) = startup_slash_registry(&slash_config, cwd.as_deref());
-            if slash_config.include_global {
-                global_commands_watch = Some(slash_config.clone());
+            // Command files of the global folder are read again when they
+            // change. The folder is not created: one that appears later is
+            // read at the next start.
+            if slash_config.include_global
+                && let Some(dir) =
+                    crate::slash_commands::global_commands_dir(slash_config.global_dir.as_deref())
+                        .filter(|dir| dir.is_dir())
+            {
+                let watch_config = slash_config.clone();
+                let startup_cwd = cwd.clone();
+                skills_setup.global_watch = Some(crate::skills::extension::GlobalCommandsWatch {
+                    dir,
+                    rebuild: Box::new(move || {
+                        startup_slash_registry(&watch_config, startup_cwd.as_deref()).0
+                    }),
+                });
             }
             for diagnostic in &diagnostics {
                 log::warn!(
@@ -1181,16 +1200,20 @@ impl AgentBuilder {
             } else {
                 log::info!("Discovered slash commands: {}", registry.names().join(", "));
             }
-            builder = builder.with_slash_command_registry(registry);
+            skills_setup.registry = registry;
             // Retain the discovery config so workspace-bound sessions can
             // re-resolve prompt sources from their bound checkout.
-            builder = builder.with_slash_commands_config(Some(slash_config));
+            skills_setup.slash_config = Some(slash_config);
+            slash_enabled = true;
         }
 
         // Members, the delegate tool, middleware and the delegation service are
         // all assembled by the runtime's one root builder.
         let members = std::mem::take(&mut self.delegates);
         let (mut extensions, schedules) = crate::extensions();
+        if skills_setup.catalog.is_some() || slash_enabled {
+            extensions.insert(0, crate::skills::extension::factory(skills_setup));
+        }
         if let Some(hooks) = hooks {
             extensions.insert(0, crate::hooks::extension::factory(hooks));
         }
@@ -1250,28 +1273,6 @@ impl AgentBuilder {
         if let Some(mesh_handle) = mesh_handle {
             handle.set_mesh_fallback(self.mesh_auto_fallback);
             handle.set_mesh(mesh_handle);
-        }
-
-        // Command files of the global folder are read again when they change.
-        // The folder is not created: one that appears later is read at the
-        // next start.
-        if let Some(slash_config) = global_commands_watch
-            && let Some(dir) =
-                crate::slash_commands::global_commands_dir(slash_config.global_dir.as_deref())
-                    .filter(|dir| dir.is_dir())
-        {
-            let startup_cwd = cwd.clone();
-            if let Err(error) =
-                crate::agent::slash_reload::watch_global_commands(&handle, dir.clone(), move || {
-                    startup_slash_registry(&slash_config, startup_cwd.as_deref()).0
-                })
-                .await
-            {
-                log::warn!(
-                    "Not watching global slash commands in {}: {error}",
-                    dir.display()
-                );
-            }
         }
 
         // Protocol state is retained for post-construction activation. Task and

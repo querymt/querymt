@@ -48,7 +48,9 @@ impl MemberInstaller for SkillsMember {
             &member.tools,
             &self.project_root,
         ) {
-            builder.configure(|config| config.with_skill_catalog(catalog));
+            builder.extension(crate::skills::extension::factory(
+                crate::skills::extension::SkillsSetup::with_catalog(catalog),
+            ));
         }
         Ok(())
     }

@@ -1,3 +1,4 @@
+use super::command_catalog::CommandCatalog;
 use super::endpoint_resolver::EndpointResolver;
 use super::error::InstallError;
 use super::ids::{ExtensionId, PortId};
@@ -5,6 +6,7 @@ use super::member_installer::MemberInstaller;
 use super::member_runtimes::MemberRuntimes;
 use super::model_selection::ModelSelection;
 use super::model_source::ModelSource;
+use super::prompt_expansion::PromptExpansion;
 use super::provider_route::ProviderRoute;
 use super::schedule_control::ScheduleControl;
 use super::session_host::SessionHost;
@@ -33,6 +35,8 @@ pub struct Ports {
     endpoint_resolver: Option<Arc<dyn EndpointResolver>>,
     provider_route: Option<Arc<dyn ProviderRoute>>,
     schedule_control: Option<Arc<dyn ScheduleControl>>,
+    prompt_expansion: Option<Arc<dyn PromptExpansion>>,
+    command_catalogs: Vec<Arc<dyn CommandCatalog>>,
 }
 
 impl Ports {
@@ -104,6 +108,27 @@ impl Ports {
         self.schedule_control.as_ref()
     }
 
+    /// The provider of prompt expansion, if there is one.
+    #[must_use]
+    pub fn prompt_expansion(&self) -> Option<&Arc<dyn PromptExpansion>> {
+        self.prompt_expansion.as_ref()
+    }
+
+    /// The command catalogs, in contribution order.
+    #[must_use]
+    pub fn command_catalogs(&self) -> &[Arc<dyn CommandCatalog>] {
+        &self.command_catalogs
+    }
+
+    /// The providers of the ports a turn asks, for the config's slot.
+    pub(super) fn turn_ports(&self) -> super::turn_ports::TurnPorts {
+        super::turn_ports::TurnPorts {
+            session_tools: self.session_tools.clone(),
+            prompt_expansion: self.prompt_expansion.clone(),
+            command_catalogs: self.command_catalogs.clone(),
+        }
+    }
+
     /// Whether some extension provides `port`.
     #[must_use]
     pub fn provides(&self, port: PortId) -> bool {
@@ -119,6 +144,8 @@ impl Ports {
             PortId::EndpointResolver => self.endpoint_resolver.is_some(),
             PortId::ProviderRoute => self.provider_route.is_some(),
             PortId::ScheduleControl => self.schedule_control.is_some(),
+            PortId::PromptExpansion => self.prompt_expansion.is_some(),
+            PortId::CommandCatalog => !self.command_catalogs.is_empty(),
         }
     }
 }
@@ -211,6 +238,27 @@ impl PortsMut<'_> {
         self.claim_single(PortId::ScheduleControl)?;
         self.ports.schedule_control = Some(provider);
         Ok(())
+    }
+
+    /// Provides prompt expansion.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicatePort`, naming both extensions, when another extension
+    /// already provides it.
+    pub fn prompt_expansion(
+        &mut self,
+        provider: Arc<dyn PromptExpansion>,
+    ) -> Result<(), InstallError> {
+        self.claim_single(PortId::PromptExpansion)?;
+        self.ports.prompt_expansion = Some(provider);
+        Ok(())
+    }
+
+    /// Appends a command catalog.
+    pub fn command_catalog(&mut self, provider: Arc<dyn CommandCatalog>) {
+        self.append(PortId::CommandCatalog);
+        self.ports.command_catalogs.push(provider);
     }
 
     /// Provides model selection.

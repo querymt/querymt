@@ -121,10 +121,6 @@ pub struct AgentConfig {
     pub tool_config: ToolConfig,
     /// Immutable after build; shared (not copied) with tool-aware middleware.
     pub tool_registry: Arc<ToolRegistry>,
-    /// Agent-level skill state. When set, every turn binds a session-owned
-    /// `skill` tool from it (see `ToolSet`); the tool is deliberately absent
-    /// from `tool_registry`.
-    pub skill_catalog: Option<Arc<crate::skills::SkillCatalog>>,
     /// The runtime's project folder (its working directory, `.` when it has
     /// none): what the installers of its members discover things from
     /// (design D3, task 7.8).
@@ -167,18 +163,13 @@ pub struct AgentConfig {
     pub knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
     /// Per-session todo lists for the `todowrite` / `todoread` tools.
     pub todo_store: Arc<crate::tools::builtins::todo::TodoStore>,
-    /// Agent-level slash command registry for prompt expansion and ACP
-    /// advertising, used by sessions without a registry of their own. It is
-    /// replaceable and shared by every clone of this config, so a reload of
-    /// the global command folder reaches all of them.
-    pub slash_command_registry: Arc<arc_swap::ArcSwap<crate::slash_commands::SlashCommandRegistry>>,
-    /// The slash command discovery configuration, retained so workspace-bound
-    /// sessions can re-resolve prompt sources from their bound checkout.
-    pub slash_commands_config: Option<crate::config::SlashCommandsConfig>,
     /// The handlers of the stages the turn raises (task 7.1). Always set:
     /// the builder starts it empty, and a runtime that installs its
     /// extensions replaces it with its own table (see `StageSlot`).
     pub stages: crate::extension::StageSlot,
+    /// The providers of the ports a turn asks (`SessionTools`,
+    /// `PromptExpansion`, `CommandCatalog`), carried like `stages`.
+    pub turn_ports: crate::extension::TurnPortsSlot,
     /// Managed Git worktree workspace service for isolated session creation.
     ///
     /// `None` keeps every session local (existing behavior). When set, new

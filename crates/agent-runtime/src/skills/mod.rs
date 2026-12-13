@@ -7,6 +7,7 @@
 
 pub mod catalog;
 pub mod discovery;
+pub mod extension;
 pub mod mcp;
 pub mod parser;
 pub mod registry;

@@ -58,6 +58,10 @@ pub enum PortId {
     /// Changes to schedules for a requester that is not a local client
     /// (single).
     ScheduleControl,
+    /// The prompt text a slash command becomes (single).
+    PromptExpansion,
+    /// The commands a session advertises (list).
+    CommandCatalog,
 }
 
 impl PortId {
@@ -65,7 +69,7 @@ impl PortId {
     /// test). `all_port_ids_are_listed` fails when a port is added without
     /// being listed.
     #[cfg(any(test, feature = "test-support"))]
-    pub const ALL: [PortId; 11] = [
+    pub const ALL: [PortId; 13] = [
         Self::SessionPlacement,
         Self::ModelSelection,
         Self::SessionTools,
@@ -77,6 +81,8 @@ impl PortId {
         Self::EndpointResolver,
         Self::ProviderRoute,
         Self::ScheduleControl,
+        Self::PromptExpansion,
+        Self::CommandCatalog,
     ];
 
     /// The name used in errors.
@@ -94,6 +100,8 @@ impl PortId {
             Self::EndpointResolver => "endpoint resolver",
             Self::ProviderRoute => "provider route",
             Self::ScheduleControl => "schedule control",
+            Self::PromptExpansion => "prompt expansion",
+            Self::CommandCatalog => "command catalog",
         }
     }
 }
@@ -125,6 +133,8 @@ mod tests {
                 PortId::EndpointResolver => 8,
                 PortId::ProviderRoute => 9,
                 PortId::ScheduleControl => 10,
+                PortId::PromptExpansion => 11,
+                PortId::CommandCatalog => 12,
             };
             assert_eq!(
                 position, index,

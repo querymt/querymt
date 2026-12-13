@@ -233,7 +233,13 @@ fn differences(
     // (until those fields move into the extensions, tasks 7.3, 7.4, 8.3).
     let facts = |handle: &crate::agent::LocalAgentHandle| {
         [
-            ("skills", handle.config.skill_catalog.is_some()),
+            (
+                "skills",
+                handle
+                    .runtime_state()
+                    .get::<querymt_agent_runtime::skills::extension::SkillsState>()
+                    .is_some_and(|state| state.catalog.is_some()),
+            ),
             ("middleware", !handle.config.middleware_drivers.is_empty()),
             ("worktree", handle.config.workspace_service().is_some()),
             (

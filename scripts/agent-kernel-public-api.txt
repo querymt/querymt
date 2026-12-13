@@ -40,9 +40,6 @@ agent/agent_config.rs: field struct AgentConfig::repository_knowledge
 agent/agent_config.rs: field struct AgentConfig::session_bridges
 agent/agent_config.rs: field struct AgentConfig::session_mcp_attachment_source
 agent/agent_config.rs: field struct AgentConfig::shared_oauth_servers
-agent/agent_config.rs: field struct AgentConfig::skill_catalog
-agent/agent_config.rs: field struct AgentConfig::slash_command_registry
-agent/agent_config.rs: field struct AgentConfig::slash_commands_config
 agent/agent_config.rs: field struct AgentConfig::snapshot_backend
 agent/agent_config.rs: field struct AgentConfig::snapshot_gc_config
 agent/agent_config.rs: field struct AgentConfig::snapshot_policy
@@ -51,6 +48,7 @@ agent/agent_config.rs: field struct AgentConfig::storage
 agent/agent_config.rs: field struct AgentConfig::todo_store
 agent/agent_config.rs: field struct AgentConfig::tool_config
 agent/agent_config.rs: field struct AgentConfig::tool_registry
+agent/agent_config.rs: field struct AgentConfig::turn_ports
 agent/agent_config.rs: field struct AgentConfig::workspace_manager_actor
 agent/agent_config.rs: field struct AgentConfig::workspace_service
 agent/agent_config.rs: field struct OfferedTool::source
@@ -138,9 +136,6 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_knowl
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_repository_retrieval_marker
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_session_mcp_attachment_source
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_shared_oauth_servers
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_skill_catalog
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_slash_command_registry
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_slash_commands_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_snapshot_backend
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_snapshot_from_execution
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_snapshot_gc_config
@@ -181,18 +176,15 @@ agent/core.rs: field struct ServerPublication::skills
 agent/core.rs: field struct ServerPublication::tools
 agent/core.rs: field struct ServerTools::name
 agent/core.rs: field struct ServerTools::tools
-agent/core.rs: field struct SessionRuntime::announced_skill_problems
 agent/core.rs: field struct SessionRuntime::cwd
 agent/core.rs: field struct SessionRuntime::execution_permit
+agent/core.rs: field struct SessionRuntime::ext
 agent/core.rs: field struct SessionRuntime::last_snapshot_tree
 agent/core.rs: field struct SessionRuntime::managed_checkout
 agent/core.rs: field struct SessionRuntime::mcp_servers
 agent/core.rs: field struct SessionRuntime::mcp_tool_state
 agent/core.rs: field struct SessionRuntime::mutation_gate
 agent/core.rs: field struct SessionRuntime::session_grants
-agent/core.rs: field struct SessionRuntime::skill_grants
-agent/core.rs: field struct SessionRuntime::slash_project_root
-agent/core.rs: field struct SessionRuntime::slash_registry
 agent/core.rs: field struct SessionRuntime::tool_validator_cache
 agent/core.rs: field struct SessionRuntime::workspace_handle
 agent/core.rs: field struct ToolConfig::allow
@@ -230,7 +222,6 @@ agent/core.rs: fn impl PendingConnection::clear_stale
 agent/core.rs: fn impl PendingConnection::generation
 agent/core.rs: fn impl PendingConnection::is_stale
 agent/core.rs: fn impl SessionRuntime::accounting
-agent/core.rs: fn impl SessionRuntime::effective_slash_registry
 agent/core.rs: fn impl SessionRuntime::new
 agent/core.rs: fn impl ToolConfig::allows
 agent/core.rs: struct ClientState
@@ -508,6 +499,15 @@ agent/mcp_server_set.rs: fn impl McpServerSet::set_sources
 agent/mcp_server_set.rs: fn impl McpServerSet::take_connection
 agent/mcp_server_set.rs: struct McpServerSet
 agent/mcp_server_set.rs: type McpConnection
+agent/mcp_skills.rs: field struct McpSkill::peer
+agent/mcp_skills.rs: field struct McpSkill::server_name
+agent/mcp_skills.rs: field struct McpSkill::skill
+agent/mcp_skills.rs: fn discover_server_skills
+agent/mcp_skills.rs: fn impl McpSkill::callable_id
+agent/mcp_skills.rs: fn impl McpSkill::name
+agent/mcp_skills.rs: fn is_skill_server
+agent/mcp_skills.rs: fn sanitize_description
+agent/mcp_skills.rs: struct McpSkill
 agent/messages.rs: const Cancel
 agent/messages.rs: const GetRuntimeStatus
 agent/messages.rs: const MAX_EVENT_STREAM_CHUNK_BYTES
@@ -598,9 +598,9 @@ agent/messages.rs: struct GetMode
 agent/messages.rs: struct GetReasoningEffort
 agent/messages.rs: struct GetRuntime
 agent/messages.rs: struct GetRuntimeStatus
+agent/messages.rs: struct GetSessionCommands
 agent/messages.rs: struct GetSessionControl
 agent/messages.rs: struct GetSessionLimits
-agent/messages.rs: struct GetSessionSlashRegistry
 agent/messages.rs: struct GetToolInventory
 agent/messages.rs: struct GetUserPrompts
 agent/messages.rs: struct ListPendingInteractions
@@ -647,6 +647,7 @@ agent/mod.rs: mod local_endpoint
 agent/mod.rs: mod local_session
 agent/mod.rs: mod mcp
 agent/mod.rs: mod mcp_server_set
+agent/mod.rs: mod mcp_skills
 agent/mod.rs: mod member_installers
 agent/mod.rs: mod messages
 agent/mod.rs: mod protocol
@@ -1085,6 +1086,11 @@ extension/builder.rs: fn impl AgentRuntimeBuilder::restricted_cold_resume
 extension/builder.rs: fn impl AgentRuntimeBuilder::shutdown_cap
 extension/builder.rs: fn impl AgentRuntimeBuilder::stop_deadline
 extension/builder.rs: struct AgentRuntimeBuilder
+extension/command_catalog.rs: fn append_builtins
+extension/command_catalog.rs: fn trait CommandCatalog::advertised
+extension/command_catalog.rs: fn trait CommandCatalog::opened
+extension/command_catalog.rs: fn trait CommandCatalog::reload
+extension/command_catalog.rs: trait CommandCatalog
 extension/contract.rs: enum After
 extension/contract.rs: fn trait Extension::after
 extension/contract.rs: fn trait Extension::id
@@ -1363,8 +1369,10 @@ extension/member_runtimes.rs: fn trait MemberRuntimes::local
 extension/member_runtimes.rs: fn trait MemberRuntimes::model_overrides
 extension/member_runtimes.rs: trait MemberRuntimes
 extension/mod.rs: mod hook_stages
+extension/mod.rs: mod scripted_commands_tests
 extension/mod.rs: mod scripted_stage_tests
 extension/mod.rs: use builder::AgentRuntimeBuilder
+extension/mod.rs: use command_catalog::{CommandCatalog, append_builtins}
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
 extension/mod.rs: use delegation_peers::{MeshAttach, PeerRouting, RoutingTable}
 extension/mod.rs: use endpoint_connect::{
@@ -1379,6 +1387,7 @@ extension/mod.rs: use member_runtimes::MemberRuntimes
 extension/mod.rs: use model_selection::{
 extension/mod.rs: use model_source::{
 extension/mod.rs: use ports::{Ports, PortsMut}
+extension/mod.rs: use prompt_expansion::{Expansion, PromptExpansion, SteerRejection}
 extension/mod.rs: use provider_route::ProviderRoute
 extension/mod.rs: use querymt_agent_protocol_types::session::reference::SessionGlance
 extension/mod.rs: use raw::{RawParams, RawReply}
@@ -1389,12 +1398,13 @@ extension/mod.rs: use session_endpoint::{RemoteActorKey, SessionEndpoint}
 extension/mod.rs: use session_host::{HostedSession, SessionHost}
 extension/mod.rs: use session_observer::SessionObserver
 extension/mod.rs: use session_placement::{
-extension/mod.rs: use session_tools::SessionTools
+extension/mod.rs: use session_tools::{SessionEmitter, SessionExt, SessionTools, SessionToolsCx}
 extension/mod.rs: use stage::StageSlot
 extension/mod.rs: use stage::StageTable
 extension/mod.rs: use stage::handler_cause
 extension/mod.rs: use stage::{Handles, Phase, StageCx}
 extension/mod.rs: use state::RuntimeState
+extension/mod.rs: use turn_ports::{TurnPorts, TurnPortsSlot}
 extension/mod.rs: use turn_principal::{
 extension/model_selection.rs: enum SelectionAnswer
 extension/model_selection.rs: field struct ModelBinding::model_id
@@ -1449,11 +1459,13 @@ extension/model_source.rs: struct SourceRefresh
 extension/model_source.rs: struct SourcedModel
 extension/model_source.rs: trait ModelSource
 extension/model_source.rs: trait RemoteModelEnumerator
+extension/ports.rs: fn impl Ports::command_catalogs
 extension/ports.rs: fn impl Ports::endpoint_resolver
 extension/ports.rs: fn impl Ports::member_installers
 extension/ports.rs: fn impl Ports::member_runtimes
 extension/ports.rs: fn impl Ports::model_selection
 extension/ports.rs: fn impl Ports::model_sources
+extension/ports.rs: fn impl Ports::prompt_expansion
 extension/ports.rs: fn impl Ports::provider_route
 extension/ports.rs: fn impl Ports::provides
 extension/ports.rs: fn impl Ports::schedule_control
@@ -1461,11 +1473,13 @@ extension/ports.rs: fn impl Ports::session_hosts
 extension/ports.rs: fn impl Ports::session_observers
 extension/ports.rs: fn impl Ports::session_placement
 extension/ports.rs: fn impl Ports::session_tools
+extension/ports.rs: fn impl PortsMut<'_>::command_catalog
 extension/ports.rs: fn impl PortsMut<'_>::endpoint_resolver
 extension/ports.rs: fn impl PortsMut<'_>::member_installer
 extension/ports.rs: fn impl PortsMut<'_>::member_runtimes
 extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
+extension/ports.rs: fn impl PortsMut<'_>::prompt_expansion
 extension/ports.rs: fn impl PortsMut<'_>::provider_route
 extension/ports.rs: fn impl PortsMut<'_>::schedule_control
 extension/ports.rs: fn impl PortsMut<'_>::session_host
@@ -1474,6 +1488,14 @@ extension/ports.rs: fn impl PortsMut<'_>::session_placement
 extension/ports.rs: fn impl PortsMut<'_>::session_tools
 extension/ports.rs: struct Ports
 extension/ports.rs: struct PortsMut
+extension/prompt_expansion.rs: field struct Expansion::record
+extension/prompt_expansion.rs: field struct Expansion::text
+extension/prompt_expansion.rs: field struct SteerRejection::name
+extension/prompt_expansion.rs: fn trait PromptExpansion::expand
+extension/prompt_expansion.rs: fn trait PromptExpansion::reject_steered
+extension/prompt_expansion.rs: struct Expansion
+extension/prompt_expansion.rs: struct SteerRejection
+extension/prompt_expansion.rs: trait PromptExpansion
 extension/provider_route.rs: fn trait ProviderRoute::build_on_node
 extension/provider_route.rs: fn trait ProviderRoute::fallback
 extension/provider_route.rs: fn trait ProviderRoute::fallback_enabled
@@ -1525,6 +1547,7 @@ extension/runtime.rs: fn impl LocalAgentHandle::extension_handler_calls
 extension/runtime.rs: fn impl LocalAgentHandle::extension_method_scope
 extension/runtime.rs: fn impl LocalAgentHandle::extension_report
 extension/runtime.rs: fn impl LocalAgentHandle::extension_stages
+extension/runtime.rs: fn impl LocalAgentHandle::extension_turn_ports
 extension/runtime.rs: fn impl LocalAgentHandle::handles_stage
 extension/runtime.rs: fn impl LocalAgentHandle::install_extensions
 extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_methods
@@ -1631,8 +1654,27 @@ extension/session_placement.rs: struct LoadedSession
 extension/session_placement.rs: struct NewSession
 extension/session_placement.rs: struct Placement
 extension/session_placement.rs: trait SessionPlacement
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::cwd
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::emit
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::emitter
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::ext
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::ext_or_insert_with
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::has_workspace_service
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::is_live
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::mcp_tools
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::record_collect_span
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::session_id
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::tool_config
+extension/session_tools.rs: fn impl  SessionToolsCx<'a>::workspace_manager
+extension/session_tools.rs: fn impl SessionEmitter::commands_changed
+extension/session_tools.rs: fn impl SessionEmitter::emit
+extension/session_tools.rs: fn impl SessionExt::get
+extension/session_tools.rs: fn impl SessionExt::get_or_insert_with
 extension/session_tools.rs: fn trait SessionTools::bind
 extension/session_tools.rs: fn trait SessionTools::offered
+extension/session_tools.rs: struct SessionEmitter
+extension/session_tools.rs: struct SessionExt
+extension/session_tools.rs: struct SessionToolsCx
 extension/session_tools.rs: trait SessionTools
 extension/stage.rs: enum Phase
 extension/stage.rs: fn handler_cause
@@ -1657,6 +1699,12 @@ extension/state.rs: fn impl RuntimeState::get_or_init
 extension/state.rs: fn impl RuntimeState::on_shutdown
 extension/state.rs: fn impl RuntimeState::set_endpoints
 extension/state.rs: struct RuntimeState
+extension/turn_ports.rs: fn impl TurnPorts::command_catalogs
+extension/turn_ports.rs: fn impl TurnPorts::prompt_expansion
+extension/turn_ports.rs: fn impl TurnPorts::session_tools
+extension/turn_ports.rs: fn impl TurnPortsSlot::load
+extension/turn_ports.rs: struct TurnPorts
+extension/turn_ports.rs: struct TurnPortsSlot
 extension/turn_principal.rs: field struct InteractionScope::prefix
 extension/turn_principal.rs: fn impl PrincipalReach::covers
 extension/turn_principal.rs: fn impl PrincipalReach::from_bits

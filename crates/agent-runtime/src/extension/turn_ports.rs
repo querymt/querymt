@@ -1,0 +1,64 @@
+//! The ports a turn asks, carried on the config like the stage table
+//! (deviations.md DEV-69, DEV-78 item 4, DEV-80 item 1). A turn holds its
+//! config and no runtime handle, so the `SessionTools` list and the
+//! `PromptExpansion` and `CommandCatalog` providers are per config, filled by
+//! both install paths.
+
+use super::command_catalog::CommandCatalog;
+use super::prompt_expansion::PromptExpansion;
+use super::session_tools::SessionTools;
+use std::sync::Arc;
+
+/// The providers of the ports a turn asks.
+#[derive(Default)]
+pub struct TurnPorts {
+    pub(super) session_tools: Vec<Arc<dyn SessionTools>>,
+    pub(super) prompt_expansion: Option<Arc<dyn PromptExpansion>>,
+    pub(super) command_catalogs: Vec<Arc<dyn CommandCatalog>>,
+}
+
+impl TurnPorts {
+    /// The session-tools providers, in contribution order.
+    #[must_use]
+    pub fn session_tools(&self) -> &[Arc<dyn SessionTools>] {
+        &self.session_tools
+    }
+
+    /// The prompt-expansion provider, if there is one.
+    #[must_use]
+    pub fn prompt_expansion(&self) -> Option<&Arc<dyn PromptExpansion>> {
+        self.prompt_expansion.as_ref()
+    }
+
+    /// The command-catalog providers, in contribution order.
+    #[must_use]
+    pub fn command_catalogs(&self) -> &[Arc<dyn CommandCatalog>] {
+        &self.command_catalogs
+    }
+}
+
+/// The config's slot of [`TurnPorts`]. A clone of a config starts with the
+/// original's providers; installing extensions on a runtime replaces the
+/// providers of that runtime's config.
+pub struct TurnPortsSlot(arc_swap::ArcSwap<TurnPorts>);
+
+impl TurnPortsSlot {
+    pub(crate) fn new(ports: Arc<TurnPorts>) -> Self {
+        Self(arc_swap::ArcSwap::new(ports))
+    }
+
+    pub(crate) fn store(&self, ports: Arc<TurnPorts>) {
+        self.0.store(ports);
+    }
+
+    /// The providers the slot holds now.
+    pub fn load(&self) -> Arc<TurnPorts> {
+        self.0.load_full()
+    }
+}
+
+impl Clone for TurnPortsSlot {
+    fn clone(&self) -> Self {
+        Self::new(self.load())
+    }
+}

@@ -14912,6 +14912,7 @@ dependencies = [
  "mime_guess",
  "notify",
  "once_cell",
+ "opentelemetry",
  "parking_lot 0.13.0",
  "querymt",
  "querymt-agent-core",

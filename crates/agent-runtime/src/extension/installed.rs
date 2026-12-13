@@ -5,6 +5,7 @@ use super::lifecycle::Lifecycle;
 use super::ports::Ports;
 use super::router::Router;
 use super::stage::StageTable;
+use super::turn_ports::TurnPorts;
 use std::sync::Arc;
 
 /// What a successful [`AgentRuntimeBuilder::build`](super::AgentRuntimeBuilder::build)
@@ -14,6 +15,7 @@ use std::sync::Arc;
 pub struct InstalledExtensions {
     pub(super) ports: Ports,
     pub(super) stages: Arc<StageTable>,
+    pub(super) turn_ports: Arc<TurnPorts>,
     pub(super) router: Router,
     lifecycle: Lifecycle,
 }
@@ -26,6 +28,7 @@ impl InstalledExtensions {
         lifecycle: Lifecycle,
     ) -> Self {
         Self {
+            turn_ports: Arc::new(ports.turn_ports()),
             ports,
             stages,
             router,

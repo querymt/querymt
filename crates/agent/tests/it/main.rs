@@ -27,4 +27,7 @@ mod root_mesh_tests;
 #[cfg(feature = "remote")]
 mod schedule_mesh;
 mod set_planning_context_preserves_custom_params_test;
+mod skill_approval_through_the_planner;
+mod skill_session_tools;
+mod skill_tool_calls;
 mod target_registry_tests;

@@ -957,7 +957,14 @@ mod stage_table {
     }
 
     fn same_table(handle: &LocalAgentHandle) -> bool {
+        // The stage table and the ports a turn asks (`SessionTools`,
+        // `PromptExpansion`, `CommandCatalog`) are carried the same way
+        // (task 7.4, deviations.md DEV-78 item 4, DEV-80 item 1).
         Arc::ptr_eq(&handle.config.stages.load(), &handle.extension_stages())
+            && Arc::ptr_eq(
+                &handle.config.turn_ports.load(),
+                &handle.extension_turn_ports(),
+            )
     }
 
     fn quiet_mock() -> MockLlmProvider {

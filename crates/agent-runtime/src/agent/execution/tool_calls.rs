@@ -2249,7 +2249,7 @@ mod genai_trace_tests {
     use super::*;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::extension::hook_stages::{
-        PostToolUseResult, PreToolPermissionDecision, PreToolUseResult,
+        PostToolUseResult, PreToolUseResult,
     };
     use crate::extension::scripted_stage_tests::{Scripted, Stages};
     use crate::session::backend::StorageBackend;
@@ -2262,176 +2262,6 @@ mod genai_trace_tests {
     use querymt_agent_services::tools::trace_support::genai_trace::{
         assert_private, attr, capture,
     };
-
-    #[tokio::test]
-    async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span() {
-        use crate::config::{PermissionLevel, SkillPermissions};
-        use crate::skills::{SkillCatalog, registry::SkillRegistry, types::SkillSource};
-        use crate::tools::{Tool, ToolContext, ToolError, ToolRegistry};
-        use querymt_agent_services::tools::trace_support::genai_trace::capture_info;
-
-        struct UnrelatedSkill;
-        #[async_trait::async_trait]
-        impl Tool for UnrelatedSkill {
-            fn name(&self) -> &str {
-                "skill"
-            }
-            fn definition(&self) -> querymt::chat::Tool {
-                querymt::chat::Tool {
-                    tool_type: "function".into(),
-                    function: querymt::chat::FunctionTool {
-                        name: "skill".into(),
-                        description: "".into(),
-                        parameters: serde_json::json!({"type":"object"}),
-                        strict: None,
-                    },
-                }
-            }
-            async fn call(
-                &self,
-                _: serde_json::Value,
-                _: &dyn ToolContext,
-            ) -> Result<Vec<querymt::chat::ToolResultPart>, ToolError> {
-                Ok(vec![querymt::chat::ToolResultPart::text("SECRET_RESPONSE")])
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let skill_dir = dir.path().join("catalog");
-        std::fs::create_dir(&skill_dir).unwrap();
-        let path = skill_dir.join("SKILL.md");
-        std::fs::write(&path, "---\nid: catalog.review\nname: Code Review\ndescription: SECRET_ARGUMENT\n---\nSECRET_RESPONSE\n").unwrap();
-        let mut readonly = std::fs::metadata(&path).unwrap().permissions();
-        readonly.set_readonly(true);
-        std::fs::set_permissions(&path, readonly).unwrap();
-        let fixture =
-            TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![]))
-                .await;
-        for mode in ["success", "rewrite", "unknown", "blocked", "custom"] {
-            // The turn's tool set is cached per context, so each mode (own
-            // config and catalog) needs its own context.
-            let (exec, turn) = fixture.turn().await;
-            let mut permissions = SkillPermissions::default();
-            if mode == "blocked" {
-                permissions
-                    .patterns
-                    .insert("catalog.review".into(), PermissionLevel::Deny);
-            }
-            let mut registry = ToolRegistry::new();
-            let mut catalog = None;
-            if mode == "custom" {
-                registry.add(Arc::new(UnrelatedSkill));
-            } else {
-                catalog = Some(Arc::new(SkillCatalog::from_parts(
-                    SkillRegistry::new(),
-                    Arc::new(permissions),
-                    vec![SkillSource::Configured(dir.path().to_owned())],
-                    false,
-                    dir.path().to_owned(),
-                )));
-            }
-            let mut builder = AgentConfigBuilder::from_provider(
-                fixture.storage.clone(),
-                Arc::new(
-                    (*fixture.config.provider)
-                        .clone()
-                        .with_agent_id(Some("reader".into())),
-                ),
-                fixture.storage.event_journal(),
-            )
-            .with_tool_registry(registry);
-            if let Some(catalog) = catalog {
-                builder = builder.with_skill_catalog(catalog);
-            }
-            let mut config = builder.build();
-            if mode == "rewrite" {
-                Stages::new(|b| {
-                    crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(
-                        b,
-                    );
-                    b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::with(|| {
-                        PreToolUseResult {
-                            permission_decision: Some(PreToolPermissionDecision::Allow),
-                            updated_input: Some(serde_json::json!({"name":"catalog.review"})),
-                            ..Default::default()
-                        }
-                    }));
-                })
-                .apply(&mut config);
-            }
-            let exec = exec.tools_from(&config);
-            let requested = if matches!(mode, "unknown" | "rewrite") {
-                "SECRET_PROMPT"
-            } else {
-                "catalog.review"
-            };
-            let call = mock_tool_call(
-                mode,
-                "skill",
-                &serde_json::json!({"name":requested}).to_string(),
-            );
-            let (result, spans) =
-                capture_info(execute_tool_call(&config, &call, &exec, &turn)).await;
-            let verified = matches!(mode, "success" | "rewrite");
-            let result = result.unwrap();
-            assert_eq!(
-                result.is_error,
-                matches!(mode, "unknown" | "blocked"),
-                "mode={mode} source={}",
-                result.tool_source
-            );
-            let semantic: Vec<_> = spans
-                .iter()
-                .filter(|span| {
-                    attr(span, "gen_ai.operation.name") == Some(&Value::from("execute_tool"))
-                })
-                .collect();
-            assert_eq!(semantic.len(), 1);
-            let tool = semantic[0];
-            assert_eq!(
-                attr(tool, "querymt.tool.execution"),
-                Some(&Value::from(match mode {
-                    "blocked" => "permission_denied",
-                    _ => "executed",
-                }))
-            );
-            assert_eq!(
-                attr(tool, "error.type"),
-                match mode {
-                    "blocked" => Some(Value::from("permission_denied")),
-                    // Reaches the tool (no schema enum), which reports not-found.
-                    "unknown" => Some(Value::from("tool_error")),
-                    _ => None,
-                }
-                .as_ref()
-            );
-            assert_eq!(
-                tool.name,
-                if verified {
-                    "execute_tool skill Code Review"
-                } else {
-                    "execute_tool skill"
-                }
-            );
-            assert_eq!(
-                attr(tool, "gen_ai.skill.name"),
-                verified.then_some(&Value::from("Code Review"))
-            );
-            assert_eq!(attr(tool, "gen_ai.agent.id"), Some(&Value::from("reader")));
-            assert!(attr(tool, "gen_ai.agent.name").is_none());
-            for diagnostic in spans
-                .iter()
-                .filter(|span| span.span_context.span_id() != tool.span_context.span_id())
-            {
-                assert!(attr(diagnostic, "gen_ai.skill.name").is_none());
-            }
-            assert_private(&spans);
-            assert!(
-                !format!("{spans:?}").contains(dir.path().to_str().unwrap()),
-                "mode={mode}"
-            );
-        }
-    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
@@ -5032,8 +4862,74 @@ mod mcp_tool_tests {
         harness: McpHarness,
     }
 
+    /// A scripted session tool named like the skills extension's, which asks
+    /// an approval question of the same shape. The kernel's recording of the
+    /// answer is the subject of the tests that use it, not the skill.
+    struct AskingTool;
+
+    #[async_trait::async_trait]
+    impl crate::tools::Tool for AskingTool {
+        fn name(&self) -> &str {
+            "skill"
+        }
+        fn definition(&self) -> querymt::chat::Tool {
+            querymt::chat::Tool {
+                tool_type: "function".into(),
+                function: querymt::chat::FunctionTool {
+                    name: "skill".into(),
+                    description: "scripted".into(),
+                    parameters: json!({"type":"object","properties":{"name":{"type":"string"}}}),
+                    strict: None,
+                },
+            }
+        }
+        async fn call(
+            &self,
+            _: serde_json::Value,
+            ctx: &dyn crate::tools::ToolContext,
+        ) -> Result<Vec<querymt::chat::ToolResultPart>, crate::tools::ToolError> {
+            ctx.ask_question(
+                &format!("skill-permission-harness.a-{}", uuid::Uuid::new_v4()),
+                "The agent wants to load skill 'a' of MCP server 'harness'.",
+                "Permission",
+                &[
+                    crate::tools::QuestionOption::new("Allow", "once"),
+                    crate::tools::QuestionOption::new("Allow for this session", "session"),
+                    crate::tools::QuestionOption::new("Deny", "no"),
+                ],
+                false,
+            )
+            .await?;
+            Ok(vec![querymt::chat::ToolResultPart::text("loaded")])
+        }
+    }
+
+    struct AskingTools;
+
+    impl crate::extension::SessionTools for AskingTools {
+        fn bind(
+            &self,
+            _: &crate::extension::SessionToolsCx<'_>,
+        ) -> Vec<Arc<dyn crate::tools::Tool>> {
+            vec![Arc::new(AskingTool)]
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::extension::Extension for AskingTools {
+        fn id(&self) -> crate::extension::ExtensionId {
+            crate::extension::ExtensionId::new("asking-tools")
+        }
+        fn install(
+            self: Arc<Self>,
+            b: &mut crate::extension::AgentRuntimeBuilder,
+        ) -> Result<(), crate::extension::InstallError> {
+            b.ports().session_tools(self.clone());
+            Ok(())
+        }
+    }
+
     async fn skill_fixture() -> SkillFixture {
-        use crate::skills::{SkillCatalog, SkillPermissions};
         use crate::test_utils::mcp_harness::ScriptedSkill;
 
         let harness = McpHarness::start(HarnessOptions {
@@ -5044,15 +4940,11 @@ mod mcp_tool_tests {
         let agent =
             TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![]))
                 .await;
-        let mut config = agent.config.as_ref().clone();
-        config.skill_catalog = Some(Arc::new(SkillCatalog::from_parts(
-            crate::skills::SkillRegistry::new(),
-            Arc::new(SkillPermissions::default()),
-            vec![],
-            false,
-            std::path::PathBuf::from("."),
-        )));
-        let handle = crate::agent::LocalAgentHandle::from_config(Arc::new(config.clone()));
+        let handle = crate::agent::LocalAgentHandle::from_config_with(
+            Arc::new(agent.config.as_ref().clone()),
+            vec![Box::new(|_| Arc::new(AskingTools))],
+        );
+        let config = handle.config.as_ref().clone();
         SkillFixture {
             agent,
             config,
@@ -5246,58 +5138,6 @@ mod mcp_tool_tests {
                 ),
             ]
         );
-    }
-
-    /// Covers agent-skills / Session allow does not reach another session.
-    #[tokio::test]
-    async fn session_allow_does_not_reach_another_session() {
-        use crate::skills::{SkillCatalog, SkillPermissions};
-        use crate::test_utils::mcp_harness::ScriptedSkill;
-
-        let harness = McpHarness::start(HarnessOptions {
-            skills: Some(vec![ScriptedSkill::new("a", "A")]),
-            ..HarnessOptions::default()
-        })
-        .await;
-        let agent =
-            TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![]))
-                .await;
-        let mut config = agent.config.as_ref().clone();
-        config.skill_catalog = Some(Arc::new(SkillCatalog::from_parts(
-            crate::skills::SkillRegistry::new(),
-            Arc::new(SkillPermissions::default()),
-            vec![],
-            false,
-            std::path::PathBuf::from("."),
-        )));
-        let handle = crate::agent::LocalAgentHandle::from_config(Arc::new(config.clone()));
-        let (first, first_turn) = agent.turn_with_mcp(harness.tool_state.clone()).await;
-        let (second, second_turn) = agent.turn_with_mcp(harness.tool_state.clone()).await;
-        let first = first.tools_from(&config);
-        let second = second.tools_from(&config);
-
-        // The first session answers "Allow for this session".
-        let (result, requested) = run_skill_call(
-            &config,
-            &handle,
-            &first,
-            &first_turn,
-            Some("Allow for this session"),
-        )
-        .await;
-        assert!(!result.is_error, "{:?}", result.content);
-        assert_eq!(requested.len(), 1);
-
-        // The same session loads the skill again without a prompt.
-        let (result, requested) = run_skill_call(&config, &handle, &first, &first_turn, None).await;
-        assert!(!result.is_error, "{:?}", result.content);
-        assert!(requested.is_empty(), "granted session asked again");
-
-        // Another session of the same agent is asked on its own.
-        let (result, requested) =
-            run_skill_call(&config, &handle, &second, &second_turn, Some("Allow")).await;
-        assert!(!result.is_error, "{:?}", result.content);
-        assert_eq!(requested.len(), 1, "other session must get its own prompt");
     }
 
     #[tokio::test]

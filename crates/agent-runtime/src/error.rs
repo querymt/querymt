@@ -422,14 +422,6 @@ impl From<querymt_agent_core::slash::builtin::BuiltinError> for AgentError {
     }
 }
 
-impl From<crate::slash_commands::expander::SteeredCommandError> for AgentError {
-    fn from(error: crate::slash_commands::expander::SteeredCommandError) -> Self {
-        Self::InvalidPromptContent {
-            message: error.to_string(),
-        }
-    }
-}
-
 impl From<querymt_agent_core::model::PromptContentError> for AgentError {
     fn from(error: querymt_agent_core::model::PromptContentError) -> Self {
         Self::InvalidPromptContent {

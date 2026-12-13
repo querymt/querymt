@@ -1795,17 +1795,28 @@ impl Message<GetSessionLimits> for SessionActor {
     }
 }
 
-impl Message<crate::agent::messages::GetSessionSlashRegistry> for SessionActor {
-    type Reply = Result<Arc<crate::slash_commands::SlashCommandRegistry>, kameo::error::Infallible>;
+impl Message<crate::agent::messages::GetSessionCommands> for SessionActor {
+    type Reply = Result<Vec<crate::acp::protocol::AvailableCommand>, kameo::error::Infallible>;
 
     async fn handle(
         &mut self,
-        _msg: crate::agent::messages::GetSessionSlashRegistry,
+        _msg: crate::agent::messages::GetSessionCommands,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        let cx = crate::extension::SessionToolsCx::of_runtime(
+            &self.config,
+            &self.runtime,
+            &self.session_id,
+            Some(&self.tool_config),
+        );
         Ok(self
-            .runtime
-            .effective_slash_registry(&self.config.slash_command_registry))
+            .config
+            .turn_ports
+            .load()
+            .command_catalogs()
+            .iter()
+            .flat_map(|catalog| catalog.advertised(&cx))
+            .collect())
     }
 }
 
@@ -1817,8 +1828,16 @@ impl Message<crate::agent::messages::ReloadSlashCommands> for SessionActor {
         _msg: crate::agent::messages::ReloadSlashCommands,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        crate::agent::slash_reload::reload_session(&self.config, &self.runtime, &self.session_id)
-            .await;
+        let cx = crate::extension::SessionToolsCx::of_runtime(
+            &self.config,
+            &self.runtime,
+            &self.session_id,
+            Some(&self.tool_config),
+        );
+        let ports = self.config.turn_ports.load();
+        for catalog in ports.command_catalogs() {
+            catalog.reload(&cx).await;
+        }
         Ok(())
     }
 }
@@ -2687,12 +2706,18 @@ impl Message<SubmitSessionInput> for SessionActor {
                 Builtin::parse_for(&input.prompt, Submission::Steer)?;
                 // So would a user command's text, unexpanded: a command is a
                 // new task, not a correction to the running one.
-                crate::slash_commands::expander::reject_steered_command(
-                    &input.prompt,
-                    &self
-                        .runtime
-                        .effective_slash_registry(&self.config.slash_command_registry),
-                )?;
+                if let Some(expansion) = self.config.turn_ports.load().prompt_expansion().cloned()
+                    && let Some(crate::acp::protocol::ContentBlock::Text(text)) =
+                        input.prompt.first()
+                {
+                    let cx = crate::extension::SessionToolsCx::of_runtime(
+                        &self.config,
+                        &self.runtime,
+                        &self.session_id,
+                        Some(&self.tool_config),
+                    );
+                    expansion.reject_steered(&cx, &text.text)?;
+                }
                 let llm_config = self
                     .config
                     .provider
@@ -3712,7 +3737,7 @@ async fn execute_prompt_inner_unboxed(
     // The permit is held, so the server list cannot change under the turn:
     // attached servers are admitted past the allow list (D14).
     let tool_config = tool_config.with_attached(&runtime.mcp_servers);
-    let tool_set = TurnEnv::build_tool_set(&config, &runtime, &tool_config);
+    let tool_set = TurnEnv::build_tool_set(&config, &runtime, &session_id, &tool_config);
     let workspace_query_bridge = editor_bridge_for_workspace(
         runtime.managed_checkout.get().copied().unwrap_or(false),
         config.workspace_query_bridge_for_session(&session_id),
@@ -3860,38 +3885,36 @@ async fn execute_prompt_inner_unboxed(
 
     // 4. Slash command expansion (before storing user messages)
     let mut req = req;
-    // Sessions expand against the registry resolved from their own project
-    // root, matching the advertised catalog; a session without one uses the
-    // agent-level registry.
-    // Loaded once: this turn keeps the commands it started with.
-    let slash_registry = runtime.effective_slash_registry(&config.slash_command_registry);
+    // The expansion provider expands with the commands this session opened
+    // with, loaded once: this turn keeps them.
     // What the user typed, kept next to the expansion the model receives.
     let mut slash_record: Option<querymt_agent_core::events::SlashCommandRecord> = None;
     if !restricted
         && let Some(crate::acp::protocol::ContentBlock::Text(text_content)) = req.prompt.first()
-        && let Some(expansion) =
-            crate::slash_commands::try_expand(&text_content.text, &slash_registry)
+        && let Some(expansion) = config.turn_ports.load().prompt_expansion().cloned()
     {
-        log::info!(
-            "Session {}: expanding slash command '/{}'",
-            session_id,
-            expansion.invocation.name
+        let cx = crate::extension::SessionToolsCx::of_runtime(
+            &config,
+            &runtime,
+            &session_id,
+            Some(&tool_config),
         );
+        let expanded = expansion.expand(&cx, &text_content.text);
         // The record describes what ran: the command of the registry this
         // session expands with, not the catalog advertised earlier.
-        slash_record = slash_registry
-            .get(&expansion.invocation.name)
-            .map(|command| querymt_agent_core::events::SlashCommandRecord {
-                name: expansion.invocation.name.clone(),
-                arguments: expansion.invocation.arguments.clone(),
-                source: command.source.wire(),
-                effect: querymt_agent_core::events::SlashCommandEffect::Prompt,
-                client_prompt_id: client_prompt_id.clone(),
-            });
-        // Replace the first text block with the expanded prompt
-        req.prompt[0] = crate::acp::protocol::ContentBlock::Text(
-            crate::acp::protocol::TextContent::new(expansion.prompt_text),
-        );
+        if let Some(mut record) = expanded.record {
+            log::info!(
+                "Session {}: expanding slash command '/{}'",
+                session_id,
+                record.name
+            );
+            record.client_prompt_id.clone_from(&client_prompt_id);
+            slash_record = Some(record);
+            // Replace the first text block with the expanded prompt
+            req.prompt[0] = crate::acp::protocol::ContentBlock::Text(
+                crate::acp::protocol::TextContent::new(expanded.text),
+            );
+        }
     }
 
     // 5. Store User Messages
@@ -4572,6 +4595,8 @@ pub mod fixtures {
         pub history_writes: Arc<AtomicUsize>,
         pub lease_dir: tempfile::TempDir,
         pub session_deleted: Arc<AtomicBool>,
+        /// Keeps the runtime that installed the extensions on `config`.
+        pub _handle: Option<crate::agent::LocalAgentHandle>,
     }
 
     impl ActorFixture {
@@ -4823,13 +4848,18 @@ pub mod fixtures {
                 LLMParams::new().provider("mock").model("mock-model"),
             ));
             let event_journal = Arc::new(FailNextAppendJournal::new(mock_storage.event_journal()));
-            let mut builder =
+            let builder =
                 AgentConfigBuilder::from_provider(mock_storage, provider, event_journal.clone())
                     .with_tool_policy(ToolPolicy::ProviderOnly);
-            if let Some(commands) = slash_commands {
-                builder = builder.with_slash_command_registry(commands);
-            }
             let config = Arc::new(builder.build());
+            let handle = slash_commands.map(|commands| {
+                crate::agent::LocalAgentHandle::from_config_with(
+                    config.clone(),
+                    vec![crate::skills::extension::factory(
+                        crate::skills::extension::SkillsSetup::with_registry(commands),
+                    )],
+                )
+            });
 
             let runtime = crate::agent::core::SessionRuntime::new(
                 None,
@@ -4851,6 +4881,7 @@ pub mod fixtures {
                 history_writes,
                 lease_dir,
                 session_deleted,
+                _handle: handle,
             }
         }
     }

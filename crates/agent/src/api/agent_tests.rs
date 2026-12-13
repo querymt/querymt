@@ -342,14 +342,7 @@ async fn disabled_guard_config_yields_no_guard() -> Result<()> {
 #[tokio::test]
 async fn programmatic_builder_does_not_discover_slash_commands_by_default() -> Result<()> {
     let agent = test_agent().await?;
-    assert!(
-        agent
-            .handle()
-            .config
-            .slash_command_registry
-            .load()
-            .is_empty()
-    );
+    assert!(slash_registry_of(&agent.handle()).load().is_empty());
     Ok(())
 }
 
@@ -372,14 +365,7 @@ async fn slash_commands_config_disabled_does_not_scan_filesystem() -> Result<()>
         global_dir: None,
     })
     .await?;
-    assert!(
-        agent
-            .handle()
-            .config
-            .slash_command_registry
-            .load()
-            .is_empty()
-    );
+    assert!(slash_registry_of(&agent.handle()).load().is_empty());
     Ok(())
 }
 
@@ -403,10 +389,7 @@ async fn slash_commands_config_enabled_discovers_configured_paths() -> Result<()
     })
     .await?;
     assert!(
-        agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&agent.handle())
             .load()
             .get("docs")
             .is_some()
@@ -465,19 +448,13 @@ paths = ["{extra}"]
     );
     let extra_only_agent = agent_from_single_config(&extra_only).await?;
     assert!(
-        extra_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&extra_only_agent.handle())
             .load()
             .get("docs")
             .is_some()
     );
     assert!(
-        extra_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&extra_only_agent.handle())
             .load()
             .get("project")
             .is_none(),
@@ -500,19 +477,13 @@ include_project = true
     );
     let project_only_agent = agent_from_single_config(&project_only).await?;
     assert!(
-        project_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&project_only_agent.handle())
             .load()
             .get("project")
             .is_some()
     );
     assert!(
-        project_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&project_only_agent.handle())
             .load()
             .get("docs")
             .is_none()
@@ -3464,7 +3435,7 @@ async fn agent_with_skills(enabled: bool, tools: &[&str]) -> Result<Agent> {
 
 #[tokio::test]
 async fn standalone_skill_catalog_only_when_enabled_and_admitted_by_tools() -> Result<()> {
-    let has_catalog = |a: &Agent| a.handle().config.skill_catalog.is_some();
+    let has_catalog = |a: &Agent| skill_catalog_of(&a.handle()).is_some();
     assert!(has_catalog(&agent_with_skills(true, &[]).await?));
     assert!(has_catalog(
         &agent_with_skills(true, &["skill", "shell"]).await?
@@ -3535,7 +3506,7 @@ async fn manifest_and_skill_tool_list_the_same_local_skills() -> Result<()> {
     }
 
     let handle = agent.handle();
-    let catalog = handle.config.skill_catalog.clone().expect("catalog");
+    let catalog = skill_catalog_of(&handle).clone().expect("catalog");
     let tool = catalog.bind(
         Some(workspace.path()),
         crate::agent::core::McpToolState::empty(),
@@ -3676,7 +3647,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         .prepare_new_session(req)
         .await
         .unwrap();
-    let catalog = target.config.skill_catalog.clone().expect("catalog");
+    let catalog = skill_catalog_of(target).expect("catalog");
     let tool = catalog.bind(
         Some(dir.path()),
         prepared.runtime.mcp_tool_state.clone(),
@@ -3724,7 +3695,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         .prepare_new_session(req)
         .await
         .unwrap();
-    let catalog = parent.config.skill_catalog.clone().expect("parent catalog");
+    let catalog = skill_catalog_of(&parent).clone().expect("parent catalog");
     let tool = catalog.bind(
         Some(dir.path()),
         prepared.runtime.mcp_tool_state.clone(),
@@ -5236,13 +5207,18 @@ tools = ["read_tool", "stdio-tool.fetch"]
             .build()
             .await
             .expect("skill quorum should build");
-        for config in [
-            agent.handle().config.clone(),
-            local(agent.delegate("coder").expect("coder"))
-                .config
-                .clone(),
+        let delegate = local(agent.delegate("coder").expect("coder"));
+        for (config, has_catalog) in [
+            (
+                agent.handle().config.clone(),
+                skill_catalog_of(&agent.handle()).is_some(),
+            ),
+            (
+                delegate.config.clone(),
+                skill_catalog_of(&delegate).is_some(),
+            ),
         ] {
-            assert!(config.skill_catalog.is_some());
+            assert!(has_catalog);
             assert!(
                 config
                     .tool_registry
@@ -6424,14 +6400,7 @@ async fn built_agent_reads_global_command_files_without_a_restart() -> Result<()
             break;
         }
     }
-    assert!(
-        handle
-            .config
-            .slash_command_registry
-            .load()
-            .get("standup")
-            .is_some()
-    );
+    assert!(slash_registry_of(&handle).load().get("standup").is_some());
     Ok(())
 }
 
@@ -6616,4 +6585,31 @@ identity_file = "{identity}"
     .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     assert!(info.already_joined);
     Ok(())
+}
+
+/// The agent-level slash registry the skills extension holds; empty when the
+/// agent has none (the extension is installed only when something is
+/// configured).
+fn slash_registry_of(
+    handle: &crate::agent::LocalAgentHandle,
+) -> Arc<arc_swap::ArcSwap<crate::slash_commands::SlashCommandRegistry>> {
+    handle
+        .runtime_state()
+        .get::<querymt_agent_runtime::skills::extension::SkillsState>()
+        .map(|state| state.registry.clone())
+        .unwrap_or_else(|| {
+            Arc::new(arc_swap::ArcSwap::from_pointee(
+                crate::slash_commands::SlashCommandRegistry::empty(),
+            ))
+        })
+}
+
+/// The skill catalog the skills extension holds, if the agent has one.
+fn skill_catalog_of(
+    handle: &crate::agent::LocalAgentHandle,
+) -> Option<Arc<crate::skills::SkillCatalog>> {
+    handle
+        .runtime_state()
+        .get::<querymt_agent_runtime::skills::extension::SkillsState>()
+        .and_then(|state| state.catalog.clone())
 }

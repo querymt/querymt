@@ -1558,7 +1558,7 @@ impl ClientHandler for McpClientHandler {
         {
             return;
         }
-        if !crate::skills::mcp::is_skill_server(&self.server_name, &context.peer) {
+        if !crate::agent::mcp_skills::is_skill_server(&self.server_name, &context.peer) {
             return;
         }
         if !self.tool_state.register_skill_server_if_current(
@@ -1569,7 +1569,8 @@ impl ClientHandler for McpClientHandler {
             return;
         }
         let Some(skills) =
-            crate::skills::mcp::discover_server_skills(&self.server_name, &context.peer).await
+            crate::agent::mcp_skills::discover_server_skills(&self.server_name, &context.peer)
+                .await
         else {
             return;
         };

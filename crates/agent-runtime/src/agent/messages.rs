@@ -250,11 +250,11 @@ pub struct SessionDeliveryObservation {
 /// Get current LLM config for this session.
 pub struct GetLlmConfig;
 
-/// Local-only query: the slash-command registry this session actually
-/// expands prompts with (set at materialization for managed-checkout
-/// sessions). Lets the advertised catalog and invocation share one
-/// authority. Not serializable: it never crosses the mesh.
-pub struct GetSessionSlashRegistry;
+/// Local-only query: the commands the `CommandCatalog` providers advertise
+/// for this session, which are the ones it expands prompts with. Lets the
+/// advertised catalog and invocation share one authority. Not serializable:
+/// it never crosses the mesh.
+pub struct GetSessionCommands;
 
 /// Local-only: read the slash command files again (a global command file
 /// changed). Not serializable: it never crosses the mesh.

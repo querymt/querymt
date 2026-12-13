@@ -48,7 +48,6 @@ pub struct AgentConfigBuilder {
     max_prompt_bytes: Option<usize>,
     tool_config: ToolConfig,
     tool_registry: ToolRegistry,
-    skill_catalog: Option<Arc<crate::skills::SkillCatalog>>,
     project_root: std::path::PathBuf,
     middleware_drivers: Vec<Arc<dyn Middleware>>,
     auth_methods: Vec<AuthMethod>,
@@ -63,8 +62,6 @@ pub struct AgentConfigBuilder {
     shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
     session_mcp_attachment_source: Arc<dyn SessionMcpAttachmentSource>,
     knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
-    slash_command_registry: crate::slash_commands::SlashCommandRegistry,
-    slash_commands_config: Option<crate::config::SlashCommandsConfig>,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     /// Whether a workspace service is configured, shared with the tools that
     /// offer another definition on a restricted turn when one is.
@@ -112,7 +109,6 @@ impl AgentConfigBuilder {
             max_prompt_bytes: None,
             tool_config: ToolConfig::default(),
             tool_registry,
-            skill_catalog: None,
             project_root: ".".into(),
             middleware_drivers: Vec::new(),
             auth_methods: Vec::new(),
@@ -129,8 +125,6 @@ impl AgentConfigBuilder {
             shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
             knowledge_store,
-            slash_command_registry: crate::slash_commands::SlashCommandRegistry::empty(),
-            slash_commands_config: None,
             workspace_service: None,
             workspace_present: Arc::default(),
             repository_knowledge: None,
@@ -165,7 +159,6 @@ impl AgentConfigBuilder {
             max_prompt_bytes: None,
             tool_config: ToolConfig::default(),
             tool_registry: ToolRegistry::new(),
-            skill_catalog: None,
             project_root: ".".into(),
             middleware_drivers: Vec::new(),
             auth_methods: Vec::new(),
@@ -182,8 +175,6 @@ impl AgentConfigBuilder {
             shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
             knowledge_store,
-            slash_command_registry: crate::slash_commands::SlashCommandRegistry::empty(),
-            slash_commands_config: None,
             workspace_service: None,
             workspace_present: Arc::default(),
             repository_knowledge: None,
@@ -239,7 +230,6 @@ impl AgentConfigBuilder {
             default_reasoning_effort: Arc::new(ArcSwap::from_pointee(None)),
             tool_config: self.tool_config,
             tool_registry,
-            skill_catalog: self.skill_catalog,
             project_root: self.project_root,
             middleware_drivers: self.middleware_drivers,
             auth_methods: self.auth_methods,
@@ -258,11 +248,8 @@ impl AgentConfigBuilder {
             session_mcp_attachment_source: self.session_mcp_attachment_source,
             knowledge_store: self.knowledge_store,
             todo_store: Arc::new(crate::tools::builtins::todo::TodoStore::new()),
-            slash_command_registry: Arc::new(arc_swap::ArcSwap::from_pointee(
-                self.slash_command_registry,
-            )),
-            slash_commands_config: self.slash_commands_config,
             stages: crate::extension::StageSlot::new(Arc::default()),
+            turn_ports: crate::extension::TurnPortsSlot::new(Arc::default()),
             workspace_service: self.workspace_service,
             owner_host: Arc::default(),
             repository_knowledge: self.repository_knowledge,
@@ -454,26 +441,6 @@ impl AgentConfigBuilder {
         store: Arc<dyn crate::knowledge::KnowledgeStore>,
     ) -> Self {
         self.knowledge_store = Some(store);
-        self
-    }
-
-    /// Set the slash command registry.
-    pub fn with_slash_command_registry(
-        mut self,
-        registry: crate::slash_commands::SlashCommandRegistry,
-    ) -> Self {
-        self.slash_command_registry = registry;
-        self
-    }
-
-    /// Retain the slash command discovery configuration alongside the built
-    /// registry so workspace-bound sessions can re-resolve prompt sources
-    /// from their bound checkout.
-    pub fn with_slash_commands_config(
-        mut self,
-        config: Option<crate::config::SlashCommandsConfig>,
-    ) -> Self {
-        self.slash_commands_config = config;
         self
     }
 
@@ -670,12 +637,6 @@ impl AgentConfigBuilder {
         for tool in tools {
             self.tool_registry.add(tool);
         }
-    }
-
-    /// Offer the session-owned `skill` tool backed by `catalog`.
-    pub fn with_skill_catalog(mut self, catalog: Arc<crate::skills::SkillCatalog>) -> Self {
-        self.skill_catalog = Some(catalog);
-        self
     }
 
     /// The runtime's project folder (default `.`), which the installers of

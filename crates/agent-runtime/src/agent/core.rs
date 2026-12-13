@@ -41,7 +41,7 @@ pub struct McpToolSnapshot {
     /// Skills published by this session's eligible MCP servers (MCP Skills
     /// extension). Updated together with the tools so one snapshot is always
     /// consistent.
-    pub skills: Vec<Arc<crate::skills::mcp::McpSkill>>,
+    pub skills: Vec<Arc<crate::agent::mcp_skills::McpSkill>>,
     /// Peers of the servers that can publish skills, including those that
     /// currently list none; refresh-on-miss needs them to ask again.
     pub skill_servers: HashMap<String, rmcp::service::Peer<rmcp::RoleClient>>,
@@ -226,7 +226,7 @@ pub struct ServerPublication {
     pub tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
     /// `None` keeps the server's current skills (discovery failed or the
     /// server is not eligible).
-    pub skills: Option<Vec<Arc<crate::skills::mcp::McpSkill>>>,
+    pub skills: Option<Vec<Arc<crate::agent::mcp_skills::McpSkill>>>,
     /// Set when the server is eligible to publish skills, so refresh-on-miss
     /// can ask it again.
     pub skill_peer: Option<rmcp::service::Peer<rmcp::RoleClient>>,
@@ -583,7 +583,7 @@ impl McpToolState {
         &self,
         server: &str,
         tools: Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]>,
-        skills: Option<&[Arc<crate::skills::mcp::McpSkill>]>,
+        skills: Option<&[Arc<crate::agent::mcp_skills::McpSkill>]>,
     ) {
         self.rcu(|current| {
             let mut next = current.clone();
@@ -615,7 +615,7 @@ impl McpToolState {
         server: &str,
         generation: Option<u64>,
         tools: Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]>,
-        skills: Option<&[Arc<crate::skills::mcp::McpSkill>]>,
+        skills: Option<&[Arc<crate::agent::mcp_skills::McpSkill>]>,
     ) -> bool {
         let connections = self.connections.lock();
         if generation.is_some_and(|g| connections.live.get(server) != Some(&g)) {
@@ -699,10 +699,10 @@ pub struct SessionRuntime {
     /// Tools the user allowed for the rest of this session (`allow_session`).
     /// Never held across `.await`.
     pub session_grants: ParkingMutex<crate::config::ToolSet>,
-    /// Callable skill IDs the user allowed for the rest of this session
-    /// ("Allow for this session" on a skill approval). Never held across
-    /// `.await`, never shared with other sessions.
-    pub skill_grants: Arc<ParkingMutex<HashSet<String>>>,
+    /// What extensions keep for this session (design D7): skill grants, the
+    /// announced skill problems, the slash registry and its watch. Dropped
+    /// with the runtime.
+    pub ext: crate::extension::SessionExt,
     /// Hash of the tools the session's previous turn offered; `None` before
     /// its first turn. A turn that offers another set sends
     /// `AgentEventKind::ToolsAvailable` (the first turn too) and, after the
@@ -714,10 +714,6 @@ pub struct SessionRuntime {
     /// `execution_permit`). Never held across `.await`.
     pub(crate) offered_bindings:
         ParkingMutex<Option<Arc<crate::agent::agent_config::OfferedBindings>>>,
-    /// Fingerprint of the skill problem list last announced to this session's
-    /// clients; `None` when none was announced or the last one was empty.
-    /// Never held across `.await`.
-    pub announced_skill_problems: ParkingMutex<Option<querymt_agent_core::hash::RapidHash>>,
     pub tool_validator_cache: ParkingMutex<HashMap<String, Arc<jsonschema::Validator>>>,
     /// Workspace handle for duplicate code detection (built asynchronously on session start)
     pub workspace_handle: Arc<OnceCell<querymt_agent_index::WorkspaceHandle>>,
@@ -745,26 +741,6 @@ pub struct SessionRuntime {
     /// files so a concurrent capture never observes partial restoration.
     /// Set for Git sessions when the workspace service is configured.
     pub mutation_gate: Arc<OnceCell<Arc<crate::worktree::gate::CheckoutMutationGate>>>,
-    /// Session-scoped slash-command registry resolved from the session's
-    /// project root (the managed checkout, else the Git root of its cwd,
-    /// else the cwd itself) at materialization. Unset only when the session
-    /// has no cwd or command discovery is off or unconfigured; such a
-    /// session keeps the agent-level registry.
-    /// Replaceable: a changed command file swaps it (see
-    /// `slash_reload`); a turn loads it once, so it never sees a half-updated
-    /// set.
-    pub slash_registry: arc_swap::ArcSwapOption<crate::slash_commands::SlashCommandRegistry>,
-    /// The project root `slash_registry` was resolved from; set together
-    /// with it, and what a reload rebuilds and watches.
-    pub slash_project_root: OnceCell<std::path::PathBuf>,
-    /// The task watching `slash_project_root` for command file changes; it
-    /// ends with this runtime.
-    pub(crate) slash_watch: ParkingMutex<Option<crate::agent::slash_reload::AbortOnDrop>>,
-    /// The command list the session's clients last heard of (the `commands`
-    /// of `SlashCommandsChanged`, or the catalog at materialization); `Null`
-    /// until recorded. A reload announces only a different list. Never held
-    /// across `.await`.
-    pub(crate) announced_slash_commands: ParkingMutex<serde_json::Value>,
     /// Managed checkout context is independent of cooperative locking.
     pub managed_checkout: OnceCell<bool>,
     pub(crate) workspace_activity: OnceCell<crate::worktree::gate::CheckoutActivityLease>,
@@ -777,18 +753,6 @@ pub struct SessionRuntime {
 }
 
 impl SessionRuntime {
-    /// The user slash commands this session expands prompts with, and
-    /// therefore the only ones it may advertise: the registry resolved from
-    /// project root, else the agent-level `startup` registry.
-    pub fn effective_slash_registry(
-        &self,
-        startup: &arc_swap::ArcSwap<crate::slash_commands::SlashCommandRegistry>,
-    ) -> Arc<crate::slash_commands::SlashCommandRegistry> {
-        self.slash_registry
-            .load_full()
-            .unwrap_or_else(|| startup.load_full())
-    }
-
     /// The session's accounting projection, hydrated once per runtime.
     ///
     /// The projection is the sink's shared one for the session, so work that
@@ -822,19 +786,14 @@ impl SessionRuntime {
             mcp_servers: crate::agent::mcp_server_set::McpServerSet::new(mcp_services),
             mcp_tool_state,
             session_grants: ParkingMutex::new(crate::config::ToolSet::new()),
-            skill_grants: Arc::new(ParkingMutex::new(HashSet::new())),
+            ext: Default::default(),
             last_offered_tools: ParkingMutex::new(None),
             offered_bindings: ParkingMutex::new(None),
-            announced_skill_problems: ParkingMutex::new(None),
             tool_validator_cache: ParkingMutex::new(HashMap::new()),
             workspace_handle: Arc::new(OnceCell::new()),
             last_snapshot_tree: ParkingMutex::new(None),
             execution_permit: Arc::new(tokio::sync::Semaphore::new(1)),
             mutation_gate: Arc::new(OnceCell::new()),
-            slash_registry: arc_swap::ArcSwapOption::empty(),
-            slash_project_root: OnceCell::new(),
-            slash_watch: ParkingMutex::new(None),
-            announced_slash_commands: ParkingMutex::new(serde_json::Value::Null),
             managed_checkout: OnceCell::new(),
             workspace_activity: OnceCell::new(),
             accounting: OnceCell::new(),

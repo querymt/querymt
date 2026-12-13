@@ -21,8 +21,12 @@ pub(crate) fn session_tool_inventory(
     session_id: &str,
     provider: Option<&dyn querymt::LLMProvider>,
 ) -> ToolInventoryResponse {
-    let tool_set =
-        crate::agent::execution::turn::TurnEnv::build_tool_set(config, runtime, tool_config);
+    let tool_set = crate::agent::execution::turn::TurnEnv::build_tool_set(
+        config,
+        runtime,
+        session_id,
+        tool_config,
+    );
     let inventory = config.tool_inventory(provider, Some(runtime), Some(tool_config), &tool_set);
     ToolInventoryResponse {
         session_id: session_id.to_string(),

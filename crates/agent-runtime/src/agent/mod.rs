@@ -31,6 +31,7 @@ pub mod local_session;
 pub mod mcp;
 pub(crate) mod mcp_server_change;
 pub mod mcp_server_set;
+pub mod mcp_skills;
 pub mod member_installers;
 pub mod messages;
 pub(crate) mod objective;

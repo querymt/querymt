@@ -167,7 +167,6 @@ impl LocalAgentHandle {
             session_holds: Default::default(),
             extensions: std::sync::OnceLock::new(),
             shutdown_done: AtomicBool::new(false),
-            slash_global_watch: ParkingMutex::new(None),
         }
     }
 
@@ -236,8 +235,9 @@ impl LocalAgentHandle {
             };
             let host = host.handle();
             workspace_service = host.config.workspace_service().is_some();
-            let registry = host.session_user_registry(session_id).await;
-            crate::slash_commands::acp::registry_to_acp_update(&registry)
+            crate::acp::protocol::AvailableCommandsUpdate::new(
+                host.session_user_commands(session_id).await,
+            )
         };
         update
             .available_commands
@@ -258,7 +258,7 @@ impl LocalAgentHandle {
         mut update: crate::acp::protocol::AvailableCommandsUpdate,
         host: querymt_agent_core::slash::builtin::BuiltinHost,
     ) -> crate::acp::protocol::SessionNotification {
-        crate::slash_commands::acp::append_builtins(&mut update, host);
+        crate::extension::append_builtins(&mut update, host);
         crate::acp::protocol::SessionNotification::new(
             session_id.to_owned(),
             crate::acp::protocol::SessionUpdate::AvailableCommandsUpdate(update),
@@ -289,35 +289,50 @@ impl LocalAgentHandle {
 
     /// The user commands a locally hosted session on this handle runs.
     ///
-    /// A live session reports exactly the registry it expands prompts with
-    /// ([`SessionRuntime::effective_slash_registry`]), so catalog and
-    /// invocation cannot diverge. A session without a live actor re-resolves
-    /// from its project root, falling back to this handle's registry.
-    async fn session_user_registry(
+    /// A live session reports exactly what it expands prompts with (its own
+    /// actor asks the `CommandCatalog` providers), so catalog and invocation
+    /// cannot diverge. A session without a live actor is asked with the
+    /// working directory it would open with: the managed binding's effective
+    /// cwd (the owner, or a shared child such as a non-isolated delegate),
+    /// otherwise the session's stored cwd.
+    async fn session_user_commands(
         &self,
         session_id: &str,
-    ) -> crate::slash_commands::SlashCommandRegistry {
-        if let Some(live) = self.live_session_slash_registry(session_id).await {
-            return (*live).clone();
+    ) -> Vec<crate::acp::protocol::AvailableCommand> {
+        if let Some(live) = self.live_session_commands(session_id).await {
+            return live;
         }
-        match self.session_catalog_registry(session_id).await {
-            Some(registry) => registry,
-            None => (*self.config.slash_command_registry.load_full()).clone(),
+        let catalogs = self.config.turn_ports.load();
+        if catalogs.command_catalogs().is_empty() {
+            return Vec::new();
         }
+        let cwd = self.idle_session_cwd(session_id).await;
+        let state = crate::extension::SessionExt::default();
+        let cx = crate::extension::SessionToolsCx::detached(
+            &self.config,
+            session_id,
+            cwd.as_deref(),
+            &state,
+        );
+        catalogs
+            .command_catalogs()
+            .iter()
+            .flat_map(|catalog| catalog.advertised(&cx))
+            .collect()
     }
 
-    /// The registry the live local session actor expands prompts with, or
-    /// `None` when `session_id` has no live local actor.
-    async fn live_session_slash_registry(
+    /// The commands the live local session actor advertises, or `None` when
+    /// `session_id` has no live local actor.
+    async fn live_session_commands(
         &self,
         session_id: &str,
-    ) -> Option<Arc<crate::slash_commands::SlashCommandRegistry>> {
+    ) -> Option<Vec<crate::acp::protocol::AvailableCommand>> {
         let actor = {
             let registry = self.registry_lock().await;
             registry.local_actor_ref(session_id).cloned()
         }?;
         actor
-            .ask(crate::agent::messages::GetSessionSlashRegistry)
+            .ask(crate::agent::messages::GetSessionCommands)
             .mailbox_timeout(std::time::Duration::from_secs(5))
             .reply_timeout(std::time::Duration::from_secs(5))
             .send()
@@ -325,27 +340,8 @@ impl LocalAgentHandle {
             .ok()
     }
 
-    /// Prompt catalog re-resolved for a session without a live actor.
-    ///
-    /// Uses the same rule the materializer applies: the managed binding's
-    /// effective cwd when the session is bound to a managed checkout (the
-    /// owner, or a shared child such as a non-isolated delegate), otherwise
-    /// the session's stored cwd; both go through
-    /// [`SlashCommandRegistry::registry_for_session_cwd`], so catalog and
-    /// execution agree. No workspace service is required.
-    ///
-    /// Returns `None` — keeping the agent-level registry — for disabled or
-    /// absent discovery config, or a session without a cwd.
-    ///
-    /// [`SlashCommandRegistry::registry_for_session_cwd`]: crate::slash_commands::SlashCommandRegistry::registry_for_session_cwd
-    async fn session_catalog_registry(
-        &self,
-        session_id: &str,
-    ) -> Option<crate::slash_commands::SlashCommandRegistry> {
-        let slash_config = self.config.slash_commands_config.as_ref()?;
-        if !slash_config.enabled {
-            return None;
-        }
+    /// The working directory a session without a live actor would open with.
+    async fn idle_session_cwd(&self, session_id: &str) -> Option<std::path::PathBuf> {
         let bound_cwd = match self.config.workspace_service() {
             Some(service) => service
                 .resolve_existing_session(session_id, None)
@@ -354,8 +350,8 @@ impl LocalAgentHandle {
                 .map(|binding| binding.effective_cwd),
             None => None,
         };
-        let cwd = match bound_cwd {
-            Some(cwd) => cwd,
+        match bound_cwd {
+            Some(cwd) => Some(cwd),
             None => {
                 self.config
                     .provider
@@ -363,15 +359,9 @@ impl LocalAgentHandle {
                     .get_session(session_id)
                     .await
                     .ok()??
-                    .cwd?
+                    .cwd
             }
-        };
-        Some(
-            crate::slash_commands::SlashCommandRegistry::registry_for_session_cwd(
-                slash_config,
-                &cwd,
-            ),
-        )
+        }
     }
 
     pub(crate) async fn session_config_options(

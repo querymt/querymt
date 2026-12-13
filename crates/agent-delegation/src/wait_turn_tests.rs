@@ -257,8 +257,12 @@ impl TestHarness {
         if Arc::ptr_eq(&self.env_config, &self.config) {
             return;
         }
-        self.env.tool_set =
-            TurnEnv::build_tool_set(&self.config, &self.env.runtime, &self.env.tool_config);
+        self.env.tool_set = TurnEnv::build_tool_set(
+            &self.config,
+            &self.env.runtime,
+            &self.env.session_id,
+            &self.env.tool_config,
+        );
         self.env.cycle_accounting = querymt_agent_services::accounting::CycleAccounting::begin(
             self.config
                 .event_sink

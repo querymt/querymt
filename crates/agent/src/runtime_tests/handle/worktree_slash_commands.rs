@@ -63,6 +63,7 @@ pub(super) async fn slash_builder(
     slash_config: Option<crate::config::SlashCommandsConfig>,
 ) -> (
     AgentConfigBuilder,
+    querymt_agent_runtime::skills::extension::SkillsSetup,
     std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
     tempfile::TempDir,
 ) {
@@ -90,16 +91,22 @@ pub(super) async fn slash_builder(
         storage.clone(),
         LLMParams::new().provider("mock").model("mock-model"),
     )
-    .with_tool_policy(ToolPolicy::ProviderOnly)
-    .with_slash_command_registry(agent_registry)
-    .with_slash_commands_config(slash_config);
-    (builder, storage, plugin_dir)
+    .with_tool_policy(ToolPolicy::ProviderOnly);
+    // What `AgentBuilder::build` lists: the skills extension holds the
+    // agent-level registry and the discovery config.
+    let setup = querymt_agent_runtime::skills::extension::SkillsSetup {
+        catalog: None,
+        registry: agent_registry,
+        slash_config,
+        global_watch: None,
+    };
+    (builder, setup, storage, plugin_dir)
 }
 
 async fn slash_worktree_fixture(
     agent_registry: crate::slash_commands::SlashCommandRegistry,
 ) -> SlashWorktreeFixture {
-    let (builder, storage, plugin_dir) =
+    let (builder, setup, storage, plugin_dir) =
         slash_builder(agent_registry, Some(workspace_slash_config())).await;
     let repo = crate::worktree::test_support::init_repo();
     let storage_root = tempfile::TempDir::new().unwrap();
@@ -111,7 +118,11 @@ async fn slash_worktree_fixture(
         storage_root.path(),
     ));
     let builder = builder.with_workspace_service(service.clone());
-    let handle = crate::local_handle(Arc::new(builder.build()));
+    let handle = crate::local_handle_with_extensions(
+        Arc::new(builder.build()),
+        vec![querymt_agent_runtime::skills::extension::factory(setup)],
+    )
+    .0;
     SlashWorktreeFixture {
         handle,
         service,

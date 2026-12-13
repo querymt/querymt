@@ -6,6 +6,7 @@ use super::ports::Ports;
 use super::report::ReportParts;
 use super::router::{self, MethodScope, Router};
 use super::stage::{StageCx, StageTable};
+use super::turn_ports::TurnPorts;
 use crate::acp::protocol::Error;
 use crate::agent::LocalAgentHandle;
 use querymt_agent_core::stage::{Stage, StageError};
@@ -29,6 +30,7 @@ impl LocalAgentHandle {
             self.session_observers
                 .extend(installed.ports.session_observers());
             self.config.stages.store(installed.stages.clone());
+            self.config.turn_ports.store(installed.turn_ports.clone());
             installed
         })
     }
@@ -41,6 +43,12 @@ impl LocalAgentHandle {
     /// one (`Arc::ptr_eq`).
     pub fn extension_stages(&self) -> Arc<StageTable> {
         self.installed().stages.clone()
+    }
+
+    /// The providers of the ports a turn asks; `config.turn_ports` holds the
+    /// same one (`Arc::ptr_eq`).
+    pub fn extension_turn_ports(&self) -> Arc<TurnPorts> {
+        self.installed().turn_ports.clone()
     }
 
     /// The ports of the installed extensions. A runtime without extensions
@@ -61,6 +69,7 @@ impl LocalAgentHandle {
         // The registry calls the observers from now on; the runtime has no
         // session yet (see `from_config_with`).
         let stages = installed.stages.clone();
+        let turn_ports = installed.turn_ports.clone();
         let observers = installed.ports.session_observers().to_vec();
         let sources = installed.ports.model_sources().to_vec();
         self.extensions
@@ -68,6 +77,7 @@ impl LocalAgentHandle {
             .map_err(|_| InstallError::AlreadyInstalled)?;
         // Only an accepted composition gives the turns its handlers.
         self.config.stages.store(stages);
+        self.config.turn_ports.store(turn_ports);
         self.session_observers.extend(&observers);
         // The inventory lists the models of the sources after the local
         // ones, in list order (design D2, D6): the list port is the one way

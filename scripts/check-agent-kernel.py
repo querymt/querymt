@@ -54,7 +54,7 @@ KERNEL_INCLUDE = [
         f"agent/{name}.rs"
         for name in (
             "session_actor session_registry session_materializer messages core agent_config "
-            "agent_config_builder turn_control tools utils objective event_chunk mcp "
+            "agent_config_builder turn_control tools utils objective event_chunk mcp mcp_skills "
             "mcp_server_set mcp_server_change session_mcp session_tool_inventory "
             "load_telemetry protocol undo snapshots undo_tests undo_integration_tests mod "
             "local_session local_endpoint derive_member"

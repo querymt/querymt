@@ -1,7 +1,7 @@
 use crate::agent::core::{McpToolState, ToolConfig, ToolPolicy};
+use crate::agent::mcp_skills::McpSkill;
 use crate::config::PermissionLevel;
 use crate::skills::catalog::SkillCatalog;
-use crate::skills::mcp::McpSkill;
 use crate::tools::{QuestionOption, Tool, ToolContext, ToolError};
 use async_trait::async_trait;
 use querymt::chat::ToolResultPart;
@@ -338,7 +338,8 @@ impl SkillTool {
         let Some((peer, generation)) = self.mcp_state.skill_server(server) else {
             return;
         };
-        if let Some(skills) = crate::skills::mcp::discover_server_skills(server, &peer).await {
+        if let Some(skills) = crate::agent::mcp_skills::discover_server_skills(server, &peer).await
+        {
             // Dropped when the connection was replaced or removed meanwhile.
             self.mcp_state
                 .replace_server_if_current(server, generation, None, Some(&skills));

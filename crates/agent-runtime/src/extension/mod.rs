@@ -146,6 +146,7 @@
 #![warn(missing_docs, unreachable_pub)]
 
 mod builder;
+mod command_catalog;
 mod contract;
 mod delegation_peers;
 mod endpoint_connect;
@@ -162,12 +163,16 @@ mod member_runtimes;
 mod model_selection;
 mod model_source;
 mod ports;
+mod prompt_expansion;
 mod provider_route;
 mod raw;
 mod report;
 mod router;
 mod runtime;
 mod schedule_control;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod scripted_commands_tests;
 #[cfg(test)]
 mod scripted_stage_handler_tests;
 #[cfg(any(test, feature = "test-support"))]
@@ -180,9 +185,11 @@ mod session_placement;
 mod session_tools;
 mod stage;
 mod state;
+mod turn_ports;
 mod turn_principal;
 
 pub use builder::AgentRuntimeBuilder;
+pub use command_catalog::{CommandCatalog, append_builtins};
 pub use contract::{After, Extension, WeakAgentRuntime};
 pub use delegation_peers::{MeshAttach, PeerRouting, RoutingTable};
 pub use endpoint_connect::{
@@ -206,6 +213,7 @@ pub use model_source::{
     SourcedModel,
 };
 pub use ports::{Ports, PortsMut};
+pub use prompt_expansion::{Expansion, PromptExpansion, SteerRejection};
 pub use provider_route::ProviderRoute;
 /// The glance of a session, which `EndpointResolver::remote_reference_glance` answers.
 pub use querymt_agent_protocol_types::session::reference::SessionGlance;
@@ -221,13 +229,14 @@ pub use session_observer::SessionObserver;
 pub use session_placement::{
     ForkPlan, ForkSource, LoadedSession, NewSession, Placement, SessionPlacement,
 };
-pub use session_tools::SessionTools;
+pub use session_tools::{SessionEmitter, SessionExt, SessionTools, SessionToolsCx};
 pub use stage::StageSlot;
 #[cfg(any(test, feature = "test-support"))]
 pub use stage::StageTable;
 pub use stage::handler_cause;
 pub use stage::{Handles, Phase, StageCx};
 pub use state::RuntimeState;
+pub use turn_ports::{TurnPorts, TurnPortsSlot};
 pub use turn_principal::{
     InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,
 };

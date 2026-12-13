@@ -178,10 +178,14 @@ impl TestAgent {
             Arc::new(plugin_registry),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock"),
-        )
-        .with_slash_command_registry(registry);
+        );
         let config = Arc::new(builder.build());
-        let handle = Arc::new(AgentHandle::from_config(config.clone()));
+        let handle = Arc::new(AgentHandle::from_config_with(
+            config.clone(),
+            vec![crate::skills::extension::factory(
+                crate::skills::extension::SkillsSetup::with_registry(registry),
+            )],
+        ));
         Self {
             storage,
             config,
@@ -282,7 +286,7 @@ async fn turn_parts_with(
             .unwrap(),
     );
     let tool_config = crate::agent::core::ToolConfig::default();
-    let tool_set = TurnEnv::build_tool_set(config, &runtime, &tool_config);
+    let tool_set = TurnEnv::build_tool_set(config, &runtime, &session_id, &tool_config);
     let env = TurnEnv {
         session_id,
         turn_id: querymt_agent_core::model::TurnId::new(),
@@ -310,7 +314,8 @@ impl TurnEnv {
     /// This env with its tool set built from `config`, for tests that run a
     /// step under a config other than the one the fixture was created with.
     pub fn tools_from(mut self, config: &crate::agent::agent_config::AgentConfig) -> Self {
-        self.tool_set = Self::build_tool_set(config, &self.runtime, &self.tool_config);
+        self.tool_set =
+            Self::build_tool_set(config, &self.runtime, &self.session_id, &self.tool_config);
         self
     }
 }
