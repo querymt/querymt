@@ -12,7 +12,9 @@ use super::agents::modal_scrim;
 use super::kit::ButtonExt as _;
 use super::{QmtApp, kit};
 use crate::session::open::SessionKey;
-use crate::store::delegates::{Assignment, DelegateState, Orphan, REASONING, Route, RouteChange};
+use crate::store::delegates::{
+    Assignment, DelegateState, Orphan, REASONING, Route, RouteChange, Routes,
+};
 use crate::store::{Model, find_model};
 use crate::theme::{Palette, palette};
 
@@ -394,10 +396,6 @@ impl QmtApp {
     }
 
     /// Notices, the persistence line and one row per delegate.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: finish-gpui-restructure"
-    )]
     fn delegate_list(
         &self,
         owner: &str,
@@ -416,60 +414,117 @@ impl QmtApp {
                 ..m.clone()
             })
             .collect();
-        let busy = state.pending.is_some() || state.loading;
-        let mut out = v_flex().gap_3();
-        if state.conflict {
-            out = out.child(
-                notice(
-                    IconName::TriangleAlert,
-                    p.warn,
-                    "Routes changed elsewhere. The latest setup is shown; review it before choosing again.",
-                    p,
-                )
-                .child(
-                    kit::flat_btn("delegate-conflict-ok", true, true, p)
-                        .child("Dismiss")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(skey) = this.session_key(cx) {
-                                this.store
-                                    .update(cx, |s, cx| s.dismiss_delegate_conflict(&skey, cx))
-                            }
-                        })),
-                ),
-            );
-        }
-        if let Some(error) = &state.error {
-            out = out.child(
-                notice(IconName::CircleAlert, p.danger, error, p).child(
-                    kit::flat_btn("delegate-retry", true, true, p)
-                        .child("Retry")
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh_delegate_routes(cx))),
-                ),
-            );
-        }
+        let rcx = RouteCtx {
+            owner,
+            state,
+            inherited,
+            models: &models,
+            busy: state.pending.is_some() || state.loading,
+        };
+        let out = v_flex()
+            .gap_3()
+            .children(Self::delegate_conflict(state, p, cx))
+            .children(Self::delegate_error(state, p, cx));
         let Some(routes) = state.routes.clone() else {
-            return out.child(empty_state(
-                if state.loading {
-                    kit::spinner("delegate-loading", 18., p.muted).into_any_element()
-                } else {
-                    kit::icon(IconName::Waypoints, 18., p.muted).into_any_element()
-                },
-                if state.loading {
-                    "Reading delegate routes"
-                } else {
-                    "Delegate routing is unavailable"
-                },
-                if state.loading {
-                    "Nothing in the session changes while this loads."
-                } else {
-                    "This agent does not expose delegate routes for this session."
-                },
+            return out.child(Self::delegate_unavailable(state, p));
+        };
+        let mut out = out.child(Self::delegate_persistence(&routes, &rcx, p, cx));
+        if !routes.editable {
+            out = out.child(notice(
+                IconName::Waypoints,
+                p.muted,
+                "This is a delegated session. Configure routing on its parent session.",
                 p,
             ));
-        };
+        }
+        if routes.assignments.is_empty() {
+            out = out.child(empty_state(
+                kit::icon(IconName::Waypoints, 18., p.muted).into_any_element(),
+                "No configurable delegates",
+                "This profile has no delegate roles for this session.",
+                p,
+            ));
+        } else {
+            out = out.child(self.delegate_rows(&rcx, &routes, p, cx));
+        }
+        if !routes.orphans.is_empty() {
+            out = out.child(Self::delegate_orphans(&rcx, &routes, p, cx));
+        }
+        out
+    }
 
-        // Saved with the session (and its revision), or for this run only.
-        let persistence = h_flex()
+    /// The notice for routes that changed elsewhere, with its dismiss button.
+    fn delegate_conflict(
+        state: &DelegateState,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !state.conflict {
+            return None;
+        }
+        Some(
+            notice(
+                IconName::TriangleAlert,
+                p.warn,
+                "Routes changed elsewhere. The latest setup is shown; review it before choosing again.",
+                p,
+            )
+            .child(
+                kit::flat_btn("delegate-conflict-ok", true, true, p)
+                    .child("Dismiss")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(skey) = this.session_key(cx) {
+                            this.store
+                                .update(cx, |s, cx| s.dismiss_delegate_conflict(&skey, cx))
+                        }
+                    })),
+            )
+        )
+    }
+
+    /// The error notice, with its retry button.
+    fn delegate_error(state: &DelegateState, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let error = state.error.as_ref()?;
+        Some(
+            notice(IconName::CircleAlert, p.danger, error, p).child(
+                kit::flat_btn("delegate-retry", true, true, p)
+                    .child("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_delegate_routes(cx))),
+            ),
+        )
+    }
+
+    /// What stands in for the list while there are no routes to show.
+    fn delegate_unavailable(state: &DelegateState, p: &Palette) -> Div {
+        empty_state(
+            if state.loading {
+                kit::spinner("delegate-loading", 18., p.muted).into_any_element()
+            } else {
+                kit::icon(IconName::Waypoints, 18., p.muted).into_any_element()
+            },
+            if state.loading {
+                "Reading delegate routes"
+            } else {
+                "Delegate routing is unavailable"
+            },
+            if state.loading {
+                "Nothing in the session changes while this loads."
+            } else {
+                "This agent does not expose delegate routes for this session."
+            },
+            p,
+        )
+    }
+
+    /// Saved with the session (and its revision), or for this run only; and the refresh button.
+    fn delegate_persistence(
+        routes: &Routes,
+        rcx: &RouteCtx<'_>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (state, busy) = (rcx.state, rcx.busy);
+        h_flex()
             .gap_2()
             .child(
                 h_flex()
@@ -509,172 +564,171 @@ impl QmtApp {
                     .when(!busy, |el| {
                         el.on_click(cx.listener(|this, _, _, cx| this.refresh_delegate_routes(cx)))
                     }),
-            );
-        out = out.child(persistence);
-        if !routes.editable {
-            out = out.child(notice(
-                IconName::Waypoints,
-                p.muted,
-                "This is a delegated session. Configure routing on its parent session.",
-                p,
-            ));
-        }
+            )
+    }
 
-        if routes.assignments.is_empty() {
-            out = out.child(empty_state(
-                kit::icon(IconName::Waypoints, 18., p.muted).into_any_element(),
-                "No configurable delegates",
-                "This profile has no delegate roles for this session.",
-                p,
-            ));
-        } else {
-            let enabled = routes.editable && !busy;
-            let (_, hover) = kit::subtle(p);
-            let rows: Vec<AnyElement> = routes
-                .assignments
-                .iter()
-                .enumerate()
-                .map(|(ix, a)| {
-                    let agent = a.agent_id.clone();
-                    let pending = state.pending.as_deref() == Some(a.agent_id.as_str());
-                    let model = a
-                        .route
-                        .as_ref()
-                        .and_then(|r| models.iter().find(|m| m.key() == r.key()));
-                    let unavailable = a.route.is_some() && model.is_none();
-                    // The peer's name from the catalog, else the mesh's.
-                    let peer =
-                        model.and_then(|m| m.node.clone()).or_else(|| {
-                            let node = a.route.as_ref()?.node_id.as_deref()?;
-                            Some(store.runtime(owner).map_or_else(
-                                || crate::util::short_peer(node),
-                                |rt| rt.peer_name(node),
-                            ))
-                        });
-                    kit::card_row(ix == 0, p)
-                        .id(kit::keyed("delegate-row", a.agent_id.clone()))
-                        .when(enabled, |el| {
-                            el.cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.pick_delegate(Some(agent.clone()), window, cx)
-                                }))
-                        })
-                        .child(kit::identicon(&a.agent_id, 30.))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_semibold()
-                                                .truncate()
-                                                .child(a.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_family(kit::mono_family(cx))
-                                                .text_color(p.dim)
-                                                .child(a.agent_id.clone()),
-                                        ),
-                                )
-                                .child(div().text_xs().text_color(p.muted).truncate().child(
-                                    if a.description.is_empty() {
-                                        "Profile delegate".to_string()
-                                    } else {
-                                        a.description.clone()
-                                    },
-                                )),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_none()
-                                .max_w(px(220.))
-                                .items_end()
-                                .gap_0p5()
-                                .text_xs()
-                                .child(if pending {
-                                    h_flex()
-                                        .gap_1p5()
-                                        .text_color(p.muted)
-                                        .child(kit::spinner(
-                                            kit::keyed("delegate-row-spin", a.agent_id.clone()),
-                                            12.,
-                                            p.muted,
-                                        ))
-                                        .child("Updating…")
-                                } else {
-                                    h_flex()
-                                        .gap_1p5()
-                                        .min_w_0()
-                                        // A model served by a mesh peer: an icon
-                                        // before its name, the peer on hover.
-                                        .children(peer.map(|node| {
-                                            div()
-                                                .id(kit::keyed("delegate-node", a.agent_id.clone()))
-                                                .flex_none()
-                                                .child(kit::icon(IconName::Network, 12., p.muted))
-                                                .tooltip(move |window, cx| {
-                                                    kit::wrap_tip(format!("Runs on {node}"))
-                                                        .build(window, cx)
-                                                })
-                                        }))
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_medium()
-                                                .truncate()
-                                                .text_color(if unavailable {
-                                                    p.warn
-                                                } else {
-                                                    p.text
-                                                })
-                                                .child(route_label(a.route.as_ref(), &models)),
-                                        )
-                                        .when(a.route.is_some(), |el| {
-                                            el.child(kit::chip("Override", p))
-                                        })
-                                })
-                                .when(routes.reasoning_supported && !pending, |el| {
-                                    el.child(
-                                        h_flex()
-                                            .gap_1()
-                                            .text_color(p.dim)
-                                            .child(kit::icon(IconName::Brain, 11., p.dim))
-                                            .child(reasoning_text(
-                                                a.reasoning.as_deref(),
-                                                inherited,
-                                            )),
-                                    )
-                                }),
-                        )
-                        .into_any_element()
-                })
-                .collect();
-            out = out.child(
-                div()
-                    .id("delegate-list")
-                    .max_h(px(380.))
-                    .overflow_y_scroll()
-                    // The dialog's surface, not the page, is behind the card.
-                    .child(
-                        kit::card(p)
-                            .children(rows)
-                            .child(kit::corner_mask(12., p.surface)),
-                    ),
-            );
-        }
+    /// The scrolling card with one row per delegate.
+    fn delegate_rows(
+        &self,
+        rcx: &RouteCtx<'_>,
+        routes: &Routes,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let rows: Vec<AnyElement> = routes
+            .assignments
+            .iter()
+            .enumerate()
+            .map(|(ix, a)| self.delegate_row(ix, a, rcx, routes, p, cx))
+            .collect();
+        div()
+            .id("delegate-list")
+            .max_h(px(380.))
+            .overflow_y_scroll()
+            // The dialog's surface, not the page, is behind the card.
+            .child(
+                kit::card(p)
+                    .children(rows)
+                    .child(kit::corner_mask(12., p.surface)),
+            )
+    }
 
-        if !routes.orphans.is_empty() {
-            let enabled = routes.editable && !busy;
-            out = out.child(
+    /// One delegate: its name, its route and, where supported, its reasoning.
+    fn delegate_row(
+        &self,
+        ix: usize,
+        a: &Assignment,
+        rcx: &RouteCtx<'_>,
+        routes: &Routes,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = self.store.read(cx);
+        let (owner, state, inherited, models) = (rcx.owner, rcx.state, rcx.inherited, rcx.models);
+        let enabled = routes.editable && !rcx.busy;
+        let (_, hover) = kit::subtle(p);
+        let agent = a.agent_id.clone();
+        let pending = state.pending.as_deref() == Some(a.agent_id.as_str());
+        let model = a
+            .route
+            .as_ref()
+            .and_then(|r| models.iter().find(|m| m.key() == r.key()));
+        let unavailable = a.route.is_some() && model.is_none();
+        // The peer's name from the catalog, else the mesh's.
+        let peer = model.and_then(|m| m.node.clone()).or_else(|| {
+            let node = a.route.as_ref()?.node_id.as_deref()?;
+            Some(
+                store
+                    .runtime(owner)
+                    .map_or_else(|| crate::util::short_peer(node), |rt| rt.peer_name(node)),
+            )
+        });
+        kit::card_row(ix == 0, p)
+            .id(kit::keyed("delegate-row", a.agent_id.clone()))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick_delegate(Some(agent.clone()), window, cx)
+                    }))
+            })
+            .child(kit::identicon(&a.agent_id, 30.))
+            .child(
                 v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .truncate()
+                                    .child(a.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(kit::mono_family(cx))
+                                    .text_color(p.dim)
+                                    .child(a.agent_id.clone()),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(p.muted).truncate().child(
+                        if a.description.is_empty() {
+                            "Profile delegate".to_string()
+                        } else {
+                            a.description.clone()
+                        },
+                    )),
+            )
+            .child(
+                v_flex()
+                    .flex_none()
+                    .max_w(px(220.))
+                    .items_end()
+                    .gap_0p5()
+                    .text_xs()
+                    .child(if pending {
+                        h_flex()
+                            .gap_1p5()
+                            .text_color(p.muted)
+                            .child(kit::spinner(
+                                kit::keyed("delegate-row-spin", a.agent_id.clone()),
+                                12.,
+                                p.muted,
+                            ))
+                            .child("Updating…")
+                    } else {
+                        h_flex()
+                            .gap_1p5()
+                            .min_w_0()
+                            // A model served by a mesh peer: an icon
+                            // before its name, the peer on hover.
+                            .children(peer.map(|node| {
+                                div()
+                                    .id(kit::keyed("delegate-node", a.agent_id.clone()))
+                                    .flex_none()
+                                    .child(kit::icon(IconName::Network, 12., p.muted))
+                                    .tooltip(move |window, cx| {
+                                        kit::wrap_tip(format!("Runs on {node}")).build(window, cx)
+                                    })
+                            }))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .truncate()
+                                    .text_color(if unavailable { p.warn } else { p.text })
+                                    .child(route_label(a.route.as_ref(), models)),
+                            )
+                            .when(a.route.is_some(), |el| el.child(kit::chip("Override", p)))
+                    })
+                    .when(routes.reasoning_supported && !pending, |el| {
+                        el.child(
+                            h_flex()
+                                .gap_1()
+                                .text_color(p.dim)
+                                .child(kit::icon(IconName::Brain, 11., p.dim))
+                                .child(reasoning_text(a.reasoning.as_deref(), inherited)),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// Saved routes for delegates the profile no longer has.
+    fn delegate_orphans(
+        rcx: &RouteCtx<'_>,
+        routes: &Routes,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (state, inherited, models) = (rcx.state, rcx.inherited, rcx.models);
+        let enabled = routes.editable && !rcx.busy;
+        v_flex()
                     .gap_1p5()
                     .child(div().text_sm().font_semibold().child("Removed delegates"))
                     .child(div().text_xs().text_color(p.muted).child(
@@ -693,7 +747,7 @@ impl QmtApp {
                                     o.reasoning.as_deref(),
                                     routes.reasoning_supported,
                                     inherited,
-                                    &models,
+                                    models,
                                 ),
                             ))
                             .child(if pending {
@@ -707,10 +761,7 @@ impl QmtApp {
                                     this.pick_delegate(Some(agent.clone()), window, cx)
                                 }))
                             })
-                    })),
-            );
-        }
-        out
+                    }))
     }
 
     /// One delegate: unavailable-route notice, the model rows and reasoning.
@@ -844,6 +895,16 @@ impl QmtApp {
 enum Picking {
     Delegate(Assignment),
     Orphan(Orphan),
+}
+
+/// What the delegate regions of the dialog read, besides the routes themselves.
+struct RouteCtx<'a> {
+    owner: &'a str,
+    state: &'a DelegateState,
+    inherited: Option<&'a str>,
+    models: &'a [Model],
+    /// A change or a read is in flight, so rows are not clickable.
+    busy: bool,
 }
 
 fn route_label(route: Option<&Route>, models: &[crate::store::Model]) -> String {
