@@ -4,18 +4,18 @@
 //! dialog holds no state of its own beyond the text field.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::h_flex;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use self::cards::JoinView;
 use super::agents::modal_scrim;
-use super::mesh::{expires_label, findable_button};
 use super::{Page, QmtApp, kit};
-use crate::store::mesh_join::{JoinFailure, JoinStage, Preview};
+use crate::store::mesh_join::{JoinFailure, JoinStage};
 use crate::theme::{Palette, palette};
-use crate::util::short_peer;
+
+mod cards;
 
 /// Typing or pasting in the field feeds the store's flow; Enter joins.
 pub(super) fn subscribe(
@@ -161,10 +161,6 @@ impl QmtApp {
         cx.notify();
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: finish-gpui-restructure"
-    )]
     pub(super) fn render_join_dialog(
         &mut self,
         radii: Corners<Pixels>,
@@ -173,7 +169,7 @@ impl QmtApp {
     ) -> Option<AnyElement> {
         // The field follows the flow (a link that arrived from elsewhere).
         // Setting it needs `&mut App`, so it happens before the flow is
-        // borrowed for the rest of the dialog.
+        // read for the rest of the dialog.
         let flow = self.store.read(cx).join_flow()?;
         if self.mesh.join_seen != flow.text {
             self.mesh.join_seen.clone_from(&flow.text);
@@ -184,395 +180,17 @@ impl QmtApp {
         }
 
         let p = *palette(cx);
-        let store = self.store.read(cx);
-        let flow = store.join_flow()?;
-        let (agent, text) = (flow.agent.as_str(), flow.text.as_str());
-        let (preview, stage) = (&flow.preview, &flow.stage);
-        let inviter_name = flow.inviter_name();
-        let restarted = flow.restarted;
-        let pending_link = flow.pending_link.as_deref();
-        let can_join = flow.can_join();
-        let agent_name = store.config(agent).map_or("the agent", |c| c.name.as_str());
-        let rt = store.runtime(agent);
-        let mesh_on = rt.is_some_and(|rt| rt.feature("mesh"));
-        // Only the bundled agent restarts with mesh from here (never in the
-        // browser, which starts no processes).
-        #[cfg(not(target_family = "wasm"))]
-        let can_restart = store.mesh_switch_state(agent) == Some(false);
-        #[cfg(target_family = "wasm")]
-        let can_restart = false;
-        let hostname = rt
-            .and_then(|rt| rt.mesh_state.mesh.as_ref())
-            .and_then(|m| m.hostname.as_deref());
-        #[cfg(not(target_family = "wasm"))]
-        // Only this flow's own restart: another agent's failed restart is not
-        // this join's business.
-        let restart_failure = store
-            .mesh_restart()
-            .filter(|(restart, _)| restart.agent == agent && *stage == JoinStage::Restarting)
-            .and_then(|(_, failure)| failure);
-        #[cfg(target_family = "wasm")]
-        let restart_failure: Option<&str> = None;
-
+        let v = JoinView::read(self.store.read(cx))?;
         let card = self.modal_card(&p).w(px(500.));
-        let card = match stage {
-            JoinStage::ConfirmRestart { sessions } => card
-                .child(
-                    div()
-                        .text_lg()
-                        .font_semibold()
-                        .child(format!("Restart {agent_name} to join?")),
-                )
-                .child(div().text_sm().text_color(p.muted).child(format!(
-                    "Mesh is off, so {agent_name} restarts with it on first. {sessions} open \
-                     session{} reconnect{} when it is back. A turn running now is interrupted.",
-                    if *sessions == 1 { "" } else { "s" },
-                    if *sessions == 1 { "s" } else { "" },
-                )))
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(kit::button("join-restart-cancel").label("Cancel").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.store.update(cx, |s, cx| s.cancel_join_restart(cx));
-                            }),
-                        ))
-                        .child(findable_button(
-                            "join-restart-ok-target",
-                            kit::button("join-restart-ok")
-                                .primary()
-                                .label("Restart and join")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.store.update(cx, |s, cx| s.confirm_join_restart(cx));
-                                })),
-                        )),
-                ),
+        let card = match &v.stage {
+            JoinStage::ConfirmRestart { sessions } => {
+                cards::confirm_restart_card(card, &v, *sessions, &p, cx)
+            }
             JoinStage::Restarting | JoinStage::Connecting | JoinStage::Joined(_) => {
-                let joined = matches!(stage, JoinStage::Joined(_));
-                let restarting = matches!(stage, JoinStage::Restarting);
-                let mut steps = v_flex().gap_1().py_1();
-                if restarted || restarting {
-                    steps = steps.child(step_row(
-                        "join-step-mesh",
-                        "Turning mesh on…".into(),
-                        if restarting {
-                            if restart_failure.is_some() {
-                                Step::Todo
-                            } else {
-                                Step::Active
-                            }
-                        } else {
-                            Step::Done
-                        },
-                        &p,
-                    ));
-                }
-                steps = steps.child(step_row(
-                    "join-step-connect",
-                    format!("Connecting to {inviter_name}…"),
-                    if joined {
-                        Step::Done
-                    } else if restarting {
-                        Step::Todo
-                    } else {
-                        Step::Active
-                    },
-                    &p,
-                ));
-                steps = steps.child(step_row(
-                    "join-step-done",
-                    if joined {
-                        format!("Joined {inviter_name}")
-                    } else {
-                        "Joined".into()
-                    },
-                    if joined { Step::Done } else { Step::Todo },
-                    &p,
-                ));
-                let title = match stage {
-                    JoinStage::Joined(j) if j.already_joined => {
-                        format!("Already in {inviter_name}")
-                    }
-                    JoinStage::Joined(_) => format!("Joined {inviter_name}"),
-                    _ => "Joining…".to_string(),
-                };
-                let card = card
-                    .child(div().text_lg().font_semibold().child(title))
-                    .child(steps);
-                // `Start without mesh` after a restart that failed (native only:
-                // the browser restarts nothing).
-                #[cfg(not(target_family = "wasm"))]
-                let undo = Some({
-                    let agent = agent.to_owned();
-                    kit::button("join-restart-undo")
-                        .label("Start without mesh")
-                        .debug_selector(|| "join-restart-undo".into())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.close_join_dialog(cx);
-                            this.store
-                                .update(cx, |s, cx| s.set_mesh_enabled(&agent, false, cx));
-                        }))
-                });
-                #[cfg(target_family = "wasm")]
-                let undo: Option<Div> = None;
-                if let Some(reason) = restart_failure {
-                    card.child(
-                        div()
-                            .text_sm()
-                            .text_color(p.danger)
-                            .child(format!("{agent_name} did not start again: {reason}")),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(cancel_button(cx))
-                            .children(undo)
-                            .child(
-                                kit::button("join-retry")
-                                    .primary()
-                                    .label("Try again")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.store.update(cx, |s, cx| s.retry_join(cx));
-                                    })),
-                            ),
-                    )
-                } else if joined {
-                    card.child(
-                        div().text_sm().text_color(p.muted).child(
-                            "Its machines now appear on this page. Choose what happens next.",
-                        ),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(findable_button(
-                                "join-next-access-target",
-                                kit::button("join-next-access")
-                                    .debug_selector(|| "join-next-access".into())
-                                    .label("Choose what they can use")
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.join_next(false, cx)),
-                                    ),
-                            ))
-                            .child(findable_button(
-                                "join-next-sessions-target",
-                                kit::button("join-next-sessions")
-                                    .debug_selector(|| "join-next-sessions".into())
-                                    .primary()
-                                    .label("Show their sessions")
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.join_next(true, cx)),
-                                    ),
-                            )),
-                    )
-                } else {
-                    card
-                }
+                cards::progress_card(card, &v, &p, cx)
             }
             JoinStage::Editing | JoinStage::Failed(_) => {
-                let failure = match stage {
-                    JoinStage::Failed(f) => Some(f),
-                    _ => None,
-                };
-                let preview_view = match preview {
-                    Preview::Idle => None,
-                    Preview::Checking => Some(
-                        h_flex()
-                            .gap_2()
-                            .text_sm()
-                            .text_color(p.muted)
-                            .child(kit::spinner("join-checking", 13., p.muted))
-                            .child("Checking the invite…")
-                            .into_any_element(),
-                    ),
-                    Preview::Blind => Some(
-                        div()
-                            .text_sm()
-                            .text_color(p.muted)
-                            .child("This looks like an invite. Details show once you join.")
-                            .into_any_element(),
-                    ),
-                    Preview::Rejected(reason) => Some(
-                        h_flex()
-                            .gap_2()
-                            .text_sm()
-                            .text_color(p.warn)
-                            .child(kit::icon(IconName::TriangleAlert, 14., p.warn))
-                            .child(reason.clone())
-                            .into_any_element(),
-                    ),
-                    Preview::Ready(info) => {
-                        let (_, surface) = kit::subtle(&p);
-                        let name = info
-                            .mesh_name
-                            .as_deref()
-                            .filter(|n| !n.is_empty())
-                            .unwrap_or("A QueryMT mesh")
-                            .to_owned();
-                        let left = expires_label(info.expires_at);
-                        let note = if info.expired {
-                            Some((
-                                p.danger,
-                                format!(
-                                    "This invite expired. Ask {} for a new one.",
-                                    short_peer(&info.inviter)
-                                ),
-                            ))
-                        } else if info.already_joined {
-                            Some((p.muted, "This machine is already in that mesh.".to_string()))
-                        } else {
-                            hostname.map(|h| {
-                                (p.muted, format!("Members will see this machine as {h}."))
-                            })
-                        };
-                        Some(
-                            v_flex()
-                                .debug_selector(|| "join-preview".into())
-                                .gap_2()
-                                .p_3()
-                                .rounded(px(10.))
-                                .bg(surface)
-                                .child(
-                                    h_flex()
-                                        .gap_3()
-                                        .child(kit::icon_tile(IconName::Network, true, &p))
-                                        .child(
-                                            v_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(div().font_semibold().child(name))
-                                                .child(div().text_xs().text_color(p.muted).child(
-                                                    format!(
-                                                        "Invited by {} · {}",
-                                                        short_peer(&info.inviter),
-                                                        if info.expired {
-                                                            "expired".to_string()
-                                                        } else {
-                                                            left
-                                                        }
-                                                    ),
-                                                )),
-                                        ),
-                                )
-                                .children(note.map(|(color, text)| {
-                                    div().text_xs().text_color(color).child(text)
-                                }))
-                                .into_any_element(),
-                        )
-                    }
-                };
-                let already = matches!(preview, Preview::Ready(i) if i.already_joined);
-                let retry = failure.is_some_and(JoinFailure::retryable);
-                let join_label = if failure.is_some() && retry {
-                    "Try again"
-                } else {
-                    "Join"
-                };
-                card.child(
-                    v_flex()
-                        .child(div().text_lg().font_semibold().child("Join a mesh"))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(p.muted)
-                                .child("Paste the invite link someone sent you."),
-                        ),
-                )
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(div().text_sm().font_medium().child("Invite link"))
-                        .child(Input::new(&self.mesh.join_input)),
-                )
-                .children(preview_view)
-                .children(pending_link.map(|new| {
-                    let (_, surface) = kit::subtle(&p);
-                    let mono = kit::mono_family(cx);
-                    let shown = |label: &'static str, text: String| {
-                        v_flex().gap_0p5().child(div().text_xs().text_color(p.muted).child(label)).child(
-                            div()
-                                .text_xs()
-                                .font_family(mono.clone())
-                                .truncate()
-                                .child(text),
-                        )
-                    };
-                    v_flex()
-                        .gap_2()
-                        .p_3()
-                        .rounded(px(10.))
-                        .bg(surface)
-                        .debug_selector(|| "join-pending-link".into())
-                        .child(div().text_sm().font_medium().child("Another invite link arrived"))
-                        .child(shown("In the field", text.to_owned()))
-                        .child(shown("New", new.to_owned()))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(kit::button("join-keep-link").label("Keep current").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.store.update(cx, |s, cx| s.keep_current_link(cx));
-                                    }),
-                                ))
-                                .child(kit::button("join-use-new-link").label("Use the new link").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.store.update(cx, |s, cx| s.use_pending_link(cx));
-                                    }),
-                                )),
-                        )
-                }))
-                .children(failure.map(|f| {
-                    h_flex()
-                        .gap_2()
-                        .items_start()
-                        .text_sm()
-                        .text_color(p.danger)
-                        .debug_selector(|| "join-failure".into())
-                        .child(kit::icon(IconName::CircleAlert, 15., p.danger))
-                        .child(div().flex_1().min_w_0().child(failure_text(f, &inviter_name)))
-                }))
-                .when(!mesh_on && !already, |el| {
-                    el.child(div().text_xs().text_color(p.dim).child(if can_restart {
-                        format!(
-                            "Mesh is off on this machine. Joining turns it on and restarts {agent_name}."
-                        )
-                    } else {
-                        format!("Mesh is off on {agent_name}. Turn it on where it runs, then join.")
-                    }))
-                })
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(cancel_button(cx))
-                        .child(if already {
-                            findable_button(
-                                "join-show-mesh-target",
-                                kit::button("join-show-mesh")
-                                    .primary()
-                                    .label("Show mesh")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_join_dialog(cx);
-                                        this.go(Page::Mesh, cx);
-                                    })),
-                            )
-                        } else {
-                            findable_button(
-                                "join-submit-target",
-                                kit::button("join-submit")
-                                    .debug_selector(|| "join-submit".into())
-                                    .primary()
-                                    .label(join_label)
-                                    .disabled(!can_join)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.store.update(cx, |s, cx| s.start_join(cx));
-                                    })),
-                            )
-                        }),
-                )
+                cards::editing_card(card, &v, &self.mesh.join_input, &p, cx)
             }
         };
         Some(self.centered(modal_scrim("scrim-join", radii, &p), card, cx))
