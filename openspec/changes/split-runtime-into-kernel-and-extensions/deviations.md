@@ -1521,9 +1521,17 @@
 - Ref: tasks.md 8.3 step (a) (DEV-100 point 5, DEV-91 point 8); commits after `5babf99f8`.
 - Planned: kernel -> delegation is 0 by routes of DEV-100 point 5; tests keep names and assertions.
 - Implemented: `TestAgent::new` no longer lists the members factory; `querymt/agents/*` and their two notifications are installed by `DelegationMembers`, not by an always-present kernel `Roster` extension (EXTRACTED row added). Tests moved, names and assertions unchanged, setup only: from `tool_calls.rs` (3), `execution_tests.rs` (2, with a copy of `TestHarness`), `ext_methods.rs` (2, built with `TestAgent::with_extensions`), `elicitation.rs` (2), `acp/shared.rs` (2), the test module of `execution/wait.rs` (whole), into `delegation/*_tests.rs`; `dotagents/target_registry_tests.rs` to `crates/agent/tests/it` (it builds a dotagents manifest); `dotagents::{merge_protocol_targets, DotagentsTargetMerge, protocol_layer_collision}` re-exports dropped (no user; CHANGELOG BREAKING in step (d)). The tests of `delegation/core.rs` use `session_is_busy` where they read `session_holds.is_held` (the assertion is the weaker-or-equal "not busy").
-- Open: four `querymt-agent` tests fail because their `HandleFixture` builds a handle with `local_handle*`, which no longer lists the roster methods: `runtime_tests::handle::roster_ext::{runtime_changes_are_gone_after_restart, unknown_profile_is_rejected, adding_a_member_to_one_profile_leaves_another_unchanged}` and `runtime_tests::handle::capabilities::test_querymt_capabilities_lists_control_surface`. Fix for the next coder: list `members_factory(test_roster_on(..))` in the fixture through `local_handle_with_extensions` (as hooks tests list their factory).
+- Fixed (step 1 of round 2): `HandleFixture` and the two handles of `capabilities.rs` are built by `handle_with_roster` (in `runtime_tests/handle/mod.rs`), which lists a members factory over `test_roster_on(registry, storage)` through `querymt_agent::local_handle_with_extensions`. Setup only; assertions and names unchanged. One new test-support item, `delegation::members::members_factory_without_root_roster`: the roster test `adding_a_member_to_one_profile_leaves_another_unchanged` asserts `roster_of(&f.handle).is_none()` (the root has no roster), which `members_factory` would falsify by publishing the `RosterSlot`; the new factory serves the methods and leaves the slot empty. The four tests pass.
+- Production search (user decision E): `querymt_agent::local_handle*` has only test and bench callers (`schedule_mesh.rs`, `benches/*`, `runtime_tests`). Production roots are built by `AgentBuilder::build` -> `delegation::build_root` (`root.rs:197` installs `DelegationMembers::of`); the other production `from_config_with` sites are `derive_member.rs:88` (members, never an ACP endpoint) and the mesh/hooks extensions (doc only). No production path lost `querymt/agents/*`.
 - Contradicts a requirement or design decision: no
-- Status: open
+- Status: accepted (user decision E)
+
+## DEV-107: `parse_tool_specs` placement and `session_is_busy` in `delegation/core.rs`
+- Ref: tasks.md 8.3 step (a), commit `5babf99f8` and `29d82df5f`.
+- Planned: kernel -> delegation is 0 by routes of DEV-100 point 5.
+- Implemented: `parse_tool_specs` moved to `config/tools.rs` (kernel, no delegation reader left); the tests of `delegation/core.rs` read `session_is_busy` where they read `session_holds.is_held`.
+- Contradicts a requirement or design decision: no
+- Status: accepted
 
 ## DEV-200: The replay fixture's scripted session is a fixed event script, not a mock-provider run
 - Ref: tasks.md 9.1, design D11 ("recorded from a scripted session")

@@ -92,6 +92,21 @@ impl StorageBackend for TestStorageBackend {
     }
 }
 
+/// A handle composed like `crate::local_handle_with_schedules`, with the
+/// members extension (`querymt/agents/*`) listed in front, the way the
+/// builder lists it: `local_handle*` alone does not serve the roster methods.
+fn handle_with_roster(
+    config: Arc<AgentConfig>,
+    registry: Arc<querymt::plugin::host::PluginRegistry>,
+    storage: Arc<dyn StorageBackend>,
+) -> (LocalAgentHandle, Arc<crate::Schedules>) {
+    let roster = querymt_agent_runtime::delegation::roster::test_roster_on(registry, storage);
+    let first = vec![querymt_agent_runtime::delegation::members::members_factory_without_root_roster(
+        roster,
+    )];
+    crate::local_handle_with_extensions(config, first)
+}
+
 impl HandleFixture {
     async fn new() -> Self {
         Self::with_list_sessions(vec![]).await
@@ -114,15 +129,16 @@ impl HandleFixture {
                 .expect("create event store"),
         );
 
+        let registry = Arc::new(plugin_registry);
         let builder = AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
+            registry.clone(),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly);
 
         let config = Arc::new(builder.build());
-        let (handle, schedules) = crate::local_handle_with_schedules(config);
+        let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
         Self {
             handle,
             schedules,
@@ -239,8 +255,9 @@ impl HandleFixture {
                 .expect("seed listed session");
         }
 
+        let registry = Arc::new(plugin_registry);
         let builder = AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
+            registry.clone(),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         )
@@ -248,7 +265,7 @@ impl HandleFixture {
 
         let config = Arc::new(builder.build());
 
-        let (handle, schedules) = crate::local_handle_with_schedules(config);
+        let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
         Self {
             handle,
             schedules,
@@ -494,13 +511,14 @@ impl RealStorageHandleFixture {
         );
 
         let mut initial_config = LLMParams::new().provider("mock").model("mock-model");
+        let registry = Arc::new(plugin_registry);
         initial_config.reasoning_effort = reasoning_effort;
         let builder =
-            AgentConfigBuilder::new(Arc::new(plugin_registry), storage.clone(), initial_config)
+            AgentConfigBuilder::new(registry.clone(), storage.clone(), initial_config)
                 .with_tool_policy(ToolPolicy::ProviderOnly);
 
         let config = Arc::new(builder.build());
-        let (handle, schedules) = crate::local_handle_with_schedules(config);
+        let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
         Self {
             handle,
             schedules,

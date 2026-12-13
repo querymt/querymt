@@ -151,9 +151,23 @@ impl DelegationMembers {
         roster: Arc<AgentRoster>,
         overrides: DelegateModelOverrideStore,
     ) -> Self {
-        env.state.get_or_init(|| RosterSlot {
-            roster: roster.clone(),
-        });
+        Self::with_slot(env, roster, overrides, true)
+    }
+
+    /// `publish_slot` false leaves `roster_of` empty for the runtime: the
+    /// extension then serves the roster methods for profile-addressed
+    /// requests only (fixtures of a root that has no roster of its own).
+    fn with_slot(
+        env: &ExtensionEnv,
+        roster: Arc<AgentRoster>,
+        overrides: DelegateModelOverrideStore,
+        publish_slot: bool,
+    ) -> Self {
+        if publish_slot {
+            env.state.get_or_init(|| RosterSlot {
+                roster: roster.clone(),
+            });
+        }
         let members = Arc::new(RosterMembers { roster, overrides });
         Self {
             host: Arc::new(MemberSessionHost {
@@ -170,6 +184,23 @@ impl DelegationMembers {
 #[cfg(any(test, feature = "test-support"))]
 pub fn members_factory(roster: Arc<AgentRoster>) -> crate::extension::ExtensionFactory {
     members_factory_with(roster, DelegateModelOverrideStore::default())
+}
+
+/// [`members_factory`] for a root that has no roster of its own: the runtime
+/// answers `roster_of` with `None` and serves `querymt/agents/*` for the
+/// requests that name a profile.
+#[cfg(any(test, feature = "test-support"))]
+pub fn members_factory_without_root_roster(
+    roster: Arc<AgentRoster>,
+) -> crate::extension::ExtensionFactory {
+    Box::new(move |env| {
+        Arc::new(DelegationMembers::with_slot(
+            env,
+            roster.clone(),
+            DelegateModelOverrideStore::default(),
+            false,
+        ))
+    })
 }
 
 /// [`members_factory`] over an override store the fixture shares with its

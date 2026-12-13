@@ -239,10 +239,11 @@ async fn capabilities_report_lifecycle_unsupported_without_a_view_store() {
             .expect("test storage"),
     );
     let backend = Arc::new(NoViewStoreBackend { storage });
+    let registry = Arc::new(plugin_registry);
     let config = Arc::new(
         AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
-            backend,
+            registry.clone(),
+            backend.clone(),
             querymt::LLMParams::new()
                 .provider("mock")
                 .model("mock-model"),
@@ -250,7 +251,7 @@ async fn capabilities_report_lifecycle_unsupported_without_a_view_store() {
         .with_tool_policy(ToolPolicy::ProviderOnly)
         .build(),
     );
-    let handle = crate::local_handle(config);
+    let handle = handle_with_roster(config, registry, backend).0;
     let result = ext_method_json(&handle, "querymt/capabilities", serde_json::json!({})).await;
 
     assert_eq!(result["features"]["session_lifecycle"], false);
@@ -311,10 +312,11 @@ async fn unsupported_session_store_handle() -> LocalAgentHandle {
         session_store: Arc::new(MockSessionStore::new()),
         event_storage,
     });
+    let registry = Arc::new(plugin_registry);
     let config = Arc::new(
         AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
-            backend,
+            registry.clone(),
+            backend.clone(),
             querymt::LLMParams::new()
                 .provider("mock")
                 .model("mock-model"),
@@ -322,7 +324,7 @@ async fn unsupported_session_store_handle() -> LocalAgentHandle {
         .with_tool_policy(ToolPolicy::ProviderOnly)
         .build(),
     );
-    crate::local_handle(config)
+    handle_with_roster(config, registry, backend).0
 }
 
 #[tokio::test]
