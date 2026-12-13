@@ -468,6 +468,42 @@ anything inside a macro call) it puts the visibility at the definition rustc nam
 finishes with `cargo clippy --fix` for unused imports and `cargo fmt`. Review the plan
 first: `move` reads the newest indexes, which must match the sources.
 
+**Regrouping fields.** `regroup` splits the state of one struct into sub-structs, one per
+page or region that owns it (`QmtApp` and `SessionPane`, the `finish-gpui-restructure`
+change). Index the tree first (host and wasm, as above), write a groups file, then run it:
+
+```toml
+owner = "ui/QmtApp#"          # descriptor of the struct (see `report`)
+file = "src/ui/mod.rs"        # the file that defines it
+
+[[group]]
+name = "AgentsUi"             # the new struct
+field = "agents"              # the owner's field that holds it
+doc = "State of the Agents page and its dialog."
+fields = ["dialog", "details", "confirm_delete", "d_name"]
+rename = { d_name = "name" }  # optional: old field name -> name inside the group
+```
+
+```bash
+cargo run --manifest-path $T -- regroup --groups plan/agents-groups.toml
+```
+
+It prefixes every field access that the newest host and wasm indexes resolve to a moved
+field (`self.d_name` becomes `self.agents.name`, `self.dialog` becomes `self.agents.dialog`),
+including accesses inside macro bodies and `#[cfg(wasm)]` code, then rewrites the struct: the
+group struct is defined before the owner, and the owner keeps one field where the first
+moved field was. A moved field takes its doc comments and attributes with it (`#[cfg(..)]`
+included), so a native-only field stays native-only inside the group. The group derives
+`Default` and the tool does not write `new`: delete the derive where a member has no
+`Default` (`Entity<InputState>`, `FocusHandle`) and write a constructor instead.
+
+The tool prints the occurrences it did not rewrite. Struct literals (`QmtApp { d_name, .. }`),
+shorthand and patterns are not field accesses to the index, so the compiler lists them: fix
+those by hand, nest the group's literal (`agents: AgentsUi { .. }` or
+`..Default::default()`), and keep the `#[cfg]` of a gated field on that field in the literal.
+Then run the gate (`cargo check` for host and wasm). Prepare each regroup against current
+`main` right before it merges, since it touches many files.
+
 Indexes land in `target/gpui-restructure/<rev>[-dirty]-<target>.scip`, each with a
 `.uses.json` next to it (the line ranges of `use` items and the spans of visibility
 qualifiers, which `check` leaves out because SCIP has no import role and a move adds imports,

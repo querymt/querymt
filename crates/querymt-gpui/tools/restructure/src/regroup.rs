@@ -34,6 +34,16 @@ pub struct Group {
     /// Doc comment line of the new struct.
     pub doc: String,
     pub fields: Vec<String>,
+    /// Old field name -> its name inside the group (`settings_tab = "tab"`).
+    #[serde(default)]
+    pub rename: BTreeMap<String, String>,
+}
+
+impl Group {
+    /// The name a member has inside the group.
+    fn member<'a>(&'a self, field: &'a str) -> &'a str {
+        self.rename.get(field).map_or(field, String::as_str)
+    }
 }
 
 impl Groups {
@@ -47,15 +57,17 @@ impl Groups {
     }
 }
 
-/// Edits for the field accesses of `indexes`: file -> offset -> text to insert.
+/// Edits for the field accesses of `indexes`: file -> offset -> (length of the
+/// name to replace, text). A plain move inserts the group's field in front of
+/// the name (length 0); a renamed member replaces the name by `group.member`.
 /// The second result lists occurrences that are not plain accesses.
 pub fn reference_edits(
     crate_dir: &Path,
     groups: &Groups,
     indexes: &[&Index],
-) -> Result<(BTreeMap<String, BTreeMap<usize, String>>, Vec<String>)> {
+) -> Result<(BTreeMap<String, BTreeMap<usize, (usize, String)>>, Vec<String>)> {
     let prefix = format!("{}", groups.owner);
-    let mut edits: BTreeMap<String, BTreeMap<usize, String>> = BTreeMap::new();
+    let mut edits: BTreeMap<String, BTreeMap<usize, (usize, String)>> = BTreeMap::new();
     let mut left: BTreeSet<String> = BTreeSet::new();
     let mut texts: BTreeMap<String, String> = BTreeMap::new();
     for index in indexes {
@@ -83,10 +95,11 @@ pub fn reference_edits(
                 let name_ok = text.get(offset..offset + field.len()) == Some(field);
                 let dotted = name_ok && text[..offset].trim_end().ends_with('.') && !text[..offset].trim_end().ends_with("..");
                 if dotted {
-                    edits
-                        .entry(doc.relative_path.clone())
-                        .or_default()
-                        .insert(offset, format!("{}.", group.field));
+                    let edit = match group.member(field) {
+                        member if member == field => (0, format!("{}.", group.field)),
+                        member => (field.len(), format!("{}.{member}", group.field)),
+                    };
+                    edits.entry(doc.relative_path.clone()).or_default().insert(offset, edit);
                 } else {
                     left.insert(format!("{}:{}:{} {field}", doc.relative_path, at.start.0 + 1, at.start.1 + 1));
                 }
@@ -203,15 +216,6 @@ pub fn fix_mutable(root: &Path, getters: &[&str], max_rounds: usize) -> Result<u
     bail!("write errors remain after {max_rounds} rounds")
 }
 
-/// Apply insertions (offset -> text), last first.
-pub fn apply(text: &str, inserts: &BTreeMap<usize, String>) -> String {
-    let mut out = text.to_string();
-    for (offset, insert) in inserts.iter().rev() {
-        out.insert_str(*offset, insert);
-    }
-    out
-}
-
 /// Rewrite the struct: the grouped fields move into one struct per group,
 /// defined before it, and the struct holds the groups.
 pub fn rewrite_struct(source: &str, groups: &Groups) -> Result<String> {
@@ -231,11 +235,20 @@ pub fn rewrite_struct(source: &str, groups: &Groups) -> Result<String> {
     let mut placed: BTreeSet<usize> = BTreeSet::new();
     let mut holders: Vec<(usize, String)> = Vec::new();
     for field in list.fields() {
-        let name = field.name().context("field name")?.text().to_string();
+        let name_node = field.name().context("field name")?;
+        let name = name_node.text().to_string();
         // (the node does not hold the comma that follows it)
-        let text = format!("{},", field.syntax().text());
+        let mut text = field.syntax().text().to_string();
         match groups.groups.iter().position(|g| g.fields.contains(&name)) {
             Some(gi) => {
+                // The node range holds the field's docs and attributes (`#[cfg(..)]`),
+                // so they move into the group with it. A renamed member changes name here.
+                let member = groups.groups[gi].member(&name);
+                if member != name {
+                    let at = name_node.syntax().text_range() - field.syntax().text_range().start();
+                    text.replace_range(usize::from(at.start())..usize::from(at.end()), member);
+                }
+                text.push(',');
                 grouped.entry(gi).or_default().push(text);
                 if placed.insert(gi) {
                     // the group sits where its first field was
@@ -244,7 +257,10 @@ pub fn rewrite_struct(source: &str, groups: &Groups) -> Result<String> {
                     remaining.push(String::new());
                 }
             }
-            None => remaining.push(text),
+            None => {
+                text.push(',');
+                remaining.push(text)
+            }
         }
     }
     for g in &groups.groups {
@@ -304,6 +320,18 @@ mod tests {
     }
 
     #[test]
+    fn a_cfg_field_keeps_its_attribute_in_the_group() {
+        let source = "pub struct Rt {\n    pub name: String,\n    /// The client.\n    #[cfg(not(target_family = \"wasm\"))]\n    pub(crate) rpc: Option<u8>,\n    #[cfg(not(target_family = \"wasm\"))]\n    #[allow(dead_code)]\n    pub(super) epoch: u64,\n}\n";
+        let out = rewrite_struct(source, &groups()).unwrap();
+        assert!(
+            out.contains("pub struct Net {\n    /// The client.\n    #[cfg(not(target_family = \"wasm\"))]\n    pub(crate) rpc: Option<u8>,\n    #[cfg(not(target_family = \"wasm\"))]\n    #[allow(dead_code)]\n    pub(super) epoch: u64,\n}"),
+            "{out}"
+        );
+        // the holder in the owner carries no attribute of its own
+        assert!(out.contains("pub struct Rt {\n    pub name: String,\n    /// The wire.\n    pub net: Net,\n}"), "{out}");
+    }
+
+    #[test]
     fn a_missing_field_is_refused() {
         let source = "pub struct Rt {\n    pub rpc: u8,\n}\n";
         assert!(rewrite_struct(source, &groups()).is_err());
@@ -320,11 +348,53 @@ mod tests {
         );
     }
 
+    fn renaming() -> Groups {
+        toml::from_str(
+            "owner = \"m/App#\"\nfile = \"src/m.rs\"\n[[group]]\nname = \"SettingsUi\"\nfield = \"settings\"\ndoc = \"Settings.\"\nfields = [\"settings_tab\", \"key_input\"]\nrename = { settings_tab = \"tab\" }\n",
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn insertions_apply_back_to_front() {
-        let mut inserts = BTreeMap::new();
-        inserts.insert(3, "net.".to_string());
-        inserts.insert(11, "net.".to_string());
-        assert_eq!(apply("rt.rpc, rt.epoch", &inserts), "rt.net.rpc, rt.net.epoch");
+    fn a_renamed_member_is_rewritten_at_every_access() {
+        use crate::scipdata::fixture::{doc, index, sym};
+        use scip::types::Occurrence;
+
+        let dir = std::env::temp_dir().join(format!("regroup-rename-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let text = "fn f(a: &App) {\n    a.settings_tab = 1;\n    let x = a.settings_tab;\n    a.key_input = 2;\n    a.other = 3;\n}\n";
+        std::fs::write(dir.join("src/m.rs"), text).unwrap();
+        let access = |desc: &str, line: i32, len: i32| {
+            let mut o = Occurrence::new();
+            o.symbol = sym(desc);
+            o.range = vec![line, 6 + if line == 2 { 8 } else { 0 }, 6 + if line == 2 { 8 } else { 0 } + len];
+            o
+        };
+        let idx = index(
+            "1",
+            vec![doc(
+                "src/m.rs",
+                vec![
+                    access("m/App#settings_tab.", 1, 12),
+                    access("m/App#settings_tab.", 2, 12),
+                    access("m/App#key_input.", 3, 9),
+                    access("m/App#other.", 4, 5),
+                ],
+            )],
+        );
+        let groups = renaming();
+        let (edits, left) = reference_edits(&dir, &groups, &[&idx, &idx]).unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        let out = apply_replacements(text, &edits["src/m.rs"]);
+        assert_eq!(
+            out,
+            "fn f(a: &App) {\n    a.settings.tab = 1;\n    let x = a.settings.tab;\n    a.settings.key_input = 2;\n    a.other = 3;\n}\n"
+        );
+
+        let source = "pub struct App {\n    /// The tab.\n    pub settings_tab: u8,\n    pub key_input: String,\n    pub other: bool,\n}\n";
+        let rewritten = rewrite_struct(source, &groups).unwrap();
+        assert!(rewritten.contains("pub struct SettingsUi {\n    /// The tab.\n    pub tab: u8,\n    pub key_input: String,\n}"), "{rewritten}");
+        assert!(!rewritten.contains("settings_tab"), "{rewritten}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

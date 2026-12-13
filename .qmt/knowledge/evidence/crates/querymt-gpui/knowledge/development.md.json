@@ -143,7 +143,7 @@
         "crates/querymt-gpui/Cargo.toml": "sha256-v1:b5afbc0f816e79cf26f6e700ab5e685755279774cbc136c8bff18fc4d23909a0",
         "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
       },
-      "text": "sha256-v1:afacd16c38721aaded5e06be040d79cd56ba76a0377e68a141e069d3147faef2"
+      "text": "sha256-v1:5e40f13d03e3c26239347f0e9ad9db7cb9f9263531598c4e34f9b100fb698c9a"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Session core\"]": {
       "dependencies": {

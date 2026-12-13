@@ -188,7 +188,7 @@ fn main() -> Result<()> {
             for (file, inserts) in &edits {
                 let path = crate_dir.join(file);
                 let text = std::fs::read_to_string(&path)?;
-                std::fs::write(&path, regroup::apply(&text, inserts))?;
+                std::fs::write(&path, regroup::apply_replacements(&text, inserts))?;
                 count += inserts.len();
             }
             let path = crate_dir.join(&groups.file);
