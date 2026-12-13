@@ -649,8 +649,7 @@ impl QmtApp {
             || self.settings.has_overlay(self.page == Page::Settings)
             || self.log_view.scope.is_some()
             || self.model_picker.read(cx).is_open()
-            || self.start.options_open
-            || self.start.select.menu.is_some()
+            || self.start.has_overlay()
             || self.pane.read(cx).options_open
             || self.confirm_undo.is_some()
             || self.fork.is_some()
