@@ -30,12 +30,20 @@ pub struct Extracted {
 
 /// One row per package that has left the kernel; task 3.11 added the scheduler.
 /// Step (d) of every extraction (group 8, tasks 6.x and 9.x) adds its row.
-pub const EXTRACTED: &[Extracted] = &[Extracted {
-    package: "querymt-agent-scheduler",
-    method_prefixes: &["querymt/schedules/"],
-    notification_prefixes: &["querymt/schedules/"],
-    flags: &["schedules", "remote_schedules"],
-}];
+pub const EXTRACTED: &[Extracted] = &[
+    Extracted {
+        package: "querymt-agent-scheduler",
+        method_prefixes: &["querymt/schedules/"],
+        notification_prefixes: &["querymt/schedules/"],
+        flags: &["schedules", "remote_schedules"],
+    },
+    Extracted {
+        package: "querymt-agent-delegation",
+        method_prefixes: &["querymt/agents/"],
+        notification_prefixes: &["querymt/agents/", "querymt/session/delegationUpdate"],
+        flags: &[],
+    },
+];
 
 fn owns(prefixes: &[&str], name: &Value) -> bool {
     name.as_str()

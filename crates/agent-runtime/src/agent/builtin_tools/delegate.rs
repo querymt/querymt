@@ -31,7 +31,7 @@ pub struct DelegateTool {
 }
 
 impl DelegateTool {
-    pub const NAME: &'static str = "delegate";
+    pub const NAME: &'static str = crate::config::DELEGATE_TOOL_NAME;
 
     pub(crate) fn new(
         roster: std::sync::Arc<crate::delegation::roster::AgentRoster>,

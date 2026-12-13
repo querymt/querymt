@@ -154,14 +154,6 @@ announced!(
     crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
 );
 announced!(
-    AgentsChanged,
-    crate::acp::shared::QMT_NOTIFICATION_AGENTS_CHANGED
-);
-announced!(
-    DelegationUpdate,
-    crate::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE
-);
-announced!(
     DelegateModelsChanged,
     crate::acp::shared::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
 );
@@ -509,50 +501,6 @@ impl Extension for Worktree {
     }
 }
 
-// ── roster ────────────────────────────────────────────────────────────────
-
-extension_value!(Roster, "roster");
-
-served!(
-    Roster,
-    AgentsList,
-    "querymt/agents/list",
-    serve_agents_list,
-    |h, req| h.handle_ext_agents_list(req)
-);
-served!(
-    Roster,
-    AgentsAdd,
-    "querymt/agents/add",
-    serve_agents_add,
-    |h, req| h.handle_ext_agents_add(req)
-);
-served!(
-    Roster,
-    AgentsRemove,
-    "querymt/agents/remove",
-    serve_agents_remove,
-    |h, req| h.handle_ext_agents_remove(req)
-);
-
-impl Extension for Roster {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        b.method::<AgentsList, _, _>(&self, serve_agents_list)
-            .when(always);
-        b.method::<AgentsAdd, _, _>(&self, serve_agents_add)
-            .when(always);
-        b.method::<AgentsRemove, _, _>(&self, serve_agents_remove)
-            .when(always);
-        let _ = b.notification::<AgentsChanged>();
-        let _ = b.notification::<DelegationUpdate>();
-        Ok(())
-    }
-}
-
 // ── profiles ──────────────────────────────────────────────────────────────
 
 /// The profile methods, and the `SessionHost` of the profile host.
@@ -773,7 +721,6 @@ impl LocalAgentHandle {
             state.auth.clone() as Arc<dyn Extension>,
             state.models.clone(),
             state.recipes.clone(),
-            Arc::new(Roster),
             Arc::new(Profiles {
                 session_host: profile_host,
             }),

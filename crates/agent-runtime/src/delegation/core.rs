@@ -4161,7 +4161,13 @@ mod tests {
                     .await
                     .expect("owner lifecycle")
                     .resolved;
-                if resolved && !fixture.delegate.session_holds.is_held(&child_id) {
+                if resolved
+                    && !fixture
+                        .delegate
+                        .session_is_busy(&child_id)
+                        .await
+                        .expect("busy")
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -4252,7 +4258,13 @@ mod tests {
                 .resolved,
             "the child made after the abort is resolved"
         );
-        assert!(!fixture.delegate.session_holds.is_held(&child_id));
+        assert!(
+            !fixture
+                .delegate
+                .session_is_busy(&child_id)
+                .await
+                .expect("busy")
+        );
     }
 
     #[tokio::test]

@@ -102,7 +102,8 @@ impl LocalAgentHandle {
                 }))
             })?;
 
-        let delegates: Vec<crate::delegation::AgentInfo> = runtime.handle().member_infos();
+        let delegates: Vec<querymt_agent_core::delegation::roster::AgentInfo> =
+            runtime.handle().member_infos();
         let mut agents = vec![serde_json::json!({
             "id": "primary",
             "name": "Session",
@@ -181,7 +182,7 @@ impl LocalAgentHandle {
             .map_err(Error::into_internal_error)?;
         let editable = binding.agent_id.is_none()
             && session.fork_origin != Some(crate::session::domain::ForkOrigin::Delegation);
-        let agents: Vec<crate::delegation::AgentInfo> = if editable {
+        let agents: Vec<querymt_agent_core::delegation::roster::AgentInfo> = if editable {
             handle.member_infos()
         } else {
             Vec::new()
@@ -197,10 +198,12 @@ impl LocalAgentHandle {
         let mut assignments = Vec::with_capacity(agents.len());
         for agent in agents {
             let route = match &state {
-                Some(state) => crate::delegation::DelegateRouteOverrides {
-                    model: state.overrides.get(agent.id.as_str()).cloned(),
-                    reasoning_effort: state.reasoning_overrides.get(agent.id.as_str()).copied(),
-                },
+                Some(state) => {
+                    querymt_agent_core::delegation::model_overrides::DelegateRouteOverrides {
+                        model: state.overrides.get(agent.id.as_str()).cloned(),
+                        reasoning_effort: state.reasoning_overrides.get(agent.id.as_str()).copied(),
+                    }
+                }
                 None => legacy_routes
                     .as_ref()
                     .and_then(|routes| routes.get(agent.id.as_str()))
@@ -239,7 +242,7 @@ impl LocalAgentHandle {
                 .map(|agent_id| {
                     (
                         agent_id.clone(),
-                        crate::delegation::DelegateRouteOverrides {
+                        querymt_agent_core::delegation::model_overrides::DelegateRouteOverrides {
                             model: state.overrides.get(&agent_id).cloned(),
                             reasoning_effort: state.reasoning_overrides.get(&agent_id).copied(),
                         },
@@ -369,13 +372,18 @@ impl LocalAgentHandle {
             ));
         }
         let orphan_route = match &before {
-            Some(state) => crate::delegation::DelegateRouteOverrides {
-                model: state.overrides.get(agent_id).cloned(),
-                reasoning_effort: state.reasoning_overrides.get(agent_id).copied(),
-            },
+            Some(state) => {
+                querymt_agent_core::delegation::model_overrides::DelegateRouteOverrides {
+                    model: state.overrides.get(agent_id).cloned(),
+                    reasoning_effort: state.reasoning_overrides.get(agent_id).copied(),
+                }
+            }
             None => match profile_handle.delegate_model_overrides() {
                 Some(overrides) => overrides.get_route(session_id, agent_id).await,
-                None => crate::delegation::DelegateRouteOverrides::default(),
+                None => {
+                    querymt_agent_core::delegation::model_overrides::DelegateRouteOverrides::default(
+                    )
+                }
             },
         };
         let stored_orphan = orphan_route.model.is_some() || orphan_route.reasoning_effort.is_some();

@@ -204,7 +204,7 @@ pub struct DelegateModelsChangedNotification {
 #[cfg(test)]
 mod tests {
     use super::{OptionalNullable, SetDelegateModelRequest};
-    use crate::delegation::DelegateReasoningEffort;
+    use querymt_agent_core::delegation::model_overrides::DelegateReasoningEffort;
 
     #[test]
     fn omitted_model_id_is_rejected() {

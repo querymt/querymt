@@ -85,7 +85,7 @@ impl LocalAgentHandle {
     /// Called by delegation (later `querymt-agent-delegation`) when a
     /// delegate takes over a workspace, and by the worktree handoff through
     /// `HandoffHost::announce_handoff`.
-    pub(crate) async fn announce_ownership_transfer(
+    pub async fn announce_ownership_transfer(
         &self,
         previous: &str,
         workspace_id: &str,

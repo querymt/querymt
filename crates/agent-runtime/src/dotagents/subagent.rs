@@ -32,7 +32,7 @@ use super::manifest::{
     DotagentsMcpServer,
 };
 use crate::config::McpServerConfig;
-use crate::delegation::AgentInfo;
+use querymt_agent_core::delegation::roster::AgentInfo;
 
 /// Fields honored in an agent's adjacent `config.json`.
 ///
@@ -159,8 +159,8 @@ pub fn plan_agent(
 }
 
 /// The roster ID of a profile. The parser rejects empty IDs, so this holds.
-fn agent_id(agent: &DotagentsAgent) -> crate::delegation::roster::AgentId {
-    crate::delegation::roster::AgentId::try_from(agent.id.as_str())
+fn agent_id(agent: &DotagentsAgent) -> querymt_agent_core::delegation::roster::AgentId {
+    querymt_agent_core::delegation::roster::AgentId::try_from(agent.id.as_str())
         .expect("the parser rejects empty agent IDs")
 }
 

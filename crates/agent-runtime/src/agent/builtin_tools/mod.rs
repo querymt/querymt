@@ -34,7 +34,7 @@ pub fn builtin_tool_names() -> Vec<String> {
         .iter()
         .position(|name| name == "delete_file")
         .unwrap_or(names.len());
-    names.insert(at, DelegateTool::NAME.to_string());
+    names.insert(at, crate::config::DELEGATE_TOOL_NAME.to_string());
     names
 }
 

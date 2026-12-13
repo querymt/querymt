@@ -3,6 +3,8 @@
 use super::root_fixtures::*;
 use crate::agent::LocalAgentHandle;
 use crate::config::ToolRef;
+use crate::delegation::DelegationHandle as _;
+use crate::delegation::RosterHandle as _;
 use crate::test_utils::MockLlmProvider;
 use std::sync::Arc;
 

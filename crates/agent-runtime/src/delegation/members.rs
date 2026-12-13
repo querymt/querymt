@@ -196,6 +196,7 @@ impl Extension for DelegationMembers {
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         b.ports().session_host(self.host.clone());
         b.ports().member_runtimes(self.members.clone());
+        crate::agent::handle::ext_roster::install_roster_methods(&self, b)?;
         // Read on every `extension_report()`, so the roster is read at
         // `initialize` time.
         let members = self.members.clone();

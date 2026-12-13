@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// `querymt/agents/add` and `querymt/agents/remove`.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct RosterChanged<'a> {
+pub(crate) struct RosterChanged<'a> {
     pub generation: RosterGeneration,
     /// The member this change added (`querymt/agents/changed` and the reply
     /// to `querymt/agents/add`).
@@ -33,7 +33,7 @@ pub(super) struct RosterChanged<'a> {
 }
 
 impl<'a> RosterChanged<'a> {
-    pub(super) fn of(change: &'a RosterChange, profile_id: Option<&'a str>) -> Self {
+    pub(crate) fn of(change: &'a RosterChange, profile_id: Option<&'a str>) -> Self {
         let id = Some(change.id.as_str());
         Self {
             generation: change.generation,
@@ -44,27 +44,41 @@ impl<'a> RosterChanged<'a> {
     }
 }
 
-impl LocalAgentHandle {
+/// Changing the roster of a root: the public face of this file for the
+/// composition root and in-process callers. Implemented for the handle, so
+/// that the delegation package, which owns the roster, adds no inherent
+/// method to a kernel type.
+#[async_trait::async_trait]
+pub trait RosterHandle {
     /// Adds a member to this root's roster and announces the change.
     ///
     /// Fails, leaving the roster unchanged and sending nothing, when
     /// delegation is disabled, the ID is blank or taken, the description is
     /// not acceptable from outside the process, `peer` is set, or the member
     /// cannot be built.
-    pub async fn add_roster_member(
-        &self,
-        spec: MemberSpec,
-    ) -> Result<RosterGeneration, RosterError> {
-        let change = self.apply_roster_add(spec)?;
-        self.after_roster_change(&change, None).await;
-        Ok(change.generation)
-    }
+    async fn add_roster_member(&self, spec: MemberSpec) -> Result<RosterGeneration, RosterError>;
 
     /// Adds a member described by an already lowered [`MemberBuildSpec`],
     /// for in-process callers such as the closure builder. Same rules and
     /// announcement as [`Self::add_roster_member`], except that nothing here
     /// came from outside the process, so no external checks apply.
-    pub async fn add_roster_spec(
+    async fn add_roster_spec(&self, spec: MemberBuildSpec)
+    -> Result<RosterGeneration, RosterError>;
+
+    /// Removes a member, whatever its origin, and announces the change. A
+    /// delegation that already holds the member keeps it and finishes.
+    async fn remove_roster_member(&self, id: &str) -> Result<RosterGeneration, RosterError>;
+}
+
+#[async_trait::async_trait]
+impl RosterHandle for LocalAgentHandle {
+    async fn add_roster_member(&self, spec: MemberSpec) -> Result<RosterGeneration, RosterError> {
+        let change = apply_roster_add(self, spec)?;
+        after_roster_change(self, &change, None).await;
+        Ok(change.generation)
+    }
+
+    async fn add_roster_spec(
         &self,
         spec: MemberBuildSpec,
     ) -> Result<RosterGeneration, RosterError> {
@@ -77,208 +91,213 @@ impl LocalAgentHandle {
                 origin: existing.origin(),
             });
         }
-        let member = Self::build_runtime_member(&roster, &spec)?;
+        let member = build_runtime_member(&roster, &spec)?;
         let change = roster.add_change(member)?;
-        self.after_roster_change(&change, None).await;
+        after_roster_change(self, &change, None).await;
         Ok(change.generation)
     }
 
-    fn build_runtime_member(
-        roster: &Arc<AgentRoster>,
-        spec: &MemberBuildSpec,
-    ) -> Result<Member, RosterError> {
-        let handle = build_local_member(spec, roster.context()).map_err(|source| {
-            match source.downcast::<RosterError>() {
-                Ok(error) => error,
-                Err(source) => RosterError::Build {
-                    id: spec.id.clone(),
-                    source,
-                },
-            }
-        })?;
-        Ok(Member::built(
-            spec.info(),
-            MemberOrigin::Runtime,
-            MemberAgent::Local(handle),
-        ))
-    }
-
-    /// Removes a member, whatever its origin, and announces the change. A
-    /// delegation that already holds the member keeps it and finishes.
-    pub async fn remove_roster_member(&self, id: &str) -> Result<RosterGeneration, RosterError> {
-        let change = self.apply_roster_remove(id)?;
-        self.after_roster_change(&change, None).await;
+    async fn remove_roster_member(&self, id: &str) -> Result<RosterGeneration, RosterError> {
+        let change = apply_roster_remove(self, id)?;
+        after_roster_change(self, &change, None).await;
         Ok(change.generation)
     }
+}
 
-    /// Adds the member without announcing it. `querymt/agents/add` uses this
-    /// for a profile's runtime, because the announcement must come from the
-    /// handle that serves the client and carry the profile ID.
-    pub(crate) fn apply_roster_add(&self, spec: MemberSpec) -> Result<RosterChange, RosterError> {
-        let roster = crate::delegation::members::roster_of(self)
-            .filter(|roster| roster.delegation_enabled())
-            .ok_or(RosterError::DelegationDisabled)?;
-        let id = AgentId::try_from(spec.raw_id())?;
-        if let Some(existing) = roster.snapshot().get(id.as_str()) {
-            return Err(RosterError::DuplicateId {
-                id,
-                origin: existing.origin(),
-            });
-        }
-        spec.check_external(&id)?;
-        let member = match spec {
-            MemberSpec::Local(delegate) => self.local_runtime_member(&roster, &id, *delegate)?,
-            MemberSpec::Remote(remote) => self.remote_runtime_member(id, remote)?,
-        };
-        roster.add_change(member)
-    }
+fn build_runtime_member(
+    roster: &Arc<AgentRoster>,
+    spec: &MemberBuildSpec,
+) -> Result<Member, RosterError> {
+    let handle = build_local_member(spec, roster.context()).map_err(|source| match source
+        .downcast::<RosterError>(
+    ) {
+        Ok(error) => error,
+        Err(source) => RosterError::Build {
+            id: spec.id.clone(),
+            source,
+        },
+    })?;
+    Ok(Member::built(
+        spec.info(),
+        MemberOrigin::Runtime,
+        MemberAgent::Local(handle),
+    ))
+}
 
-    /// Removes the member without announcing it; see [`Self::apply_roster_add`].
-    pub(crate) fn apply_roster_remove(&self, id: &str) -> Result<RosterChange, RosterError> {
-        let roster = crate::delegation::members::roster_of(self)
-            .filter(|roster| roster.delegation_enabled())
-            .ok_or(RosterError::DelegationDisabled)?;
-        roster.remove_change(id)
-    }
-
-    fn local_runtime_member(
-        &self,
-        roster: &Arc<AgentRoster>,
-        id: &AgentId,
-        delegate: DelegateConfig,
-    ) -> Result<Member, RosterError> {
-        if delegate.peer.is_some() {
-            return Err(RosterError::PeerRoutingUnsupported);
-        }
-        let build_error = |source: anyhow::Error| {
-            // A refusal the roster itself raised stays typed.
-            match source.downcast::<RosterError>() {
-                Ok(error) => error,
-                Err(source) => RosterError::Build {
-                    id: id.clone(),
-                    source,
-                },
-            }
-        };
-        // Selectors resolve against this runtime's MCP servers and the
-        // member's own, exactly as for a configured delegate. The context
-        // gives the new member the runtime's event stream and mesh.
-        let spec = MemberBuildSpec::from_delegate_config(
-            delegate,
-            &self.config.mcp_servers,
-            &available_local_tool_names(),
-        )
-        .map_err(build_error)?;
-        Self::build_runtime_member(roster, &spec)
-    }
-
-    /// A remote member is listed without contacting its peer; the node is
-    /// resolved when a delegation needs it.
-    fn remote_runtime_member(
-        &self,
-        id: AgentId,
-        remote: RemoteAgentConfig,
-    ) -> Result<Member, RosterError> {
-        use crate::delegation::AgentInfo;
-        use crate::delegation::roster::RemoteMember;
-
-        if !self
-            .ports()
-            .endpoint_resolver()
-            .is_some_and(|endpoints| endpoints.mesh_active())
-        {
-            return Err(RosterError::MeshRequired);
-        }
-        let info = AgentInfo {
-            isolation: Default::default(),
+/// Adds the member without announcing it. `querymt/agents/add` uses this
+/// for a profile's runtime, because the announcement must come from the
+/// handle that serves the client and carry the profile ID.
+pub(crate) fn apply_roster_add(
+    handle: &LocalAgentHandle,
+    spec: MemberSpec,
+) -> Result<RosterChange, RosterError> {
+    let roster = crate::delegation::members::roster_of(handle)
+        .filter(|roster| roster.delegation_enabled())
+        .ok_or(RosterError::DelegationDisabled)?;
+    let id = AgentId::try_from(spec.raw_id())?;
+    if let Some(existing) = roster.snapshot().get(id.as_str()) {
+        return Err(RosterError::DuplicateId {
             id,
-            name: remote.name,
-            description: remote.description,
-            capabilities: remote.capabilities,
-            required_capabilities: vec![],
-            meta: None,
-        };
-        Ok(Member::built(
-            info,
-            MemberOrigin::Runtime,
-            MemberAgent::Remote(RemoteMember::new(remote.peer, None)),
-        ))
+            origin: existing.origin(),
+        });
     }
+    spec.check_external(&id)?;
+    let member = match spec {
+        MemberSpec::Local(delegate) => local_runtime_member(handle, &roster, &id, *delegate)?,
+        MemberSpec::Remote(remote) => remote_runtime_member(handle, id, remote)?,
+    };
+    roster.add_change(member)
+}
 
-    /// Sends `querymt/agents/changed` to every connected client: the
-    /// broadcast reaches transports that subscribe, and the bridge reaches
-    /// the stdio connection, as for schedule changes.
-    /// What follows every successful roster change, from whichever path made
-    /// it: the client notification, then the `subagent_added` /
-    /// `subagent_removed` hooks of the runtime that changed. Hooks only
-    /// observe; a failure is logged and never undoes the change.
-    pub(crate) async fn after_roster_change(
-        &self,
-        change: &RosterChange,
-        profile_id: Option<&str>,
-    ) {
-        self.announce_roster_change(change, profile_id).await;
-        self.run_subagent_change_hooks(change, profile_id).await;
+/// Removes the member without announcing it; see [`apply_roster_add`].
+pub(crate) fn apply_roster_remove(
+    handle: &LocalAgentHandle,
+    id: &str,
+) -> Result<RosterChange, RosterError> {
+    let roster = crate::delegation::members::roster_of(handle)
+        .filter(|roster| roster.delegation_enabled())
+        .ok_or(RosterError::DelegationDisabled)?;
+    roster.remove_change(id)
+}
+
+fn local_runtime_member(
+    handle: &LocalAgentHandle,
+    roster: &Arc<AgentRoster>,
+    id: &AgentId,
+    delegate: DelegateConfig,
+) -> Result<Member, RosterError> {
+    if delegate.peer.is_some() {
+        return Err(RosterError::PeerRoutingUnsupported);
     }
+    let build_error = |source: anyhow::Error| {
+        // A refusal the roster itself raised stays typed.
+        match source.downcast::<RosterError>() {
+            Ok(error) => error,
+            Err(source) => RosterError::Build {
+                id: id.clone(),
+                source,
+            },
+        }
+    };
+    // Selectors resolve against this runtime's MCP servers and the
+    // member's own, exactly as for a configured delegate. The context
+    // gives the new member the runtime's event stream and mesh.
+    let spec = MemberBuildSpec::from_delegate_config(
+        delegate,
+        &handle.config.mcp_servers,
+        &available_local_tool_names(),
+    )
+    .map_err(build_error)?;
+    build_runtime_member(roster, &spec)
+}
 
-    pub(super) async fn run_subagent_change_hooks(
-        &self,
-        change: &RosterChange,
-        profile_id: Option<&str>,
-    ) {
-        use querymt_agent_services::control::delegation_stages::{
-            HookEventConfig, SubagentChangeRequest,
-        };
+/// A remote member is listed without contacting its peer; the node is
+/// resolved when a delegation needs it.
+fn remote_runtime_member(
+    handle: &LocalAgentHandle,
+    id: AgentId,
+    remote: RemoteAgentConfig,
+) -> Result<Member, RosterError> {
+    use crate::delegation::AgentInfo;
+    use crate::delegation::roster::RemoteMember;
 
-        let event = match change.kind {
-            RosterChangeKind::Added => HookEventConfig::SubagentAdded,
-            RosterChangeKind::Removed => HookEventConfig::SubagentRemoved,
-        };
-        let label = event.label();
-        let request = SubagentChangeRequest {
-            event,
-            subagent_id: change.id.to_string(),
-            name: change.name.clone(),
-            description: change.description.clone(),
-            capabilities: change.capabilities.clone(),
-            origin: change.origin.to_string(),
-            location: match change.location {
-                crate::delegation::roster::MemberLocation::Local => "local",
-                crate::delegation::roster::MemberLocation::Remote => "remote",
-                _ => unreachable!("MemberLocation has two variants"),
-            }
-            .to_string(),
-            generation: change.generation.get(),
-            profile_id: profile_id.map(str::to_string),
-            cwd: None,
-        };
-        match self.config.raise(request).await {
-            Ok(result) => {
-                for notice in result.notices {
-                    if notice.is_error {
-                        log::warn!("{label} hook for '{}': {}", change.id, notice.message);
-                    } else {
-                        log::info!("{label} hook for '{}': {}", change.id, notice.message);
-                    }
+    if !handle
+        .ports()
+        .endpoint_resolver()
+        .is_some_and(|endpoints| endpoints.mesh_active())
+    {
+        return Err(RosterError::MeshRequired);
+    }
+    let info = AgentInfo {
+        isolation: Default::default(),
+        id,
+        name: remote.name,
+        description: remote.description,
+        capabilities: remote.capabilities,
+        required_capabilities: vec![],
+        meta: None,
+    };
+    Ok(Member::built(
+        info,
+        MemberOrigin::Runtime,
+        MemberAgent::Remote(RemoteMember::new(remote.peer, None)),
+    ))
+}
+
+/// What follows every successful roster change, from whichever path made
+/// it: the client notification, then the `subagent_added` /
+/// `subagent_removed` hooks of the runtime that changed. Hooks only
+/// observe; a failure is logged and never undoes the change.
+pub(crate) async fn after_roster_change(
+    handle: &LocalAgentHandle,
+    change: &RosterChange,
+    profile_id: Option<&str>,
+) {
+    announce_roster_change(handle, change, profile_id).await;
+    run_subagent_change_hooks(handle, change, profile_id).await;
+}
+
+pub(crate) async fn run_subagent_change_hooks(
+    handle: &LocalAgentHandle,
+    change: &RosterChange,
+    profile_id: Option<&str>,
+) {
+    use querymt_agent_services::control::delegation_stages::{
+        HookEventConfig, SubagentChangeRequest,
+    };
+
+    let event = match change.kind {
+        RosterChangeKind::Added => HookEventConfig::SubagentAdded,
+        RosterChangeKind::Removed => HookEventConfig::SubagentRemoved,
+    };
+    let label = event.label();
+    let request = SubagentChangeRequest {
+        event,
+        subagent_id: change.id.to_string(),
+        name: change.name.clone(),
+        description: change.description.clone(),
+        capabilities: change.capabilities.clone(),
+        origin: change.origin.to_string(),
+        location: match change.location {
+            crate::delegation::roster::MemberLocation::Local => "local",
+            crate::delegation::roster::MemberLocation::Remote => "remote",
+            _ => unreachable!("MemberLocation has two variants"),
+        }
+        .to_string(),
+        generation: change.generation.get(),
+        profile_id: profile_id.map(str::to_string),
+        cwd: None,
+    };
+    match handle.config.raise(request).await {
+        Ok(result) => {
+            for notice in result.notices {
+                if notice.is_error {
+                    log::warn!("{label} hook for '{}': {}", change.id, notice.message);
+                } else {
+                    log::info!("{label} hook for '{}': {}", change.id, notice.message);
                 }
             }
-            Err(error) => log::warn!(
-                "{label} hook for '{}' failed: {}",
-                change.id,
-                crate::extension::handler_cause(error)
-            ),
         }
+        Err(error) => log::warn!(
+            "{label} hook for '{}' failed: {}",
+            change.id,
+            crate::extension::handler_cause(error)
+        ),
     }
+}
 
-    pub(crate) async fn announce_roster_change(
-        &self,
-        change: &RosterChange,
-        profile_id: Option<&str>,
-    ) {
-        self.notify_all_clients(
+/// Sends `querymt/agents/changed` to every connected client: the broadcast
+/// reaches transports that subscribe, and the bridge reaches the stdio
+/// connection, as for schedule changes.
+pub(crate) async fn announce_roster_change(
+    handle: &LocalAgentHandle,
+    change: &RosterChange,
+    profile_id: Option<&str>,
+) {
+    handle
+        .notify_all_clients(
             querymt_agent_protocol_types::names::QMT_NOTIFICATION_AGENTS_CHANGED,
             &RosterChanged::of(change, profile_id),
         )
         .await;
-    }
 }

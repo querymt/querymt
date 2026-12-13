@@ -23,6 +23,11 @@ pub const DEFAULT_PRUNE_MINIMUM_TOKENS: usize = 20_000;
 /// select) does not depend on that feature.
 pub const SKILL_TOOL_NAME: &str = "skill";
 
+/// Name of the tool that starts a delegation. The delegation feature defines
+/// the tool; the name is here so that the kernel's list of built-in tool names
+/// does not depend on that feature.
+pub const DELEGATE_TOOL_NAME: &str = "delegate";
+
 /// Default protected tools that should never be pruned
 pub const DEFAULT_PROTECTED_TOOLS: &[&str] = &[SKILL_TOOL_NAME];
 

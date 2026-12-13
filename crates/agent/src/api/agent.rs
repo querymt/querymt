@@ -35,6 +35,7 @@ use querymt::LLMParams;
 use querymt_agent_mesh::RemoteMeshExt as _;
 use querymt_agent_runtime::api::AgentSession;
 use querymt_agent_runtime::api::callbacks::EventCallbacksState;
+use querymt_agent_runtime::delegation::RosterHandle as _;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

@@ -15,14 +15,15 @@ pub(crate) mod watchdog;
 
 // Re-export public items from core
 pub use core::*;
-pub(crate) use model_overrides::DelegateRouteOverrides;
 pub use model_overrides::{
     DelegateModelOverride, DelegateModelOverrideStore, DelegateReasoningEffort,
 };
 pub use querymt_agent_core::delegation::roster::AgentInfo;
 
 // Re-export summarizer
+pub use crate::agent::handle::roster_changes::RosterHandle;
 pub use root::{RootParts, build_root, delegation_enabled};
+pub use service::DelegationHandle;
 pub use summarizer::DelegationSummarizer;
 
 #[cfg(test)]

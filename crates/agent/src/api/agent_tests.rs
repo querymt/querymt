@@ -20,6 +20,7 @@ use crate::test_utils::helpers::empty_plugin_registry;
 use anyhow::Result;
 use async_trait::async_trait;
 use querymt::chat::{ChatRole, FinishReason};
+use querymt_agent_runtime::delegation::DelegationHandle as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 

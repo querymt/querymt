@@ -772,17 +772,6 @@ impl LocalAgentHandle {
             .find_map(|provider| provider.model_overrides())
     }
 
-    /// The delegation service of this runtime, if it is a root whose
-    /// extensions have been started.
-    pub fn delegation_orchestrator(
-        &self,
-    ) -> Option<Arc<crate::delegation::DelegationOrchestrator>> {
-        self.feature_state
-            .state
-            .get::<crate::delegation::service::ServiceSlot>()?
-            .orchestrator()
-    }
-
     /// Create a new session with already-connected MCP peers.
     ///
     /// This is used by mobile FFI clients that manage MCP transport lifetimes

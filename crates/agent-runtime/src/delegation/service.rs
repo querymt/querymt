@@ -198,3 +198,17 @@ impl Extension for DelegationExtension {
         Ok(())
     }
 }
+
+/// The delegation service of a runtime, read through its extension state
+/// (the handle keeps no field for it).
+pub trait DelegationHandle {
+    /// The delegation service of this runtime, if it is a root whose
+    /// extensions have been started.
+    fn delegation_orchestrator(&self) -> Option<Arc<DelegationOrchestrator>>;
+}
+
+impl DelegationHandle for LocalAgentHandle {
+    fn delegation_orchestrator(&self) -> Option<Arc<DelegationOrchestrator>> {
+        self.runtime_state().get::<ServiceSlot>()?.orchestrator()
+    }
+}

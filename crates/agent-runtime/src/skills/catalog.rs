@@ -884,9 +884,9 @@ mod tests {
             enabled: false,
             ..Default::default()
         };
-        let (specs, error) = crate::delegation::member::parse_tool_specs(["skill"]);
+        let (specs, error) = crate::config::parse_tool_specs(["skill"]);
         assert!(error.is_none());
-        let (other, error) = crate::delegation::member::parse_tool_specs(["shell"]);
+        let (other, error) = crate::config::parse_tool_specs(["shell"]);
         assert!(error.is_none());
         let none: Vec<ToolSpec> = Vec::new();
 

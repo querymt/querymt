@@ -8,9 +8,7 @@
 
 use super::roster::{AgentId, RosterError};
 use crate::agent::core::SnapshotPolicy;
-use crate::config::{
-    DelegateConfig, DelegationSettings, RemoteAgentConfig, ToolSpec, ToolSpecError,
-};
+use crate::config::{DelegateConfig, DelegationSettings, RemoteAgentConfig, ToolSpec};
 use crate::session::backend::StorageBackend;
 use crate::worktree::DelegationIsolation;
 use querymt::plugin::host::PluginRegistry;
@@ -63,28 +61,9 @@ impl MemberSpec {
         Ok(())
     }
 }
-
-/// Parses tool selectors; keeps the valid ones and the first error.
-pub fn parse_tool_specs<I, S>(tools: I) -> (Vec<ToolSpec>, Option<ToolSpecError>)
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let mut specs = Vec::new();
-    let mut error = None;
-    for tool in tools {
-        match tool.as_ref().parse() {
-            Ok(spec) => specs.push(spec),
-            Err(e) => {
-                error.get_or_insert(e);
-            }
-        }
-    }
-    (specs, error)
-}
-
 pub use crate::config::{
     MemberBuildSpec, RuntimeScope, available_local_tool_names, infer_required_capabilities,
+    parse_tool_specs,
 };
 
 /// Checks what building a member needs from the runtime it joins.

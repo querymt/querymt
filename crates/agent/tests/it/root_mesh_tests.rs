@@ -603,6 +603,7 @@ async fn remote_member_interaction_reaches_the_user() {
 #[tokio::test]
 async fn member_created_after_the_mesh_was_joined_joins_it() {
     use querymt_agent_runtime::config::MemberBuildSpec;
+    use querymt_agent_runtime::delegation::RosterHandle as _;
     use querymt_agent_runtime::delegation::roster::AgentId;
 
     let (root, _dir) = root_with_members(&["delegate"], None, vec![]).await;
