@@ -1,0 +1,198 @@
+//! The delegation service of a root runtime, as an extension (deviations.md
+//! DEV-97, design D2).
+//!
+//! `build_root` composes [`DelegationExtension`] into the root's runtime and
+//! does not start anything. Starting the runtime's extensions creates the
+//! orchestrator and starts its listener; stopping them stops the service,
+//! shuts the members down and clears what the `delegate` tool checks.
+
+use super::DelegationOrchestrator;
+use super::root::build_summarizer;
+use super::roster::AgentRoster;
+use crate::agent::LocalAgentHandle;
+use crate::agent::agent_config::AgentConfig;
+use crate::config::DelegationSettings;
+use crate::extension::{
+    AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, RoutingTable,
+    WeakAgentRuntime,
+};
+use crate::session::store::SessionStore;
+use async_trait::async_trait;
+use parking_lot::Mutex;
+use querymt::plugin::host::PluginRegistry;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::task::JoinHandle;
+
+/// A running delegation service: the orchestrator and the task that feeds it.
+struct DelegationService {
+    orchestrator: Arc<DelegationOrchestrator>,
+    listener: JoinHandle<()>,
+}
+
+impl Drop for DelegationService {
+    fn drop(&mut self) {
+        // A runtime dropped without `shutdown()` must not leave the listener running.
+        self.listener.abort();
+    }
+}
+
+/// Where the running service is kept: in the runtime's extension state, so
+/// the handle has no field for it.
+#[derive(Default)]
+pub(crate) struct ServiceSlot {
+    service: Mutex<Option<DelegationService>>,
+}
+
+impl ServiceSlot {
+    pub(crate) fn orchestrator(&self) -> Option<Arc<DelegationOrchestrator>> {
+        self.service
+            .lock()
+            .as_ref()
+            .map(|service| service.orchestrator.clone())
+    }
+
+    fn install(&self, service: DelegationService) {
+        let previous = self.service.lock().replace(service);
+        drop(previous);
+    }
+
+    /// Stops the service: no new claims, listener drained (aborted after
+    /// one second), active delegations cancelled.
+    async fn stop(&self) {
+        let Some(mut service) = self.service.lock().take() else {
+            return;
+        };
+        service.orchestrator.begin_shutdown();
+        let listener = &mut service.listener;
+        tokio::select! {
+            _ = &mut *listener => {}
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
+                listener.abort();
+                let _ = (&mut *listener).await;
+            }
+        }
+        service.orchestrator.cancel_active_delegations().await;
+    }
+}
+
+/// Whether the service of a root was started. The `delegate` tool reads it:
+/// on a root whose extensions were never started nothing listens for the
+/// request, so the call fails instead of waiting for an outcome that cannot
+/// come.
+#[derive(Default)]
+pub(crate) struct ServiceGate {
+    started: AtomicBool,
+}
+
+impl ServiceGate {
+    pub(crate) fn is_started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+    }
+}
+
+/// What the service is built from when it starts.
+pub(crate) struct ServiceParams {
+    pub(crate) config: Arc<AgentConfig>,
+    pub(crate) roster: Arc<AgentRoster>,
+    pub(crate) settings: DelegationSettings,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) routing_table: Option<Arc<dyn RoutingTable>>,
+    pub(crate) profile_id: Option<String>,
+    pub(crate) plugin_registry: Arc<PluginRegistry>,
+    pub(crate) session_store: Arc<dyn SessionStore>,
+}
+
+/// Starts and stops the delegation service of a root runtime.
+pub(crate) struct DelegationExtension {
+    slot: Arc<ServiceSlot>,
+    gate: Arc<ServiceGate>,
+    params: ServiceParams,
+}
+
+impl DelegationExtension {
+    pub(crate) fn new(
+        slot: Arc<ServiceSlot>,
+        gate: Arc<ServiceGate>,
+        params: ServiceParams,
+    ) -> Self {
+        Self { slot, gate, params }
+    }
+}
+
+#[async_trait]
+impl Extension for DelegationExtension {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("delegation")
+    }
+
+    fn install(self: Arc<Self>, _builder: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        Ok(())
+    }
+
+    async fn start(&self, runtime: &WeakAgentRuntime) -> Result<(), ExtensionError> {
+        let handle: Arc<LocalAgentHandle> = runtime
+            .upgrade()
+            .ok_or_else(|| ExtensionError::new("the runtime is gone"))?;
+        let params = &self.params;
+        let summarizer = match &params.settings.summary {
+            Some(summary) => {
+                build_summarizer(
+                    summary,
+                    params.plugin_registry.clone(),
+                    params.session_store.clone(),
+                )
+                .await
+            }
+            None => None,
+        };
+        let config = &params.config;
+        let mut orchestrator = DelegationOrchestrator::new(
+            &handle,
+            params.roster.clone(),
+            &params.settings,
+            params.cwd.clone(),
+        )
+        .with_delegate_model_overrides(config.delegate_model_overrides.clone())
+        .with_summarizer(summarizer)
+        .with_budget_pricing(config.budget_pricing())
+        .with_budget_cap(config.budget_cap_usd());
+        if let Some(service) = config.workspace_service() {
+            orchestrator = orchestrator.with_workspace_service(service);
+        }
+        if let Some(table) = &params.routing_table {
+            orchestrator = orchestrator.with_routing_table(table.clone());
+        }
+        if let Some(profile_id) = &params.profile_id {
+            orchestrator = orchestrator.with_profile_id(profile_id.clone());
+        }
+        let orchestrator = Arc::new(orchestrator);
+        let listener = orchestrator.start_listening(config.event_sink.fanout());
+        self.slot.install(DelegationService {
+            orchestrator,
+            listener,
+        });
+        self.gate.started.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn stop(&self) -> Result<(), ExtensionError> {
+        self.slot.stop().await;
+        // Members own no members, so this recursion is one level deep.
+        let members = self
+            .params
+            .roster
+            .snapshot()
+            .built_local()
+            .cloned()
+            .collect::<Vec<_>>();
+        futures_util::future::join_all(
+            members
+                .into_iter()
+                .map(|member| async move { Box::pin(member.shutdown()).await }),
+        )
+        .await;
+        Ok(())
+    }
+}

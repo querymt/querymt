@@ -262,6 +262,58 @@ async fn tool_inventory_of_a_member_hosted_session() {
     root.shutdown().await;
 }
 
+/// The root finds the member that hosts a session through the `SessionHost`
+/// list (`member_hosting_session`): an idle session of a member is unloaded
+/// there, and one a running delegation holds is busy and stays loaded.
+#[tokio::test]
+async fn member_hosted_session_is_unloaded_idle_and_kept_while_held() {
+    let (root, dir) = root_with_member(&[]).await;
+    let helper = root
+        .config
+        .roster()
+        .expect("roster")
+        .local_member("helper")
+        .expect("helper builds");
+    let (session_id, _) = helper
+        .create_delegation_session(
+            Some(dir.path().display().to_string()),
+            "parent-session".into(),
+        )
+        .await
+        .expect("member session");
+    assert!(root.registry.lock().await.get(&session_id).is_none());
+    assert!(helper.registry.lock().await.get(&session_id).is_some());
+    // `owned_session_ref` asks the profile hosts only: the members' host
+    // answers without a profile and is skipped (the ACP load paths).
+    assert!(
+        root.owned_session_ref(&session_id).await.is_none(),
+        "a member's session is not owned by the root"
+    );
+
+    let hold = helper.delegation_holds.hold(&session_id, None);
+    assert!(
+        root.session_is_busy(&session_id).await.unwrap(),
+        "a held member session is busy when asked of the root"
+    );
+    assert!(
+        root.unload_session_if_idle(&session_id).await.unwrap(),
+        "a held member session is reported busy and left alone"
+    );
+    assert!(
+        helper.registry.lock().await.get(&session_id).is_some(),
+        "the held session was not unloaded"
+    );
+
+    drop(hold);
+    assert!(!root.session_is_busy(&session_id).await.unwrap());
+    assert!(!root.unload_session_if_idle(&session_id).await.unwrap());
+    assert!(
+        helper.registry.lock().await.get(&session_id).is_none(),
+        "the idle member session was unloaded in its member"
+    );
+    root.shutdown().await;
+}
+
 /// Changing the roster of a running root (design D9).
 mod roster_changes {
     use super::*;
@@ -1112,5 +1164,167 @@ mod installer_registered_on_the_port {
         assert_eq!(*seen.lock(), ["helper", "writer"]);
         assert_eq!(writer.config.provider.agent_id.as_deref(), Some("recorded"));
         root.shutdown().await;
+    }
+}
+
+/// The lifecycle of the delegation service (deviations.md DEV-97): the
+/// delegation extension starts it, `build_root` does not.
+mod service_lifecycle {
+    use super::*;
+    use crate::tools::{ToolContext, ToolError};
+    use async_trait::async_trait;
+
+    struct NoContext;
+
+    #[async_trait]
+    impl ToolContext for NoContext {
+        fn session_id(&self) -> &str {
+            "sess-test"
+        }
+        fn cwd(&self) -> Option<&std::path::Path> {
+            Some(std::path::Path::new("."))
+        }
+        async fn record_progress(
+            &self,
+            _kind: &str,
+            _content: String,
+            _metadata: Option<serde_json::Value>,
+        ) -> Result<String, ToolError> {
+            Ok(String::new())
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    async fn unstarted_root_with_helper() -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+        let mut mock = MockLlmProvider::new();
+        mock.expect_tools().return_const(None).times(0..);
+        let (root, dir, _storage) = unstarted_root_over_parts_with_stages(
+            mock,
+            &[],
+            None,
+            vec![],
+            true,
+            crate::template::TemplateVars::default(),
+            None,
+            vec![],
+            None,
+            crate::extension::scripted_stage_tests::Stages::none(),
+        )
+        .await;
+        (root, dir)
+    }
+
+    fn delegate_args() -> serde_json::Value {
+        serde_json::json!({"target_agent_id": "helper", "objective": "do it"})
+    }
+
+    /// A `delegate` call on a root whose extensions were never started would
+    /// wait for an outcome nothing can produce: it fails and names the cause.
+    /// Once the extensions are started the same call is accepted.
+    #[tokio::test]
+    async fn delegate_call_on_a_root_that_was_never_started_names_the_cause() {
+        let (root, _dir) = unstarted_root_with_helper().await;
+        assert!(root.delegation_orchestrator().is_none());
+        let tool = root
+            .config
+            .tool_registry
+            .find("delegate")
+            .expect("the root offers `delegate`");
+
+        let error = tool
+            .call(delegate_args(), &NoContext)
+            .await
+            .expect_err("no service runs");
+        let message = error.to_string();
+        assert!(
+            message.contains("delegation service") && message.contains("never started"),
+            "the error names the cause: {message}"
+        );
+        // A bad call is still answered as before.
+        let unknown = tool
+            .call(
+                serde_json::json!({"target_agent_id": "nobody", "objective": "x"}),
+                &NoContext,
+            )
+            .await
+            .expect_err("unknown agent");
+        assert!(unknown.to_string().contains("Unknown agent"));
+
+        root.start_extensions().await.expect("extensions start");
+        assert!(root.delegation_orchestrator().is_some());
+        tool.call(delegate_args(), &NoContext)
+            .await
+            .expect("a started root accepts the call");
+        root.shutdown().await;
+    }
+
+    /// Members of a root whose extensions were never started are shut down
+    /// by `shutdown`, through the member-runtimes port.
+    #[tokio::test]
+    async fn shutdown_of_a_never_started_root_shuts_its_members_down() {
+        let (root, _dir) = unstarted_root_with_helper().await;
+        let members = root.local_members();
+        assert_eq!(members.len(), 1, "the configured member was built");
+        root.shutdown().await;
+        assert!(members[0].is_shutdown());
+        assert!(root.delegation_orchestrator().is_none());
+    }
+
+    /// For a started root the service runs, `shutdown` stops it (the
+    /// listener ends: nothing but the test holds the orchestrator) and shuts
+    /// the members down.
+    #[tokio::test]
+    async fn shutdown_of_a_started_root_stops_the_service_and_the_members() {
+        let (root, _dir) = root_with_member(&[]).await;
+        let orchestrator = root
+            .delegation_orchestrator()
+            .expect("the started root runs the service");
+        let members = root.local_members();
+        assert_eq!(members.len(), 1);
+
+        root.shutdown().await;
+
+        assert!(orchestrator.is_shutting_down());
+        assert!(root.delegation_orchestrator().is_none());
+        assert!(members[0].is_shutdown());
+        for _ in 0..50 {
+            if Arc::strong_count(&orchestrator) == 1 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the listener still holds the orchestrator");
+    }
+
+    /// Stop order (deviations.md DEV-97, point 6): the delegation service
+    /// stops before the members are shut down.
+    #[tokio::test]
+    async fn shutdown_stops_the_service_before_the_members() {
+        let (root, _dir) = root_with_member(&[]).await;
+        let orchestrator = root
+            .delegation_orchestrator()
+            .expect("the started root runs the service");
+        let member = root.local_members().pop().expect("the configured member");
+
+        // The first moment at which the service is stopping, the member must
+        // still be running. (A member without sessions shuts down without
+        // yielding, so the other way round cannot be observed.)
+        let observer = tokio::spawn({
+            let orchestrator = orchestrator.clone();
+            async move {
+                while !orchestrator.is_shutting_down() {
+                    tokio::task::yield_now().await;
+                }
+                !member.is_shutdown()
+            }
+        });
+        root.shutdown().await;
+
+        assert!(
+            observer.await.unwrap(),
+            "a member was shut down before the delegation service stopped"
+        );
     }
 }

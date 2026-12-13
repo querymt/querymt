@@ -210,16 +210,23 @@ impl LocalAgentHandle {
         if own.is_some() {
             return own;
         }
-        // Observe only: neither the binding lookup nor delegate resolution may
-        // run, both build runtimes. An unbuilt runtime holds no live actor.
-        for runtime in self.profiles()?.materialized_runtimes().await {
-            let handle = runtime.handle();
-            let delegates = handle.local_members();
-            for handle in std::iter::once(handle).chain(delegates) {
-                let session_ref = handle.registry.lock().await.get(session_id).cloned();
-                if session_ref.is_some() {
-                    return session_ref;
-                }
+        // Profile hosts only; a member is `member_hosting_session`.
+        let hosted = self.loaded_host(session_id, true).await?;
+        let registry = hosted.runtime.registry.lock().await;
+        registry.get(session_id).cloned()
+    }
+
+    /// First host with the live session, by kind: only the profile host sets `profile_id`.
+    async fn loaded_host(
+        &self,
+        session_id: &str,
+        profile_bound: bool,
+    ) -> Option<crate::extension::HostedSession> {
+        for host in self.ports().session_hosts() {
+            if let Some(hosted) = host.resolve_loaded(session_id).await
+                && hosted.profile_id.is_some() == profile_bound
+            {
+                return Some(hosted);
             }
         }
         None
@@ -397,17 +404,10 @@ impl LocalAgentHandle {
     /// this handle does not hold it itself. In a config-file run a delegate
     /// session is not profile-bound: its actor lives in its member's registry,
     /// so the root's own registry reports it as not loaded. Observe only; a
-    /// member is never built.
+    /// member is never built. The members' `SessionHost` answers, and
+    /// declines a session this handle holds itself.
     async fn member_hosting_session(&self, session_id: &str) -> Option<Arc<LocalAgentHandle>> {
-        if self.registry.lock().await.get(session_id).is_some() {
-            return None;
-        }
-        for member in self.local_members() {
-            if member.registry.lock().await.get(session_id).is_some() {
-                return Some(member);
-            }
-        }
-        None
+        Some(self.loaded_host(session_id, false).await?.runtime)
     }
 
     /// Whether `session_id` has a running turn, queued input or pending

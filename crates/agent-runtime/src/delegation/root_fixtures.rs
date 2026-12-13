@@ -194,8 +194,42 @@ pub(crate) async fn root_over_parts_with(
 }
 
 /// Like [`root_over_parts_with`], with scripted stage handlers on the root.
+/// The root's extensions are started, as the composition root starts them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn root_over_parts_with_stages(
+    mock: MockLlmProvider,
+    tools: &[&str],
+    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    preregistered: Vec<super::roster::Member>,
+    helper: bool,
+    template_vars: crate::template::TemplateVars,
+    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    extensions: Vec<crate::extension::ExtensionFactory>,
+    member_extensions: Option<crate::extension::MemberExtensions>,
+    stages: crate::extension::scripted_stage_tests::Stages,
+) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    let built = unstarted_root_over_parts_with_stages(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        template_vars,
+        knowledge,
+        extensions,
+        member_extensions,
+        stages,
+    )
+    .await;
+    // The delegation service starts with the runtime's extensions.
+    built.0.start_extensions().await.expect("extensions start");
+    built
+}
+
+/// The root as `build_root` returns it: its extensions are not started, so
+/// it has no delegation service (deviations.md DEV-97).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn unstarted_root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],
     protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,

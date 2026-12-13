@@ -4255,6 +4255,191 @@ tools = []
     Ok(())
 }
 
+/// A root from the builder runs the delegation service (its extensions are
+/// started), and `shutdown` stops the service: the listener ends and the
+/// delegation that is running is cancelled (deviations.md DEV-97).
+#[tokio::test]
+async fn shutdown_of_a_started_root_cancels_its_running_delegation() -> Result<()> {
+    use crate::session::domain::DelegationStatus;
+    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use tokio::sync::Notify;
+
+    let config: crate::config::QuorumConfig = toml::from_str(
+        r#"
+[quorum]
+delegation = true
+snapshot_policy = "none"
+
+[planner]
+provider = "mock"
+model = "mock-model"
+tools = ["delegate"]
+
+[[delegates]]
+id = "coder"
+provider = "mock"
+model = "mock-model"
+tools = []
+"#,
+    )?;
+    let (registry, _dir) = scripted_text_registry()?;
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let store: Arc<dyn crate::session::store::SessionStore> = storage.clone();
+
+    let release = Arc::new(Notify::new());
+    let entered = Arc::new(Notify::new());
+    let mut builder = Agent::lower_quorum_config(config)?;
+    builder.preregistered.push(local_member(
+        agent_info("gated"),
+        build_delegate_handle(
+            DelegateBehavior::PauseBeforeLlmCall {
+                entered: entered.clone(),
+                release,
+            },
+            store.clone(),
+            None,
+        )
+        .await,
+    ));
+    let agent = builder
+        .infra(AgentInfra {
+            plugin_registry: registry,
+            storage: Some(storage),
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        })
+        .build()
+        .await?;
+    let orchestrator = agent
+        .handle()
+        .delegation_orchestrator()
+        .expect("a root from the builder runs the delegation service");
+
+    let session = agent.create_session().await?;
+    let id = start_delegation(&agent, &session, "gated").await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), entered.notified())
+        .await
+        .expect("the delegation executes");
+    assert_eq!(
+        store.get_delegation(&id).await?.expect("row").status,
+        DelegationStatus::Running
+    );
+
+    agent.shutdown().await;
+
+    assert!(orchestrator.is_shutting_down());
+    assert!(agent.handle().delegation_orchestrator().is_none());
+    assert_eq!(
+        store.get_delegation(&id).await?.expect("row").status,
+        DelegationStatus::Cancelled,
+        "shutdown cancels the running delegation"
+    );
+    Ok(())
+}
+
+/// Five running delegations (the default `max_parallel_delegations`) that do
+/// not end within a second of being cancelled (each delegate's session
+/// creation waits on a gate file that nothing creates, and the run does not
+/// look at its cancellation meanwhile): the delegation extension's `stop`
+/// ends within the lifecycle's 5 s deadline, and every delegation is
+/// `Cancelled` in the store when `shutdown` returns (deviations.md DEV-99).
+#[tokio::test]
+async fn shutdown_with_five_stuck_delegations_ends_within_the_stop_deadline() -> Result<()> {
+    use crate::session::domain::DelegationStatus;
+    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+
+    let (registry, _dir) = scripted_text_registry()?;
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let store: Arc<dyn crate::session::store::SessionStore> = storage.clone();
+
+    let gates = tempfile::tempdir()?;
+    let release = gates.path().join("release");
+    let mut entered = Vec::new();
+    let mut members = Vec::new();
+    for index in 0..5 {
+        let entered_file = gates.path().join(format!("entered-{index}"));
+        entered.push(entered_file.clone());
+        members.push(local_member(
+            agent_info(&format!("stuck-{index}")),
+            build_delegate_handle(
+                DelegateBehavior::SessionStartGate {
+                    entered: entered_file,
+                    release: release.clone(),
+                },
+                store.clone(),
+                None,
+            )
+            .await,
+        ));
+    }
+    let mut builder = Agent::builder()
+        .provider("mock", "mock-model")
+        .tools(["delegate"]);
+    builder.preregistered = members;
+    let agent = builder
+        .infra(AgentInfra {
+            plugin_registry: registry,
+            storage: Some(storage),
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        })
+        .build()
+        .await?;
+    assert_eq!(
+        agent
+            .handle()
+            .delegation_orchestrator()
+            .expect("orchestrator")
+            .config()
+            .max_parallel_delegations
+            .get(),
+        5,
+        "the default parallel limit"
+    );
+
+    let session = agent.create_session().await?;
+    let mut ids = Vec::new();
+    for index in 0..5 {
+        ids.push(start_delegation(&agent, &session, &format!("stuck-{index}")).await);
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !entered.iter().all(|file| file.exists()) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("all five delegations execute");
+    for id in &ids {
+        assert_eq!(
+            store.get_delegation(id).await?.expect("row").status,
+            DelegationStatus::Running
+        );
+    }
+
+    let started = std::time::Instant::now();
+    agent.shutdown().await;
+    let stopped_after = started.elapsed();
+    // Measured (DEV-99): 2.0 s (the listener's 1 s, then one second for the
+    // five together); 5.0 s (the deadline, two still `Running`) and 6.0 s in
+    // all when each delegation was waited for in turn.
+    assert!(
+        stopped_after < std::time::Duration::from_secs(5),
+        "the stop overran its deadline: {stopped_after:?}"
+    );
+    for id in &ids {
+        assert_eq!(
+            store.get_delegation(id).await?.expect("row").status,
+            DelegationStatus::Cancelled,
+            "every delegation is Cancelled when shutdown returns"
+        );
+    }
+    // The gated session creations of the aborted runs end.
+    std::fs::write(&release, b"")?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn internal_sub_agent_extends_a_standalone_agent() -> Result<()> {
     use crate::session::domain::DelegationStatus;
@@ -5368,6 +5553,42 @@ model = "gpt-4"
         assert!(
             text.contains("delegate 'coder'") && text.contains("middleware 'limits'"),
             "{text}"
+        );
+    }
+
+    /// A build that fails after the root's handle exists shuts the members
+    /// built so far down, although the root's extensions were never started
+    /// (deviations.md DEV-97, point 4).
+    #[tokio::test]
+    async fn a_failed_build_shuts_the_members_built_so_far_down() {
+        use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+        let (infra, _dir) = test_infra().await;
+        let store = infra
+            .storage
+            .as_ref()
+            .expect("the test infra has storage")
+            .session_store();
+        let member = build_delegate_handle(DelegateBehavior::AlwaysOk, store, None).await;
+        let bad = "type = \"limits\"\ncache_write_cost_per_million = -2.0\n";
+        let mut builder =
+            Agent::lower_quorum_config(mode_config(&format!("[[planner.middleware]]\n{bad}"), ""))
+                .unwrap();
+        builder
+            .preregistered
+            .push(local_member(agent_info("built"), member.clone()));
+        let err = builder
+            .infra(infra)
+            .build()
+            .await
+            .err()
+            .expect("the root's bad middleware entry fails the build");
+        assert!(
+            format!("{err:#}").contains("middleware 'limits'"),
+            "{err:#}"
+        );
+        assert!(
+            member.is_shutdown(),
+            "the member built before the failure is shut down"
         );
     }
 

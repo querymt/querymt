@@ -1311,6 +1311,8 @@ extension/member_installer.rs: fn impl MemberBuilder::extension
 extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: struct MemberBuilder
 extension/member_installer.rs: trait MemberInstaller
+extension/member_runtimes.rs: fn trait MemberRuntimes::built
+extension/member_runtimes.rs: trait MemberRuntimes
 extension/mod.rs: mod hook_stages
 extension/mod.rs: mod scripted_stage_tests
 extension/mod.rs: use builder::AgentRuntimeBuilder
@@ -1324,6 +1326,7 @@ extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
 extension/mod.rs: use local_models::LocalModels
 extension/mod.rs: use member_installer::{MemberBuilder, MemberInstaller}
+extension/mod.rs: use member_runtimes::MemberRuntimes
 extension/mod.rs: use model_selection::{
 extension/mod.rs: use model_source::{
 extension/mod.rs: use ports::{Ports, PortsMut}
@@ -1396,6 +1399,7 @@ extension/model_source.rs: trait ModelSource
 extension/model_source.rs: trait RemoteModelEnumerator
 extension/ports.rs: fn impl Ports::endpoint_resolver
 extension/ports.rs: fn impl Ports::member_installers
+extension/ports.rs: fn impl Ports::member_runtimes
 extension/ports.rs: fn impl Ports::model_selection
 extension/ports.rs: fn impl Ports::model_sources
 extension/ports.rs: fn impl Ports::provider_route
@@ -1407,6 +1411,7 @@ extension/ports.rs: fn impl Ports::session_placement
 extension/ports.rs: fn impl Ports::session_tools
 extension/ports.rs: fn impl PortsMut<'_>::endpoint_resolver
 extension/ports.rs: fn impl PortsMut<'_>::member_installer
+extension/ports.rs: fn impl PortsMut<'_>::member_runtimes
 extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
 extension/ports.rs: fn impl PortsMut<'_>::provider_route

@@ -25,6 +25,9 @@ pub struct DelegateTool {
     workspace: Option<std::sync::Arc<crate::worktree::WorkspaceService>>,
     /// The waiter of the turn's wait for the delegations this tool starts.
     waiter: std::sync::Arc<dyn Waiter>,
+    /// Whether the runtime's delegation service was started. Absent for a
+    /// tool that is not part of a root built by `build_root`.
+    service_gate: Option<std::sync::Arc<crate::delegation::service::ServiceGate>>,
 }
 
 impl DelegateTool {
@@ -39,7 +42,17 @@ impl DelegateTool {
             workspace_present: None,
             workspace: None,
             waiter,
+            service_gate: None,
         }
+    }
+
+    /// Tell the tool where to read whether the delegation service runs.
+    pub(crate) fn with_service_gate(
+        mut self,
+        gate: std::sync::Arc<crate::delegation::service::ServiceGate>,
+    ) -> Self {
+        self.service_gate = Some(gate);
+        self
     }
 
     /// Give the tool the runtime's workspace service.
@@ -490,6 +503,17 @@ impl ToolTrait for DelegateTool {
             return Err(ToolError::InvalidRequest(format!(
                 "Cannot delegate to '{}': agent requires filesystem access but no working directory is set",
                 target_id
+            )));
+        }
+
+        // The service listens for the request. A root whose extensions were
+        // never started has none: the request would wait for an outcome that
+        // cannot come, so the call fails and says why.
+        if let Some(gate) = &self.service_gate
+            && !gate.is_started()
+        {
+            return Err(ToolError::InvalidRequest(format!(
+                "Cannot delegate to '{target_id}': the delegation service of this runtime is not running because its extensions were never started (start_extensions)"
             )));
         }
 

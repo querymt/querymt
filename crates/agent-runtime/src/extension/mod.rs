@@ -158,6 +158,7 @@ mod installed;
 mod lifecycle;
 mod local_models;
 mod member_installer;
+mod member_runtimes;
 mod model_selection;
 mod model_source;
 mod ports;
@@ -196,6 +197,7 @@ pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;
 pub use local_models::LocalModels;
 pub use member_installer::{MemberBuilder, MemberInstaller};
+pub use member_runtimes::MemberRuntimes;
 pub use model_selection::{
     ModelBinding, ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
 };

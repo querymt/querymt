@@ -2,6 +2,7 @@ use super::endpoint_resolver::EndpointResolver;
 use super::error::InstallError;
 use super::ids::{ExtensionId, PortId};
 use super::member_installer::MemberInstaller;
+use super::member_runtimes::MemberRuntimes;
 use super::model_selection::ModelSelection;
 use super::model_source::ModelSource;
 use super::provider_route::ProviderRoute;
@@ -26,6 +27,7 @@ pub struct Ports {
     session_tools: Vec<Arc<dyn SessionTools>>,
     model_sources: Vec<Arc<dyn ModelSource>>,
     member_installers: Vec<Arc<dyn MemberInstaller>>,
+    member_runtimes: Vec<Arc<dyn MemberRuntimes>>,
     session_hosts: Vec<Arc<dyn SessionHost>>,
     session_observers: Vec<Arc<dyn SessionObserver>>,
     endpoint_resolver: Option<Arc<dyn EndpointResolver>>,
@@ -62,6 +64,12 @@ impl Ports {
     #[must_use]
     pub fn member_installers(&self) -> &[Arc<dyn MemberInstaller>] {
         &self.member_installers
+    }
+
+    /// The providers of the member runtimes, in contribution order.
+    #[must_use]
+    pub fn member_runtimes(&self) -> &[Arc<dyn MemberRuntimes>] {
+        &self.member_runtimes
     }
 
     /// The session hosts, in contribution order.
@@ -105,6 +113,7 @@ impl Ports {
             PortId::SessionTools => !self.session_tools.is_empty(),
             PortId::ModelSource => !self.model_sources.is_empty(),
             PortId::MemberInstaller => !self.member_installers.is_empty(),
+            PortId::MemberRuntimes => !self.member_runtimes.is_empty(),
             PortId::SessionHost => !self.session_hosts.is_empty(),
             PortId::SessionObserver => !self.session_observers.is_empty(),
             PortId::EndpointResolver => self.endpoint_resolver.is_some(),
@@ -235,6 +244,12 @@ impl PortsMut<'_> {
     pub fn member_installer(&mut self, provider: Arc<dyn MemberInstaller>) {
         self.append(PortId::MemberInstaller);
         self.ports.member_installers.push(provider);
+    }
+
+    /// Appends a provider of the member runtimes.
+    pub fn member_runtimes(&mut self, provider: Arc<dyn MemberRuntimes>) {
+        self.append(PortId::MemberRuntimes);
+        self.ports.member_runtimes.push(provider);
     }
 
     /// Appends a session host.

@@ -785,6 +785,9 @@ impl LocalAgentHandle {
             registry: registry.clone(),
             config: config.clone(),
         });
+        let member_runtimes = Arc::new(BuiltMembers {
+            config: config.clone(),
+        });
         // What a member of this runtime is derived with (task 7.8): the
         // installers the extensions register on the `MemberInstaller` port,
         // in the order the parts were applied to a member: skills,
@@ -807,7 +810,10 @@ impl LocalAgentHandle {
                 session_host: profile_host,
             }),
             Arc::new(super::ext_plugins::Plugins),
-            Arc::new(Hosts { member_host }) as Arc<dyn Extension>,
+            Arc::new(Hosts {
+                member_host,
+                member_runtimes,
+            }) as Arc<dyn Extension>,
             Arc::new(crate::acp::extension::Acp),
         ]);
         // What the composition root adds: the features that are not part of
@@ -822,9 +828,26 @@ impl LocalAgentHandle {
     }
 }
 
-/// The `SessionHost` of the built members, after the profile host.
+/// The member runtimes of a runtime that has a roster: the members that
+/// have been built. The delegation extension provides it from task 8.3.
+struct BuiltMembers {
+    config: Arc<crate::agent::agent_config::AgentConfig>,
+}
+
+impl crate::extension::MemberRuntimes for BuiltMembers {
+    fn built(&self) -> Vec<Arc<LocalAgentHandle>> {
+        self.config
+            .roster()
+            .map(|roster| roster.snapshot().built_local().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The `SessionHost` of the built members, after the profile host, and the
+/// member runtimes port.
 struct Hosts {
     member_host: Arc<MemberSessionHost>,
+    member_runtimes: Arc<BuiltMembers>,
 }
 
 impl Extension for Hosts {
@@ -834,6 +857,7 @@ impl Extension for Hosts {
 
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         b.ports().session_host(self.member_host.clone());
+        b.ports().member_runtimes(self.member_runtimes.clone());
         Ok(())
     }
 }

@@ -6,6 +6,7 @@ pub mod member;
 pub mod protocol_targets;
 pub mod root;
 pub mod roster;
+pub(crate) mod service;
 use querymt_agent_core::delegation::model_overrides;
 mod summarizer;
 pub(crate) mod wait;

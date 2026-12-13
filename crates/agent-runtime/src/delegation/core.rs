@@ -525,19 +525,25 @@ impl DelegationOrchestrator {
     pub async fn cancel_active_delegations(&self) {
         self.begin_shutdown();
         let active = std::mem::take(&mut *self.active_delegations.lock().await);
+        // Every delegation is cancelled first, then all of them are waited
+        // for together: the stop of N stuck delegations takes one second,
+        // not N (deviations.md DEV-99).
+        for entry in active.values() {
+            entry.activity.request_cancel();
+            entry.cancel_token.cancel();
+        }
+        // Shutdown cannot wait out each delegation's grace period: the
+        // tasks get a second between them, then shutdown claims the
+        // terminal status of each.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
         for (delegation_id, entry) in active {
             let ActiveDelegation {
-                cancel_token,
                 mut handle,
                 progress,
                 activity,
                 ..
             } = entry;
-            activity.request_cancel();
-            cancel_token.cancel();
-            // Shutdown cannot wait out each delegation's grace period: the
-            // task gets a second, then shutdown claims the terminal status.
-            let timed_out = tokio::time::timeout(std::time::Duration::from_secs(1), &mut handle)
+            let timed_out = tokio::time::timeout_at(deadline, &mut handle)
                 .await
                 .is_err();
             handle.abort();

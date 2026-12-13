@@ -184,8 +184,8 @@ turn, resolving the child) are bounded by `TERMINAL_STEP_LIMIT` (30 s).
 - A run cut off inside its worktree allocation has not recorded the worktree;
   `cancel_delegation` finds it by the delegation id. A run cut off inside the creation of a
   shared delegate's session leaves that (never prompted) session unresolved.
-- `cancel_active_delegations` (shutdown) sets `shutting_down`, cancels all, waits 1 second per
-  task, aborts, and records `Cancelled`; the orchestrator ignores events afterwards. Shutdown
+- `cancel_active_delegations` (shutdown) sets `shutting_down`, cancels all tokens first, waits 1 second for
+  all the tasks together, then aborts each and records `Cancelled`; the orchestrator ignores events afterwards. Shutdown
   is the only abort: `DelegationProgress::settle_if_cancelled` then settles the child
   (`settle_cancelled_child`) unless the task already did. It first waits, without a limit and
   outside shutdown's grace period, for a session creation the abort left running, so a child

@@ -2,7 +2,9 @@
 //!
 //! [`build_root`] is the one way a root agent is made. It builds the members,
 //! decides whether delegation is enabled, registers the delegation tool,
-//! builds the handle and, when enabled, starts the delegation service on it.
+//! builds the handle and, when enabled, composes the delegation extension
+//! into it. The service starts with the runtime's extensions (deviations.md
+//! DEV-97), not here.
 
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext};
 use super::protocol_targets::merge_protocol_targets;
@@ -15,8 +17,9 @@ use crate::config::{
     DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
     SkillsConfig, ToolRef,
 };
+use crate::delegation::DelegationSummarizer;
+use crate::delegation::service::{DelegationExtension, ServiceGate, ServiceParams, ServiceSlot};
 use crate::delegation::wait::DelegationWaiter;
-use crate::delegation::{DelegationOrchestrator, DelegationSummarizer};
 use crate::middleware::{FactoryCx, Middleware};
 use crate::session::provider::SessionProvider;
 use crate::session::store::SessionStore;
@@ -110,8 +113,11 @@ fn build_roster(
 
 /// Builds the root agent of a runtime.
 ///
-/// The builder carries the root's own configuration. On return the handle owns
-/// a running delegation service when delegation is enabled; `shutdown` stops it.
+/// The builder carries the root's own configuration. When delegation is
+/// enabled the handle's extensions include the delegation extension: its
+/// `start` starts the delegation service and its `stop` (run by `shutdown`)
+/// stops it and shuts the members down. A root whose extensions are never
+/// started has no service, and a `delegate` call on it fails.
 #[doc(hidden)]
 pub async fn build_root(
     mut builder: AgentConfigBuilder,
@@ -141,6 +147,7 @@ pub async fn build_root(
     let delegation = parts;
 
     builder = builder.with_roster(roster.clone());
+    let gate = Arc::new(ServiceGate::default());
     if enabled {
         let waiter = Arc::new(DelegationWaiter::new(
             builder.event_journal(),
@@ -152,7 +159,8 @@ pub async fn build_root(
         builder.tool_registry_mut().add(Arc::new(
             DelegateTool::new(roster.clone(), waiter)
                 .with_workspace_flag(workspace)
-                .with_workspace_service(service),
+                .with_workspace_service(service)
+                .with_service_gate(gate.clone()),
         ));
     }
 
@@ -193,9 +201,34 @@ pub async fn build_root(
     };
     let initial = Arc::try_unwrap(initial_config).unwrap_or_else(|arc| (*arc).clone());
     let config = Arc::new(initial.with_middleware(middleware_drivers));
+    let mut extensions = delegation.extensions;
+    if enabled {
+        // First among the composition root's extensions, so it stops after
+        // the others (the scheduler) and before the in-place ones, as the
+        // service stopped after the extensions before.
+        let params = ServiceParams {
+            config: config.clone(),
+            roster: roster.clone(),
+            settings: delegation.settings.clone(),
+            cwd: delegation.cwd.clone(),
+            routing_table: routing.as_ref().map(|routing| routing.table.clone()),
+            profile_id: delegation.profile_id.clone(),
+            plugin_registry,
+            session_store: storage.session_store(),
+        };
+        extensions.insert(
+            0,
+            Box::new(move |env| {
+                // The slot is kept in the runtime's state, where the handle
+                // reads the orchestrator from.
+                let slot = env.state.get_or_init(ServiceSlot::default);
+                Arc::new(DelegationExtension::new(slot, gate, params))
+            }),
+        );
+    }
     let handle = Arc::new(LocalAgentHandle::from_config_with(
         config.clone(),
-        delegation.extensions,
+        extensions,
     ));
     config.bind_owner_host(&handle);
 
@@ -223,40 +256,12 @@ pub async fn build_root(
         return Err(error);
     }
 
-    if enabled {
-        let settings = &delegation.settings;
-        let summarizer = match &settings.summary {
-            Some(summary) => {
-                build_summarizer(summary, plugin_registry, storage.session_store()).await
-            }
-            None => None,
-        };
-        let mut orchestrator =
-            DelegationOrchestrator::new(&handle, roster, settings, delegation.cwd.clone())
-                .with_delegate_model_overrides(config.delegate_model_overrides.clone())
-                .with_summarizer(summarizer)
-                .with_budget_pricing(config.budget_pricing())
-                .with_budget_cap(config.budget_cap_usd());
-        if let Some(service) = config.workspace_service() {
-            orchestrator = orchestrator.with_workspace_service(service);
-        }
-        if let Some(routing) = &routing {
-            orchestrator = orchestrator.with_routing_table(routing.table.clone());
-        }
-        if let Some(profile_id) = delegation.profile_id {
-            orchestrator = orchestrator.with_profile_id(profile_id);
-        }
-        let orchestrator = Arc::new(orchestrator);
-        let listener = orchestrator.start_listening(config.event_sink.fanout());
-        handle.install_delegation_service(orchestrator, listener);
-    }
-
     Ok(handle)
 }
 
 /// Builds the summarizer that writes the brief handed to a delegate. A failure
 /// is logged and delegation proceeds without summaries.
-async fn build_summarizer(
+pub(super) async fn build_summarizer(
     config: &DelegationSummaryConfig,
     plugin_registry: Arc<PluginRegistry>,
     store: Arc<dyn SessionStore>,

@@ -115,10 +115,6 @@ pub struct LocalAgentHandle {
     /// Optional profile runtime manager shared by UI and ACP extension transports.
     pub profiles: ProfileRuntimeSlot,
 
-    /// The delegation service this handle owns when it is a runtime's root:
-    /// the orchestrator and its listener task. Stopped by `shutdown()`.
-    delegation_service: ParkingMutex<Option<DelegationService>>,
-
     /// Cancellable administration steps that run without a session actor (a
     /// handoff summary), reached by `session/cancel`.
     pub(crate) admin_cancels: admin_cancel::AdminCancels,
@@ -138,19 +134,6 @@ pub struct LocalAgentHandle {
 
     /// Watcher of the global slash command folder; ends with the handle.
     pub(crate) slash_global_watch: ParkingMutex<Option<crate::agent::slash_reload::AbortOnDrop>>,
-}
-
-/// A running delegation service: the orchestrator and the task that feeds it.
-struct DelegationService {
-    orchestrator: Arc<crate::delegation::DelegationOrchestrator>,
-    listener: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for DelegationService {
-    fn drop(&mut self) {
-        // A handle dropped without `shutdown()` must not leave the listener running.
-        self.listener.abort();
-    }
 }
 
 #[doc(hidden)]

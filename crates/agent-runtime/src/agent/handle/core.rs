@@ -164,7 +164,6 @@ impl LocalAgentHandle {
             session_observers,
             feature_state,
             profiles,
-            delegation_service: parking_lot::Mutex::new(None),
             admin_cancels: Default::default(),
             delegation_holds: Default::default(),
             extensions: std::sync::OnceLock::new(),
@@ -663,11 +662,8 @@ impl LocalAgentHandle {
         connection_id: &Arc<str>,
     ) -> bool {
         let mut removed = Self::remove_session_bridge(&handle.config, session_id, connection_id);
-        if let Some(roster) = handle.config.roster() {
-            for local_handle in roster.snapshot().built_local() {
-                removed |=
-                    Self::remove_session_bridge(&local_handle.config, session_id, connection_id);
-            }
+        for local_handle in handle.local_members() {
+            removed |= Self::remove_session_bridge(&local_handle.config, session_id, connection_id);
         }
         removed
     }
@@ -726,57 +722,25 @@ impl LocalAgentHandle {
         self.shutdown_done.load(Ordering::SeqCst)
     }
 
-    /// Make this handle the owner of a running delegation service. Replaces
-    /// (and aborts) a previously installed listener.
-    pub(crate) fn install_delegation_service(
-        &self,
-        orchestrator: Arc<crate::delegation::DelegationOrchestrator>,
-        listener: tokio::task::JoinHandle<()>,
-    ) {
-        let previous = self
-            .delegation_service
-            .lock()
-            .replace(super::DelegationService {
-                orchestrator,
-                listener,
-            });
-        drop(previous);
-    }
-
-    /// The local members that have been built, in ID order.
+    /// The local members that have been built, in ID order: what the
+    /// runtime's member-runtimes providers list.
     pub fn local_members(&self) -> Vec<Arc<LocalAgentHandle>> {
-        self.config
-            .roster()
-            .map(|roster| roster.snapshot().built_local().cloned().collect())
-            .unwrap_or_default()
+        self.ports()
+            .member_runtimes()
+            .iter()
+            .flat_map(|provider| provider.built())
+            .collect()
     }
 
-    /// The delegation service owned by this handle, if it is a root.
+    /// The delegation service of this runtime, if it is a root whose
+    /// extensions have been started.
     pub fn delegation_orchestrator(
         &self,
     ) -> Option<Arc<crate::delegation::DelegationOrchestrator>> {
-        self.delegation_service
-            .lock()
-            .as_ref()
-            .map(|service| service.orchestrator.clone())
-    }
-
-    /// Stops the owned delegation service: no new claims, listener drained
-    /// (aborted after one second), active delegations cancelled.
-    async fn stop_delegation_service(&self) {
-        let Some(mut service) = self.delegation_service.lock().take() else {
-            return;
-        };
-        service.orchestrator.begin_shutdown();
-        let listener = &mut service.listener;
-        tokio::select! {
-            _ = &mut *listener => {}
-            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
-                listener.abort();
-                let _ = (&mut *listener).await;
-            }
-        }
-        service.orchestrator.cancel_active_delegations().await;
+        self.feature_state
+            .state
+            .get::<crate::delegation::service::ServiceSlot>()?
+            .orchestrator()
     }
 
     /// Create a new session with already-connected MCP peers.
@@ -1267,7 +1231,9 @@ impl LocalAgentHandle {
         // Installed extensions stop first, in the reverse of their start order.
         self.stop_extensions().await;
 
-        self.stop_delegation_service().await;
+        // The delegation extension stopped the service and its members if
+        // it was started. A runtime that never started its extensions still
+        // has its built members shut down, through the member-runtimes port.
         // Members own no members, so this recursion is one level deep.
         futures_util::future::join_all(
             self.local_members()

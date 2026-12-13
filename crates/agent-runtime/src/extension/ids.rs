@@ -45,6 +45,8 @@ pub enum PortId {
     ModelSource,
     /// What a derived member runtime gets from an extension (list).
     MemberInstaller,
+    /// The member runtimes a runtime has derived (list).
+    MemberRuntimes,
     /// Which runtime owns a session (list).
     SessionHost,
     /// Is told of each local session that is registered or removed (list).
@@ -63,12 +65,13 @@ impl PortId {
     /// test). `all_port_ids_are_listed` fails when a port is added without
     /// being listed.
     #[cfg(any(test, feature = "test-support"))]
-    pub const ALL: [PortId; 10] = [
+    pub const ALL: [PortId; 11] = [
         Self::SessionPlacement,
         Self::ModelSelection,
         Self::SessionTools,
         Self::ModelSource,
         Self::MemberInstaller,
+        Self::MemberRuntimes,
         Self::SessionHost,
         Self::SessionObserver,
         Self::EndpointResolver,
@@ -85,6 +88,7 @@ impl PortId {
             Self::SessionTools => "session tools",
             Self::ModelSource => "model source",
             Self::MemberInstaller => "member installer",
+            Self::MemberRuntimes => "member runtimes",
             Self::SessionHost => "session host",
             Self::SessionObserver => "session observer",
             Self::EndpointResolver => "endpoint resolver",
@@ -115,11 +119,12 @@ mod tests {
                 PortId::SessionTools => 2,
                 PortId::ModelSource => 3,
                 PortId::MemberInstaller => 4,
-                PortId::SessionHost => 5,
-                PortId::SessionObserver => 6,
-                PortId::EndpointResolver => 7,
-                PortId::ProviderRoute => 8,
-                PortId::ScheduleControl => 9,
+                PortId::MemberRuntimes => 5,
+                PortId::SessionHost => 6,
+                PortId::SessionObserver => 7,
+                PortId::EndpointResolver => 8,
+                PortId::ProviderRoute => 9,
+                PortId::ScheduleControl => 10,
             };
             assert_eq!(
                 position, index,
