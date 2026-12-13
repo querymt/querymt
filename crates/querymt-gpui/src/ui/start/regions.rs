@@ -201,10 +201,10 @@ impl QmtApp {
             )
     }
 
-    /// The composer card: workspace, prompt, MCP chips, attachments and the
-    /// toolbar.
+    /// The composer card: workspace, prompt, attachments and the toolbar
+    /// (with the next session's MCP servers button).
     fn start_composer(&self, v: &StartView, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let mcp_chips = mcp_composer::chip_row(self, p, cx).map(|s| s.pt_1p5());
+        let mcp_notice = mcp_composer::notice_row(self, p, cx).map(|s| s.pt_1p5());
         let attachments = crate::ui::preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
         v_flex()
             .w_full()
@@ -224,8 +224,8 @@ impl QmtApp {
                     .child(workspace_hint(v)),
             )
             .child(self.start_prompt(cx))
-            .children(mcp_chips)
             .children(attachments)
+            .children(mcp_notice)
             .when_some(self.start.attach_error.clone(), |el, err| {
                 el.child(
                     h_flex()
@@ -277,12 +277,14 @@ impl QmtApp {
     ) -> impl IntoElement {
         let plus = add_menu("attach", toolbar_button("attach", p), p, cx);
         let model_button = self.model_picker_button(p, cx);
+        let mcp_button = mcp_composer::servers_button(self, "start-mcp", p, cx);
         let launch_busy = v.launch_busy;
         h_flex()
             .gap_2()
             .child(plus)
             .child(model_button)
             .child(self.start_options(v, p, cx))
+            .children(mcp_button)
             .child(div().flex_1())
             .child(
                 kit::button("start")

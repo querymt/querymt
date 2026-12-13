@@ -171,7 +171,7 @@ impl QmtApp {
                 "MCP servers",
                 // Without attaching, the + menu has no servers to point to.
                 if saved_on {
-                    "Servers you attach to sessions from the + menu. Servers the agent's profiles set up with a login are signed in to here."
+                    "Servers you attach to sessions from “MCP servers…” in the + menu. Servers the agent's profiles set up with a login are signed in to here."
                 } else {
                     "Servers the agent's profiles set up with a login. Sign in to them here."
                 },

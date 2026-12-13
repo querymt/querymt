@@ -1,16 +1,19 @@
-//! "Add MCP server" dialog and the saved servers of the "MCP servers" list of
-//! Settings → Connectors (spec `desktop-mcp-servers`, design D10 of
-//! `attach-session-mcp-servers`).
+//! The "MCP servers" dialog of a composer, the "Add MCP server" form and the
+//! saved servers of the "MCP servers" list of Settings → Connectors (spec
+//! `desktop-mcp-servers`, design D10 of `attach-session-mcp-servers`).
 //!
 //! The task: describe a server the agent can start or reach, save it, and
 //! optionally attach it to the session the user is in. The dialog is a short
 //! form with one transport at a time (a segmented Command / URL choice);
 //! problems show next to the field they belong to, and nothing is closed or
 //! lost while a save is in flight. The list shows what a server is (name and
-//! command or URL host, never the URL) with edit and delete.
+//! command or URL host, never the URL) with a ⋮ menu to edit and delete.
 //!
-//! From a composer, "Add MCP server…" first shows the saved servers to pick
-//! from ([`McpServerPicker`], with search); "New server…" goes on to the form.
+//! From a composer, "MCP servers…" shows every saved server and connector
+//! ([`McpServerPicker`], with search), checked when attached: a click
+//! attaches or detaches and the dialog stays open; ⋮ edits or deletes a
+//! saved server; "New server…" opens the form on top. Every dialog here
+//! fades in and out ([`kit::DIALOG_ENTRANCE`]), none slides.
 //!
 //! The form is an entity, because the dialog builder may run again while it is
 //! open: the inputs are created once and captured.
@@ -19,17 +22,20 @@ use gpui_kit::Focusable as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::kit::{self, accent_btn, flat_btn, subtle};
-use super::mcp_composer::McpTarget;
+use super::mcp_composer::{McpTarget, is_problem, state_label};
 use crate::session::open::SessionKey;
 use crate::store::AgentsStore;
 use crate::store::mcp_servers::{FormErrors, McpChoice, McpForm, McpKind, SavedMcpServer};
-use crate::store::mcp_session::McpAvailability;
+use crate::store::mcp_session::{McpAvailability, McpChip};
 use crate::theme::{Palette, palette};
 
 /// One row of a list in the form: a name (or the only text, for arguments)
@@ -580,6 +586,7 @@ pub(crate) fn request_selection(
         // client attaches before the change goes out is asked about again.
         let approved = elsewhere.clone();
         alert
+            .entrance(kit::DIALOG_ENTRANCE)
             .title(title.clone())
             .description(body.clone())
             .button_props(
@@ -655,21 +662,69 @@ pub(super) fn open_add_form(
 }
 
 // ---------------------------------------------------------------------------
-// "Add MCP server…": the saved servers first
+// "MCP servers": the saved servers and connectors, checked when attached
 
-/// One server in the picker: saved or a connector.
+/// The words on a session's attached server that waits for the turn to end.
+const PENDING_IN_SESSION: &str = "applies after the turn";
+
+/// One server in the dialog: saved or a connector.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PickerRow {
     pub(super) id: String,
     pub(super) name: String,
     /// The command or the URL host, never the URL.
     pub(super) summary: String,
-    /// Already attached to the session (or selected for the next one): shown
-    /// with a check, and not offered again.
+    /// Attached to the session (or selected for the next one): checked.
     pub(super) attached: bool,
     /// Attached because the session's profile provides this connector, not
-    /// because the user attached it: nothing to choose, and the agent keeps it.
+    /// because the user attached it: checked, locked, and the agent keeps it.
     pub(super) from_profile: bool,
+    /// Cannot be attached or detached here: from the profile, or attached by
+    /// another client.
+    pub(super) locked: bool,
+    /// A saved server, not a connector: it can be edited and deleted.
+    pub(super) saved: bool,
+}
+
+/// The row id of a server another client attached (it has no id here).
+fn elsewhere_id(name: &str) -> String {
+    format!("elsewhere:{name}")
+}
+
+/// The session's servers that are not saved servers or connectors, from its
+/// chips: one another client attached (checked, locked) and a saved server
+/// that was deleted (checked; clicking detaches it). Filtered by `query`.
+pub(super) fn chip_only_rows(
+    chips: &[McpChip],
+    known: &[PickerRow],
+    query: &str,
+) -> Vec<PickerRow> {
+    let query = query.trim().to_lowercase();
+    chips
+        .iter()
+        .filter(|c| query.is_empty() || c.name.to_lowercase().contains(&query))
+        .filter_map(|c| match &c.id {
+            None => Some(PickerRow {
+                id: elsewhere_id(&c.name),
+                name: c.name.clone(),
+                summary: String::new(),
+                attached: true,
+                from_profile: false,
+                locked: !c.removable(),
+                saved: false,
+            }),
+            Some(id) if !known.iter().any(|r| &r.id == id) => Some(PickerRow {
+                id: id.clone(),
+                name: c.name.clone(),
+                summary: String::new(),
+                attached: true,
+                from_profile: false,
+                locked: false,
+                saved: false,
+            }),
+            Some(_) => None,
+        })
+        .collect()
 }
 
 /// The servers (saved or connectors) whose name or summary contains `query`
@@ -700,6 +755,8 @@ pub(super) fn picker_rows(
             },
             attached: attached.contains(&s.id) || from_profile(s, attached, profile),
             from_profile: from_profile(s, attached, profile),
+            locked: from_profile(s, attached, profile),
+            saved: s.connector.is_none(),
         })
         .collect()
 }
@@ -708,17 +765,23 @@ fn from_profile(server: &McpChoice, attached: &[String], profile: &[String]) -> 
     server.connector.is_some() && !attached.contains(&server.id) && profile.contains(&server.name)
 }
 
-/// "Add MCP server…" when servers are saved: find one and attach it, or
-/// go on to the form with "New server…". The task is adding a server the
-/// user already described, so the saved ones come first; the list is
-/// managed in Settings → Connectors.
+/// "MCP servers…" of the `+` menu: every saved server and connector, checked
+/// when attached. Clicking a row (or Enter on the highlighted one) attaches
+/// or detaches it and the dialog stays open, so several can be changed in a
+/// row; the chips behind it show each change. A saved server's ⋮ menu edits
+/// or deletes it, and "New server…" opens the form on top. Connectors have
+/// no menu (their login lives in Settings → Connectors), and one the
+/// session's profile provides is checked and locked.
 pub(crate) struct McpServerPicker {
     store: Entity<AgentsStore>,
     target: McpTarget,
     query: Entity<InputState>,
     /// The highlighted server, as a position among the rows that can be
-    /// chosen (not attached yet); Up / Down move it, Enter chooses it.
+    /// changed (not locked); Up / Down move it, Enter toggles it.
     cursor: usize,
+    /// The arrows were used: the highlight is drawn (and while searching,
+    /// where Enter takes the first match). Otherwise only hover tints a row.
+    keyed: bool,
     /// The list's scroll, kept on the highlighted row.
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -731,10 +794,11 @@ impl McpServerPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search your servers"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search servers"));
         let _subscriptions = vec![
             cx.subscribe_in(&query, window, Self::on_query_event),
-            // The selection and the saved list can change while it is open.
+            // The selection, the states and the saved list change while it
+            // is open (this dialog changes them).
             cx.observe(&store, |_, _, cx| cx.notify()),
         ];
         Self {
@@ -742,14 +806,15 @@ impl McpServerPicker {
             target,
             query,
             cursor: 0,
+            keyed: false,
             scroll: ScrollHandle::new(),
             _subscriptions,
         }
     }
 
-    /// The rows that can be chosen, as indices into `rows`.
+    /// The rows that can be changed, as indices into `rows`.
     fn pickable(rows: &[PickerRow]) -> Vec<usize> {
-        (0..rows.len()).filter(|&ix| !rows[ix].attached).collect()
+        (0..rows.len()).filter(|&ix| !rows[ix].locked).collect()
     }
 
     /// The highlighted row, as an index into `rows`.
@@ -768,11 +833,13 @@ impl McpServerPicker {
             return false;
         }
         let at = self.cursor.min(len - 1);
-        self.cursor = if down {
-            (at + 1) % len
-        } else {
-            (at + len - 1) % len
+        self.cursor = match (self.keyed, down) {
+            // The first press shows the highlight where it is.
+            (false, _) => at,
+            (true, true) => (at + 1) % len,
+            (true, false) => (at + len - 1) % len,
         };
+        self.keyed = true;
         // The rows are the list's children, so the highlight stays in view.
         self.scroll.scroll_to_item(pickable[self.cursor]);
         cx.notify();
@@ -785,12 +852,41 @@ impl McpServerPicker {
             McpTarget::Session(key) => store.mcp_profile_servers(key),
             McpTarget::Launch(agent) => store.mcp_launch_profile_servers(agent),
         };
-        picker_rows(
+        let query = McpServerForm::text(&self.query, cx);
+        let mut rows = picker_rows(
             &store.mcp_choices(self.target.agent()),
             &self.target.selection(store),
             &profile,
-            &McpServerForm::text(&self.query, cx),
-        )
+            &query,
+        );
+        if let McpTarget::Session(key) = &self.target {
+            let extra = chip_only_rows(&store.mcp_chips(key), &rows, &query);
+            rows.extend(extra);
+        }
+        rows
+    }
+
+    /// "Retry" of a server with a problem: the session's list, sent again.
+    fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let McpTarget::Session(key) = self.target.clone() {
+            let store = self.store.clone();
+            let selection = store.read(cx).mcp_selection(&key);
+            request_selection(store, key, selection, true, window, cx);
+        }
+    }
+
+    /// Why nothing can be changed now (a disconnected agent, …), if so.
+    fn disabled_reason(&self, cx: &App) -> Option<&'static str> {
+        let store = self.store.read(cx);
+        let availability = match &self.target {
+            McpTarget::Session(key) => store.mcp_availability(key, cx),
+            McpTarget::Launch(agent) => store.launch_mcp_availability(agent),
+        };
+        match availability {
+            McpAvailability::Enabled => None,
+            McpAvailability::Disabled(reason) => Some(reason),
+            McpAvailability::Hidden => Some("This agent cannot attach MCP servers."),
+        }
     }
 
     fn on_query_event(
@@ -806,68 +902,125 @@ impl McpServerPicker {
                 self.scroll.scroll_to_item(0);
                 cx.notify();
             }
-            // Enter takes the highlighted server (at first the first one the
-            // search leaves that is not attached yet).
+            // Enter toggles the highlighted server (at first the first one
+            // the search leaves).
             InputEvent::PressEnter { .. } => {
                 let rows = self.rows(cx);
                 if let Some(ix) = self.highlighted(&rows) {
-                    self.choose(&rows[ix].id, window, cx);
+                    self.toggle(&rows[ix].id, window, cx);
                 }
             }
             _ => {}
         }
     }
 
-    /// Attach saved server `id` the way checking it in the menu does, and
-    /// close the picker (first: the change may ask for a confirmation).
-    pub(super) fn choose(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        window.close_dialog(cx);
+    /// Attach server `id`, or detach it when attached, the way a chip's
+    /// remove does. The dialog stays open; a change that removes another
+    /// client's servers asks first, on top of it.
+    pub(super) fn toggle(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled_reason(cx).is_some() {
+            return;
+        }
         let store = self.store.clone();
         match self.target.clone() {
             McpTarget::Session(key) => {
-                let mut selection = store.read(cx).mcp_selection(&key);
-                if !selection.iter().any(|s| s == id) {
-                    selection.push(id.to_owned());
-                }
+                let selection = store.read(cx).mcp_selection_toggled(&key, id);
                 request_selection(store, key, selection, false, window, cx);
             }
-            McpTarget::Launch(_) => store.update(cx, |s, cx| s.select_launch_mcp(id, cx)),
+            McpTarget::Launch(_) => store.update(cx, |s, cx| s.toggle_launch_mcp(id, cx)),
         }
     }
 
-    /// "New server…": the form, for the same target.
+    /// "New server…": the form on top, for the same target; what it saves
+    /// is attached (or selected for the next session) and shows up checked.
     pub(super) fn new_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.close_dialog(cx);
         open_add_form(self.store.clone(), Some(&self.target), window, cx);
+    }
+
+    /// The session's chip for `row`, if attached.
+    fn chip_of<'a>(row: &PickerRow, chips: &'a [McpChip]) -> Option<&'a McpChip> {
+        chips.iter().find(|chip| match &chip.id {
+            Some(id) => *id == row.id,
+            None => elsewhere_id(&chip.name) == row.id,
+        })
+    }
+
+    /// What an attached row says about its server: the chip's state in a
+    /// session, "for the next session" on the start page.
+    fn state_of(&self, row: &PickerRow, chips: &[McpChip]) -> Option<(String, bool)> {
+        if row.from_profile {
+            return Some(("from profile".into(), false));
+        }
+        if !row.attached {
+            return None;
+        }
+        match &self.target {
+            McpTarget::Launch(_) => Some(("for the next session".into(), false)),
+            McpTarget::Session(_) => Self::chip_of(row, chips).map(|chip| {
+                (
+                    state_label(&chip.state, PENDING_IN_SESSION),
+                    is_problem(&chip.state),
+                )
+            }),
+        }
     }
 
     fn row_view(
         &self,
         ix: usize,
         row: PickerRow,
-        highlighted: bool,
-        p: &Palette,
+        look: RowLook,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (border, _) = subtle(p);
+        let RowLook {
+            highlighted,
+            enabled,
+            ref state,
+            retry,
+            p,
+        } = look;
+        let (_, hover) = subtle(&p);
         let selector = format!("mcp-pick-{}", row.name);
-        let marker = match (&self.target, row.from_profile) {
-            (_, true) => "From profile",
-            (McpTarget::Session(_), _) => "Attached",
-            (McpTarget::Launch(_), _) => "Selected",
-        };
-        let attached = row.attached;
+        let changeable = enabled && !row.locked;
+        let has_summary = !row.summary.is_empty();
         let id = row.id.clone();
-        h_flex()
-            .id(kit::keyed("mcp-pick", row.id))
+        let menu = row.saved.then(|| self.row_menu(&row, &p, cx));
+        let retry = retry.then(|| {
+            let selector = format!("mcp-pick-retry-{}", row.name);
+            flat_btn(kit::keyed("mcp-pick-retry", row.id.clone()), true, true, &p)
+                .debug_selector(move || selector)
+                .flex_none()
+                .child("Retry")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    // The row toggles on click; Retry does not.
+                    cx.stop_propagation();
+                    this.retry(window, cx);
+                }))
+        });
+        // Attached: an accent check before the ⋮, as the profile picker
+        // marks its choice; locked ones in the muted colour.
+        // The slot stays when unchecked, so the checks line up.
+        let check_color = if row.locked { p.muted } else { p.accent };
+        let check = div()
+            .id(kit::keyed("mcp-pick-check", row.id.clone()))
+            .debug_selector({
+                let selector = format!("mcp-pick-check-{}", row.name);
+                move || selector
+            })
+            .flex_none()
+            .child(kit::icon(IconName::Check, 14., check_color))
+            .when(!row.attached, |el| el.invisible());
+        kit::card_row(ix == 0, &p)
+            .id(kit::keyed("mcp-pick", row.id.clone()))
             .debug_selector(move || selector)
             .min_w_0()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .when(ix > 0, |el| el.border_t_1().border_color(border))
-            .when(highlighted, |el| el.bg(p.selected))
-            .child(kit::icon(IconName::Plug, 15., p.muted))
+            .when(highlighted, |el| el.bg(hover))
+            .when(changeable, |el| {
+                el.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle(&id, window, cx)))
+            })
+            .child(kit::mcp_icon(15., p.muted))
             .child(
                 v_flex()
                     .flex_1()
@@ -881,61 +1034,168 @@ impl McpServerPicker {
                             .child(row.name),
                     )
                     .child(
-                        div()
-                            .truncate()
+                        h_flex()
+                            .min_w_0()
+                            .gap_1()
                             .text_xs()
                             .text_color(p.muted)
-                            .child(row.summary),
+                            .when(!row.summary.is_empty(), |el| {
+                                el.child(div().min_w_0().truncate().child(row.summary))
+                            })
+                            .when_some(state.clone(), |el, (state, problem)| {
+                                el.when(has_summary, |el| el.child(div().flex_none().child("·")))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .when(problem, |el| el.text_color(p.warn))
+                                            .child(state),
+                                    )
+                            }),
                     ),
             )
-            .when(attached, |el| {
-                el.child(
-                    h_flex()
-                        .flex_none()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(kit::icon(IconName::Check, 12., p.muted))
-                        .child(marker),
-                )
-            })
-            .when(!attached, |el| {
-                let hover = p.card_hover;
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
-            })
+            .children(retry)
+            .child(check)
+            // A connector has no ⋮: an empty slot of its width keeps the
+            // checks in one column.
+            .child(h_flex().flex_none().w_6().justify_center().children(menu))
     }
+
+    /// A saved server's ⋮ menu: Edit…, Delete…. Each opens its dialog on top
+    /// of this one, which follows the change when it closes.
+    fn row_menu(&self, row: &PickerRow, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (store, id, name) = (self.store.clone(), row.id.clone(), row.name.clone());
+        let selector = format!("mcp-pick-menu-{name}");
+        div()
+            .id(kit::keyed("mcp-pick-menu-wrap", id.clone()))
+            .flex_none()
+            // The row toggles on click; its menu does not.
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                kit::row_icon_button(
+                    kit::keyed("mcp-pick-menu", id.clone()),
+                    IconName::EllipsisVertical,
+                    "Server actions",
+                    p,
+                    cx,
+                )
+                .debug_selector(move || selector)
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    server_menu(menu, &store, &id, &name)
+                }),
+            )
+            .into_any_element()
+    }
+}
+
+/// The ⋮ menu of saved server `id` (the dialog's rows and Settings).
+fn server_menu(menu: PopupMenu, store: &Entity<AgentsStore>, id: &str, name: &str) -> PopupMenu {
+    let (edit_store, edit_id) = (store.clone(), id.to_owned());
+    let (delete_store, delete_id, delete_name) = (store.clone(), id.to_owned(), name.to_owned());
+    menu.item(
+        PopupMenuItem::new("Edit…")
+            .icon(Icon::new(IconName::Pencil))
+            .on_click(move |_, window, cx| {
+                let (store, id) = (edit_store.clone(), edit_id.clone());
+                // After the menu has closed: the dialog takes the focus.
+                window.defer(cx, move |window, cx| {
+                    open_edit_dialog(store, id, window, cx)
+                });
+            }),
+    )
+    .item(
+        PopupMenuItem::new("Delete…")
+            .icon(Icon::new(IconName::Trash))
+            .on_click(move |_, window, cx| {
+                let (store, id, name) =
+                    (delete_store.clone(), delete_id.clone(), delete_name.clone());
+                window.defer(cx, move |window, cx| {
+                    confirm_delete(store, id, name, window, cx)
+                });
+            }),
+    )
+}
+
+/// How one row of the dialog is drawn.
+struct RowLook {
+    highlighted: bool,
+    /// Servers can be attached and detached now.
+    enabled: bool,
+    /// The attached server's state, and whether it is a problem.
+    state: Option<(String, bool)>,
+    /// Its problem may go away by sending the list again: "Retry".
+    retry: bool,
+    p: Palette,
 }
 
 impl Render for McpServerPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
         let rows = self.rows(cx);
-        let highlighted = self.highlighted(&rows);
+        let reason = self.disabled_reason(cx);
+        let searching = !McpServerForm::text(&self.query, cx).trim().is_empty();
+        let highlighted = (self.keyed || searching)
+            .then(|| self.highlighted(&rows))
+            .flatten();
+        let chips = match &self.target {
+            McpTarget::Session(key) => self.store.read(cx).mcp_chips(key),
+            McpTarget::Launch(_) => Vec::new(),
+        };
+        let hint = match (&self.target, reason) {
+            (_, Some(reason)) => reason,
+            (McpTarget::Session(_), None) => "Checked servers are attached to this session.",
+            (McpTarget::Launch(_), None) => "Checked servers start with the next session.",
+        };
         let list = if rows.is_empty() {
-            div()
-                .px_3()
+            let (selector, text) = if searching {
+                ("mcp-picker-no-match", "No server matches the search.")
+            } else {
+                (
+                    "mcp-picker-empty",
+                    "No MCP servers yet. Add one with “New server…”.",
+                )
+            };
+            kit::card(&p)
+                .id(selector)
+                .debug_selector(move || selector.to_string())
+                .px_4()
                 .py_4()
                 .text_sm()
                 .text_color(p.muted)
-                .child("No saved server matches the search.")
+                .child(text)
                 .into_any_element()
         } else {
             let views: Vec<_> = rows
                 .into_iter()
                 .enumerate()
-                .map(|(ix, row)| self.row_view(ix, row, highlighted == Some(ix), &p, cx))
+                .map(|(ix, row)| {
+                    let retry = matches!(self.target, McpTarget::Session(_))
+                        && reason.is_none()
+                        && Self::chip_of(&row, &chips).is_some_and(McpChip::retryable);
+                    let look = RowLook {
+                        highlighted: highlighted == Some(ix),
+                        enabled: reason.is_none(),
+                        state: self.state_of(&row, &chips),
+                        retry,
+                        p,
+                    };
+                    self.row_view(ix, row, look, cx)
+                })
                 .collect();
-            v_flex()
-                .id("mcp-picker-list")
+            // The mask is the list's sibling, so it stays on the corners
+            // while the rows scroll under it.
+            div()
+                .relative()
                 .min_w_0()
-                .max_h(rems(20.))
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .rounded(px(12.))
-                .bg(p.card)
-                .children(views)
+                .child(
+                    kit::card(&p)
+                        .id("mcp-picker-list")
+                        .max_h(rems(22.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .children(views),
+                )
+                .child(kit::corner_mask(12., cx.theme().tokens.background.color))
                 .into_any_element()
         };
         v_flex()
@@ -953,14 +1213,15 @@ impl Render for McpServerPicker {
                 }
             }))
             .child(Input::new(&self.query).prefix(kit::icon(IconName::Search, 14., p.dim)))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if reason.is_some() { p.warn } else { p.muted })
+                    .child(hint),
+            )
             .child(list)
             .child(
                 DialogFooter::new()
-                    .child(
-                        flat_btn("mcp-picker-cancel", true, false, &p)
-                            .child("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
                     .child(
                         flat_btn("mcp-picker-new", true, false, &p)
                             .debug_selector(|| "mcp-picker-new".to_string())
@@ -969,12 +1230,18 @@ impl Render for McpServerPicker {
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.new_server(window, cx)),
                             ),
+                    )
+                    .child(
+                        accent_btn("mcp-picker-done", true, false, &p)
+                            .debug_selector(|| "mcp-picker-done".to_string())
+                            .child("Done")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
     }
 }
 
-/// Open "Add MCP server" as the picker of the saved servers for `target`.
+/// Open the "MCP servers" dialog for `target`.
 pub(super) fn open_picker(
     store: Entity<AgentsStore>,
     target: McpTarget,
@@ -992,8 +1259,12 @@ pub(super) fn open_picker(
                 query.focus_handle(cx).focus(window, cx);
             }
             dialog
-                .title("Add MCP server")
-                .width(px(480.))
+                .title("MCP servers")
+                .width(px(500.))
+                .entrance(kit::DIALOG_ENTRANCE)
+                // Enter toggles the highlighted server; only Done, Escape
+                // and the close button close the dialog.
+                .on_ok(|_, _, _| false)
                 .child(picker.clone())
         }
     });
@@ -1037,22 +1308,27 @@ fn open_dialog(
         if initial_focus.replace(false) {
             name.focus_handle(cx).focus(window, cx);
         }
-        dialog.title(title).width(px(520.)).child(form.clone())
+        dialog
+            .title(title)
+            .width(px(520.))
+            .entrance(kit::DIALOG_ENTRANCE)
+            .child(form.clone())
     });
 }
 
-/// Ask before deleting saved server `server`.
+/// Ask before deleting saved server `id` (named `name`).
 pub(crate) fn confirm_delete(
     store: Entity<AgentsStore>,
-    server: &SavedMcpServer,
+    id: String,
+    name: String,
     window: &mut Window,
     cx: &mut App,
 ) {
     use gpui_kit::component::dialog::DialogButtonProps;
-    let (id, name) = (server.id.clone(), server.name.clone());
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (store, id) = (store.clone(), id.clone());
         alert
+            .entrance(kit::DIALOG_ENTRANCE)
             .title(format!("Delete “{name}”?"))
             .description("Its stored secrets are removed. Sessions that use it show it as missing.")
             .button_props(
@@ -1081,8 +1357,9 @@ pub(crate) fn confirm_delete(
 // ---------------------------------------------------------------------------
 // Settings → Connectors: the saved servers of the "MCP servers" list
 
-/// The rows of the saved servers (name, row), with edit and delete; the
-/// Connectors tab merges them with the agent's connectors.
+/// The rows of the saved servers (name, row), with a ⋮ menu to edit and
+/// delete, as in the "MCP servers" dialog; the Connectors tab merges them
+/// with the agent's connectors.
 pub(super) fn saved_server_rows(
     store: &Entity<AgentsStore>,
     servers: &[SavedMcpServer],
@@ -1091,9 +1368,10 @@ pub(super) fn saved_server_rows(
     servers
         .iter()
         .map(|server| {
-            let (edit_store, delete_store) = (store.clone(), store.clone());
-            let (edit_id, saved) = (server.id.clone(), server.clone());
+            let menu_store = store.clone();
+            let (menu_id, menu_name) = (server.id.clone(), server.name.clone());
             let selector = format!("mcp-saved-{}", server.name);
+            let menu_selector = format!("mcp-saved-menu-{}", server.name);
             let row = h_flex()
                 .id(kit::keyed("mcp-saved", server.id.clone()))
                 .debug_selector(move || selector)
@@ -1101,7 +1379,7 @@ pub(super) fn saved_server_rows(
                 .gap_3()
                 .px_3()
                 .py_3()
-                .child(kit::icon(IconName::Plug, 15., p.muted))
+                .child(kit::mcp_icon(15., p.muted))
                 .child(
                     v_flex()
                         .flex_1()
@@ -1123,22 +1401,13 @@ pub(super) fn saved_server_rows(
                 )
                 .child(
                     kit::icon_button(
-                        kit::keyed("mcp-edit", server.id.clone()),
-                        IconName::Pencil,
-                        "Edit",
+                        kit::keyed("mcp-saved-menu", server.id.clone()),
+                        IconName::EllipsisVertical,
+                        "Server actions",
                     )
-                    .on_click(move |_, window, cx| {
-                        open_edit_dialog(edit_store.clone(), edit_id.clone(), window, cx)
-                    }),
-                )
-                .child(
-                    kit::icon_button(
-                        kit::keyed("mcp-delete", server.id.clone()),
-                        IconName::Trash,
-                        "Delete",
-                    )
-                    .on_click(move |_, window, cx| {
-                        confirm_delete(delete_store.clone(), &saved, window, cx)
+                    .debug_selector(move || menu_selector)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        server_menu(menu, &menu_store, &menu_id, &menu_name)
                     }),
                 )
                 .into_any_element();
@@ -1474,13 +1743,14 @@ mod tests {
         .unwrap()
     }
 
-    /// Spec "Attach a saved server from the picker": choosing `search` sends
-    /// the session's list with it, and the picker closes.
+    /// Spec "Attach a saved server from the picker": clicking `search` sends
+    /// the session's list with it and the dialog stays open, the row checked;
+    /// clicking it again detaches it.
     #[gpui_kit::test]
     fn attach_a_saved_server_from_the_picker(cx: &mut gpui_kit::TestAppContext) {
-        let (handle, store, requests, _) = picker_app(cx, &["docs", "search"]);
+        let (handle, store, requests, ids) = picker_app(cx, &["docs", "search"]);
         let key = SessionKey::new("test-agent", "s");
-        let _picker = open_picker_for(handle, &store, McpTarget::Session(key), cx);
+        let picker = open_picker_for(handle, &store, McpTarget::Session(key.clone()), cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(
             vcx.debug_bounds("mcp-pick-docs").is_some(),
@@ -1498,7 +1768,64 @@ mod tests {
         let servers = resume["params"]["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["name"], "search");
-        vcx.update(|window, cx| assert!(!window.has_active_dialog(cx), "the picker closed"));
+        vcx.update(|window, cx| assert!(window.has_active_dialog(cx), "the dialog stays"));
+        let rows = picker.read_with(&vcx, |p, cx| p.rows(cx));
+        assert!(rows[1].attached, "search is checked");
+
+        // Again: detached (the change waits for the one in flight).
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        let search = vcx.debug_bounds("mcp-pick-search").expect("still listed");
+        vcx.simulate_click(search.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            assert!(
+                !store.read(cx).mcp_selection(&key).contains(&ids[1]),
+                "search is unchecked"
+            )
+        });
+    }
+
+    /// A saved server's ⋮ button opens its menu, not the row's toggle.
+    #[gpui_kit::test]
+    fn row_menu_does_not_toggle(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, requests, _) = picker_app(cx, &["docs"]);
+        let key = SessionKey::new("test-agent", "s");
+        let _picker = open_picker_for(handle, &store, McpTarget::Session(key.clone()), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let menu = vcx
+            .debug_bounds("mcp-pick-menu-docs")
+            .expect("docs has a ⋮ menu");
+        vcx.simulate_click(menu.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(
+            !std::iter::from_fn(|| requests.try_recv().ok()).any(|r| r.contains("session/resume")),
+            "nothing is attached"
+        );
+        vcx.update(|_, cx| assert!(store.read(cx).mcp_selection(&key).is_empty()));
+    }
+
+    /// Delete… of the ⋮ menu: confirmed, the server is gone from the list
+    /// and the dialog stays open.
+    #[gpui_kit::test]
+    fn delete_from_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, _requests, ids) = picker_app(cx, &["docs", "search"]);
+        let key = SessionKey::new("test-agent", "s");
+        let picker = open_picker_for(handle, &store, McpTarget::Session(key), cx);
+        cx.update_window(handle, |_, window, cx| {
+            super::confirm_delete(store.clone(), ids[0].clone(), "docs".into(), window, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        let names: Vec<String> = picker.read_with(&vcx, |p, cx| {
+            p.rows(cx).into_iter().map(|r| r.name).collect()
+        });
+        assert_eq!(names, ["search"]);
+        vcx.update(|window, cx| assert!(window.has_active_dialog(cx), "the dialog stays"));
     }
 
     /// Spec "Find a saved server by name": the search keeps the servers whose
@@ -1537,8 +1864,8 @@ mod tests {
         assert!(rows("nothing").is_empty());
     }
 
-    /// The start page: choosing a server selects it for the next session and
-    /// sends nothing; one already selected is marked and not offered again.
+    /// The start page: clicking a server selects it for the next session and
+    /// sends nothing; it is checked, and clicking it again unselects it.
     #[gpui_kit::test]
     fn picker_on_the_start_page(cx: &mut gpui_kit::TestAppContext) {
         let (handle, store, requests, ids) = picker_app(cx, &["docs"]);
@@ -1554,11 +1881,17 @@ mod tests {
         );
         let rows = picker.read_with(&vcx, |p, cx| p.rows(cx));
         assert!(rows[0].attached, "selected now");
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        let docs = vcx.debug_bounds("mcp-pick-docs").expect("still listed");
+        vcx.simulate_click(docs.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| assert!(store.read(cx).launch_mcp("test-agent").is_empty()));
     }
 
     /// Spec "Connectors are offered like saved servers", in the picker: a
-    /// connector is one more row (its host, and that it needs sign-in), and
-    /// choosing it attaches it with the OAuth marker.
+    /// connector is one more row (its host, and that it needs sign-in), with
+    /// no ⋮ menu, and clicking it attaches it with the OAuth marker.
     #[gpui_kit::test]
     fn connector_in_the_picker(cx: &mut gpui_kit::TestAppContext) {
         let (handle, store, requests, _) = picker_app(cx, &["docs"]);
@@ -1579,6 +1912,11 @@ mod tests {
             ]
         );
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("mcp-pick-menu-docs").is_some());
+        assert!(
+            vcx.debug_bounds("mcp-pick-menu-linear").is_none(),
+            "a connector is not edited here"
+        );
         let linear = vcx
             .debug_bounds("mcp-pick-linear")
             .expect("linear is listed");
@@ -1640,16 +1978,16 @@ mod tests {
         assert!(!rows[0].attached);
     }
 
-    /// By keyboard: the search has focus, Down moves the highlight past the
-    /// first server, Enter chooses the highlighted one.
+    /// By keyboard: the search has focus; the first Down shows the highlight
+    /// on the first server, the next moves it, Enter toggles the highlighted
+    /// one and the dialog stays open.
     #[gpui_kit::test]
     fn pick_by_keyboard(cx: &mut gpui_kit::TestAppContext) {
         let (handle, store, _requests, ids) = picker_app(cx, &["docs", "search", "web"]);
         let _picker = open_picker_for(handle, &store, McpTarget::Launch("test-agent".into()), cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         vcx.run_until_parked();
-        vcx.simulate_keystrokes("down");
-        vcx.simulate_keystrokes("enter");
+        vcx.simulate_keystrokes("down down enter");
         vcx.run_until_parked();
         vcx.update(|window, cx| {
             assert_eq!(
@@ -1657,12 +1995,21 @@ mod tests {
                 [ids[1].clone()],
                 "search"
             );
-            assert!(!window.has_active_dialog(cx), "the picker closed");
+            assert!(window.has_active_dialog(cx), "the dialog stays");
+        });
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            assert!(
+                store.read(cx).launch_mcp("test-agent").is_empty(),
+                "toggled back"
+            )
         });
     }
 
     /// Spec "Add and attach from the dialog", from the picker: "New server…"
-    /// replaces the picker with the form for the same session.
+    /// opens the form on top of the dialog, for the same session; closing the
+    /// form shows the dialog again.
     #[gpui_kit::test]
     fn new_server_from_the_picker(cx: &mut gpui_kit::TestAppContext) {
         let (handle, store, _requests, _) = picker_app(cx, &["docs"]);
@@ -1678,12 +2025,18 @@ mod tests {
         vcx.run_until_parked();
         vcx.update(|window, cx| window.render_frame(cx));
         assert!(
-            vcx.debug_bounds("mcp-pick-docs").is_none(),
-            "the picker is closed"
-        );
-        assert!(
             vcx.debug_bounds("mcp-form-submit").is_some(),
             "the form is open"
         );
+        vcx.update(|window, cx| {
+            window.close_dialog(cx);
+            window.refresh();
+        });
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            assert!(window.has_active_dialog(cx), "the dialog is still open");
+            window.render_frame(cx);
+        });
+        assert!(vcx.debug_bounds("mcp-pick-docs").is_some());
     }
 }

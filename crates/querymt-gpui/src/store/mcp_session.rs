@@ -169,7 +169,7 @@ pub(crate) struct McpChip {
 }
 
 impl McpChip {
-    /// The user can detach it from here.
+    /// The user can detach it (in the "MCP servers" dialog).
     pub(crate) fn removable(&self) -> bool {
         self.id.is_some()
     }

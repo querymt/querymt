@@ -248,11 +248,8 @@ pub(super) fn add_menu<T: McpHost>(
                     let _ = host.update(cx, |host, cx| attach_files(host, cx));
                 })
         };
-        let menu = mcp_composer::add_menu_entries(menu.item(files), &section, &host);
-        // "Show tools" follows the MCP entries, with no separator either; it
-        // does not depend on the agent replacing servers, only on the
-        // inventory method.
-        super::session_tools::add_menu_entry(menu, &host, cx)
+        // "Show tools" is in the command palette, not here.
+        mcp_composer::add_menu_entries(menu.item(files), &section, &host)
     })
 }
 

@@ -207,22 +207,41 @@ pane only through its methods.
   delegated child session or a verified transcript reference is handled by the pane and
   adds the source to its back stack; it does not emit an app event.
 
-## Composer `+` menu and MCP chips
+## Composer `+` menu and MCP servers button
 
 Both composers (the Start page's, on `QmtApp`, and a `SessionPane`'s) share
 `start::add_menu`, generic over `McpHost` (`src/ui/mcp_composer.rs`, which extends
 `AttachmentHost`). The menu is read when it opens: "Attach files", then the MCP section
-(a reason label when it is disabled, the saved servers as checkable items, "Add MCP
-server…"), then "Show tools" (`session_tools::add_menu_entry`, which depends on
-`querymt/session/tools`, not on `session_mcp_replace`). `mcp_composer::chip_row` draws one chip per
-attached server above the attachments strip (in a compact pane, under the one-line
-composer row, so the quick panel's chats have them too). The Start page's target is
+(a reason label when it is disabled, then one "MCP servers…" item that opens the servers
+dialog; no server is listed in the menu itself). "Show tools" is not in the menu: it is in
+the command palette only. Attached servers belong to the session, not the message, so they
+are not drawn between the prompt and the attachments: `mcp_composer::servers_button` is one
+toolbar button next to Options (the MCP mark, `kit::mcp_icon`, served by `AppAssets` at
+`MCP_ICON_PATH`; the count; a warning dot on a problem, a spinner while one connects; each
+server's state in the tooltip) that opens the servers dialog. A compact pane puts it in its
+one-line row after the mode name, so the quick panel's chats have it too. Only a change that
+needs an answer (the agent's error, a held change) is a line above the toolbar
+(`mcp_composer::notice_row`). The Start page's target is
 `McpTarget::Launch(agent)` (the next session's servers), a pane's is `McpTarget::Session`.
-The section and chips are hidden on the web build and for agents without
+The section and the button are hidden on the web build and for agents without
 `session_mcp_replace`. The transcript's MCP notice (`SessionPane::mcp_notice`, `session_view/chrome.rs`) skips servers that
 already have a chip unless signing in can help, and offers "Use in this session" for a connector signed in to after it
-was attached. Dialogs, the tools sheet and Settings → Connectors are in
+was attached. Dialogs, the tools dialog and Settings → Connectors are in
 [mcp-servers.md](mcp-servers.md).
+
+## Dialogs and motion
+
+Nothing slides in or out unless the user asked for that motion. gpui-kit's `Dialog` and
+`AlertDialog` slide down from the window top by default, so every `open_dialog` /
+`open_alert_dialog` sets `.entrance(kit::DIALOG_ENTRANCE)` (a fade in and out), or
+`DialogEntrance::None` where it opens instantly (the title dialog, `session_titles.rs`).
+gpui-kit's `Sheet` always slides and has no switch, so the app does not use it: the tools
+of a session are a dialog (`session_tools::open_tools_dialog`). Motion that is not a
+slide (the `+` icon's turn, the quick panel's open) is kept. Lists in a dialog use
+`kit::card` / `kit::card_row` with the subtle hover tint, and paint the dialog's
+background over the card's corners (`kit::corner_mask`, as `delegates.rs` and the MCP
+servers dialog do) so a tinted first or last row keeps the rounding. A row's actions sit
+behind a vertical ⋮ (`IconName::EllipsisVertical`) menu.
 
 ## Transcript rendering
 
@@ -744,7 +763,7 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
   (sidebar, new session, palette, sidebar sessions) do nothing. The palette's entries
   are `PaletteTarget`s (`keys/palette.rs`); on a session page it offers "Show tools"
   (`PaletteTarget::ShowTools(key)`, keywords mcp / servers / inventory) when
-  `session_tools::offered_for` allows, which opens the session's tools sheet.
+  `session_tools::offered_for` allows, which opens the session's tools dialog.
 - **Palette scopes** (`src/ui/keys/palette.rs`; spec `openspec/specs/command-palette`, design in
   the archived `gpui-palette-quick-open` change): one overlay, three scopes chosen by the search's
   first character through the pure `scope_of(query) -> (Scope, text)`; nothing is stored,
@@ -922,9 +941,9 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
 | `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, and the sidebar-session shortcuts. |
 | `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteUi` (its state), `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section, the composer's MCP servers button and the notice line, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
-| `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |
+| `../src/ui/session_tools.rs` | A session's tools dialog (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
 | `../src/ui/kit.rs` | Small shared presentational helpers, including `overlay_fill`, `radius` (the theme's corner radius) and `shortcut_label` (a shortcut hint read from the keymap). |
