@@ -837,8 +837,10 @@ fn the_replay_fixture_covers_the_kinds_the_translator_matches() {
         serde_json::from_value(read("journal.json")).expect("the stored journal decodes");
     let covered: std::collections::BTreeSet<&str> =
         journal.iter().map(|event| event.kind().tag()).collect();
+    // Cut at the first test module, not at the first `#[cfg(test)]`: a
+    // test-only `use` sits above production code (`handle_rpc_message`).
     let matched = include_str!("shared.rs")
-        .split("\n#[cfg(test)]")
+        .split("\n#[cfg(test)]\nmod ")
         .next()
         .expect("the production part of shared.rs")
         .split("AgentEventKind::")
