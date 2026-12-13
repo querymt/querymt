@@ -37,7 +37,7 @@ struct ProtocolTargetFixture {
     agent: TestAgent,
     root: querymt_agent_runtime::agent::LocalAgentHandle,
     target: Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
-    harness: McpHarness,
+    _harness: McpHarness,
     _dir: tempfile::TempDir,
 }
 
@@ -105,73 +105,9 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
         agent,
         root,
         target,
-        harness,
+        _harness: harness,
         _dir: dir,
     }
-}
-
-/// Covers agent-delegation / Protocol target skill approval reaches the
-/// user.
-#[tokio::test]
-async fn protocol_target_skill_approval_reaches_the_user() {
-    use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
-
-    let fx = protocol_target_fixture().await;
-    let config = fx.target.config.clone();
-    let (exec, turn) = fx.agent.turn_with_mcp(fx.harness.tool_state.clone()).await;
-    let exec = exec.tools_from(&config);
-    let mut events = fx.agent.config.event_sink.fanout().subscribe();
-    let call = mock_tool_call("call-p", "skill", r#"{"name":"harness.a"}"#);
-    let run = execute_tool_call(&config, &call, &exec, &turn);
-    let answer = async {
-        // The request reaches the stream the parent's client reads.
-        let (id, schema) = loop {
-            let envelope = tokio::time::timeout(Duration::from_secs(5), events.recv())
-                .await
-                .expect("approval event within 5s")
-                .expect("fanout open");
-            if let AgentEventKind::ElicitationRequested {
-                elicitation_id,
-                requested_schema,
-                ..
-            } = envelope.kind()
-            {
-                break (elicitation_id.clone(), requested_schema.to_string());
-            }
-        };
-        assert!(id.starts_with("skill-permission-harness.a-"), "{id}");
-        for label in ["Allow", "Allow for this session", "Deny"] {
-            assert!(schema.contains(label), "missing `{label}` in {schema}");
-        }
-        // The user's answer, given through the root, reaches the target.
-        let resolution = querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
-            &fx.root,
-            Some(&exec.session_id),
-            &id,
-            "conn",
-            ElicitationResponse {
-                action: ElicitationAction::Accept,
-                content: Some(json!({"selection": "Allow"})),
-            },
-        )
-        .await
-        .expect("answer accepted");
-        assert_eq!(
-            resolution,
-            querymt_agent_runtime::elicitation::ElicitationResolution::Resolved
-        );
-    };
-    let (result, ()) = tokio::join!(run, answer);
-    let result = result.unwrap();
-    assert!(!result.is_error, "{:?}", result.content);
-    assert!(
-        result
-            .content
-            .iter()
-            .filter_map(|b| b.as_text())
-            .any(|t| t.contains("Body of a")),
-        "the skill loaded after the answer"
-    );
 }
 
 /// Covers agent-delegation / Protocol target tool permission request

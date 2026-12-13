@@ -58,58 +58,10 @@ fn handle_of(
     build_local_member(&spec, &f.0).expect("target is created")
 }
 
-fn catalog_of(h: &LocalAgentHandle) -> Option<Arc<querymt_agent_runtime::skills::SkillCatalog>> {
-    h.runtime_state()
-        .get::<querymt_agent_runtime::skills::extension::SkillsState>()
-        .and_then(|state| state.catalog.clone())
-}
-
-#[tokio::test]
-async fn unrestricted_target_offers_skills() {
-    let f = ctx_for(Some(SkillsConfig::default())).await;
-    for tools in [None, Some(vec![]), Some(vec!["skill", "read_tool"])] {
-        let h = handle_of(&f, &plan("t", tools.clone()));
-        assert!(catalog_of(&h).is_some(), "catalog for {tools:?}");
-    }
-}
-
-#[tokio::test]
-async fn restricted_target_without_skill_gets_no_catalog() {
-    let f = ctx_for(Some(SkillsConfig::default())).await;
-    let h = handle_of(&f, &plan("t", Some(vec!["read_tool"])));
-    assert!(catalog_of(&h).is_none());
-}
-
-#[tokio::test]
-async fn parent_without_skills_yields_no_catalog() {
-    let f = ctx_for(None).await;
-    assert!(catalog_of(&handle_of(&f, &plan("t", None))).is_none());
-    let disabled = SkillsConfig {
-        enabled: false,
-        ..SkillsConfig::default()
-    };
-    let f = ctx_for(Some(disabled)).await;
-    assert!(catalog_of(&handle_of(&f, &plan("t", None))).is_none());
-}
-
-#[tokio::test]
-async fn quorum_style_target_applies_the_registering_permissions() {
-    let mut skills = SkillsConfig::default();
-    skills.permissions.patterns.insert(
-        "docs.*".into(),
-        querymt_agent_runtime::skills::PermissionLevel::Allow,
-    );
-    let f = ctx_for(Some(skills)).await;
-    let catalog = catalog_of(&handle_of(&f, &plan("t", None))).unwrap();
-    assert_eq!(
-        catalog.permissions().check_mcp("docs", "x"),
-        querymt_agent_runtime::skills::PermissionLevel::Allow
-    );
-    assert_eq!(
-        catalog.permissions().check_mcp("ops", "x"),
-        querymt_agent_runtime::skills::PermissionLevel::Ask
-    );
-}
+// The four tests of what the skills give a member (`unrestricted_target_offers_skills`,
+// `restricted_target_without_skill_gets_no_catalog`, `parent_without_skills_yields_no_catalog`,
+// `quorum_style_target_applies_the_registering_permissions`) moved to
+// `querymt-agent` `tests/it/member_skills.rs` with the skills package (task 8.4).
 
 fn plan_with_servers(tools: Vec<&str>, servers: &[&str]) -> DotagentsSubAgentPlan {
     let mut p = plan("t", Some(tools));
@@ -164,6 +116,7 @@ async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
         DelegateBuildParams::for_tests(Arc::new(registry)),
         ".".into(),
         storage,
+        Vec::new(),
     );
     let roster = crate::members::roster_of(&parent).expect("roster");
     let mut spec = MemberBuildSpec::new(crate::roster::AgentId::try_from("m").unwrap());
@@ -307,7 +260,8 @@ mod repository_knowledge {
         let mut params = DelegateBuildParams::for_tests(Arc::new(plugins));
         params.repository_knowledge = registry;
         (
-            build_member_for_tests(spec, params, ".".into(), storage).expect("member builds"),
+            build_member_for_tests(spec, params, ".".into(), storage, Vec::new())
+                .expect("member builds"),
             dir,
         )
     }

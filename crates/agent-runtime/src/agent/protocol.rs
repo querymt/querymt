@@ -385,6 +385,16 @@ pub(crate) async fn build_mcp_state(
     Ok(clients)
 }
 
+/// [`merge_connected_mcp_peers`] for the tests of `querymt-agent-skills`
+/// (test-only users, task 10.3).
+#[cfg(feature = "test-support")]
+pub async fn merge_connected_mcp_peers_for_tests(
+    tool_state: Arc<McpToolState>,
+    connected_peers: &[ConnectedMcpPeer],
+) -> Result<(), Error> {
+    merge_connected_mcp_peers(tool_state, connected_peers).await
+}
+
 /// Merge tools from already-connected MCP peers into an existing tool state.
 ///
 /// The peers are already initialized and can be reused across sessions without

@@ -5,18 +5,18 @@
 //! command watch that `AgentConfig` held before task 7.4.
 
 use super::{SkillCatalog, SkillTool};
-use crate::acp::protocol::AvailableCommand;
-use crate::agent::slash_reload::{AbortOnDrop, SlashCore, SlashSession, user_commands};
-use crate::config::SlashCommandsConfig;
-use crate::extension::{
-    AgentRuntimeBuilder, CommandCatalog, Expansion, Extension, ExtensionError, ExtensionFactory,
-    ExtensionId, InstallError, PromptExpansion, SessionTools, SessionToolsCx, SteerRejection,
-    WeakAgentRuntime,
-};
 use crate::slash_commands::{SlashCommandRegistry, try_expand, try_parse_invocation};
+use crate::slash_reload::{AbortOnDrop, SlashCore, SlashSession, user_commands};
 use async_trait::async_trait;
 use querymt_agent_core::events::{
     AgentEventKind, SkillProblemInfo, SlashCommandEffect, SlashCommandRecord,
+};
+use querymt_agent_core::protocol::AvailableCommand;
+use querymt_agent_runtime::config::{MemberBuildSpec, SlashCommandsConfig};
+use querymt_agent_runtime::extension::{
+    AgentRuntimeBuilder, CommandCatalog, Expansion, Extension, ExtensionError, ExtensionFactory,
+    ExtensionId, InstallError, MemberBuilder, MemberInstaller, PromptExpansion, SessionTools,
+    SessionToolsCx, SteerRejection, WeakAgentRuntime,
 };
 use querymt_agent_services::tools::Tool;
 use std::collections::HashSet;
@@ -105,6 +105,65 @@ pub fn factory(setup: SkillsSetup) -> ExtensionFactory {
             }),
             global_watch: parking_lot::Mutex::new(global_watch),
             running_watch: parking_lot::Mutex::new(None),
+        })
+    })
+}
+
+/// The member's skill catalog, from its own `skills` configuration and tool
+/// selection (every scope).
+struct SkillsMember {
+    project_root: PathBuf,
+}
+
+impl MemberInstaller for SkillsMember {
+    fn install_member(
+        &self,
+        member: &MemberBuildSpec,
+        builder: &mut MemberBuilder,
+    ) -> Result<(), InstallError> {
+        if let Some(catalog) =
+            SkillCatalog::for_agent(member.skills.as_ref(), &member.tools, &self.project_root)
+        {
+            builder.extension(factory(SkillsSetup::with_catalog(catalog)));
+        }
+        Ok(())
+    }
+}
+
+/// What the skills give a member (design D3, task 7.8): the installer that
+/// derives its catalog. The composition root lists it in every root; a
+/// runtime that derives no members never runs it.
+struct MemberSkills {
+    project_root: PathBuf,
+}
+
+impl Extension for MemberSkills {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("member skills")
+    }
+
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        b.ports().member_installer(Arc::new(SkillsMember {
+            project_root: self.project_root.clone(),
+        }));
+        Ok(())
+    }
+}
+
+/// The installer of the members' skill catalogs, discovering skills from
+/// `project_root` (what a roster that belongs to no runtime gets in tests).
+#[must_use]
+pub fn member_installer(project_root: PathBuf) -> Arc<dyn MemberInstaller> {
+    Arc::new(SkillsMember { project_root })
+}
+
+/// The factory of the extension that registers the members' skills
+/// installer; it reads the folder the runtime discovers skills in from the
+/// runtime's configuration.
+pub fn member_factory() -> ExtensionFactory {
+    Box::new(|env| {
+        Arc::new(MemberSkills {
+            project_root: env.config.project_root.clone(),
         })
     })
 }
@@ -269,7 +328,7 @@ impl Extension for SkillsExtension {
         let Some(watch) = self.global_watch.lock().take() else {
             return Ok(());
         };
-        match crate::agent::slash_reload::watch_global_commands(
+        match crate::slash_reload::watch_global_commands(
             runtime.clone(),
             self.provider.slash.registry.clone(),
             watch.dir.clone(),

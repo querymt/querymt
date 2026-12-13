@@ -196,7 +196,7 @@ pub struct SkillInventoryEntry {
 impl SkillInventoryEntry {
     /// Build the entry of an offered skill.
     pub fn from_skill(skill: &Skill) -> Self {
-        let source_folder = crate::skills::discovery::source_base_path(&skill.source).to_path_buf();
+        let source_folder = crate::discovery::source_base_path(&skill.source).to_path_buf();
         let link_target = resolved_link_target(&source_folder, &skill.path);
         Self {
             id: skill.metadata.effective_id().to_string(),

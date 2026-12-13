@@ -45,7 +45,6 @@ pub mod session_materializer;
 pub mod session_mcp;
 pub mod session_registry;
 pub(crate) mod session_tool_inventory;
-pub mod slash_reload;
 pub mod snapshots;
 pub mod tools;
 pub mod turn_control;

@@ -7,7 +7,7 @@
 
 use super::diagnostics::DotagentsDiagnostic;
 use super::layer::{DotagentsSource, DotagentsSourceRef};
-use querymt_agent_runtime::skills::SkillInventoryEntry;
+use querymt_agent_skills::SkillInventoryEntry;
 use std::collections::BTreeMap;
 
 pub use querymt_agent_core::dotagents::memory::DotagentsMemory;

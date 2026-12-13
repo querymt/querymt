@@ -1,6 +1,6 @@
 //! What each feature gives a member runtime (design D3, task 7.8): the
 //! installers of the skills, middleware, worktree and repository knowledge
-//! delivery features. The hooks give a member nothing (a member has had no
+//! delivery features (the skills' installer is the skills package's). The hooks give a member nothing (a member has had no
 //! hooks of its own at any time) and the mesh's installer is the mesh
 //! package's. Each feature's in-place extension registers its own
 //! [`MemberInstaller`] on the runtime's port and takes its inputs from the
@@ -15,7 +15,6 @@ use crate::config::{MemberBuildSpec, RuntimeScope};
 use crate::extension::{
     AgentRuntimeBuilder, Extension, ExtensionId, InstallError, MemberBuilder, MemberInstaller,
 };
-use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The repository knowledge a runtime shares with its members.
@@ -28,31 +27,6 @@ fn failed(
     InstallError::Failed {
         extension: ExtensionId::new(extension),
         source: error.into(),
-    }
-}
-
-/// The member's skill catalog, from its own `skills` configuration and
-/// tool selection (every scope).
-struct SkillsMember {
-    project_root: PathBuf,
-}
-
-impl MemberInstaller for SkillsMember {
-    fn install_member(
-        &self,
-        member: &MemberBuildSpec,
-        builder: &mut MemberBuilder,
-    ) -> Result<(), InstallError> {
-        if let Some(catalog) = crate::skills::SkillCatalog::for_agent(
-            member.skills.as_ref(),
-            &member.tools,
-            &self.project_root,
-        ) {
-            builder.extension(crate::skills::extension::factory(
-                crate::skills::extension::SkillsSetup::with_catalog(catalog),
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -167,19 +141,6 @@ fn installs(
     })
 }
 
-/// The skills extension's installer: the members' skill catalogs, from the
-/// folder the runtime discovers skills in.
-pub(crate) fn skills_installs(
-    derives_members: bool,
-    config: &AgentConfig,
-) -> Option<Arc<dyn Extension>> {
-    installs(derives_members, "member skills", || {
-        Arc::new(SkillsMember {
-            project_root: config.project_root.clone(),
-        })
-    })
-}
-
 /// The middleware extension's installer.
 pub(crate) fn middleware_installs(derives_members: bool) -> Option<Arc<dyn Extension>> {
     installs(derives_members, "member middleware", || {
@@ -211,15 +172,6 @@ pub(crate) fn knowledge_installs(
             retrieval_usable: config.repository_retrieval_usable.clone(),
         })
     })
-}
-
-/// What a member of a roster that belongs to no runtime gets (the standalone
-/// rosters of tests): the skills.
-#[cfg(any(test, feature = "test-support"))]
-pub fn standalone_installers() -> Vec<Arc<dyn MemberInstaller>> {
-    vec![Arc::new(SkillsMember {
-        project_root: ".".into(),
-    })]
 }
 
 /// Applies middleware from config entries (plus the shared defaults) to a builder.

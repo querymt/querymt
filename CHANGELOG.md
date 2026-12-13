@@ -129,6 +129,23 @@
   plain configuration data in `querymt_agent_runtime::config` (re-exported from
   `dotagents`), and `DotagentsSettings::load_options()` is the function
   `dotagents::load_options(&settings)`.
+- **BREAKING (log targets): the skills and the slash commands log under
+  `querymt_agent_skills`.** They moved to the package `querymt-agent-skills`,
+  so their log and tracing targets start with `querymt_agent_skills::` and not
+  `querymt_agent_runtime::skills`, `querymt_agent_runtime::slash_commands` or
+  `querymt_agent_runtime::agent::slash_reload`. A bare `querymt_agent=debug`
+  filter still matches them; a filter written against the old paths no longer
+  does.
+- **BREAKING (Rust API, `querymt-agent-runtime`): the runtime no longer has
+  `skills`, `slash_commands` or `agent::slash_reload`.** They are the package
+  `querymt-agent-skills`; `querymt_agent::skills` and
+  `querymt_agent::slash_commands` keep their paths. `querymt-agent-dotagents`
+  depends on the package instead of the runtime's `skills` paths. The
+  `AgentConfig::project_root` field, `config::default_script_timeout_ms`,
+  `agent::tools::is_mcp_server_visible` and `agent::utils::genai::skill_name`
+  are `pub` for the package. A runtime composed without the composition root's
+  `extensions()` has no skills installer: its members get no skill catalog of
+  their own (`skills::extension::member_factory()` lists it).
 - **BREAKING (Rust API, `querymt-agent`): the scheduler API is on the
   `Schedules` extension value.** `LocalAgentHandle::schedules()` and
   `AgentConfig::schedule_repository` (with `AgentConfigBuilder::with_schedule_repository`)

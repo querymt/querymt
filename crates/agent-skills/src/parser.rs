@@ -1,4 +1,4 @@
-use crate::skills::types::{Skill, SkillMetadata, SkillSource};
+use crate::types::{Skill, SkillMetadata, SkillSource};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 

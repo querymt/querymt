@@ -1909,6 +1909,20 @@ fn advertised_command_names(
         .collect()
 }
 
+/// A fixture whose agent has `registry` as its slash commands, through the real
+/// skills extension (the kernel's fixtures cannot build it, task 8.4). The
+/// extension is installed after the fixture's own handle: the one built on
+/// the config last is the one whose ports a turn asks.
+async fn with_slash_command_registry(
+    registry: crate::slash_commands::SlashCommandRegistry,
+) -> crate::test_utils::TestAgent {
+    crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(vec![crate::skills::extension::factory(
+            crate::skills::extension::SkillsSetup::with_registry(registry),
+        )])
+}
+
 fn test_slash_command(name: &str, description: &str) -> crate::slash_commands::SlashCommand {
     crate::slash_commands::SlashCommand {
         arguments: None,
@@ -1928,7 +1942,7 @@ fn test_slash_command(name: &str, description: &str) -> crate::slash_commands::S
 async fn test_slash_command_catalog_uses_profile_registry_and_skips_failed_lookup() {
     let mut root_registry = crate::slash_commands::SlashCommandRegistry::new();
     root_registry.register(test_slash_command("root", "Root command"));
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(root_registry).await;
+    let fixture = with_slash_command_registry(root_registry).await;
 
     let profile_dir = tempfile::TempDir::new().expect("profile dir");
     let commands = profile_dir.path().join("commands");
@@ -2018,7 +2032,7 @@ async fn catalog_without_workspace_service_lists_compact_but_not_worktree() {
     // so it can never be advertised as something that will not run.
     registry.register(test_slash_command("worktree", "Mine"));
     registry.register(test_slash_command("compact", "Mine"));
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+    let fixture = with_slash_command_registry(registry).await;
     let catalog = fixture.handle.slash_command_catalog("any-session").await;
     assert_eq!(
         advertised_command_names(&catalog),
@@ -2050,7 +2064,7 @@ async fn user_defined_command_descriptor() {
         crate::slash_commands::SlashCommandSource::Project(std::path::PathBuf::from("/proj"));
     explain.template = "Explain $ARGUMENTS".into();
     registry.register(explain);
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+    let fixture = with_slash_command_registry(registry).await;
     let catalog = fixture.handle.slash_command_catalog("any-session").await;
     assert_eq!(
         catalog_descriptor(&catalog, "explain"),
@@ -2097,7 +2111,7 @@ async fn overriding_command_reports_its_own_source() {
         &Default::default(),
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+    let fixture = with_slash_command_registry(registry).await;
     let catalog = fixture.handle.slash_command_catalog("any-session").await;
     let names = advertised_command_names(&catalog);
     assert_eq!(names.iter().filter(|name| *name == "explain").count(), 1);

@@ -441,11 +441,11 @@ impl UndoTestFixture {
         .await
     }
 
-    /// Like [`Self::with_provider`], with `commands` as the agent's user
-    /// slash commands.
+    /// Like [`Self::with_provider`], with the scripted `commands` as the
+    /// agent's user slash commands.
     pub(crate) async fn with_provider_and_slash_commands(
         provider: crate::test_utils::SharedLlmProvider,
-        commands: crate::slash_commands::SlashCommandRegistry,
+        commands: Arc<crate::extension::scripted_commands_tests::ScriptedCommands>,
     ) -> Result<Self> {
         let (registry, config_dir) =
             mock_plugin_registry(Arc::new(TestProviderFactory::new(provider)))?;
@@ -481,7 +481,7 @@ impl UndoTestFixture {
         config_dir: TempDir,
         stages: Stages,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
-        slash_commands: Option<crate::slash_commands::SlashCommandRegistry>,
+        slash_commands: Option<Arc<crate::extension::scripted_commands_tests::ScriptedCommands>>,
         configure: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
     ) -> Result<Self> {
         let worktree = TempDir::new()?;
@@ -505,13 +505,13 @@ impl UndoTestFixture {
         builder = configure(builder);
 
         let config = Arc::new(builder.build());
-        let mut factories = stages.factories();
+        let factories = stages.factories();
+        let handle = AgentHandle::from_config_with(config.clone(), factories);
+        // After the handle installed its extensions: the install replaces the
+        // ports a turn asks.
         if let Some(commands) = slash_commands {
-            factories.push(crate::skills::extension::factory(
-                crate::skills::extension::SkillsSetup::with_registry(commands),
-            ));
+            commands.install_on(&config);
         }
-        let handle = AgentHandle::from_config_with(config, factories);
 
         Ok(Self {
             worktree,

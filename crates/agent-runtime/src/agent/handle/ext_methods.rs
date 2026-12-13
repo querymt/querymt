@@ -705,15 +705,14 @@ impl LocalAgentHandle {
         });
         // What a member of this runtime is derived with (task 7.8): the
         // installers the extensions register on the `MemberInstaller` port,
-        // in the order the parts were applied to a member: skills,
-        // middleware, worktree, repository knowledge delivery, then the
-        // mesh's part (which `build_root` lists first among the extensions
-        // of the composition root). The port lists them in installation
-        // order, so the extensions are installed in that order.
+        // in the order the parts were applied to a member: middleware,
+        // worktree, repository knowledge delivery, then the parts of the
+        // composition root's extensions (the mesh's, which `build_root` lists
+        // first, and the skills', DEV-115). The port lists them in
+        // installation order, so the extensions are installed in that order.
         use crate::agent::member_installers as members;
         let derives = members::derives_members(&extras);
         let mut installs: Vec<Arc<dyn Extension>> = vec![Arc::new(Core), Arc::new(Sessions)];
-        installs.extend(members::skills_installs(derives, config));
         installs.extend(members::middleware_installs(derives));
         installs.push(Arc::new(Worktree::of(derives, config)));
         installs.extend(members::knowledge_installs(derives, config));

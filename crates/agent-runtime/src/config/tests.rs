@@ -2554,15 +2554,15 @@ fn documented_skills_configuration_parses() {
     assert_eq!(skills.nested_depth, 4);
     assert_eq!(
         skills.permissions.check_mcp("docs", "x"),
-        crate::skills::PermissionLevel::Allow
+        crate::config::PermissionLevel::Allow
     );
     assert_eq!(
         skills.permissions.check("internal-a"),
-        crate::skills::PermissionLevel::Deny
+        crate::config::PermissionLevel::Deny
     );
     assert_eq!(
         skills.permissions.check_mcp("ops", "runbook"),
-        crate::skills::PermissionLevel::Ask
+        crate::config::PermissionLevel::Ask
     );
     assert!(!doc.contains("agent_id = \"querymt\""), "stale key removed");
 }

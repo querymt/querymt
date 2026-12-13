@@ -6927,21 +6927,12 @@ mod tests {
         assert!(output.notifications.is_empty());
     }
 
-    fn docs_slash_command() -> crate::slash_commands::SlashCommand {
-        crate::slash_commands::SlashCommand {
-            arguments: None,
-            name: "docs".to_string(),
-            source: crate::slash_commands::SlashCommandSource::Global(std::path::PathBuf::from(
-                "/tmp",
-            )),
-            path: std::path::PathBuf::from("/tmp/docs.md"),
-            description: "Read the docs".to_string(),
-            argument_hint: None,
-            tags: Vec::new(),
-            template: "Read the docs".to_string(),
-            script: None,
-            requires_script: false,
-        }
+    fn docs_scripted_commands() -> Arc<crate::extension::scripted_commands_tests::ScriptedCommands>
+    {
+        crate::extension::scripted_commands_tests::ScriptedCommands::new(&[(
+            "docs",
+            "Read the docs",
+        )])
     }
 
     fn assert_docs_catalog(notification: &serde_json::Value, session_id: &str) {
@@ -7237,9 +7228,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_new_load_and_resume_advertise_slash_commands() {
-        let mut registry = crate::slash_commands::SlashCommandRegistry::new();
-        registry.register(docs_slash_command());
-        let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+        let fixture =
+            crate::test_utils::TestAgent::with_scripted_commands(docs_scripted_commands()).await;
 
         let created = dispatch_session_rpc(
             fixture.handle.as_ref(),
@@ -7300,9 +7290,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_fork_advertises_slash_commands_for_the_new_session() {
-        let mut registry = crate::slash_commands::SlashCommandRegistry::new();
-        registry.register(docs_slash_command());
-        let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+        let fixture =
+            crate::test_utils::TestAgent::with_scripted_commands(docs_scripted_commands()).await;
 
         let created = dispatch_session_rpc(
             fixture.handle.as_ref(),
@@ -7361,9 +7350,8 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_rpc_message_sends_slash_catalog_after_response() {
-        let mut registry = crate::slash_commands::SlashCommandRegistry::new();
-        registry.register(docs_slash_command());
-        let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+        let fixture =
+            crate::test_utils::TestAgent::with_scripted_commands(docs_scripted_commands()).await;
         let session_owners = SessionOwnerMap::default();
         let pending_elicitations: PendingElicitationMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx, mut rx) = mpsc::channel(8);

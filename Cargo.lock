@@ -14925,6 +14925,7 @@ dependencies = [
  "querymt-agent-runtime",
  "querymt-agent-scheduler",
  "querymt-agent-services",
+ "querymt-agent-skills",
  "querymt-agent-sqlite",
  "querymt-provider-common",
  "querymt-remote",
@@ -15044,6 +15045,7 @@ dependencies = [
  "querymt-agent-knowledge",
  "querymt-agent-runtime",
  "querymt-agent-services",
+ "querymt-agent-skills",
  "querymt-agent-sqlite",
  "querymt-workspace-hack",
  "rusqlite",
@@ -15252,7 +15254,6 @@ dependencies = [
  "futures-util",
  "gix",
  "glob",
- "gray_matter",
  "hex",
  "http 1.5.0",
  "iana-time-zone",
@@ -15415,6 +15416,40 @@ dependencies = [
  "serde",
  "serde_json",
  "typeshare",
+]
+
+[[package]]
+name = "querymt-agent-skills"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "base64 0.23.1",
+ "dirs 7.0.0",
+ "env_logger",
+ "gray_matter",
+ "ignore",
+ "jsonschema",
+ "kameo",
+ "log",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-utils",
+ "querymt-workspace-hack",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid 1.29.3",
 ]
 
 [[package]]

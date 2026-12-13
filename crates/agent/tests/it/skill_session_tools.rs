@@ -13,11 +13,11 @@ use querymt_agent_runtime::acp::protocol::{
 use querymt_agent_runtime::agent::LocalAgentHandle;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::send_agent::SendAgent;
-use querymt_agent_runtime::skills::extension::{SkillsSetup, factory as skills_factory};
-use querymt_agent_runtime::skills::{SkillCatalog, SkillPermissions, SkillRegistry, SkillSource};
 use querymt_agent_runtime::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
+use querymt_agent_skills::extension::{SkillsSetup, factory as skills_factory};
+use querymt_agent_skills::{SkillCatalog, SkillPermissions, SkillRegistry, SkillSource};
 use std::sync::Arc;
 use tokio::sync::{Mutex, broadcast};
 

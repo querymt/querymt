@@ -41,7 +41,7 @@ async fn project_commands_fixture(
 async fn project_commands_fixture_watching(
     agent_registry: crate::slash_commands::SlashCommandRegistry,
     slash_config: Option<crate::config::SlashCommandsConfig>,
-    global_watch: Option<querymt_agent_runtime::skills::extension::GlobalCommandsWatch>,
+    global_watch: Option<querymt_agent_skills::extension::GlobalCommandsWatch>,
 ) -> ProjectCommandsFixture {
     let (builder, mut setup, storage, plugin_dir) =
         slash_builder(agent_registry, slash_config).await;
@@ -50,7 +50,7 @@ async fn project_commands_fixture_watching(
     let handle = Arc::new(
         crate::local_handle_with_extensions(
             Arc::new(builder.build()),
-            vec![querymt_agent_runtime::skills::extension::factory(setup)],
+            vec![querymt_agent_skills::extension::factory(setup)],
         )
         .0,
     );
@@ -423,12 +423,10 @@ async fn global_fixture(global: &Path) -> ProjectCommandsFixture {
     project_commands_fixture_watching(
         startup_registry(&config),
         Some(config),
-        Some(
-            querymt_agent_runtime::skills::extension::GlobalCommandsWatch {
-                dir: global.to_path_buf(),
-                rebuild: Box::new(move || startup_registry(&watched)),
-            },
-        ),
+        Some(querymt_agent_skills::extension::GlobalCommandsWatch {
+            dir: global.to_path_buf(),
+            rebuild: Box::new(move || startup_registry(&watched)),
+        }),
     )
     .await
 }

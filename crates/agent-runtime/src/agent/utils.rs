@@ -152,7 +152,7 @@ pub mod genai {
 
     pub(crate) use crate::tools::trace::tool_scope;
 
-    pub(crate) fn skill_name(name: &str) {
+    pub fn skill_name(name: &str) {
         crate::tools::trace::with_tool_span(|span| {
             span.set_attribute("gen_ai.skill.name", name.to_owned());
             crate::tools::trace::rename_tool(span, format!("execute_tool skill {name}"));

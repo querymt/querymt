@@ -4,8 +4,8 @@
 //! (listing eligible servers' skills into the session's MCP snapshot) is
 //! kernel MCP code in `agent::mcp_skills`, whose [`McpSkill`] this reads.
 
-use crate::agent::mcp_skills::{McpSkill, sanitize_description};
 use base64::Engine as _;
+use querymt_agent_runtime::agent::mcp_skills::{McpSkill, sanitize_description};
 use rmcp::{
     RoleClient,
     model::{
@@ -342,7 +342,7 @@ pub async fn load_mcp_skill(skill: &McpSkill) -> Result<LoadedMcpSkill, String> 
     }
     let text =
         String::from_utf8(bytes).map_err(|_| rejected(&id, "SKILL.md is not valid UTF-8"))?;
-    let (metadata, body) = crate::skills::parser::parse_skill_str(&text, &current.uri)
+    let (metadata, body) = crate::parser::parse_skill_str(&text, &current.uri)
         .map_err(|error| rejected(&id, format!("{error:#}")))?;
     if metadata.name != skill.name() {
         return Err(rejected(
@@ -429,7 +429,9 @@ mod tests {
 
     #[tokio::test]
     async fn advertised_files_are_the_ones_load_mcp_file_accepts() {
-        use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
+        use querymt_agent_runtime::test_utils::mcp_harness::{
+            HarnessOptions, McpHarness, ScriptedSkill,
+        };
         let base = || ScriptedSkill::new("a", "A").with_file("x.md", b"X");
         let h = McpHarness::start(HarnessOptions {
             skills: Some(vec![base().with_file("y.md", b"Y")]),

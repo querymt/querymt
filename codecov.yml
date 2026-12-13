@@ -27,6 +27,8 @@ flag_management:
       paths: [crates/agent-scheduler/]
     - name: agent-delegation
       paths: [crates/agent-delegation/]
+    - name: agent-skills
+      paths: [crates/agent-skills/]
     - name: agent-dotagents
       paths: [crates/agent-dotagents/]
     - name: agent-hooks

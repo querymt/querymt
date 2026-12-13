@@ -187,6 +187,7 @@ pub(crate) fn parent_for_tests(
     params: DelegateBuildParams,
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
+    extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
 ) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
     use super::roster::{AgentRoster, RosterSnapshot};
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
@@ -212,10 +213,12 @@ pub(crate) fn parent_for_tests(
     if let Some(service) = workspace_service {
         builder = builder.with_workspace_service(service);
     }
+    let mut factories = vec![crate::members::members_factory(roster.clone())];
+    factories.extend(extensions);
     let handle = Arc::new(
         querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
             Arc::new(builder.build()),
-            vec![crate::members::members_factory(roster.clone())],
+            factories,
         ),
     );
     handle.config.bind_owner_host(&handle);
@@ -224,7 +227,9 @@ pub(crate) fn parent_for_tests(
 }
 
 /// Builds a local member the way a roster does, for tests outside this crate;
-/// `skills_root` is the folder its parent discovers skills in.
+/// `skills_root` is the folder its parent discovers skills in, and
+/// `extensions` are what the composition root lists besides the roster's (the
+/// skills package's `member_factory`, which this package does not depend on).
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn build_member_for_tests(
@@ -232,10 +237,20 @@ pub fn build_member_for_tests(
     params: DelegateBuildParams,
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
+    extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
 ) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
-    let parent = parent_for_tests(params, skills_root, storage);
+    let parent = parent_for_tests(params, skills_root, storage, extensions);
     let roster = crate::members::roster_of(&parent).expect("the parent has a roster");
     build_local_member(spec, roster.context())
+}
+
+fn member_base(ctx: &MemberContext) -> querymt_agent_runtime::agent::derive_member::MemberBase {
+    querymt_agent_runtime::agent::derive_member::MemberBase {
+        plugin_registry: ctx.params.plugin_registry.clone(),
+        storage: ctx.storage.clone(),
+        event_fanout: ctx.event_fanout.clone(),
+        snapshot_policy: ctx.params.snapshot_policy,
+    }
 }
 
 /// Builds one local member on the context's event stream. This is the only
@@ -245,25 +260,14 @@ pub(crate) fn build_local_member(
     ctx: &MemberContext,
 ) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
     check_member_against(spec, ctx)?;
-    let base = querymt_agent_runtime::agent::derive_member::MemberBase {
-        plugin_registry: ctx.params.plugin_registry.clone(),
-        storage: ctx.storage.clone(),
-        event_fanout: ctx.event_fanout.clone(),
-        snapshot_policy: ctx.params.snapshot_policy,
-    };
+    let base = member_base(ctx);
     // The installers are the parent's port: what its extensions registered.
     let Some(parent) = ctx.parent() else {
         #[cfg(any(test, feature = "test-support"))]
         {
             // A roster that belongs to no runtime (the standalone rosters of
-            // tests): members get the skills only.
-            let installers =
-                querymt_agent_runtime::agent::member_installers::standalone_installers();
-            return querymt_agent_runtime::agent::derive_member::derive_member(
-                spec,
-                &base,
-                &installers,
-            );
+            // tests): members get no feature's installer.
+            return querymt_agent_runtime::agent::derive_member::derive_member(spec, &base, &[]);
         }
         #[cfg(not(any(test, feature = "test-support")))]
         anyhow::bail!("the runtime of this roster is gone");
@@ -273,4 +277,25 @@ pub(crate) fn build_local_member(
         &base,
         parent.ports().member_installers(),
     )
+}
+
+/// Builds a member of a roster that belongs to no runtime, on the given
+/// storage and event stream, with the given installers: for tests outside
+/// this crate that need a feature's part of a member (the skills package's
+/// installer, which this package does not depend on).
+///
+/// # Errors
+///
+/// Fails when the member does not match its description or does not build.
+#[cfg(any(test, feature = "test-support"))]
+pub fn build_member_with_installers_for_tests(
+    spec: &MemberBuildSpec,
+    params: DelegateBuildParams,
+    storage: Arc<dyn StorageBackend>,
+    event_fanout: Arc<EventFanout>,
+    installers: &[Arc<dyn querymt_agent_runtime::extension::MemberInstaller>],
+) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
+    let ctx = MemberContext::new(params, DelegationSettings::default(), storage, event_fanout);
+    check_member_against(spec, &ctx)?;
+    querymt_agent_runtime::agent::derive_member::derive_member(spec, &member_base(&ctx), installers)
 }

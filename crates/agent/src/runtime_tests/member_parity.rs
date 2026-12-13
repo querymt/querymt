@@ -237,7 +237,7 @@ fn differences(
                 "skills",
                 handle
                     .runtime_state()
-                    .get::<querymt_agent_runtime::skills::extension::SkillsState>()
+                    .get::<querymt_agent_skills::extension::SkillsState>()
                     .is_some_and(|state| state.catalog.is_some()),
             ),
             ("middleware", !handle.config.middleware_drivers.is_empty()),

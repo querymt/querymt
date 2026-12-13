@@ -63,7 +63,7 @@ pub(super) async fn slash_builder(
     slash_config: Option<crate::config::SlashCommandsConfig>,
 ) -> (
     AgentConfigBuilder,
-    querymt_agent_runtime::skills::extension::SkillsSetup,
+    querymt_agent_skills::extension::SkillsSetup,
     std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
     tempfile::TempDir,
 ) {
@@ -94,7 +94,7 @@ pub(super) async fn slash_builder(
     .with_tool_policy(ToolPolicy::ProviderOnly);
     // What `AgentBuilder::build` lists: the skills extension holds the
     // agent-level registry and the discovery config.
-    let setup = querymt_agent_runtime::skills::extension::SkillsSetup {
+    let setup = querymt_agent_skills::extension::SkillsSetup {
         catalog: None,
         registry: agent_registry,
         slash_config,
@@ -120,7 +120,7 @@ async fn slash_worktree_fixture(
     let builder = builder.with_workspace_service(service.clone());
     let handle = crate::local_handle_with_extensions(
         Arc::new(builder.build()),
-        vec![querymt_agent_runtime::skills::extension::factory(setup)],
+        vec![querymt_agent_skills::extension::factory(setup)],
     )
     .0;
     SlashWorktreeFixture {
@@ -250,7 +250,7 @@ async fn worktree_descriptor() {
         .find(|command| command["name"] == "worktree")
         .unwrap_or_else(|| panic!("catalog has no worktree: {value}"));
     // Its subcommands, as the agent advertises them for the palette.
-    let subcommands: Vec<_> = querymt_agent_runtime::slash_commands::builtin::WORKTREE_SUBCOMMANDS
+    let subcommands: Vec<_> = querymt_agent_skills::slash_commands::builtin::WORKTREE_SUBCOMMANDS
         .iter()
         .map(|s| serde_json::json!({ "name": s.name, "description": s.description }))
         .collect();

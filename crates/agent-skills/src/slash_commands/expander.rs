@@ -219,6 +219,33 @@ mod tests {
         assert!(try_parse_invocation("/123abc", &reg).is_none());
     }
 
+    /// The expander's half of `required_input_is_not_enforced`: the kernel
+    /// test runs over a scripted provider since task 8.4, so the rule that
+    /// a command whose input need is `required` still expands with empty
+    /// arguments is pinned here, on the real expander.
+    #[test]
+    fn required_input_need_expands_with_empty_arguments() {
+        let mut reg = make_registry(&[("needs-input", "Handle $ARGUMENTS")]);
+        let mut command = (*reg.get("needs-input").unwrap()).clone();
+        command.arguments = Some(crate::slash_commands::types::ArgumentsNeed::Required);
+        reg.register(command);
+        let expansion = try_expand("/needs-input", &reg).unwrap();
+        assert_eq!(expansion.invocation.name, "needs-input");
+        assert_eq!(expansion.invocation.arguments, "");
+        assert!(expansion.prompt_text.contains("Handle "));
+    }
+
+    /// The expander's half of `command_name_case_must_match` (the kernel
+    /// test keeps the built-in half and runs over a scripted provider since
+    /// task 8.4): a user command is found by its exact name only.
+    #[test]
+    fn command_name_case_must_match_the_registered_name() {
+        let reg = make_registry(&[("explain", "Explain $ARGUMENTS")]);
+        assert!(try_expand("/EXPLAIN closures", &reg).is_none());
+        assert!(try_parse_invocation("/Explain closures", &reg).is_none());
+        assert!(try_expand("/explain closures", &reg).is_some());
+    }
+
     #[test]
     fn test_hyphenated_command() {
         let reg = make_registry(&[("explain-error", "Explain an error")]);

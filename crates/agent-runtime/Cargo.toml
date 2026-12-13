@@ -88,7 +88,6 @@ base64.workspace = true
 hex = "0.4"
 sha2 = "0.11"
 infer = "0.22"
-gray_matter = "0.3"
 mdq = "0.10.0"
 gix = { version = "0.90", default-features = false, features = ["basic", "worktree-mutation", "attributes", "sha1", "status", "merge"] }
 dirs.workspace = true

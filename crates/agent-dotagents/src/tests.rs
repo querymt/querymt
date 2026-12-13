@@ -139,11 +139,11 @@ fn manifest_exposes_every_supported_collection() {
 
     manifest.skills.insert(
         "review".to_string(),
-        querymt_agent_runtime::skills::SkillInventoryEntry {
+        querymt_agent_skills::SkillInventoryEntry {
             id: "review".to_string(),
             name: "review".to_string(),
             description: "review code".to_string(),
-            source_kind: querymt_agent_runtime::skills::SkillSourceKind::Project,
+            source_kind: querymt_agent_skills::SkillSourceKind::Project,
             source_folder: "/ws/.agents/skills".into(),
             directory: "/ws/.agents/skills/review".into(),
             link_target: None,
@@ -1387,7 +1387,7 @@ mod skill_inventory {
         let entry = &manifest.skills["review"];
         assert_eq!(
             entry.source_kind,
-            querymt_agent_runtime::skills::SkillSourceKind::Project
+            querymt_agent_skills::SkillSourceKind::Project
         );
         assert_eq!(entry.source_folder, folder);
         assert_eq!(entry.directory, folder.join("review"));

@@ -33,8 +33,12 @@ pub use querymt_agent_hooks as hooks;
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
     auth, chat_session, config, elicitation, error, mcp_auth, middleware, model_inventory,
-    model_registry, profile_host, send_agent, skills, slash_commands, template,
+    model_registry, profile_host, send_agent, template,
 };
+/// The skills and the slash commands (`querymt-agent-skills`), at the path
+/// they had before the split.
+pub use querymt_agent_skills as skills;
+pub use querymt_agent_skills::slash_commands;
 /// Control requests: the runtime's, and with the mesh its `mesh` and `remote` modules.
 pub mod control {
     #[cfg(feature = "remote")]
@@ -66,6 +70,8 @@ pub fn extensions() -> (
 ) {
     let (scheduler, schedules) = querymt_agent_scheduler::factory();
     let mut factories = mesh_extensions();
+    // What the skills give a member (its catalog), for every root with a roster.
+    factories.push(querymt_agent_skills::extension::member_factory());
     factories.push(scheduler);
     (factories, schedules)
 }

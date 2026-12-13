@@ -5,13 +5,13 @@
 //! the `mcp` switch and the approval mode. A [`SkillTool`](super::SkillTool)
 //! is a cheap value bound to one session and turn on top of a catalog.
 
-use crate::config::SkillPermissions;
-use crate::config::{SkillsConfig, ToolSpec};
-use crate::skills::discovery::{self, SkillScanOptions, SkillScanReport};
-use crate::skills::registry::SkillRegistry;
-use crate::skills::tool::SkillTool;
-use crate::skills::types::{Skill, SkillInventoryEntry, SkillProblem, SkillSource};
-use crate::tools::ToolError;
+use crate::discovery::{self, SkillScanOptions, SkillScanReport};
+use crate::registry::SkillRegistry;
+use crate::tool::SkillTool;
+use crate::types::{Skill, SkillInventoryEntry, SkillProblem, SkillSource};
+use querymt_agent_runtime::config::SkillPermissions;
+use querymt_agent_runtime::config::{SkillsConfig, ToolSpec};
+use querymt_agent_runtime::tools::ToolError;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -126,7 +126,7 @@ impl SkillCatalog {
     pub fn names_skill_tool(tools: &[ToolSpec]) -> bool {
         tools
             .iter()
-            .any(|tool| tool.is_builtin(crate::skills::SkillTool::NAME))
+            .any(|tool| tool.is_builtin(crate::SkillTool::NAME))
     }
 
     /// The catalog an agent gets, or `None` when it gets no skill tool: skills
@@ -233,8 +233,8 @@ impl SkillCatalog {
     pub fn bind(
         self: &Arc<Self>,
         workspace: Option<&Path>,
-        mcp_state: Arc<crate::agent::core::McpToolState>,
-        tool_config: crate::agent::core::ToolConfig,
+        mcp_state: Arc<querymt_agent_runtime::agent::core::McpToolState>,
+        tool_config: querymt_agent_runtime::agent::core::ToolConfig,
         skill_grants: Arc<parking_lot::Mutex<HashSet<String>>>,
     ) -> SkillTool {
         SkillTool::bind(
@@ -493,7 +493,7 @@ impl SkillCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::types::{SkillMetadata, SkillProblemKind};
+    use crate::types::{SkillMetadata, SkillProblemKind};
     use std::sync::mpsc;
 
     fn skill(name: &str) -> Skill {
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn configured_skill_folder_is_offered_in_any_workspace() {
-        use crate::config::SkillsConfig;
+        use querymt_agent_runtime::config::SkillsConfig;
 
         let temp = tempfile::TempDir::new().unwrap();
         let skill_dir = temp.path().join("scholarly-sources");
@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn for_agent_applies_one_rule_for_the_skill_tool() {
-        use crate::config::{SkillsConfig, ToolSpec};
+        use querymt_agent_runtime::config::{SkillsConfig, ToolSpec};
 
         let root = tempfile::TempDir::new().unwrap();
         let enabled = SkillsConfig {
@@ -884,9 +884,9 @@ mod tests {
             enabled: false,
             ..Default::default()
         };
-        let (specs, error) = crate::config::parse_tool_specs(["skill"]);
+        let (specs, error) = querymt_agent_runtime::config::parse_tool_specs(["skill"]);
         assert!(error.is_none());
-        let (other, error) = crate::config::parse_tool_specs(["shell"]);
+        let (other, error) = querymt_agent_runtime::config::parse_tool_specs(["shell"]);
         assert!(error.is_none());
         let none: Vec<ToolSpec> = Vec::new();
 

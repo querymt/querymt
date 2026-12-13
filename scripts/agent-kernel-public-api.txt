@@ -34,6 +34,7 @@ agent/agent_config.rs: field struct AgentConfig::mcp_servers
 agent/agent_config.rs: field struct AgentConfig::middleware_drivers
 agent/agent_config.rs: field struct AgentConfig::pending_elicitations
 agent/agent_config.rs: field struct AgentConfig::permissions
+agent/agent_config.rs: field struct AgentConfig::project_root
 agent/agent_config.rs: field struct AgentConfig::provider
 agent/agent_config.rs: field struct AgentConfig::repository_delivery
 agent/agent_config.rs: field struct AgentConfig::repository_knowledge
@@ -656,7 +657,6 @@ agent/mod.rs: mod session_actor
 agent/mod.rs: mod session_materializer
 agent/mod.rs: mod session_mcp
 agent/mod.rs: mod session_registry
-agent/mod.rs: mod slash_reload
 agent/mod.rs: mod snapshots
 agent/mod.rs: mod tools
 agent/mod.rs: mod turn_control
@@ -708,6 +708,7 @@ agent/objective.rs: struct ObjectiveDirective
 agent/objective.rs: struct RunObjective
 agent/objective.rs: struct TaskCommitment
 agent/objective.rs: type ObjectiveRevision
+agent/protocol.rs: fn merge_connected_mcp_peers_for_tests
 agent/session_actor.rs: enum RunSlot
 agent/session_actor.rs: enum TurnAuthority
 agent/session_actor.rs: field struct PeerInteraction::message
@@ -796,6 +797,7 @@ agent/session_registry.rs: struct SessionRegistry
 agent/snapshots.rs: enum SnapshotState
 agent/snapshots.rs: fn snapshot_metadata
 agent/tools.rs: fn infer_restricted_tool_policy
+agent/tools.rs: fn is_mcp_server_visible
 agent/turn_control.rs: const MAX_STEERING_BYTES
 agent/turn_control.rs: const MAX_STEERING_INPUT_BYTES
 agent/turn_control.rs: const MAX_STEERING_MESSAGES
@@ -858,6 +860,7 @@ agent/utils.rs: fn mod genai::impl StreamTiming::wait_end
 agent/utils.rs: fn mod genai::llm_error
 agent/utils.rs: fn mod genai::output
 agent/utils.rs: fn mod genai::provider_name
+agent/utils.rs: fn mod genai::skill_name
 agent/utils.rs: fn render_prompt_for_llm
 agent/utils.rs: fn u32_from_usize
 agent/utils.rs: mod genai

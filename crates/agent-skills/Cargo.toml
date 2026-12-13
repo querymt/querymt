@@ -1,0 +1,55 @@
+[package]
+name = "querymt-agent-skills"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Skills extension of the querymt agent: skill discovery, catalog and tool, and the user's slash commands with their reload"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_skills"
+path = "src/lib.rs"
+
+[features]
+# The kernel's fixtures that the tests of the packages that name skills use.
+test-support = [
+    "querymt-agent-runtime/test-support",
+    "querymt-agent-core/test-support",
+]
+
+[dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-services = { path = "../agent-services" }
+querymt-agent-index = { path = "../agent-index" }
+async-trait.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.0", features = ["full"] }
+rmcp = { version = "3.11", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-async-rw", "elicitation", "reqwest"] }
+parking_lot = "0.13"
+arc-swap = "1.7"
+ignore = "0.4.25"
+gray_matter = "0.3"
+dirs.workspace = true
+base64.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["providers", "serde", "secret-store"] }
+kameo = "0.22"
+uuid.workspace = true
+serde_path_to_error = "0.1"
+tempfile = "3.0"
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+env_logger = "0.11"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+jsonschema = { workspace = true, features = ["default"] }

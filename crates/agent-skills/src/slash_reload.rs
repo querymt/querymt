@@ -10,11 +10,11 @@
 //! watch and the list its clients last heard of) is skills' entry in the
 //! runtime's per-session map (design D7); the watch ends with the runtime.
 
-use crate::acp::protocol::AvailableCommand;
-use crate::extension::{SessionEmitter, SessionToolsCx};
 use crate::slash_commands::SlashCommandRegistry;
+use querymt_agent_core::protocol::AvailableCommand;
 use querymt_agent_core::slash::builtin::Builtin;
 use querymt_agent_index::{FileChangeKind, FileChangeSet};
+use querymt_agent_runtime::extension::{SessionEmitter, SessionToolsCx};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use tokio::sync::broadcast::error::RecvError;
@@ -52,11 +52,11 @@ pub(crate) struct SlashCore {
     /// Replaceable and shared, so a reload of the global command folder
     /// reaches every session.
     pub(crate) registry: Arc<arc_swap::ArcSwap<SlashCommandRegistry>>,
-    pub(crate) config: Option<crate::config::SlashCommandsConfig>,
+    pub(crate) config: Option<querymt_agent_runtime::config::SlashCommandsConfig>,
 }
 
 impl SlashCore {
-    fn enabled_config(&self) -> Option<&crate::config::SlashCommandsConfig> {
+    fn enabled_config(&self) -> Option<&querymt_agent_runtime::config::SlashCommandsConfig> {
         self.config.as_ref().filter(|config| config.enabled)
     }
 }
@@ -241,7 +241,7 @@ async fn watch_session(
 /// The folder must exist: it is not created, and one created later is read
 /// at the next start.
 pub(crate) async fn watch_global_commands<F>(
-    handle: Weak<crate::agent::handle::LocalAgentHandle>,
+    handle: Weak<querymt_agent_runtime::agent::handle::LocalAgentHandle>,
     registry: Arc<arc_swap::ArcSwap<SlashCommandRegistry>>,
     dir: PathBuf,
     rebuild: F,

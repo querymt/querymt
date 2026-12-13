@@ -1,5 +1,5 @@
-pub use crate::config::SlashCommandScriptsConfig;
-use crate::config::default_script_timeout_ms;
+pub use querymt_agent_runtime::config::SlashCommandScriptsConfig;
+use querymt_agent_runtime::config::default_script_timeout_ms;
 // Defined in `querymt-agent-core` (DEV-65); re-exported so the public path
 // `querymt_agent::slash_commands::types::ArgumentsNeed` keeps resolving.
 pub use querymt_agent_core::slash::descriptor::ArgumentsNeed;

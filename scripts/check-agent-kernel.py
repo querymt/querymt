@@ -139,6 +139,16 @@ MOVED_FILES = {
         r"src/delegation/",
         r"agent/handle/(?:ext_roster|roster_changes)\.rs",
     ],
+    "querymt-agent-skills": [
+        r"\bcrate::skills\b",
+        r"\bquerymt_agent_runtime::skills\b",
+        r"\bcrate::slash_commands\b",
+        r"\bquerymt_agent_runtime::slash_commands\b",
+        r"\bagent::slash_reload\b",
+        r"src/skills/",
+        r"src/slash_commands/",
+        r"agent/slash_reload\.rs",
+    ],
     "querymt-agent-dotagents": [
         r"\bcrate::dotagents\b",
         r"\bquerymt_agent_runtime::dotagents\b",
@@ -165,6 +175,11 @@ GENERIC_TYPES = {
     "querymt-agent-delegation": {
         # `MeshLocalRole::Member` of the mesh is a variant, not the roster's type
         "Member",
+    },
+    "querymt-agent-skills": {
+        # the kernel's `mcp_skills.rs` names rmcp's `Skill`, and the kernel
+        # and core name their own `SlashCommandSource` (the event enum)
+        "Skill", "SlashCommandSource",
     },
     "querymt-agent-scheduler": {
         # message names of the scheduler's actor; other actors use them too

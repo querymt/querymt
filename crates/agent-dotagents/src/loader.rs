@@ -40,7 +40,7 @@ use super::{
     DotagentsLoadOptions, DotagentsSkillScan, DotagentsStrictness, ResolvedLayerRoot,
     discover_layer_roots, merge_layers,
 };
-use querymt_agent_runtime::skills::{SkillInventoryEntry, SkillProblemKind};
+use querymt_agent_skills::{SkillInventoryEntry, SkillProblemKind};
 use std::path::{Path, PathBuf};
 
 /// Top-level protocol entry names this implementation does not interpret.
@@ -168,7 +168,7 @@ fn scan_skills(
     std::collections::BTreeMap<String, SkillInventoryEntry>,
     Vec<DotagentsDiagnostic>,
 ) {
-    use querymt_agent_runtime::skills::{SkillSource, discovery};
+    use querymt_agent_skills::{SkillSource, discovery};
 
     let defaults;
     let (include_external, paths, nested_depth) = match options.skill_scan() {

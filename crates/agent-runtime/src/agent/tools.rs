@@ -10,7 +10,7 @@ use crate::config::{McpServerConfig, ToolRef, ToolSpec};
 /// (when set) contains `server.*`, and the denylist contains neither
 /// `server.*` nor the bare `server`. (`ToolConfig::allows` is not reused: a
 /// denylist check on a literal `*` tool name would never match `server.*`.)
-pub(crate) fn is_mcp_server_visible(config: &ToolConfig, server: &str) -> bool {
+pub fn is_mcp_server_visible(config: &ToolConfig, server: &str) -> bool {
     let whole_server = ToolSpec::McpAll(server.to_string());
     if config.deny.covers(&whole_server) || config.deny.contains(ToolRef::builtin(server)) {
         return false;

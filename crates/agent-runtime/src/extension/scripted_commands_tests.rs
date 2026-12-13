@@ -15,17 +15,26 @@ use std::sync::Arc;
 /// `$ARGUMENTS` stands for the arguments, and that a session advertises.
 pub struct ScriptedCommands {
     commands: Vec<(String, String)>,
+    source: SlashCommandSource,
 }
 
 impl ScriptedCommands {
     /// A provider of the commands `(name, template)`.
     #[must_use]
     pub fn new(commands: &[(&str, &str)]) -> Arc<Self> {
+        Self::from_source(SlashCommandSource::Global, commands)
+    }
+
+    /// Like [`Self::new`], with the commands recorded as coming from
+    /// `source` (what the kernel copies into the record of a prompt).
+    #[must_use]
+    pub fn from_source(source: SlashCommandSource, commands: &[(&str, &str)]) -> Arc<Self> {
         Arc::new(Self {
             commands: commands
                 .iter()
                 .map(|(name, template)| ((*name).to_owned(), (*template).to_owned()))
                 .collect(),
+            source,
         })
     }
 
@@ -56,7 +65,7 @@ impl PromptExpansion for ScriptedCommands {
                 record: Some(SlashCommandRecord {
                     name: name.to_owned(),
                     arguments: arguments.to_owned(),
-                    source: SlashCommandSource::Global,
+                    source: self.source,
                     effect: SlashCommandEffect::Prompt,
                     client_prompt_id: None,
                 }),

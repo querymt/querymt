@@ -1,9 +1,9 @@
-use crate::acp::protocol::{
+use crate::slash_commands::registry::SlashCommandRegistry;
+use querymt_agent_core::events::SlashCommandEffect;
+use querymt_agent_core::protocol::{
     AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, SessionId,
     SessionNotification, SessionUpdate, UnstructuredCommandInput,
 };
-use crate::slash_commands::registry::SlashCommandRegistry;
-use querymt_agent_core::events::SlashCommandEffect;
 use querymt_agent_core::slash::builtin::{Builtin, BuiltinHost};
 use querymt_agent_core::slash::descriptor::ArgumentsNeed;
 // Defined in `querymt-agent-core` (DEV-65); re-exported so the public path

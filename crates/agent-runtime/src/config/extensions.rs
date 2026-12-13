@@ -148,7 +148,7 @@ pub struct SlashCommandScriptsConfig {
 }
 
 /// The default `timeout_ms` of a slash command script.
-pub(crate) fn default_script_timeout_ms() -> u64 {
+pub fn default_script_timeout_ms() -> u64 {
     1000
 }
 

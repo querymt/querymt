@@ -23,7 +23,7 @@ test-support = [
 
 [dependencies]
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
-# Until task 8.4 the package reads the runtime's `skills` paths; after it, `querymt-agent-skills`.
+querymt-agent-skills = { path = "../agent-skills" }
 querymt-agent-runtime = { path = "../agent-runtime" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-sqlite = { path = "../agent-sqlite", optional = true }
@@ -40,6 +40,7 @@ querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-skills = { path = "../agent-skills", features = ["test-support"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }

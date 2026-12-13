@@ -56,6 +56,7 @@ querymt-agent-runtime = { path = "../agent-runtime" }
 querymt-agent-hooks = { path = "../agent-hooks" }
 querymt-agent-delegation = { path = "../agent-delegation" }
 querymt-agent-dotagents = { path = "../agent-dotagents" }
+querymt-agent-skills = { path = "../agent-skills" }
 querymt-agent-scheduler = { path = "../agent-scheduler" }
 querymt-agent-mesh = { path = "../agent-mesh", optional = true }
 agent-client-protocol.workspace = true
@@ -129,6 +130,7 @@ querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"]
 querymt-agent-mesh = { path = "../agent-mesh", features = ["test-support"] }
 querymt-agent-delegation = { path = "../agent-delegation", features = ["test-support"] }
 querymt-agent-dotagents = { path = "../agent-dotagents", features = ["test-support"] }
+querymt-agent-skills = { path = "../agent-skills", features = ["test-support"] }
 querymt-agent-scheduler = { path = "../agent-scheduler", features = ["test-support"] }
 rmp-serde = "1.3"
 rusqlite = { workspace = true, features = ["uuid", "time"] }

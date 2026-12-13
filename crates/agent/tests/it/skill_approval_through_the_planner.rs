@@ -11,12 +11,12 @@ use querymt_agent_delegation::roster::{
 use querymt_agent_runtime::agent::LocalAgentHandle;
 use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
 use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
-use querymt_agent_runtime::skills::extension::{SkillsSetup, factory as skills_factory};
-use querymt_agent_runtime::skills::{SkillCatalog, SkillPermissions};
 use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
 use querymt_agent_runtime::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
 };
+use querymt_agent_skills::extension::{SkillsSetup, factory as skills_factory};
+use querymt_agent_skills::{SkillCatalog, SkillPermissions};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,7 +33,7 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
     let agent =
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
     let catalog = Arc::new(SkillCatalog::from_parts(
-        querymt_agent_runtime::skills::SkillRegistry::new(),
+        querymt_agent_skills::SkillRegistry::new(),
         Arc::new(SkillPermissions::default()),
         vec![],
         false,

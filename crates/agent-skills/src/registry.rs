@@ -1,4 +1,4 @@
-use crate::skills::types::Skill;
+use crate::types::Skill;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -118,7 +118,7 @@ impl SkillRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::types::{SkillMetadata, SkillSource};
+    use crate::types::{SkillMetadata, SkillSource};
     use std::collections::HashMap;
     use std::fs;
     use tempfile::TempDir;
@@ -208,7 +208,7 @@ mod tests {
 
     /// Replace the registry with a fresh discovery of `sources`.
     fn reload(registry: &mut SkillRegistry, sources: &[SkillSource]) -> usize {
-        let report = crate::skills::discovery::discover(sources, &Default::default());
+        let report = crate::discovery::discover(sources, &Default::default());
         registry.reload_with(report.skills)
     }
 

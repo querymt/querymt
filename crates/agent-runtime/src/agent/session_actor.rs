@@ -4676,14 +4676,16 @@ pub mod fixtures {
 
         /// A fixture whose agent has `commands` as its user slash commands.
         pub async fn with_slash_commands(
-            commands: crate::slash_commands::SlashCommandRegistry,
+            commands: Arc<crate::extension::scripted_commands_tests::ScriptedCommands>,
         ) -> Self {
             Self::build("test-session", Some(commands)).await
         }
 
         pub async fn build(
             session_id: &str,
-            slash_commands: Option<crate::slash_commands::SlashCommandRegistry>,
+            slash_commands: Option<
+                Arc<crate::extension::scripted_commands_tests::ScriptedCommands>,
+            >,
         ) -> Self {
             let mut llm = MockLlmProvider::new();
             llm.expect_chat().returning(|_| {
@@ -4853,12 +4855,10 @@ pub mod fixtures {
                     .with_tool_policy(ToolPolicy::ProviderOnly);
             let config = Arc::new(builder.build());
             let handle = slash_commands.map(|commands| {
-                crate::agent::LocalAgentHandle::from_config_with(
-                    config.clone(),
-                    vec![crate::skills::extension::factory(
-                        crate::skills::extension::SkillsSetup::with_registry(commands),
-                    )],
-                )
+                let handle =
+                    crate::agent::LocalAgentHandle::from_config_with(config.clone(), Vec::new());
+                commands.install_on(&config);
+                handle
             });
 
             let runtime = crate::agent::core::SessionRuntime::new(
@@ -5665,9 +5665,7 @@ mod tests {
 
     #[tokio::test]
     async fn steered_user_defined_command_is_rejected() {
-        let mut commands = crate::slash_commands::SlashCommandRegistry::new();
-        commands.register(slash_test_command("explain", "Explain $ARGUMENTS", None));
-        let f = ActorFixture::with_slash_commands(commands).await;
+        let f = ActorFixture::with_slash_commands(slash_test_commands()).await;
         let (actor_ref, run_id) = actor_with_running_run(&f);
 
         let result = actor_ref.ask(steer(&f, &run_id, "/explain closures")).await;
@@ -5695,9 +5693,7 @@ mod tests {
 
     #[tokio::test]
     async fn steered_unknown_slash_text_is_accepted() {
-        let mut commands = crate::slash_commands::SlashCommandRegistry::new();
-        commands.register(slash_test_command("explain", "Explain $ARGUMENTS", None));
-        let f = ActorFixture::with_slash_commands(commands).await;
+        let f = ActorFixture::with_slash_commands(slash_test_commands()).await;
         let (actor_ref, run_id) = actor_with_running_run(&f);
 
         let result = actor_ref
@@ -8053,39 +8049,30 @@ mod tests {
 
     // ── slash command records (slash-commands) ──────────────────────────
 
-    fn slash_test_command(
-        name: &str,
-        template: &str,
-        arguments: Option<querymt_agent_core::slash::descriptor::ArgumentsNeed>,
-    ) -> crate::slash_commands::SlashCommand {
-        crate::slash_commands::SlashCommand {
-            name: name.to_string(),
-            source: crate::slash_commands::SlashCommandSource::Project(std::path::PathBuf::from(
-                "/proj",
-            )),
-            path: std::path::PathBuf::from(format!("/proj/{name}.md")),
-            description: format!("{name} command"),
-            argument_hint: None,
-            tags: Vec::new(),
-            template: template.to_string(),
-            script: None,
-            requires_script: false,
-            arguments,
-        }
+    /// The scripted provider of the commands these tests use: project
+    /// commands, as a project's command files are (task 8.4: the skills
+    /// extension is not built by the kernel's tests). The wrapper line of the
+    /// template is what the skills expander puts before an expansion.
+    fn slash_test_commands() -> Arc<crate::extension::scripted_commands_tests::ScriptedCommands> {
+        crate::extension::scripted_commands_tests::ScriptedCommands::from_source(
+            querymt_agent_core::events::SlashCommandSource::Project,
+            &[
+                (
+                    "explain",
+                    "The user invoked the slash command `/explain`.\n\nExplain $ARGUMENTS",
+                ),
+                (
+                    "needs-input",
+                    "The user invoked the slash command `/needs-input`.\n\nHandle $ARGUMENTS",
+                ),
+            ],
+        )
     }
 
     async fn slash_fixture() -> (crate::test_utils::UndoTestFixture, String) {
-        use querymt_agent_core::slash::descriptor::ArgumentsNeed;
-        let mut commands = crate::slash_commands::SlashCommandRegistry::new();
-        commands.register(slash_test_command("explain", "Explain $ARGUMENTS", None));
-        commands.register(slash_test_command(
-            "needs-input",
-            "Handle $ARGUMENTS",
-            Some(ArgumentsNeed::Required),
-        ));
         let fixture = crate::test_utils::UndoTestFixture::with_provider_and_slash_commands(
             text_provider(),
-            commands,
+            slash_test_commands(),
         )
         .await
         .unwrap();

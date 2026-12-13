@@ -1,10 +1,10 @@
-use crate::agent::core::{McpToolState, ToolConfig, ToolPolicy};
-use crate::agent::mcp_skills::McpSkill;
-use crate::config::PermissionLevel;
-use crate::skills::catalog::SkillCatalog;
-use crate::tools::{QuestionOption, Tool, ToolContext, ToolError};
+use crate::catalog::SkillCatalog;
 use async_trait::async_trait;
 use querymt::chat::ToolResultPart;
+use querymt_agent_runtime::agent::core::{McpToolState, ToolConfig, ToolPolicy};
+use querymt_agent_runtime::agent::mcp_skills::McpSkill;
+use querymt_agent_runtime::config::PermissionLevel;
+use querymt_agent_runtime::tools::{QuestionOption, Tool, ToolContext, ToolError};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -64,13 +64,13 @@ fn read_local_file(skill_dir: &std::path::Path, id: &str, path: &str) -> Result<
         return Err(invalid("changed while being read".into()));
     }
     let mut bytes = Vec::new();
-    file.take(crate::skills::mcp::MCP_SKILL_MAX_BYTES + 1)
+    file.take(crate::mcp::MCP_SKILL_MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| invalid(format!("read failed: {error}")))?;
-    if bytes.len() as u64 > crate::skills::mcp::MCP_SKILL_MAX_BYTES {
+    if bytes.len() as u64 > crate::mcp::MCP_SKILL_MAX_BYTES {
         return Err(invalid(format!(
             "over the {} byte limit",
-            crate::skills::mcp::MCP_SKILL_MAX_BYTES
+            crate::mcp::MCP_SKILL_MAX_BYTES
         )));
     }
     String::from_utf8(bytes).map_err(|_| invalid("not valid UTF-8".into()))
@@ -180,7 +180,7 @@ impl ApprovalChoice {
 }
 
 impl SkillTool {
-    pub const NAME: &'static str = crate::config::SKILL_TOOL_NAME;
+    pub const NAME: &'static str = querymt_agent_runtime::config::SKILL_TOOL_NAME;
 
     pub(crate) fn bind(
         catalog: Arc<SkillCatalog>,
@@ -204,13 +204,13 @@ impl SkillTool {
             && self.tool_config.policy != ToolPolicy::ProviderOnly
             && self
                 .tool_config
-                .allows(crate::config::ToolRef::builtin(Self::NAME))
+                .allows(querymt_agent_runtime::config::ToolRef::builtin(Self::NAME))
     }
 
     /// Whether this session may see skills of `server`.
     fn mcp_server_visible(&self, server: &str) -> bool {
         self.mcp_skills_active()
-            && crate::agent::tools::is_mcp_server_visible(&self.tool_config, server)
+            && querymt_agent_runtime::agent::tools::is_mcp_server_visible(&self.tool_config, server)
     }
 
     /// MCP skills this session may see: MCP skills enabled, the `skill` tool
@@ -224,7 +224,10 @@ impl SkillTool {
         let snapshot = self.mcp_state.load();
         let mut visible = Vec::new();
         for skill in &snapshot.skills {
-            if !crate::agent::tools::is_mcp_server_visible(&self.tool_config, &skill.server_name) {
+            if !querymt_agent_runtime::agent::tools::is_mcp_server_visible(
+                &self.tool_config,
+                &skill.server_name,
+            ) {
                 continue;
             }
             let id = skill.callable_id();
@@ -338,7 +341,8 @@ impl SkillTool {
         let Some((peer, generation)) = self.mcp_state.skill_server(server) else {
             return;
         };
-        if let Some(skills) = crate::agent::mcp_skills::discover_server_skills(server, &peer).await
+        if let Some(skills) =
+            querymt_agent_runtime::agent::mcp_skills::discover_server_skills(server, &peer).await
         {
             // Dropped when the connection was replaced or removed meanwhile.
             self.mcp_state
@@ -378,14 +382,14 @@ impl SkillTool {
     ) -> Result<Vec<ToolResultPart>, ToolError> {
         let found = self.find_mcp(workspace, id).await?;
         if let Some(path) = file {
-            let text = crate::skills::mcp::load_mcp_file(&found, path)
+            let text = crate::mcp::load_mcp_file(&found, path)
                 .await
                 .map_err(ToolError::InvalidRequest)?;
             return Ok(vec![ToolResultPart::text(file_output(id, path, &text))]);
         }
 
         log::info!("Loading MCP skill: {id}");
-        let loaded = crate::skills::mcp::load_mcp_skill(&found)
+        let loaded = crate::mcp::load_mcp_skill(&found)
             .await
             .map_err(ToolError::InvalidRequest)?;
         let files = match &loaded.files {
@@ -415,15 +419,12 @@ impl SkillTool {
             escape_wrapper(&loaded.body),
             files,
         );
-        crate::agent::utils::genai::skill_name(id);
+        querymt_agent_runtime::agent::utils::genai::skill_name(id);
         Ok(vec![ToolResultPart::text(output)])
     }
 
     /// Format sample files from skill directory
-    fn format_sample_files(
-        &self,
-        skill: &crate::skills::types::Skill,
-    ) -> Result<String, ToolError> {
+    fn format_sample_files(&self, skill: &crate::types::Skill) -> Result<String, ToolError> {
         let mut samples = Vec::new();
 
         if let Ok(entries) = std::fs::read_dir(&skill.path) {
@@ -583,10 +584,7 @@ impl Tool for SkillTool {
                         "Skill '{name}' is blocked by configuration"
                     )));
                 }
-                Some(
-                    crate::skills::mcp::normalize_file_path(file)
-                        .map_err(ToolError::InvalidRequest)?,
-                )
+                Some(crate::mcp::normalize_file_path(file).map_err(ToolError::InvalidRequest)?)
             }
             None => None,
         };
@@ -668,7 +666,7 @@ impl Tool for SkillTool {
             // TODO: Apply to session's active tool filter (Phase 5)
         }
 
-        crate::agent::utils::genai::skill_name(&skill.metadata.name);
+        querymt_agent_runtime::agent::utils::genai::skill_name(&skill.metadata.name);
         Ok(vec![ToolResultPart::text(output)])
     }
 }
@@ -676,11 +674,11 @@ impl Tool for SkillTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::SkillPermissions;
-    use crate::skills::catalog::SkillCatalog;
-    use crate::skills::discovery::{SkillScanOptions, SkillScanReport};
-    use crate::skills::registry::SkillRegistry;
-    use crate::skills::types::{Skill, SkillMetadata, SkillSource};
+    use crate::catalog::SkillCatalog;
+    use crate::discovery::{SkillScanOptions, SkillScanReport};
+    use crate::registry::SkillRegistry;
+    use crate::types::{Skill, SkillMetadata, SkillSource};
+    use querymt_agent_runtime::config::SkillPermissions;
     use std::collections::HashMap;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -804,7 +802,7 @@ mod tests {
     fn bind_tool(catalog: SkillCatalog, workspace: PathBuf) -> SkillTool {
         Arc::new(catalog).bind(
             Some(&workspace),
-            crate::agent::core::McpToolState::empty(),
+            querymt_agent_runtime::agent::core::McpToolState::empty(),
             Default::default(),
             Default::default(),
         )
@@ -848,7 +846,7 @@ mod tests {
     fn rebound(tool: &SkillTool, workspace: &Path) -> SkillTool {
         Arc::clone(&tool.catalog).bind(
             Some(workspace),
-            crate::agent::core::McpToolState::empty(),
+            querymt_agent_runtime::agent::core::McpToolState::empty(),
             Default::default(),
             Default::default(),
         )
@@ -1128,7 +1126,7 @@ mod tests {
         // Two tools bound to different workspaces of the same catalog, each
         // exposed through a session-tool registry.
         let definition_for = |workspace: &Path| {
-            let mut registry = crate::tools::ToolRegistry::new();
+            let mut registry = querymt_agent_runtime::tools::ToolRegistry::new();
             registry.add(Arc::new(rebound(&base, workspace)));
             registry.definition(SkillTool::NAME).unwrap()
         };
@@ -1366,7 +1364,7 @@ Body
     /// in successive `definition()` snapshots.
     #[test]
     fn test_definition_refreshes_add_edit_remove() {
-        // Lets `RUST_LOG=querymt_agent_runtime::skills=debug` show the refresh line.
+        // Lets `RUST_LOG=querymt_agent_skills=debug` show the refresh line.
         let _ = env_logger::builder().is_test(true).try_init();
         let dir = TempDir::new().unwrap();
         write_skill(dir.path(), "skill-a", "First version");
@@ -1743,18 +1741,25 @@ Body
 
     // ── MCP skill listing and visibility (task 4.1) ──────────────────────
 
-    use crate::agent::core::{ToolConfig, ToolPolicy};
-    use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
+    use querymt_agent_runtime::agent::core::{ToolConfig, ToolPolicy};
+    use querymt_agent_runtime::test_utils::mcp_harness::{
+        HarnessOptions, McpHarness, ScriptedSkill,
+    };
 
-    async fn mcp_state(h: &McpHarness, servers: &[&str]) -> Arc<crate::agent::core::McpToolState> {
-        let state = crate::agent::core::McpToolState::empty();
+    async fn mcp_state(
+        h: &McpHarness,
+        servers: &[&str],
+    ) -> Arc<querymt_agent_runtime::agent::core::McpToolState> {
+        let state = querymt_agent_runtime::agent::core::McpToolState::empty();
         for name in servers {
-            crate::agent::protocol::merge_connected_mcp_peers(
+            querymt_agent_runtime::agent::protocol::merge_connected_mcp_peers_for_tests(
                 state.clone(),
-                &[crate::agent::session_mcp::ConnectedMcpPeer {
-                    server_name: (*name).into(),
-                    peer: h.running.peer().clone(),
-                }],
+                &[
+                    querymt_agent_runtime::agent::session_mcp::ConnectedMcpPeer {
+                        server_name: (*name).into(),
+                        peer: h.running.peer().clone(),
+                    },
+                ],
             )
             .await
             .unwrap();
@@ -1772,7 +1777,7 @@ Body
 
     fn mcp_tool(
         catalog: SkillCatalog,
-        state: Arc<crate::agent::core::McpToolState>,
+        state: Arc<querymt_agent_runtime::agent::core::McpToolState>,
         config: ToolConfig,
     ) -> SkillTool {
         let ws = PathBuf::from(".");
@@ -1789,7 +1794,7 @@ Body
         )
     }
 
-    fn specs(list: &[&str]) -> Vec<crate::config::ToolSpec> {
+    fn specs(list: &[&str]) -> Vec<querymt_agent_runtime::config::ToolSpec> {
         list.iter().map(|s| s.parse().unwrap()).collect()
     }
 
@@ -1981,7 +1986,7 @@ Body
         );
         let without = Arc::clone(&catalog).bind(
             Some(&ws),
-            crate::agent::core::McpToolState::empty(),
+            querymt_agent_runtime::agent::core::McpToolState::empty(),
             Default::default(),
             Default::default(),
         );
@@ -1995,7 +2000,7 @@ Body
 
     // ── MCP skill loading (task 4.2) ──────────────────────────────────────
 
-    use crate::test_utils::mcp_harness::{EntryMode, Tamper};
+    use querymt_agent_runtime::test_utils::mcp_harness::{EntryMode, Tamper};
 
     fn catalog_with_perms(patterns: &[(&str, PermissionLevel)]) -> SkillCatalog {
         let mut perms = SkillPermissions::default();
@@ -2111,14 +2116,11 @@ Body
             )
         };
         let listed = make("skill://a/SKILL.md", "a");
-        assert!(crate::skills::mcp::check_entry(&listed, &listed).is_ok());
-        let uri = crate::skills::mcp::check_entry(&listed, &make("skill://x/a/SKILL.md", "a"))
-            .unwrap_err();
+        assert!(crate::mcp::check_entry(&listed, &listed).is_ok());
+        let uri = crate::mcp::check_entry(&listed, &make("skill://x/a/SKILL.md", "a")).unwrap_err();
         assert!(uri.contains("URI changed"), "{uri}");
         // Same URI, different name: fails the structural rules.
-        assert!(
-            crate::skills::mcp::check_entry(&listed, &make("skill://a/SKILL.md", "b")).is_err()
-        );
+        assert!(crate::mcp::check_entry(&listed, &make("skill://a/SKILL.md", "b")).is_err());
     }
 
     #[tokio::test]
@@ -2247,7 +2249,7 @@ Body
         // registered as skill-capable (as when a notification lands while the
         // local registry refresh is pending): the MCP default `Ask` applies.
         let (h, _) = load_tool(vec![ScriptedSkill::new("a", "A")]).await;
-        let state = crate::agent::core::McpToolState::empty();
+        let state = querymt_agent_runtime::agent::core::McpToolState::empty();
         state.replace_server("harness", None, Some(&h.tool_state.load().skills));
         assert!(state.load().skill_servers.is_empty());
         let tool = mcp_tool(catalog_with_perms(&[]), state, Default::default());

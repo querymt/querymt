@@ -16,6 +16,7 @@ mod hybrid_id_scheme_test;
 mod lan_mesh_capabilities;
 #[cfg(feature = "remote")]
 mod member_mesh_join;
+mod member_skills;
 mod model_switching_preserves_system_prompt_test;
 #[cfg(feature = "remote")]
 mod remote_members;

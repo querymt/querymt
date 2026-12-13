@@ -3638,6 +3638,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         },
         dir.path().to_path_buf(),
         storage,
+        vec![querymt_agent_skills::extension::member_factory()],
     )
     .expect("target");
     let target = &*target;
@@ -6595,7 +6596,7 @@ fn slash_registry_of(
 ) -> Arc<arc_swap::ArcSwap<crate::slash_commands::SlashCommandRegistry>> {
     handle
         .runtime_state()
-        .get::<querymt_agent_runtime::skills::extension::SkillsState>()
+        .get::<querymt_agent_skills::extension::SkillsState>()
         .map(|state| state.registry.clone())
         .unwrap_or_else(|| {
             Arc::new(arc_swap::ArcSwap::from_pointee(
@@ -6610,6 +6611,6 @@ fn skill_catalog_of(
 ) -> Option<Arc<crate::skills::SkillCatalog>> {
     handle
         .runtime_state()
-        .get::<querymt_agent_runtime::skills::extension::SkillsState>()
+        .get::<querymt_agent_skills::extension::SkillsState>()
         .and_then(|state| state.catalog.clone())
 }

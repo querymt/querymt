@@ -1,9 +1,9 @@
-use crate::skills::parser::{PROTOCOL_SKILL_FILENAME, SKILL_FILENAME, parse_skill_file_ex};
-use crate::skills::types::{Skill, SkillProblem, SkillProblemKind, SkillSource};
+use crate::parser::{PROTOCOL_SKILL_FILENAME, SKILL_FILENAME, parse_skill_file_ex};
+use crate::types::{Skill, SkillProblem, SkillProblemKind, SkillSource};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-pub use crate::config::{DEFAULT_NESTED_DEPTH, MAX_NESTED_DEPTH, MIN_NESTED_DEPTH};
+pub use querymt_agent_runtime::config::{DEFAULT_NESTED_DEPTH, MAX_NESTED_DEPTH, MIN_NESTED_DEPTH};
 
 /// Settings of one skill scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1230,7 +1230,7 @@ Body
         create_skill(dir.path(), "healthy", "1.0");
         let big = dir.path().join("big");
         fs::create_dir(&big).unwrap();
-        let body = "x".repeat(crate::skills::parser::SKILL_DEFINITION_MAX_BYTES as usize);
+        let body = "x".repeat(crate::parser::SKILL_DEFINITION_MAX_BYTES as usize);
         fs::write(
             big.join("SKILL.md"),
             format!("---\nname: big\ndescription: Big\n---\n{body}"),

@@ -17,12 +17,12 @@ use querymt_agent_runtime::extension::hook_stages::{
 };
 use querymt_agent_runtime::extension::scripted_stage_tests::{Scripted, Stages};
 use querymt_agent_runtime::session::backend::StorageBackend;
-use querymt_agent_runtime::skills::extension::{SkillsSetup, factory as skills_factory};
 use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
 use querymt_agent_runtime::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
 };
 use querymt_agent_services::tools::trace_support::genai_trace::{assert_private, attr};
+use querymt_agent_skills::extension::{SkillsSetup, factory as skills_factory};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -102,7 +102,7 @@ async fn run_skill_call(
 /// Covers agent-skills / Session allow does not reach another session.
 #[tokio::test]
 async fn session_allow_does_not_reach_another_session() {
-    use querymt_agent_runtime::skills::{SkillCatalog, SkillPermissions};
+    use querymt_agent_skills::{SkillCatalog, SkillPermissions};
 
     let harness = McpHarness::start(HarnessOptions {
         skills: Some(vec![ScriptedSkill::new("a", "A")]),
@@ -112,7 +112,7 @@ async fn session_allow_does_not_reach_another_session() {
     let agent =
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
     let catalog = Arc::new(SkillCatalog::from_parts(
-        querymt_agent_runtime::skills::SkillRegistry::new(),
+        querymt_agent_skills::SkillRegistry::new(),
         Arc::new(SkillPermissions::default()),
         vec![],
         false,
@@ -158,11 +158,9 @@ async fn session_allow_does_not_reach_another_session() {
 #[tokio::test]
 async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span() {
     use querymt_agent_runtime::config::{PermissionLevel, SkillPermissions};
-    use querymt_agent_runtime::skills::{
-        SkillCatalog, registry::SkillRegistry, types::SkillSource,
-    };
     use querymt_agent_runtime::tools::{Tool, ToolContext, ToolError, ToolRegistry};
     use querymt_agent_services::tools::trace_support::genai_trace::capture_info;
+    use querymt_agent_skills::{SkillCatalog, registry::SkillRegistry, types::SkillSource};
 
     struct UnrelatedSkill;
     #[async_trait::async_trait]

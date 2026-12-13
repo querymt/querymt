@@ -124,7 +124,7 @@ pub struct AgentConfig {
     /// The runtime's project folder (its working directory, `.` when it has
     /// none): what the installers of its members discover things from
     /// (design D3, task 7.8).
-    pub(crate) project_root: std::path::PathBuf,
+    pub project_root: std::path::PathBuf,
     pub middleware_drivers: Vec<Arc<dyn Middleware>>,
     pub auth_methods: Vec<AuthMethod>,
 

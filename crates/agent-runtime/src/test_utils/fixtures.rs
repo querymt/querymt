@@ -165,8 +165,10 @@ impl TestAgent {
         }
     }
 
-    pub async fn with_slash_command_registry(
-        registry: crate::slash_commands::SlashCommandRegistry,
+    /// A fixture whose agent has the scripted `commands` as its slash
+    /// commands (the kernel cannot build the skills extension, task 8.4).
+    pub async fn with_scripted_commands(
+        commands: Arc<crate::extension::scripted_commands_tests::ScriptedCommands>,
     ) -> Self {
         let (plugin_registry, tempdir) = empty_plugin_registry().expect("empty plugin registry");
         let storage = Arc::new(
@@ -180,12 +182,8 @@ impl TestAgent {
             LLMParams::new().provider("mock").model("mock"),
         );
         let config = Arc::new(builder.build());
-        let handle = Arc::new(AgentHandle::from_config_with(
-            config.clone(),
-            vec![crate::skills::extension::factory(
-                crate::skills::extension::SkillsSetup::with_registry(registry),
-            )],
-        ));
+        let handle = Arc::new(AgentHandle::from_config(config.clone()));
+        commands.install_on(&config);
         Self {
             storage,
             config,
