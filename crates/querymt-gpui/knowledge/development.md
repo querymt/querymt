@@ -515,17 +515,19 @@ included, because SCIP has no read/write role.
 
 **The lint.** `clippy::too_many_lines` is `warn` in `Cargo.toml` with
 `too-many-lines-threshold = 250` in `clippy.toml`; `cargo cl-gpui` runs it with
-`-D warnings`, over test functions too. A function that is still too long carries
-`#[expect(clippy::too_many_lines, reason = "split pending: finish-gpui-restructure")]`;
-`expect` fails when the function is fixed, so the list only shrinks. Do not add new ones.
-The `finish-gpui-restructure` change removes the remaining expectations.
+`-D warnings`, over test functions too. When a function is too long, split it (a view struct
+read once, then one function per region, as in `ui/start/regions.rs`); do not suppress the
+lint. The `source_budget` test fails when `too_many_lines` appears inside an `allow(..)` or
+`expect(..)` attribute anywhere under `src/` (it blanks strings and comments first, so a
+`reason` or a doc mention does not count).
 
 **The budget.** The `source_budget` test (`src/source_budget_tests.rs`, in `cargo t-gpui`)
 fails when a file has more than 2,000 production lines (whole test files and the bodies of
 inline `#[cfg(test)] mod name { .. }` blocks do not count), when a file in its exceptions
 table is over its ceiling or more than 500 lines below it (lower the ceiling, and drop the
-entry once the file is under budget), and when `impl AgentsStore` appears outside
-`src/store.rs` and `src/store/`. Never raise a ceiling: split the file.
+entry once the file is under budget), when `impl AgentsStore` appears outside
+`src/store.rs` and `src/store/`, and for a suppressed `too_many_lines` (see "The lint"). Never
+raise a ceiling: split the file.
 
 Move commits contain only moves and the `mod`, `use` and visibility edits the compiler asks
 for, and land as merge commits (never squashed) so that `git blame -C -C -M` and

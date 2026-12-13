@@ -6,7 +6,10 @@
 //! * a file in [`EXCEPTIONS`] is over its ceiling, or more than [`HEADROOM`]
 //!   lines below it (ceilings only go down: lower the ceiling, and remove the
 //!   entry once the file is under the budget);
-//! * `impl AgentsStore` appears outside `src/store.rs` and `src/store/`.
+//! * `impl AgentsStore` appears outside `src/store.rs` and `src/store/`;
+//! * `too_many_lines` appears inside an `allow(..)` or `expect(..)` attribute
+//!   (OpenSpec change `finish-gpui-restructure`, design D7): split the
+//!   function instead of suppressing the lint.
 //!
 //! *Production lines* are a file's lines minus test code: whole test files
 //! (`tests.rs`, `*_tests.rs`, `test_support.rs`, anything under a `tests/`
@@ -319,6 +322,54 @@ fn impls_agents_store(src: &str) -> bool {
     false
 }
 
+/// `true` when the source has `too_many_lines` inside an `allow(..)` or
+/// `expect(..)`, whether on its own attribute or inside a `cfg_attr`. Strings
+/// and comments are blanked first, so a `reason = ".."` or a doc mention does
+/// not count.
+fn suppresses_too_many_lines(src: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    let blanked: Vec<char> = blank_literals(src).chars().collect();
+    for keyword in ["allow", "expect"] {
+        let word: Vec<char> = keyword.chars().collect();
+        let mut i = 0;
+        while i + word.len() <= blanked.len() {
+            let at_word = blanked[i..i + word.len()] == word[..]
+                && (i == 0 || !is_ident(blanked[i - 1]))
+                && !blanked.get(i + word.len()).is_some_and(|c| is_ident(*c));
+            if at_word {
+                let open = skip_ws(&blanked, i + word.len());
+                if blanked.get(open) == Some(&'(')
+                    && let Some(close) = matching_paren(&blanked, open)
+                {
+                    let inner: String = blanked[open..close].iter().collect();
+                    if inner.contains("too_many_lines") {
+                        return true;
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+fn matching_paren(chars: &[char], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, c) in chars[open..].iter().enumerate() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
@@ -372,6 +423,11 @@ fn source_budget() {
                 "src/{rel}: {lines} production lines is over the budget of {BUDGET}; split it into modules"
             )),
             None => {}
+        }
+        if suppresses_too_many_lines(&text) {
+            failures.push(format!(
+                "src/{rel}: `too_many_lines` in an allow or expect attribute; split the function instead of suppressing the lint"
+            ));
         }
         if !is_store_file(&rel) && impls_agents_store(&text) {
             failures.push(format!(
@@ -439,5 +495,40 @@ mod counter {
             "// impl AgentsStore\nconst S: &str = \"impl AgentsStore\";\n"
         ));
         assert!(!impls_agents_store("impl AgentsStoreExt for X {}\n"));
+    }
+
+    #[test]
+    fn a_too_many_lines_expect_is_found() {
+        assert!(suppresses_too_many_lines(
+            "#[expect(clippy::too_many_lines, reason = \"long\")]\nfn f() {}\n"
+        ));
+        assert!(suppresses_too_many_lines(
+            "#[allow(clippy::too_many_lines)]\nfn f() {}\n"
+        ));
+        assert!(suppresses_too_many_lines(
+            "#![allow(clippy::needless_return, clippy::too_many_lines)]\n"
+        ));
+        assert!(suppresses_too_many_lines(
+            "#[cfg_attr(test, expect(\n    clippy::too_many_lines,\n))]\nfn f() {}\n"
+        ));
+        assert!(!suppresses_too_many_lines(
+            "#[expect(clippy::needless_return)]\nfn f() {}\n"
+        ));
+    }
+
+    #[test]
+    fn too_many_lines_in_a_comment_or_string_is_ignored() {
+        assert!(!suppresses_too_many_lines(
+            "// #[expect(clippy::too_many_lines)]\n/* allow(too_many_lines) */\nfn f() {}\n"
+        ));
+        assert!(!suppresses_too_many_lines(
+            "const S: &str = \"#[allow(clippy::too_many_lines)]\";\n"
+        ));
+        assert!(!suppresses_too_many_lines(
+            "#[expect(clippy::needless_return, reason = \"not too_many_lines\")]\nfn f() {}\n"
+        ));
+        assert!(!suppresses_too_many_lines(
+            "fn allowed() { let expected = 1; }\n"
+        ));
     }
 }
