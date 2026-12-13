@@ -1,12 +1,14 @@
 //! Tests for protocol delegation targets in the roster: collision handling,
 //! build on first use, and unsupported connections.
 
-use super::*;
-use crate::delegation::member::MemberBuildSpec;
-use crate::delegation::roster::{
+use querymt_agent_core::dotagents::diagnostics::DotagentsDiagnosticCode;
+use querymt_agent_runtime::delegation::member::MemberBuildSpec;
+use querymt_agent_runtime::delegation::protocol_targets::*;
+use querymt_agent_runtime::delegation::roster::{
     AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot, test_roster,
 };
-use crate::dotagents::{
+use querymt_agent_runtime::dotagents::plans_from_manifest;
+use querymt_agent_runtime::dotagents::{
     DotagentsAgent, DotagentsAgentConfig, DotagentsAgentConnection, DotagentsAgentConnectionType,
     DotagentsAgentRole, DotagentsLayer, DotagentsManifest, DotagentsSource, DotagentsSubAgentPlans,
 };
@@ -29,13 +31,15 @@ fn add_protocol_members(
 }
 
 fn explicit_member(roster: &AgentRoster, id: &str, name: &str) {
-    let mut info = crate::test_utils::delegation::agent_info(id);
+    let mut info = querymt_agent_runtime::test_utils::delegation::agent_info(id);
     info.name = name.to_string();
     roster
         .add(Member::pending(
             info,
             MemberOrigin::Config,
-            MemberBuildSpec::new(crate::delegation::roster::AgentId::try_from(id).unwrap()),
+            MemberBuildSpec::new(
+                querymt_agent_runtime::delegation::roster::AgentId::try_from(id).unwrap(),
+            ),
         ))
         .unwrap();
 }
@@ -72,7 +76,10 @@ fn manifest_with_agents(ids: &[&str]) -> DotagentsManifest {
 }
 
 /// Build a plan for `id` attributed to `layer`, so precedence can be tested.
-fn plan_in_layer(id: &str, layer: DotagentsLayer) -> crate::dotagents::DotagentsSubAgentPlan {
+fn plan_in_layer(
+    id: &str,
+    layer: DotagentsLayer,
+) -> querymt_agent_runtime::dotagents::DotagentsSubAgentPlan {
     let mut manifest = DotagentsManifest::default();
     let mut agent = protocol_agent(id);
     agent.source = DotagentsSource::entry(
@@ -88,7 +95,9 @@ fn plan_in_layer(id: &str, layer: DotagentsLayer) -> crate::dotagents::Dotagents
         .expect("plan is produced")
 }
 
-fn plans_from(items: Vec<crate::dotagents::DotagentsSubAgentPlan>) -> DotagentsSubAgentPlans {
+fn plans_from(
+    items: Vec<querymt_agent_runtime::dotagents::DotagentsSubAgentPlan>,
+) -> DotagentsSubAgentPlans {
     let mut plans = DotagentsSubAgentPlans::default();
     for plan in items {
         plans.plans.insert(plan.id.clone(), plan);

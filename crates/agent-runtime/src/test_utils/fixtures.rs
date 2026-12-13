@@ -155,11 +155,7 @@ impl TestAgent {
             LLMParams::new().provider("mock").model("mock"),
         );
         let config = Arc::new(builder.build());
-        let roster = crate::delegation::roster::test_roster_on(registry, storage.clone());
-        let handle = Arc::new(AgentHandle::from_config_with(
-            config.clone(),
-            vec![crate::delegation::members::members_factory(roster)],
-        ));
+        let handle = Arc::new(AgentHandle::from_config(config.clone()));
         Self {
             storage,
             config,

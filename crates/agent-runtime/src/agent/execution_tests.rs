@@ -46,7 +46,6 @@ use querymt_agent_core::events::AgentEventKind;
 
 struct TestHarness {
     config: Arc<AgentConfig>,
-    session_id: String,
     env: TurnEnv,
     turn: Turn,
     /// The config `env`'s tool set and accounting were built from.
@@ -220,25 +219,12 @@ impl TestHarness {
                 .expect("create event journal storage"),
         );
 
-        let mut builder = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+        let builder = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
             event_journal_storage.clone(),
             provider_context,
             event_journal_storage.event_journal(),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly);
-        // The turn asks the `delegate` tool what a finished call sets off, so
-        // the harness registers it (its calls still run on the mock provider).
-        let (roster, _roster_dir) = crate::delegation::roster::test_roster().await;
-        let waiter = Arc::new(crate::delegation::wait::DelegationWaiter::new(
-            event_journal_storage.event_journal(),
-            builder.event_fanout(),
-            Default::default(),
-        ));
-        builder
-            .tool_registry_mut()
-            .add(Arc::new(crate::agent::builtin_tools::DelegateTool::new(
-                roster, waiter,
-            )));
         let config = Arc::new(builder.build());
 
         // Create a SessionRuntime for the execution context
@@ -255,7 +241,6 @@ impl TestHarness {
         Self {
             env_config: config.clone(),
             config,
-            session_id,
             env,
             turn,
             provider,
@@ -2423,174 +2408,6 @@ async fn test_tool_binary_output_survives_follow_up_turn_until_compaction() {
         &tool_result_content.parts[2],
         querymt::chat::ToolResultPart::Text { text } if text == "small text"
     ));
-}
-
-#[tokio::test]
-async fn test_waiting_for_event_delegation() {
-    let (delegation_tx, delegation_rx) = oneshot::channel();
-    let mut harness = TestHarness::new(vec![], Some(delegation_tx)).await;
-    let tool_call = mock_querymt_tool_call(
-        "call-1",
-        "delegate",
-        r#"{"target_agent_id":"agent","objective":"task"}"#,
-    );
-    let mut seq = Sequence::new();
-
-    harness
-        .provider_mut()
-        .await
-        .expect_chat()
-        .times(1)
-        .in_sequence(&mut seq)
-        .returning(move |_| Ok(MockChatResponse::with_tools("", vec![tool_call.clone()]).into()));
-    harness
-        .provider_mut()
-        .await
-        .expect_chat()
-        .times(1)
-        .in_sequence(&mut seq)
-        .returning(|_| Ok(MockChatResponse::text_only("done").into()));
-    harness
-        .provider_mut()
-        .await
-        .expect_call_tool()
-        .returning(|_, _| {
-            Ok(vec![querymt::chat::ToolResultPart::Text {
-                text: "ok".to_string(),
-            }])
-        })
-        .times(1);
-    harness
-        .provider_mut()
-        .await
-        .expect_tools()
-        .return_const(None)
-        .times(0..);
-
-    let session_id = harness.session_id.clone();
-    let config = harness.config.clone();
-    tokio::spawn(async move {
-        let delegation_id = delegation_rx.await.expect("delegation id");
-        config.emit_event(
-            &session_id,
-            AgentEventKind::DelegationCompleted {
-                delegation_id,
-                result: Some("done".to_string()),
-            },
-        );
-    });
-
-    let outcome = harness.run().await;
-
-    assert_eq!(outcome, CycleOutcome::Completed);
-}
-
-/// A steer suspends the delegation wait. When the model then answers with
-/// text, the run does not end with the delegation still owed: it waits again
-/// and the model receives the result.
-#[tokio::test]
-async fn a_run_ending_after_a_steer_waits_for_its_suspended_delegation() {
-    let (delegation_tx, delegation_rx) = oneshot::channel();
-    let mut harness = TestHarness::new(vec![], Some(delegation_tx)).await;
-    let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
-        querymt_agent_core::model::TurnId::new(),
-    ));
-    harness.env.steering = Some(inbox.clone());
-    let tool_call = mock_querymt_tool_call(
-        "call-1",
-        "delegate",
-        r#"{"target_agent_id":"agent","objective":"task"}"#,
-    );
-    let (answered_tx, mut answered_rx) = tokio::sync::mpsc::unbounded_channel();
-    let seen = Arc::new(StdMutex::new(Vec::<String>::new()));
-    let mut seq = Sequence::new();
-    harness
-        .provider_mut()
-        .await
-        .expect_chat()
-        .times(1)
-        .in_sequence(&mut seq)
-        .returning(move |_| Ok(MockChatResponse::with_tools("", vec![tool_call.clone()]).into()));
-    harness
-        .provider_mut()
-        .await
-        .expect_chat()
-        .times(1)
-        .in_sequence(&mut seq)
-        .returning(move |_| {
-            let _ = answered_tx.send(());
-            Ok(MockChatResponse::text_only("still running").into())
-        });
-    let recorded = seen.clone();
-    harness
-        .provider_mut()
-        .await
-        .expect_chat()
-        .times(1)
-        .in_sequence(&mut seq)
-        .returning(move |messages| {
-            recorded.lock().unwrap().push(
-                messages
-                    .iter()
-                    .map(|message| message.text())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-            Ok(MockChatResponse::text_only("done").into())
-        });
-    harness
-        .provider_mut()
-        .await
-        .expect_call_tool()
-        .returning(|_, _| {
-            Ok(vec![querymt::chat::ToolResultPart::Text {
-                text: "ok".to_string(),
-            }])
-        })
-        .times(1);
-    harness
-        .provider_mut()
-        .await
-        .expect_tools()
-        .return_const(None)
-        .times(0..);
-
-    let session_id = harness.session_id.clone();
-    let config = harness.config.clone();
-    tokio::spawn(async move {
-        let delegation_id = delegation_rx.await.expect("delegation id");
-        inbox
-            .push(
-                "steer-1".to_string(),
-                None,
-                vec![ContentBlock::Text(crate::acp::protocol::TextContent::new(
-                    "how is it going?",
-                ))],
-            )
-            .await
-            .expect("steering is queued");
-        // The model has answered the steer; only now does the delegate end.
-        answered_rx.recv().await.expect("the steer is answered");
-        config.emit_event(
-            &session_id,
-            AgentEventKind::DelegationCompleted {
-                delegation_id,
-                result: Some("delegate-result".to_string()),
-            },
-        );
-    });
-
-    let outcome = tokio::time::timeout(Duration::from_secs(10), harness.run())
-        .await
-        .expect("the run ends once the delegation reported");
-
-    assert_eq!(outcome, CycleOutcome::Completed);
-    let seen = seen.lock().unwrap();
-    assert!(
-        seen[0].contains("delegate-result"),
-        "the result reaches the model: {}",
-        seen[0]
-    );
 }
 
 /// An aliased spelling (`filePath`, `oldString`, ...) and the canonical spelling

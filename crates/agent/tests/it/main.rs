@@ -27,3 +27,4 @@ mod root_mesh_tests;
 #[cfg(feature = "remote")]
 mod schedule_mesh;
 mod set_planning_context_preserves_custom_params_test;
+mod target_registry_tests;

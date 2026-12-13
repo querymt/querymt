@@ -51,7 +51,7 @@ pub(crate) use maintenance::{
 };
 mod progress_sink;
 pub(crate) mod stage;
-mod tool_calls;
+pub(crate) mod tool_calls;
 #[cfg(any(test, feature = "test-support"))]
 pub use tool_calls::harness;
 pub(crate) mod tool_history;
@@ -59,7 +59,7 @@ mod transitions;
 pub(crate) mod turn;
 pub use turn::ExecutionOrigin;
 mod after_call;
-mod wait;
+pub(crate) mod wait;
 mod wave_plan;
 pub(crate) use stage::{Stage, Step, resolve_model, resolve_model_once, run_turn, stopping};
 pub(crate) use wait::OpenWait;

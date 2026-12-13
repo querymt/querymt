@@ -27,9 +27,13 @@ pub use service::DelegationHandle;
 pub use summarizer::DelegationSummarizer;
 
 #[cfg(test)]
+mod forwarding_tests;
+#[cfg(test)]
 mod handoff_announcement_tests;
 #[cfg(test)]
 pub(crate) mod handoff_tests;
+#[cfg(test)]
+mod mcp_tool_tests;
 #[cfg(test)]
 mod member_tests;
 #[cfg(any(test, feature = "test-support"))]
@@ -38,6 +42,12 @@ pub mod root_fixtures;
 #[cfg(test)]
 mod root_tests;
 #[cfg(test)]
+mod session_host_tests;
+#[cfg(test)]
 mod startup_span_tests;
 #[cfg(test)]
 pub(crate) mod template_vars_tests;
+#[cfg(test)]
+mod wait_driver_tests;
+#[cfg(test)]
+mod wait_turn_tests;

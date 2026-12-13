@@ -445,10 +445,12 @@ impl LocalAgentHandle {
                     })));
                 }
 
-                Some(crate::delegation::DelegateModelOverride {
-                    model_id: model_id.to_string(),
-                    node_id,
-                })
+                Some(
+                    querymt_agent_core::delegation::model_overrides::DelegateModelOverride {
+                        model_id: model_id.to_string(),
+                        node_id,
+                    },
+                )
             }
             None => {
                 if parsed.node_id.is_some() {

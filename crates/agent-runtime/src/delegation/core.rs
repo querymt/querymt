@@ -4117,7 +4117,7 @@ mod tests {
     /// its checkout hold ended and the child resolved.
     #[tokio::test]
     async fn a_creation_that_outlasts_the_terminal_step_is_settled_afterwards() {
-        let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
+        let fixture = crate::test_utils::delegation::DelegateTestFixture::new()
             .await
             .expect("separate planner and owner stores");
         let owner_store = fixture.delegate_storage.session_store();
@@ -4183,7 +4183,7 @@ mod tests {
     /// running and unresolved.
     #[tokio::test]
     async fn shutdown_settles_a_child_created_after_the_abort() {
-        let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
+        let fixture = crate::test_utils::delegation::DelegateTestFixture::new()
             .await
             .expect("separate planner and owner stores");
         let owner_store = fixture.delegate_storage.session_store();
@@ -4269,7 +4269,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_child_finalization_uses_owner_once() {
-        let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
+        let fixture = crate::test_utils::delegation::DelegateTestFixture::new()
             .await
             .expect("separate planner and owner stores");
         let owner_store = fixture.delegate_storage.session_store();

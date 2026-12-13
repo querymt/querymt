@@ -134,9 +134,6 @@ fn lexical_normalize_path(path: &std::path::Path) -> std::path::PathBuf {
 
     normalized
 }
-pub use crate::delegation::protocol_targets::{
-    DotagentsTargetMerge, merge_protocol_targets, protocol_layer_collision,
-};
 pub use merge::{DotagentsLayerContent, insert_unique, merge_layers, normalize_id, source_of};
 pub use options::{DotagentsLoadOptions, DotagentsSkillScan, DotagentsStrictness};
 pub use parsers::{
@@ -163,8 +160,6 @@ pub use tasks::{
     task_execution_fingerprint,
 };
 
-#[cfg(test)]
-mod target_registry_tests;
 #[cfg(test)]
 mod tests;
 

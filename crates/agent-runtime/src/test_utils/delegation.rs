@@ -2,7 +2,9 @@
 //! a mock provider, real local delegate handles with scripted behaviours, and
 //! the middleware stubs that produce them.
 
+use crate::agent::LocalAgentHandle as AgentHandle;
 use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::ToolPolicy;
 use crate::agent::execution::CycleOutcome;
 use crate::agent::execution::turn::{Turn, TurnEnv};
@@ -13,10 +15,12 @@ use crate::session::backend::StorageBackend;
 use crate::session::runtime::RuntimeContext;
 use crate::session::sqlite_storage::SqliteStorage;
 use crate::session::store::{SessionExecutionConfig, SessionStore};
+use crate::test_utils::helpers::empty_plugin_registry;
 use crate::test_utils::{
     Act, MockChatResponse, MockLlmProvider, ScriptedMiddleware, SharedLlmProvider,
     TestProviderFactory, mock_plugin_registry, mock_plugin_registry_in, mock_querymt_tool_call,
 };
+use anyhow::Result;
 use mockall::Sequence;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
@@ -1113,5 +1117,68 @@ pub fn agent_info(id: &str) -> AgentInfo {
         capabilities: vec![],
         required_capabilities: vec![],
         meta: None,
+    }
+}
+
+pub struct DelegateTestFixture {
+    pub planner: Arc<AgentHandle>,
+    pub planner_storage: Arc<dyn StorageBackend>,
+    pub delegate: Arc<AgentHandle>,
+    pub delegate_storage: Arc<dyn StorageBackend>,
+}
+
+impl DelegateTestFixture {
+    /// Creates a new test fixture with snapshot support enabled.
+    pub async fn new() -> Result<Self> {
+        let (delegate_registry, _delegate_cfg_dir) = empty_plugin_registry()?;
+        let delegate_storage = Arc::new(SqliteStorage::connect(":memory:".into()).await?);
+        let delegate_builder = AgentConfigBuilder::new(
+            Arc::new(delegate_registry),
+            delegate_storage.clone(),
+            LLMParams::new().provider("mock").model("mock-model"),
+        );
+        let delegate_config = Arc::new(delegate_builder.build());
+        let delegate = Arc::new(crate::agent::LocalAgentHandle::from_config(delegate_config));
+
+        let (planner_registry, _config_dir) = empty_plugin_registry()?;
+        let planner_registry = Arc::new(planner_registry);
+        let planner_storage = Arc::new(SqliteStorage::connect(":memory:".into()).await?);
+
+        let roster = crate::delegation::roster::test_roster_on(
+            planner_registry.clone(),
+            planner_storage.clone(),
+        );
+        roster
+            .add(crate::delegation::roster::Member::built(
+                AgentInfo {
+                    isolation: Default::default(),
+                    id: crate::delegation::roster::AgentId::try_from("coder")?,
+                    name: "Coder".to_string(),
+                    description: "Delegate coder".to_string(),
+                    capabilities: vec![],
+                    required_capabilities: vec![],
+                    meta: None,
+                },
+                crate::delegation::roster::MemberOrigin::Config,
+                crate::delegation::roster::MemberAgent::Local(delegate.clone()),
+            ))
+            .map_err(anyhow::Error::from)?;
+
+        let builder = AgentConfigBuilder::new(
+            planner_registry,
+            planner_storage.clone(),
+            LLMParams::new().provider("mock").model("mock-model"),
+        );
+        let planner = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
+            builder.build().into(),
+            vec![crate::delegation::members::members_factory(roster)],
+        ));
+
+        Ok(Self {
+            planner,
+            planner_storage,
+            delegate,
+            delegate_storage,
+        })
     }
 }

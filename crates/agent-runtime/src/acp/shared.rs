@@ -4875,15 +4875,12 @@ mod tests {
         assert!(!is_unknown_session_error(&Error::invalid_params()));
     }
 
-    use crate::elicitation::ElicitationAction;
     use crate::session::backend::StorageBackend;
     use crate::session::projection::NewDurableEvent;
-    use crate::test_utils::DelegateTestFixture;
     use querymt_agent_core::events::{AgentEventKind, DurableEvent, EventEnvelope, EventOrigin};
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::sync::oneshot;
     use tokio::sync::{Mutex, Notify};
     use tokio::time::{Duration, timeout};
 
@@ -6339,61 +6336,6 @@ mod tests {
 
         assert!(output.response.is_none());
         assert_eq!(cancelled_session.lock().await.as_deref(), Some("s-cancel"));
-    }
-
-    #[tokio::test]
-    async fn lifecycle_extensions_do_not_load_or_attach_sessions() {
-        let fixture = DelegateTestFixture::new()
-            .await
-            .expect("create agent fixture");
-        let store = fixture.planner.config.provider.history_store();
-        let session = store
-            .create_session(None, None, None, None)
-            .await
-            .expect("create stored session");
-        let session_id = session.public_id;
-        let session_owners = SessionOwnerMap::default();
-        let pending_elicitations: PendingElicitationMap = Arc::new(Mutex::new(HashMap::new()));
-
-        for (method, params) in [
-            (
-                "querymt/session/getLifecycle",
-                serde_json::json!({ "session_id": session_id }),
-            ),
-            (
-                "querymt/session/setLifecycle",
-                serde_json::json!({ "session_id": session_id, "resolved": true }),
-            ),
-        ] {
-            let output = handle_rpc_message(
-                fixture.planner.as_ref(),
-                &session_owners,
-                &pending_elicitations,
-                "conn-lifecycle",
-                RpcMessage {
-                    jsonrpc: "2.0".to_string(),
-                    method: method.to_string(),
-                    params,
-                    id: Some(serde_json::json!(1)),
-                },
-            )
-            .await;
-            assert!(
-                output.response.expect("extension response").error.is_none(),
-                "{method} should succeed without attaching"
-            );
-        }
-
-        assert!(!session_owners.lock().await.contains_key(&session_id));
-        assert!(
-            fixture
-                .planner
-                .registry
-                .lock()
-                .await
-                .get(&session_id)
-                .is_none()
-        );
     }
 
     #[tokio::test]
@@ -8333,54 +8275,6 @@ mod tests {
         let err: agent_client_protocol::Error =
             serde_json::from_value(response.error.unwrap()).unwrap();
         assert_eq!(err.code, agent_client_protocol::ErrorCode::METHOD_NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn elicitation_result_routes_to_delegate_pending_map() {
-        let fixture = DelegateTestFixture::new().await.unwrap();
-
-        let elicitation_id = "delegate-elicitation-rpc".to_string();
-        let (tx, rx) = oneshot::channel();
-        fixture.delegate.pending_elicitations().lock().await.insert(
-            elicitation_id.clone(),
-            crate::elicitation::PendingElicitation::for_test("delegate-session", tx),
-        );
-
-        let session_owners = SessionOwnerMap::default();
-        let pending_elicitations = fixture.planner.pending_elicitations();
-
-        let output = handle_rpc_message(
-            fixture.planner.as_ref(),
-            &session_owners,
-            &pending_elicitations,
-            "conn-1",
-            RpcMessage {
-                jsonrpc: "2.0".to_string(),
-                method: "elicitation_result".to_string(),
-                params: serde_json::json!({
-                    "elicitation_id": elicitation_id,
-                    "action": "accept",
-                    "content": {"selection": "allow_once"}
-                }),
-                id: Some(serde_json::json!(1)),
-            },
-        )
-        .await;
-        let response = output.response.expect("request should produce response");
-
-        assert!(
-            response.error.is_none(),
-            "rpc should succeed: {:?}",
-            response.error
-        );
-        let delivered = rx
-            .await
-            .expect("delegate elicitation should receive response");
-        assert_eq!(delivered.action, ElicitationAction::Accept);
-        assert_eq!(
-            delivered.content,
-            Some(serde_json::json!({"selection": "allow_once"}))
-        );
     }
 
     // ─── OTel in-memory test harness ──────────────────────────────────────────

@@ -183,7 +183,7 @@ impl Member {
     }
 
     /// A local member built on first use from `spec`.
-    pub(crate) fn pending(info: AgentInfo, origin: MemberOrigin, spec: MemberBuildSpec) -> Self {
+    pub fn pending(info: AgentInfo, origin: MemberOrigin, spec: MemberBuildSpec) -> Self {
         Self {
             info,
             origin,
@@ -486,7 +486,7 @@ impl AgentRoster {
     /// Adds a member and returns the new generation. Fails, leaving the
     /// roster unchanged, when the ID is taken.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn add(&self, member: Member) -> Result<RosterGeneration, RosterError> {
+    pub fn add(&self, member: Member) -> Result<RosterGeneration, RosterError> {
         self.add_change(member).map(|change| change.generation)
     }
 
