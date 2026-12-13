@@ -53,7 +53,6 @@ mod worktree;
 
 use gpui_kit::assets::IconName;
 
-use gpui_kit::component::command::CommandState;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -312,19 +311,8 @@ pub struct QmtApp {
     /// Focus of the app shell: keeps global shortcuts working when no
     /// control is focused.
     app_focus: FocusHandle,
-    /// The palette: sessions (Ctrl/Cmd+P), commands (Ctrl/Cmd+Shift+P or
-    /// `>`) and slash commands (`/`).
-    palette: Entity<CommandState>,
-    palette_open: bool,
-    /// What the palette lists: the scoped search, or the theme picker
-    /// (design D12).
-    palette_mode: keys::PaletteMode,
-    /// Row to highlight once the list has been drawn (section, row): the
-    /// theme in use, or the session before the one shown.
-    palette_highlight: Option<(usize, usize)>,
-    /// The targets of the rows the last frame drew, one list per group, so
-    /// Tab and the theme preview need not build the rows again.
-    palette_rows: std::rc::Rc<Vec<Vec<keys::PaletteTarget>>>,
+    /// State of the command palette: the input and list state, whether it is open, what it lists, the row to highlight and the targets of the rows last drawn.
+    palette_ui: keys::PaletteUi,
     /// Selects of the Start Options (Profile, Target): the open one, its
     /// search and highlighted row (one menu is open at a time).
     option_menu: Option<profile_select::OptionMenu>,
@@ -352,7 +340,7 @@ impl QmtApp {
     /// that check a key left the main window alone.
     #[cfg(test)]
     pub(crate) fn page_for_test(&self) -> (Page, bool) {
-        (self.page, self.palette_open)
+        (self.page, self.palette_ui.open)
     }
 
     pub fn new(store: Entity<AgentsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -449,7 +437,7 @@ impl QmtApp {
         // Removing a focused control (closing a popover, the palette, …)
         // returns focus to the shell so shortcuts keep working.
         subs.push(cx.on_focus_lost(window, |this, window, cx| this.app_focus.focus(window, cx)));
-        let palette = cx.new(|cx| CommandState::new(window, cx));
+        let palette_ui = keys::PaletteUi::new(window, cx);
         let profile_query = cx
             .new(|cx| InputState::new(window, cx).placeholder("Search by name, ID or description"));
         subs.push(cx.subscribe_in(
@@ -559,11 +547,7 @@ impl QmtApp {
             nav: nav::Nav::new(first, pending_open.is_some()),
             pending_open,
             app_focus,
-            palette,
-            palette_open: false,
-            palette_mode: keys::PaletteMode::Search,
-            palette_highlight: None,
-            palette_rows: Default::default(),
+            palette_ui,
             option_menu: None,
             profile_query,
             profile_cursor: 0,
@@ -662,7 +646,7 @@ impl QmtApp {
     /// focus back from (dialogs with fields of their own are not).
     fn composer_popover_open(&self, cx: &App) -> bool {
         !self.delegates.open
-            && (self.palette_open
+            && (self.palette_ui.open
                 || self.model_picker.read(cx).is_open()
                 || self.options_open
                 || self.pane.read(cx).options_open

@@ -80,6 +80,46 @@ pub(super) fn placeholder(themes: bool, scope: Scope) -> &'static str {
     }
 }
 
+/// State of the command palette: the input and list state, whether it is
+/// open, what it lists, the row to highlight and the targets of the rows last
+/// drawn. It holds no `Context`: the palette methods call it, then notify.
+pub(in super::super) struct PaletteUi {
+    /// The palette: sessions (Ctrl/Cmd+P), commands (Ctrl/Cmd+Shift+P or
+    /// `>`) and slash commands (`/`).
+    pub(in super::super) state: Entity<CommandState>,
+    pub(in super::super) open: bool,
+    /// What the palette lists: the scoped search, or the theme picker
+    /// (design D12).
+    pub(in super::super) mode: PaletteMode,
+    /// Row to highlight once the list has been drawn (section, row): the
+    /// theme in use, or the session before the one shown.
+    pub(in super::super) highlight: Option<(usize, usize)>,
+    /// The targets of the rows the last frame drew, one list per group, so
+    /// Tab and the theme preview need not build the rows again.
+    pub(in super::super) rows: Rc<Vec<Vec<PaletteTarget>>>,
+}
+
+impl PaletteUi {
+    pub(in super::super) fn new(window: &mut Window, cx: &mut App) -> Self {
+        Self::with_state(cx.new(|cx| CommandState::new(window, cx)))
+    }
+
+    pub(super) fn with_state(state: Entity<CommandState>) -> Self {
+        Self {
+            state,
+            open: false,
+            mode: PaletteMode::Search,
+            highlight: None,
+            rows: Rc::default(),
+        }
+    }
+
+    /// The palette is open over the page.
+    pub(in super::super) fn has_overlay(&self) -> bool {
+        self.open
+    }
+}
+
 /// The most rows the session scope shows.
 pub(super) const SESSION_ROWS: usize = 50;
 
@@ -218,23 +258,25 @@ impl QmtApp {
             Scope::Commands => ">",
             Scope::Sessions | Scope::Slash => "",
         };
-        if self.palette_open {
-            let query = self.palette.read(cx).query(cx).to_string();
-            let same = self.palette_mode == PaletteMode::Search && scope_of(&query).0 == scope;
-            if same || self.palette_mode != PaletteMode::Search {
+        if self.palette_ui.open {
+            let query = self.palette_ui.state.read(cx).query(cx).to_string();
+            let same = self.palette_ui.mode == PaletteMode::Search && scope_of(&query).0 == scope;
+            if same || self.palette_ui.mode != PaletteMode::Search {
                 self.close_palette(cx);
                 self.restore_focus(window, cx);
             } else {
                 self.set_palette_query(prefix, window, cx);
             }
         } else {
-            self.palette_open = true;
+            self.palette_ui.open = true;
             self.model_picker.update(cx, |picker, cx| {
                 picker.close(cx);
             });
             self.options_open = false;
             self.set_palette_query(prefix, window, cx);
-            self.palette.update(cx, |s, cx| s.focus(window, cx));
+            self.palette_ui
+                .state
+                .update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();
     }
@@ -247,7 +289,8 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.palette
+        self.palette_ui
+            .state
             .update(cx, |s, cx| s.set_query(query.to_owned(), window, cx));
         self.sync_session_highlight(cx);
     }
@@ -255,14 +298,14 @@ impl QmtApp {
     /// Highlight the previous session when the session scope has an empty
     /// search (design D6); set again by the next frame's `render_palette`.
     pub(in crate::ui) fn sync_session_highlight(&mut self, cx: &App) {
-        if self.palette_mode != PaletteMode::Search {
+        if self.palette_ui.mode != PaletteMode::Search {
             return;
         }
-        let query = self.palette.read(cx).query(cx);
+        let query = self.palette_ui.state.read(cx).query(cx);
         let (scope, text) = scope_of(&query);
         if scope != Scope::Sessions || !text.trim().is_empty() {
             // A highlight not yet drawn was for the empty session scope.
-            self.palette_highlight = None;
+            self.palette_ui.highlight = None;
             return;
         }
         let rows = self.session_rows(cx);
@@ -271,17 +314,17 @@ impl QmtApp {
             .first()
             .is_some_and(|s| shown == Some(SessionKey::new(&s.agent_id, &s.id)));
         let row = usize::from(first_is_shown && rows.len() > 1);
-        self.palette_highlight = Some((0, row));
+        self.palette_ui.highlight = Some((0, row));
     }
 
     /// Close the palette. A theme list that was not confirmed puts the
     /// theme it opened over back (design D12); every way of closing comes
     /// through here, so none can forget it. Returns whether it was open.
     pub(in crate::ui) fn close_palette(&mut self, cx: &mut Context<Self>) -> bool {
-        self.palette_highlight = None;
-        let was_open = std::mem::take(&mut self.palette_open);
+        self.palette_ui.highlight = None;
+        let was_open = std::mem::take(&mut self.palette_ui.open);
         if let PaletteMode::Themes { restore } =
-            std::mem::replace(&mut self.palette_mode, PaletteMode::Search)
+            std::mem::replace(&mut self.palette_ui.mode, PaletteMode::Search)
         {
             let fonts = self.store.read(cx).prefs().fonts();
             theme::apply_with(restore, &fonts, cx);
@@ -302,15 +345,15 @@ impl QmtApp {
     /// and highlighted once the list is drawn.
     pub(super) fn open_theme_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let restore = self.shown_appearance(cx);
-        self.palette_mode = PaletteMode::Themes { restore };
+        self.palette_ui.mode = PaletteMode::Themes { restore };
         // The rows are the dark group, then the light one, as `theme_groups`
         // builds them.
         let dark = restore.theme.dark();
         let row = ThemeId::of_appearance(dark)
             .iter()
             .position(|id| *id == restore.theme);
-        self.palette_highlight = row.map(|row| (usize::from(!dark), row));
-        self.palette.update(cx, |s, cx| {
+        self.palette_ui.highlight = row.map(|row| (usize::from(!dark), row));
+        self.palette_ui.state.update(cx, |s, cx| {
             s.set_query("", window, cx);
             s.focus(window, cx);
         });
@@ -319,7 +362,7 @@ impl QmtApp {
 
     /// Show `id` without saving it, with the accent the window had.
     pub(super) fn preview_theme(&mut self, id: ThemeId, cx: &mut Context<Self>) {
-        let PaletteMode::Themes { restore } = self.palette_mode else {
+        let PaletteMode::Themes { restore } = self.palette_ui.mode else {
             return;
         };
         if palette(cx).theme != id {
@@ -339,7 +382,7 @@ impl QmtApp {
     /// Show the highlighted row's theme: the highlight moves by itself when
     /// the search changes the rows.
     pub(super) fn sync_theme_preview(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.palette_mode, PaletteMode::Themes { .. }) {
+        if !matches!(self.palette_ui.mode, PaletteMode::Themes { .. }) {
             return;
         }
         if let Some(PaletteTarget::Theme(id)) = self.highlighted_target(cx) {
@@ -356,11 +399,11 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let PaletteMode::Themes { restore } = self.palette_mode else {
+        let PaletteMode::Themes { restore } = self.palette_ui.mode else {
             return;
         };
         // Confirmed: nothing to put back.
-        self.palette_mode = PaletteMode::Search;
+        self.palette_ui.mode = PaletteMode::Search;
         self.close_palette(cx);
         let dark = id.dark();
         let key = id.key().to_string();
@@ -491,8 +534,8 @@ impl QmtApp {
     /// The target of the highlighted palette row, if any.
     /// Read from the rows the last frame built (design D3), not rebuilt.
     pub(super) fn highlighted_target(&self, cx: &App) -> Option<PaletteTarget> {
-        let ix = self.palette.read(cx).selected_index()?;
-        self.palette_rows.get(ix.section)?.get(ix.row).cloned()
+        let ix = self.palette_ui.state.read(cx).selected_index()?;
+        self.palette_ui.rows.get(ix.section)?.get(ix.row).cloned()
     }
 
     /// Tab in the palette: put the highlighted slash command in the composer
@@ -531,27 +574,27 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.palette_open {
+        if !self.palette_ui.open {
             return None;
         }
         // The rows are built and filtered once per frame (design D3); the
         // targets stay for `highlighted_target` and the theme preview.
-        let query = self.palette.read(cx).query(cx).to_string();
+        let query = self.palette_ui.state.read(cx).query(cx).to_string();
         let groups = self.scoped_groups(&query, cx);
-        self.palette_rows = Rc::new(
+        self.palette_ui.rows = Rc::new(
             groups
                 .iter()
                 .map(|g| g.entries.iter().map(|e| e.target.clone()).collect())
                 .collect(),
         );
-        let themes = matches!(self.palette_mode, PaletteMode::Themes { .. });
-        let highlight = self.palette_highlight.take();
+        let themes = matches!(self.palette_ui.mode, PaletteMode::Themes { .. });
+        let highlight = self.palette_ui.highlight.take();
         if themes || highlight.is_some() {
             // After this frame the list's rows exist: highlight the row the
             // list asks for (the theme in use, the previous session), then
             // show the highlighted theme.
             let this = cx.entity().downgrade();
-            let state = self.palette.clone();
+            let state = self.palette_ui.state.clone();
             window.defer(cx, move |window, cx| {
                 if let Some((section, row)) = highlight {
                     state.update(cx, |s, cx| {
@@ -590,8 +633,8 @@ impl QmtApp {
             // session scope instead of closing, so Escape closes then.
             .capture_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
-                    let query = this.palette.read(cx).query(cx);
-                    if this.palette_mode == PaletteMode::Search
+                    let query = this.palette_ui.state.read(cx).query(cx);
+                    if this.palette_ui.mode == PaletteMode::Search
                         && !query.is_empty()
                         && scope_of(&query).1.is_empty()
                     {
@@ -647,8 +690,8 @@ impl QmtApp {
         // The kit does not filter (`filterable(false)`): the groups are
         // built for the current query, and `on_confirm`'s index path counts
         // into exactly these groups, so targets cannot drift from rows.
-        let targets = self.palette_rows.clone();
-        let themes = matches!(self.palette_mode, PaletteMode::Themes { .. });
+        let targets = self.palette_ui.rows.clone();
+        let themes = matches!(self.palette_ui.mode, PaletteMode::Themes { .. });
         let (scope, text) = scope_of(query);
         let empty_line = (!themes)
             .then(|| self.empty_line(scope, text, !groups.is_empty(), cx))
@@ -661,7 +704,7 @@ impl QmtApp {
         let requery = this.clone();
         let selected = this.clone();
         let on_select_targets = targets.clone();
-        let mut command = Command::new(&self.palette)
+        let mut command = Command::new(&self.palette_ui.state)
             .placeholder(placeholder)
             .max_h(px(380.))
             .bordered(false)
@@ -842,7 +885,7 @@ impl QmtApp {
     /// that is shown. Sessions have a scope of their own
     /// ([`Self::session_groups`]).
     pub(super) fn palette_groups(&self, cx: &App) -> Vec<PaletteGroup> {
-        if let PaletteMode::Themes { restore } = self.palette_mode {
+        if let PaletteMode::Themes { restore } = self.palette_ui.mode {
             return theme_groups(restore.theme);
         }
         let mut actions = vec![
@@ -1037,7 +1080,7 @@ impl QmtApp {
     pub(super) fn scoped_groups(&self, query: &str, cx: &App) -> Vec<PaletteGroup> {
         #[cfg(test)]
         PALETTE_BUILDS.with(|n| n.set(n.get() + 1));
-        if let PaletteMode::Themes { restore } = self.palette_mode {
+        if let PaletteMode::Themes { restore } = self.palette_ui.mode {
             return filter_palette(theme_groups(restore.theme), query);
         }
         let (scope, text) = scope_of(query);

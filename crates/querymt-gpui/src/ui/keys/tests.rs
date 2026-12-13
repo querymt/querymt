@@ -1,5 +1,5 @@
 // Not `super::*`: the gpui glob brings a `test` macro that shadows `#[test]`.
-use super::{PaletteEntry, PaletteGroup, PaletteTarget, filter_palette};
+use super::{PaletteEntry, PaletteGroup, PaletteTarget, PaletteUi, filter_palette};
 use crate::session::SessionView;
 use crate::store::AgentsStore;
 use crate::ui::session_pane::Blocked;
@@ -9,6 +9,21 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use querymt_agent_session_core::view::CommandInput;
 use serde_json::{Value, json};
+
+/// A palette needs its list state, which needs a window.
+#[gpui_kit::test]
+fn palette_ui_reports_an_open_palette_as_an_overlay(cx: &mut TestAppContext) {
+    use gpui_kit::component::command::CommandState;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+    });
+    let (state, _) = cx.add_window_view(CommandState::new);
+    let mut palette = PaletteUi::with_state(state);
+    assert!(!palette.has_overlay());
+    palette.open = true;
+    assert!(palette.has_overlay());
+}
 
 const COMPACT: &str = "Summarize the conversation now to free up context";
 
@@ -153,7 +168,7 @@ fn target_of(groups: &[PaletteGroup], label: &str) -> PaletteTarget {
 fn pick(cx: &mut TestAppContext, rig: &Rig, target: PaletteTarget) {
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
-            app.palette_open = true;
+            app.palette_ui.open = true;
             app.run_palette(target, window, cx)
         });
         window.render_frame(cx);
@@ -522,7 +537,7 @@ fn palette_sends_a_command_without_input(cx: &mut TestAppContext) {
     pick(cx, &rig, target);
     assert_eq!(prompts(&sent(&rig)), ["/worktree"]);
     rig.app.read_with(cx, |app, _| {
-        assert!(!app.palette_open, "the palette closes")
+        assert!(!app.palette_ui.open, "the palette closes")
     });
     // The composer was not touched.
     rig.app.read_with(cx, |app, cx| {
@@ -541,7 +556,7 @@ fn typing_in_the_palette_filters_the_rendered_rows(cx: &mut TestAppContext) {
     let total: usize = groups(cx, &rig).iter().map(|g| g.entries.len()).sum();
     let matched = |cx: &mut TestAppContext| {
         rig.app
-            .read_with(cx, |app, cx| app.palette.read(cx).matched_count())
+            .read_with(cx, |app, cx| app.palette_ui.state.read(cx).matched_count())
     };
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
@@ -554,7 +569,8 @@ fn typing_in_the_palette_filters_the_rendered_rows(cx: &mut TestAppContext) {
     // As typed: the kit reports the query, the app rebuilds its groups.
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
-            app.palette
+            app.palette_ui
+                .state
                 .update(cx, |s, cx| s.set_query(">free context", window, cx))
         });
     })
@@ -564,9 +580,9 @@ fn typing_in_the_palette_filters_the_rendered_rows(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(matched(cx), 1, "only /compact matches `free context`");
     // Picking the shown row runs the filtered entry, not an unfiltered one.
-    let query = rig
-        .app
-        .read_with(cx, |app, cx| app.palette.read(cx).query(cx).to_string());
+    let query = rig.app.read_with(cx, |app, cx| {
+        app.palette_ui.state.read(cx).query(cx).to_string()
+    });
     let shown = filter_palette(groups(cx, &rig), super::scope_of(&query).1);
     assert!(matches!(
         shown[0].entries[0].target,
@@ -597,7 +613,7 @@ fn palette_does_not_send_while_the_session_is_not_ready(cx: &mut TestAppContext)
         "same readiness rule as a typed prompt"
     );
     // Picking it did nothing: the palette stays open.
-    rig.app.read_with(cx, |app, _| assert!(app.palette_open));
+    rig.app.read_with(cx, |app, _| assert!(app.palette_ui.open));
 }
 
 #[gpui_kit::test]
@@ -632,7 +648,7 @@ fn palette_runs_an_optional_input_command(cx: &mut TestAppContext) {
     pick(cx, &rig, target);
     assert_eq!(prompts(&sent(&rig)), ["/compact"]);
     rig.app.read_with(cx, |app, cx| {
-        assert!(!app.palette_open, "the palette closes");
+        assert!(!app.palette_ui.open, "the palette closes");
         assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
     });
 }
@@ -674,7 +690,8 @@ fn picking_an_unavailable_command_keeps_the_palette_open(cx: &mut TestAppContext
     open_palette(cx, &rig);
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
-            app.palette
+            app.palette_ui
+                .state
                 .update(cx, |s, cx| s.set_query(">worktree", window, cx))
         });
     })
@@ -688,7 +705,7 @@ fn picking_an_unavailable_command_keeps_the_palette_open(cx: &mut TestAppContext
     pick(cx, &rig, target);
     assert!(sent(&rig).is_empty(), "nothing is sent");
     rig.app.read_with(cx, |app, cx| {
-        assert!(app.palette_open, "the palette stays open");
+        assert!(app.palette_ui.open, "the palette stays open");
         assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
     });
 }
@@ -814,7 +831,7 @@ fn press_tab(cx: &mut TestAppContext, rig: &Rig) {
 
 /// Open the palette and highlight the row labelled `label`.
 fn highlight_row(cx: &mut TestAppContext, rig: &Rig, label: &str) {
-    if !rig.app.read_with(cx, |app, _| app.palette_open) {
+    if !rig.app.read_with(cx, |app, _| app.palette_ui.open) {
         open_palette(cx, rig);
     }
     let shown = filter_palette(groups(cx, rig), "");
@@ -830,7 +847,7 @@ fn highlight_row(cx: &mut TestAppContext, rig: &Rig, label: &str) {
         .unwrap_or_else(|| panic!("no row {label}"));
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
-            app.palette.update(cx, |s, cx| {
+            app.palette_ui.state.update(cx, |s, cx| {
                 s.set_selected_index(
                     Some(IndexPath::default().section(section).row(row)),
                     window,
@@ -863,7 +880,7 @@ fn tab_adds_arguments_to_an_optional_command(cx: &mut TestAppContext) {
     press_tab(cx, &rig);
     assert!(sent(&rig).is_empty(), "nothing is sent");
     rig.app.read_with(cx, |app, cx| {
-        assert!(!app.palette_open, "the palette closes");
+        assert!(!app.palette_ui.open, "the palette closes");
         assert_eq!(
             app.pane.read(cx).prompt.read(cx).value().as_ref(),
             "/compact "
@@ -885,7 +902,7 @@ fn tab_on_a_command_without_input_does_nothing(cx: &mut TestAppContext) {
     press_tab(cx, &rig);
     assert!(sent(&rig).is_empty());
     rig.app.read_with(cx, |app, cx| {
-        assert!(app.palette_open, "the palette stays open");
+        assert!(app.palette_ui.open, "the palette stays open");
         assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
     });
     // An Actions row: Tab changes nothing either.
@@ -893,7 +910,7 @@ fn tab_on_a_command_without_input_does_nothing(cx: &mut TestAppContext) {
     press_tab(cx, &rig);
     assert!(sent(&rig).is_empty());
     rig.app.read_with(cx, |app, cx| {
-        assert!(app.palette_open);
+        assert!(app.palette_ui.open);
         assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
     });
 }
@@ -1041,7 +1058,7 @@ fn picking_a_subcommand_prefills_it(cx: &mut TestAppContext) {
     pick(cx, &rig, target);
     assert!(sent(&rig).is_empty(), "nothing is sent");
     rig.app.read_with(cx, |app, _| {
-        assert!(!app.palette_open, "the palette closes")
+        assert!(!app.palette_ui.open, "the palette closes")
     });
     assert_eq!(prompt_value(cx, &rig), ("/worktree list ".into(), (0, 15)));
     assert!(prompt_focused(cx, &rig));
@@ -1060,7 +1077,7 @@ fn tab_on_a_subcommand_prefills_it(cx: &mut TestAppContext) {
     press_tab(cx, &rig);
     assert!(sent(&rig).is_empty(), "nothing is sent");
     rig.app.read_with(cx, |app, _| {
-        assert!(!app.palette_open, "the palette closes")
+        assert!(!app.palette_ui.open, "the palette closes")
     });
     assert_eq!(prompt_value(cx, &rig).0, "/worktree status ");
     assert!(prompt_focused(cx, &rig));
@@ -1136,7 +1153,7 @@ fn subcommand_during_a_turn(cx: &mut TestAppContext) {
     pick(cx, &rig, target);
     assert!(sent(&rig).is_empty(), "nothing is sent");
     rig.app.read_with(cx, |app, _| {
-        assert!(app.palette_open, "the palette stays open")
+        assert!(app.palette_ui.open, "the palette stays open")
     });
     assert_eq!(prompt_value(cx, &rig).0, "", "the composer is unchanged");
 }
@@ -1245,7 +1262,8 @@ fn escape_closes_the_palette_and_focuses_the_prompt(cx: &mut TestAppContext) {
         open_palette(cx, &rig);
         assert!(!prompt_focused(cx, &rig), "the palette's search has focus");
         gpui_kit::VisualTestContext::from_window(rig.handle, cx).simulate_keystrokes("escape");
-        rig.app.read_with(cx, |app, _| assert!(!app.palette_open));
+        rig.app
+            .read_with(cx, |app, _| assert!(!app.palette_ui.open));
         assert!(prompt_focused(cx, &rig), "{page:?}: prompt after Esc");
     }
 }
@@ -1361,7 +1379,7 @@ fn spec_and_prefixed_names_are_sent_with_one_slash(cx: &mut TestAppContext) {
 
 // ---- the theme list (design D12)
 
-use super::PaletteMode;
+use super::palette::PaletteMode;
 use crate::theme::{ThemeId, palette};
 use gpui_kit::{Modifiers, Rgba, VisualTestContext, point, px};
 
@@ -1423,7 +1441,7 @@ fn highlight(cx: &mut TestAppContext, rig: &Rig, theme: ThemeId) {
     let (section, row) = row_of(theme);
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
-            app.palette.update(cx, |s, cx| {
+            app.palette_ui.state.update(cx, |s, cx| {
                 s.set_selected_index(
                     Some(IndexPath::default().section(section).row(row)),
                     window,
@@ -1488,7 +1506,7 @@ fn select_theme_lists_both_appearances_and_marks_the_shown_one(cx: &mut TestAppC
     assert_eq!(checked, ["Tokyo Night"]);
     let selected = rig
         .app
-        .read_with(cx, |app, cx| app.palette.read(cx).selected_index())
+        .read_with(cx, |app, cx| app.palette_ui.state.read(cx).selected_index())
         .expect("a row is highlighted");
     assert_eq!(
         (selected.section, selected.row),
@@ -1527,8 +1545,8 @@ fn confirming_a_theme_of_the_shown_appearance_keeps_the_mode(cx: &mut TestAppCon
     );
     assert_eq!(shown(cx), id("one-dark"));
     rig_dark.app.read_with(cx, |app, _| {
-        assert!(!app.palette_open);
-        assert_eq!(app.palette_mode, PaletteMode::Search);
+        assert!(!app.palette_ui.open);
+        assert_eq!(app.palette_ui.mode, PaletteMode::Search);
     });
 
     // System mode: the theme of the desktop's appearance. The test
@@ -1611,8 +1629,8 @@ fn closing_without_confirming_restores_the_theme(cx: &mut TestAppContext) {
         assert_eq!(shown(cx), id("tokyo-night"), "{closer}: restored");
         assert_eq!(pref(cx, &rig), before, "{closer}: nothing saved");
         rig.app.read_with(cx, |app, _| {
-            assert!(!app.palette_open, "{closer}: closed");
-            assert_eq!(app.palette_mode, PaletteMode::Search, "{closer}");
+            assert!(!app.palette_ui.open, "{closer}: closed");
+            assert_eq!(app.palette_ui.mode, PaletteMode::Search, "{closer}");
         });
     }
 }
@@ -1627,7 +1645,8 @@ fn typing_filters_the_theme_list(cx: &mut TestAppContext) {
     open_themes(cx, &rig);
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
-            app.palette
+            app.palette_ui
+                .state
                 .update(cx, |s, cx| s.set_query("gruv", window, cx))
         });
         window.render_frame(cx);
@@ -1636,7 +1655,7 @@ fn typing_filters_the_theme_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
     render(cx, &rig);
     let found = rig.app.read_with(cx, |app, cx| {
-        let query = app.palette.read(cx).query(cx).to_string();
+        let query = app.palette_ui.state.read(cx).query(cx).to_string();
         filter_palette(app.palette_groups(cx), &query)
     });
     let labels: Vec<String> = found
@@ -1768,18 +1787,19 @@ fn keys(cx: &mut TestAppContext, rig: &Rig, keys: &str) {
 }
 
 fn query_of(cx: &mut TestAppContext, rig: &Rig) -> String {
-    rig.app
-        .read_with(cx, |app, cx| app.palette.read(cx).query(cx).to_string())
+    rig.app.read_with(cx, |app, cx| {
+        app.palette_ui.state.read(cx).query(cx).to_string()
+    })
 }
 
 fn is_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
-    rig.app.read_with(cx, |app, _| app.palette_open)
+    rig.app.read_with(cx, |app, _| app.palette_ui.open)
 }
 
 /// The groups the open palette shows for its search.
 fn shown_groups(cx: &mut TestAppContext, rig: &Rig) -> Vec<PaletteGroup> {
     rig.app.read_with(cx, |app, cx| {
-        let query = app.palette.read(cx).query(cx).to_string();
+        let query = app.palette_ui.state.read(cx).query(cx).to_string();
         app.scoped_groups(&query, cx)
     })
 }
@@ -1796,7 +1816,7 @@ fn shown_labels(cx: &mut TestAppContext, rig: &Rig) -> Vec<String> {
 fn highlighted_label(cx: &mut TestAppContext, rig: &Rig) -> Option<String> {
     let ix = rig
         .app
-        .read_with(cx, |app, cx| app.palette.read(cx).selected_index())?;
+        .read_with(cx, |app, cx| app.palette_ui.state.read(cx).selected_index())?;
     shown_groups(cx, rig)
         .get(ix.section)?
         .entries
@@ -1806,7 +1826,7 @@ fn highlighted_label(cx: &mut TestAppContext, rig: &Rig) -> Option<String> {
 
 fn drawn_rows(cx: &mut TestAppContext, rig: &Rig) -> usize {
     rig.app
-        .read_with(cx, |app, cx| app.palette.read(cx).matched_count())
+        .read_with(cx, |app, cx| app.palette_ui.state.read(cx).matched_count())
 }
 
 fn selector_shown(cx: &mut TestAppContext, rig: &Rig, selector: &'static str) -> bool {
@@ -1818,7 +1838,7 @@ fn selector_shown(cx: &mut TestAppContext, rig: &Rig, selector: &'static str) ->
 /// The empty-state line the footer shows (`palette-empty`).
 fn empty_text(cx: &mut TestAppContext, rig: &Rig) -> Option<&'static str> {
     rig.app.read_with(cx, |app, cx| {
-        let query = app.palette.read(cx).query(cx).to_string();
+        let query = app.palette_ui.state.read(cx).query(cx).to_string();
         let (scope, text) = scope_of(&query);
         let has_rows = !app.scoped_groups(&query, cx).is_empty();
         app.empty_line(scope, text, has_rows, cx)
@@ -2509,9 +2529,12 @@ fn a_pending_session_highlight_does_not_carry_over(cx: &mut TestAppContext) {
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
             app.set_palette_query("", window, cx);
-            assert!(app.palette_highlight.is_some(), "set for the empty scope");
+            assert!(
+                app.palette_ui.highlight.is_some(),
+                "set for the empty scope"
+            );
             app.set_palette_query(">", window, cx);
-            assert_eq!(app.palette_highlight, None, "dropped on leaving it");
+            assert_eq!(app.palette_ui.highlight, None, "dropped on leaving it");
         });
     })
     .unwrap();
@@ -2631,7 +2654,7 @@ fn session_scope_with_5000_sessions(cx: &mut TestAppContext) {
     let started = std::time::Instant::now();
     for _ in 0..runs {
         rig.app.read_with(cx, |app, cx| {
-            let query = app.palette.read(cx).query(cx).to_string();
+            let query = app.palette_ui.state.read(cx).query(cx).to_string();
             std::hint::black_box(app.scoped_groups(&query, cx));
         });
     }

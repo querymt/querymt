@@ -644,7 +644,7 @@ impl QmtApp {
     /// belongs to it, not to the history).
     pub(super) fn overlay_open(&self, cx: &App) -> bool {
         self.preview.is_some()
-            || self.palette_open
+            || self.palette_ui.has_overlay()
             || self.side.menu.is_some()
             || self.settings.has_overlay(self.page == Page::Settings)
             || self.log_view.scope.is_some()

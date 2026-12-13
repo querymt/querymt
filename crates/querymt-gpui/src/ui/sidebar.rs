@@ -1862,7 +1862,7 @@ mod ui_tests {
         cx.run_until_parked();
         render(handle, cx);
         app.read_with(cx, |app, _| {
-            assert!(app.palette_rows.iter().flatten().any(|target| matches!(target,
+            assert!(app.palette_ui.rows.iter().flatten().any(|target| matches!(target,
                 crate::ui::keys::PaletteTarget::Session(s) if s.id == "s1" && s.title == "Committed title"
             )));
         });

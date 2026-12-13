@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::command::{Command, CommandGroup, CommandItem};
+use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::IndentInline;
 use gpui_kit::component::{Icon, IndexPath, h_flex, v_flex};
 use gpui_kit::*;
@@ -42,7 +42,7 @@ mod tests;
 use palette::PaletteEntry;
 #[cfg(test)]
 use palette::{PAGES, PaletteGroup, filter_palette, placeholder, scope_of};
-pub(super) use palette::{PaletteMode, PaletteTarget, Scope};
+pub(super) use palette::{PaletteTarget, PaletteUi, Scope};
 
 gpui_kit::actions!(
     querymt,
@@ -215,7 +215,7 @@ impl QmtApp {
         }))
         .on_action(cx.listener(|this, _: &CycleReasoning, _, cx| this.cycle_reasoning(cx)))
         .on_action(cx.listener(|this, _: &FindInSession, window, cx| {
-            if this.page == Page::Session && !this.palette_open {
+            if this.page == Page::Session && !this.palette_ui.open {
                 this.pane.update(cx, |pane, cx| pane.open_find(window, cx));
             }
         }))
