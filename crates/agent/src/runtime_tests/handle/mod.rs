@@ -101,9 +101,9 @@ fn handle_with_roster(
     storage: Arc<dyn StorageBackend>,
 ) -> (LocalAgentHandle, Arc<crate::Schedules>) {
     let roster = querymt_agent_runtime::delegation::roster::test_roster_on(registry, storage);
-    let first = vec![querymt_agent_runtime::delegation::members::members_factory_without_root_roster(
-        roster,
-    )];
+    let first = vec![
+        querymt_agent_runtime::delegation::members::members_factory_without_root_roster(roster),
+    ];
     crate::local_handle_with_extensions(config, first)
 }
 
@@ -513,9 +513,8 @@ impl RealStorageHandleFixture {
         let mut initial_config = LLMParams::new().provider("mock").model("mock-model");
         let registry = Arc::new(plugin_registry);
         initial_config.reasoning_effort = reasoning_effort;
-        let builder =
-            AgentConfigBuilder::new(registry.clone(), storage.clone(), initial_config)
-                .with_tool_policy(ToolPolicy::ProviderOnly);
+        let builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), initial_config)
+            .with_tool_policy(ToolPolicy::ProviderOnly);
 
         let config = Arc::new(builder.build());
         let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
