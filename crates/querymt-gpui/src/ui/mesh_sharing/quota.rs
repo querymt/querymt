@@ -2,7 +2,7 @@ use super::*;
 
 impl QmtApp {
     pub(super) fn save_quota(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.sharing.edit.as_ref() else {
+        let Some(edit) = self.mesh.sharing.edit.as_ref() else {
             return;
         };
         let Some(agent) = self.store.read(cx).primary_agent() else {
@@ -10,14 +10,15 @@ impl QmtApp {
         };
         let (peer, scope) = (edit.peer.clone(), edit.scope.clone());
         let key = (peer.clone(), Op::Quota(scope.clone()));
-        let tokens = match access::parse_amount(&self.sharing.amount.read(cx).value(), edit.unit) {
-            Ok(tokens) => tokens,
-            Err(err) => {
-                self.sharing.errors.insert(key, err);
-                cx.notify();
-                return;
-            }
-        };
+        let tokens =
+            match access::parse_amount(&self.mesh.sharing.amount.read(cx).value(), edit.unit) {
+                Ok(tokens) => tokens,
+                Err(err) => {
+                    self.mesh.sharing.errors.insert(key, err);
+                    cx.notify();
+                    return;
+                }
+            };
         // Changed elsewhere since the owner looked: show what it is now and
         // let them decide again, rather than changing (or restarting) a
         // limit they have not seen.
@@ -37,14 +38,14 @@ impl QmtApp {
             let now = saved
                 .as_ref()
                 .map_or_else(|| "no limit".to_string(), QuotaLimit::label);
-            self.sharing.errors.insert(
+            self.mesh.sharing.errors.insert(
                 key,
                 format!(
                     "Not saved: this limit changed elsewhere and is now {now}. \
                      Check it and save again."
                 ),
             );
-            if let Some(edit) = self.sharing.edit.as_mut() {
+            if let Some(edit) = self.mesh.sharing.edit.as_mut() {
                 edit.existing = saved;
             }
             cx.notify();
@@ -86,17 +87,18 @@ impl QmtApp {
             }
             _ => (String::new(), QuotaWindow::Daily, TokenUnit::M),
         };
-        self.sharing
+        self.mesh
+            .sharing
             .errors
             .remove(&(peer.to_string(), Op::Quota(scope.clone())));
-        self.sharing.edit = Some(QuotaEdit {
+        self.mesh.sharing.edit = Some(QuotaEdit {
             peer: peer.to_string(),
             scope,
             window: win,
             unit,
             existing,
         });
-        self.sharing.amount.update(cx, |s, cx| {
+        self.mesh.sharing.amount.update(cx, |s, cx| {
             s.set_value(SharedString::from(text), window, cx);
             s.focus(window, cx);
         });
@@ -120,22 +122,25 @@ impl QmtApp {
         let quota = outgoing.quota(scope);
         let set_key = (peer.id.to_owned(), Op::Quota(scope.clone()));
         let reset_key = (peer.id.to_owned(), Op::Reset(scope.clone()));
-        let busy = self.sharing.busy.contains(&set_key) || self.sharing.busy.contains(&reset_key);
+        let busy = self.mesh.sharing.busy.contains(&set_key)
+            || self.mesh.sharing.busy.contains(&reset_key);
         let error = self
+            .mesh
             .sharing
             .errors
             .get(&set_key)
-            .or_else(|| self.sharing.errors.get(&reset_key))
+            .or_else(|| self.mesh.sharing.errors.get(&reset_key))
             .cloned();
         let editing = self
+            .mesh
             .sharing
             .edit
             .as_ref()
             .is_some_and(|e| e.peer == peer.id && e.scope == *scope);
         let finite = quota.is_some_and(|q| matches!(q.limit, QuotaLimit::Finite { .. }));
         // Busy is not a failure: a calm note, not red.
-        let waiting = self.sharing.busy_refusals.contains_key(&set_key)
-            || self.sharing.busy_refusals.contains_key(&reset_key);
+        let waiting = self.mesh.sharing.busy_refusals.contains_key(&set_key)
+            || self.mesh.sharing.busy_refusals.contains_key(&reset_key);
         let tone = if waiting { p.warn } else { p.danger };
         let error_el = error.map(|e| {
             h_flex()
@@ -337,12 +342,12 @@ impl QmtApp {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> Div {
-        let Some(edit) = self.sharing.edit.as_ref() else {
+        let Some(edit) = self.mesh.sharing.edit.as_ref() else {
             return div();
         };
-        self.sharing.edit_drawn.set(true);
+        self.mesh.sharing.edit_drawn.set(true);
         let key = format!("{}-{}", peer.id, scope.key());
-        let text = self.sharing.amount.read(cx).value().to_string();
+        let text = self.mesh.sharing.amount.read(cx).value().to_string();
         let parsed = access::parse_amount(&text, edit.unit);
         let new_limit = parsed.as_ref().ok().map(|&tokens| QuotaLimit::Finite {
             limit_tokens: tokens,
@@ -356,6 +361,7 @@ impl QmtApp {
             _ => false,
         };
         let focused = self
+            .mesh
             .sharing
             .amount
             .read(cx)
@@ -370,7 +376,7 @@ impl QmtApp {
             .label(w.label())
             .inactive(busy)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(e) = this.sharing.edit.as_mut() {
+                if let Some(e) = this.mesh.sharing.edit.as_mut() {
                     e.window = w;
                 }
                 cx.notify();
@@ -394,7 +400,7 @@ impl QmtApp {
             .label(u.label())
             .inactive(busy)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(e) = this.sharing.edit.as_mut() {
+                if let Some(e) = this.mesh.sharing.edit.as_mut() {
                     e.unit = u;
                 }
                 cx.notify();
@@ -418,7 +424,7 @@ impl QmtApp {
                     .flex_wrap()
                     .child(
                         kit::field_shell(focused, p).w(px(120.)).h(px(32.)).child(
-                            Input::new(&self.sharing.amount)
+                            Input::new(&self.mesh.sharing.amount)
                                 .appearance(false)
                                 .aria_label("Limit amount")
                                 .disabled(busy)
@@ -433,7 +439,7 @@ impl QmtApp {
                             .child("Cancel")
                             .when(!busy, |el| {
                                 el.on_click(cx.listener(|this, _, _, cx| {
-                                    this.sharing.edit = None;
+                                    this.mesh.sharing.edit = None;
                                     cx.notify();
                                 }))
                             }),

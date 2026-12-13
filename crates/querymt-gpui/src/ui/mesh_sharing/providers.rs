@@ -140,7 +140,7 @@ impl QmtApp {
                         kit::flat_btn(kit::keyed("use-theirs", peer_id.to_owned()), true, true, p)
                             .child("Use the saved version")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.sharing.drafts.remove(&theirs);
+                                this.mesh.sharing.drafts.remove(&theirs);
                                 cx.notify();
                             })),
                     )
@@ -158,7 +158,7 @@ impl QmtApp {
                                     .and_then(|s| s.access.as_ref())
                                     .map(|a| a.outgoing.clone());
                                 if let (Some(saved), Some(d)) =
-                                    (saved, this.sharing.drafts.get_mut(&keep))
+                                    (saved, this.mesh.sharing.drafts.get_mut(&keep))
                                 {
                                     d.keep_mine(&saved);
                                 }
@@ -180,14 +180,14 @@ impl QmtApp {
         cx: &Context<Self>,
     ) -> Div {
         let saved = &access.outgoing;
-        let draft = self.sharing.drafts.get(peer.id).cloned();
+        let draft = self.mesh.sharing.drafts.get(peer.id).cloned();
         let grant = draft.as_ref().map_or(&saved.grant, |d| &d.grant).clone();
         let mode = mode_of(&grant);
         let grant_key = (peer.id.to_owned(), Op::Grant);
         let stop_key = (peer.id.to_owned(), Op::Stop);
-        let stopping = self.sharing.busy.contains(&stop_key);
+        let stopping = self.mesh.sharing.busy.contains(&stop_key);
         // Stop sharing writes the grant too: no edits while either runs.
-        let saving = self.sharing.busy.contains(&grant_key) || stopping;
+        let saving = self.mesh.sharing.busy.contains(&grant_key) || stopping;
         let name = peer.name.clone();
 
         // ---- header: which direction this is (its details on hover), and
@@ -342,7 +342,7 @@ impl QmtApp {
             .map(|d| Self::conflict_notice(d, peer.id, p, cx));
 
         let error = |key: &(String, Op)| {
-            self.sharing.errors.get(key).map(|e| {
+            self.mesh.sharing.errors.get(key).map(|e| {
                 h_flex()
                     .gap_1p5()
                     .items_start()
@@ -385,13 +385,13 @@ impl QmtApp {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let saved = &access.outgoing;
-        let draft = self.sharing.drafts.get(peer.id).cloned();
+        let draft = self.mesh.sharing.drafts.get(peer.id).cloned();
         let grant_key = (peer.id.to_owned(), Op::Grant);
         let stop_key = (peer.id.to_owned(), Op::Stop);
         // Stop sharing writes the grant too: no edits while either runs.
-        let saving =
-            self.sharing.busy.contains(&grant_key) || self.sharing.busy.contains(&stop_key);
-        let grant_error = self.sharing.errors.get(&grant_key).map(|e| {
+        let saving = self.mesh.sharing.busy.contains(&grant_key)
+            || self.mesh.sharing.busy.contains(&stop_key);
+        let grant_error = self.mesh.sharing.errors.get(&grant_key).map(|e| {
             h_flex()
                 .gap_1p5()
                 .items_start()
@@ -428,8 +428,11 @@ impl QmtApp {
                         .child("Discard")
                         .when(!saving, |el| {
                             el.on_click(cx.listener(move |this, _, _, cx| {
-                                this.sharing.drafts.remove(&discard);
-                                this.sharing.errors.remove(&(discard.clone(), Op::Grant));
+                                this.mesh.sharing.drafts.remove(&discard);
+                                this.mesh
+                                    .sharing
+                                    .errors
+                                    .remove(&(discard.clone(), Op::Grant));
                                 cx.notify();
                             }))
                         }),
@@ -925,6 +928,7 @@ impl QmtApp {
         // its limit is used. It stays open while it needs attention: just
         // added, a limit of it being edited, or a chosen model gone.
         let editing_here = self
+            .mesh
             .sharing
             .edit
             .as_ref()
@@ -937,7 +941,7 @@ impl QmtApp {
             ModelSelection::All => false,
         };
         let forced = editing_here || added || gone_any;
-        let open = forced || self.sharing.open_providers.contains(&row_key);
+        let open = forced || self.mesh.sharing.open_providers.contains(&row_key);
         let own_limits = provider
             .models
             .iter()
@@ -963,9 +967,9 @@ impl QmtApp {
                     .hover(|s| s.bg(p.card_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if t_open {
-                            this.sharing.open_providers.remove(&t_key);
+                            this.mesh.sharing.open_providers.remove(&t_key);
                         } else {
-                            this.sharing.open_providers.insert(t_key.clone());
+                            this.mesh.sharing.open_providers.insert(t_key.clone());
                         }
                         cx.notify();
                     }))
@@ -1049,7 +1053,7 @@ impl QmtApp {
         // Single-model limits: only the models the peer may use that have
         // one (or whose limit is being set now). The others' limits are
         // under Saved limits.
-        let editing_model = self.sharing.edit.as_ref().and_then(|e| {
+        let editing_model = self.mesh.sharing.edit.as_ref().and_then(|e| {
             (e.peer == peer.id && e.scope.provider_id == pid)
                 .then(|| e.scope.model_id.clone())
                 .flatten()

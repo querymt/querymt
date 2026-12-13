@@ -277,26 +277,8 @@ pub struct QmtApp {
     header_drag: bool,
     /// The last header press landed on a control rather than the bare bar.
     header_press_claimed: bool,
-    /// The Invite dialog is open.
-    invite_form: bool,
-    /// The agent the Invite dialog was opened for: it keeps showing and
-    /// acting on that agent even if another one becomes primary.
-    invite_agent: Option<String>,
-    invite_ttl: &'static str,
-    /// Join dialog: the link field, and the text it last showed (so a link
-    /// that arrives from elsewhere is written into it once).
-    join_input: Entity<InputState>,
-    join_seen: String,
-    /// Mesh page: the connection details are open.
-    mesh_details: bool,
-    /// Mesh page: peer sharing editor (open peer, drafts, limit editor).
-    sharing: mesh_sharing::SharingPage,
-    /// Mesh page: a mesh switch of the bundled agent waiting for the user to
-    /// confirm the restart (native only: the browser starts no processes).
-    #[cfg(not(target_family = "wasm"))]
-    confirm_mesh: Option<mesh::MeshConfirm>,
-    /// Mesh page: a revoke or a leave waiting for its confirmation.
-    mesh_action: Option<mesh::MeshAction>,
+    /// State of the Mesh page: the invite and join dialogs, the connection details, the peer sharing editor and the confirmations of a mesh switch, a revoke or a leave.
+    mesh: mesh::MeshUi,
     /// State of the Settings page: the open tab, menus and disclosures, the provider key editor, the profile templates and the quick-panel shortcut recorder.
     settings: settings::SettingsUi,
     /// Appearance > Text: open family menu, its search, the size inputs.
@@ -392,7 +374,7 @@ impl QmtApp {
         };
         let mut sessions = sessions::SessionsUi::new(window, cx);
         let agents = agents::AgentsUi::new(initial_details(&store, cx), window, cx);
-        let join_input = cx.new(|cx| InputState::new(window, cx).placeholder("qmt://mesh/join/…"));
+        let mesh = mesh::MeshUi::new(window, cx);
         let mut settings = settings::SettingsUi::new(window, cx);
 
         let mut subs = vec![
@@ -526,9 +508,8 @@ impl QmtApp {
         subs.push(workspaces.subscribe(window, cx));
         let (log_view, log_sub) = log_view::LogView::new(window, cx);
         subs.push(log_sub);
-        let sharing = mesh_sharing::SharingPage::new(window, cx);
-        subs.extend(sharing.subscribe(window, cx));
-        subs.push(mesh_join::subscribe(&join_input, window, cx));
+        subs.extend(mesh.sharing.subscribe(window, cx));
+        subs.push(mesh_join::subscribe(&mesh.join_input, window, cx));
         let pane = {
             let (store, scroll) = (store.clone(), smooth_scroll.clone());
             cx.new(|cx| session_pane::SessionPane::new(store, scroll, window, cx))
@@ -559,16 +540,7 @@ impl QmtApp {
             agents,
             header_drag: false,
             header_press_claimed: false,
-            invite_form: false,
-            invite_agent: None,
-            invite_ttl: "24h",
-            join_input,
-            join_seen: String::new(),
-            mesh_details: false,
-            sharing,
-            #[cfg(not(target_family = "wasm"))]
-            confirm_mesh: None,
-            mesh_action: None,
+            mesh,
             settings,
             text: text_settings::TextUi::new(window, cx),
             confirm_undo: None,
@@ -756,10 +728,10 @@ impl QmtApp {
             || self.agents.dialog.take().is_some()
             || self.close_join_dialog(cx)
             || self.close_invite_dialog(cx)
-            || self.close_mesh_confirm()
+            || self.mesh.close_confirm()
             || self.agents.details.take().is_some()
             || self.close_workspace_overlay()
-            || (self.page == Page::Mesh && self.sharing.close_editor())
+            || (self.page == Page::Mesh && self.mesh.sharing.close_editor())
         {
             return true;
         }

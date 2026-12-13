@@ -8,8 +8,8 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sharing.models_modal = Some((peer.to_string(), provider.to_string()));
-        self.sharing.models_query.update(cx, |s, cx| {
+        self.mesh.sharing.models_modal = Some((peer.to_string(), provider.to_string()));
+        self.mesh.sharing.models_query.update(cx, |s, cx| {
             s.set_value(SharedString::default(), window, cx);
             s.focus(window, cx);
         });
@@ -91,14 +91,14 @@ impl QmtApp {
     ) -> Option<AnyElement> {
         let p = *palette(cx);
         let store = self.store.read(cx);
-        let (peer, provider_id) = self.sharing.models_modal.as_ref()?;
+        let (peer, provider_id) = self.mesh.sharing.models_modal.as_ref()?;
         // Without its agent or the peer's access there is nothing to pick
         // from: the dialog is closed, not just hidden.
         let Some((agent, access)) = store
             .primary_agent_id()
             .and_then(|agent| Some((agent, store.peer_sharing(agent, peer)?.access.as_ref()?)))
         else {
-            self.sharing.models_modal = None;
+            self.mesh.sharing.models_modal = None;
             return None;
         };
         // Owned once: the listeners below hold them (their clones are cheap).
@@ -115,6 +115,7 @@ impl QmtApp {
             .and_then(|c| c.iter().find(|c| c.provider_id == *pid))
             .map_or(&[], |c| c.models.as_slice());
         let grant = self
+            .mesh
             .sharing
             .drafts
             .get(peer_id.as_ref())
@@ -127,6 +128,7 @@ impl QmtApp {
         };
         let count = models.len();
         let query = self
+            .mesh
             .sharing
             .models_query
             .read(cx)
@@ -140,7 +142,7 @@ impl QmtApp {
             .collect();
 
         let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.sharing.models_modal = None;
+            this.mesh.sharing.models_modal = None;
             cx.notify();
         };
         let (a_peer, a_pid) = (peer_id.clone(), pid.clone());
@@ -191,7 +193,7 @@ impl QmtApp {
             .border_color(p.border)
             .child(kit::icon(IconName::Search, 15., p.dim))
             .child(
-                Input::new(&self.sharing.models_query)
+                Input::new(&self.mesh.sharing.models_query)
                     .appearance(false)
                     .flex_1(),
             );

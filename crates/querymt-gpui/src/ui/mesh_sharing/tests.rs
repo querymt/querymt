@@ -84,7 +84,7 @@ fn harness(cx: &mut gpui_kit::TestAppContext) -> Harness {
     cx.update(|cx| {
         h.app.update(cx, |app, cx| {
             app.page = Page::Mesh;
-            app.sharing.open = Some("peer-a-id".into());
+            app.mesh.sharing.open = Some("peer-a-id".into());
             app.store.update(cx, |s, cx| {
                 s.load_peer_sharing("test-agent", "peer-a-id", cx)
             });
@@ -104,13 +104,13 @@ fn full_access_saves_and_clears_the_draft(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
         h.app.update(cx, |app, cx| {
             app.edit_draft("peer-a-id", cx, |d| d.set_mode("full"));
-            assert!(app.sharing.drafts["peer-a-id"].can_save());
+            assert!(app.mesh.sharing.drafts["peer-a-id"].can_save());
         })
     });
     h.render(cx);
     cx.update(|cx| {
         h.app.update(cx, |app, cx| {
-            let grant = app.sharing.drafts["peer-a-id"].grant.clone();
+            let grant = app.mesh.sharing.drafts["peer-a-id"].grant.clone();
             app.sharing_write(
                 "test-agent",
                 "peer-a-id",
@@ -134,7 +134,10 @@ fn full_access_saves_and_clears_the_draft(cx: &mut gpui_kit::TestAppContext) {
     h.render(cx);
     cx.update(|cx| {
         let app = h.app.read(cx);
-        assert!(app.sharing.drafts.is_empty(), "saved: the draft is gone");
+        assert!(
+            app.mesh.sharing.drafts.is_empty(),
+            "saved: the draft is gone"
+        );
         let saved = app
             .store
             .read(cx)
@@ -152,7 +155,7 @@ fn a_stale_save_shows_what_changed(cx: &mut gpui_kit::TestAppContext) {
         h.app.update(cx, |app, cx| {
             app.edit_draft("peer-a-id", cx, |d| d.set_mode("custom"));
             app.edit_draft("peer-a-id", cx, |d| d.set_sessions(true));
-            let grant = app.sharing.drafts["peer-a-id"].grant.clone();
+            let grant = app.mesh.sharing.drafts["peer-a-id"].grant.clone();
             app.sharing_write(
                 "test-agent",
                 "peer-a-id",
@@ -178,13 +181,13 @@ fn a_stale_save_shows_what_changed(cx: &mut gpui_kit::TestAppContext) {
     assert!(h.requests.try_recv().is_err(), "no automatic retry");
     cx.update(|cx| {
         let app = h.app.read(cx);
-        let draft = &app.sharing.drafts["peer-a-id"];
+        let draft = &app.mesh.sharing.drafts["peer-a-id"];
         assert_eq!(
             draft.changed_elsewhere,
             vec!["Access changed from No access to Full access."]
         );
         assert!(!draft.can_save(), "the owner decides first");
-        let error = &app.sharing.errors[&("peer-a-id".to_string(), Op::Grant)];
+        let error = &app.mesh.sharing.errors[&("peer-a-id".to_string(), Op::Grant)];
         assert!(error.starts_with("Not saved: sharing for this peer changed elsewhere."));
         assert!(error.contains("No access to Full access"));
     });
@@ -198,7 +201,7 @@ fn providers_are_added_and_models_picked_in_the_modal(cx: &mut gpui_kit::TestApp
             app.edit_draft("peer-a-id", cx, |d| d.set_mode("custom"));
             // Custom starts with no provider: the list shows only what is shared.
             assert!(matches!(
-                &app.sharing.drafts["peer-a-id"].grant,
+                &app.mesh.sharing.drafts["peer-a-id"].grant,
                 PeerGrant::Custom { providers, .. } if providers.is_empty()
             ));
             app.edit_draft("peer-a-id", cx, |d| {
@@ -209,7 +212,7 @@ fn providers_are_added_and_models_picked_in_the_modal(cx: &mut gpui_kit::TestApp
     h.render(cx);
     cx.update(|cx| {
         h.app.update(cx, |app, cx| {
-            app.sharing.models_modal = Some(("peer-a-id".into(), "codex".into()));
+            app.mesh.sharing.models_modal = Some(("peer-a-id".into(), "codex".into()));
             cx.notify();
         })
     });
@@ -218,15 +221,15 @@ fn providers_are_added_and_models_picked_in_the_modal(cx: &mut gpui_kit::TestApp
         h.app.update(cx, |app, cx| {
             app.edit_draft("peer-a-id", cx, |d| d.set_all_models("codex", false, &[]));
             app.edit_draft("peer-a-id", cx, |d| d.toggle_model("codex", "gpt-6.2-sol"));
-            assert!(app.sharing.close_editor(), "Escape closes the picker");
-            assert!(app.sharing.models_modal.is_none());
+            assert!(app.mesh.sharing.close_editor(), "Escape closes the picker");
+            assert!(app.mesh.sharing.models_modal.is_none());
         })
     });
     h.render(cx);
     cx.update(|cx| {
         let app = h.app.read(cx);
         assert_eq!(
-            crate::store::mesh_access::grant_summary(&app.sharing.drafts["peer-a-id"].grant),
+            crate::store::mesh_access::grant_summary(&app.mesh.sharing.drafts["peer-a-id"].grant),
             "codex (gpt-6.2-sol)"
         );
     });
@@ -239,7 +242,7 @@ fn the_shell_switch_is_saved_and_read_back(cx: &mut gpui_kit::TestAppContext) {
         h.app.update(cx, |app, cx| {
             app.edit_draft("peer-a-id", cx, |d| d.set_mode("custom"));
             app.edit_draft("peer-a-id", cx, |d| d.set_shell(true));
-            let grant = app.sharing.drafts["peer-a-id"].grant.clone();
+            let grant = app.mesh.sharing.drafts["peer-a-id"].grant.clone();
             app.sharing_write(
                 "test-agent",
                 "peer-a-id",
@@ -264,7 +267,10 @@ fn the_shell_switch_is_saved_and_read_back(cx: &mut gpui_kit::TestAppContext) {
     h.render(cx);
     cx.update(|cx| {
         let app = h.app.read(cx);
-        assert!(app.sharing.drafts.is_empty(), "saved: the draft is gone");
+        assert!(
+            app.mesh.sharing.drafts.is_empty(),
+            "saved: the draft is gone"
+        );
         let saved = app
             .store
             .read(cx)
@@ -345,7 +351,7 @@ fn save_does_not_overwrite_a_grant_it_has_not_shown(cx: &mut gpui_kit::TestAppCo
     save_grant(&h, cx);
     assert!(h.requests.try_recv().is_err(), "nothing written");
     cx.update(|cx| {
-        let draft = &h.app.read(cx).sharing.drafts["peer-a-id"];
+        let draft = &h.app.read(cx).mesh.sharing.drafts["peer-a-id"];
         assert!(!draft.changed_elsewhere.is_empty());
         assert!(!draft.can_save());
     });
@@ -368,7 +374,8 @@ fn edit_limit(h: &Harness, cx: &mut gpui_kit::TestAppContext) {
     cx.update_window(h.handle, |_, window, cx| {
         h.app.update(cx, |app, cx| {
             app.open_quota_editor("peer-a-id", sol(), None, window, cx);
-            app.sharing
+            app.mesh
+                .sharing
                 .amount
                 .update(cx, |s, cx| s.set_value("5", window, cx));
         })
@@ -397,7 +404,7 @@ fn a_limit_changed_while_editing_is_shown_first(cx: &mut gpui_kit::TestAppContex
     assert!(h.requests.try_recv().is_err(), "nothing written");
     cx.update(|cx| {
         let app = h.app.read(cx);
-        let error = &app.sharing.errors[&("peer-a-id".to_string(), Op::Quota(sol()))];
+        let error = &app.mesh.sharing.errors[&("peer-a-id".to_string(), Op::Quota(sol()))];
         assert!(
             error.contains("changed elsewhere and is now 2M tokens a day"),
             "{error}"
@@ -434,13 +441,13 @@ fn another_agent_starts_afresh(cx: &mut gpui_kit::TestAppContext) {
         h.app.update(cx, |app, _| {
             // Off the Mesh page, so no frame switches back meanwhile.
             app.page = Page::Inbox;
-            app.sharing.sync("other-agent", &Default::default());
-            assert!(app.sharing.drafts.is_empty());
-            assert!(app.sharing.busy.is_empty());
+            app.mesh.sharing.sync("other-agent", &Default::default());
+            assert!(app.mesh.sharing.drafts.is_empty());
+            assert!(app.mesh.sharing.busy.is_empty());
             // The other agent's draft for a peer with the same ID.
             let mut draft = GrantDraft::new(&base);
             draft.set_mode("full");
-            app.sharing.drafts.insert("peer-a-id".into(), draft);
+            app.mesh.sharing.drafts.insert("peer-a-id".into(), draft);
         })
     });
     h.reply(
@@ -451,7 +458,10 @@ fn another_agent_starts_afresh(cx: &mut gpui_kit::TestAppContext) {
     );
     cx.update(|cx| {
         let app = h.app.read(cx);
-        assert!(app.sharing.drafts.contains_key("peer-a-id"), "untouched");
+        assert!(
+            app.mesh.sharing.drafts.contains_key("peer-a-id"),
+            "untouched"
+        );
     });
 }
 
@@ -464,7 +474,7 @@ fn no_edits_while_stopping(cx: &mut gpui_kit::TestAppContext) {
         h.app.update(cx, |app, cx| {
             app.stop_sharing("test-agent", "peer-a-id", cx);
             app.edit_draft("peer-a-id", cx, |d| d.set_mode("full"));
-            assert!(!app.sharing.drafts.contains_key("peer-a-id"));
+            assert!(!app.mesh.sharing.drafts.contains_key("peer-a-id"));
         })
     });
 }
@@ -489,9 +499,10 @@ fn a_refused_stop_keeps_the_draft(cx: &mut gpui_kit::TestAppContext) {
     );
     cx.update(|cx| {
         let app = h.app.read(cx);
-        assert!(app.sharing.drafts.contains_key("peer-a-id"));
+        assert!(app.mesh.sharing.drafts.contains_key("peer-a-id"));
         assert!(
-            app.sharing
+            app.mesh
+                .sharing
                 .errors
                 .contains_key(&("peer-a-id".to_string(), Op::Stop))
         );
@@ -524,7 +535,7 @@ fn an_unavailable_provider_waits_for_the_save(cx: &mut gpui_kit::TestAppContext)
         .center();
     vcx.simulate_click(at, gpui_kit::Modifiers::none());
     cx.update(|cx| {
-        let draft = &h.app.read(cx).sharing.drafts["peer-a-id"];
+        let draft = &h.app.read(cx).mesh.sharing.drafts["peer-a-id"];
         assert!(matches!(&draft.grant, PeerGrant::Custom { providers, .. }
             if providers.iter().any(|p| p.provider_id == "gone")));
     });
@@ -564,17 +575,17 @@ fn editors_close_when_their_content_goes(cx: &mut gpui_kit::TestAppContext) {
     moved_on(&h, access("r1b", codex_shared()), cx);
     edit_limit(&h, cx);
     h.render(cx);
-    assert!(cx.update(|cx| h.app.read(cx).sharing.edit.is_some()));
-    cx.update(|cx| h.app.update(cx, |app, _| app.sharing.open = None));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.sharing.edit.is_some()));
+    cx.update(|cx| h.app.update(cx, |app, _| app.mesh.sharing.open = None));
     h.render(cx);
-    assert!(cx.update(|cx| h.app.read(cx).sharing.edit.is_none()));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.sharing.edit.is_none()));
     cx.update(|cx| {
         h.app.update(cx, |app, _| {
-            app.sharing.models_modal = Some(("peer-unknown".into(), "codex".into()));
+            app.mesh.sharing.models_modal = Some(("peer-unknown".into(), "codex".into()));
         })
     });
     h.render(cx);
-    assert!(cx.update(|cx| !h.app.read(cx).sharing.editor_open()));
+    assert!(cx.update(|cx| !h.app.read(cx).mesh.sharing.editor_open()));
 }
 
 /// Each finite limit is in one place: its provider's block when that can
@@ -669,19 +680,19 @@ fn the_busy_notice_ends_on_a_fresh_read(cx: &mut gpui_kit::TestAppContext) {
     );
     let key = ("peer-a-id".to_string(), Op::Reset(sol()));
     h.render(cx);
-    assert!(cx.update(|cx| h.app.read(cx).sharing.busy_refusals.contains_key(&key)));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.sharing.busy_refusals.contains_key(&key)));
     // The read after the refusal: still held.
     let read = h.next();
     h.reply(&read, with_limit("r2", 4000), cx);
     h.render(cx);
-    assert!(cx.update(|cx| h.app.read(cx).sharing.errors.contains_key(&key)));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.sharing.errors.contains_key(&key)));
     // Released without settling anything: the notice goes.
     moved_on(&h, with_limit("r2", 0), cx);
     h.render(cx);
     cx.update(|cx| {
         let app = h.app.read(cx);
-        assert!(!app.sharing.busy_refusals.contains_key(&key));
-        assert!(!app.sharing.errors.contains_key(&key));
+        assert!(!app.mesh.sharing.busy_refusals.contains_key(&key));
+        assert!(!app.mesh.sharing.errors.contains_key(&key));
     });
     // Released before the first read after another refusal: that read
     // already ends it.
@@ -707,7 +718,7 @@ fn the_busy_notice_ends_on_a_fresh_read(cx: &mut gpui_kit::TestAppContext) {
     let read = h.next();
     h.reply(&read, with_limit("r2", 0), cx);
     h.render(cx);
-    assert!(cx.update(|cx| !h.app.read(cx).sharing.errors.contains_key(&key)));
+    assert!(cx.update(|cx| !h.app.read(cx).mesh.sharing.errors.contains_key(&key)));
 }
 
 /// The busy notice lasts while the refused request holds tokens.
@@ -808,7 +819,7 @@ fn close_top(h: &Harness, cx: &mut gpui_kit::TestAppContext) -> bool {
 
 /// The page with the machine dialog closed (the harness opens it).
 fn closed(h: &Harness, cx: &mut gpui_kit::TestAppContext) {
-    cx.update(|cx| h.app.update(cx, |app, _| app.sharing.open = None));
+    cx.update(|cx| h.app.update(cx, |app, _| app.mesh.sharing.open = None));
     h.render(cx);
 }
 
@@ -833,7 +844,8 @@ fn a_machine_opens_in_a_dialog_and_escape_returns_focus(cx: &mut gpui_kit::TestA
     let focused = cx
         .update_window(h.handle, |_, window, cx| {
             h.app.update(cx, |app, cx| {
-                app.sharing
+                app.mesh
+                    .sharing
                     .row_focus_for_test("peer-a-id", cx)
                     .is_focused(window)
             })
@@ -862,7 +874,7 @@ fn a_plain_machine_row_gets_the_focus_back(cx: &mut gpui_kit::TestAppContext) {
                     });
                 }
             });
-            app.sharing.open_machine("peer-a-id");
+            app.mesh.sharing.open_machine("peer-a-id");
         })
     });
     h.render(cx);
@@ -871,7 +883,8 @@ fn a_plain_machine_row_gets_the_focus_back(cx: &mut gpui_kit::TestAppContext) {
     let focused = cx
         .update_window(h.handle, |_, window, cx| {
             h.app.update(cx, |app, cx| {
-                app.sharing
+                app.mesh
+                    .sharing
                     .row_focus_for_test("peer-a-id", cx)
                     .is_focused(window)
             })
@@ -885,23 +898,24 @@ fn escape_closes_only_the_top_layer(cx: &mut gpui_kit::TestAppContext) {
     let h = harness(cx);
     cx.update(|cx| {
         h.app.update(cx, |app, _| {
-            app.mesh_action = Some(super::super::mesh::MeshAction::Revoke {
+            app.mesh.action = Some(super::super::mesh::MeshAction::Revoke {
                 agent: "test-agent".into(),
                 invite_id: "i1".into(),
                 name: "studio.local".into(),
             });
-            app.sharing.models_modal = Some(("peer-a-id".into(), "codex".into()));
+            app.mesh.sharing.models_modal = Some(("peer-a-id".into(), "codex".into()));
         })
     });
-    let open =
-        |cx: &mut gpui_kit::TestAppContext| cx.update(|cx| h.app.read(cx).sharing.open.is_some());
+    let open = |cx: &mut gpui_kit::TestAppContext| {
+        cx.update(|cx| h.app.read(cx).mesh.sharing.open.is_some())
+    };
     // The confirmation closes first, and only it.
     assert!(close_top(&h, cx));
-    assert!(cx.update(|cx| h.app.read(cx).mesh_action.is_none()));
-    assert!(open(cx) && cx.update(|cx| h.app.read(cx).sharing.models_modal.is_some()));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.action.is_none()));
+    assert!(open(cx) && cx.update(|cx| h.app.read(cx).mesh.sharing.models_modal.is_some()));
     // Then the models dialog, then the machine dialog.
     assert!(close_top(&h, cx));
-    assert!(cx.update(|cx| h.app.read(cx).sharing.models_modal.is_none()));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.sharing.models_modal.is_none()));
     assert!(open(cx));
     assert!(close_top(&h, cx));
     assert!(!open(cx));
@@ -973,7 +987,7 @@ fn an_unsaved_draft_survives_closing_the_dialog(cx: &mut gpui_kit::TestAppContex
     assert!(close_top(&h, cx));
     h.render(cx);
     assert!(bounds(&h, cx, "machine-dialog").is_none());
-    assert!(cx.update(|cx| h.app.read(cx).sharing.drafts.contains_key("peer-a-id")));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.sharing.drafts.contains_key("peer-a-id")));
     assert!(
         bounds(&h, cx, "peer-unsaved-peer-a-id").is_some(),
         "the row says it has unsaved changes"
@@ -981,10 +995,10 @@ fn an_unsaved_draft_survives_closing_the_dialog(cx: &mut gpui_kit::TestAppContex
     // Reopened: the draft is still there.
     cx.update(|cx| {
         h.app
-            .update(cx, |app, _| app.sharing.open_machine("peer-a-id"))
+            .update(cx, |app, _| app.mesh.sharing.open_machine("peer-a-id"))
     });
     h.render(cx);
-    assert!(cx.update(|cx| h.app.read(cx).sharing.drafts["peer-a-id"].can_save()));
+    assert!(cx.update(|cx| h.app.read(cx).mesh.sharing.drafts["peer-a-id"].can_save()));
 }
 
 #[gpui_kit::test]

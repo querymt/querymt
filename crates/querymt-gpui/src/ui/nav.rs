@@ -656,14 +656,13 @@ impl QmtApp {
             || self.fork.is_some()
             || self.worktree.is_some()
             || self.sessions.has_overlay()
-            || self.mesh_confirm_open()
             || self.agents.has_overlay()
-            || self.invite_form
-            || self.join_open(cx)
+            || self
+                .mesh
+                .has_overlay(self.join_open(cx), self.page == Page::Mesh)
             || self.delegates.open
             || self.workspace_overlay_open()
             || self.automation_overlay_open()
-            || (self.page == Page::Mesh && self.sharing.editor_open())
     }
 
     /// Give up on a session still to be opened: going elsewhere is a new
@@ -1191,13 +1190,15 @@ mod tests {
             // An open sharing dialog is an overlay (checked before a frame:
             // this fixture has no sharing data, so a frame closes it).
             let covered = rig.app.update(cx, |app, cx| {
-                app.sharing.open_models_modal_for_test("peer-a", "codex");
+                app.mesh
+                    .sharing
+                    .open_models_modal_for_test("peer-a", "codex");
                 app.overlay_open(cx)
             });
             assert!(covered);
             // Closed, Backspace goes back again.
             update(cx, &rig, |app, _, _| {
-                app.sharing.close_editor();
+                app.mesh.sharing.close_editor();
             });
             assert!(!rig.app.update(cx, |app, cx| app.overlay_open(cx)));
             keys(cx, &rig, "backspace");

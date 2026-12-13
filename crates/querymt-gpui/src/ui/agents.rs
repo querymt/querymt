@@ -551,7 +551,7 @@ impl QmtApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(confirm) = &self.confirm_mesh {
+        if let Some(confirm) = &self.mesh.confirm {
             let (agent, on, sessions) = (confirm.agent.clone(), confirm.on, confirm.sessions);
             let name = self
                 .store
@@ -577,7 +577,7 @@ impl QmtApp {
                         .label(if on { "Turn mesh on" } else { "Turn mesh off" })
                         .debug_selector(|| "mesh-confirm-ok".into())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.close_mesh_confirm();
+                            this.mesh.close_confirm();
                             this.store
                                 .update(cx, |s, cx| s.set_mesh_enabled(&agent, on, cx));
                         }));
@@ -596,7 +596,7 @@ impl QmtApp {
                                 .label("Cancel")
                                 .debug_selector(|| "mesh-confirm-cancel".into())
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.close_mesh_confirm();
+                                    this.mesh.close_confirm();
                                     cx.notify();
                                 })),
                         )

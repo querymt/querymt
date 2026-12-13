@@ -29,7 +29,7 @@ pub(super) fn subscribe(
         |this, input, ev: &InputEvent, _, cx| match ev {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
-                this.join_seen.clone_from(&text);
+                this.mesh.join_seen.clone_from(&text);
                 this.store.update(cx, |s, cx| s.set_join_text(text, cx));
             }
             InputEvent::PressEnter { .. } => this.store.update(cx, |s, cx| s.start_join(cx)),
@@ -156,7 +156,7 @@ impl QmtApp {
         // agent that joined, never on another one's machine list.
         let same_agent = self.store.read(cx).primary_agent_id() == Some(agent.as_str());
         if !inviter.is_empty() && same_agent {
-            self.sharing.open_machine(&inviter);
+            self.mesh.sharing.open_machine(&inviter);
         }
         cx.notify();
     }
@@ -175,10 +175,11 @@ impl QmtApp {
         // Setting it needs `&mut App`, so it happens before the flow is
         // borrowed for the rest of the dialog.
         let flow = self.store.read(cx).join_flow()?;
-        if self.join_seen != flow.text {
-            self.join_seen.clone_from(&flow.text);
+        if self.mesh.join_seen != flow.text {
+            self.mesh.join_seen.clone_from(&flow.text);
             let value = SharedString::from(flow.text.clone());
-            self.join_input
+            self.mesh
+                .join_input
                 .update(cx, |s, cx| s.set_value(value, window, cx));
         }
 
@@ -484,7 +485,7 @@ impl QmtApp {
                     v_flex()
                         .gap_1()
                         .child(div().text_sm().font_medium().child("Invite link"))
-                        .child(Input::new(&self.join_input)),
+                        .child(Input::new(&self.mesh.join_input)),
                 )
                 .children(preview_view)
                 .children(pending_link.map(|new| {
@@ -740,7 +741,7 @@ mod tests {
         // Enter in the field is the same path as pressing `Join`.
         cx.update(|cx| {
             r.app.update(cx, |app, cx| {
-                app.join_input.update(cx, |_, cx| {
+                app.mesh.join_input.update(cx, |_, cx| {
                     cx.emit(InputEvent::PressEnter {
                         secondary: false,
                         shift: false,
@@ -793,7 +794,7 @@ mod tests {
         click(cx, &r, "join-next-access");
         assert_eq!(cx.update(|cx| r.app.read(cx).page), Page::Mesh);
         assert_eq!(
-            cx.update(|cx| r.app.read(cx).sharing.open_for_test()),
+            cx.update(|cx| r.app.read(cx).mesh.sharing.open_for_test()),
             Some(PEER.to_string()),
             "the inviter's dialog is open"
         );

@@ -2667,5 +2667,5 @@ fn invite_machine_is_hidden_with_mesh_off(cx: &mut TestAppContext) {
         entry_labels(&groups(cx, &on), "Actions").contains(&"Invite machine\u{2026}".to_string())
     );
     pick(cx, &on, PaletteTarget::InviteMachine);
-    assert!(on.app.read_with(cx, |app, _| app.invite_form));
+    assert!(on.app.read_with(cx, |app, _| app.mesh.invite_form));
 }

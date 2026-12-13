@@ -11,7 +11,7 @@ impl QmtApp {
     ) -> AnyElement {
         // The dialog of a machine was closed: its row takes the focus back.
         let store = &self.store;
-        self.sharing.restore_row_focus(
+        self.mesh.sharing.restore_row_focus(
             |id, cx| {
                 store
                     .read(cx)
@@ -25,12 +25,12 @@ impl QmtApp {
         let Some(rt) = self.store.read(cx).runtime(agent) else {
             return div().into_any_element();
         };
-        self.sharing.sync(agent, &rt.mesh_state.sharing);
+        self.mesh.sharing.sync(agent, &rt.mesh_state.sharing);
         let rows: Vec<AnyElement> = access::peer_ids(rt)
             .enumerate()
             .map(|(ix, (id, online))| {
                 let peer = PeerView::new(rt, id, online);
-                let open = self.sharing.open.as_deref() == Some(id);
+                let open = self.mesh.sharing.open.as_deref() == Some(id);
                 super::super::mesh::findable_row(
                     || format!("machine-{}", peer.name),
                     self.peer_row(agent, &peer, ix == 0, open, &p, cx),
@@ -38,7 +38,7 @@ impl QmtApp {
             })
             .collect();
         if rows.is_empty() {
-            self.sharing.edit = None;
+            self.mesh.sharing.edit = None;
             return super::super::mesh::no_machines(&p);
         }
         kit::card(&p)
@@ -60,7 +60,7 @@ impl QmtApp {
         let (_, hover) = kit::subtle(p);
         let mono = kit::mono_family(cx);
         let access = peer.access();
-        let unsaved = self.sharing.drafts.contains_key(peer.id);
+        let unsaved = self.mesh.sharing.drafts.contains_key(peer.id);
         // Same wording and arrows as the two blocks of the open panel.
         let direction = |outgoing: bool, value: String| {
             h_flex()
@@ -93,7 +93,7 @@ impl QmtApp {
         };
         let id = peer.id.to_owned();
         let a = agent.to_string();
-        let row_focus = self.sharing.row_focus(peer.id, cx);
+        let row_focus = self.mesh.sharing.row_focus(peer.id, cx);
         kit::card_row(first, p)
             .id(kit::keyed("peer", peer.id.to_owned()))
             .track_focus(&row_focus)
@@ -105,10 +105,10 @@ impl QmtApp {
             .hover(move |s| s.bg(hover))
             .when(open, |el| el.bg(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.sharing.open.as_deref() == Some(id.as_str()) {
-                    this.sharing.open = None;
+                if this.mesh.sharing.open.as_deref() == Some(id.as_str()) {
+                    this.mesh.sharing.open = None;
                 } else {
-                    this.sharing.open = Some(id.clone());
+                    this.mesh.sharing.open = Some(id.clone());
                     // Fresh state for the editor, the peer's side included.
                     this.store
                         .update(cx, |s, cx| s.load_peer_sharing(&a, &id, cx));
@@ -234,12 +234,12 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // Set again below if the editor is drawn.
-        self.sharing.edit_drawn.set(false);
+        self.mesh.sharing.edit_drawn.set(false);
         // Owned: the editor below takes `&mut self`.
-        let open = self.sharing.open.clone();
+        let open = self.mesh.sharing.open.clone();
         let store = self.store.read(cx);
         let (Some(peer_id), Some(agent)) = (open, store.primary_agent_id()) else {
-            self.sharing.edit = None;
+            self.mesh.sharing.edit = None;
             return None;
         };
         let p = *palette(cx);
@@ -266,7 +266,7 @@ impl QmtApp {
                 .bg(gpui_kit::transparent_black())
                 .into_any_element()
         } else {
-            self.sharing.edit = None;
+            self.mesh.sharing.edit = None;
             div()
                 .p_4()
                 .text_sm()
@@ -274,8 +274,8 @@ impl QmtApp {
                 .child("This agent can't choose what each machine may use.")
                 .into_any_element()
         };
-        if !self.sharing.edit_drawn.get() {
-            self.sharing.edit = None;
+        if !self.mesh.sharing.edit_drawn.get() {
+            self.mesh.sharing.edit = None;
         }
         // Pinned under the body, so unsaved changes are always in sight.
         let save_bar = managed
@@ -373,7 +373,7 @@ impl QmtApp {
             .child(
                 kit::flat_icon_btn("machine-modal-close", IconName::X, "Close", &p).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.sharing.close_machine();
+                        this.mesh.sharing.close_machine();
                         cx.notify();
                     }),
                 ),

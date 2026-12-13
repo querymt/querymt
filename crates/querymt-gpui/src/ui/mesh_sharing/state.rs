@@ -101,7 +101,7 @@ pub(in super::super) struct SharingPage {
 }
 
 impl SharingPage {
-    pub(in crate::ui) fn new(window: &mut Window, cx: &mut Context<QmtApp>) -> Self {
+    pub(in crate::ui) fn new(window: &mut Window, cx: &mut App) -> Self {
         let amount = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 2.5"));
         let models_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         Self {
@@ -362,7 +362,7 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) {
         let key = (peer.to_string(), op);
-        if self.sharing.busy.contains(&key) {
+        if self.mesh.sharing.busy.contains(&key) {
             return;
         }
         let before = self
@@ -371,45 +371,47 @@ impl QmtApp {
             .peer_sharing(agent, peer)
             .and_then(|s| s.access.as_ref())
             .map(|a| a.outgoing.clone());
-        self.sharing.busy.insert(key.clone());
-        self.sharing.errors.remove(&key);
-        self.sharing.busy_refusals.remove(&key);
+        self.mesh.sharing.busy.insert(key.clone());
+        self.mesh.sharing.errors.remove(&key);
+        self.mesh.sharing.busy_refusals.remove(&key);
         let task = self.store.update(cx, |s, cx| {
             s.write_peer_sharing(agent, peer, write, expected, cx)
         });
-        let (epoch, agent) = (self.sharing.epoch, agent.to_string());
+        let (epoch, agent) = (self.mesh.sharing.epoch, agent.to_string());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 // Started for another agent: its drafts and editors are gone.
-                if this.sharing.epoch != epoch {
+                if this.mesh.sharing.epoch != epoch {
                     return;
                 }
-                this.sharing.busy.remove(&key);
+                this.mesh.sharing.busy.remove(&key);
                 match result {
                     Ok(()) => match &key.1 {
                         Op::Grant | Op::Stop => {
-                            this.sharing.drafts.remove(&key.0);
+                            this.mesh.sharing.drafts.remove(&key.0);
                         }
                         Op::Quota(scope) => {
                             if this
+                                .mesh
                                 .sharing
                                 .edit
                                 .as_ref()
                                 .is_some_and(|e| e.peer == key.0 && &e.scope == scope)
                             {
-                                this.sharing.edit = None;
+                                this.mesh.sharing.edit = None;
                             }
                         }
                         Op::Reset(_) => {}
                     },
                     Err(AccessError::Conflict) => {
-                        this.sharing
+                        this.mesh
+                            .sharing
                             .errors
                             .insert(key.clone(), AccessError::Conflict.message());
                         if let Some(before) = before {
-                            this.sharing.stale.insert(key, before);
+                            this.mesh.sharing.stale.insert(key, before);
                         }
                     }
                     Err(err @ AccessError::InFlight(_)) => {
@@ -422,17 +424,18 @@ impl QmtApp {
                             .peer_sharing(&agent, &peer)
                             .map_or(1, |s| s.next_read());
                         if matches!(key.1, Op::Quota(_) | Op::Reset(_)) {
-                            this.sharing
+                            this.mesh
+                                .sharing
                                 .busy_refusals
                                 .insert(key.clone(), Hold::new(fresh_from));
                         }
-                        this.sharing.errors.insert(key.clone(), err.message());
+                        this.mesh.sharing.errors.insert(key.clone(), err.message());
                         // Show the reservation that is holding it.
                         this.store
                             .update(cx, |s, cx| s.load_peer_sharing(&agent, &peer, cx));
                     }
                     Err(err) => {
-                        this.sharing.errors.insert(key, err.message());
+                        this.mesh.sharing.errors.insert(key, err.message());
                     }
                 }
                 cx.notify();
@@ -449,7 +452,8 @@ impl QmtApp {
             .as_ref()?
             .outgoing;
         Some(
-            self.sharing
+            self.mesh
+                .sharing
                 .drafts
                 .entry(peer.to_string())
                 .or_insert_with(|| GrantDraft::new(outgoing)),
@@ -466,14 +470,17 @@ impl QmtApp {
         // A grant write running (Save or Stop sharing) would drop the edit.
         let writing = [Op::Grant, Op::Stop]
             .into_iter()
-            .any(|op| self.sharing.busy.contains(&(peer.to_string(), op)));
+            .any(|op| self.mesh.sharing.busy.contains(&(peer.to_string(), op)));
         if writing {
             return;
         }
         if let Some(draft) = self.sharing_draft(peer, cx) {
             f(draft);
         }
-        self.sharing.errors.remove(&(peer.to_string(), Op::Grant));
+        self.mesh
+            .sharing
+            .errors
+            .remove(&(peer.to_string(), Op::Grant));
         cx.notify();
     }
 
@@ -494,7 +501,7 @@ impl QmtApp {
             .peer_sharing(agent, peer)
             .and_then(|s| s.access.as_ref())
             .map(|a| a.outgoing.clone());
-        let Some(draft) = self.sharing.drafts.get_mut(peer) else {
+        let Some(draft) = self.mesh.sharing.drafts.get_mut(peer) else {
             return;
         };
         if let Some(saved) = &saved {
