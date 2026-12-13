@@ -6,10 +6,6 @@
 //! is the canonical list: the base tools with `delegate` in its original
 //! position.
 
-pub mod delegate;
-
-pub use delegate::DelegateTool;
-
 use crate::tools::Tool;
 use std::sync::Arc;
 

@@ -11,7 +11,6 @@ pub(crate) mod ext_models;
 pub(crate) mod ext_plugins;
 pub(crate) mod ext_profiles;
 pub(crate) mod ext_recipes;
-pub(crate) mod ext_roster;
 pub mod ext_session_history;
 pub use ext_session_history::HistorySource;
 pub(crate) mod ext_session_ops;
@@ -20,9 +19,6 @@ pub(crate) mod ext_worktree_ops;
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
 pub mod mcp_resume_tests;
 pub(crate) mod model_registry;
-pub(crate) mod roster_changes;
-#[cfg(test)]
-mod roster_ext_tests;
 #[doc(hidden)]
 pub mod runtime_observation;
 pub(crate) mod send_agent_config;

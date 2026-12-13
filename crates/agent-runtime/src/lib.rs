@@ -16,7 +16,6 @@ pub mod auth;
 pub mod chat_session;
 pub mod config;
 pub mod control;
-pub mod delegation;
 pub mod dotagents;
 pub mod elicitation;
 pub mod error;
@@ -43,7 +42,7 @@ pub mod tools {
     pub mod builtins {
         #[allow(unused_imports)]
         pub use crate::agent::builtin_tools::{
-            DelegateTool, all_builtin_tools, builtin_tool_names,
+            all_builtin_tools, builtin_tool_names,
         };
         pub use querymt_agent_services::tools::builtins::*;
     }
