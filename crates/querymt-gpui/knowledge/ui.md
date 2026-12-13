@@ -136,8 +136,9 @@ Rules:
   `#[gpui_kit::test]` with a `TestAppContext` (a group builds from its handles in a
   private `with_*` constructor for that). In a test module import names explicitly: the
   gpui glob brings a `test` macro that shadows `#[test]`.
-- The regroup is done with `gpui-restructure regroup` and a plan in
-  `openspec/changes/archive/2026-12-13-finish-gpui-restructure/plans/` (see [development.md](development.md)).
+- The groups were made with the `gpui-restructure regroup` helper, since deleted; the plans
+  are in `openspec/changes/archive/2026-12-13-finish-gpui-restructure/plans/` (see
+  [development.md](development.md)).
 
 ## SessionPane: one session surface, two densities
 

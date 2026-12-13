@@ -439,79 +439,18 @@ over 1 KiB become `<name>.gz`), and `crates/agent/src/server.rs` sends them with
 
 ## Restructuring large modules
 
-The OpenSpec change `restructure-gpui-large-modules` splits the oversized files
-(`src/store.rs`, `src/ui/session_view.rs`, `src/ui/model_picker.rs`, `src/ui/mesh_sharing.rs`,
-`src/ui/keys.rs`). Three things keep them split.
+The OpenSpec changes `restructure-gpui-large-modules` and `finish-gpui-restructure` (both
+under `openspec/changes/archive/`) split the oversized files (`src/store.rs`,
+`src/ui/session_view.rs`, `src/ui/model_picker.rs`, `src/ui/mesh_sharing.rs`,
+`src/ui/keys.rs`) and regrouped the state of `QmtApp` and `SessionPane`. Three things keep
+them split.
 
-**The tool.** `tools/restructure/` is a standalone package, `gpui-restructure`, with its own
-`[workspace]` table: it is not a member of the repository workspace, is ignored by hakari and
-plain `cargo build` at the root, and is never shipped. It needs the `rust-analyzer` rustup
-component. Run it from the repository root:
-
-```bash
-T=crates/querymt-gpui/tools/restructure/Cargo.toml
-cargo run --manifest-path $T -- index                                  # host index, about 5 minutes
-cargo run --manifest-path $T -- index --target wasm32-unknown-unknown  # code under cfg(wasm)
-cargo run --manifest-path $T -- report                                 # clusters, external reads, long functions
-cargo run --manifest-path $T -- report --plan-skeleton plan.toml       # draft move plan for src/store.rs
-cargo run --manifest-path $T -- move --plan plan.toml                  # cut items into their modules, fix visibility
-cargo run --manifest-path $T -- check --before a.scip --after b.scip --plan plan.toml
-cargo nextest run --manifest-path $T                                   # the tool's own tests
-```
-
-`move` cuts each planned item out of its file by syntax-tree range (docs, attributes and
-`#[cfg]` included), groups methods into one `impl` block per header, adds the `mod` lines and
-`use` re-exports, then loops `cargo check` (host and wasm) and applies rust-analyzer's
-`fix_visibility` assist over LSP for each private-access error, narrowed to `pub(super)`
-when the users sit below the same parent. Where the assist has no answer (method calls, and
-anything inside a macro call) it puts the visibility at the definition rustc names. It
-finishes with `cargo clippy --fix` for unused imports and `cargo fmt`. Review the plan
-first: `move` reads the newest indexes, which must match the sources.
-
-**Regrouping fields.** `regroup` splits the state of one struct into sub-structs, one per
-page or region that owns it (`QmtApp` and `SessionPane`, the `finish-gpui-restructure`
-change). Index the tree first (host and wasm, as above), write a groups file, then run it:
-
-```toml
-owner = "ui/QmtApp#"          # descriptor of the struct (see `report`)
-file = "src/ui/mod.rs"        # the file that defines it
-
-[[group]]
-name = "AgentsUi"             # the new struct
-field = "agents"              # the owner's field that holds it
-doc = "State of the Agents page and its dialog."
-fields = ["dialog", "details", "confirm_delete", "d_name"]
-rename = { d_name = "name" }  # optional: old field name -> name inside the group
-```
-
-```bash
-cargo run --manifest-path $T -- regroup --groups plan/agents-groups.toml
-```
-
-It prefixes every field access that the newest host and wasm indexes resolve to a moved
-field (`self.d_name` becomes `self.agents.name`, `self.dialog` becomes `self.agents.dialog`),
-including accesses inside macro bodies and `#[cfg(wasm)]` code, then rewrites the struct: the
-group struct is defined before the owner, and the owner keeps one field where the first
-moved field was. A moved field takes its doc comments and attributes with it (`#[cfg(..)]`
-included), so a native-only field stays native-only inside the group. The group derives
-`Default` and the tool does not write `new`: delete the derive where a member has no
-`Default` (`Entity<InputState>`, `FocusHandle`) and write a constructor instead.
-
-The tool prints the occurrences it did not rewrite. Struct literals (`QmtApp { d_name, .. }`),
-shorthand and patterns are not field accesses to the index, so the compiler lists them: fix
-those by hand, nest the group's literal (`agents: AgentsUi { .. }` or
-`..Default::default()`), and keep the `#[cfg]` of a gated field on that field in the literal.
-Then run the gate (`cargo check` for host and wasm). Prepare each regroup against current
-`main` right before it merges, since it touches many files.
-
-Indexes land in `target/gpui-restructure/<rev>[-dirty]-<target>.scip`, each with a
-`.uses.json` next to it (the line ranges of `use` items and the spans of visibility
-qualifiers, which `check` leaves out because SCIP has no import role and a move adds imports,
-re-exports and `pub(super)`). `check` refuses to compare
-indexes from different rust-analyzer builds, or from a build other than the one the plan
-records. It passes when every symbol and its reference count and enclosing definitions
-survive the move, for the host and for the wasm index. Reports count field references, writes
-included, because SCIP has no read/write role.
+**The tool is gone.** Both changes used `gpui-restructure`, a standalone helper package
+(SCIP index, `move`, `regroup`, `check`) that was never part of the workspace or CI. It was
+deleted once the changes were archived, because it needs a rust-analyzer SCIP index and
+would drift from the code. To restore it, run `git checkout 71d5c5717 -- crates/querymt-gpui/tools`.
+Its plans, with the notes on how each regroup was done, are in the archived changes' `plans/`
+directories.
 
 **The lint.** `clippy::too_many_lines` is `warn` in `Cargo.toml` with
 `too-many-lines-threshold = 250` in `clippy.toml`; `cargo cl-gpui` runs it with
