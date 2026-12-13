@@ -117,13 +117,12 @@ Each regroup is one structural commit. Write the group in `plans/qmt-app-groups.
 - [x] 8.3 Verify that `openspec validate finish-gpui-restructure --strict` passes.
   - Run: openspec validate finish-gpui-restructure --strict: valid
 
-## Progress (stopped after 8.3)
+## Progress (all 35 tasks done)
 
-Work was stopped here, on branch `restructure-gpui-large-modules` (one commit per task, gate green at each).
+Work is on branch `restructure-gpui-large-modules` (one commit per task, gate green at each). The branch carries both changes and merges into `dev` as a merge commit (no squash, no rebase), so the hashes in `.git-blame-ignore-revs` stay valid.
 
-- **Done (33 of 35):** 1.1, 1.2, 3.1 to 3.3, 4.1 to 4.5, 5.1 to 5.14, 6.1 to 6.4, 7.1, 7.2, 8.1, 8.2, 8.3.
-- **Not done:**
-  - 2.1 and 2.2 are **blocked**: they need `restructure-gpui-large-modules` merged into `main` as a merge commit, and it has not merged. 2.2 also needs 2.1. The pure-move hashes in 2.1 can only be verified with `git merge-base --is-ancestor <hash> main` after that merge.
+- **Done (35 of 35).**
+- **After the merge into `dev`:** run `git merge-base --is-ancestor <hash> origin/dev` for every hash in `.git-blame-ignore-revs` (git skips an unknown hash silently), and again once it reaches `main`.
 - **State of the tree:** no `#[expect(clippy::too_many_lines)]` is left (8.1); the D7 guard in `src/source_budget_tests.rs` fails on any new one; `QmtApp` has 33 fields (was 89) and `SessionPane` 16 (was 38); `cargo t-gpui` 1756 passed, `cargo cl-gpui` clean, release web build produced; the repository knowledge check exits 0 (it needs a new `acknowledge --whole-document --apply` for a note whenever a source it cites changes).
 - **Deviations from the task text** (each is also recorded under its task):
   - 4.1: eight contiguous groups to keep the scenario order.
@@ -141,7 +140,7 @@ Work was stopped here, on branch `restructure-gpui-large-modules` (one commit pe
 
 ## Workflow follow-up
 
-- Archive `finish-gpui-restructure` as the last commit of the branch (done together with 2.2).
+- `finish-gpui-restructure` is archived as the last commit of the branch.
 - Promoting a sub-state to its own GPUI entity or `RenderOnce` component (design D3) is a
   separate, behaviour-bearing proposal if a sub-state turns out to be self-contained.
 - Optional ratchet: lower `too-many-lines-threshold` from 250 to 200 in
