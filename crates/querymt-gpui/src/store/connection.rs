@@ -672,134 +672,187 @@ pub(super) async fn load_details(
     rpc: Rc<RpcClient>,
     cx: &mut AsyncApp,
 ) {
-    macro_rules! apply {
-        ($f:expr) => {
-            if this
-                .update(cx, |s, cx| {
-                    if let Some(rt) = s.live(&id, generation) {
-                        #[allow(
-                            clippy::redundant_closure_call,
-                            reason = "`$f` is a closure literal at some call sites and a path at others"
-                        )]
-                        ($f)(rt);
-                        cx.notify();
-                        true
-                    } else {
-                        false
-                    }
-                })
-                .unwrap_or(false)
-                == false
-            {
-                return;
-            }
-        };
-    }
-
-    let caps = rpc
-        .request("_querymt/capabilities", json!({}))
-        .instrument(tracing::info_span!("agent.capabilities"))
-        .await;
-    let has_mesh = caps
-        .as_ref()
-        .ok()
-        .and_then(|c| c.pointer("/features/mesh"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    let recovery = caps.as_ref().is_ok_and(supports_elicitation_recovery);
-    let caps_error = caps.as_ref().err().map(ToString::to_string);
-    apply!(|rt: &mut AgentRuntime| match caps {
-        Ok(caps) => rt.connection.capabilities = Some(caps),
-        Err(err) => rt.log_warn(format!("Capabilities unavailable: {err}")),
-    });
-    let _ = this.update(cx, |s, cx| {
-        // What the agent can do is known now: open sessions use it.
-        s.rebind_sessions(&id, false, cx);
-        // So can a join that waited for this restart (or a link for an
-        // agent): it needs nothing of the models and sessions read below.
-        s.join_after_connect(&id, caps_error, cx);
-    });
-    if recovery {
-        recover_elicitations(&this, &id, generation, &rpc, cx)
-            .instrument(tracing::info_span!("agent.recover_elicitations"))
-            .await;
-    }
-
-    // Pending until hydrated: a `models/changed` meanwhile is read after it,
-    // and a later read's answer is not replaced by this one.
-    let Ok(Some(read)) = this.update(cx, |s, cx| {
-        let read = s.live(&id, generation).map(AgentRuntime::begin_models_read);
-        cx.notify();
-        read
-    }) else {
-        return;
+    let load = DetailsLoad {
+        this,
+        id,
+        generation,
+        rpc,
     };
-    let models = fetch_models(&rpc, ModelsRead::Current)
-        .instrument(tracing::info_span!("agent.models"))
-        .await;
-    let parsed = models.as_ref().ok().cloned();
-    apply!(|rt: &mut AgentRuntime| {
-        rt.models_state.models_loaded = true;
-        match models {
-            Ok(models) => rt.apply_models_read(read, models),
-            Err(err) => rt.log_warn(format!("Models unavailable: {err}")),
-        }
-    });
-    // Capabilities (context window, modalities) come from a second call; apply
-    // them once they arrive so the list is usable immediately.
-    if let Some(models) = parsed.filter(|m| !m.models.is_empty()) {
-        let models = models
-            .hydrated(&rpc)
-            .instrument(tracing::info_span!("agent.model_info"))
-            .await;
-        apply!(|rt: &mut AgentRuntime| rt.apply_models_read(read, models));
+    // `None` is a connection replaced or dropped meanwhile: nothing left to do.
+    let _ = load.run(cx).await;
+}
+
+/// One connection's detail load: what every phase of [`load_details`] shares.
+struct DetailsLoad {
+    this: WeakEntity<AgentsStore>,
+    id: String,
+    generation: u64,
+    rpc: Rc<RpcClient>,
+}
+
+impl DetailsLoad {
+    async fn run(&self, cx: &mut AsyncApp) -> Option<()> {
+        let has_mesh = self.capabilities(cx).await?;
+        self.models(cx).await?;
+        let (span, next, scope) = self.first_page(cx).await?;
+        let rest = self.rest_of_catalog(span.clone(), next, scope, cx.clone());
+        let extras = load_extras(
+            self.this.clone(),
+            self.id.clone(),
+            self.generation,
+            self.rpc.clone(),
+            has_mesh,
+            cx,
+        )
+        .instrument(tracing::info_span!("agent.extras"));
+        let (rest, ()) = futures::join!(rest, extras);
+        self.finish(rest, span, cx)
     }
-    apply!(|rt: &mut AgentRuntime| rt.end_models_read(read));
-    let _ = this.update(cx, |s, cx| s.after_models_read(&id, generation, cx));
 
-    // The whole catalog, so lifecycle tab counts and search cover every session.
-    let catalog_span = tracing::info_span!(
-        "sessions.catalog",
-        sessions.count = tracing::field::Empty,
-        sessions.apply_ms = tracing::field::Empty,
-    );
-    // The first page (most recent sessions) is shown at once: the sidebar,
-    // the Sessions page and deep links need only it. Paging the whole catalog
-    // took ~15s for ~6k sessions and blocked all of them until it finished.
-    let remote_nodes = this
-        .read_with(cx, |s, _| s.prefs.remote_node_ids())
-        .unwrap_or_default();
-    let scope = root_scope(&remote_nodes);
-    let first = titles::read_catalog(&this, &id, generation, cx, || {
-        fetch_session_page(&rpc, &id, Some(&scope), None)
-    })
-    .instrument(catalog_span.clone())
-    .await;
-    let next = first.as_ref().ok().and_then(|(_, next)| next.clone());
-    let apply_started = now_ms();
-    apply!(|rt: &mut AgentRuntime| match first {
-        Ok((sessions, _)) => {
-            rt.catalog.sessions = sessions;
-            rt.catalog.sessions_loaded = true;
-            rt.catalog.catalog_loading = next.is_some();
-            rt.catalog.sessions_error = None;
-            // Expanded children reload on next expansion.
-            rt.catalog.children.clear();
-        }
-        Err(err) => {
-            rt.log_warn(format!("Sessions unavailable: {err}"));
-            rt.catalog.sessions_loaded = true;
-            rt.catalog.catalog_loading = false;
-            rt.catalog.sessions_error = Some(err);
-        }
-    });
-    catalog_span.record("sessions.apply_ms", now_ms() - apply_started);
+    /// Run `f` on the live runtime and notify; `None` when the connection was
+    /// replaced or dropped meanwhile, which ends the load.
+    fn apply(&self, cx: &mut AsyncApp, f: impl FnOnce(&mut AgentRuntime)) -> Option<()> {
+        self.this
+            .update(cx, |s, cx| {
+                let rt = s.live(&self.id, self.generation)?;
+                f(rt);
+                cx.notify();
+                Some(())
+            })
+            .ok()
+            .flatten()
+    }
 
-    // The rest of the catalog (tab counts, search) loads alongside the
-    // extras, each page shown as it arrives (as the desktop app does).
-    let rest = {
-        let (rpc, id, span) = (rpc.clone(), id.clone(), catalog_span.clone());
-        let (this, mut cx2) = (this.clone(), cx.clone());
+    /// What the agent can do; whether it has a mesh.
+    async fn capabilities(&self, cx: &mut AsyncApp) -> Option<bool> {
+        let caps = self
+            .rpc
+            .request("_querymt/capabilities", json!({}))
+            .instrument(tracing::info_span!("agent.capabilities"))
+            .await;
+        let has_mesh = caps
+            .as_ref()
+            .ok()
+            .and_then(|c| c.pointer("/features/mesh"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let recovery = caps.as_ref().is_ok_and(supports_elicitation_recovery);
+        let caps_error = caps.as_ref().err().map(ToString::to_string);
+        self.apply(cx, |rt| match caps {
+            Ok(caps) => rt.connection.capabilities = Some(caps),
+            Err(err) => rt.log_warn(format!("Capabilities unavailable: {err}")),
+        })?;
+        let _ = self.this.update(cx, |s, cx| {
+            // What the agent can do is known now: open sessions use it.
+            s.rebind_sessions(&self.id, false, cx);
+            // So can a join that waited for this restart (or a link for an
+            // agent): it needs nothing of the models and sessions read below.
+            s.join_after_connect(&self.id, caps_error, cx);
+        });
+        if recovery {
+            recover_elicitations(&self.this, &self.id, self.generation, &self.rpc, cx)
+                .instrument(tracing::info_span!("agent.recover_elicitations"))
+                .await;
+        }
+        Some(has_mesh)
+    }
+
+    async fn models(&self, cx: &mut AsyncApp) -> Option<()> {
+        // Pending until hydrated: a `models/changed` meanwhile is read after it,
+        // and a later read's answer is not replaced by this one.
+        let Ok(Some(read)) = self.this.update(cx, |s, cx| {
+            let read = s
+                .live(&self.id, self.generation)
+                .map(AgentRuntime::begin_models_read);
+            cx.notify();
+            read
+        }) else {
+            return None;
+        };
+        let models = fetch_models(&self.rpc, ModelsRead::Current)
+            .instrument(tracing::info_span!("agent.models"))
+            .await;
+        let parsed = models.as_ref().ok().cloned();
+        self.apply(cx, |rt| {
+            rt.models_state.models_loaded = true;
+            match models {
+                Ok(models) => rt.apply_models_read(read, models),
+                Err(err) => rt.log_warn(format!("Models unavailable: {err}")),
+            }
+        })?;
+        // Capabilities (context window, modalities) come from a second call; apply
+        // them once they arrive so the list is usable immediately.
+        if let Some(models) = parsed.filter(|m| !m.models.is_empty()) {
+            let models = models
+                .hydrated(&self.rpc)
+                .instrument(tracing::info_span!("agent.model_info"))
+                .await;
+            self.apply(cx, |rt| rt.apply_models_read(read, models))?;
+        }
+        self.apply(cx, |rt| rt.end_models_read(read))?;
+        let _ = self.this.update(cx, |s, cx| {
+            s.after_models_read(&self.id, self.generation, cx)
+        });
+        Some(())
+    }
+
+    /// The first page of the catalog (the most recent sessions), shown at
+    /// once: the sidebar, the Sessions page and deep links need only it. Paging
+    /// the whole catalog took ~15s for ~6k sessions and blocked all of them
+    /// until it finished. Returns the catalog span, the cursor of the next page
+    /// and the `session/list` scope.
+    async fn first_page(
+        &self,
+        cx: &mut AsyncApp,
+    ) -> Option<(tracing::Span, Option<String>, Value)> {
+        // The whole catalog, so lifecycle tab counts and search cover every session.
+        let span = tracing::info_span!(
+            "sessions.catalog",
+            sessions.count = tracing::field::Empty,
+            sessions.apply_ms = tracing::field::Empty,
+        );
+        let remote_nodes = self
+            .this
+            .read_with(cx, |s, _| s.prefs.remote_node_ids())
+            .unwrap_or_default();
+        let scope = root_scope(&remote_nodes);
+        let first = titles::read_catalog(&self.this, &self.id, self.generation, cx, || {
+            fetch_session_page(&self.rpc, &self.id, Some(&scope), None)
+        })
+        .instrument(span.clone())
+        .await;
+        let next = first.as_ref().ok().and_then(|(_, next)| next.clone());
+        let apply_started = now_ms();
+        let more = next.is_some();
+        self.apply(cx, |rt| match first {
+            Ok((sessions, _)) => {
+                rt.catalog.sessions = sessions;
+                rt.catalog.sessions_loaded = true;
+                rt.catalog.catalog_loading = more;
+                rt.catalog.sessions_error = None;
+                // Expanded children reload on next expansion.
+                rt.catalog.children.clear();
+            }
+            Err(err) => {
+                rt.log_warn(format!("Sessions unavailable: {err}"));
+                rt.catalog.sessions_loaded = true;
+                rt.catalog.catalog_loading = false;
+                rt.catalog.sessions_error = Some(err);
+            }
+        })?;
+        span.record("sessions.apply_ms", now_ms() - apply_started);
+        Some((span, next, scope))
+    }
+
+    /// The rest of the catalog (tab counts, search) loads alongside the
+    /// extras, each page shown as it arrives (as the desktop app does).
+    fn rest_of_catalog(
+        &self,
+        span: tracing::Span,
+        next: Option<String>,
+        scope: Value,
+        mut cx: AsyncApp,
+    ) -> impl Future<Output = Result<(), String>> + '_ {
         async move {
             let Some(cursor) = next else {
                 return Ok(());
@@ -810,36 +863,21 @@ pub(super) async fn load_details(
                 // The agent answers a `session/load` far slower while catalog
                 // pages are in flight (6.1s instead of 0.3s): let an open
                 // session load first.
-                while this
-                    .read_with(&cx2, |s, cx| s.any_session_loading(cx))
+                while self
+                    .this
+                    .read_with(&cx, |s, cx| s.any_session_loading(cx))
                     .unwrap_or(false)
                 {
-                    cx2.background_executor()
+                    cx.background_executor()
                         .timer(Duration::from_millis(50))
                         .await;
                 }
-                let (page, next) = titles::read_catalog(&this, &id, generation, &cx2, || {
-                    fetch_session_page(&rpc, &id, Some(&scope), Some(&current))
-                })
-                .await?;
-                let live = this
-                    .update(&mut cx2, |s, cx| {
-                        let Some(rt) = s.live(&id, generation) else {
-                            return false;
-                        };
-                        // Entries listed meanwhile (a refresh) are newer: keep them.
-                        let known: std::collections::HashSet<&str> =
-                            rt.catalog.sessions.iter().map(|s| s.id.as_str()).collect();
-                        let older: Vec<SessionSummary> = page
-                            .into_iter()
-                            .filter(|s| !known.contains(s.id.as_str()))
-                            .collect();
-                        merge_sessions(rt, older);
-                        cx.notify();
-                        true
+                let (page, next) =
+                    titles::read_catalog(&self.this, &self.id, self.generation, &cx, || {
+                        fetch_session_page(&self.rpc, &self.id, Some(&scope), Some(&current))
                     })
-                    .unwrap_or(false);
-                if !live {
+                    .await?;
+                if !self.merge_page(&mut cx, page) {
                     return Ok(());
                 }
                 // A repeated cursor would loop forever; stop instead.
@@ -848,41 +886,62 @@ pub(super) async fn load_details(
             Ok::<_, String>(())
         }
         .instrument(span)
-    };
-    let extras = load_extras(
-        this.clone(),
-        id.clone(),
-        generation,
-        rpc.clone(),
-        has_mesh,
-        cx,
-    )
-    .instrument(tracing::info_span!("agent.extras"));
-    let (rest, ()) = futures::join!(rest, extras);
-    apply!(|rt: &mut AgentRuntime| {
-        rt.catalog.catalog_loading = false;
-        if let Err(err) = rest {
-            rt.log_warn(format!("Older sessions unavailable: {err}"));
-        }
-    });
-    // Separate from the extras: one provider may take seconds to answer.
-    let _ = this.update(cx, |s, cx| s.load_accounts(&id, false, cx));
-    if let Ok(Some(count)) = this.read_with(cx, |s, _| {
-        s.runtime.get(&id).map(|rt| rt.catalog.sessions.len())
-    }) {
-        catalog_span.record("sessions.count", count);
     }
-    drop(catalog_span);
-    apply!(|rt: &mut AgentRuntime| {
-        rt.connection.busy = false;
-        let summary = format!(
-            "Loaded control API v{}, {} models, {} sessions",
-            rt.control_version().map_or("?".into(), |v| v.to_string()),
-            rt.models_state.models.len(),
-            rt.catalog.sessions.len()
-        );
-        rt.log(summary);
-    });
+
+    /// Show an older page; `false` when the connection is gone.
+    fn merge_page(&self, cx: &mut AsyncApp, page: Vec<SessionSummary>) -> bool {
+        self.this
+            .update(cx, |s, cx| {
+                let Some(rt) = s.live(&self.id, self.generation) else {
+                    return false;
+                };
+                // Entries listed meanwhile (a refresh) are newer: keep them.
+                let known: std::collections::HashSet<&str> =
+                    rt.catalog.sessions.iter().map(|s| s.id.as_str()).collect();
+                let older: Vec<SessionSummary> = page
+                    .into_iter()
+                    .filter(|s| !known.contains(s.id.as_str()))
+                    .collect();
+                merge_sessions(rt, older);
+                cx.notify();
+                true
+            })
+            .unwrap_or(false)
+    }
+
+    fn finish(
+        &self,
+        rest: Result<(), String>,
+        span: tracing::Span,
+        cx: &mut AsyncApp,
+    ) -> Option<()> {
+        self.apply(cx, |rt| {
+            rt.catalog.catalog_loading = false;
+            if let Err(err) = rest {
+                rt.log_warn(format!("Older sessions unavailable: {err}"));
+            }
+        })?;
+        // Separate from the extras: one provider may take seconds to answer.
+        let _ = self
+            .this
+            .update(cx, |s, cx| s.load_accounts(&self.id, false, cx));
+        if let Ok(Some(count)) = self.this.read_with(cx, |s, _| {
+            s.runtime.get(&self.id).map(|rt| rt.catalog.sessions.len())
+        }) {
+            span.record("sessions.count", count);
+        }
+        drop(span);
+        self.apply(cx, |rt| {
+            rt.connection.busy = false;
+            let summary = format!(
+                "Loaded control API v{}, {} models, {} sessions",
+                rt.control_version().map_or("?".into(), |v| v.to_string()),
+                rt.models_state.models.len(),
+                rt.catalog.sessions.len()
+            );
+            rt.log(summary);
+        })
+    }
 }
 
 /// Delay before automatic reconnect attempt `attempt` (0-based): doubling

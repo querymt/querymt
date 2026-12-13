@@ -330,7 +330,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/runtime.rs` | `AgentRuntime` (one per agent) with its groups `Connection`, `Catalog`, `ModelsState`, `MeshState` and `AuthState`, `OAuthFlow`, `ChildList`, `ConnState`, and the per-agent capability checks. |
 | `../src/store/prefs.rs` | `Prefs` and the types in it (`QuickPrefs`, `DiffLayout`, `PickerLayout`, `SendShortcut`, `ImageSendMode`, `AppearanceVersion`), and the preference setters on `AgentsStore`. |
 | `../src/store/persist.rs` | `Persisted`, state file load and save, config seeding (`seed_configs`, `local_qmtcode_seed`, `startup_state`), `reset_app_data`, and the `seed_tests`. |
-| `../src/store/connection.rs` | Connection lifecycle: `connect`, `stop_process`, `disconnect`, `refresh*`, `fail`, `schedule_reconnect`, `on_incoming`, `load_details`, `load_extras`. |
+| `../src/store/connection.rs` | Connection lifecycle: `connect`, `stop_process`, `disconnect`, `refresh*`, `fail`, `schedule_reconnect`, `on_incoming`, `load_details` (one `DetailsLoad` method per phase: capabilities, models, first catalog page, rest of the catalog, finish), `load_extras`. |
 | `../src/store/models.rs` | Model loading (`ModelsRead`, `ModelsAnswer`, `fetch_models`, `refresh_models`, `load_models`) and picks (`mode_pick`, `launch_model`, `recent_models`, `note_pick`, `follow_mode`). |
 | `../src/store/catalog.rs` | The session catalog: `set_pinned`, `delete_session`, `load_children`, `set_lifecycle`, `merge_sessions`, `fetch_session_page(s)`, `schedule_sessions_refresh`. |
 | `../src/store/references.rs` | `DelegateReferences`, `session_reference`, `reference_on`, `discover_delegate_references`, the reference glance cache. |

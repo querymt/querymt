@@ -456,7 +456,10 @@ directories.
 turns on `too_many_lines`, `cognitive_complexity` and `allow_attributes_without_reason`, and
 `clippy.toml` sets `too-many-lines-threshold = 241` and `cognitive-complexity-threshold = 31`.
 Each value is the worst function the crate has today, so no function gets longer or harder to
-follow; lower a value when its worst function shrinks, never raise one. `too_many_arguments`
+follow; lower a value when its worst function shrinks, never raise one. The cognitive-complexity
+score also counts macro expansions (`tracing` spans, `json!`, local `macro_rules!`), and the
+Linux CI can score a function higher than a macOS build does (`load_details` was 19 locally and
+37 on CI), so a function near the limit can fail on CI only: split it early. `too_many_arguments`
 keeps clippy's default of 7. When a function is too long, too tangled or takes too many
 parameters, split it (a view struct read once, then one function per region, as in
 `ui/start/regions.rs`); do not suppress the lint. Every `#[allow]` and `#[expect]` needs a

@@ -27,9 +27,9 @@
     },
     "row:crates/querymt-gpui/src/store/connection.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/connection.rs": "sha256-v1:b5d1c9453a94646923fc8b96970f9d434d5e5ba748284630902c0ba985e4d3fa"
+        "crates/querymt-gpui/src/store/connection.rs": "sha256-v1:d24aac6266014a42a32470f9084fbe73b5238388ce2cbf03923683b96ba55e0c"
       },
-      "text": "sha256-v1:c762b298da52e358eb9943f54d0a38f861f448ee58455c6f829235f43e5b9f24"
+      "text": "sha256-v1:3c39d584f0625c0f87acc766f5f7fc2ef3ec88dba4084421124efec6c65fb044"
     },
     "row:crates/querymt-gpui/src/store/delegates.rs": {
       "dependencies": {
@@ -279,7 +279,7 @@
         "crates/querymt-gpui/src/store/connection.rs#AgentsStore::on_incoming": "symbol-v1:7c2adbb66a3cb0a4",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:451b46233eedbecc4c5a7a7e60534b661047d8500f50580e6059536d5cca240a"
       },
-      "text": "sha256-v1:8d34269d315733fc10a8103fa64db8004620c31d2056cbeeabd75c5ee1e462d0"
+      "text": "sha256-v1:b2f7555576523b2018022d17e21649fca8407b399a1766990785599d0f7d688d"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Generations\"]": {
       "dependencies": {
