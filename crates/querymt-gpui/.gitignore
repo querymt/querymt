@@ -1,0 +1,2 @@
+# Build output of the film harness (QMT_FILM_OUT=target/...), never tracked.
+/target
