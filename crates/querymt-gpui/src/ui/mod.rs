@@ -273,22 +273,12 @@ pub struct QmtApp {
     options_open: bool,
     attachments: Vec<Attachment>,
     attach_error: Option<String>,
-    session_query: Entity<InputState>,
-    session_filters: SessionFilters,
+    /// State of the Sessions page: search, filters, open groups, the virtual list and the delete confirmation.
+    sessions: sessions::SessionsUi,
     automations: automations::AutomationPage,
     delegates: delegates::DelegateDialog,
     setup: setup::SetupState,
     workspaces: workspaces::WorkspacesPage,
-    /// Which Sessions-page groups are open.
-    session_groups: sessions::GroupOpenState,
-    /// Virtualized Sessions page list.
-    session_list: sessions::SessionList,
-    /// Display limits for expanded Sessions-page groups, keyed by group.
-    group_shown: HashMap<String, sessions::GroupLimit>,
-    /// `agent:session` keys of Sessions-page rows showing their child sessions.
-    session_children: HashSet<String>,
-    /// Session awaiting delete confirmation.
-    confirm_session_delete: Option<SessionSummary>,
     dialog: Option<AgentDialog>,
     details: Option<String>,
     confirm_delete: Option<String>,
@@ -445,9 +435,7 @@ impl QmtApp {
             let (store, scroll) = (store.clone(), smooth_scroll.clone());
             cx.new(|cx| model_picker::ModelPicker::new(store, scroll, window, cx))
         };
-        let session_query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search sessions, workspaces, agents…")
-        });
+        let mut sessions = sessions::SessionsUi::new(window, cx);
         let d_name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Build server"));
         let d_command = cx.new(|cx| InputState::new(window, cx).placeholder("qmtcode --acp"));
         let d_address = cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:42069"));
@@ -511,7 +499,7 @@ impl QmtApp {
                     model_picker::ModelPickerEvent::Picked { key } => this.on_model_picked(key, cx),
                 },
             ),
-            cx.subscribe_in(&session_query, window, |_, _, ev: &InputEvent, _, cx| {
+            cx.subscribe_in(&sessions.query, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
@@ -556,11 +544,10 @@ impl QmtApp {
             nav::Route::Session { .. } => Page::Start,
             r => r.page(),
         });
-        let mut session_filters = SessionFilters::default();
         let mut settings_tab = SettingsTab::General;
         let mut pending_open = None;
         match &first {
-            Some(nav::Route::Sessions(tab)) => session_filters.set_tab(*tab),
+            Some(nav::Route::Sessions(tab)) => sessions.filters.set_tab(*tab),
             Some(nav::Route::Settings(tab)) => settings_tab = *tab,
             Some(nav::Route::Session { agent, session }) => {
                 pending_open = Some(PendingOpen {
@@ -619,17 +606,11 @@ impl QmtApp {
             options_open: false,
             attachments: Vec::new(),
             attach_error: None,
-            session_query,
-            session_filters,
             automations: Default::default(),
             delegates: Default::default(),
             setup: Default::default(),
             workspaces,
-            session_groups: Default::default(),
-            session_list: Default::default(),
-            group_shown: HashMap::new(),
-            session_children: HashSet::new(),
-            confirm_session_delete: None,
+            sessions,
             dialog: None,
             details,
             confirm_delete: None,
@@ -851,7 +832,7 @@ impl QmtApp {
             || self.close_fork_dialog()
             || self.close_worktree_dialog()
             || self.confirm_delete.take().is_some()
-            || self.confirm_session_delete.take().is_some()
+            || self.sessions.close_overlays()
             || self.dialog.take().is_some()
             || self.close_join_dialog(cx)
             || self.close_invite_dialog(cx)

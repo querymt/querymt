@@ -509,7 +509,7 @@ impl QmtApp {
             Page::Start => Route::Start,
             Page::Inbox => Route::Inbox,
             // Filters matching no tab are not a place of their own.
-            Page::Sessions => Route::Sessions(self.session_filters.tab()?),
+            Page::Sessions => Route::Sessions(self.sessions.filters.tab()?),
             Page::Workspaces => Route::Workspaces,
             Page::Agents => Route::Agents,
             Page::Mesh => Route::Mesh,
@@ -586,7 +586,7 @@ impl QmtApp {
         // This travel replaces a session still waiting from an earlier one.
         self.pending_open = None;
         match route {
-            Route::Sessions(tab) => self.session_filters.set_tab(*tab),
+            Route::Sessions(tab) => self.sessions.filters.set_tab(*tab),
             Route::Settings(tab) => self.settings_tab = *tab,
             Route::Session { agent, session } => {
                 let agent = agent_of_url(self.store.read(cx), agent);
@@ -657,7 +657,7 @@ impl QmtApp {
             || self.fork.is_some()
             || self.worktree.is_some()
             || self.confirm_delete.is_some()
-            || self.confirm_session_delete.is_some()
+            || self.sessions.has_overlay()
             || self.mesh_confirm_open()
             || self.dialog.is_some()
             || self.invite_form
@@ -1101,7 +1101,7 @@ mod tests {
             let rig = rig(cx);
             update(cx, &rig, |app, _, cx| app.go(Page::Sessions, cx));
             update(cx, &rig, |app, _, cx| {
-                app.session_filters.set_tab(SessionTab::Archived);
+                app.sessions.filters.set_tab(SessionTab::Archived);
                 cx.notify();
             });
             update(cx, &rig, |app, _, cx| {
@@ -1266,7 +1266,7 @@ mod tests {
             let rig = rig(cx);
             update(cx, &rig, |app, _, cx| app.go(Page::Sessions, cx));
             update(cx, &rig, |app, _, cx| {
-                app.session_filters.resolution = super::super::super::ResolutionFilter::Any;
+                app.sessions.filters.resolution = super::super::super::ResolutionFilter::Any;
                 cx.notify();
             });
             assert_eq!(route(cx, &rig), None);

@@ -736,7 +736,7 @@ impl QmtApp {
             return Some(self.centered(scrim("scrim-undo"), card, cx));
         }
 
-        if let Some(s) = self.confirm_session_delete.clone() {
+        if let Some(s) = self.sessions.confirm_delete.clone() {
             let agent = self
                 .store
                 .read(cx)
@@ -763,7 +763,7 @@ impl QmtApp {
                             kit::button("session-del-cancel")
                                 .label("Cancel")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_session_delete = None;
+                                    this.sessions.confirm_delete = None;
                                     cx.notify();
                                 })),
                         )
@@ -772,7 +772,7 @@ impl QmtApp {
                                 .danger()
                                 .label("Delete")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.confirm_session_delete = None;
+                                    this.sessions.confirm_delete = None;
                                     if this.main_view(cx).is_some_and(|v| {
                                         v.agent_id == s.agent_id && v.session_id == s.id
                                     }) && this.page == Page::Session

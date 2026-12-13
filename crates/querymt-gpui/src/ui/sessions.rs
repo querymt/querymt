@@ -22,6 +22,10 @@ use crate::store::{AgentsStore, SessionSummary, Worktree};
 use crate::theme::{Palette, palette};
 use crate::util::{absolute_time, short_time, workspace_name};
 
+mod state;
+
+pub(super) use state::SessionsUi;
+
 const GROUP_ROWS: usize = 8;
 /// Sessions added to a group per "Show more".
 const GROUP_PAGE: usize = 10;
@@ -226,11 +230,7 @@ fn show_rows(
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let key = key.to_owned();
     cx.listener(move |this, _, _, cx| {
-        if matches!(limit, GroupLimit::First(GROUP_ROWS)) {
-            this.group_shown.remove(&key);
-        } else {
-            this.group_shown.insert(key.clone(), limit);
-        }
+        this.sessions.set_group_limit(&key, limit);
         cx.notify();
     })
 }
@@ -503,7 +503,7 @@ impl QmtApp {
     )]
     pub(super) fn render_sessions(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
-        let query = self.session_query.read(cx).value().trim().to_lowercase();
+        let query = self.sessions.query.read(cx).value().trim().to_lowercase();
         let store = self.store.read(cx);
         let connected = store.connected_ids();
         let refreshing = store
@@ -569,7 +569,7 @@ impl QmtApp {
         ];
         // Location only applies while remote sessions are listed.
         let show_location = store.prefs().show_remote_sessions;
-        let mut filters = self.session_filters;
+        let mut filters = self.sessions.filters;
         if !show_location {
             filters.location = LocationFilter::Any;
         }
@@ -657,7 +657,7 @@ impl QmtApp {
             mono: kit::mono_family(cx),
         };
         if !rc.searching {
-            self.session_groups.initialize(&groups);
+            self.sessions.groups.initialize(&groups);
         }
         let has_groups = !groups.is_empty();
         let mut entries = Vec::new();
@@ -718,7 +718,7 @@ impl QmtApp {
             .bg(p.card)
             .child(kit::icon(IconName::Search, 15., p.dim))
             .child(
-                Input::new(&self.session_query)
+                Input::new(&self.sessions.query)
                     .appearance(false)
                     .cleanable(true)
                     .flex_1(),
@@ -753,7 +753,7 @@ impl QmtApp {
                     .child(label)
                     .child(div().text_xs().text_color(p.dim).child(n.to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.session_filters.set_tab(t);
+                        this.sessions.filters.set_tab(t);
                         cx.notify();
                     }))
             }))
@@ -773,7 +773,7 @@ impl QmtApp {
                         .text_xs()
                         .child("Clear")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.session_filters.reset_refinements();
+                            this.sessions.filters.reset_refinements();
                             cx.notify();
                         })),
                 )
@@ -804,7 +804,7 @@ impl QmtApp {
                         .xsmall()
                         .label("View all")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.session_filters.set_tab(SessionTab::All);
+                            this.sessions.filters.set_tab(SessionTab::All);
                             cx.notify();
                         })),
                 )
@@ -886,10 +886,10 @@ impl QmtApp {
                         .small()
                         .label("Clear filters")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.session_query.update(cx, |s, cx| {
+                            this.sessions.query.update(cx, |s, cx| {
                                 s.set_value(SharedString::default(), window, cx)
                             });
-                            this.session_filters.reset_refinements();
+                            this.sessions.filters.reset_refinements();
                             cx.notify();
                         }))
                         .into_any_element(),
@@ -928,7 +928,7 @@ impl QmtApp {
                         .small()
                         .label(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.session_filters.set_tab(target);
+                            this.sessions.filters.set_tab(target);
                             cx.notify();
                         }))
                         .into_any_element(),
@@ -938,11 +938,11 @@ impl QmtApp {
         } else {
             let rem = gpui_kit::component::Theme::global(cx).font_size;
             let metrics = text_metrics(rem, &kit::sans_family(cx), &rc.mono);
-            self.session_list.sync(entries, rc, global, metrics);
+            self.sessions.list.sync(entries, rc, global, metrics);
             list_body = true;
             let render =
                 cx.processor(|this: &mut Self, ix: usize, _, cx| this.render_session_entry(ix, cx));
-            list(self.session_list.state.clone(), move |ix, window, cx| {
+            list(self.sessions.list.state.clone(), move |ix, window, cx| {
                 render(ix, window, cx)
             })
             .size_full()
@@ -1025,7 +1025,7 @@ impl QmtApp {
         } = group;
         let special = kind != GroupKind::Workspace;
         // While searching every group is open, as in the desktop app.
-        let collapsed = !rc.searching && !self.session_groups.is_open(&key);
+        let collapsed = !rc.searching && !self.sessions.groups.is_open(&key);
         let total = sessions.len();
         let latest = sessions
             .first()
@@ -1033,12 +1033,7 @@ impl QmtApp {
             .unwrap_or_default();
         let running = sessions.iter().filter(|s| s.running()).count();
         // Grows by GROUP_PAGE per "Show more", or straight to all.
-        let shown = self
-            .group_shown
-            .get(&key)
-            .copied()
-            .unwrap_or(GroupLimit::First(GROUP_ROWS))
-            .shown(total);
+        let shown = self.sessions.group_limit(&key).shown(total);
         // Machines of remote sessions in this workspace.
         let machines: Vec<String> = sessions
             .iter()
@@ -1123,7 +1118,7 @@ impl QmtApp {
                             .label(*text)
                             .on_click(move |_, _, cx| {
                                 let _ = owner.update(cx, |this, cx| {
-                                    set(&mut this.session_filters, value);
+                                    set(&mut this.sessions.filters, value);
                                     cx.notify();
                                 });
                             })
@@ -1285,8 +1280,8 @@ impl QmtApp {
 
     /// One entry of the virtualized list, centered like the page header.
     fn render_session_entry(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let entries = self.session_list.entries.clone();
-        let (Some(entry), Some(rc)) = (entries.get(ix), self.session_list.rc.clone()) else {
+        let entries = self.sessions.list.entries.clone();
+        let (Some(entry), Some(rc)) = (entries.get(ix), self.sessions.list.rc.clone()) else {
             return div().into_any_element();
         };
         let p = &rc.p;
@@ -1476,7 +1471,7 @@ impl QmtApp {
             ))
             .when(!rc.searching, |el| {
                 el.on_click(cx.listener(move |this, _, _, cx| {
-                    this.session_groups.toggle(&k1);
+                    this.sessions.groups.toggle(&k1);
                     cx.notify();
                 }))
             });
@@ -1517,7 +1512,7 @@ impl QmtApp {
         let connected = rc.agents.get(&s.agent_id).is_some_and(|a| a.connected);
         let open_key = format!("{}:{}", s.agent_id, s.id);
         let expandable = (s.fork_count > 0 || s.has_children) && connected;
-        let expanded = expandable && self.session_children.contains(&open_key);
+        let expanded = expandable && self.sessions.children.contains(&open_key);
         let rt = store.runtime(&s.agent_id);
         let state_sig = hash_of(|h| {
             expanded.hash(h);
@@ -1581,7 +1576,7 @@ impl QmtApp {
         let row_key: SharedString = format!("{scope}/{}:{}", s.agent_id, s.id).into();
         let open_key = format!("{}:{}", s.agent_id, s.id);
         let expandable = (s.fork_count > 0 || s.has_children) && info.connected;
-        let expanded = expandable && self.session_children.contains(&open_key);
+        let expanded = expandable && self.sessions.children.contains(&open_key);
         let (pending, action_error) = {
             let rt = self.store.read(cx).runtime(&s.agent_id);
             (
@@ -1607,8 +1602,7 @@ impl QmtApp {
             )
             .xsmall()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.session_children.remove(&key) {
-                    this.session_children.insert(key.clone());
+                if this.sessions.toggle_children(&key) {
                     this.store
                         .update(cx, |st, cx| st.load_children(&agent, &id, cx));
                 }
@@ -1934,7 +1928,7 @@ impl QmtApp {
                                 .on_click(move |_, _, cx| {
                                     let s = s.clone();
                                     let _ = app.update(cx, |this, cx| {
-                                        this.confirm_session_delete = Some(s);
+                                        this.sessions.confirm_delete = Some(s);
                                         cx.notify();
                                     });
                                 }),

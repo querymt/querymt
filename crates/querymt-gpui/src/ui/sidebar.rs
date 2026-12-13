@@ -1276,7 +1276,7 @@ fn side_delete_item(s: &SessionSummary, p: &Palette, cx: &mut Context<QmtApp>) -
     danger_item("side-delete", IconName::Trash, "Delete session…", p).on_click(cx.listener(
         move |this, _, _, cx| {
             this.side.menu = None;
-            this.confirm_session_delete = Some(s.clone());
+            this.sessions.confirm_delete = Some(s.clone());
             cx.notify();
         },
     ))
@@ -1513,7 +1513,7 @@ mod ui_tests {
         let delete = vcx.debug_bounds("side-delete").expect("Delete");
         vcx.simulate_click(delete.center(), Modifiers::none());
         app.read_with(cx, |app, _| {
-            assert_eq!(app.confirm_session_delete.as_ref().unwrap().id, "s3");
+            assert_eq!(app.sessions.confirm_delete.as_ref().unwrap().id, "s3");
         });
     }
 
