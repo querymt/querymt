@@ -114,22 +114,28 @@ Each regroup is one structural commit. Write the group in `plans/qmt-app-groups.
   - Run: full gate on the final tree: cargo check host and wasm32 clean, cargo t-gpui --no-fail-fast 1756 passed 9 skipped, cargo fmt check ok, cargo cl-gpui clean; bash crates/querymt-gpui/web/build.sh --release exits 0 and writes crates/querymt-gpui/dist/querymt_gpui_bg.wasm (20,300,768 bytes); cargo tree -i querymt-gpui (in crates/querymt-gpui) prints only querymt-gpui, no dependents
 - [ ] 8.3 Verify that `openspec validate finish-gpui-restructure --strict` passes.
 
-## Progress (stopped after 5.4)
+## Progress (stopped after 8.2)
 
-Work was stopped here at the user's request, with the tree on branch `restructure-gpui-large-modules` (one commit per task, gate green at each).
+Work was stopped here at the user's request, on branch `restructure-gpui-large-modules` (one commit per task, gate green at each).
 
-- **Done:** 1.1, 1.2, 3.1, 3.2, 3.3, 4.1 to 4.5, 5.1 to 5.4.
-- **Not started:** 5.5 to 5.14, 6.1 to 6.4, 7.1, 7.2, 8.1 to 8.3.
-- **Blocked:** 2.1 and 2.2 need `restructure-gpui-large-modules` merged into `main` as a merge commit (it has not merged). 2.2 also needs 2.1.
-- **Remaining `#[expect(clippy::too_many_lines)]`:** 5 of the original 13: `QmtApp::agent_row`, `render_overlay` and `render_details` (`ui/agents.rs`), `render_join_dialog` (`ui/mesh_join.rs`) and `render_start` (`ui/start.rs`). `QmtApp::new` lost its expectation in 5.3, because the regroup made it short enough; 5.13 still composes the sub-state constructors.
-- **Repository knowledge check does not pass yet.** Tasks 5.1 to 5.4 changed sources that `knowledge/ui.md` and `knowledge/mcp-servers.md` cite, and those notes are acknowledged only after their text is updated (5.14, 6.4). Run `acknowledge --whole-document --apply` for them then, not before. The check last passed at 3.3.
+- **Done (32 of 35):** 1.1, 1.2, 3.1 to 3.3, 4.1 to 4.5, 5.1 to 5.14, 6.1 to 6.4, 7.1, 7.2, 8.1, 8.2.
+- **Not done:**
+  - 8.3 (`openspec validate finish-gpui-restructure --strict`) was not run as a task. It is a one-line check.
+  - 2.1 and 2.2 are **blocked**: they need `restructure-gpui-large-modules` merged into `main` as a merge commit, and it has not merged. 2.2 also needs 2.1. The pure-move hashes in 2.1 can only be verified with `git merge-base --is-ancestor <hash> main` after that merge.
+- **State of the tree:** no `#[expect(clippy::too_many_lines)]` is left (8.1); the D7 guard in `src/source_budget_tests.rs` fails on any new one; `QmtApp` has 33 fields (was 89) and `SessionPane` 16 (was 38); `cargo t-gpui` 1756 passed, `cargo cl-gpui` clean, release web build produced; the repository knowledge check exits 0 (it needs a new `acknowledge --whole-document --apply` for a note whenever a source it cites changes).
+- **Deviations from the task text** (each is also recorded under its task):
+  - 4.1: eight contiguous groups to keep the scenario order.
+  - 5.1, 5.3, 5.5, 5.7, 5.10 and 6.2: tests of groups that hold an input or a focus handle are `#[gpui_kit::test]`, not plain `#[test]` (a group builds itself from handles in a private `with_*` constructor for the test).
+  - 5.3: no single `close_overlays()` on `SettingsUi`, to keep the Escape order; 5.5, 5.7, 5.9, 5.12 likewise offer `has_overlay()` and the closing steps that exist.
+  - 5.10: two regroup passes (`option-select.toml`, then `start-ui.toml`) because a regroup needs a fresh index and cannot nest in one pass.
+  - 6.3: `gpui-restructure report` has no `SessionPane` section, so the privacy probe was done with the compiler (host tests and wasm); only `palette` could become private.
+  - 7.2: `rust-analyzer ssr` cannot rewrite names inside `use` groups, so a script rewrote the callers; the reader counts come from that rewrite. The `src/quick/panel.rs` ceiling in the budget test went from 4,214 to 4,213 because a `use` group got one line shorter.
+  - 8.1: the wasm clippy was run on the shipped bin, not `--all-targets`, because `--all-targets` pulls `gpui-pre`'s test-support feature (proptest, rusty-fork, wait-timeout), which does not compile for wasm32.
 - **Resume notes:**
-  - The tool is built at `crates/querymt-gpui/tools/restructure/target/debug/gpui-restructure`. A regroup needs fresh host and wasm indexes of the current tree: run `index` and `index --target wasm32-unknown-unknown` in parallel (about 5 minutes).
-  - The plans so far are `plans/sessions-ui.toml` and `plans/settings-ui.toml`. The next group is `AgentsUi` (5.5).
-  - New sub-state code goes into a child module (`sessions/state.rs`, `settings/state.rs`) where the page file is near the 2,000-line budget or in its exceptions table.
-  - A group that holds an `Entity<InputState>` or a `FocusHandle` cannot derive `Default`: remove the derive the tool writes and add `new(window, cx: &mut App)`. Tests of such groups are `#[gpui_kit::test]`, not plain `#[test]`. In a test module do not `use super::*`: the gpui glob brings a `test` macro that shadows `#[test]`.
-  - The film baselines of `smoke.toml` and `smoke-panel.toml` are in `crates/querymt-gpui/target/film-base-{smoke,panel}`, taken before 4.5. Render again before the next film check, since the tree has moved.
-- **Deviations from the task text** (each is also recorded under its task): 4.1 uses eight contiguous groups to keep the order; 5.1 and 5.3 tests need a window, so they are gpui tests; 5.3 has no `close_overlays()` to keep the Escape order; 5.2 and 5.4 put their pieces in child modules.
+  - The regroup tool is at `crates/querymt-gpui/tools/restructure/target/debug/gpui-restructure`. A regroup needs fresh host and wasm indexes of the current HEAD (`index` and `index --target wasm32-unknown-unknown`, about 5 minutes) and goes stale after every commit.
+  - The plans are in `plans/`: `sessions-ui`, `settings-ui`, `agents-ui`, `mesh-ui`, `palette-ui`, `option-select`, `start-ui` and `session-pane-groups`.
+  - New sub-state code goes in a child module (`<page>/state.rs`, `<page>/regions.rs`); a group that holds an `Entity` or `FocusHandle` cannot derive `Default`; in test modules do not `use super::*` (the gpui glob shadows `#[test]`).
+  - Next step: run 8.3, then wait for the merge of `restructure-gpui-large-modules` and do 2.1 and 2.2, then archive this change with `/openspec-archive-change`.
 
 ## Workflow follow-up
 
