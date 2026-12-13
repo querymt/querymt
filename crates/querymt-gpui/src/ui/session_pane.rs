@@ -183,7 +183,7 @@ pub(crate) struct SessionPane {
     pub(super) glass: bool,
     /// Colours of this pane in place of the app's, for a host with a look of
     /// its own (the quick panel's HUD). `None` uses the global palette.
-    pub(super) palette: Option<Palette>,
+    palette: Option<Palette>,
     /// The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code.
     pub(super) composer: ComposerState,
     /// The session shown. The strong handle is what keeps it open.
