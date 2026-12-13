@@ -480,8 +480,9 @@ included, because SCIP has no read/write role.
 **The lint.** `clippy::too_many_lines` is `warn` in `Cargo.toml` with
 `too-many-lines-threshold = 250` in `clippy.toml`; `cargo cl-gpui` runs it with
 `-D warnings`, over test functions too. A function that is still too long carries
-`#[expect(clippy::too_many_lines, reason = "split pending: restructure-gpui-large-modules")]`;
+`#[expect(clippy::too_many_lines, reason = "split pending: finish-gpui-restructure")]`;
 `expect` fails when the function is fixed, so the list only shrinks. Do not add new ones.
+The `finish-gpui-restructure` change removes the remaining expectations.
 
 **The budget.** The `source_budget` test (`src/source_budget_tests.rs`, in `cargo t-gpui`)
 fails when a file has more than 2,000 production lines (whole test files and the bodies of

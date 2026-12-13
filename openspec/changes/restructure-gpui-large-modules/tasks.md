@@ -247,4 +247,4 @@ Each task: write or adjust the plan TOML under `openspec/changes/restructure-gpu
 
 - Archive the change after review; the move plans under `plans/` stay with the archived change as the record of what moved where.
 - After each move PR merges, add its move commits to `.git-blame-ignore-revs` (section 4 preamble).
-- Follow-up changes: splitting the `QmtApp` and `SessionPane` entities, and the remaining crate-wide `too_many_lines` expectations.
+- Follow-up changes: `finish-gpui-restructure` splits the `QmtApp` and `SessionPane` entities and removes the remaining crate-wide `too_many_lines` expectations.

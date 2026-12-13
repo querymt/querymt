@@ -1,0 +1,97 @@
+# Tasks
+
+This change has no spec delta (`skip_specs: true`). Every task preserves behaviour, and the
+existing `querymt-gpui` tests are the regression suite. **The gate** (the same as in
+`restructure-gpui-large-modules`) runs in this order:
+
+1. `cargo check -p querymt-gpui`
+2. `cargo check -p querymt-gpui --target wasm32-unknown-unknown`
+3. focused `cargo nextest run -p querymt-gpui --bins -E 'test(/<filter>/)'`
+4. `cargo t-gpui --no-fail-fast`
+5. `cargo fmt -p querymt-gpui -- --check`
+6. `cargo cl-gpui`
+
+The tool's tests run with
+`cargo nextest run --manifest-path crates/querymt-gpui/tools/restructure/Cargo.toml`.
+
+**Film check:** render a scene with
+`QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/<scene>.toml QMT_FILM_OUT=target/film-<step> cargo nextest run -p querymt-gpui --bins --run-ignored only -E 'test(=film::film_scene)'`
+and compare the md5 of its stills with a baseline rendered before the step.
+
+Move plans and group files go under `openspec/changes/finish-gpui-restructure/plans/`.
+
+## 1. Honest reasons (lands first)
+
+- [x] 1.1 Rewrite the `reason` of the 13 `#[expect(clippy::too_many_lines)]` attributes in `src/ui/{agents,start,sidebar,settings,sessions,mod,mesh_join,log_view,inbox,delegates}.rs` and `src/session/golden.rs` from `"split pending: restructure-gpui-large-modules"` to `"split pending: finish-gpui-restructure"` (design D1). Verify that `rg -n 'split pending: restructure-gpui-large-modules' crates/querymt-gpui/src` finds nothing, that `rg -c 'split pending: finish-gpui-restructure' crates/querymt-gpui/src` totals 13, and that `cargo cl-gpui` is clean.
+- [x] 1.2 Update `crates/querymt-gpui/knowledge/development.md` ("The lint": the reason string, and that `finish-gpui-restructure` removes the remaining expectations). Change the "Follow-up changes" bullet of `openspec/changes/restructure-gpui-large-modules/tasks.md` to name `finish-gpui-restructure`. Verify that `cargo run -p querymt-agent --example repository_knowledge -- --root . check` exits 0 (after `acknowledge --whole-document --apply` of the notes whose sources changed).
+  - Run: `rg` shows 0 old reasons and 13 new; `cargo cl-gpui` clean; repository knowledge `check` exits 0 after `acknowledge --whole-document --apply` of `development.md` and `ui.md`.
+
+## 2. Close out `restructure-gpui-large-modules`
+
+- [ ] 2.1 Once the `restructure-gpui-large-modules` branch has merged into `main` as a merge commit, add its pure-move commits to `.git-blame-ignore-revs`, one hash per line, each with a comment naming its task (design D8). The candidates come from that change's `tasks.md`: the "pure move" commits of 4.2 to 4.10 (`33cff9959`, `87f7dad82`, `e9a620da0`, `50b828acf`, `f241bcb11`, `e8c75b8b4`, `5d42ae8d2`, `aebbe0ea1`, `145c0711a`), the test-file moves (`a95f7a561`, `a5ecd4e6d`, `3b561735c`, `cb5498a36`, `7848c12a8`, `e4bf5fded`) and the file splits (`82b047bd5`, `185c5c8ad`, `1a14c5467`, `4b30959d2`, `08de04a47`, `d855cd2c8`, `83d9857a5`). Include only commits that `git show --stat` confirms are moves, and leave out structural commits (5.x, the extractions). Verify that `git merge-base --is-ancestor <hash> main` succeeds for every listed hash and that `git blame --ignore-revs-file .git-blame-ignore-revs crates/querymt-gpui/src/store.rs` runs.
+- [ ] 2.2 Archive `restructure-gpui-large-modules` (`openspec-archive-change`, after 1.1 and 2.1). Then repoint every citation of `openspec/changes/restructure-gpui-large-modules/` in `crates/querymt-gpui/knowledge/*.md`, `crates/querymt-gpui/src` module docs and `.qmt/knowledge.toml` to the archive directory. Verify that `rg -n 'changes/restructure-gpui-large-modules' crates/querymt-gpui .qmt` finds nothing, that `openspec list` no longer shows the change, and that the repository knowledge check exits 0.
+
+## 3. `regroup`: field attributes and renames
+
+- [ ] 3.1 Make `gpui-restructure regroup` move a field's outer attributes and doc comments (`#[cfg(..)]`, `///`) with it into the group struct. Use the `ra_ap_syntax` `RecordField` range, and keep the attribute on that field in the owner's struct literals (design D6). Verify with the unit test `a_cfg_field_keeps_its_attribute_in_the_group` and the tool's test suite.
+- [ ] 3.2 Add a per-group `rename = { old = "new" }` table to the groups TOML, applied to the struct definition and to every prefixed access (design D6). Verify with the unit test `a_renamed_member_is_rewritten_at_every_access` and the tool's test suite.
+- [ ] 3.3 Document `regroup` (groups TOML with `rename`, attribute handling, and fixing struct literals from compiler errors) in the "Restructuring large modules" section of `knowledge/development.md`. Verify that the documented command runs as written on a fixture and that the repository knowledge check exits 0.
+
+## 4. Long functions on existing page structs and the golden fixtures
+
+Each task is one commit: split by region (design D2), remove the `#[expect]` where there is one, and run the gate with the named filter.
+
+- [ ] 4.1 Split `gpui_fixtures::all()` (`src/session/golden.rs`) into `history()`, `commands()`, `compaction()`, `snapshot()`, `undo()` and `input()`, chained in the current order. Shared closures become private functions. Remove its `#[expect]`. Verify that the gate passes with filter `test(/golden_fixtures/)` (every scenario still matches its file under `tests/golden/session/`, run without `UPDATE_GOLDEN`), that `git status crates/querymt-gpui/tests/golden` is clean, and that the scenario names and their order are unchanged (the names `gpui_fixtures::all()` returns, compared before and after with a temporary assertion that is not committed).
+- [ ] 4.2 Split `QmtApp::render_log_view` (`src/ui/log_view.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/log_view/)`.
+- [ ] 4.3 Split `QmtApp::delegate_list` (`src/ui/delegates.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/delegates/)`.
+- [ ] 4.4 Split `QmtApp::render_side_menu` (`src/ui/sidebar.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/sidebar/)`.
+- [ ] 4.5 Split `RequestCards::request_card` (`src/ui/inbox.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/inbox|request_card/)`, and that the film check of `smoke.toml` matches its baseline.
+
+## 5. `QmtApp` sub-states, each followed by its page's long functions
+
+Each regroup is one structural commit. Write the group in `plans/qmt-app-groups.toml` (owner `ui/QmtApp#`, file `src/ui/mod.rs`, with the `rename` table of design D4). Run `regroup` against fresh host and wasm indexes of current `main`, then fix the struct literals and patterns the compiler lists, including `src/film/mod.rs` and the test rigs. Move the group's struct and its pure methods into the module named in design D4, then run the gate.
+
+- [ ] 5.1 Regroup `SessionsUi` (`self.sessions`). Move `confirm_session_delete` handling and the group-limit and child-toggle bookkeeping onto it, with the plain tests `sessions_ui_toggles_children_per_session_key` and `sessions_ui_reports_a_pending_delete_as_an_overlay`. Verify the gate with filter `test(/sessions|sessions_ui/)`.
+- [ ] 5.2 Split `QmtApp::render_sessions` (`src/ui/sessions.rs`) by region, taking `&SessionsUi` where a region needs only the page state. Remove its `#[expect]`. Verify the gate with filter `test(/sessions/)`.
+- [ ] 5.3 Regroup `SettingsUi` (`self.settings`, including the native-only `quick_recording` and `quick_focus`, which keep their `#[cfg]`), with `has_overlay()` and `close_overlays()` and the plain test `settings_reports_an_open_method_menu_only_on_its_page`. Update the route mapping in `src/ui/nav.rs` (`Route::Settings`). Verify the gate with filter `test(/settings|nav::/)`, and that the wasm check passes with the cfg-gated fields inside the group.
+- [ ] 5.4 Split `QmtApp::settings_providers` (`src/ui/settings.rs`, about 620 code lines) by region (provider list, provider row, auth-method menu, key editor, OAuth, maintenance and failed plugins). Remove its `#[expect]`. Verify the gate with filter `test(/settings/)`, and lower the `src/ui/settings.rs` ceiling if the ratchet asks for it.
+- [ ] 5.5 Regroup `AgentsUi` (`self.agents`), with `has_overlay()` and the plain test `agents_ui_reports_the_dialog_and_delete_confirmation`. Verify the gate with filter `test(/agents|nav::/)`.
+- [ ] 5.6 Split `QmtApp::agent_row`, `QmtApp::render_overlay` and `QmtApp::render_details` (`src/ui/agents.rs`), one commit each, removing their three `#[expect]`s. Verify the gate with filter `test(/agents/)` after each.
+- [ ] 5.7 Regroup `MeshUi` (`self.mesh`, including `sharing` and the native-only `confirm_mesh`), with `has_overlay()` and the plain test `mesh_ui_reports_invite_join_and_pending_actions`. Verify the gate with filter `test(/mesh/)` and the wasm check.
+- [ ] 5.8 Split `QmtApp::render_join_dialog` (`src/ui/mesh_join.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/mesh_join|join/)`.
+- [ ] 5.9 Regroup `PaletteUi` (`self.palette_ui`). Verify the gate with filter `test(/keys::|palette/)`.
+- [ ] 5.10 Regroup `StartUi` (`self.start`) with the nested `OptionSelect` (`self.start.select`), with the plain test `option_select_moves_the_cursor_within_the_filtered_rows` for the profile cursor logic of `src/ui/profile_select.rs`. Verify the gate with filter `test(/start|profile_select|model_picker/)` and that the film check of `smoke.toml` matches its baseline.
+- [ ] 5.11 Split `QmtApp::render_start` (`src/ui/start.rs`) by region (workspace, composer, options panel, launch progress) and remove its `#[expect]`. Verify the gate with filter `test(/start/)` and that the film check of `smoke.toml` matches its baseline.
+- [ ] 5.12 Rewrite `QmtApp::overlay_open` (`src/ui/nav.rs`) as the shell checks plus each sub-state's `has_overlay()` (design D4). Verify the gate with filter `test(/nav::|backspace/)` (the existing Backspace and overlay tests, `backspace_stays_under_a_sharing_dialog` among them).
+- [ ] 5.13 Give each sub-state a constructor (`new(window, cx)` where it creates handles, otherwise `Default`) and reduce `QmtApp::new` (`src/ui/mod.rs`) to composing them and the subscriptions. Remove its `#[expect]`. Verify the gate (full `cargo t-gpui`), that the film checks of `smoke.toml` and `smoke-panel.toml` match their baselines, and that `gpui-restructure report` lists no `QmtApp` field outside the shell and the groups of design D4.
+- [ ] 5.14 Update `knowledge/ui.md` and `knowledge/README.md` for the `QmtApp` sub-states (a table of group, module and owned state, and the rule that sub-states never take `Context`). Verify that the repository knowledge check exits 0.
+
+## 6. `SessionPane` sub-states
+
+- [ ] 6.1 Write `plans/session-pane-groups.toml` (owner `ui/session_pane/SessionPane#`; groups `ComposerState` `composer`, `ChromeState` `chrome` and `ItemsState` `items` of design D5) and run `regroup` against fresh host and wasm indexes. Fix struct literals and patterns from compiler errors. Verify the gate with filter `test(/session_view|session_pane|quick::/)` and that the film checks of `smoke.toml` and `smoke-panel.toml` match their baselines.
+- [ ] 6.2 Move the pure logic onto the groups (`ComposerState::on_edit` from the `InputEvent::Change` subscription in `SessionPane::with_density`, `ChromeState::close_all`, `ItemsState::retain_for_session`), with the plain tests `an_edit_resets_the_slash_cursor_and_dismissal`, `closing_the_chrome_closes_every_popover` and `edit_card_viewers_are_dropped_when_the_session_changes`. Verify the gate with filter `test(/session_pane|session_view/)`.
+- [ ] 6.3 Make private every `SessionPane` field that no module outside `session_pane.rs` reads after 6.1 (from `gpui-restructure report` on a fresh index). Verify the gate and that `report` shows no external read of a now-private field.
+- [ ] 6.4 Update `knowledge/sessions.md`, `knowledge/ui.md` and `knowledge/quick-panel.md` for the `SessionPane` groups. Verify that the repository knowledge check exits 0.
+
+## 7. Guard and caller paths
+
+- [ ] 7.1 After the last `#[expect]` is gone, add the check of design D7 to `src/source_budget_tests.rs`: no `too_many_lines` inside an `allow(..)` or `expect(..)` attribute under `src/`, using `blank_literals` so strings and comments do not count. Add the unit tests `a_too_many_lines_expect_is_found` and `too_many_lines_in_a_comment_or_string_is_ignored`. Update "The lint" in `knowledge/development.md` (split the function, do not suppress the lint). Verify that `cargo nextest run -p querymt-gpui --bins -E 'test(/source_budget|too_many_lines/)'` passes, that adding a throwaway `#[expect(clippy::too_many_lines)]` locally makes it fail (then revert), and that the repository knowledge check exits 0.
+- [ ] 7.2 Rewrite callers onto module paths for the `crate::store` re-exports with three or fewer reader files outside `src/store*`, and drop those re-exports (design D8). Use `rust-analyzer ssr` with path rules, one commit, and take the reader counts from `gpui-restructure report`. Verify the gate, and that every re-export still in `src/store.rs` has more than three reader files or is used inside `src/store*` only through `pub use`.
+
+## 8. Integration
+
+- [ ] 8.1 On the final tree, verify that `rg -n 'too_many_lines' crates/querymt-gpui/src --type rust` finds only the D7 guard and its tests, and that `cargo cl-gpui` (clippy's count at the unchanged threshold of 250, the only length measure; design D10) is clean on the host target, and on the wasm target with `cargo clippy -p querymt-gpui --all-targets --target wasm32-unknown-unknown -- -D warnings`. Also verify that `QmtApp` holds only the shell fields and groups of design D4, and that `SessionPane` holds only its shell fields and groups of design D5. Record the counts here.
+- [ ] 8.2 Run the full gate on the final tree (both checks, `cargo t-gpui --no-fail-fast`, fmt, `cargo cl-gpui`), and run the release web build `bash crates/querymt-gpui/web/build.sh --release` to confirm `crates/querymt-gpui/dist/querymt_gpui_bg.wasm` is produced. `cargo tree -i querymt-gpui` (run in `crates/querymt-gpui`) shows no Cargo dependents. `querymt-agent` embeds the wasm build only through `QMT_UI_DIST`, which the `test-gpui.yml` dashboard-embed job covers.
+- [ ] 8.3 Verify that `openspec validate finish-gpui-restructure --strict` passes.
+
+## Workflow follow-up
+
+- Archive `finish-gpui-restructure` after review.
+- Promoting a sub-state to its own GPUI entity or `RenderOnce` component (design D3) is a
+  separate, behaviour-bearing proposal if a sub-state turns out to be self-contained.
+- Optional ratchet: lower `too-many-lines-threshold` from 250 to 200 in
+  `crates/querymt-gpui/clippy.toml`. This adds the 9 functions listed in design D10. It is a
+  separate small change.
+- The remaining `source_budget` exceptions (`quick/panel.rs`, `ui/automations.rs`,
+  `ui/kit.rs`, `ui/session_view/tool_cards.rs`, `ui/settings.rs`) follow the ratchet. Each
+  can get its own split change.

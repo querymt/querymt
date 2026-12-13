@@ -278,7 +278,7 @@ impl QmtApp {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
+        reason = "split pending: finish-gpui-restructure"
     )]
     fn agent_row(
         &self,
@@ -632,7 +632,7 @@ impl QmtApp {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
+        reason = "split pending: finish-gpui-restructure"
     )]
     pub(super) fn render_overlay(
         &mut self,
@@ -1047,7 +1047,7 @@ impl QmtApp {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
+        reason = "split pending: finish-gpui-restructure"
     )]
     fn render_details(
         &self,

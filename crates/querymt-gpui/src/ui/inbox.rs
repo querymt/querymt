@@ -794,7 +794,7 @@ impl RequestCards {
     /// the session view.
     #[expect(
         clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
+        reason = "split pending: finish-gpui-restructure"
     )]
     pub(super) fn request_card(
         &mut self,

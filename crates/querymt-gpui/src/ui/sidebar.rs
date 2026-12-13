@@ -953,7 +953,7 @@ impl QmtApp {
     /// session's own menu, Fork, Move, and Delete).
     #[expect(
         clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
+        reason = "split pending: finish-gpui-restructure"
     )]
     pub(super) fn render_side_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.side.menu.as_ref()?;

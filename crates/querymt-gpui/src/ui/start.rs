@@ -845,7 +845,7 @@ impl QmtApp {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
+        reason = "split pending: finish-gpui-restructure"
     )]
     pub(super) fn render_start(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);

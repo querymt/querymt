@@ -396,7 +396,7 @@ impl QmtApp {
     /// Notices, the persistence line and one row per delegate.
     #[expect(
         clippy::too_many_lines,
-        reason = "split pending: restructure-gpui-large-modules"
+        reason = "split pending: finish-gpui-restructure"
     )]
     fn delegate_list(
         &self,
