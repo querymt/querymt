@@ -137,7 +137,7 @@ Rules:
   private `with_*` constructor for that). In a test module import names explicitly: the
   gpui glob brings a `test` macro that shadows `#[test]`.
 - The regroup is done with `gpui-restructure regroup` and a plan in
-  `openspec/changes/finish-gpui-restructure/plans/` (see [development.md](development.md)).
+  `openspec/changes/archive/2026-12-13-finish-gpui-restructure/plans/` (see [development.md](development.md)).
 
 ## SessionPane: one session surface, two densities
 
