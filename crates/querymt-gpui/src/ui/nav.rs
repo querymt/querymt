@@ -655,13 +655,11 @@ impl QmtApp {
             || self.confirm_undo.is_some()
             || self.fork.is_some()
             || self.worktree.is_some()
-            || self.confirm_delete.is_some()
             || self.sessions.has_overlay()
             || self.mesh_confirm_open()
-            || self.dialog.is_some()
+            || self.agents.has_overlay()
             || self.invite_form
             || self.join_open(cx)
-            || self.details.is_some()
             || self.delegates.open
             || self.workspace_overlay_open()
             || self.automation_overlay_open()

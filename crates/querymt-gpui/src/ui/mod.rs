@@ -118,12 +118,6 @@ pub(crate) struct PendingOpen {
     pub session: String,
 }
 
-pub(crate) struct AgentDialog {
-    pub editing: Option<String>,
-    pub websocket: bool,
-    pub error: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionTab {
     Open,
@@ -278,12 +272,8 @@ pub struct QmtApp {
     delegates: delegates::DelegateDialog,
     setup: setup::SetupState,
     workspaces: workspaces::WorkspacesPage,
-    dialog: Option<AgentDialog>,
-    details: Option<String>,
-    confirm_delete: Option<String>,
-    d_name: Entity<InputState>,
-    d_command: Entity<InputState>,
-    d_address: Entity<InputState>,
+    /// State of the Agents page: the add/edit dialog and its three inputs, the open agent details and the delete confirmation.
+    agents: agents::AgentsUi,
     header_drag: bool,
     /// The last header press landed on a control rather than the bare bar.
     header_press_claimed: bool,
@@ -401,9 +391,7 @@ impl QmtApp {
             cx.new(|cx| model_picker::ModelPicker::new(store, scroll, window, cx))
         };
         let mut sessions = sessions::SessionsUi::new(window, cx);
-        let d_name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Build server"));
-        let d_command = cx.new(|cx| InputState::new(window, cx).placeholder("qmtcode --acp"));
-        let d_address = cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:42069"));
+        let agents = agents::AgentsUi::new(initial_details(&store, cx), window, cx);
         let join_input = cx.new(|cx| InputState::new(window, cx).placeholder("qmt://mesh/join/…"));
         let mut settings = settings::SettingsUi::new(window, cx);
 
@@ -464,7 +452,7 @@ impl QmtApp {
                 }
             }),
         ];
-        for input in [&d_name, &d_command, &d_address] {
+        for input in [&agents.name, &agents.command, &agents.address] {
             subs.push(
                 cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                     InputEvent::PressEnter { .. } => this.save_dialog(cx),
@@ -496,7 +484,6 @@ impl QmtApp {
             },
         ));
 
-        let details = initial_details(&store, cx);
         let first = nav::initial_route(cx);
         let page = first.as_ref().map_or(Page::Start, |r| match r {
             // Shown once its agent lists it.
@@ -569,12 +556,7 @@ impl QmtApp {
             setup: Default::default(),
             workspaces,
             sessions,
-            dialog: None,
-            details,
-            confirm_delete: None,
-            d_name,
-            d_command,
-            d_address,
+            agents,
             header_drag: false,
             header_press_claimed: false,
             invite_form: false,
@@ -769,13 +751,13 @@ impl QmtApp {
             || self.confirm_undo.take().is_some()
             || self.close_fork_dialog()
             || self.close_worktree_dialog()
-            || self.confirm_delete.take().is_some()
+            || self.agents.confirm_delete.take().is_some()
             || self.sessions.close_overlays()
-            || self.dialog.take().is_some()
+            || self.agents.dialog.take().is_some()
             || self.close_join_dialog(cx)
             || self.close_invite_dialog(cx)
             || self.close_mesh_confirm()
-            || self.details.take().is_some()
+            || self.agents.details.take().is_some()
             || self.close_workspace_overlay()
             || (self.page == Page::Mesh && self.sharing.close_editor())
         {

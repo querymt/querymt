@@ -10,10 +10,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::kit::ButtonExt as _;
-use super::{AgentDialog, Page, QmtApp, kit};
+use super::{Page, QmtApp, kit};
 use crate::store::agent_log::{Level, clock};
 use crate::store::{AgentConfig, ConnState, Endpoint, normalize_address};
 use crate::theme::{Palette, palette};
+
+mod state;
+
+use state::AgentDialog;
+pub(super) use state::AgentsUi;
 
 const CAN_SPAWN: bool = cfg!(not(target_family = "wasm"));
 
@@ -38,17 +43,22 @@ impl QmtApp {
     // ---- dialog state --------------------------------------------------------
 
     pub(super) fn open_add_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for input in [&self.d_name, &self.d_command, &self.d_address] {
+        for input in [
+            &self.agents.name,
+            &self.agents.command,
+            &self.agents.address,
+        ] {
             input.update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
         }
-        self.d_command
+        self.agents
+            .command
             .update(cx, |s, cx| s.set_value("qmtcode --acp", window, cx));
-        self.dialog = Some(AgentDialog {
+        self.agents.dialog = Some(AgentDialog {
             editing: None,
             websocket: !CAN_SPAWN,
             error: None,
         });
-        self.d_name.update(cx, |s, cx| s.focus(window, cx));
+        self.agents.name.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
@@ -62,14 +72,17 @@ impl QmtApp {
             Endpoint::Process { command } => (command.clone(), String::new()),
             Endpoint::WebSocket { .. } => (String::new(), config.endpoint_label()),
         };
-        self.d_name
+        self.agents
+            .name
             .update(cx, |s, cx| s.set_value(config.name.clone(), window, cx));
-        self.d_command
+        self.agents
+            .command
             .update(cx, |s, cx| s.set_value(command, window, cx));
-        self.d_address
+        self.agents
+            .address
             .update(cx, |s, cx| s.set_value(address, window, cx));
-        self.details = None;
-        self.dialog = Some(AgentDialog {
+        self.agents.details = None;
+        self.agents.dialog = Some(AgentDialog {
             editing: Some(config.id.clone()),
             websocket: config.is_websocket(),
             error: None,
@@ -78,12 +91,12 @@ impl QmtApp {
     }
 
     pub(super) fn save_dialog(&mut self, cx: &mut Context<Self>) {
-        let Some(dialog) = &mut self.dialog else {
+        let Some(dialog) = &mut self.agents.dialog else {
             return;
         };
-        let name = self.d_name.read(cx).value().trim().to_string();
+        let name = self.agents.name.read(cx).value().trim().to_string();
         let endpoint = if dialog.websocket {
-            match normalize_address(&self.d_address.read(cx).value()) {
+            match normalize_address(&self.agents.address.read(cx).value()) {
                 Ok((address, secure)) => Endpoint::WebSocket { address, secure },
                 Err(err) => {
                     dialog.error = Some(err);
@@ -92,7 +105,7 @@ impl QmtApp {
                 }
             }
         } else {
-            let command = self.d_command.read(cx).value().trim().to_string();
+            let command = self.agents.command.read(cx).value().trim().to_string();
             if command.is_empty() {
                 dialog.error = Some("Enter the command that starts the ACP agent.".into());
                 cx.notify();
@@ -113,7 +126,7 @@ impl QmtApp {
             name
         };
         let editing = dialog.editing.clone();
-        self.dialog = None;
+        self.agents.dialog = None;
         self.store.update(cx, |s, cx| match editing {
             Some(id) => s.update_config(&id, name, endpoint, cx),
             None => {
@@ -239,7 +252,7 @@ impl QmtApp {
                                     .child("Details")
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            this.details = Some(details.clone());
+                                            this.agents.details = Some(details.clone());
                                             cx.notify();
                                         },
                                     )),
@@ -500,7 +513,7 @@ impl QmtApp {
                         .icon(Icon::new(IconName::Info))
                         .on_click(move |_, _, cx| {
                             let _ = a1.update(cx, |this, cx| {
-                                this.details = Some(i1.clone());
+                                this.agents.details = Some(i1.clone());
                                 cx.notify();
                             });
                         }),
@@ -562,7 +575,7 @@ impl QmtApp {
                             .danger()
                             .on_click(move |_, _, cx| {
                                 let _ = a3.update(cx, |this, cx| {
-                                    this.confirm_delete = Some(i3.clone());
+                                    this.agents.confirm_delete = Some(i3.clone());
                                     cx.notify();
                                 });
                             }),
@@ -578,7 +591,7 @@ impl QmtApp {
             .cursor_pointer()
             .hover(move |el| el.bg(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.details = Some(name_id.clone());
+                this.agents.details = Some(name_id.clone());
                 cx.notify();
             }))
             .child(avatar)
@@ -788,7 +801,7 @@ impl QmtApp {
             return Some(self.centered(scrim("scrim-session-delete"), card, cx));
         }
 
-        if let Some(id) = self.confirm_delete.clone() {
+        if let Some(id) = self.agents.confirm_delete.clone() {
             let name = self
                 .store
                 .read(cx)
@@ -815,15 +828,15 @@ impl QmtApp {
                             kit::button("del-cancel")
                                 .label("Cancel")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_delete = None;
+                                    this.agents.confirm_delete = None;
                                     cx.notify();
                                 })),
                         )
                         .child(kit::button("del-ok").danger().label("Delete").on_click(
                             cx.listener(move |this, _, _, cx| {
-                                this.confirm_delete = None;
-                                if this.details.as_deref() == Some(id.as_str()) {
-                                    this.details = None;
+                                this.agents.confirm_delete = None;
+                                if this.agents.details.as_deref() == Some(id.as_str()) {
+                                    this.agents.details = None;
                                 }
                                 this.store.update(cx, |s, cx| s.delete_config(&id, cx));
                             }),
@@ -889,7 +902,7 @@ impl QmtApp {
             return Some(self.centered(scrim("scrim-mesh-switch"), card, cx));
         }
 
-        if let Some(dialog) = &self.dialog {
+        if let Some(dialog) = &self.agents.dialog {
             let websocket = dialog.websocket;
             let error = dialog.error.clone();
             let editing = dialog.editing.is_some();
@@ -909,7 +922,7 @@ impl QmtApp {
                             "Run a local ACP process, or connect to an already-running qmtcode WebSocket server.",
                         )),
                 )
-                .child(field("Agent name", "Shown in the sidebar and session controls.", Input::new(&self.d_name).into_any_element()))
+                .child(field("Agent name", "Shown in the sidebar and session controls.", Input::new(&self.agents.name).into_any_element()))
                 .child(
                     v_flex()
                         .gap_1()
@@ -923,7 +936,7 @@ impl QmtApp {
                                         .label("Local process")
                                         .inactive(!CAN_SPAWN)
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            if let Some(d) = &mut this.dialog {
+                                            if let Some(d) = &mut this.agents.dialog {
                                                 d.websocket = false;
                                                 d.error = None;
                                             }
@@ -936,7 +949,7 @@ impl QmtApp {
                                         .icon(IconName::Globe)
                                         .label("WebSocket server")
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            if let Some(d) = &mut this.dialog {
+                                            if let Some(d) = &mut this.agents.dialog {
                                                 d.websocket = true;
                                                 d.error = None;
                                             }
@@ -954,13 +967,13 @@ impl QmtApp {
                     field(
                         "Server address",
                         "host:port of `qmtcode --acp-ws`. Use wss://host:port for TLS.",
-                        Input::new(&self.d_address).into_any_element(),
+                        Input::new(&self.agents.address).into_any_element(),
                     )
                 } else {
                     field(
                         "Command line",
                         "Executable and arguments that start the ACP agent over stdio.",
-                        Input::new(&self.d_command).into_any_element(),
+                        Input::new(&self.agents.command).into_any_element(),
                     )
                 })
                 .when_some(error, |el, err| {
@@ -978,7 +991,7 @@ impl QmtApp {
                         .justify_end()
                         .gap_2()
                         .child(kit::button("dlg-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                            this.dialog = None;
+                            this.agents.dialog = None;
                             cx.notify();
                         })))
                         .child(
@@ -991,7 +1004,7 @@ impl QmtApp {
             return Some(self.centered(scrim("scrim-dialog"), card, cx));
         }
 
-        let id = self.details.clone()?;
+        let id = self.agents.details.clone()?;
         Some(self.render_details(&id, scrim("scrim-details"), &p, cx))
     }
 
@@ -1175,7 +1188,7 @@ impl QmtApp {
                     .child(
                         kit::icon_button("details-close", IconName::X, "Close").on_click(
                             cx.listener(|this, _, _, cx| {
-                                this.details = None;
+                                this.agents.details = None;
                                 cx.notify();
                             }),
                         ),
@@ -1407,7 +1420,7 @@ impl QmtApp {
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _, _, cx| {
-                this.details = None;
+                this.agents.details = None;
                 cx.notify();
             }))
             .child(panel)

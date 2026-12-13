@@ -380,7 +380,7 @@ impl QmtApp {
 
     fn open_log_view(&mut self, scope: LogScope, window: &mut Window, cx: &mut Context<Self>) {
         // One modal at a time: the sheet or menu this comes from closes.
-        self.details = None;
+        self.agents.details = None;
         self.pane.update(cx, |pane, _| pane.menu_open = false);
         let v = &mut self.log_view;
         v.scope = Some(scope);
@@ -1333,7 +1333,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Agents, cx);
-                app.details = Some("test-agent".into());
+                app.agents.details = Some("test-agent".into());
             })
         });
         render(cx);
@@ -1351,7 +1351,7 @@ mod tests {
                 app.log_view.scope,
                 Some(LogScope::Agent("test-agent".into()))
             );
-            assert!(app.details.is_none(), "one modal at a time");
+            assert!(app.agents.details.is_none(), "one modal at a time");
         });
         assert_eq!(shown(cx), 4);
 
