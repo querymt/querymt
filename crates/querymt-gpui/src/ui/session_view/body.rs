@@ -34,23 +34,28 @@ impl SessionPane {
         let diff_open = self
             .turn_diff_range(cx)
             .and_then(|r| turn_end.keys().copied().filter(|ix| r.contains(ix)).max());
-        let diff_card_h =
-            diff_card_heights(&self.diff_cards, &self.expanded, self.density, window, cx);
+        let diff_card_h = diff_card_heights(
+            &self.items.diff_cards,
+            &self.items.expanded,
+            self.density,
+            window,
+            cx,
+        );
         Rc::new(RenderCtx {
             p,
             syntax: crate::theme::syntax(&p),
             weak: cx.entity().downgrade(),
             density: self.density,
             smooth_scroll: self.smooth_scroll.clone(),
-            expanded: self.expanded.clone(),
+            expanded: self.items.expanded.clone(),
             running,
             last_turn_start: view.last_turn_start(),
             last_ix: view.items.len().saturating_sub(1),
             turn_end,
-            copied: self.copied.clone(),
+            copied: self.items.copied.clone(),
             block_scrolls: self.transcript.block_scrolls.clone(),
             diff_card_h,
-            diff_cards: self.diff_cards.clone(),
+            diff_cards: self.items.diff_cards.clone(),
             cwd: view.cwd.clone(),
             turn_user: view.turn_users(),
             undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
@@ -87,8 +92,8 @@ impl SessionPane {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let details_open = self.expanded.contains(ERROR_DETAILS_KEY);
-        let copied = self.copied.as_deref() == Some(COPIED_ERROR_DETAILS);
+        let details_open = self.items.expanded.contains(ERROR_DETAILS_KEY);
+        let copied = self.items.copied.as_deref() == Some(COPIED_ERROR_DETAILS);
         let details_panel = error_details.clone().filter(|_| details_open).map(|text| {
             div()
                 .id("load-error-details")
@@ -129,8 +134,8 @@ impl SessionPane {
                             "Show details"
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.expanded.remove(ERROR_DETAILS_KEY) {
-                                this.expanded.insert(ERROR_DETAILS_KEY.into());
+                            if !this.items.expanded.remove(ERROR_DETAILS_KEY) {
+                                this.items.expanded.insert(ERROR_DETAILS_KEY.into());
                             }
                             cx.notify();
                         })),
@@ -415,7 +420,7 @@ impl SessionPane {
                         .child(count.to_string()),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.waiting_open = !this.waiting_open;
+                    this.chrome.waiting_open = !this.chrome.waiting_open;
                     cx.notify();
                 }))
         })
@@ -794,9 +799,9 @@ impl SessionPane {
 
         let pending_inputs = view_snapshot.pending_inputs.clone();
         if pending_inputs.is_empty() {
-            self.waiting_open = false;
+            self.chrome.waiting_open = false;
         }
-        let waiting_open = self.waiting_open;
+        let waiting_open = self.chrome.waiting_open;
         let count = pending_inputs.len();
         let waiting_bubble = Self::waiting_bubble(count, waiting_open, p, glass, cx);
         let waiting_panel = self.waiting_panel(&pending_inputs, waiting_open, can_discard, p, cx);

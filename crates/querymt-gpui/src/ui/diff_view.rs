@@ -1023,24 +1023,26 @@ impl SessionPane {
             .view(cx)
             .map(|v| (format!("{}/{}", v.agent_id, v.session_id), v.cwd.clone()))
             .unwrap_or_default();
-        if self.diff_cards_session != session_key {
-            self.diff_cards_session = session_key;
-            self.diff_cards.clear();
+        if self.items.diff_cards_session != session_key {
+            self.items.diff_cards_session = session_key;
+            self.items.diff_cards.clear();
         }
         let layout = if self.density.is_compact() {
             DiffLayout::Unified
         } else {
             self.diff_layout(cx)
         };
-        let calls = match (&self.session, self.expanded.is_empty()) {
-            (Some(session), false) => session.read(cx).view.calls_with_diffs(&self.expanded),
+        let calls = match (&self.session, self.items.expanded.is_empty()) {
+            (Some(session), false) => session.read(cx).view.calls_with_diffs(&self.items.expanded),
             _ => Vec::new(),
         };
-        self.diff_cards
+        self.items
+            .diff_cards
             .retain(|id, _| calls.iter().any(|c| &c.id == id));
         for call in calls {
             let signature = vec![call.uid];
             let fresh = self
+                .items
                 .diff_cards
                 .get(&call.id)
                 .is_none_or(|v| v.signature != signature);
@@ -1051,15 +1053,15 @@ impl SessionPane {
                     ResultView::Patch(patch) if call.diffs.is_empty() => patch.clone(),
                     _ => TurnPatch::build(&cwd, [&*call]),
                 };
-                match self.diff_cards.get_mut(&call.id) {
+                match self.items.diff_cards.get_mut(&call.id) {
                     Some(v) => v.set_patch(&patch, signature, &cwd, cx),
                     None => {
                         let view = DiffView::new(&patch, signature, layout, &cwd, cx);
-                        self.diff_cards.insert(call.id.clone(), view);
+                        self.items.diff_cards.insert(call.id.clone(), view);
                     }
                 }
             }
-            if let Some(v) = self.diff_cards.get_mut(&call.id) {
+            if let Some(v) = self.items.diff_cards.get_mut(&call.id) {
                 v.sync(layout, cx);
             }
         }

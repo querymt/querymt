@@ -294,8 +294,8 @@ pub(super) fn toggle_expanded(weak: &WeakEntity<SessionPane>, key: String, cx: &
     let _ = weak.update(cx, |this, cx| {
         // Inspecting a block is a reading action, not new content to follow.
         this.transcript.list.pause_following_tail();
-        if !this.expanded.remove(&key) {
-            this.expanded.insert(key);
+        if !this.items.expanded.remove(&key) {
+            this.items.expanded.insert(key);
         }
         cx.notify();
     });

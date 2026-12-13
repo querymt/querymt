@@ -381,7 +381,8 @@ impl QmtApp {
     fn open_log_view(&mut self, scope: LogScope, window: &mut Window, cx: &mut Context<Self>) {
         // One modal at a time: the sheet or menu this comes from closes.
         self.agents.details = None;
-        self.pane.update(cx, |pane, _| pane.menu_open = false);
+        self.pane
+            .update(cx, |pane, _| pane.chrome.menu_open = false);
         let v = &mut self.log_view;
         v.scope = Some(scope);
         v.expanded.clear();
@@ -1441,7 +1442,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Session, cx);
-                app.pane.update(cx, |pane, _| pane.menu_open = true);
+                app.pane.update(cx, |pane, _| pane.chrome.menu_open = true);
             })
         });
         render(cx);
@@ -1456,7 +1457,7 @@ mod tests {
                     session: Some("s1".into())
                 })
             );
-            assert!(!app.pane.read(cx).menu_open);
+            assert!(!app.pane.read(cx).chrome.menu_open);
         });
 
         // Traffic: a prompt that fails, a streamed reply, another session.
@@ -1546,7 +1547,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Session, cx);
-                app.pane.update(cx, |pane, _| pane.menu_open = true);
+                app.pane.update(cx, |pane, _| pane.chrome.menu_open = true);
             });
             window.render_frame(cx);
         })

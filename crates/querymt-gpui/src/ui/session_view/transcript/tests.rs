@@ -22,7 +22,7 @@ mod perf {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, _| {
                 // Expand the work group ("+N previous work entries").
-                app.expanded.insert("tool-t0".into());
+                app.items.expanded.insert("tool-t0".into());
             });
             for _ in 0..3 {
                 window.refresh();
@@ -74,7 +74,7 @@ mod perf_export {
         );
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, _| {
-                app.expanded.insert("tool-t0".into());
+                app.items.expanded.insert("tool-t0".into());
             });
             for _ in 0..120 {
                 app.update(cx, |app, _| {

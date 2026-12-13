@@ -146,13 +146,13 @@ impl SessionPane {
     /// for this text, or nothing to list. Every slash key handler asks this,
     /// so keys act only while the list shows.
     pub(super) fn slash_list(&self, window: &Window, cx: &App) -> Option<SlashList> {
-        if !Focusable::focus_handle(&self.prompt, cx).is_focused(window) {
+        if !Focusable::focus_handle(&self.composer.prompt, cx).is_focused(window) {
             return None;
         }
-        let state = self.prompt.read(cx);
+        let state = self.composer.prompt.read(cx);
         let text = state.value();
         let query = slash_query(&text, state.cursor())?;
-        if self.slash_dismissed.as_deref() == Some(text.as_ref()) {
+        if self.composer.slash_dismissed.as_deref() == Some(text.as_ref()) {
             return None;
         }
         let commands = self.slash_commands(cx);
@@ -172,10 +172,10 @@ impl SessionPane {
 
     /// The command to hint at below the completed `/name `, as `(name, hint)`.
     pub(super) fn slash_hint(&self, cx: &App) -> Option<(String, String)> {
-        let text = self.prompt.read(cx).value();
+        let text = self.composer.prompt.read(cx).value();
         let commands = self.slash_commands(cx);
         // A command that was not sent says why, in place of its hint.
-        if let Some(blocked) = self.blocked
+        if let Some(blocked) = self.composer.blocked
             && let Some(c) = recognise(&text, commands)
         {
             return Some((
@@ -192,13 +192,15 @@ impl SessionPane {
             return false;
         };
         let len = list.matches.len();
-        let at = self.slash_cursor.min(len - 1);
-        self.slash_cursor = if down {
+        let at = self.composer.slash_cursor.min(len - 1);
+        self.composer.slash_cursor = if down {
             (at + 1) % len
         } else {
             (at + len - 1) % len
         };
-        self.slash_scroll.scroll_to_item(self.slash_cursor);
+        self.composer
+            .slash_scroll
+            .scroll_to_item(self.composer.slash_cursor);
         cx.notify();
         true
     }
@@ -208,7 +210,7 @@ impl SessionPane {
         let Some(list) = self.slash_list(window, cx) else {
             return false;
         };
-        let at = self.slash_cursor.min(list.matches.len() - 1);
+        let at = self.composer.slash_cursor.min(list.matches.len() - 1);
         self.complete_slash(&list.matches[at].name, window, cx);
         true
     }
@@ -221,15 +223,15 @@ impl SessionPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = self.prompt.read(cx).value().to_string();
+        let text = self.composer.prompt.read(cx).value().to_string();
         let (text, column) = complete(&text, name);
-        self.prompt.update(cx, |state, cx| {
+        self.composer.prompt.update(cx, |state, cx| {
             state.set_value(text, window, cx);
             // Moves the caret and focuses the composer.
             state.set_cursor_position(Position::new(0, column), window, cx);
         });
-        self.slash_cursor = 0;
-        self.slash_dismissed = None;
+        self.composer.slash_cursor = 0;
+        self.composer.slash_dismissed = None;
         cx.notify();
     }
 
@@ -246,7 +248,7 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) {
         let name = name.trim_start_matches('/');
-        let draft = self.prompt.read(cx).value().to_string();
+        let draft = self.composer.prompt.read(cx).value().to_string();
         let (text, cursor) = if draft.trim().is_empty() {
             let text = format!("/{name} ");
             let end = end_position(&text);
@@ -259,13 +261,13 @@ impl SessionPane {
             let end = end_position(&text);
             (text, end)
         };
-        self.prompt.update(cx, |state, cx| {
+        self.composer.prompt.update(cx, |state, cx| {
             state.set_value(text, window, cx);
             // Moves the caret and focuses the composer.
             state.set_cursor_position(cursor, window, cx);
         });
-        self.slash_cursor = 0;
-        self.slash_dismissed = None;
+        self.composer.slash_cursor = 0;
+        self.composer.slash_dismissed = None;
         cx.notify();
     }
 
@@ -287,15 +289,15 @@ impl SessionPane {
             .map(|c| c.subcommands.iter().map(|s| s.name.clone()).collect())
             .unwrap_or_default();
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
-        let draft = self.prompt.read(cx).value().to_string();
+        let draft = self.composer.prompt.read(cx).value().to_string();
         let (text, cursor) = complete_subcommand(&draft, bare, subcommand, &known);
-        self.prompt.update(cx, |state, cx| {
+        self.composer.prompt.update(cx, |state, cx| {
             state.set_value(text, window, cx);
             // Moves the caret and focuses the composer.
             state.set_cursor_position(cursor, window, cx);
         });
-        self.slash_cursor = 0;
-        self.slash_dismissed = None;
+        self.composer.slash_cursor = 0;
+        self.composer.slash_dismissed = None;
         cx.notify();
     }
 
@@ -327,7 +329,7 @@ impl SessionPane {
             .clone()
             .filter(|_| self.readiness(command.as_ref(), cx).is_ok())
         {
-            let delivery = self.delivery;
+            let delivery = self.composer.delivery;
             self.store.update(cx, |s, cx| {
                 s.send_prompt(&session, format!("/{name}"), Vec::new(), delivery, cx)
             });
@@ -346,7 +348,7 @@ impl SessionPane {
         if self.slash_list(window, cx).is_none() {
             return false;
         }
-        self.slash_dismissed = Some(self.prompt.read(cx).value().to_string());
+        self.composer.slash_dismissed = Some(self.composer.prompt.read(cx).value().to_string());
         true
     }
 
@@ -391,7 +393,7 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *p;
-        let selected = self.slash_cursor.min(list.matches.len() - 1);
+        let selected = self.composer.slash_cursor.min(list.matches.len() - 1);
         let rows = list.matches.iter().enumerate().map(|(ix, command)| {
             let name = command.name.clone();
             let hint = command.input_hint.clone().filter(|h| !h.is_empty());
@@ -460,7 +462,7 @@ impl SessionPane {
                     .p_1()
                     .max_h(kit::rpx(ROW_HEIGHT * MAX_ROWS as f32 + 8.))
                     .overflow_y_scroll()
-                    .track_scroll(&self.slash_scroll)
+                    .track_scroll(&self.composer.slash_scroll)
                     .children(rows),
             )
             .into_any_element()
@@ -741,7 +743,13 @@ mod ui_tests {
 
     fn text(cx: &mut TestAppContext, rig: &Rig) -> String {
         rig.app.read_with(cx, |app, cx| {
-            app.pane.read(cx).prompt.read(cx).value().to_string()
+            app.pane
+                .read(cx)
+                .composer
+                .prompt
+                .read(cx)
+                .value()
+                .to_string()
         })
     }
 
@@ -771,7 +779,7 @@ mod ui_tests {
 
     fn focused(cx: &mut TestAppContext, rig: &Rig) -> bool {
         cx.update_window(rig.handle, |_, window, cx| {
-            let prompt = rig.app.read(cx).pane.read(cx).prompt.clone();
+            let prompt = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
             gpui_kit::Focusable::focus_handle(&prompt, cx).is_focused(window)
         })
         .unwrap()
@@ -1004,7 +1012,7 @@ mod ui_tests {
         assert!(focused(cx, &rig), "the composer keeps focus");
         assert!(listed(cx, &rig).is_empty(), "completed, so closed");
         let cursor = rig.app.read_with(cx, |app, cx| {
-            let c = app.pane.read(cx).prompt.read(cx).cursor_position();
+            let c = app.pane.read(cx).composer.prompt.read(cx).cursor_position();
             (c.line, c.character)
         });
         assert_eq!(cursor, (0, 10));
@@ -1017,7 +1025,8 @@ mod ui_tests {
         type_text(cx, &rig, "/");
         keys(cx, &rig, "down");
         assert_eq!(
-            rig.app.read_with(cx, |a, cx| a.pane.read(cx).slash_cursor),
+            rig.app
+                .read_with(cx, |a, cx| a.pane.read(cx).composer.slash_cursor),
             1
         );
         assert_eq!(
@@ -1027,13 +1036,15 @@ mod ui_tests {
         );
         keys(cx, &rig, "down");
         assert_eq!(
-            rig.app.read_with(cx, |a, cx| a.pane.read(cx).slash_cursor),
+            rig.app
+                .read_with(cx, |a, cx| a.pane.read(cx).composer.slash_cursor),
             0,
             "wraps"
         );
         keys(cx, &rig, "up");
         assert_eq!(
-            rig.app.read_with(cx, |a, cx| a.pane.read(cx).slash_cursor),
+            rig.app
+                .read_with(cx, |a, cx| a.pane.read(cx).composer.slash_cursor),
             1,
             "wraps back"
         );
@@ -1048,7 +1059,8 @@ mod ui_tests {
         type_text(cx, &rig, "/");
         assert!(!listed(cx, &rig).is_empty(), "the list reopened");
         assert_eq!(
-            rig.app.read_with(cx, |a, cx| a.pane.read(cx).slash_cursor),
+            rig.app
+                .read_with(cx, |a, cx| a.pane.read(cx).composer.slash_cursor),
             0
         );
     }
@@ -1083,7 +1095,7 @@ mod ui_tests {
         // Back into the first word: the list returns, Tab keeps the rest.
         cx.update_window(rig.handle, |_, window, cx| {
             rig.app.update(cx, |app, cx| {
-                let prompt = app.pane.read(cx).prompt.clone();
+                let prompt = app.pane.read(cx).composer.prompt.clone();
                 prompt.update(cx, |s, cx| {
                     s.set_cursor_position(
                         gpui_kit::component::input::Position::new(0, 4),

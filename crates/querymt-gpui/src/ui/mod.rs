@@ -598,7 +598,7 @@ impl QmtApp {
         !self.delegates.open
             && (self.palette_ui.open
                 || self.model_picker.read(cx).is_open()
-                || self.pane.read(cx).options_open
+                || self.pane.read(cx).composer.options_open
                 || self.start.has_overlay())
     }
 

@@ -541,7 +541,10 @@ fn palette_sends_a_command_without_input(cx: &mut TestAppContext) {
     });
     // The composer was not touched.
     rig.app.read_with(cx, |app, cx| {
-        assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
+        assert_eq!(
+            app.pane.read(cx).composer.prompt.read(cx).value().as_ref(),
+            ""
+        );
     });
 }
 
@@ -649,7 +652,10 @@ fn palette_runs_an_optional_input_command(cx: &mut TestAppContext) {
     assert_eq!(prompts(&sent(&rig)), ["/compact"]);
     rig.app.read_with(cx, |app, cx| {
         assert!(!app.palette_ui.open, "the palette closes");
-        assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
+        assert_eq!(
+            app.pane.read(cx).composer.prompt.read(cx).value().as_ref(),
+            ""
+        );
     });
 }
 
@@ -706,7 +712,10 @@ fn picking_an_unavailable_command_keeps_the_palette_open(cx: &mut TestAppContext
     assert!(sent(&rig).is_empty(), "nothing is sent");
     rig.app.read_with(cx, |app, cx| {
         assert!(app.palette_ui.open, "the palette stays open");
-        assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
+        assert_eq!(
+            app.pane.read(cx).composer.prompt.read(cx).value().as_ref(),
+            ""
+        );
     });
 }
 
@@ -776,7 +785,7 @@ fn composer_draft_becomes_the_arguments(cx: &mut TestAppContext) {
         |_| {},
     );
     cx.update_window(rig.handle, |_, window, cx| {
-        let prompt = rig.app.read(cx).pane.read(cx).prompt.clone();
+        let prompt = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
         prompt.update(cx, |s, cx| s.set_value("closures in Rust", window, cx));
     })
     .unwrap();
@@ -784,7 +793,7 @@ fn composer_draft_becomes_the_arguments(cx: &mut TestAppContext) {
     pick(cx, &rig, target);
     assert!(sent(&rig).is_empty());
     cx.update_window(rig.handle, |_, _, cx| {
-        let state = rig.app.read(cx).pane.read(cx).prompt.clone();
+        let state = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
         let state = state.read(cx);
         assert_eq!(state.value().as_ref(), "/explain closures in Rust");
         let c = state.cursor_position();
@@ -802,7 +811,7 @@ fn a_path_draft_becomes_the_arguments(cx: &mut TestAppContext) {
         |_| {},
     );
     cx.update_window(rig.handle, |_, window, cx| {
-        let prompt = rig.app.read(cx).pane.read(cx).prompt.clone();
+        let prompt = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
         prompt.update(cx, |s, cx| {
             s.set_value("/tmp/build.log is empty", window, cx)
         });
@@ -812,7 +821,7 @@ fn a_path_draft_becomes_the_arguments(cx: &mut TestAppContext) {
     pick(cx, &rig, target);
     assert!(sent(&rig).is_empty());
     cx.update_window(rig.handle, |_, _, cx| {
-        let state = rig.app.read(cx).pane.read(cx).prompt.clone();
+        let state = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
         let state = state.read(cx);
         // The path is part of the message, not a command name to replace.
         assert_eq!(state.value().as_ref(), "/explain /tmp/build.log is empty");
@@ -882,7 +891,7 @@ fn tab_adds_arguments_to_an_optional_command(cx: &mut TestAppContext) {
     rig.app.read_with(cx, |app, cx| {
         assert!(!app.palette_ui.open, "the palette closes");
         assert_eq!(
-            app.pane.read(cx).prompt.read(cx).value().as_ref(),
+            app.pane.read(cx).composer.prompt.read(cx).value().as_ref(),
             "/compact "
         );
     });
@@ -903,7 +912,10 @@ fn tab_on_a_command_without_input_does_nothing(cx: &mut TestAppContext) {
     assert!(sent(&rig).is_empty());
     rig.app.read_with(cx, |app, cx| {
         assert!(app.palette_ui.open, "the palette stays open");
-        assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
+        assert_eq!(
+            app.pane.read(cx).composer.prompt.read(cx).value().as_ref(),
+            ""
+        );
     });
     // An Actions row: Tab changes nothing either.
     highlight_row(cx, &rig, "New session");
@@ -911,7 +923,10 @@ fn tab_on_a_command_without_input_does_nothing(cx: &mut TestAppContext) {
     assert!(sent(&rig).is_empty());
     rig.app.read_with(cx, |app, cx| {
         assert!(app.palette_ui.open);
-        assert_eq!(app.pane.read(cx).prompt.read(cx).value().as_ref(), "");
+        assert_eq!(
+            app.pane.read(cx).composer.prompt.read(cx).value().as_ref(),
+            ""
+        );
     });
 }
 
@@ -971,7 +986,7 @@ fn worktree_commands() -> Value {
 
 fn prompt_value(cx: &mut TestAppContext, rig: &Rig) -> (String, (u32, u32)) {
     rig.app.read_with(cx, |app, cx| {
-        let state = app.pane.read(cx).prompt.clone();
+        let state = app.pane.read(cx).composer.prompt.clone();
         let state = state.read(cx);
         let cursor = state.cursor_position();
         (state.value().to_string(), (cursor.line, cursor.character))
@@ -1092,7 +1107,7 @@ fn subcommand_keeps_the_composer_draft(cx: &mut TestAppContext) {
         |_| {},
     );
     cx.update_window(rig.handle, |_, window, cx| {
-        let prompt = rig.app.read(cx).pane.read(cx).prompt.clone();
+        let prompt = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
         prompt.update(cx, |s, cx| s.set_value("feature-x", window, cx));
     })
     .unwrap();
@@ -1115,7 +1130,7 @@ fn subcommand_replaces_a_typed_subcommand(cx: &mut TestAppContext) {
         |_| {},
     );
     cx.update_window(rig.handle, |_, window, cx| {
-        let prompt = rig.app.read(cx).pane.read(cx).prompt.clone();
+        let prompt = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
         prompt.update(cx, |s, cx| s.set_value("/worktree status ws-1", window, cx));
     })
     .unwrap();
@@ -1193,7 +1208,7 @@ fn palette_fills_the_composer_for_a_command_with_input(cx: &mut TestAppContext) 
     pick(cx, &rig, target);
     assert!(sent(&rig).is_empty(), "nothing is sent");
     cx.update_window(rig.handle, |_, window, cx| {
-        let entity = rig.app.read(cx).pane.read(cx).prompt.clone();
+        let entity = rig.app.read(cx).pane.read(cx).composer.prompt.clone();
         let state = entity.read(cx);
         assert_eq!(state.value().as_ref(), "/explain ");
         let cursor = state.cursor_position();
@@ -1208,7 +1223,7 @@ fn prompt_focused(cx: &mut TestAppContext, rig: &Rig) -> bool {
     cx.update_window(rig.handle, |_, window, cx| {
         let app = rig.app.read(cx);
         let prompt = if app.page == Page::Session {
-            app.pane.read(cx).prompt.clone()
+            app.pane.read(cx).composer.prompt.clone()
         } else {
             app.start.prompt.clone()
         };

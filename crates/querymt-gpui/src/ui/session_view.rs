@@ -160,15 +160,15 @@ const MODE_OUTLINE_STRENGTH: f32 = 0.45;
 
 impl SessionPane {
     pub(super) fn flash_copied(&mut self, key: String, cx: &mut Context<Self>) {
-        self.copied = Some(key.clone());
+        self.items.copied = Some(key.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1200))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.copied.as_deref() == Some(key.as_str()) {
-                    this.copied = None;
+                if this.items.copied.as_deref() == Some(key.as_str()) {
+                    this.items.copied = None;
                     cx.notify();
                 }
             });

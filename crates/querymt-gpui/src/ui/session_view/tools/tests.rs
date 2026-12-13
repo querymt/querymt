@@ -179,7 +179,7 @@ mod delegate_pill_tests {
         drop(vcx);
 
         assert!(
-            cx.update(|cx| !pane.read(cx).expanded.contains("t1")),
+            cx.update(|cx| !pane.read(cx).items.expanded.contains("t1")),
             "the card stays collapsed"
         );
         assert_eq!(shown(&pane, cx), before, "the shown session is unchanged");
@@ -202,7 +202,7 @@ mod delegate_pill_tests {
         drop(vcx);
 
         assert!(
-            cx.update(|cx| pane.read(cx).expanded.contains("t1")),
+            cx.update(|cx| pane.read(cx).items.expanded.contains("t1")),
             "the card expands"
         );
     }
@@ -257,7 +257,7 @@ mod diff_card_tests {
     ) {
         cx.update_window(handle, |_, window, cx| {
             pane.update(cx, |pane, cx| {
-                pane.expanded.insert(id.into());
+                pane.items.expanded.insert(id.into());
                 cx.notify();
             });
             window.refresh();
@@ -287,11 +287,12 @@ mod diff_card_tests {
             )],
             Density::Comfortable,
         );
-        cx.update(|cx| assert!(pane.read(cx).diff_cards.is_empty(), "made on expand"));
+        cx.update(|cx| assert!(pane.read(cx).items.diff_cards.is_empty(), "made on expand"));
         expand(cx, handle, &pane, "e1");
         cx.update(|cx| {
             let pane = pane.read(cx);
             let card = pane
+                .items
                 .diff_cards
                 .get("e1")
                 .expect("the expanded card's viewer");
@@ -308,14 +309,14 @@ mod diff_card_tests {
         // Collapsing the card drops its viewer.
         cx.update_window(handle, |_, window, cx| {
             pane.update(cx, |pane, cx| {
-                pane.expanded.clear();
+                pane.items.expanded.clear();
                 cx.notify();
             });
             window.refresh();
             window.render_frame(cx);
         })
         .unwrap();
-        cx.update(|cx| assert!(pane.read(cx).diff_cards.is_empty()));
+        cx.update(|cx| assert!(pane.read(cx).items.diff_cards.is_empty()));
     }
 
     // desktop-diff-view / Multi-file edit card
@@ -488,8 +489,8 @@ mod diff_card_tests {
         cx.update(|cx| {
             pane.update(cx, |pane, cx| {
                 let key = crate::ui::session_view::tool_cards::wrap_key(id);
-                if !pane.expanded.remove(&key) {
-                    pane.expanded.insert(key);
+                if !pane.items.expanded.remove(&key) {
+                    pane.items.expanded.insert(key);
                 }
                 cx.notify();
             })
@@ -675,7 +676,14 @@ mod diff_card_tests {
             });
             expand(cx, handle, &pane, "e1");
             cx.update(|cx| {
-                let card = pane.read(cx).diff_cards.get("e1").unwrap().state.clone();
+                let card = pane
+                    .read(cx)
+                    .items
+                    .diff_cards
+                    .get("e1")
+                    .unwrap()
+                    .state
+                    .clone();
                 assert_eq!(card.read(cx).mode(), mode);
             });
         }
@@ -729,7 +737,7 @@ mod tool_card_tests {
     ) {
         cx.update_window(handle, |_, window, cx| {
             pane.update(cx, |pane, cx| {
-                pane.expanded.insert(key.to_owned());
+                pane.items.expanded.insert(key.to_owned());
                 cx.notify();
             });
             window.render_frame(cx);
@@ -1139,7 +1147,7 @@ mod tool_card_tests {
         let view = with_call("Run git", "other", "completed", json!({"c": "d"}), text);
         let (handle, pane) = open(cx, view);
         expand(cx, handle, &pane, "t1");
-        cx.update(|cx| assert!(pane.read(cx).diff_cards.contains_key("t1")));
+        cx.update(|cx| assert!(pane.read(cx).items.diff_cards.contains_key("t1")));
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("diff-card-t1").is_some());
     }
@@ -1281,6 +1289,7 @@ mod tool_card_tests {
         cx.update(|cx| {
             assert!(
                 pane.read(cx)
+                    .items
                     .expanded
                     .contains(&crate::ui::session_view::more_key("t1"))
             )

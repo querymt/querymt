@@ -51,14 +51,14 @@ fn an_expanded_large_group_becomes_one_row_per_block(cx: &mut gpui_kit::TestAppC
         };
         assert_eq!(rows(&app, cx), 2);
         app.update(cx, |app, cx| {
-            app.expanded.insert("tool-t0".into());
+            app.items.expanded.insert("tool-t0".into());
             cx.notify();
         });
         window.render_frame(cx);
         // Expanded: the prompt, the header, and a row per call.
         assert_eq!(rows(&app, cx), 1 + 1 + 300);
         app.update(cx, |app, cx| {
-            app.expanded.remove("tool-t0");
+            app.items.expanded.remove("tool-t0");
             cx.notify();
         });
         window.render_frame(cx);
@@ -95,7 +95,7 @@ fn shortened_output_is_fetched_whole(cx: &mut gpui_kit::TestAppContext) {
     } = app_with(cx, view, json!(["querymt/session/toolContent"]));
     cx.update_window(handle, |_, window, cx| {
         app.update(cx, |app, _| {
-            app.expanded.insert("t1".into());
+            app.items.expanded.insert("t1".into());
         });
         window.render_frame(cx);
         app.update(cx, |app, cx| app.load_tool_content("t1", "result", cx));

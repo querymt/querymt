@@ -93,17 +93,17 @@ pub(super) fn usage_ring(
                 .child(k.short())
                 .tooltip(move |window, cx| kit::wrap_tip(hint).build(window, cx))
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    this.usage_hovered = hovered
+                    this.chrome.usage_hovered = hovered
                         .then_some(k)
-                        .or(this.usage_hovered.filter(|h| *h != k));
+                        .or(this.chrome.usage_hovered.filter(|h| *h != k));
                     cx.notify();
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.usage_pinned == Some(k) {
-                        this.usage_pinned = None;
-                        this.usage_hovered = None;
+                    if this.chrome.usage_pinned == Some(k) {
+                        this.chrome.usage_pinned = None;
+                        this.chrome.usage_hovered = None;
                     } else {
-                        this.usage_pinned = Some(k);
+                        this.chrome.usage_pinned = Some(k);
                     }
                     cx.notify();
                 }))
@@ -248,29 +248,30 @@ impl SessionPane {
     }
 
     pub(crate) fn send_session_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.prompt.read(cx).value().trim().to_string();
-        if text.is_empty() && self.attachments.is_empty() {
+        let text = self.composer.prompt.read(cx).value().trim().to_string();
+        if text.is_empty() && self.composer.attachments.is_empty() {
             return;
         }
         let command = recognise(&text, self.slash_commands(cx)).cloned();
         if let Err(blocked) = self.readiness(command.as_ref(), cx) {
             // A blocked command keeps its text and says why under the
             // composer; an ordinary prompt stays silent, as before.
-            self.blocked = command.map(|_| blocked);
+            self.composer.blocked = command.map(|_| blocked);
             cx.notify();
             return;
         }
-        self.blocked = None;
+        self.composer.blocked = None;
         let Some(session) = self.session.clone() else {
             return;
         };
-        let attachments = std::mem::take(&mut self.attachments);
-        self.attach_error = None;
-        let delivery = self.delivery;
+        let attachments = std::mem::take(&mut self.composer.attachments);
+        self.composer.attach_error = None;
+        let delivery = self.composer.delivery;
         self.store.update(cx, |s, cx| {
             s.send_prompt(&session, text, attachments, delivery, cx)
         });
-        self.prompt
+        self.composer
+            .prompt
             .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
         self.transcript.list.set_follow_mode(FollowMode::Tail);
         self.transcript.list.scroll_to_end();
@@ -291,7 +292,7 @@ impl SessionPane {
                 .text_color(p.dim)
                 .child(title)
         };
-        let delivery = self.delivery;
+        let delivery = self.composer.delivery;
         v_flex()
             .id("session-options-panel")
             .absolute()
@@ -308,7 +309,7 @@ impl SessionPane {
             .occlude()
             .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                 this.dismissed.record("session-options", ev);
-                this.options_open = false;
+                this.composer.options_open = false;
                 this.restore_focus(window, cx);
                 cx.notify();
             }))
@@ -338,7 +339,7 @@ impl SessionPane {
                                     .icon(IconName::Navigation)
                                     .label("Steer")
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.delivery = Delivery::Steer;
+                                        this.composer.delivery = Delivery::Steer;
                                         this.restore_focus(window, cx);
                                         cx.notify();
                                     })),
@@ -349,7 +350,7 @@ impl SessionPane {
                                     .icon(IconName::Plus)
                                     .label("Queue")
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.delivery = Delivery::Queue;
+                                        this.composer.delivery = Delivery::Queue;
                                         this.restore_focus(window, cx);
                                         cx.notify();
                                     })),
@@ -398,8 +399,8 @@ impl SessionPane {
             .map(|(name, hint)| self.render_slash_hint(name, hint, p, cx));
         let running = view.running();
         let loading = view.loading;
-        let has_text = !self.prompt.read(cx).value().trim().is_empty();
-        let has_draft = has_text || !self.attachments.is_empty();
+        let has_text = !self.composer.prompt.read(cx).value().trim().is_empty();
+        let has_draft = has_text || !self.composer.attachments.is_empty();
         let connected = self
             .store
             .read(cx)
@@ -479,9 +480,11 @@ impl SessionPane {
             }))
             // The compact composer is the quick panel's, in its palette:
             // placeholder, selection and caret too.
-            .when(compact, |el| el.child(kit::input_colours(&self.prompt, p)))
+            .when(compact, |el| {
+                el.child(kit::input_colours(&self.composer.prompt, p))
+            })
             .child(
-                Textarea::new(&self.prompt)
+                Textarea::new(&self.composer.prompt)
                     .appearance(false)
                     .on_paste(start::paste_handler(cx)),
             );
@@ -531,7 +534,7 @@ impl SessionPane {
             // No shadow on a material: it would lie on the glass as a dark smudge.
             .when(!(compact && self.glass), |el| el.shadow_md())
             .children(slash_hint)
-            .when_some(self.attach_error.clone(), |el, err| {
+            .when_some(self.composer.attach_error.clone(), |el, err| {
                 el.child(
                     h_flex()
                         .gap_1p5()
@@ -545,7 +548,7 @@ impl SessionPane {
                             kit::icon_button("s-dismiss-attach", IconName::X, "Dismiss")
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.attach_error = None;
+                                    this.composer.attach_error = None;
                                     cx.notify();
                                 })),
                         ),
@@ -601,8 +604,8 @@ impl SessionPane {
                 if this.dismissed.closed_by("session-options", ev) {
                     return;
                 }
-                this.options_open = !this.options_open;
-                if !this.options_open {
+                this.composer.options_open = !this.composer.options_open;
+                if !this.composer.options_open {
                     this.restore_focus(window, cx);
                 }
                 cx.notify();
@@ -619,7 +622,7 @@ impl SessionPane {
             .debug_selector(|| "composer-options".into())
             .relative()
             .child(options_button)
-            .when(self.options_open, |el| {
+            .when(self.composer.options_open, |el| {
                 el.child(
                     deferred(self.session_options_panel(mode, control, pending, p, cx))
                         .with_priority(1),
@@ -650,7 +653,7 @@ impl SessionPane {
                 .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
                 .into_any_element()
         } else if running && control {
-            let queue = self.delivery == Delivery::Queue;
+            let queue = self.composer.delivery == Delivery::Queue;
             h_flex()
                 .gap_1p5()
                 .child(stop)

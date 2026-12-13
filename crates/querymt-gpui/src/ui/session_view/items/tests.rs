@@ -68,7 +68,7 @@ fn expand(
 ) {
     cx.update_window(handle, |_, window, cx| {
         pane.update(cx, |pane, cx| {
-            pane.expanded.insert(key);
+            pane.items.expanded.insert(key);
             cx.notify();
         });
         window.render_frame(cx);

@@ -285,7 +285,14 @@ impl SessionPane {
                             .child(actions),
                     )
                     .children(signing.map(|flow| {
-                        oauth_flow_box(&self.store, &self.oauth_code, &agent, flow, key.clone(), p)
+                        oauth_flow_box(
+                            &self.store,
+                            &self.composer.oauth_code,
+                            &agent,
+                            flow,
+                            key.clone(),
+                            p,
+                        )
                     }))
                     .into_any_element()
             })
@@ -529,7 +536,7 @@ impl SessionPane {
         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)));
         // Copy feedback follows the desktop's copy chips: for 1.2s the chip shows
         // an accent check + "copied" over itself and the tooltip says "Copied".
-        let copied = |key: &str| self.copied.as_deref() == Some(key);
+        let copied = |key: &str| self.items.copied.as_deref() == Some(key);
         // Workspace prefix: dim text, click copies the full path (shown on hover).
         let workspace = {
             let (path, hover_bg, hover_fg) = (view.cwd.clone(), p.card, p.text);
@@ -660,7 +667,7 @@ impl SessionPane {
                 .clone()
                 .filter(|c| !c.is_empty())
                 .map(|path| {
-                    let done = self.copied.as_deref() == Some(COPIED_DETAILS_CHECKOUT);
+                    let done = self.items.copied.as_deref() == Some(COPIED_DETAILS_CHECKOUT);
                     let (hover, tip) = (p.card_hover, path.clone());
                     h_flex()
                         .id("details-checkout")
@@ -736,7 +743,7 @@ impl SessionPane {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        (self.details_open && self.density.has_panels()).then(|| {
+        (self.chrome.details_open && self.density.has_panels()).then(|| {
             let mono_font = kit::mono_family(cx);
             let mono = {
                 let font = mono_font.clone();
@@ -768,13 +775,13 @@ impl SessionPane {
 
             // ---- token rings
             let breakdown = view.breakdown;
-            let want_totals = self.usage_totals;
+            let want_totals = self.chrome.usage_totals;
             let (has_latest, has_totals) = (breakdown.is_some_and(|b| b.latest.is_some()), breakdown.is_some_and(|b| b.totals.is_some()));
             let totals = (want_totals && has_totals) || !has_latest;
             let counts = breakdown.and_then(|b| if totals { b.totals } else { b.latest });
             let partial = totals && breakdown.is_some_and(|b| b.partial);
-            let selected = self.usage_hovered.or(self.usage_pinned);
-            let pinned = self.usage_pinned;
+            let selected = self.chrome.usage_hovered.or(self.chrome.usage_pinned);
+            let pinned = self.chrome.usage_pinned;
             let help = || {
                 div()
                     .id("usage-help")
@@ -804,9 +811,9 @@ impl SessionPane {
                         .child(label)
                         .when(enabled, |el| {
                             el.on_click(cx.listener(move |this, _, _, cx| {
-                                this.usage_totals = to_totals;
-                                this.usage_pinned = None;
-                                this.usage_hovered = None;
+                                this.chrome.usage_totals = to_totals;
+                                this.chrome.usage_pinned = None;
+                                this.chrome.usage_hovered = None;
                                 cx.notify();
                             }))
                         })
@@ -906,8 +913,8 @@ impl SessionPane {
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.dismissed.record("session-details", ev);
-                    this.details_open = false;
-                    this.usage_hovered = None;
+                    this.chrome.details_open = false;
+                    this.chrome.usage_hovered = None;
                     cx.notify();
                 }))
                 .child(
@@ -935,7 +942,7 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let (agent_id, session_id) = (view.agent_id.clone(), view.session_id.clone());
-        self.menu_open.then(|| {
+        self.chrome.menu_open.then(|| {
             let (can_create_worktree, can_handoff_worktree, developer) = {
                 let store = self.store.read(cx);
                 let skey = SessionKey::new(&agent_id, &session_id);
@@ -976,14 +983,14 @@ impl SessionPane {
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.dismissed.record("session-menu", ev);
-                    this.menu_open = false;
+                    this.chrome.menu_open = false;
                     cx.notify();
                 }))
                 .children({
                     let key = SessionKey::new(&view.agent_id, &view.session_id);
                     let local = !view.loading && view.error.is_none() && view.remote_link.is_none();
                     session_titles::TitleMenuRow::new(&self.store, key, local, cx)
-                        .map(|row| row.panel(|pane| pane.menu_open = false, cx))
+                        .map(|row| row.panel(|pane| pane.chrome.menu_open = false, cx))
                 })
                 .child(
                     item(
@@ -992,7 +999,7 @@ impl SessionPane {
                         if pinned { "Unpin" } else { "Pin" }.into(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu_open = false;
+                        this.chrome.menu_open = false;
                         this.store
                             .update(cx, |s, cx| s.set_pinned(&a1, &s1, !pinned, cx));
                     })),
@@ -1004,7 +1011,7 @@ impl SessionPane {
                         if resolved { "Reopen" } else { "Mark resolved" }.into(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu_open = false;
+                        this.chrome.menu_open = false;
                         this.store.update(cx, |s, cx| {
                             s.set_lifecycle(&a2, &s2, Some(!resolved), None, cx)
                         });
@@ -1017,7 +1024,7 @@ impl SessionPane {
                         if archived { "Unarchive" } else { "Archive" }.into(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu_open = false;
+                        this.chrome.menu_open = false;
                         this.store.update(cx, |s, cx| {
                             s.set_lifecycle(&a3, &s3, None, Some(!archived), cx)
                         });
@@ -1053,7 +1060,7 @@ impl SessionPane {
                 .child(div().my_1().child(kit::divider(p)))
                 // Like the desktop menu: copy items stay open and read "Copied" for a moment.
                 .when(!cwd.is_empty(), |el| {
-                    let done = self.copied.as_deref() == Some(COPIED_MENU_PATH);
+                    let done = self.items.copied.as_deref() == Some(COPIED_MENU_PATH);
                     el.child(
                         item(
                             "m-copy-path",
@@ -1071,7 +1078,7 @@ impl SessionPane {
                     )
                 })
                 .when_some(checkout, |el, checkout| {
-                    let done = self.copied.as_deref() == Some(COPIED_MENU_CHECKOUT);
+                    let done = self.items.copied.as_deref() == Some(COPIED_MENU_CHECKOUT);
                     el.child(
                         item(
                             "m-copy-checkout",
@@ -1089,7 +1096,7 @@ impl SessionPane {
                     )
                 })
                 .child({
-                    let done = self.copied.as_deref() == Some(COPIED_MENU_ID);
+                    let done = self.items.copied.as_deref() == Some(COPIED_MENU_ID);
                     item(
                         "m-copy-id",
                         if done {
@@ -1129,7 +1136,7 @@ impl SessionPane {
     ) -> Option<AnyElement> {
         crate::session::PlanDigest::from_entries(plan).map(|digest| {
             let (done, total) = (digest.done, digest.total);
-            let open = self.plan_open;
+            let open = self.chrome.plan_open;
             let current = digest.current().map(|e| e.content.clone());
             let hover = p.card;
             let trigger = h_flex()
@@ -1170,9 +1177,9 @@ impl SessionPane {
                     if this.dismissed.closed_by("plan", ev) {
                         return;
                     }
-                    this.plan_open = !this.plan_open;
-                    this.details_open = false;
-                    this.menu_open = false;
+                    this.chrome.plan_open = !this.chrome.plan_open;
+                    this.chrome.details_open = false;
+                    this.chrome.menu_open = false;
                     cx.notify();
                 }));
             let panel = open.then(|| {
@@ -1194,7 +1201,7 @@ impl SessionPane {
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                         this.dismissed.record("plan", ev);
-                        this.plan_open = false;
+                        this.chrome.plan_open = false;
                         cx.notify();
                     }))
                     .child(
@@ -1293,8 +1300,8 @@ impl SessionPane {
 
         let details_trigger = {
             kit::title_chip("session-details", p)
-                .when(self.details_open, |el| el.bg(p.card))
-                .when(!self.details_open, |el| {
+                .when(self.chrome.details_open, |el| el.bg(p.card))
+                .when(!self.chrome.details_open, |el| {
                     el.tooltip(move |window, cx| {
                         let text = match usage {
                             Some((used, size)) => {
@@ -1320,9 +1327,9 @@ impl SessionPane {
                     if this.dismissed.closed_by("session-details", ev) {
                         return;
                     }
-                    this.details_open = !this.details_open;
-                    this.menu_open = false;
-                    this.plan_open = false;
+                    this.chrome.details_open = !this.chrome.details_open;
+                    this.chrome.menu_open = false;
+                    this.chrome.plan_open = false;
                     cx.notify();
                 }))
         };
@@ -1336,14 +1343,14 @@ impl SessionPane {
             p,
         )
         .debug_selector(|| "header-session-menu".into())
-        .when(self.menu_open, |el| el.bg(p.card))
+        .when(self.chrome.menu_open, |el| el.bg(p.card))
         .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
             if this.dismissed.closed_by("session-menu", ev) {
                 return;
             }
-            this.menu_open = !this.menu_open;
-            this.details_open = false;
-            this.plan_open = false;
+            this.chrome.menu_open = !this.chrome.menu_open;
+            this.chrome.details_open = false;
+            this.chrome.plan_open = false;
             cx.notify();
         }));
         let menu_panel = self.menu_panel(&view, summary, p, cx);

@@ -887,7 +887,8 @@ impl QmtApp {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.pane.update(cx, |pane, _| pane.menu_open = false);
+                    this.pane
+                        .update(cx, |pane, _| pane.chrome.menu_open = false);
                     this.side.menu = Some(SideMenu {
                         session: menu_s.clone(),
                         list,

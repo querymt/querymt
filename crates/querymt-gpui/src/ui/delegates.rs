@@ -30,7 +30,8 @@ pub(super) struct DelegateDialog {
 
 impl QmtApp {
     pub(super) fn open_delegate_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pane.update(cx, |pane, _| pane.options_open = false);
+        self.pane
+            .update(cx, |pane, _| pane.composer.options_open = false);
         self.delegates = DelegateDialog {
             open: true,
             picking: None,

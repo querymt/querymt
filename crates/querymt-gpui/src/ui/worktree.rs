@@ -74,7 +74,8 @@ impl QmtApp {
             ));
         }
         name.update(cx, |s, cx| s.focus(window, cx));
-        self.pane.update(cx, |pane, _| pane.menu_open = false);
+        self.pane
+            .update(cx, |pane, _| pane.chrome.menu_open = false);
         self.worktree = Some(WorktreeDialog {
             action,
             source,
@@ -591,7 +592,8 @@ mod tests {
                     rt.catalog.children.entry("p".into()).or_default().sessions = vec![child];
                     assert!(s.session_summary("test-agent", "s").is_some());
                 });
-                app.pane.update(cx, |pane, _| pane.details_open = true);
+                app.pane
+                    .update(cx, |pane, _| pane.chrome.details_open = true);
             });
             window.render_frame(cx);
         })

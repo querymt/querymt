@@ -197,7 +197,7 @@ fn expand(
 ) {
     cx.update_window(handle, |_, window, cx| {
         pane.update(cx, |pane, cx| {
-            pane.expanded.insert(key.into());
+            pane.items.expanded.insert(key.into());
             cx.notify();
         });
         window.render_frame(cx);
@@ -673,7 +673,7 @@ fn compact_frame_cost_stays_within_comfortable(cx: &mut gpui_kit::TestAppContext
         let (handle, pane) = pane(cx, 1600, density);
         cx.update_window(handle, |_, window, cx| {
             pane.update(cx, |pane, _| {
-                pane.expanded.insert("tool-t0".into());
+                pane.items.expanded.insert("tool-t0".into());
             });
             for _ in 0..3 {
                 window.refresh();

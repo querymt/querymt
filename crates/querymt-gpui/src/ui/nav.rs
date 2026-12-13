@@ -650,7 +650,7 @@ impl QmtApp {
             || self.log_view.scope.is_some()
             || self.model_picker.read(cx).is_open()
             || self.start.has_overlay()
-            || self.pane.read(cx).options_open
+            || self.pane.read(cx).composer.options_open
             || self.confirm_undo.is_some()
             || self.fork.is_some()
             || self.worktree.is_some()

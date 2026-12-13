@@ -58,6 +58,84 @@ pub(crate) enum SessionPaneEvent {
     OpenInMain,
 }
 
+/// The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code.
+pub(super) struct ComposerState {
+    /// Lines the empty composer is tall (see `set_composer_bar`).
+    rest_lines: usize,
+    /// Lines the composer grows to before it scrolls (see `set_composer_bar`).
+    max_lines: usize,
+    pub(super) prompt: Entity<TextareaState>,
+    pub(super) attachments: Vec<Attachment>,
+    pub(super) attach_error: Option<String>,
+    pub(super) options_open: bool,
+    pub(super) delivery: Delivery,
+    /// Callback / code input of the connector sign-in shown above the composer.
+    pub(super) oauth_code: Entity<InputState>,
+    /// Highlighted row of the composer's slash command list.
+    pub(super) slash_cursor: usize,
+    /// Composer text at which Esc closed the slash command list; the list
+    /// stays closed until the text changes.
+    pub(super) slash_dismissed: Option<String>,
+    pub(super) slash_scroll: ScrollHandle,
+    /// Why the command the user last sent from the composer was not sent;
+    /// shown in the hint row until the text changes.
+    pub(super) blocked: Option<Blocked>,
+}
+
+impl ComposerState {
+    /// An empty composer resting at `rest_lines` and growing to `max_lines`.
+    fn new(rest_lines: usize, max_lines: usize, window: &mut Window, cx: &mut App) -> Self {
+        let prompt = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(rest_lines, max_lines)
+                .placeholder("Reply to the agent…")
+        });
+        let oauth_code =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Callback URL or code"));
+        Self {
+            rest_lines,
+            max_lines,
+            prompt,
+            attachments: Vec::new(),
+            attach_error: None,
+            options_open: false,
+            delivery: Delivery::Steer,
+            oauth_code,
+            slash_cursor: 0,
+            slash_dismissed: None,
+            slash_scroll: ScrollHandle::new(),
+            blocked: None,
+        }
+    }
+}
+
+/// The header chrome: which popovers and panels are open and the usage ring's pin.
+#[derive(Default)]
+pub(super) struct ChromeState {
+    pub(super) details_open: bool,
+    pub(super) menu_open: bool,
+    pub(super) plan_open: bool,
+    pub(super) waiting_open: bool,
+    pub(super) usage_totals: bool,
+    pub(super) usage_pinned: Option<TokenKey>,
+    pub(super) usage_hovered: Option<TokenKey>,
+}
+
+/// What the transcript rows hold: expanded rows, the copied marker, the find bar, the turn changes panel and the viewers of the expanded edit cards.
+#[derive(Default)]
+pub(super) struct ItemsState {
+    /// The find bar over the transcript, while it is open.
+    pub(super) find: Option<super::find::FindBar>,
+    pub(super) copied: Option<String>,
+    pub(super) expanded: HashSet<String>,
+    pub(super) turn_diff: TurnDiff,
+    /// Viewers of the expanded edit cards, by tool call id: created when a
+    /// card expands, dropped when it collapses or the session changes.
+    pub(super) diff_cards: std::collections::HashMap<String, super::diff_view::DiffView>,
+    /// Session `diff_cards` belongs to.
+    pub(super) diff_cards_session: String,
+}
+
 pub(crate) struct SessionPane {
     pub(super) store: Entity<AgentsStore>,
     /// How much the pane shows: the main window is comfortable, the quick
@@ -69,53 +147,22 @@ pub(crate) struct SessionPane {
     /// Colours of this pane in place of the app's, for a host with a look of
     /// its own (the quick panel's HUD). `None` uses the global palette.
     pub(super) palette: Option<Palette>,
-    /// Lines the empty composer is tall (see `set_composer_bar`).
-    rest_lines: usize,
-    /// Lines the composer grows to before it scrolls (see `set_composer_bar`).
-    max_lines: usize,
+    /// The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code.
+    pub(super) composer: ComposerState,
     /// The session shown. The strong handle is what keeps it open.
     pub(super) session: Option<Entity<OpenSession>>,
     /// Delegated sessions left to return to, nearest last.
     pub(super) back: Vec<SessionRef>,
-    pub(super) prompt: Entity<TextareaState>,
     pub(super) transcript: Transcript,
-    /// The find bar over the transcript, while it is open.
-    pub(super) find: Option<super::find::FindBar>,
-    pub(super) attachments: Vec<Attachment>,
-    pub(super) attach_error: Option<String>,
-    pub(super) options_open: bool,
-    pub(super) details_open: bool,
-    pub(super) menu_open: bool,
-    pub(super) plan_open: bool,
-    pub(super) waiting_open: bool,
-    pub(super) usage_totals: bool,
-    pub(super) usage_pinned: Option<TokenKey>,
-    pub(super) usage_hovered: Option<TokenKey>,
-    pub(super) delivery: Delivery,
-    pub(super) copied: Option<String>,
-    pub(super) expanded: HashSet<String>,
+    /// What the transcript rows hold: expanded rows, the copied marker, the find bar, the turn changes panel and the viewers of the expanded edit cards.
+    pub(super) items: ItemsState,
+    /// The header chrome: which popovers and panels are open and the usage ring's pin.
+    pub(super) chrome: ChromeState,
     pub(super) smooth_scroll: SmoothScroll,
     pub(super) dismissed: kit::Dismissed,
-    pub(super) turn_diff: TurnDiff,
-    /// Viewers of the expanded edit cards, by tool call id: created when a
-    /// card expands, dropped when it collapses or the session changes.
-    pub(super) diff_cards: std::collections::HashMap<String, super::diff_view::DiffView>,
-    /// Session `diff_cards` belongs to.
-    pub(super) diff_cards_session: String,
     pub(super) cards: Entity<RequestCards>,
-    /// Callback / code input of the connector sign-in shown above the composer.
-    pub(super) oauth_code: Entity<InputState>,
     /// Width the host keeps beside the pane (the sidebar), for the turn diff.
     pub(super) reserved_w: Pixels,
-    /// Highlighted row of the composer's slash command list.
-    pub(super) slash_cursor: usize,
-    /// Composer text at which Esc closed the slash command list; the list
-    /// stays closed until the text changes.
-    pub(super) slash_dismissed: Option<String>,
-    pub(super) slash_scroll: ScrollHandle,
-    /// Why the command the user last sent from the composer was not sent;
-    /// shown in the hint row until the text changes.
-    pub(super) blocked: Option<Blocked>,
     _session: Option<Subscription>,
     _subs: Vec<Subscription>,
 }
@@ -166,27 +213,25 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let (min_lines, max_lines) = density.composer_lines();
-        let prompt = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(min_lines, max_lines)
-                .placeholder("Reply to the agent…")
-        });
+        let composer = ComposerState::new(min_lines, max_lines, window, cx);
         let cards = cx.new(|cx| RequestCards::new(store.clone(), cx));
-        let oauth_code =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Callback URL or code"));
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&cards, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&prompt, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    // A new query starts at the best match, and a
-                    // dismissal (Esc) ends with the first edit.
-                    this.slash_cursor = 0;
-                    this.slash_dismissed = None;
-                    this.blocked = None;
-                    cx.notify();
-                }
-            }),
+            cx.subscribe_in(
+                &composer.prompt,
+                window,
+                |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        // A new query starts at the best match, and a
+                        // dismissal (Esc) ends with the first edit.
+                        this.composer.slash_cursor = 0;
+                        this.composer.slash_dismissed = None;
+                        this.composer.blocked = None;
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
                 this.on_store_event(event, cx)
             }),
@@ -207,38 +252,16 @@ impl SessionPane {
             density,
             glass: false,
             palette: None,
-            rest_lines: min_lines,
-            max_lines,
+            composer,
             session: None,
             back: Vec::new(),
-            prompt,
             transcript: Transcript::new(),
-            find: None,
-            attachments: Vec::new(),
-            attach_error: None,
-            options_open: false,
-            details_open: false,
-            menu_open: false,
-            plan_open: false,
-            waiting_open: false,
-            usage_totals: false,
-            usage_pinned: None,
-            usage_hovered: None,
-            delivery: Delivery::Steer,
-            copied: None,
-            expanded: HashSet::new(),
+            items: ItemsState::default(),
+            chrome: ChromeState::default(),
             smooth_scroll,
             dismissed: kit::Dismissed::default(),
-            turn_diff: TurnDiff::default(),
-            diff_cards: Default::default(),
-            diff_cards_session: String::new(),
             cards,
-            oauth_code,
             reserved_w: px(0.),
-            slash_cursor: 0,
-            slash_dismissed: None,
-            slash_scroll: ScrollHandle::new(),
-            blocked: None,
             _session: None,
             _subs: subs,
         }
@@ -258,27 +281,28 @@ impl SessionPane {
     /// The composer's input, for hosts that draw it themselves.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub(crate) fn prompt_input(&self) -> &Entity<TextareaState> {
-        &self.prompt
+        &self.composer.prompt
     }
 
     /// The files attached to the draft, which the caller now owns.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub(crate) fn take_attachments(&mut self) -> Vec<Attachment> {
-        self.attach_error = None;
-        std::mem::take(&mut self.attachments)
+        self.composer.attach_error = None;
+        std::mem::take(&mut self.composer.attachments)
     }
 
     /// Text in the composer.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub(crate) fn draft(&self, cx: &App) -> String {
-        self.prompt.read(cx).value().to_string()
+        self.composer.prompt.read(cx).value().to_string()
     }
 
     /// Replace the composer's text.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
     pub(crate) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = SharedString::from(text.to_owned());
-        self.prompt
+        self.composer
+            .prompt
             .update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
@@ -309,7 +333,7 @@ impl SessionPane {
     /// The composer has the keyboard focus.
     #[cfg(test)]
     pub(crate) fn composer_focused_for_test(&self, window: &Window, cx: &App) -> bool {
-        gpui_kit::Focusable::focus_handle(&self.prompt, cx).is_focused(window)
+        gpui_kit::Focusable::focus_handle(&self.composer.prompt, cx).is_focused(window)
     }
 
     /// Where the transcript is scrolled to.
@@ -354,10 +378,11 @@ impl SessionPane {
         } else {
             self.density.composer_lines()
         };
-        if (self.rest_lines, self.max_lines) != (rest, max) {
-            self.rest_lines = rest;
-            self.max_lines = max;
-            self.prompt
+        if (self.composer.rest_lines, self.composer.max_lines) != (rest, max) {
+            self.composer.rest_lines = rest;
+            self.composer.max_lines = max;
+            self.composer
+                .prompt
                 .update(cx, |input, cx| input.set_auto_grow(rest, max, cx));
         }
     }
@@ -365,7 +390,7 @@ impl SessionPane {
     /// Lines the composer grows to before it scrolls.
     #[cfg(test)]
     pub(crate) fn max_lines_for_test(&self) -> usize {
-        self.max_lines
+        self.composer.max_lines
     }
 
     /// The colours the pane paints with: its own, else the app's.
@@ -381,7 +406,9 @@ impl SessionPane {
 
     /// Put the keyboard focus in the composer.
     pub(crate) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt.update(cx, |input, cx| input.focus(window, cx));
+        self.composer
+            .prompt
+            .update(cx, |input, cx| input.focus(window, cx));
     }
 
     /// The composer is shown: a new chat, or a session that takes input. A
@@ -532,17 +559,17 @@ impl SessionPane {
 
     /// Close the popover of the pane that is open; true when one was.
     pub(super) fn close_popover(&mut self) -> bool {
-        std::mem::take(&mut self.options_open)
-            || std::mem::take(&mut self.waiting_open)
-            || std::mem::take(&mut self.details_open)
-            || std::mem::take(&mut self.menu_open)
+        std::mem::take(&mut self.composer.options_open)
+            || std::mem::take(&mut self.chrome.waiting_open)
+            || std::mem::take(&mut self.chrome.details_open)
+            || std::mem::take(&mut self.chrome.menu_open)
     }
 
     /// Popovers belong to the session that opened them.
     pub(super) fn close_panels(&mut self) {
-        self.options_open = false;
-        self.details_open = false;
-        self.menu_open = false;
+        self.composer.options_open = false;
+        self.chrome.details_open = false;
+        self.chrome.menu_open = false;
     }
 
     fn on_store_event(&mut self, event: &StoreEvent, cx: &mut Context<Self>) {
@@ -676,19 +703,19 @@ impl SessionPane {
 
 impl AttachmentHost for SessionPane {
     fn attachments(&self) -> &[Attachment] {
-        &self.attachments
+        &self.composer.attachments
     }
 
     fn attachments_mut(&mut self) -> &mut Vec<Attachment> {
-        &mut self.attachments
+        &mut self.composer.attachments
     }
 
     fn set_attach_error(&mut self, error: Option<String>) {
-        self.attach_error = error;
+        self.composer.attach_error = error;
     }
 
     fn open_attachment_image(&mut self, id: &str, _: &mut Window, cx: &mut Context<Self>) {
-        let (images, index) = super::preview::composer_gallery(&self.attachments, id);
+        let (images, index) = super::preview::composer_gallery(&self.composer.attachments, id);
         if !images.is_empty() {
             cx.emit(SessionPaneEvent::OpenImage { images, index });
         }
@@ -1305,7 +1332,7 @@ mod tests {
                             .collect()
                     })
                     .unwrap_or_default();
-                pane.expanded.extend(keys);
+                pane.items.expanded.extend(keys);
                 cx.notify();
             })
         });

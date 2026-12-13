@@ -1164,7 +1164,7 @@ fn prompt_focused(cx: &mut TestAppContext, rig: &Rig) -> bool {
     cx.update_window(rig.handle, |_, window, cx| {
         let app = rig.app.read(cx);
         let prompt = if app.page == Page::Session {
-            app.pane.read(cx).prompt.clone()
+            app.pane.read(cx).composer.prompt.clone()
         } else {
             app.start.prompt.clone()
         };
@@ -1208,8 +1208,9 @@ fn escape_closes_the_options_and_focuses_the_prompt(cx: &mut TestAppContext) {
         cx.update_window(rig.handle, |_, window, cx| {
             rig.app.update(cx, |app, cx| {
                 app.start.options_open = page == Page::Start;
-                app.pane
-                    .update(cx, |pane, _| pane.options_open = page == Page::Session);
+                app.pane.update(cx, |pane, _| {
+                    pane.composer.options_open = page == Page::Session
+                });
                 // A click on the Options button leaves the shell focused.
                 app.app_focus.focus(window, cx);
             });
@@ -1219,7 +1220,7 @@ fn escape_closes_the_options_and_focuses_the_prompt(cx: &mut TestAppContext) {
         assert!(!prompt_focused(cx, &rig));
         keys(cx, &rig, "escape");
         rig.app.read_with(cx, |app, cx| {
-            assert!(!app.start.options_open && !app.pane.read(cx).options_open)
+            assert!(!app.start.options_open && !app.pane.read(cx).composer.options_open)
         });
         assert!(prompt_focused(cx, &rig), "{page:?}: prompt after Esc");
     }
