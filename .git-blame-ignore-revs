@@ -4,7 +4,41 @@
 #   git config blame.ignoreRevsFile .git-blame-ignore-revs
 #   git blame --ignore-revs-file .git-blame-ignore-revs <file>
 #
-# This file lists merged move commits (restructure-gpui-large-modules). Add a hash only
-# after its pull request has merged as a merge commit: a squash or rebase changes it.
-# GitHub's blame view does not follow lines into new files; for moved code use
-# `git blame -C -C -M <file>`, which finds the origin of lines moved across files.
+# This file lists the move commits of restructure-gpui-large-modules. Add a hash only
+# when its pull request merges as a merge commit (or a fast-forward): a squash or rebase
+# changes the hash, and git skips an unknown hash without a warning. Check each hash with
+# `git merge-base --is-ancestor <hash> origin/dev` after the merge.
+# The list helps files that kept their path (store.rs, keys.rs, session_view.rs, ...).
+# For a file a move created, git has no earlier version of it to skip to; use
+# `git blame -C -C -M <file>`, which finds the origin of lines moved across files (GitHub's
+# blame view does not follow them).
+#
+# Not listed: cb5498a36 (the session_view test rigs move; more than half of its lines
+# change the restructure tool) and every structural commit (regroups, extractions).
+
+# store.rs split (4.2 to 4.10)
+33cff9959ae9f18df9ca826b29fb8052b3eed395 # store data types into store/types
+a89b42de80fa0303b6f52663a1596f8919a1de39 # request cluster into store/requests
+e135415f76303133e82e4392478a54276c47532a # AgentRuntime and friends into store/runtime
+894e29cda694d9c76df54578ceab5cbf44320433 # prefs and persistence out of store.rs
+51ac7e4ab9242fba8b6d658676aa0ac8bfd2e4de # connection lifecycle into store/connection
+362e9fb7d7515706ecb604568cd6e37f939c5fdd # model loading and picks into store/models
+91cd7c4ddb7f34bdff591f816a3d26552c07bac4 # session catalog and delegate references
+e23ca9de3aff1dfd5c1aefbf083d3df008ea411c # hub, launch, invites, auth and wire helpers
+ab7606e96eff284223eba04004eff128b8b85467 # remaining store tests into store/tests
+
+# test files become child modules (6.1, 7.3 to 7.6)
+6f42893a8f13018e12de75726fe3d497e1562ff7 # keys tests
+a0d319b01b2d76183b6d465288f400db057e526a # mesh_sharing tests
+8383c9c75b3721ef747ece4ec90564802db1a27e # model_picker tests
+466f314bb22d6278d3fa54e49731bde6bae1f86c # render_ctx and transcript tests
+2b8c72cf7ad0f82ffebe7659262f05089c48f5f8 # session_view tests next to the module they test
+
+# file splits (5.x, 7.x)
+07a9e95c41af9bd17ced867e949682421d6c6e28 # model_picker into rows, search and card
+34d2d9fa70ffb118fd30d6d428832e32d9f7e8c6 # command palette out of keys
+05aff083d3a4dd2ea3238907e0de2fb217488192 # mesh_sharing into state, machines, providers, models_modal, quota
+7f38b9dffebdc5d1a73f851707cff02aafdd259c # session_view RenderCtx, Density and transcript list
+4a698ef9b30856c12b36c7377642d7c9cb0bd64d # session_view tool and work rendering
+58e9c63dd6caa0389a1c1f70617e6e550d74cc44 # session_view item rendering
+7bce6a2d42bee49b2c2c0838e8c94c63c198788a # session_view pane chrome, composer and body
