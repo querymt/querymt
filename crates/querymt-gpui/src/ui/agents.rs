@@ -291,21 +291,46 @@ impl QmtApp {
 
     // ---- overlays -----------------------------------------------------------
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: finish-gpui-restructure"
-    )]
     pub(super) fn render_overlay(
         &mut self,
         radii: Corners<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let p = *palette(cx);
-        let scrim = |id: &'static str| modal_scrim(id, radii, &p);
+        if let Some(el) = self.reset_overlay(radii, &p, cx) {
+            return Some(el);
+        }
+        if let Some(el) = self.undo_overlay(radii, &p, cx) {
+            return Some(el);
+        }
+        if let Some(el) = self.session_delete_overlay(radii, &p, cx) {
+            return Some(el);
+        }
+        if let Some(el) = self.agent_delete_overlay(radii, &p, cx) {
+            return Some(el);
+        }
+        // Turning mesh on or off restarts the agent: its open sessions lose
+        // their live connection, so they are named before it happens.
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(el) = self.mesh_switch_overlay(radii, &p, cx) {
+            return Some(el);
+        }
+        if let Some(el) = self.agent_dialog_overlay(radii, &p, cx) {
+            return Some(el);
+        }
+        let id = self.agents.details.clone()?;
+        Some(self.render_details(&id, modal_scrim("scrim-details", radii, &p), &p, cx))
+    }
 
+    fn reset_overlay(
+        &self,
+        radii: Corners<Pixels>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.settings.confirm_reset {
             let card = self
-                .modal_card(&p)
+                .modal_card(p)
                 .w(px(460.))
                 .child(div().text_lg().font_semibold().child("Reset app data?"))
                 .child(div().text_sm().text_color(p.muted).child(
@@ -343,9 +368,17 @@ impl QmtApp {
                             }),
                         )),
                 );
-            return Some(self.centered(scrim("scrim-reset"), card, cx));
+            return Some(self.centered(modal_scrim("scrim-reset", radii, p), card, cx));
         }
+        None
+    }
 
+    fn undo_overlay(
+        &self,
+        radii: Corners<Pixels>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if let Some(message_id) = self.confirm_undo.clone() {
             let affected = self
                 .main_view(cx)
@@ -361,7 +394,7 @@ impl QmtApp {
                 "This rolls back the latest turn. You can use Redo afterward.".to_string()
             };
             let card =
-                self.modal_card(&p)
+                self.modal_card(p)
                     .w(px(460.))
                     .child(
                         div()
@@ -394,9 +427,17 @@ impl QmtApp {
                                     })),
                             ),
                     );
-            return Some(self.centered(scrim("scrim-undo"), card, cx));
+            return Some(self.centered(modal_scrim("scrim-undo", radii, p), card, cx));
         }
+        None
+    }
 
+    fn session_delete_overlay(
+        &self,
+        radii: Corners<Pixels>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if let Some(s) = self.sessions.confirm_delete.clone() {
             let agent = self
                 .store
@@ -405,7 +446,7 @@ impl QmtApp {
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| "the agent".into());
             let card = self
-                .modal_card(&p)
+                .modal_card(p)
                 .w(px(440.))
                 .child(
                     div()
@@ -446,9 +487,17 @@ impl QmtApp {
                                 })),
                         ),
                 );
-            return Some(self.centered(scrim("scrim-session-delete"), card, cx));
+            return Some(self.centered(modal_scrim("scrim-session-delete", radii, p), card, cx));
         }
+        None
+    }
 
+    fn agent_delete_overlay(
+        &self,
+        radii: Corners<Pixels>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if let Some(id) = self.agents.confirm_delete.clone() {
             let name = self
                 .store
@@ -457,7 +506,7 @@ impl QmtApp {
                 .map(|c| c.name.clone())
                 .unwrap_or_default();
             let card = self
-                .modal_card(&p)
+                .modal_card(p)
                 .w(px(420.))
                 .child(
                     div()
@@ -490,12 +539,18 @@ impl QmtApp {
                             }),
                         )),
                 );
-            return Some(self.centered(scrim("scrim-delete"), card, cx));
+            return Some(self.centered(modal_scrim("scrim-delete", radii, p), card, cx));
         }
+        None
+    }
 
-        // Turning mesh on or off restarts the agent: its open sessions lose
-        // their live connection, so they are named before it happens.
-        #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(target_family = "wasm"))]
+    fn mesh_switch_overlay(
+        &self,
+        radii: Corners<Pixels>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if let Some(confirm) = &self.confirm_mesh {
             let (agent, on, sessions) = (confirm.agent.clone(), confirm.on, confirm.sessions);
             let name = self
@@ -504,7 +559,7 @@ impl QmtApp {
                 .config(&agent)
                 .map_or_else(|| "the agent".to_string(), |c| c.name.clone());
             let card = self
-                .modal_card(&p)
+                .modal_card(p)
                 .w(px(440.))
                 .child(div().text_lg().font_semibold().child(format!(
                     "Turn mesh {} and restart {name}?",
@@ -547,9 +602,17 @@ impl QmtApp {
                         )
                         .child(ok)
                 });
-            return Some(self.centered(scrim("scrim-mesh-switch"), card, cx));
+            return Some(self.centered(modal_scrim("scrim-mesh-switch", radii, p), card, cx));
         }
+        None
+    }
 
+    fn agent_dialog_overlay(
+        &self,
+        radii: Corners<Pixels>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if let Some(dialog) = &self.agents.dialog {
             let websocket = dialog.websocket;
             let error = dialog.error.clone();
@@ -561,7 +624,7 @@ impl QmtApp {
                     .child(input)
                     .child(div().text_xs().text_color(p.dim).child(help))
             };
-            let card = self.modal_card(&p)
+            let card = self.modal_card(p)
                 .w(px(520.))
                 .child(
                     v_flex()
@@ -576,9 +639,9 @@ impl QmtApp {
                         .gap_1()
                         .child(div().text_sm().font_medium().child("Connection type"))
                         .child(
-                            kit::segment_bar(&p)
+                            kit::segment_bar(p)
                                 .child(
-                                    kit::segment("t-process", !websocket, &p)
+                                    kit::segment("t-process", !websocket, p)
                                         .flex_1()
                                         .icon(IconName::Terminal)
                                         .label("Local process")
@@ -592,7 +655,7 @@ impl QmtApp {
                                         })),
                                 )
                                 .child(
-                                    kit::segment("t-ws", websocket, &p)
+                                    kit::segment("t-ws", websocket, p)
                                         .flex_1()
                                         .icon(IconName::Globe)
                                         .label("WebSocket server")
@@ -649,11 +712,9 @@ impl QmtApp {
                                 .on_click(cx.listener(|this, _, _, cx| this.save_dialog(cx))),
                         ),
                 );
-            return Some(self.centered(scrim("scrim-dialog"), card, cx));
+            return Some(self.centered(modal_scrim("scrim-dialog", radii, p), card, cx));
         }
-
-        let id = self.agents.details.clone()?;
-        Some(self.render_details(&id, scrim("scrim-details"), &p, cx))
+        None
     }
 
     pub(super) fn modal_card(&self, p: &Palette) -> Div {
