@@ -25,6 +25,8 @@ flag_management:
       paths: [crates/agent-mesh/]
     - name: agent-scheduler
       paths: [crates/agent-scheduler/]
+    - name: agent-delegation
+      paths: [crates/agent-delegation/]
     - name: agent-hooks
       paths: [crates/agent-hooks/]
     - name: querymt

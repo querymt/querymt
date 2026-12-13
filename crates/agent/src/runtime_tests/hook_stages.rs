@@ -842,7 +842,7 @@ async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
     .unwrap();
     // The delegation service starts with the runtime's extensions.
     root.start_extensions().await.unwrap();
-    let member = querymt_agent_runtime::delegation::members::roster_of(&root)
+    let member = querymt_agent_delegation::members::roster_of(&root)
         .expect("a root with delegation has a roster")
         .snapshot()
         .built_local()

@@ -24,7 +24,7 @@ use crate::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory,
     mock_plugin_registry_in, mock_querymt_tool_call,
 };
-use querymt_agent_runtime::delegation::RosterHandle as _;
+use querymt_agent_delegation::RosterHandle as _;
 use querymt_agent_runtime::extension::PortId;
 use std::collections::BTreeSet;
 use std::path::Path;

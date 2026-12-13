@@ -45,6 +45,7 @@ jobs:
       mesh: ${{ steps.affected.outputs.mesh }}
       scheduler: ${{ steps.affected.outputs.scheduler }}
       hooks: ${{ steps.affected.outputs.hooks }}
+      delegation: ${{ steps.affected.outputs.delegation }}
       agent: ${{ steps.affected.outputs.agent }}
       test_args: ${{ steps.affected.outputs.test_args }}
       features: ${{ steps.affected.outputs.features }}
@@ -93,6 +94,8 @@ jobs:
               - 'crates/agent-mesh/**'
             scheduler:
               - 'crates/agent-scheduler/**'
+            delegation:
+              - 'crates/agent-delegation/**'
             hooks:
               - 'crates/agent-hooks/**'
             agent:
@@ -125,6 +128,7 @@ jobs:
           F_MESH: ${{ steps.filter.outputs.mesh }}
           F_SCHEDULER: ${{ steps.filter.outputs.scheduler }}
           F_HOOKS: ${{ steps.filter.outputs.hooks }}
+          F_DELEGATION: ${{ steps.filter.outputs.delegation }}
           F_AGENT: ${{ steps.filter.outputs.agent }}
           F_AGENT_READ: ${{ steps.filter.outputs.agent_read }}
           F_CORPUS: ${{ steps.filter.outputs.corpus }}
@@ -427,6 +431,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/codecov-querymt-agent-hooks.json
           flags: agent-hooks
+          fail_ci_if_error: false
+
+      - name: Upload coverage (delegation)
+        if: ${{ needs.detect.outputs.delegation == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-delegation.json
+          flags: agent-delegation
           fail_ci_if_error: false
 
       - name: Upload coverage (agent)

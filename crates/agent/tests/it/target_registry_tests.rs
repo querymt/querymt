@@ -2,9 +2,9 @@
 //! build on first use, and unsupported connections.
 
 use querymt_agent_core::dotagents::diagnostics::DotagentsDiagnosticCode;
-use querymt_agent_runtime::delegation::member::MemberBuildSpec;
-use querymt_agent_runtime::delegation::protocol_targets::*;
-use querymt_agent_runtime::delegation::roster::{
+use querymt_agent_delegation::member::MemberBuildSpec;
+use querymt_agent_delegation::protocol_targets::*;
+use querymt_agent_delegation::roster::{
     AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot, test_roster,
 };
 use querymt_agent_runtime::dotagents::plans_from_manifest;
@@ -31,15 +31,13 @@ fn add_protocol_members(
 }
 
 fn explicit_member(roster: &AgentRoster, id: &str, name: &str) {
-    let mut info = querymt_agent_runtime::test_utils::delegation::agent_info(id);
+    let mut info = querymt_agent_delegation::test_utils::agent_info(id);
     info.name = name.to_string();
     roster
         .add(Member::pending(
             info,
             MemberOrigin::Config,
-            MemberBuildSpec::new(
-                querymt_agent_runtime::delegation::roster::AgentId::try_from(id).unwrap(),
-            ),
+            MemberBuildSpec::new(querymt_agent_delegation::roster::AgentId::try_from(id).unwrap()),
         ))
         .unwrap();
 }

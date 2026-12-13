@@ -31,11 +31,11 @@ use crate::session::store::SessionStore;
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use querymt::LLMParams;
+use querymt_agent_delegation::RosterHandle as _;
 #[cfg(feature = "remote")]
 use querymt_agent_mesh::RemoteMeshExt as _;
 use querymt_agent_runtime::api::AgentSession;
 use querymt_agent_runtime::api::callbacks::EventCallbacksState;
-use querymt_agent_runtime::delegation::RosterHandle as _;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1293,7 +1293,7 @@ impl AgentBuilder {
             .expect("the root runtime installed the scheduler extension");
         handle.start_extensions().await?;
 
-        let roster = querymt_agent_runtime::delegation::members::roster_of(&handle)
+        let roster = querymt_agent_delegation::members::roster_of(&handle)
             .ok_or_else(|| anyhow!("the root agent was built without a roster"))?;
         let agent = Agent {
             inner: handle,

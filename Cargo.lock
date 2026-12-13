@@ -14915,6 +14915,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "querymt",
  "querymt-agent-core",
+ "querymt-agent-delegation",
  "querymt-agent-hooks",
  "querymt-agent-index",
  "querymt-agent-mesh",

@@ -19,6 +19,7 @@ acp/cwd.rs: fn is_no_cwd_path
 acp/cwd.rs: fn no_cwd_path
 acp/trace_context.rs: fn extract_acp_trace_context
 acp/trace_context.rs: fn extract_acp_trace_context_from_meta
+acp/trace_context.rs: fn inject_current_acp_trace_context
 agent/agent_config.rs: field struct AgentConfig::auth_methods
 agent/agent_config.rs: field struct AgentConfig::compaction
 agent/agent_config.rs: field struct AgentConfig::default_mode
@@ -45,6 +46,7 @@ agent/agent_config.rs: field struct AgentConfig::slash_commands_config
 agent/agent_config.rs: field struct AgentConfig::snapshot_backend
 agent/agent_config.rs: field struct AgentConfig::snapshot_gc_config
 agent/agent_config.rs: field struct AgentConfig::snapshot_policy
+agent/agent_config.rs: field struct AgentConfig::stages
 agent/agent_config.rs: field struct AgentConfig::storage
 agent/agent_config.rs: field struct AgentConfig::todo_store
 agent/agent_config.rs: field struct AgentConfig::tool_config
@@ -56,6 +58,7 @@ agent/agent_config.rs: field struct OfferedTool::tool
 agent/agent_config.rs: field struct SessionBridgeRoute::bridge
 agent/agent_config.rs: field struct ToolInventory::left_out
 agent/agent_config.rs: field struct ToolInventory::offered
+agent/agent_config.rs: fn impl AgentConfig::bind_owner_host
 agent/agent_config.rs: fn impl AgentConfig::budget_cap_usd
 agent/agent_config.rs: fn impl AgentConfig::budget_pricing
 agent/agent_config.rs: fn impl AgentConfig::collect_tools
@@ -114,6 +117,7 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_client_state
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_enabled
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_management
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_window_override
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_denied_tools
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_event_fanout
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_policy
@@ -148,11 +152,11 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_output_conf
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_policy
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_registry
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_workspace_service
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::workspace_present
+agent/agent_config_builder.rs: fn impl AgentConfigBuilder::workspace_service
 agent/agent_config_builder.rs: struct AgentConfigBuilder
 agent/builtin_tools/mod.rs: fn all_builtin_tools
 agent/builtin_tools/mod.rs: fn builtin_tool_names
-agent/builtin_tools/mod.rs: mod delegate
-agent/builtin_tools/mod.rs: use delegate::DelegateTool
 agent/core.rs: enum ListChange
 agent/core.rs: enum PublishOutcome
 agent/core.rs: enum SnapshotPolicy
@@ -249,6 +253,8 @@ agent/derive_member.rs: field struct MemberBase::snapshot_policy
 agent/derive_member.rs: field struct MemberBase::storage
 agent/derive_member.rs: fn derive_member
 agent/derive_member.rs: struct MemberBase
+agent/execution/error.rs: enum TurnError
+agent/execution/maintenance.rs: const COMPACTION_CONTINUATION_NOTICE
 agent/execution/maintenance.rs: field CompactionLifecycle::main_model_error
 agent/execution/maintenance.rs: field CompactionLifecycle::slash_command
 agent/execution/maintenance.rs: field SummarizedHistory::compaction_id
@@ -268,10 +274,20 @@ agent/execution/maintenance.rs: field SummaryContext::trigger
 agent/execution/maintenance.rs: field SummaryContext::turn
 agent/execution/maintenance.rs: field SummaryContext::turn_id
 agent/execution/mod.rs: enum CycleOutcome
+agent/execution/mod.rs: mod tool_calls
+agent/execution/mod.rs: mod turn
+agent/execution/mod.rs: mod wait
+agent/execution/mod.rs: use error::TurnError
+agent/execution/mod.rs: use maintenance::COMPACTION_CONTINUATION_NOTICE
+agent/execution/mod.rs: use stage::{Stage, Step, run_turn}
 agent/execution/mod.rs: use tool_calls::harness
 agent/execution/mod.rs: use turn::ExecutionOrigin
+agent/execution/mod.rs: use wait::OpenWait
 agent/execution/prefix.rs: field PrefixAttribution::change
 agent/execution/prefix.rs: field PrefixAttribution::idle_secs
+agent/execution/stage.rs: enum Stage
+agent/execution/stage.rs: fn run_turn
+agent/execution/stage.rs: type Step
 agent/execution/tool_calls.rs: field PreparedCall::approval
 agent/execution/tool_calls.rs: field PreparedCall::args
 agent/execution/tool_calls.rs: field PreparedCall::arguments_json
@@ -280,36 +296,54 @@ agent/execution/tool_calls.rs: field PreparedCall::hook_contexts
 agent/execution/tool_calls.rs: field PreparedCall::repairs
 agent/execution/tool_calls.rs: field PreparedCall::span
 agent/execution/tool_calls.rs: field PreparedCall::target
+agent/execution/tool_calls.rs: fn execute_tool_call
 agent/execution/turn.rs: enum ExecutionOrigin
-agent/execution/turn.rs: field Turn::budget_warnings
-agent/execution/turn.rs: field Turn::changed_paths
-agent/execution/turn.rs: field Turn::delivery_budget
-agent/execution/turn.rs: field Turn::history
-agent/execution/turn.rs: field Turn::last_applied
-agent/execution/turn.rs: field Turn::pending_notices
-agent/execution/turn.rs: field Turn::request_overrides
-agent/execution/turn.rs: field Turn::run_end_wait
-agent/execution/turn.rs: field Turn::run_objective
-agent/execution/turn.rs: field Turn::snapshot
-agent/execution/turn.rs: field Turn::state
-agent/execution/turn.rs: field Turn::stats
-agent/execution/turn.rs: field Turn::waits
-agent/execution/turn.rs: field TurnEnv::cancellation_token
-agent/execution/turn.rs: field TurnEnv::cycle_accounting
-agent/execution/turn.rs: field TurnEnv::event_sink
-agent/execution/turn.rs: field TurnEnv::knowledge_store
-agent/execution/turn.rs: field TurnEnv::model
-agent/execution/turn.rs: field TurnEnv::phase_reporter
-agent/execution/turn.rs: field TurnEnv::repository_knowledge
-agent/execution/turn.rs: field TurnEnv::runtime
-agent/execution/turn.rs: field TurnEnv::session_handle
-agent/execution/turn.rs: field TurnEnv::session_id
-agent/execution/turn.rs: field TurnEnv::steering
-agent/execution/turn.rs: field TurnEnv::tool_config
-agent/execution/turn.rs: field TurnEnv::tool_set
-agent/execution/turn.rs: field TurnEnv::turn_id
-agent/execution/turn.rs: field TurnEnv::turn_mode
-agent/execution/turn.rs: field TurnEnv::workspace_query_bridge
+agent/execution/turn.rs: enum PreTurnSnapshot
+agent/execution/turn.rs: field struct Turn::budget_warnings
+agent/execution/turn.rs: field struct Turn::changed_paths
+agent/execution/turn.rs: field struct Turn::delivery_budget
+agent/execution/turn.rs: field struct Turn::history
+agent/execution/turn.rs: field struct Turn::last_applied
+agent/execution/turn.rs: field struct Turn::pending_notices
+agent/execution/turn.rs: field struct Turn::request_overrides
+agent/execution/turn.rs: field struct Turn::run_end_wait
+agent/execution/turn.rs: field struct Turn::run_objective
+agent/execution/turn.rs: field struct Turn::snapshot
+agent/execution/turn.rs: field struct Turn::state
+agent/execution/turn.rs: field struct Turn::stats
+agent/execution/turn.rs: field struct Turn::waits
+agent/execution/turn.rs: field struct TurnEnv::cancellation_token
+agent/execution/turn.rs: field struct TurnEnv::cycle_accounting
+agent/execution/turn.rs: field struct TurnEnv::event_sink
+agent/execution/turn.rs: field struct TurnEnv::knowledge_store
+agent/execution/turn.rs: field struct TurnEnv::model
+agent/execution/turn.rs: field struct TurnEnv::phase_reporter
+agent/execution/turn.rs: field struct TurnEnv::repository_knowledge
+agent/execution/turn.rs: field struct TurnEnv::runtime
+agent/execution/turn.rs: field struct TurnEnv::session_handle
+agent/execution/turn.rs: field struct TurnEnv::session_id
+agent/execution/turn.rs: field struct TurnEnv::steering
+agent/execution/turn.rs: field struct TurnEnv::tool_config
+agent/execution/turn.rs: field struct TurnEnv::tool_set
+agent/execution/turn.rs: field struct TurnEnv::turn_id
+agent/execution/turn.rs: field struct TurnEnv::turn_mode
+agent/execution/turn.rs: field struct TurnEnv::workspace_query_bridge
+agent/execution/turn.rs: fn impl History::as_slice
+agent/execution/turn.rs: fn impl History::load
+agent/execution/turn.rs: fn impl Turn::new
+agent/execution/turn.rs: fn impl TurnEnv::build_tool_set
+agent/execution/turn.rs: fn impl TurnEnv::tool_set
+agent/execution/turn.rs: fn impl TurnEnv::turn_authority
+agent/execution/turn.rs: struct History
+agent/execution/turn.rs: struct Turn
+agent/execution/turn.rs: struct TurnEnv
+agent/execution/wait.rs: const RECONCILE_BUDGET
+agent/execution/wait.rs: fn impl OpenWait::open
+agent/execution/wait.rs: fn impl OpenWait::owes
+agent/execution/wait.rs: fn impl OpenWait::set
+agent/execution/wait.rs: fn reconcile_waits
+agent/execution/wait.rs: fn transition_waiting_for_event
+agent/execution/wait.rs: struct OpenWait
 agent/execution/wave_plan.rs: field CallInfo::access
 agent/execution/wave_plan.rs: field CallInfo::class
 agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_confined_delegation_session
@@ -318,16 +352,21 @@ agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_handoff_dele
 agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_isolated_delegation_session
 agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::event_fanout
 agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::set_session_lifecycle
+agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::supports_confined_delegation
 agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::supports_local_workspaces
 agent/handle/core.rs: fn impl LocalAgentHandle::broadcast_ext_notification
 agent/handle/core.rs: fn impl LocalAgentHandle::clear_session_bridge
+agent/handle/core.rs: fn impl LocalAgentHandle::configured_member_model_id
+agent/handle/core.rs: fn impl LocalAgentHandle::delegate_model_overrides
 agent/handle/core.rs: fn impl LocalAgentHandle::emit_event
 agent/handle/core.rs: fn impl LocalAgentHandle::from_config
+agent/handle/core.rs: fn impl LocalAgentHandle::from_config_uninstalled
 agent/handle/core.rs: fn impl LocalAgentHandle::from_config_with
 agent/handle/core.rs: fn impl LocalAgentHandle::is_shutdown
 agent/handle/core.rs: fn impl LocalAgentHandle::load_session
 agent/handle/core.rs: fn impl LocalAgentHandle::local_members
 agent/handle/core.rs: fn impl LocalAgentHandle::local_models
+agent/handle/core.rs: fn impl LocalAgentHandle::member_infos
 agent/handle/core.rs: fn impl LocalAgentHandle::model_inventory
 agent/handle/core.rs: fn impl LocalAgentHandle::new_session
 agent/handle/core.rs: fn impl LocalAgentHandle::notify_all_clients
@@ -387,6 +426,7 @@ agent/handle/session_config.rs: fn impl LocalAgentHandle::undo
 agent/handle/session_control.rs: fn impl LocalAgentHandle::announce_ownership_transfer
 agent/handle/session_control.rs: fn impl LocalAgentHandle::hold_session
 agent/handle/session_control.rs: fn impl LocalAgentHandle::local_session_ref
+agent/handle/session_control.rs: fn impl LocalAgentHandle::owned_session_ref
 agent/handle/session_control.rs: fn impl LocalAgentHandle::release_session_hold
 agent/handle/session_control.rs: fn impl LocalAgentHandle::session_is_busy
 agent/handle/session_control.rs: fn impl LocalAgentHandle::stop_session
@@ -605,7 +645,6 @@ agent/mod.rs: mod agent_config
 agent/mod.rs: mod agent_config_builder
 agent/mod.rs: mod builtin_tools
 agent/mod.rs: mod core
-agent/mod.rs: mod delegation_loop_fixtures
 agent/mod.rs: mod derive_member
 agent/mod.rs: mod execution
 agent/mod.rs: mod file_proxy
@@ -685,7 +724,10 @@ agent/session_actor.rs: fn impl SessionActor::new
 agent/session_actor.rs: fn impl SessionActor::with_control_state
 agent/session_actor.rs: fn impl SessionActor::with_reasoning_effort
 agent/session_actor.rs: fn impl TurnAuthority::check
+agent/session_actor.rs: fn impl TurnAuthority::from_stored_origin
+agent/session_actor.rs: fn impl TurnAuthority::origin_label
 agent/session_actor.rs: fn impl TurnAuthority::owns_schedule
+agent/session_actor.rs: fn impl TurnAuthority::stored_origin
 agent/session_actor.rs: struct PeerInteraction
 agent/session_actor.rs: struct SessionActor
 agent/session_materializer.rs: enum PreallocatedWorkspace
@@ -810,9 +852,23 @@ agent/undo.rs: struct UndoResult
 agent/utils.rs: fn approximate_token_count
 agent/utils.rs: fn extract_locations
 agent/utils.rs: fn latest_assistant_message
+agent/utils.rs: fn mod genai::chunk_commits_output
+agent/utils.rs: fn mod genai::error
+agent/utils.rs: fn mod genai::finish_reason
+agent/utils.rs: fn mod genai::impl StreamTiming::chunk_received
+agent/utils.rs: fn mod genai::impl StreamTiming::finish
+agent/utils.rs: fn mod genai::impl StreamTiming::headers_received
+agent/utils.rs: fn mod genai::impl StreamTiming::start
+agent/utils.rs: fn mod genai::impl StreamTiming::wait_begin
+agent/utils.rs: fn mod genai::impl StreamTiming::wait_end
+agent/utils.rs: fn mod genai::llm_error
+agent/utils.rs: fn mod genai::output
+agent/utils.rs: fn mod genai::provider_name
 agent/utils.rs: fn render_prompt_for_llm
 agent/utils.rs: fn u32_from_usize
-agent/utils.rs: struct genai::GenerationSettings
+agent/utils.rs: mod genai
+agent/utils.rs: struct mod genai::GenerationSettings
+agent/utils.rs: struct mod genai::StreamTiming
 agent/utils.rs: use querymt_agent_core::prompt_text::{
 agent/utils.rs: use querymt_agent_core::replay::tool_kind_for_tool
 chat_session.rs: fn trait ChatSession::chat
@@ -997,6 +1053,7 @@ elicitation.rs: fn impl McpClientHandler::with_generation
 elicitation.rs: fn impl McpClientHandler::with_permissions
 elicitation.rs: fn impl McpClientHandler::with_scrub
 elicitation.rs: fn impl McpClientHandler::with_tasks
+elicitation.rs: fn impl PendingElicitation::for_test
 elicitation.rs: fn insert_pending_elicitation
 elicitation.rs: fn pending_sessions_for_authority
 elicitation.rs: fn register_pending_elicitation
@@ -1340,6 +1397,9 @@ extension/mod.rs: use session_host::{HostedSession, SessionHost}
 extension/mod.rs: use session_observer::SessionObserver
 extension/mod.rs: use session_placement::{
 extension/mod.rs: use session_tools::SessionTools
+extension/mod.rs: use stage::StageSlot
+extension/mod.rs: use stage::StageTable
+extension/mod.rs: use stage::handler_cause
 extension/mod.rs: use stage::{Handles, Phase, StageCx}
 extension/mod.rs: use state::RuntimeState
 extension/mod.rs: use turn_principal::{
@@ -1471,6 +1531,7 @@ extension/runtime.rs: fn impl LocalAgentHandle::call_extension_method
 extension/runtime.rs: fn impl LocalAgentHandle::extension_handler_calls
 extension/runtime.rs: fn impl LocalAgentHandle::extension_method_scope
 extension/runtime.rs: fn impl LocalAgentHandle::extension_report
+extension/runtime.rs: fn impl LocalAgentHandle::extension_stages
 extension/runtime.rs: fn impl LocalAgentHandle::handles_stage
 extension/runtime.rs: fn impl LocalAgentHandle::install_extensions
 extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_methods
@@ -1581,14 +1642,21 @@ extension/session_tools.rs: fn trait SessionTools::bind
 extension/session_tools.rs: fn trait SessionTools::offered
 extension/session_tools.rs: trait SessionTools
 extension/stage.rs: enum Phase
+extension/stage.rs: fn handler_cause
 extension/stage.rs: fn impl  StageCx<'a>::new
 extension/stage.rs: fn impl  StageCx<'a>::session
 extension/stage.rs: fn impl  StageCx<'a>::with_session
+extension/stage.rs: fn impl StageSlot::load
+extension/stage.rs: fn impl StageTable::handles
+extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::handles
 extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::has_owner_rules
 extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::may_modify_workspace_in_tool_segment
+extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::raise
 extension/stage.rs: fn trait Handles::handle
 extension/stage.rs: fn trait Handles::phase
 extension/stage.rs: struct StageCx
+extension/stage.rs: struct StageSlot
+extension/stage.rs: struct StageTable
 extension/stage.rs: trait Handles
 extension/state.rs: fn impl RuntimeState::endpoints
 extension/state.rs: fn impl RuntimeState::get
@@ -1646,6 +1714,7 @@ middleware/error.rs: type Result
 middleware/factory.rs: fn enabled_flag
 middleware/factory.rs: fn impl  FactoryCx<'a>::event_sink
 middleware/factory.rs: fn impl  FactoryCx<'a>::execution_policy
+middleware/factory.rs: fn impl  FactoryCx<'a>::of
 middleware/factory.rs: fn impl  FactoryCx<'a>::tool_registry
 middleware/factory.rs: fn impl MiddlewareRegistry::create
 middleware/factory.rs: fn impl MiddlewareRegistry::get
@@ -1924,6 +1993,7 @@ session/provider.rs: field struct ProviderSnapshot::provider
 session/provider.rs: field struct ProviderSnapshot::reasoning_effort
 session/provider.rs: field struct ProviderSnapshot::settings
 session/provider.rs: field struct ProviderSnapshot::system_prompt
+session/provider.rs: field struct SessionProvider::agent_id
 session/provider.rs: fn impl  ProviderRequest<'a>::new
 session/provider.rs: fn impl  ProviderRequest<'a>::with_api_key_override
 session/provider.rs: fn impl  ProviderRequest<'a>::with_params
@@ -1976,6 +2046,7 @@ session/provider.rs: fn impl SessionProvider::with_provider_resolver
 session/provider.rs: fn impl SessionProvider::with_session
 session/provider.rs: struct ProviderRequest
 session/provider.rs: struct ProviderSnapshot
+session/provider.rs: struct ResolvedModel
 session/provider.rs: struct SessionHandle
 session/provider.rs: struct SessionProvider
 session/provider_config.rs: field ResolvedProviderConfig::builder_config

@@ -1,15 +1,15 @@
 //! Delegation under a mesh peer's authority, and the remote route of a live
 //! verifier's snapshot (task 6.6); the scenarios are
-//! `querymt_agent_runtime::agent::delegation_loop_fixtures`.
+//! `querymt_agent_delegation::delegation_loop_fixtures`.
 
 use std::sync::Arc;
 
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_runtime::agent::delegation_loop_fixtures::{
+use querymt_agent_delegation::delegation_loop_fixtures::{
     VerifyingScenario, managed_verification_cancel_scenario,
 };
+use querymt_agent_delegation::test_utils::{DelegateBehavior, TestHarness};
 use querymt_agent_runtime::control::delegation_notifications::DelegationStage;
-use querymt_agent_runtime::test_utils::delegation::{DelegateBehavior, TestHarness};
 
 use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 

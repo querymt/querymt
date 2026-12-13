@@ -20,7 +20,7 @@ use crate::test_utils::helpers::empty_plugin_registry;
 use anyhow::Result;
 use async_trait::async_trait;
 use querymt::chat::{ChatRole, FinishReason};
-use querymt_agent_runtime::delegation::DelegationHandle as _;
+use querymt_agent_delegation::DelegationHandle as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -648,7 +648,7 @@ async fn list_sessions_groups_and_children_use_shared_api() -> Result<()> {
 async fn delete_session_clears_delegate_model_overrides() -> Result<()> {
     let agent = test_agent().await?;
     let session_id = agent.create_session().await?;
-    querymt_agent_runtime::delegation::members::model_overrides_of(&agent.inner)
+    querymt_agent_delegation::members::model_overrides_of(&agent.inner)
         .expect("the root keeps an override store")
         .set(
             &session_id,
@@ -663,7 +663,7 @@ async fn delete_session_clears_delegate_model_overrides() -> Result<()> {
     agent.sessions().delete(&session_id).await?;
 
     assert!(
-        querymt_agent_runtime::delegation::members::model_overrides_of(&agent.inner)
+        querymt_agent_delegation::members::model_overrides_of(&agent.inner)
             .expect("the root keeps an override store")
             .get(&session_id, "coder")
             .await
@@ -4122,7 +4122,9 @@ fn writer_dotagents_workspace() -> tempfile::TempDir {
 #[tokio::test]
 async fn delegation_from_a_plain_agent_runs() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
 
     let (registry, _dir) = scripted_text_registry()?;
     let storage =
@@ -4163,7 +4165,9 @@ async fn delegation_from_a_plain_agent_runs() -> Result<()> {
 #[tokio::test]
 async fn deprecated_quorum_parallel_limit_applies_per_session() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
     use tokio::sync::Notify;
 
     let config: crate::config::QuorumConfig = toml::from_str(
@@ -4258,7 +4262,9 @@ tools = []
 #[tokio::test]
 async fn shutdown_of_a_started_root_cancels_its_running_delegation() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
     use tokio::sync::Notify;
 
     let config: crate::config::QuorumConfig = toml::from_str(
@@ -4344,7 +4350,9 @@ tools = []
 #[tokio::test]
 async fn shutdown_with_five_stuck_delegations_ends_within_the_stop_deadline() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
 
     let (registry, _dir) = scripted_text_registry()?;
     let storage =
@@ -4572,7 +4580,7 @@ global_enabled = false
     ids.sort();
     assert_eq!(ids, ["coder", "writer"]);
     assert_eq!(
-        querymt_agent_runtime::delegation::members::roster_of(&agent.handle())
+        querymt_agent_delegation::members::roster_of(&agent.handle())
             .unwrap()
             .snapshot()
             .get("coder")
@@ -4654,7 +4662,9 @@ async fn session_bound_to_a_protocol_member_loads_after_restart() -> Result<()> 
 #[tokio::test]
 async fn two_profiles_delegate_at_the_same_time() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
 
     // Profile runtimes share one storage and one event stream.
     let (registry, _dir) = scripted_text_registry()?;
@@ -5033,7 +5043,7 @@ fn local_member(
 
 /// Ids of the root's roster, in roster order.
 fn roster_ids(agent: &Agent) -> Vec<String> {
-    querymt_agent_runtime::delegation::members::roster_of(&agent.handle())
+    querymt_agent_delegation::members::roster_of(&agent.handle())
         .map(|roster| {
             roster
                 .snapshot()
@@ -5552,7 +5562,9 @@ model = "gpt-4"
     /// (deviations.md DEV-97, point 4).
     #[tokio::test]
     async fn a_failed_build_shuts_the_members_built_so_far_down() {
-        use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+        use querymt_agent_delegation::test_utils::{
+            DelegateBehavior, agent_info, build_delegate_handle,
+        };
         let (infra, _dir) = test_infra().await;
         let store = infra
             .storage
@@ -5683,7 +5695,7 @@ model = "gpt-4"
             .build()
             .await?;
         let root = agent.inner();
-        let store = querymt_agent_runtime::delegation::members::model_overrides_of(&root)
+        let store = querymt_agent_delegation::members::model_overrides_of(&root)
             .expect("the root keeps an override store");
         let set = |session: String| {
             let store = store.clone();
@@ -5748,7 +5760,7 @@ model = "gpt-4"
         let reviewer = service(&local(agent.delegate("reviewer").unwrap()).config);
         assert!(Arc::ptr_eq(&root_service, &coder) && Arc::ptr_eq(&root_service, &reviewer));
         assert_eq!(root_service.storage_root(), root.path());
-        let snapshot = querymt_agent_runtime::delegation::members::roster_of(&agent.handle())
+        let snapshot = querymt_agent_delegation::members::roster_of(&agent.handle())
             .unwrap()
             .snapshot();
         let isolation = |id: &str| snapshot.get(id).expect("registered").info().isolation;

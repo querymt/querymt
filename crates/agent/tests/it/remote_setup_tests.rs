@@ -1,5 +1,6 @@
 use crate::remote_members::remote_members_from_config;
 use querymt::LLMParams;
+use querymt_agent_delegation::roster::MemberAgent;
 use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 use querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors_with_name;
 use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
@@ -7,7 +8,6 @@ use querymt_agent_mesh::{MeshRuntimeHandle, MeshScopeId, NodeId};
 use querymt_agent_runtime::agent::LocalAgentHandle;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
-use querymt_agent_runtime::delegation::roster::MemberAgent;
 use querymt_agent_runtime::test_utils::{
     SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
@@ -282,10 +282,7 @@ async fn root_handle(mesh: &querymt_agent_mesh::MeshHandle) -> Arc<LocalAgentHan
     handle
 }
 
-fn member_agent(
-    members: &[querymt_agent_runtime::delegation::roster::Member],
-    id: &str,
-) -> MemberAgent {
+fn member_agent(members: &[querymt_agent_delegation::roster::Member], id: &str) -> MemberAgent {
     members
         .iter()
         .find(|member| member.id().as_str() == id)

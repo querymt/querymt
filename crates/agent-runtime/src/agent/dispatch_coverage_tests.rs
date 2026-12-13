@@ -22,7 +22,7 @@ const SITES: &[(&str, usize, Class)] = &[
     ("agent/execution/transitions.rs", 3, Class::Recorded),
     // Auxiliary generation.
     ("session/compaction.rs", 2, Class::Recorded),
-    ("delegation/summarizer.rs", 2, Class::Recorded),
+    ("summarizer.rs", 2, Class::Recorded),
     // `Agent::chat` / `AgentRunner::chat` run a normal prompt cycle.
     ("runner.rs", 1, Class::AgentApi),
 ];
@@ -35,7 +35,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
             if name != "tests" && name != "test_utils" && name != "runtime_tests" {
                 rust_files(&path, out);
             }
-        } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs" {
+        } else if name.ends_with(".rs")
+            && !name.ends_with("_tests.rs")
+            && name != "tests.rs"
+            && name != "test_utils.rs"
+        {
             out.push(path);
         }
     }
@@ -80,6 +84,8 @@ fn every_dispatch_site_is_recorded_or_classified() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-services/src"),
         // The top crate (`runner.rs`) is scanned too.
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent/src"),
+        // The delegation package (`summarizer.rs`), which owns the summarizer.
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-delegation/src"),
     ];
 
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
@@ -116,6 +122,6 @@ fn recorded_sites_require_a_ledger_by_signature() {
     // only accept a ledger / operation.
     let compaction = include_str!("../session/compaction.rs");
     assert!(compaction.contains("ledger: &DispatchLedger"));
-    let summarizer = include_str!("../delegation/summarizer.rs");
+    let summarizer = include_str!("../../../agent-delegation/src/summarizer.rs");
     assert!(summarizer.contains("operation: &AttemptOperation"));
 }

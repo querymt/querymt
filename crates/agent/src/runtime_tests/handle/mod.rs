@@ -100,10 +100,9 @@ fn handle_with_roster(
     registry: Arc<querymt::plugin::host::PluginRegistry>,
     storage: Arc<dyn StorageBackend>,
 ) -> (LocalAgentHandle, Arc<crate::Schedules>) {
-    let roster = querymt_agent_runtime::delegation::roster::test_roster_on(registry, storage);
-    let first = vec![
-        querymt_agent_runtime::delegation::members::members_factory_without_root_roster(roster),
-    ];
+    let roster = querymt_agent_delegation::roster::test_roster_on(registry, storage);
+    let first =
+        vec![querymt_agent_delegation::members::members_factory_without_root_roster(roster)];
     crate::local_handle_with_extensions(config, first)
 }
 

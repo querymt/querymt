@@ -12,10 +12,10 @@ use querymt_agent::agent::remote::RemoteMeshExt as _;
 use querymt_agent::api::{Agent, AgentInfra, Mesh};
 use querymt_agent::config::{MeshDiscoveryConfig, MeshTomlConfig};
 use querymt_agent::session::sqlite_storage::SqliteStorage;
+use querymt_agent_delegation::members::roster_of;
+use querymt_agent_delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_mesh::test_helpers::fixtures::get_test_mesh;
 use querymt_agent_runtime::agent::LocalAgentHandle;
-use querymt_agent_runtime::delegation::members::roster_of;
-use querymt_agent_runtime::delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 use std::sync::Arc;
 

@@ -54,6 +54,7 @@ querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
 querymt-agent-runtime = { path = "../agent-runtime" }
 querymt-agent-hooks = { path = "../agent-hooks" }
+querymt-agent-delegation = { path = "../agent-delegation" }
 querymt-agent-scheduler = { path = "../agent-scheduler" }
 querymt-agent-mesh = { path = "../agent-mesh", optional = true }
 agent-client-protocol.workspace = true
@@ -125,6 +126,7 @@ flate2 = { version = "1", optional = true }
 [dev-dependencies]
 querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
 querymt-agent-mesh = { path = "../agent-mesh", features = ["test-support"] }
+querymt-agent-delegation = { path = "../agent-delegation", features = ["test-support"] }
 querymt-agent-scheduler = { path = "../agent-scheduler", features = ["test-support"] }
 rmp-serde = "1.3"
 rusqlite = { workspace = true, features = ["uuid", "time"] }

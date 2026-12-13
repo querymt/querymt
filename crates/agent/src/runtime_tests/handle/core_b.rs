@@ -409,7 +409,7 @@ async fn delegate_assignments_custom_storage_uses_legacy_memory_without_false_no
         .unwrap_err();
     assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
 
-    querymt_agent_runtime::delegation::members::model_overrides_of(&handle)
+    querymt_agent_delegation::members::model_overrides_of(&handle)
         .expect("the profile runtime keeps an override store")
         .set(
             "legacy-parent",
@@ -441,7 +441,7 @@ async fn delegate_assignments_custom_storage_uses_legacy_memory_without_false_no
     )
     .await;
     assert!(
-        querymt_agent_runtime::delegation::members::model_overrides_of(&handle)
+        querymt_agent_delegation::members::model_overrides_of(&handle)
             .expect("the profile runtime keeps an override store")
             .get("legacy-parent", "removed-role")
             .await
@@ -971,7 +971,7 @@ async fn test_delegate_model_override_cleanup_clears_bound_runtime() {
         .runtime_for_profile("quorum")
         .await
         .unwrap();
-    let store = querymt_agent_runtime::delegation::members::model_overrides_of(&runtime.handle())
+    let store = querymt_agent_delegation::members::model_overrides_of(&runtime.handle())
         .expect("the profile runtime keeps an override store");
     store
         .set(
@@ -1121,5 +1121,5 @@ async fn test_event_subscribe_works() {
 #[tokio::test]
 async fn test_roster_absent_without_build_root() {
     let f = HandleFixture::new().await;
-    assert!(querymt_agent_runtime::delegation::members::roster_of(&f.handle).is_none());
+    assert!(querymt_agent_delegation::members::roster_of(&f.handle).is_none());
 }

@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
+use querymt_agent_delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_runtime::agent::LocalAgentHandle;
-use querymt_agent_runtime::delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 
 async fn root_with_members(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::dotagents::DotagentsSubAgentPlans>,
-    preregistered: Vec<querymt_agent_runtime::delegation::roster::Member>,
+    preregistered: Vec<querymt_agent_delegation::roster::Member>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
     let (root, dir, _storage) =
         root_with_members_and_storage(tools, protocol_plans, preregistered).await;
@@ -20,7 +20,7 @@ async fn root_with_members(
 async fn root_with_members_and_storage(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::dotagents::DotagentsSubAgentPlans>,
-    preregistered: Vec<querymt_agent_runtime::delegation::roster::Member>,
+    preregistered: Vec<querymt_agent_delegation::roster::Member>,
 ) -> (
     Arc<LocalAgentHandle>,
     tempfile::TempDir,
@@ -93,7 +93,7 @@ async fn open_session(
     ),
     querymt_agent_core::protocol::Error,
 > {
-    let roster = querymt_agent_runtime::delegation::members::roster_of(root).expect("roster");
+    let roster = querymt_agent_delegation::members::roster_of(root).expect("roster");
     let member = roster
         .snapshot()
         .get(id)
@@ -111,7 +111,7 @@ async fn remote_member_is_listed_while_its_peer_is_unreachable() {
     let (root, _dir) = root_with_remote(&remotes, &peers).await;
 
     // Listed although no node manager of that peer exists.
-    let snapshot = querymt_agent_runtime::delegation::members::roster_of(&root)
+    let snapshot = querymt_agent_delegation::members::roster_of(&root)
         .expect("roster")
         .snapshot();
     let member = snapshot.get("gpu").expect("gpu is listed");
@@ -173,7 +173,7 @@ async fn members_from_every_source_are_listed_together() {
     let members = remote_members_from_config(&remotes, &peers).expect("remote members");
     let (root, _dir) = root_with_members(&[], Some(protocol_plans("writer")), members).await;
 
-    let snapshot = querymt_agent_runtime::delegation::members::roster_of(&root)
+    let snapshot = querymt_agent_delegation::members::roster_of(&root)
         .expect("roster")
         .snapshot();
     let listed: Vec<(String, MemberOrigin, MemberLocation)> = snapshot
@@ -234,7 +234,7 @@ impl RemoteDelegation {
             .await
             .unwrap()
             .public_id;
-        let roster = querymt_agent_runtime::delegation::members::roster_of(&root).expect("roster");
+        let roster = querymt_agent_delegation::members::roster_of(&root).expect("roster");
         let member = roster.snapshot().get("gpu").cloned().expect("listed");
         let (child, _session_ref) = roster
             .resolve(&member)
@@ -602,9 +602,9 @@ async fn remote_member_interaction_reaches_the_user() {
 /// the mesh's installer, so it joins the mesh as it is built.
 #[tokio::test]
 async fn member_created_after_the_mesh_was_joined_joins_it() {
+    use querymt_agent_delegation::RosterHandle as _;
+    use querymt_agent_delegation::roster::AgentId;
     use querymt_agent_runtime::config::MemberBuildSpec;
-    use querymt_agent_runtime::delegation::RosterHandle as _;
-    use querymt_agent_runtime::delegation::roster::AgentId;
 
     let (root, _dir) = root_with_members(&["delegate"], None, vec![]).await;
     root.set_mesh(get_test_mesh().await.clone());
@@ -617,7 +617,7 @@ async fn member_created_after_the_mesh_was_joined_joins_it() {
     );
     root.add_roster_spec(spec).await.expect("member is added");
 
-    let member = querymt_agent_runtime::delegation::members::roster_of(&root)
+    let member = querymt_agent_delegation::members::roster_of(&root)
         .expect("roster")
         .local_member("late")
         .expect("the member is built");

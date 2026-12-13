@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use querymt_agent_delegation::resolve_delegate_provider_node;
 use querymt_agent_mesh::extension::handle_with_mesh;
 use querymt_agent_mesh::test_helpers::fixtures::AgentConfigFixture;
-use querymt_agent_runtime::delegation::resolve_delegate_provider_node;
 use querymt_agent_runtime::extension::EndpointResolver;
 
 fn random_provider_node_id() -> String {

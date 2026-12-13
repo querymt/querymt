@@ -129,6 +129,16 @@ MOVED_FILES = {
         r"\bhooks::(?:engine|extension|output_parser|runner|schema)\b",
         r"src/hooks/",
     ],
+    "querymt-agent-delegation": [
+        r"\bcrate::delegation\b",
+        r"\bquerymt_agent_runtime::delegation\b",
+        r"\bagent::delegation_loop_(?:fixtures|tests)\b",
+        r"\bbuiltin_tools::delegate\b",
+        r"\bhandle::(?:ext_roster|roster_changes)\b",
+        r"\btest_utils::delegation\b",
+        r"src/delegation/",
+        r"agent/handle/(?:ext_roster|roster_changes)\.rs",
+    ],
     "querymt-agent-mesh": [
         r"\bagent::remote\b",
         r"\bcontrol::(?:mesh|remote)\b",
@@ -146,6 +156,10 @@ GENERIC_TYPES = {
     "querymt-agent-mesh": {
         # a test double of the scheduler's own tests
         "TestPeer",
+    },
+    "querymt-agent-delegation": {
+        # `MeshLocalRole::Member` of the mesh is a variant, not the roster's type
+        "Member",
     },
     "querymt-agent-scheduler": {
         # message names of the scheduler's actor; other actors use them too
