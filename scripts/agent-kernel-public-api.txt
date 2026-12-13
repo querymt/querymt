@@ -321,7 +321,6 @@ agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::set_session_lifecyc
 agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::supports_local_workspaces
 agent/handle/core.rs: fn impl LocalAgentHandle::broadcast_ext_notification
 agent/handle/core.rs: fn impl LocalAgentHandle::clear_session_bridge
-agent/handle/core.rs: fn impl LocalAgentHandle::delegation_orchestrator
 agent/handle/core.rs: fn impl LocalAgentHandle::emit_event
 agent/handle/core.rs: fn impl LocalAgentHandle::from_config
 agent/handle/core.rs: fn impl LocalAgentHandle::from_config_with
@@ -385,6 +384,7 @@ agent/handle/session_config.rs: fn impl LocalAgentHandle::session_reasoning_effo
 agent/handle/session_config.rs: fn impl LocalAgentHandle::set_llm_config
 agent/handle/session_config.rs: fn impl LocalAgentHandle::set_provider
 agent/handle/session_config.rs: fn impl LocalAgentHandle::undo
+agent/handle/session_control.rs: fn impl LocalAgentHandle::announce_ownership_transfer
 agent/handle/session_control.rs: fn impl LocalAgentHandle::hold_session
 agent/handle/session_control.rs: fn impl LocalAgentHandle::local_session_ref
 agent/handle/session_control.rs: fn impl LocalAgentHandle::release_session_hold

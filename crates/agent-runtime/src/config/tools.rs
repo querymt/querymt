@@ -415,6 +415,25 @@ pub fn resolve_tools(
     })
 }
 
+/// Parses tool selectors; keeps the valid ones and the first error.
+pub fn parse_tool_specs<I, S>(tools: I) -> (Vec<ToolSpec>, Option<ToolSpecError>)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut specs = Vec::new();
+    let mut error = None;
+    for tool in tools {
+        match tool.as_ref().parse() {
+            Ok(spec) => specs.push(spec),
+            Err(e) => {
+                error.get_or_insert(e);
+            }
+        }
+    }
+    (specs, error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,23 +528,4 @@ mod tests {
         assert!(!set.contains(ToolRef::mcp("alpha", "other")));
         assert!(set.contains(ToolRef::builtin("shell")));
     }
-}
-
-/// Parses tool selectors; keeps the valid ones and the first error.
-pub fn parse_tool_specs<I, S>(tools: I) -> (Vec<ToolSpec>, Option<ToolSpecError>)
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let mut specs = Vec::new();
-    let mut error = None;
-    for tool in tools {
-        match tool.as_ref().parse() {
-            Ok(spec) => specs.push(spec),
-            Err(e) => {
-                error.get_or_insert(e);
-            }
-        }
-    }
-    (specs, error)
 }
