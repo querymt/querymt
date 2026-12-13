@@ -13,7 +13,7 @@
 # `git blame -C -C -M <file>`, which finds the origin of lines moved across files (GitHub's
 # blame view does not follow them).
 #
-# Not listed: cb5498a36 (the session_view test rigs move; more than half of its lines
+# Not listed: 69ca1a891 (the session_view test rigs move; more than half of its lines
 # change the restructure tool) and every structural commit (regroups, extractions).
 
 # store.rs split (4.2 to 4.10)
