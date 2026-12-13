@@ -83,6 +83,15 @@ pub(super) struct ComposerState {
 }
 
 impl ComposerState {
+    /// The text changed: a new query starts at the best match of the slash
+    /// command list, a dismissal (Esc) ends with the first edit, and a
+    /// command that was refused is no longer the thing to explain.
+    pub(super) fn on_edit(&mut self) {
+        self.slash_cursor = 0;
+        self.slash_dismissed = None;
+        self.blocked = None;
+    }
+
     /// An empty composer resting at `rest_lines` and growing to `max_lines`.
     fn new(rest_lines: usize, max_lines: usize, window: &mut Window, cx: &mut App) -> Self {
         let prompt = cx.new(|cx| {
@@ -121,6 +130,23 @@ pub(super) struct ChromeState {
     pub(super) usage_hovered: Option<TokenKey>,
 }
 
+impl ChromeState {
+    /// Close the popover that is open (the waiting list, the details panel or
+    /// the actions menu, in that order); true when one was.
+    pub(super) fn close_popover(&mut self) -> bool {
+        std::mem::take(&mut self.waiting_open)
+            || std::mem::take(&mut self.details_open)
+            || std::mem::take(&mut self.menu_open)
+    }
+
+    /// Close the details panel and the actions menu. The plan and the waiting
+    /// list stay as the user left them.
+    pub(super) fn close_all(&mut self) {
+        self.details_open = false;
+        self.menu_open = false;
+    }
+}
+
 /// What the transcript rows hold: expanded rows, the copied marker, the find bar, the turn changes panel and the viewers of the expanded edit cards.
 #[derive(Default)]
 pub(super) struct ItemsState {
@@ -134,6 +160,17 @@ pub(super) struct ItemsState {
     pub(super) diff_cards: std::collections::HashMap<String, super::diff_view::DiffView>,
     /// Session `diff_cards` belongs to.
     pub(super) diff_cards_session: String,
+}
+
+impl ItemsState {
+    /// The edit card viewers belong to the session they were built for: a
+    /// different one starts with none.
+    pub(super) fn retain_for_session(&mut self, session_key: String) {
+        if self.diff_cards_session != session_key {
+            self.diff_cards_session = session_key;
+            self.diff_cards.clear();
+        }
+    }
 }
 
 pub(crate) struct SessionPane {
@@ -223,11 +260,7 @@ impl SessionPane {
                 window,
                 |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
-                        // A new query starts at the best match, and a
-                        // dismissal (Esc) ends with the first edit.
-                        this.composer.slash_cursor = 0;
-                        this.composer.slash_dismissed = None;
-                        this.composer.blocked = None;
+                        this.composer.on_edit();
                         cx.notify();
                     }
                 },
@@ -559,17 +592,13 @@ impl SessionPane {
 
     /// Close the popover of the pane that is open; true when one was.
     pub(super) fn close_popover(&mut self) -> bool {
-        std::mem::take(&mut self.composer.options_open)
-            || std::mem::take(&mut self.chrome.waiting_open)
-            || std::mem::take(&mut self.chrome.details_open)
-            || std::mem::take(&mut self.chrome.menu_open)
+        std::mem::take(&mut self.composer.options_open) || self.chrome.close_popover()
     }
 
     /// Popovers belong to the session that opened them.
     pub(super) fn close_panels(&mut self) {
         self.composer.options_open = false;
-        self.chrome.details_open = false;
-        self.chrome.menu_open = false;
+        self.chrome.close_all();
     }
 
     fn on_store_event(&mut self, event: &StoreEvent, cx: &mut Context<Self>) {
@@ -970,6 +999,87 @@ mod tests {
         open_pane_for_test,
     };
     use crate::ui::inbox::{RequestCards, RequestFilter};
+
+    /// The composer builds its inputs, which need a window and the theme.
+    fn composer(cx: &mut TestAppContext) -> super::ComposerState {
+        use gpui_kit::component::input::InputState;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let (_, window) = cx.add_window_view(InputState::new);
+        window.update(|window, cx| super::ComposerState::new(1, 4, window, cx))
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_resets_the_slash_cursor_and_dismissal(cx: &mut TestAppContext) {
+        let mut composer = composer(cx);
+        composer.slash_cursor = 3;
+        composer.slash_dismissed = Some("/co".into());
+        composer.blocked = Some(super::Blocked::TurnRunning);
+        composer.on_edit();
+        assert_eq!(composer.slash_cursor, 0);
+        assert_eq!(composer.slash_dismissed, None);
+        assert_eq!(composer.blocked, None);
+    }
+
+    #[test]
+    fn closing_the_chrome_closes_every_popover() {
+        let mut chrome = super::ChromeState::default();
+        assert!(!chrome.close_popover(), "nothing is open");
+        chrome.waiting_open = true;
+        chrome.details_open = true;
+        chrome.menu_open = true;
+        // One popover at a time, the waiting list first.
+        assert!(chrome.close_popover());
+        assert!(!chrome.waiting_open && chrome.details_open && chrome.menu_open);
+        assert!(chrome.close_popover());
+        assert!(chrome.close_popover());
+        assert!(!chrome.close_popover());
+
+        // `close_all` closes the details and the menu together and leaves the
+        // plan and the waiting list as the user had them.
+        chrome.details_open = true;
+        chrome.menu_open = true;
+        chrome.plan_open = true;
+        chrome.waiting_open = true;
+        chrome.close_all();
+        assert!(!chrome.details_open && !chrome.menu_open);
+        assert!(chrome.plan_open && chrome.waiting_open);
+    }
+
+    #[gpui_kit::test]
+    fn edit_card_viewers_are_dropped_when_the_session_changes(cx: &mut TestAppContext) {
+        let mut items = super::ItemsState::default();
+        let view = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            let mut call = crate::session::ToolCall::default();
+            call.diffs = vec![crate::session::Diff {
+                path: "a.txt".into(),
+                old: Some("a\n".into()),
+                new: "b\n".into(),
+                old_start: None,
+                new_start: None,
+                snippet: true,
+            }];
+            let patch = crate::session::patch::TurnPatch::build("", [&call]);
+            crate::ui::diff_view::DiffView::new(
+                &patch,
+                vec![],
+                crate::store::DiffLayout::Unified,
+                "",
+                cx,
+            )
+        });
+        items.retain_for_session("a/s1".into());
+        items.diff_cards.insert("call".into(), view);
+        items.retain_for_session("a/s1".into());
+        assert_eq!(items.diff_cards.len(), 1, "same session: kept");
+        items.retain_for_session("a/s2".into());
+        assert!(items.diff_cards.is_empty(), "another session: dropped");
+        assert_eq!(items.diff_cards_session, "a/s2");
+    }
 
     struct Rig {
         window: AnyWindowHandle,

@@ -1023,10 +1023,7 @@ impl SessionPane {
             .view(cx)
             .map(|v| (format!("{}/{}", v.agent_id, v.session_id), v.cwd.clone()))
             .unwrap_or_default();
-        if self.items.diff_cards_session != session_key {
-            self.items.diff_cards_session = session_key;
-            self.items.diff_cards.clear();
-        }
+        self.items.retain_for_session(session_key);
         let layout = if self.density.is_compact() {
             DiffLayout::Unified
         } else {
