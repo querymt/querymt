@@ -14,6 +14,7 @@ version = 1
 include = [
   "crates/agent-runtime/knowledge/*.md",
   "crates/agent-mesh/knowledge/*.md",
+  "crates/agent-delegation/knowledge/*.md",
   "crates/agent-services/knowledge/*.md",
   "crates/agent-knowledge/knowledge/*.md",
   "crates/agent/knowledge/*.md",

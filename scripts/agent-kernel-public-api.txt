@@ -274,15 +274,8 @@ agent/execution/maintenance.rs: field SummaryContext::trigger
 agent/execution/maintenance.rs: field SummaryContext::turn
 agent/execution/maintenance.rs: field SummaryContext::turn_id
 agent/execution/mod.rs: enum CycleOutcome
-agent/execution/mod.rs: mod tool_calls
-agent/execution/mod.rs: mod turn
-agent/execution/mod.rs: mod wait
-agent/execution/mod.rs: use error::TurnError
-agent/execution/mod.rs: use maintenance::COMPACTION_CONTINUATION_NOTICE
-agent/execution/mod.rs: use stage::{Stage, Step, run_turn}
 agent/execution/mod.rs: use tool_calls::harness
 agent/execution/mod.rs: use turn::ExecutionOrigin
-agent/execution/mod.rs: use wait::OpenWait
 agent/execution/prefix.rs: field PrefixAttribution::change
 agent/execution/prefix.rs: field PrefixAttribution::idle_secs
 agent/execution/stage.rs: enum Stage

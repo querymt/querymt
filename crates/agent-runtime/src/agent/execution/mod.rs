@@ -41,8 +41,6 @@ fn format_stop_hook_continuation_message(
 
 pub(crate) mod cache_hints;
 mod error;
-pub use error::TurnError;
-pub use maintenance::COMPACTION_CONTINUATION_NOTICE;
 pub(crate) mod llm_retry;
 mod maintenance;
 pub(crate) mod prefix;
@@ -52,19 +50,31 @@ pub(crate) use maintenance::{
 };
 mod progress_sink;
 pub(crate) mod stage;
-pub mod tool_calls;
 #[cfg(any(test, feature = "test-support"))]
 pub use tool_calls::harness;
 pub(crate) mod tool_history;
 mod transitions;
-pub mod turn;
 pub use turn::ExecutionOrigin;
 mod after_call;
-pub mod wait;
 mod wave_plan;
-pub use stage::{Stage, Step, run_turn};
 pub(crate) use stage::{resolve_model, resolve_model_once, stopping};
-pub use wait::OpenWait;
+
+/// Turn, wait and tool-call internals: `pub(crate)` in production, `pub` under
+/// `test-support` for the turn tests of `querymt-agent-delegation` (DEV-108).
+macro_rules! test_support_pub {
+    ($($item:tt)*) => {
+        #[cfg(any(test, feature = "test-support"))]
+        pub $($item)*
+        #[cfg(not(any(test, feature = "test-support")))]
+        pub(crate) $($item)*
+    };
+}
+test_support_pub! { mod tool_calls; }
+test_support_pub! { mod turn; }
+test_support_pub! { mod wait; }
+test_support_pub! { use error::TurnError; }
+test_support_pub! { use maintenance::COMPACTION_CONTINUATION_NOTICE; }
+test_support_pub! { use self::{stage::{Stage, Step, run_turn}, wait::OpenWait}; }
 
 use crate::acp::protocol::StopReason;
 use crate::agent::execution::turn::{Turn, TurnEnv};
