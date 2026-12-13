@@ -1,0 +1,6 @@
+# Complexity guardrails (restructure-gpui-large-modules D12, finish-gpui-restructure D7).
+# Each value is the largest the crate has today, so no function gets longer or harder to
+# follow than the worst existing one. Lower a value when its worst function shrinks; never
+# raise one: split the function. `too_many_arguments` keeps clippy's default of 7.
+too-many-lines-threshold = 241
+cognitive-complexity-threshold = 31

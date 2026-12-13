@@ -157,7 +157,7 @@ impl super::AgentsStore {
     /// Forget the log lines of `agent` so far.
     pub fn clear_agent_log(&mut self, agent: &str, cx: &mut gpui_kit::Context<Self>) {
         if let Some(rt) = self.runtime.get_mut(agent) {
-            rt.log.clear();
+            rt.connection.log.clear();
             cx.notify();
         }
     }

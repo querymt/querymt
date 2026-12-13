@@ -87,7 +87,10 @@ impl Chrome {
     /// A material the desktop picks (Mica, compositor blur) is drawn behind
     /// the window. It can be light or dark, so the panel tints it towards its
     /// own appearance.
-    #[cfg_attr(target_os = "macos", allow(dead_code))] // Windows and Linux; tests everywhere
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "Windows and Linux only; tests everywhere")
+    )]
     pub(crate) fn glass() -> Self {
         Self {
             glass: true,
@@ -107,7 +110,10 @@ impl Chrome {
     /// A material set to the app's appearance (macOS) is drawn behind the
     /// window by a view of ours. `rimmed`: it is Liquid Glass, which draws its
     /// own edge; else the visual-effect material.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "used on macOS only")
+    )]
     pub(crate) fn material(rimmed: bool) -> Self {
         let (tint, light_tint, white_through, grey_over_black) = if rimmed {
             (

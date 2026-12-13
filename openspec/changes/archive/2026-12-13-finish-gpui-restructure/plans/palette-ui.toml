@@ -1,0 +1,10 @@
+# PaletteUi (task 5.9): the state of the command palette.
+owner = "ui/QmtApp#"
+file = "src/ui/mod.rs"
+
+[[group]]
+name = "PaletteUi"
+field = "palette_ui"
+doc = "State of the command palette: the input and list state, whether it is open, what it lists, the row to highlight and the targets of the rows last drawn."
+fields = ["palette", "palette_open", "palette_mode", "palette_highlight", "palette_rows"]
+rename = { palette = "state", palette_open = "open", palette_mode = "mode", palette_highlight = "highlight", palette_rows = "rows" }

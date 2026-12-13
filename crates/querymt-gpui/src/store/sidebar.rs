@@ -177,9 +177,9 @@ impl AgentsStore {
 
     /// The agent of `agent` has listed all its sessions.
     fn catalog_settled(&self, agent: &str) -> bool {
-        self.runtime
-            .get(agent)
-            .is_some_and(|r| r.is_connected() && r.sessions_loaded && !r.catalog_loading)
+        self.runtime.get(agent).is_some_and(|r| {
+            r.is_connected() && r.catalog.sessions_loaded && !r.catalog.catalog_loading
+        })
     }
 
     /// What the orders depend on: which sessions are listed where, and
@@ -335,10 +335,10 @@ impl AgentsStore {
             .iter()
             .filter_map(|c| {
                 let rt = self.runtime.get(&c.id)?;
-                let why = match &rt.state {
+                let why = match &rt.connection.state {
                     ConnState::Failed(err) if err.is_empty() => "failed".to_string(),
                     ConnState::Failed(err) => format!("failed: {err}"),
-                    ConnState::Connecting if rt.reconnect_attempt > 0 => {
+                    ConnState::Connecting if rt.connection.reconnect_attempt > 0 => {
                         "connection lost, reconnecting".to_string()
                     }
                     _ => return None,
@@ -360,7 +360,10 @@ impl AgentsStore {
         params: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.runtime.get(agent).map_or(0, |rt| rt.generation);
+        let generation = self
+            .runtime
+            .get(agent)
+            .map_or(0, |rt| rt.connection.generation);
         let incoming = crate::rpc::Incoming::Request {
             id: serde_json::json!(id),
             method: method.into(),

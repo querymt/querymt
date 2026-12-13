@@ -24,9 +24,8 @@ use super::{Picks, Resume};
 use crate::session::PlanDigest;
 use crate::session::open::{OpenSession, SessionKey, SessionRef};
 use crate::store::launch::{LaunchError, LaunchRequest, Placement};
-use crate::store::{
-    AgentsStore, LAUNCH_MODES, LAUNCH_REASONING, PickerLayout, QuickPosition, SessionSummary,
-};
+use crate::store::prefs::{LAUNCH_MODES, LAUNCH_REASONING, PickerLayout, QuickPosition};
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
 use crate::ui::keys::{
     ChooseFolder, CycleReasoning, NewSession, OpenModelPicker, OpenSidebarSession,
@@ -448,7 +447,7 @@ pub(super) fn open_window(
     let height = initial_height(resume.session.is_some(), kit::rem_scale(cx));
     for kind in window_kinds(cx.compositor_name()) {
         let movable = movable(&kind);
-        let positions = store.read(cx).prefs.quick.positions.clone();
+        let positions = store.read(cx).prefs().quick.positions.clone();
         let options = window_options(kind, display, height, &positions, cx);
         let (store, resume) = (store.clone(), resume.clone());
         let mut built = None;
@@ -1391,7 +1390,7 @@ impl QuickPanel {
         self.picks
             .cwd
             .clone()
-            .unwrap_or_else(|| self.store.read(cx).prefs.cwd.trim().to_string())
+            .unwrap_or_else(|| self.store.read(cx).prefs().cwd.trim().to_string())
     }
 
     /// Open the folder chooser (Cmd/Ctrl+O), before the first prompt.
@@ -1444,7 +1443,7 @@ impl QuickPanel {
         self.picks
             .reasoning
             .clone()
-            .unwrap_or_else(|| self.store.read(cx).prefs.reasoning().to_string())
+            .unwrap_or_else(|| self.store.read(cx).prefs().reasoning().to_string())
     }
 
     /// Cmd/Ctrl+T: the next reasoning effort, for the session shown or for
@@ -1469,7 +1468,7 @@ impl QuickPanel {
         self.picks
             .mode
             .clone()
-            .unwrap_or_else(|| self.store.read(cx).prefs.mode().to_string())
+            .unwrap_or_else(|| self.store.read(cx).prefs().mode().to_string())
     }
 
     /// Tab and Shift+Tab in the bar: the next or previous mode for the next
@@ -1764,7 +1763,7 @@ impl QuickPanel {
         let store = self.store.read(cx);
         let agent = store.primary_agent()?;
         let name = store
-            .configs
+            .configs()
             .iter()
             .find(|c| c.id == agent)
             .map_or(agent.as_str(), |c| c.name.as_str())
@@ -1791,7 +1790,7 @@ impl QuickPanel {
 
     /// How the picker lays its sessions out (a saved setting).
     pub(crate) fn picker_layout(&self, cx: &App) -> PickerLayout {
-        self.store.read(cx).prefs.quick.picker_layout
+        self.store.read(cx).prefs().quick.picker_layout
     }
 
     /// Switch the picker between the list and the grid: saved with the quick
@@ -2315,7 +2314,10 @@ impl QuickPanel {
     /// what it is doing; then, centred on the row, its bar (one section per
     /// todo; in colour while live, grey and still once idle), how long ago an
     /// idle one was active, and its shortcut.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn picker_list_row(
         &self,
         ix: usize,
@@ -2637,7 +2639,7 @@ impl QuickPanel {
             Some((agent, cwd)) => {
                 let model = self.model_label(cx);
                 // The agent is named in the bar only when there is a choice.
-                let several = self.store.read(cx).configs.len() > 1;
+                let several = self.store.read(cx).configs().len() > 1;
                 let folder_tip = format!("{agent} · {}: change the folder", self.chosen_cwd(cx));
                 let mode = self.mode_now(cx);
                 let mode_label = LAUNCH_MODES
@@ -2892,7 +2894,7 @@ impl QuickPanel {
             let pane = self.pane.read(cx);
             match (pane.key(cx), pane.view(cx)) {
                 (Some(key), Some(view)) => {
-                    let pending = self.store.read(cx).requests.iter().any(|r| {
+                    let pending = self.store.read(cx).requests().iter().any(|r| {
                         r.is_pending()
                             && r.agent_id == key.agent.as_str()
                             && r.session_id.as_deref() == Some(key.session.as_str())
@@ -3236,7 +3238,7 @@ impl Render for QuickPanel {
                     .map_or(super::hotkey::HotkeyStatus::Off, |host| {
                         host.read(cx).hotkey_status()
                     });
-                let saved = &this.store.read(cx).prefs.quick.shortcut;
+                let saved = &this.store.read(cx).prefs().quick.shortcut;
                 let shortcut = super::hotkey::held_shortcut(&status, saved);
                 if super::hotkey::is_shortcut(&ev.keystroke, shortcut) {
                     cx.stop_propagation();
@@ -3661,14 +3663,14 @@ pub(super) fn picker_height(layout: PickerLayout, rows: usize, scale: f32) -> f3
 /// first.
 pub(crate) fn picker_rows(store: &AgentsStore, query: &str, cx: &App) -> Vec<PickerRow> {
     let waiting: HashSet<(&str, &str)> = store
-        .requests
+        .requests()
         .iter()
         .filter(|r| r.is_pending() && !r.offline)
         .filter_map(|r| Some((r.agent_id.as_str(), r.session_id.as_deref()?)))
         .collect();
     let agent_name = |id: &str| {
         store
-            .configs
+            .configs()
             .iter()
             .find(|c| c.id == id)
             .map_or_else(|| id.to_owned(), |c| c.name.clone())

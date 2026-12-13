@@ -1,0 +1,52 @@
+# Field groups of `AgentRuntime` (design D8, task 5.4), read by
+# `gpui-restructure regroup --groups <this file>`.
+owner = "store/runtime/AgentRuntime#"
+file = "src/store/runtime.rs"
+
+[[group]]
+name = "Connection"
+field = "connection"
+doc = "The agent's connection: its state, the client, the tasks that run on it, and what it reported about itself."
+fields = [
+    "state", "agent_title", "agent_version", "capabilities", "log", "wire", "pid",
+    "started_telemetry", "exit", "connected_at", "busy", "rpc", "tasks", "generation",
+    "reconnect_attempt",
+]
+
+[[group]]
+name = "Catalog"
+field = "catalog"
+doc = "The agent's session catalog and what the app knows about it."
+fields = [
+    "sessions", "sessions_loaded", "catalog_loading", "sessions_error", "session_pending",
+    "session_errors", "can_delete_sessions", "can_fork_sessions", "children", "title_order",
+    "refresh_scheduled", "pins_refresh_scheduled",
+]
+
+[[group]]
+name = "ModelsState"
+field = "models_state"
+doc = "The agent's models: the list, its read counters and the recipes."
+fields = [
+    "models", "models_loaded", "model_errors", "models_reload_queued", "models_read_started",
+    "models_read_applied", "recipes",
+]
+
+[[group]]
+name = "MeshState"
+field = "mesh_state"
+doc = "The agent's mesh: status, peers, sharing and invites."
+fields = [
+    "mesh", "mesh_nodes", "mesh_invites", "managed_peers", "sharing", "remote_usage_wake",
+    "peer_labels", "last_invite", "invite_error", "invite_links", "invite_request",
+    "mesh_refresh_scheduled",
+]
+
+[[group]]
+name = "AuthState"
+field = "auth_state"
+doc = "Providers, accounts and sign-in of the agent."
+fields = [
+    "providers", "mcp_servers", "providers_loaded", "providers_error", "accounts", "oauth",
+    "profiles", "active_profile",
+]

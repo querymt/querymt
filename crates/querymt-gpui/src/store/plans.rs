@@ -29,9 +29,15 @@ impl AgentsStore {
         };
         let plans = ListedPlan::parse_all(params.get("plans"));
         let listed = rt
+            .catalog
             .sessions
             .iter_mut()
-            .chain(rt.children.values_mut().flat_map(|c| c.sessions.iter_mut()))
+            .chain(
+                rt.catalog
+                    .children
+                    .values_mut()
+                    .flat_map(|c| c.sessions.iter_mut()),
+            )
             .filter(|s| s.id == session_id);
         let mut changed = false;
         for summary in listed {
@@ -47,14 +53,15 @@ impl AgentsStore {
 
     /// Progress of `summary`'s session: its live plan when it is open in the
     /// app and has one, else the listed plans.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // read by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "read by the desktop-only quick panel")
+    )]
     pub fn plan_digest(&self, summary: &SessionSummary, cx: &App) -> Option<PlanDigest> {
         let key = crate::session::open::SessionKey::new(&summary.agent_id, &summary.id);
         let live = self
             .open_sessions
-            .hub
             .get(&key)
-            .and_then(WeakEntity::upgrade)
             .and_then(|open| PlanDigest::from_entries(&open.read(cx).view.plan));
         live.or_else(|| PlanDigest::from_plans(&summary.plans))
     }
@@ -142,8 +149,8 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.sessions = sessions;
-        let generation = rt.generation;
+        rt.catalog.sessions = sessions;
+        let generation = rt.connection.generation;
         (cx.new(|_| store), Requests { rpc, requests }, generation)
     }
 

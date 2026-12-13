@@ -38,7 +38,7 @@ impl AgentsStore {
             && self
                 .runtime
                 .get(key.agent.as_str())
-                .is_some_and(|rt| rt.is_connected() && rt.can_fork_sessions)
+                .is_some_and(|rt| rt.is_connected() && rt.catalog.can_fork_sessions)
     }
 
     /// A fork of a session of `key`'s agent is being created.
@@ -72,7 +72,7 @@ impl AgentsStore {
         s.remote.is_none()
             && !s.running()
             && self.runtime.get(&s.agent_id).is_some_and(|rt| {
-                rt.is_connected() && rt.can_fork_sessions && !rt.pending.contains(PENDING)
+                rt.is_connected() && rt.catalog.can_fork_sessions && !rt.pending.contains(PENDING)
             })
     }
 
@@ -100,7 +100,10 @@ impl AgentsStore {
 
     /// Send `session/fork`. `open`: open the fork when it is made, if its
     /// source is still the open session.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn start_fork(
         &mut self,
         agent_id: String,
@@ -112,7 +115,7 @@ impl AgentsStore {
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<String, String>>> {
         let rt = self.runtime.get_mut(&agent_id)?;
-        let rpc = rt.rpc.clone()?;
+        let rpc = rt.connection.rpc.clone()?;
         rt.pending.insert(PENDING.into());
         cx.notify();
         let req = rpc.request(
@@ -135,7 +138,10 @@ impl AgentsStore {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn finish_fork(
         &mut self,
         agent_id: &str,
@@ -168,7 +174,7 @@ impl AgentsStore {
             return;
         };
         // Show the fork at once; the next `session/list` replaces these.
-        let source = rt.sessions.iter_mut().find(|s| s.id == source_id);
+        let source = rt.catalog.sessions.iter_mut().find(|s| s.id == source_id);
         let base = source.as_ref().map(|s| (**s).clone());
         if let Some(source) = source {
             source.fork_count += 1;
@@ -191,13 +197,13 @@ impl AgentsStore {
             ..Default::default()
         };
         // An expanded source lists its children: the fork goes first there.
-        if let Some(list) = rt.children.get_mut(source_id)
+        if let Some(list) = rt.catalog.children.get_mut(source_id)
             && !list.sessions.iter().any(|s| s.id == *fork_id)
         {
             list.sessions.insert(0, fork.clone());
         }
-        if !rt.sessions.iter().any(|s| s.id == *fork_id) {
-            rt.sessions.insert(0, fork);
+        if !rt.catalog.sessions.iter().any(|s| s.id == *fork_id) {
+            rt.catalog.sessions.insert(0, fork);
         }
         self.schedule_sessions_refresh(agent_id, Duration::from_millis(500), cx);
         // A surface that still shows the source may switch to the fork.

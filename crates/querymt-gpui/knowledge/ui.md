@@ -70,7 +70,7 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   selecting a row created in this app run shows its link again). Dialogs are centred modals
   drawn by `QmtApp` and driven by the store: the Join dialog (`ui/mesh_join.rs`, a
   projection of `JoinFlow`), the Invite dialog (`ui/mesh_invite.rs`: expiry, `Create
-  invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing.rs
+  invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing/machines.rs
   render_machine_modal`: no animation, 760 wide and as tall as its content, at most 720 (or
   92% of a smaller window), past which the body scrolls between the fixed header and save bar;
   its top stays where a full-height dialog would start (`top_anchored`), so it grows downward,
@@ -91,7 +91,7 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   Access and Tools as values with the same subtitle, its providers as lines with meters and a
   line per model limit. The save bar is pinned under the scrolling body (`save_bar`)), and
   `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
-  (`close_topmost` order: Join, Invite, the mesh confirmations (`close_mesh_confirm`: restart
+  (`close_topmost` order: Join, Invite, the mesh confirmations (`MeshUi::close_confirm`: restart
   and `MeshAction`), then on the Mesh page the models dialog, quota editor and machine dialog
   (`SharingPage::close_editor`)); closing a machine dialog keeps unsaved drafts and returns focus to its row.
   The palette has `Join mesh…` (any page) and `Invite machine…` (mesh on only).
@@ -100,6 +100,46 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   sidebar does, through `go`), and `findable`, which makes the sidebar's Mesh entry
   findable by its element id (`Mesh`) in test builds and is a no-op otherwise.
 
+### QmtApp sub-states
+
+`QmtApp` keeps the shell (the store, `page`, `nav`, `smooth_scroll`, `app_focus` and
+`preview_focus`, the shared `pane`, `inbox_cards` and `model_picker`, `preview`, `fork`,
+`worktree`, `confirm_undo`, `copied`, the header-press flags, `last_escape`, `dismissed`,
+`_subs`) and the page structs that existed before (`AutomationPage`, `DelegateDialog`,
+`SetupState`, `WorkspacesPage`, `TextUi`, `LogView`, `SideUi`). The state of every other
+page or popover is a plain struct held by value, in the module of its page (design D3 and
+D4 of `finish-gpui-restructure`):
+
+| Group (`QmtApp` field) | Module | Owns |
+|---|---|---|
+| `SessionsUi` (`sessions`) | `ui/sessions/state.rs` | search input, filters, open groups, the virtual list, group limits, child rows, the delete confirmation |
+| `SettingsUi` (`settings`) | `ui/settings/state.rs` | open tab, menus and disclosures, provider key editor, profile templates, the quick-panel shortcut recorder (native) |
+| `AgentsUi` (`agents`) | `ui/agents/state.rs` | the add/edit dialog (`AgentDialog`) and its three inputs, the open details sheet, the delete confirmation |
+| `MeshUi` (`mesh`) | `ui/mesh/state.rs` | Invite and Join dialogs (`invite_*`, `join_input`), connection details, `SharingPage`, the restart confirmation (native) and `MeshAction` |
+| `PaletteUi` (`palette_ui`) | `ui/keys/palette.rs` | the command list state, open flag, mode, row to highlight, the targets last drawn |
+| `StartUi` (`start`) | `ui/start/state.rs` | workspace and prompt fields, options panel flag, attachments, launch progress and task, a pending open, the workspace field |
+| `OptionSelect` (`start.select`) | `ui/profile_select.rs` | the open Profile or Target select, its search, cursor, scroll and menu bounds |
+
+Rules:
+
+- A sub-state never takes `Context`. Its methods take `&self` or `&mut self` and return
+  values (`has_overlay`, `close_overlays`, `step_cursor`); the `QmtApp` method calls it,
+  then does the side effects (`cx.notify()`, store updates, focus). A constructor that
+  creates handles takes `&mut Window` and `&mut App` (`SessionsUi::new`,
+  `StartUi::new`); the subscriptions stay in `QmtApp::new`, which only composes the
+  groups.
+- `QmtApp::overlay_open` is the shell checks plus the `has_overlay()` of each group. Escape
+  (`close_topmost`) keeps its own order, interleaved with the shell's dialogs, so a group
+  offers the closing steps it has (`close_menus`, `close_confirm`) and not one combined call.
+- New state of a page goes into its group, not onto `QmtApp`. Logic that touches no
+  handle gets a plain `#[test]`; logic with an input or a focus handle uses
+  `#[gpui_kit::test]` with a `TestAppContext` (a group builds from its handles in a
+  private `with_*` constructor for that). In a test module import names explicitly: the
+  gpui glob brings a `test` macro that shadows `#[test]`.
+- The groups were made with the `gpui-restructure regroup` helper, since deleted; the plans
+  are in `openspec/changes/archive/2026-12-13-finish-gpui-restructure/plans/` (see
+  [development.md](development.md)).
+
 ## SessionPane: one session surface, two densities
 
 `SessionPane` (`src/ui/session_pane.rs`) shows one session and owns everything a surface
@@ -107,6 +147,23 @@ remembers about it: the strong `Entity<OpenSession>` handle that keeps it open, 
 stack for delegated sessions and verified transcript references (`Vec<SessionRef>`), the
 transcript list, expanded rows, the composer, attachments and the request-card drafts.
 Two panes showing the same session share the `OpenSession` and nothing else.
+
+The state that is not the pane's shell is in three plain groups in `session_pane.rs`, held
+by value (design D3 and D5 of `finish-gpui-restructure`; like the `QmtApp` sub-states they
+never take `Context`):
+
+| Group (`SessionPane` field) | Owns | Logic on the group |
+|---|---|---|
+| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the delivery mode, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
+| `ChromeState` (`chrome`) | the details panel, actions menu, plan and waiting list flags, the usage ring's totals, pin and hover | `close_popover` (waiting list, details, menu, first open one), `close_all` (details and menu) |
+| `ItemsState` (`items`) | expanded rows (`expanded`), the copied marker, the find bar, the turn changes panel, the edit card viewers (`diff_cards`) | `retain_for_session`: the viewers belong to one session |
+
+What stays on `SessionPane` itself: the store, `density`, `glass`, `palette` (the only
+field no other module reads, so the only private one), `session`, `back`, `transcript`,
+`smooth_scroll`, `dismissed`, `cards`, `reserved_w` and the subscriptions. The
+`session_view/` modules, `find.rs`, `diff_view.rs`, `turn_diff.rs`, `delegates.rs` and the
+other `ui/` modules read the others, so those are `pub(super)`; the quick panel reaches a
+pane only through its methods.
 
 - The header uses the view's nonempty title, otherwise falling back to the catalog. An
   explicit null shows "Untitled session" without falling back to a potentially stale
@@ -162,15 +219,15 @@ attached server above the attachments strip (in a compact pane, under the one-li
 composer row, so the quick panel's chats have them too). The Start page's target is
 `McpTarget::Launch(agent)` (the next session's servers), a pane's is `McpTarget::Session`.
 The section and chips are hidden on the web build and for agents without
-`session_mcp_replace`. The transcript's MCP notice (`session_view.rs`) skips servers that
+`session_mcp_replace`. The transcript's MCP notice (`SessionPane::mcp_notice`, `session_view/chrome.rs`) skips servers that
 already have a chip unless signing in can help, and offers "Use in this session" for a connector signed in to after it
 was attached. Dialogs, the tools sheet and Settings → Connectors are in
 [mcp-servers.md](mcp-servers.md).
 
 ## Transcript rendering
 
-`src/ui/session_view.rs` holds the row renderers as free functions over a `RenderCtx`
-(palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
+`src/ui/session_view/` holds the row renderers as free functions over a `RenderCtx`
+(`render_ctx.rs`; palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
 list is virtualized; row signatures are built from `Item.key`, `Item.rev` and the
 `ToolCall::uid` (never reused, unlike an `Arc` address), so a row re-measures only when its item changed. Keep that
 invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
@@ -203,7 +260,7 @@ files are replaced only when a call changes, never per frame or per scroll step.
 `TurnDiff.view` is built when a turn opens (folds and scroll start fresh); when a running
 turn's calls change, `DiffView::set_patch` replaces the files (the kit resets the viewport)
 and scrolls back to the file that was at the top, read from the first header drawn in the
-last frame, since the kit exposes no scroll position; `SessionPane.diff_cards`
+last frame, since the kit exposes no scroll position; `SessionPane.items.diff_cards`
 holds one `DiffView` per expanded edit card (`sync_diff_cards`, run at the top of
 `render_session`: created on expand, dropped on collapse or when the session changes), handed
 to the row renderer through `RenderCtx.diff_cards`. An edit card is as tall as its diff, up
@@ -352,7 +409,7 @@ child stops mouse-down and click propagation, so clicking it neither toggles the
 nor changes the shown session; the rest of the header row still toggles the card.
 
 **One fill per card.** An attached tool card's frame (`tool_card_frame` in
-`session_view.rs`) is the only part of the card that paints `p.bg`; the blocks inside it
+`session_view/tools.rs`) is the only part of the card that paints `p.bg`; the blocks inside it
 (`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat code card of
 `code.rs`, whose `card_fill(p, flat)` is `None` when flat and `p.bg` for a standalone card)
 paint no fill. Over a translucent palette (the quick panel over a material) each extra
@@ -369,7 +426,7 @@ bits that tint the card and stay. The other surfaces of the conversation over a 
 
 When a remote session's load says its owner node did not answer (`view.remote_link` with
 `detached`; state and reconnect rules in [sessions.md](sessions.md), "Detached remote
-sessions"), `SessionPane::reconnect_notice` (`src/ui/session_view.rs`) draws a row between
+sessions"), `SessionPane::reconnect_notice` (`src/ui/session_view/chrome.rs`) draws a row between
 the dock and the composer (`session-detached`): a `WifiOff` icon and
 `detached_notice_text`, "{node} is unreachable — showing the last saved copy." or, after
 a manual reconnect that did not attach, "{node} is still unreachable." It names the node
@@ -380,7 +437,7 @@ reconnect runs) that calls `SessionPane::reconnect` (`ReconnectOrigin::Manual`);
 order it sits right before the composer. `SessionPane` also observes window activation
 (`src/ui/session_pane.rs`): when its window becomes active it asks its session for an
 `ReconnectOrigin::Automatic` reconnect, which the session's gate may refuse. Tests:
-`detached_tests` at the end of `session_view.rs`.
+`detached_tests` in `session_view/chrome/tests.rs`.
 
 User and assistant Markdown rows discover session UUIDs as they render, not by scanning
 history. Verified links open in the current pane with Back to the source; unresolved IDs
@@ -495,7 +552,7 @@ The matcher (`Matcher`, `match_ranges`) is a case-insensitive literal match. A w
 in the query matches spaces and tabs, never a newline, so a match stays in one block. Case
 folding is per char with a byte map back into the text, so offsets stay on char boundaries.
 
-The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.rs`):
+The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `find.rs`):
 
 - **Keys** (D5): `FindInSession` in `keys.rs` is bound to `cmd-f` / `ctrl-f` with no context.
   `QmtApp` handles it only for `Page::Session` with the palette closed. The composer is not
@@ -532,7 +589,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     An entry is one recipe on one provider (its `Model::provider`);
     `recipe_provider_count` counts the providers that list a recipe id, `mark_pin_trusted`
     sets `pin.trusted` on its rows until the list is read again.
-    Per agent `AgentRuntime::recipes` (`RecipeState`): `downloads` (id → `DownloadView`:
+    Per agent `AgentRuntime.models_state.recipes` (`RecipeState`): `downloads` (id → `DownloadView`:
     downloading, failed, no space), `started` (downloads this app started), the one `pending`
     (`PendingPick { recipe_id, key, target: PickTarget }`) and `notices`. `recipe_row_state`
     gives the row's `RowState`. `querymt/recipes/downloadProgress` goes to `on_recipe_progress`;
@@ -593,7 +650,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     choosing; with a `problem` and no targets Enter does nothing.
     `close()` leaves the question, then the details first (Escape), then closes the picker.
 
-- **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
+- **Model picker** (`src/ui/model_picker.rs`; its rows and sections are in `model_picker/rows.rs`, the search line and listing errors in `search.rs`, the card and the reasoning footer in `card.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
   `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
@@ -627,7 +684,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     its first matching row shows the shared usage instead. Visible surfaces request these
     reads after rendering. One wakeup per agent tracks the earliest reset, expiry or retry,
     rather than notifying the whole store every second.
-- **Models per mode** (`src/store.rs`): `Prefs::mode_picks` (agent -> mode -> selection key
+- **Models per mode** (`src/store/prefs.rs`, `src/store/models.rs`): `Prefs::mode_picks` (agent -> mode -> selection key
   of the model last picked in that mode). `recent_models` (five picks per agent, newest
   first) and `launch_models` (the model last chosen for new sessions; the fallback for a mode
   without a pick, and what setup's Model check reads) keep their meaning.
@@ -685,10 +742,10 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   quick panel only; Cmd/Ctrl+K is not bound. Text inputs keep their own deeper bindings.
   On the Setup page the app shortcuts
   (sidebar, new session, palette, sidebar sessions) do nothing. The palette's entries
-  are `PaletteTarget`s; on a session page it offers "Show tools"
+  are `PaletteTarget`s (`keys/palette.rs`); on a session page it offers "Show tools"
   (`PaletteTarget::ShowTools(key)`, keywords mcp / servers / inventory) when
   `session_tools::offered_for` allows, which opens the session's tools sheet.
-- **Palette scopes** (`src/ui/keys.rs`; spec `openspec/specs/command-palette`, design in
+- **Palette scopes** (`src/ui/keys/palette.rs`; spec `openspec/specs/command-palette`, design in
   the archived `gpui-palette-quick-open` change): one overlay, three scopes chosen by the search's
   first character through the pure `scope_of(query) -> (Scope, text)`; nothing is stored,
   so deleting the prefix returns to sessions. No prefix: sessions (Cmd/Ctrl+P,
@@ -716,12 +773,12 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   "Resolved". A row whose session is running (`SessionSummary::running`) ends its first line
   with the sidebar's spinner (`PaletteEntry::busy`, keyed by session id). With an empty search `sync_session_highlight` (on opening and on every query
   change) puts the highlight on the second row when the first is the session the main
-  window shows and there is another, else on the first; it sets `palette_highlight`, which
+  window shows and there is another, else on the first; it sets `palette_ui.highlight`, which
   the next `render_palette` applies after the frame, as the theme list's is. Any other
-  scope or a non-empty search clears a `palette_highlight` not drawn yet, so a highlight
+  scope or a non-empty search clears a `palette_ui.highlight` not drawn yet, so a highlight
   meant for the empty session scope never lands on another scope's rows. Rows are built
   and filtered once per frame in `render_palette` (`scoped_groups`) and their targets kept in
-  `palette_rows`, which Tab (`highlighted_target`), Enter and the theme preview read. The
+  `palette_ui.rows`, which Tab (`highlighted_target`), Enter and the theme preview read. The
   footer shows one line, the first that applies: the Enter/Tab hint (`palette-key-hint`, an
   available command with optional input highlighted), the scope's empty-state line
   (`palette-empty`, `empty_line`), the prefix line in the session scope with an empty search
@@ -821,26 +878,50 @@ Settings > Appearance (font pickers, size inputs, presets).
 
 | File | Purpose |
 |------|---------|
-| `../src/ui/mod.rs` | `QmtApp` root view, `Page`, modals, palette state, `open_main_window`; test-only hooks for the film harness (`show_page_for_test`, the findable Mesh entry). |
+| `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window`; test-only hooks for the film harness (`show_page_for_test`, the findable Mesh entry). |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
-| `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
-| `../src/ui/session_view.rs` | Session page, header title and actions, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
+| `../src/ui/session_pane.rs` | `SessionPane` and its groups `ComposerState`, `ChromeState` and `ItemsState`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
+| `../src/ui/session_view.rs` | The session page's module root: the shared constants (`CODE_PX`, `CHAT_MAX`, the dock sizes), the module declarations and the imports the parts share. |
+| `../src/ui/session_view/render_ctx.rs` | `Density` and `RenderCtx`: what a frame's rows are built from, and the row signatures. |
+| `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building and the scroll probe. |
+| `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter. |
+| `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
+| `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
+| `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan), the MCP and reconnect notices, run labels. |
+| `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the usage ring. |
+| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots. |
+| `../src/ui/sessions/state.rs` | `SessionsUi`: the Sessions page state (search, filters, groups, list, delete confirmation); `sessions/regions.rs` is `render_sessions` by region. |
+| `../src/ui/settings/state.rs` | `SettingsUi`: the Settings page state; `settings/providers.rs` is the Providers section by card and region. |
+| `../src/ui/agents/state.rs` | `AgentsUi` and `AgentDialog`; `agents/row.rs` is one agent row, `agents/details.rs` the details sheet, and `agents.rs` the page and the modal overlays. |
+| `../src/ui/mesh/state.rs` | `MeshUi`: the Mesh page and dialogs state (`confirm_open`, `close_confirm`, `has_overlay`). |
+| `../src/ui/mesh_join/cards.rs` | The Join dialog's card per stage (`JoinView`, restart question, steps, form with preview). |
+| `../src/ui/start/state.rs` | `StartUi`: the Start page state, with the nested `OptionSelect`; `start/regions.rs` is `render_start` by region (`StartView`). |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button; a permission's command summary fill (`summary_fill`). |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
+| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row`, the sticky heading, `pinned_list`. |
+| `../src/ui/model_picker/search.rs` | The picker's search line and the listing errors under it. |
+| `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |
+| `../src/ui/mesh_sharing.rs` | The Sharing page's shared row helpers and constants; its parts are the modules below. |
+| `../src/ui/mesh_sharing/state.rs` | `SharingPage` (drafts, busy writes, errors, the open machine) and the writes it starts. |
+| `../src/ui/mesh_sharing/machines.rs` | The machine list rows and the machine dialog. |
+| `../src/ui/mesh_sharing/providers.rs` | The outgoing editor: capability rows, the provider list and its rows. |
+| `../src/ui/mesh_sharing/models_modal.rs` | The share-models dialog of one provider. |
+| `../src/ui/mesh_sharing/quota.rs` | The limit lines, the limit editor and the saved limits that do not apply now. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
-| `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root) and the palette (session, command and slash scopes). |
+| `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, and the sidebar-session shortcuts. |
+| `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteUi` (its state), `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |

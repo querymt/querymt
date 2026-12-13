@@ -16,10 +16,10 @@ use std::collections::HashMap;
 use super::mesh::panel;
 use super::{Page, QmtApp, kit};
 use crate::session::open::{SessionKey, SessionRef};
-use crate::store::{
-    AgentsStore, FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind,
-    RequestStatus,
+use crate::store::requests::{
+    FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind, RequestStatus,
 };
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
 use crate::util::{now_ms, workspace_name};
 
@@ -54,6 +54,25 @@ fn summary_fill(p: &Palette) -> (Hsla, Option<Hsla>) {
     } else {
         (p.chip, None)
     }
+}
+
+/// What one request card shows, resolved from the store once.
+struct CardView {
+    key: String,
+    req: PendingRequest,
+    page: bool,
+    collapsed: bool,
+    collapsed_default: bool,
+    pending: bool,
+    offline: bool,
+    locked: bool,
+    flat: bool,
+    show_agent: bool,
+    agent_name: String,
+    summary: Option<SessionSummary>,
+    accepted: Option<crate::session::accept::DelegationRef>,
+    p: Palette,
+    t: Tones,
 }
 
 fn tones(p: &Palette) -> Tones {
@@ -273,7 +292,10 @@ fn card_btn(
 
 /// One choice row: radio (`multi == false`) or checkbox, label and description
 /// (desktop `.elicitation-option-row`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 fn option_row(
     id: ElementId,
     multi: bool,
@@ -430,9 +452,9 @@ impl RequestCards {
             // Drop inputs of requests that left the inbox.
             let s = store.read(cx);
             this.form_inputs
-                .retain(|(k, _, _), _| s.requests.iter().any(|r| &r.key == k));
+                .retain(|(k, _, _), _| s.requests().iter().any(|r| &r.key == k));
             this.collapsed
-                .retain(|k, _| s.requests.iter().any(|r| &r.key == k));
+                .retain(|k, _| s.requests().iter().any(|r| &r.key == k));
             cx.notify();
         });
         Self {
@@ -449,7 +471,7 @@ impl RequestCards {
         match filter {
             RequestFilter::All => {
                 let mut keys: Vec<(f64, String)> = store
-                    .requests
+                    .requests()
                     .iter()
                     .map(|r| (r.received_ms, r.key.clone()))
                     .collect();
@@ -457,7 +479,7 @@ impl RequestCards {
                 keys.into_iter().map(|(_, key)| key).collect()
             }
             RequestFilter::Session(session) => store
-                .requests
+                .requests()
                 .iter()
                 .filter(|r| {
                     r.is_pending()
@@ -544,7 +566,7 @@ impl RequestCards {
 
     /// Run a card button: a permission option, or accept / decline / cancel.
     pub(super) fn request_action(&mut self, key: &str, action: &str, cx: &mut Context<Self>) {
-        let Some(req) = self.store.read(cx).requests.iter().find(|r| r.key == key) else {
+        let Some(req) = self.store.read(cx).requests().iter().find(|r| r.key == key) else {
             return;
         };
         match &req.kind {
@@ -565,7 +587,10 @@ impl RequestCards {
     }
 
     /// The control and description of one form field.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn field_block(
         &mut self,
         req: &PendingRequest,
@@ -801,12 +826,50 @@ impl RequestCards {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let v = self.card_view(key, page, collapsed_default, p, cx)?;
+        let header = Self::card_header(&v, cx);
+        let context = Self::card_context(&v);
+        let body = self.card_body(&v, window, cx);
+        let (p, t) = (v.p, v.t);
+
+        Some(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .p(px(if !page || v.collapsed { 12. } else { 16. }))
+                .rounded(px(12.))
+                .map(|el| {
+                    if v.flat {
+                        el.bg(t.pill)
+                    } else {
+                        el.bg(p.card).border_1().border_color(p.border)
+                    }
+                })
+                .when_some(context, |el, c| el.child(c.mb_3()))
+                .child(header)
+                .children(body)
+                .into_any_element(),
+        )
+    }
+
+    /// Everything the card reads from the store, resolved once.
+    fn card_view(
+        &self,
+        key: &str,
+        page: bool,
+        collapsed_default: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<CardView> {
         let t = tones(&p);
         let store = self.store.read(cx);
-        let req = store.requests.iter().find(|r| r.key == key)?.clone();
+        let req = store.requests().iter().find(|r| r.key == key)?.clone();
         let show_agent = {
-            let mut agents: Vec<&str> =
-                store.requests.iter().map(|r| r.agent_id.as_str()).collect();
+            let mut agents: Vec<&str> = store
+                .requests()
+                .iter()
+                .map(|r| r.agent_id.as_str())
+                .collect();
             agents.sort_unstable();
             agents.dedup();
             agents.len() > 1
@@ -843,11 +906,33 @@ impl RequestCards {
                 .copied()
                 .unwrap_or(collapsed_default);
         let pending = req.is_pending();
-        let offline = req.offline && pending;
-        let locked = !req.answerable();
-        let flat = page;
+        Some(CardView {
+            key: key.to_string(),
+            page,
+            collapsed,
+            collapsed_default,
+            pending,
+            offline: req.offline && pending,
+            locked: !req.answerable(),
+            flat: page,
+            show_agent,
+            agent_name,
+            summary,
+            accepted,
+            req,
+            p,
+            t,
+        })
+    }
 
-        // ---- header
+    /// The header: chevron, title or detail, and the end cluster (copy, agent, state).
+    fn card_header(v: &CardView, cx: &mut Context<Self>) -> Div {
+        let key = v.key.as_str();
+        let req = &v.req;
+        let (page, collapsed, collapsed_default) = (v.page, v.collapsed, v.collapsed_default);
+        let (pending, offline, flat) = (v.pending, v.offline, v.flat);
+        let (summary, agent_name, show_agent) = (&v.summary, &v.agent_name, v.show_agent);
+        let (p, t) = (v.p, v.t);
         let chevron = page.then(|| {
             let k = key.to_string();
             div()
@@ -944,7 +1029,7 @@ impl RequestCards {
         // The whole question as text, answered or not (spec
         // `desktop-input-request-help`); a permission has none.
         let copy_text = (!collapsed)
-            .then(|| crate::store::request_help::request_text(&req))
+            .then(|| crate::store::request_help::request_text(req))
             .flatten()
             .map(|text| {
                 div()
@@ -980,7 +1065,7 @@ impl RequestCards {
                 el.child(badge("Temporarily unavailable", flat, &p, &t))
             })
             .children(open_session);
-        let header = h_flex()
+        h_flex()
             .w_full()
             .gap(px(8.8))
             .map(|el| {
@@ -992,10 +1077,13 @@ impl RequestCards {
             })
             .children(chevron)
             .child(copy)
-            .child(end);
+            .child(end)
+    }
 
-        // ---- session line (Inbox page)
-        let context = (page && !collapsed).then(|| {
+    /// The session line of the Inbox page.
+    fn card_context(v: &CardView) -> Option<Div> {
+        let (page, collapsed, req, summary, p) = (v.page, v.collapsed, &v.req, &v.summary, v.p);
+        (page && !collapsed).then(|| {
             h_flex()
                 .gap_2()
                 .min_w_0()
@@ -1017,9 +1105,22 @@ impl RequestCards {
                 })
                 .child("·")
                 .child(ago(req.received_ms))
-        });
+        })
+    }
 
-        // ---- body
+    /// What the card holds besides its header: the answer fields, notices and actions.
+    fn card_body(
+        &mut self,
+        v: &CardView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let key = v.key.as_str();
+        let req = &v.req;
+        let (collapsed, pending, offline, locked, flat) =
+            (v.collapsed, v.pending, v.offline, v.locked, v.flat);
+        let (p, t) = (v.p, v.t);
+        let accepted = &v.accepted;
         let mut body: Vec<AnyElement> = Vec::new();
         if !collapsed {
             if let RequestKind::Permission {
@@ -1051,9 +1152,7 @@ impl RequestCards {
                 let blocks: Vec<AnyElement> = fields
                     .iter()
                     .enumerate()
-                    .map(|(fix, f)| {
-                        self.field_block(&req, fix, f, locked, flat, &p, &t, window, cx)
-                    })
+                    .map(|(fix, f)| self.field_block(req, fix, f, locked, flat, &p, &t, window, cx))
                     .collect();
                 body.push(v_flex().mt_4().gap_3().children(blocks).into_any_element());
             }
@@ -1127,25 +1226,7 @@ impl RequestCards {
                 );
             }
         }
-
-        Some(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .p(px(if !page || collapsed { 12. } else { 16. }))
-                .rounded(px(12.))
-                .map(|el| {
-                    if flat {
-                        el.bg(t.pill)
-                    } else {
-                        el.bg(p.card).border_1().border_color(p.border)
-                    }
-                })
-                .when_some(context, |el, c| el.child(c.mb_3()))
-                .child(header)
-                .children(body)
-                .into_any_element(),
-        )
+        body
     }
 }
 

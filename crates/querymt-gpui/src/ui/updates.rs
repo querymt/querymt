@@ -103,8 +103,8 @@ impl QmtApp {
             ));
         }
         let channel = store.shown_update_channel();
-        let auto = store.prefs.updates.auto_check;
-        let last_check = store.prefs.updates.last_check;
+        let auto = store.prefs().updates.auto_check;
+        let last_check = store.prefs().updates.last_check;
         let checking = store.updates.checking();
         let busy = store.update_busy();
         let state = store.updates.state.clone();
@@ -272,7 +272,7 @@ impl QmtApp {
             _ => return None,
         };
         let open = |this: &mut Self, cx: &mut Context<Self>| {
-            this.settings_tab = super::settings::SettingsTab::General;
+            this.settings.tab = super::settings::SettingsTab::General;
             this.go(super::Page::Settings, cx);
         };
         let item = if rail {
@@ -354,7 +354,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::General;
+                app.settings.tab = SettingsTab::General;
             });
             window.render_frame(cx);
         })
@@ -412,7 +412,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::General;
+                app.settings.tab = SettingsTab::General;
             });
             window.render_frame(cx);
         })
@@ -431,7 +431,7 @@ mod tests {
         let nightly = vcx.debug_bounds("update-channel-nightly").expect("channel");
         vcx.simulate_click(nightly.center(), gpui_kit::Modifiers::none());
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.updates.channel),
+            store.read_with(cx, |s, _| s.prefs().updates.channel),
             Some(Channel::Nightly)
         );
     }
@@ -450,7 +450,7 @@ mod tests {
             .expect("Update available item");
         vcx.simulate_click(item.center(), gpui_kit::Modifiers::none());
         assert!(app.read_with(cx, |app, _| app.page == Page::Settings
-            && app.settings_tab == SettingsTab::General));
+            && app.settings.tab == SettingsTab::General));
     }
 
     #[gpui_kit::test]

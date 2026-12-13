@@ -9,7 +9,7 @@ use super::AgentsStore;
 impl AgentsStore {
     pub fn set_developer_mode(&mut self, on: bool, cx: &mut Context<Self>) {
         for rt in self.runtime.values() {
-            rt.wire.set_enabled(on);
+            rt.connection.wire.set_enabled(on);
         }
         self.update_prefs(|p| p.developer_mode = on, cx);
     }
@@ -17,7 +17,7 @@ impl AgentsStore {
     /// Forget the recorded debug events of `agent`.
     pub fn clear_wire_log(&mut self, agent: &str, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtime.get(agent) {
-            rt.wire.clear();
+            rt.connection.wire.clear();
             cx.notify();
         }
     }

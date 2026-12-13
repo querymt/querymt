@@ -567,7 +567,10 @@ impl AgentsStore {
                 .is_some_and(|(restart, failure)| restart.agent == id && failure.is_none());
             let was_up = restarting
                 || self.runtime.get(&id).is_some_and(|rt| {
-                    matches!(rt.state, ConnState::Connected | ConnState::Connecting)
+                    matches!(
+                        rt.connection.state,
+                        ConnState::Connected | ConnState::Connecting
+                    )
                 });
             if was_up && !self.updates.stopped.contains(&id) {
                 self.updates.stopped.push(id.clone());
@@ -614,7 +617,10 @@ struct AssetSource {
 }
 
 /// Download `source` to `dest` on its own thread, checking size and SHA-256.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "the macOS installer downloads its own copy")
+)]
 async fn download_to(
     cx: &AsyncApp,
     feed: Feed,
@@ -637,7 +643,10 @@ async fn download_to(
 
 /// Stop the local agents and wait for them; an error names the ones that did
 /// not stop, and the caller must not change any installed file.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "the macOS installer downloads its own copy")
+)]
 async fn stop_agents(this: &WeakEntity<AgentsStore>, cx: &mut AsyncApp) -> Result<(), String> {
     let stop = this
         .update(cx, |s, cx| {
@@ -659,7 +668,10 @@ async fn stop_agents(this: &WeakEntity<AgentsStore>, cx: &mut AsyncApp) -> Resul
 
 /// The install of `kind`, from the download to the point where the new
 /// version is in place (or, on Windows, the setup has been started).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 async fn run_install(
     this: &WeakEntity<AgentsStore>,
     cx: &mut AsyncApp,
@@ -1434,8 +1446,11 @@ mod tests {
         cx.run_until_parked();
         let pid = cx.update(|cx| {
             let rt = &store.read(cx).runtime["test-agent"];
-            assert!(rt.exit.is_some(), "the agent process was not started");
-            rt.pid.expect("a pid")
+            assert!(
+                rt.connection.exit.is_some(),
+                "the agent process was not started"
+            );
+            rt.connection.pid.expect("a pid")
         });
         let alive = |pid: u32| {
             std::process::Command::new("kill")
@@ -1462,7 +1477,7 @@ mod tests {
         // A signal nothing will ever set: an agent that ignores its teardown.
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime.get_mut("test-agent").unwrap().exit = Some(Exit::default());
+                s.runtime.get_mut("test-agent").unwrap().connection.exit = Some(Exit::default());
             })
         });
         let still_running = stop_and_collect(cx, &store, Duration::from_millis(50));
@@ -1671,7 +1686,12 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        let first = cx.update(|cx| store.read(cx).runtime["test-agent"].pid.expect("a pid"));
+        let first = cx.update(|cx| {
+            store.read(cx).runtime["test-agent"]
+                .connection
+                .pid
+                .expect("a pid")
+        });
         assert!(alive(first));
 
         cx.update(|cx| store.update(cx, |s, cx| s.install_update(cx)));
@@ -1684,7 +1704,7 @@ mod tests {
         assert!(!alive(first), "the first agent process was left running");
         let (second, has_exit) = cx.update(|cx| {
             let rt = &store.read(cx).runtime["test-agent"];
-            (rt.pid, rt.exit.is_some())
+            (rt.connection.pid, rt.connection.exit.is_some())
         });
         assert!(has_exit, "the agent was not reconnected");
         assert!(second.is_some() && second != Some(first), "{second:?}");
@@ -1725,7 +1745,12 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        let first = cx.update(|cx| store.read(cx).runtime["test-agent"].pid.expect("a pid"));
+        let first = cx.update(|cx| {
+            store.read(cx).runtime["test-agent"]
+                .connection
+                .pid
+                .expect("a pid")
+        });
 
         cx.update(|cx| store.update(cx, |s, cx| s.install_update(cx)));
         settle(cx, &store);
@@ -1738,7 +1763,7 @@ mod tests {
         assert!(!setup.exists(), "the setup was left in the temp directory");
         // Stopped for the install, connected again after it failed.
         assert!(!alive(first));
-        let second = cx.update(|cx| store.read(cx).runtime["test-agent"].pid);
+        let second = cx.update(|cx| store.read(cx).runtime["test-agent"].connection.pid);
         assert!(second.is_some() && second != Some(first), "{second:?}");
         cx.update(|cx| store.update(cx, |s, cx| s.disconnect("test-agent", cx)));
     }
@@ -1807,7 +1832,12 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        let first = cx.update(|cx| store.read(cx).runtime["test-agent"].pid.expect("a pid"));
+        let first = cx.update(|cx| {
+            store.read(cx).runtime["test-agent"]
+                .connection
+                .pid
+                .expect("a pid")
+        });
         assert!(alive(first));
 
         cx.update(|cx| store.update(cx, |s, cx| s.install_update(cx)));
@@ -1830,7 +1860,7 @@ mod tests {
         assert_eq!(names(&apps), [BUNDLE]);
         // The agent was stopped for the swap and is connected again.
         assert!(!alive(first));
-        let second = cx.update(|cx| store.read(cx).runtime["test-agent"].pid);
+        let second = cx.update(|cx| store.read(cx).runtime["test-agent"].connection.pid);
         assert!(second.is_some() && second != Some(first), "{second:?}");
         cx.update(|cx| store.update(cx, |s, cx| s.disconnect("test-agent", cx)));
     }

@@ -43,7 +43,7 @@ impl QmtApp {
     ) -> Div {
         let store = self.store.read(cx);
         let locked = store.telemetry_locked();
-        let undecided = store.prefs.telemetry.is_none();
+        let undecided = store.prefs().telemetry.is_none();
         let on = if locked {
             false
         } else if in_setup && undecided {
@@ -66,7 +66,7 @@ impl QmtApp {
         };
         // Details are one click away; the setup page has the room and shows
         // them, since the choice is made there.
-        let details_open = in_setup || self.usage_data_info_open;
+        let details_open = in_setup || self.settings.usage_data_info_open;
         let info = div()
             .id("usage-data-info")
             .debug_selector(|| "usage-data-info".into())
@@ -76,7 +76,7 @@ impl QmtApp {
             .cursor_pointer()
             .when(!in_setup, |el| {
                 el.on_click(cx.listener(|this, _, _, cx| {
-                    this.usage_data_info_open = !this.usage_data_info_open;
+                    this.settings.usage_data_info_open = !this.settings.usage_data_info_open;
                     cx.notify();
                 }))
             })

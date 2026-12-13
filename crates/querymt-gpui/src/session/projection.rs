@@ -6,8 +6,10 @@
 //! change report names are rebuilt, so unchanged rows keep their keys,
 //! revisions and `Arc<ToolCall>` pointers.
 
-// Not wired into the store yet (tasks 5.x); the allow goes with the wiring.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "not wired into the store yet (tasks 5.x); the allow goes with the wiring"
+)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

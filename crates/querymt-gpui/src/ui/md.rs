@@ -2240,8 +2240,8 @@ mod tests {
             let (rpc, requests) = store.update(cx, |store, _| {
                 let pair = store.rpc_for_test(agent);
                 let rt = store.runtime_mut_for_test(agent);
-                rt.capabilities = Some(json!({"methods": ["querymt/session/lookup"]}));
-                rt.sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Remote target", "cwd": "/other", "_meta": {"location": "remote", "nodeId": "owner", "nodeLabel": format!("{}.example.test", "very-long-hostname-".repeat(16))}})));
+                rt.connection.capabilities = Some(json!({"methods": ["querymt/session/lookup"]}));
+                rt.catalog.sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Remote target", "cwd": "/other", "_meta": {"location": "remote", "nodeId": "owner", "nodeLabel": format!("{}.example.test", "very-long-hostname-".repeat(16))}})));
                 pair
             });
             doc.update(cx, |doc, cx| {
@@ -2363,7 +2363,7 @@ mod tests {
             click(cx);
             assert_eq!(shown(cx), "parent", "unverified UUID must be inert");
             store.update(cx, |store, cx| {
-                store.runtime_mut_for_test(agent).sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Target", "cwd": "/other", "_meta": {"parentSessionId": "parent"}})));
+                store.runtime_mut_for_test(agent).catalog.sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Target", "cwd": "/other", "_meta": {"parentSessionId": "parent"}})));
                 cx.notify();
             });
             frames(cx, handle);
@@ -2372,7 +2372,7 @@ mod tests {
             assert_eq!(clipboard(cx).as_deref(), Some(id));
             right_click(cx, handle, 30., 10.);
             let original_target = store.update(cx, |store, cx| {
-                let target = &mut store.runtime_mut_for_test(agent).sessions[0];
+                let target = &mut store.runtime_mut_for_test(agent).catalog.sessions[0];
                 let remote = SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "_meta": {"location": "remote", "nodeId": "other-owner"}}));
                 let original = std::mem::replace(target, remote);
                 cx.notify();
@@ -2381,7 +2381,7 @@ mod tests {
             pick(cx, handle, 1);
             assert_eq!(shown(cx), "parent", "the open menu must not retarget");
             store.update(cx, |store, cx| {
-                store.runtime_mut_for_test(agent).sessions[0] = original_target;
+                store.runtime_mut_for_test(agent).catalog.sessions[0] = original_target;
                 cx.notify();
             });
             click(cx);

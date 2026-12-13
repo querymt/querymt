@@ -148,7 +148,8 @@ impl AgentsStore {
     /// The agent reports a stored login for this `mcp:<server>` id.
     pub fn mcp_signed_in(&self, agent_id: &str, provider: &str) -> bool {
         self.runtime.get(agent_id).is_some_and(|rt| {
-            rt.mcp_servers
+            rt.auth_state
+                .mcp_servers
                 .iter()
                 .any(|s| s.provider == provider && s.oauth_status.as_deref() == Some("connected"))
         })
@@ -176,7 +177,10 @@ impl AgentsStore {
         params: Value,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.runtime.get(agent).map_or(0, |rt| rt.generation);
+        let generation = self
+            .runtime
+            .get(agent)
+            .map_or(0, |rt| rt.connection.generation);
         let incoming = crate::rpc::Incoming::Notification {
             method: method.into(),
             params,

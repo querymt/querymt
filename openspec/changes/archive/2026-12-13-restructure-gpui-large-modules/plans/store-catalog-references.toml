@@ -1,0 +1,11 @@
+# Move plan for design D5, task 4.8.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "store"
+
+[[module]]
+path = "store/catalog"
+items = ["store/impl#[AgentsStore]set_pinned().", "store/impl#[AgentsStore]remember_recent_session().", "store/impl#[AgentsStore]delete_session().", "store/impl#[AgentsStore]load_children().", "store/impl#[AgentsStore]set_lifecycle().", "store/impl#[AgentsStore]session_summary().", "store/impl#[AgentsStore]schedule_sessions_refresh().", "store/CATALOG_PAGES.", "store/CHILD_PAGES.", "store/root_scope().", "store/merge_sessions().", "store/fetch_session_pages().", "store/fetch_session_page()."]
+
+[[module]]
+path = "store/references"
+items = ["store/impl#[AgentsStore]session_reference().", "store/impl#[AgentsStore]reference_on().", "store/impl#[AgentsStore]wants_delegate_references().", "store/impl#[AgentsStore]discover_delegate_references().", "store/impl#[AgentsStore]known_reference_pin().", "store/impl#[AgentsStore]reference_glance_stamp().", "store/impl#[AgentsStore]load_reference_glance().", "store/impl#[AgentsStore]invalidate_reference_glance().", "store/DelegateReferences#", "store/tests/rendered_messages_share_exact_discovery().", "store/tests/a_local_glance_is_reused_until_invalidated().", "store/tests/an_older_agent_keeps_known_references_usable().", "store/tests/owning_connection_wins_without_guessing_across_connections()."]

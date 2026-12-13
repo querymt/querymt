@@ -326,7 +326,7 @@ impl AgentsStore {
             && self
                 .runtime
                 .get(key.agent.as_str())
-                .is_some_and(|rt| rt.is_connected() && rt.rpc.is_some())
+                .is_some_and(|rt| rt.is_connected() && rt.connection.rpc.is_some())
     }
 
     /// Read the session's inventory (`querymt/session/tools`) and cache it:
@@ -344,7 +344,7 @@ impl AgentsStore {
         let Some(rpc) = self
             .runtime
             .get(key.agent.as_str())
-            .and_then(|rt| rt.rpc.clone())
+            .and_then(|rt| rt.connection.rpc.clone())
         else {
             return Task::ready(Err(ToolsError::Unavailable));
         };

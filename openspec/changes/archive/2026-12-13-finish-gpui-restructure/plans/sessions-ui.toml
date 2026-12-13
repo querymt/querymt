@@ -1,0 +1,14 @@
+# SessionsUi (task 5.1): the state of the Sessions page, read by
+# `gpui-restructure regroup --groups <this file>`.
+owner = "ui/QmtApp#"
+file = "src/ui/mod.rs"
+
+[[group]]
+name = "SessionsUi"
+field = "sessions"
+doc = "State of the Sessions page: search, filters, open groups, the virtual list and the delete confirmation."
+fields = [
+    "session_query", "session_filters", "session_groups", "session_list", "group_shown",
+    "session_children", "confirm_session_delete",
+]
+rename = { session_query = "query", session_filters = "filters", session_groups = "groups", session_list = "list", group_shown = "shown", session_children = "children", confirm_session_delete = "confirm_delete" }

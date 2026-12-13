@@ -98,7 +98,10 @@ impl ReleaseSource for Offered {
 /// is a `fallback` (the GitHub release for an installer through the QueryMT
 /// site), `fallback` is installed instead, with the same checks. A download
 /// that fails its checks is not retried.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 pub fn install(
     bundle: &Path,
     version: &str,

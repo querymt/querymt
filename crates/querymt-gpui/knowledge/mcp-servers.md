@@ -61,7 +61,7 @@ profile".
   (`{ name, command, args, env }` or `{ type: "http", name, url, headers }`) and reports
   `BuiltServers { servers, unavailable, missing }`. It reads the credential store, so it
   always runs off the UI thread.
-- **Launch** (`AgentsStore::launch` in `src/store.rs`; `LaunchRequest` and
+- **Launch** (`AgentsStore::launch` in `src/store/launch.rs`; `LaunchRequest` and
   `new_session_params` in `src/store/launch.rs`): the start page's checked ids (`launch.mcp`,
   read per agent by `launch_mcp`) go in `LaunchRequest.mcp`; `new_session_params(.., servers)`
   carries them. A session on a mesh peer gets none (`McpSnapshot.remote`). After `session/new` the
@@ -178,7 +178,7 @@ Skipped servers (`src/store/mcp_notice.rs`): `_meta.querymt.skippedMcpServers` o
 `session/new` / `load` / `resume` replaces the session's list, and
 `querymt/session/mcpAuthRequired` adds to it; `SkippedKind` is `AuthRequired`,
 `AuthUnavailable`, `ConnectFailed` or `UnsupportedRemote`. The transcript's MCP notice
-(`src/ui/session_view.rs`) leaves out servers that already have a chip unless signing in can
+(`src/ui/session_view/chrome.rs`) leaves out servers that already have a chip unless signing in can
 help; a connector this app attached gets "Use in this session" after sign-in, which re-sends
 the selection instead of asking for a new session.
 
@@ -235,7 +235,7 @@ cannot help, and is what lets the inventory gate let a change through.
   groups (built-in, provider, one per MCP server with its origin and count), a collapsed
   "Not available (n)" section of left-out tools with reasons, and a Retry on a failed read;
   it owns no inventory. Opened from the `+` menu (`add_menu_entry`) and the command palette's "Show tools"
-  (`PaletteTarget::ShowTools`, `src/ui/keys.rs`), both only when `offered_for` allows.
+  (`PaletteTarget::ShowTools`, `src/ui/keys/palette.rs`), both only when `offered_for` allows.
 - The quick panel launches its chats with no servers (`LaunchRequest.mcp` is empty); once a
   chat is open, its compact `SessionPane` has the same `+` menu and chips.
 
@@ -266,7 +266,7 @@ servers only.
   tests in `src/store/mcp_servers.rs`; skipped-server parsing in `mcp_notice.rs`.
 - UI: tests in `src/ui/mcp_composer.rs` (menu and chips), `src/ui/mcp_servers.rs` (picker,
   form, confirmation), `src/ui/session_tools.rs` (sheet), `src/ui/connectors.rs` (settings
-  list) and `src/ui/keys.rs` (`palette_offers_show_tools`). Agents in these tests report
+  list) and `src/ui/keys/tests.rs` (`palette_offers_show_tools`). Agents in these tests report
   `features.session_mcp_replace` and list `querymt/session/tools` explicitly.
 - Redaction: `mcp_server_secrets_are_not_recorded` in `src/rpc_log.rs`.
 

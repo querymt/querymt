@@ -74,7 +74,8 @@ impl QmtApp {
             ));
         }
         name.update(cx, |s, cx| s.focus(window, cx));
-        self.pane.update(cx, |pane, _| pane.menu_open = false);
+        self.pane
+            .update(cx, |pane, _| pane.chrome.menu_open = false);
         self.worktree = Some(WorktreeDialog {
             action,
             source,
@@ -348,9 +349,10 @@ mod tests {
 
     use super::super::{Page, QmtApp};
     use crate::session::SessionView;
+    use crate::store::SessionSummary;
     use crate::store::launch::WorktreeSupport;
+    use crate::store::types::session::Worktree;
     use crate::store::worktree::WorktreeAction;
-    use crate::store::{SessionSummary, Worktree};
 
     struct Harness {
         handle: gpui_kit::AnyWindowHandle,
@@ -375,7 +377,7 @@ mod tests {
             handoff_summary: true,
             source_session: true,
         });
-        rt.sessions = vec![SessionSummary {
+        rt.catalog.sessions = vec![SessionSummary {
             agent_id: "test-agent".into(),
             id: "s".into(),
             cwd: "/wt/s".into(),
@@ -587,11 +589,12 @@ mod tests {
                 let store = app.store.clone();
                 store.update(cx, |s, _| {
                     let rt = s.runtime_mut_for_test("test-agent");
-                    let child = rt.sessions.remove(0);
-                    rt.children.entry("p".into()).or_default().sessions = vec![child];
+                    let child = rt.catalog.sessions.remove(0);
+                    rt.catalog.children.entry("p".into()).or_default().sessions = vec![child];
                     assert!(s.session_summary("test-agent", "s").is_some());
                 });
-                app.pane.update(cx, |pane, _| pane.details_open = true);
+                app.pane
+                    .update(cx, |pane, _| pane.chrome.details_open = true);
             });
             window.render_frame(cx);
         })
@@ -611,8 +614,8 @@ mod tests {
             store.update(cx, |s, cx| {
                 // After a restart the child is only in its parent's list.
                 let rt = s.runtime_mut_for_test("test-agent");
-                let child = rt.sessions.remove(0);
-                rt.children.entry("p".into()).or_default().sessions = vec![child];
+                let child = rt.catalog.sessions.remove(0);
+                rt.catalog.children.entry("p".into()).or_default().sessions = vec![child];
                 assert!(
                     s.can_create_worktree(
                         &crate::session::open::SessionKey::new("test-agent", "s"),

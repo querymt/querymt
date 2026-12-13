@@ -1,0 +1,7 @@
+# Move plan for design D5, task 4.4.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "store"
+
+[[module]]
+path = "store/runtime"
+items = ["store/ConnState#", "store/OAuthFlow#", "store/AgentRuntime#", "store/ChildList#", "store/impl#[AgentRuntime]peer_name().", "store/impl#[AgentRuntime]remember_peer_labels().", "store/impl#[AgentRuntime]name_model_nodes().", "store/impl#[AgentRuntime]set_models().", "store/impl#[AgentRuntime]apply_models().", "store/impl#[AgentRuntime]begin_models_read().", "store/impl#[AgentRuntime]apply_models_read().", "store/impl#[AgentRuntime]end_models_read().", "store/impl#[AgentRuntime]sessions_mut().", "store/impl#[AgentRuntime]begin_session_action().", "store/impl#[AgentRuntime]end_session_action().", "store/impl#[AgentRuntime]log().", "store/impl#[AgentRuntime]log_warn().", "store/impl#[AgentRuntime]log_error().", "store/impl#[AgentRuntime]log_at().", "store/impl#[AgentRuntime]log_agent().", "store/impl#[AgentRuntime]is_connected().", "store/impl#[AgentRuntime]control_version().", "store/impl#[AgentRuntime]capability_flags().", "store/impl#[AgentRuntime]supports_method().", "store/impl#[AgentRuntime]feature().", "store/impl#[AgentRuntime]can_set_lifecycle().", "store/impl#[AgentRuntime]can_pin().", "store/impl#[AgentRuntime]can_control_run().", "store/impl#[AgentRuntime]can_replace_session_mcp().", "store/impl#[AgentRuntime]method_count()."]

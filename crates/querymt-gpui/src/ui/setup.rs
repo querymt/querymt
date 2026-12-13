@@ -88,7 +88,8 @@ impl QmtApp {
     /// on its own server) needs no Agent step.
     fn setup_steps(&self, cx: &App) -> Vec<Step> {
         let store = self.store.read(cx);
-        let embedded = !store.configs.is_empty() && store.configs.iter().all(|c| c.host_managed);
+        let embedded =
+            !store.configs().is_empty() && store.configs().iter().all(|c| c.host_managed);
         [
             Step::Welcome,
             Step::UsageData,
@@ -174,7 +175,7 @@ impl QmtApp {
             .update(cx, |s, cx| s.finish_onboarding(skipped, cx));
         self.go(Page::Start, cx);
         if !skipped {
-            self.prompt.update(cx, |s, cx| s.focus(window, cx));
+            self.start.prompt.update(cx, |s, cx| s.focus(window, cx));
         }
     }
 
@@ -224,7 +225,7 @@ impl QmtApp {
             CheckAction::RetryAgent(id) => self.store.update(cx, |s, cx| s.connect(&id, cx)),
             CheckAction::AddAgent => self.open_add_dialog(window, cx),
             CheckAction::OpenProviders => {
-                self.settings_tab = SettingsTab::Providers;
+                self.settings.tab = SettingsTab::Providers;
                 self.go(Page::Settings, cx);
             }
             CheckAction::RefreshProviders(id) => {
@@ -580,7 +581,7 @@ impl QmtApp {
                     ("Agent", config.name.clone()),
                     ("Connection", config.endpoint_label()),
                 ];
-                if let Some(version) = rt.and_then(|r| r.agent_version.clone()) {
+                if let Some(version) = rt.and_then(|r| r.connection.agent_version.clone()) {
                     facts.push(("Version", version));
                 }
                 Some(facts_list(facts, p).into_any_element())
@@ -690,7 +691,7 @@ impl QmtApp {
             .agent
             .as_deref()
             .and_then(|a| store.runtime(a))
-            .is_some_and(|rt| !rt.providers.is_empty())
+            .is_some_and(|rt| !rt.auth_state.providers.is_empty())
     }
 
     /// The Model step's parts, each a child of the setup card.
@@ -1016,7 +1017,7 @@ mod tests {
             let app = app.read(cx);
             assert_eq!(app.page, Page::Start);
             let store = app.store.read(cx);
-            assert!(!store.first_run && store.prefs.onboarding.done());
+            assert!(!store.first_run && store.prefs().onboarding.done());
         });
     }
 
@@ -1163,7 +1164,8 @@ mod tests {
         );
         cx.update(|cx| {
             app.read(cx).store.clone().update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").providers[1].has_stored_api_key = true;
+                s.runtime_mut_for_test("test-agent").auth_state.providers[1].has_stored_api_key =
+                    true;
             })
         });
         assert!(
@@ -1178,7 +1180,7 @@ mod tests {
             let launch = app
                 .store
                 .read(cx)
-                .prefs
+                .prefs()
                 .launch_models
                 .get("test-agent")
                 .cloned();
@@ -1279,7 +1281,9 @@ mod tests {
     fn host_managed(cx: &mut gpui_kit::TestAppContext, app: &gpui_kit::Entity<QmtApp>) {
         cx.update(|cx| {
             app.read(cx).store.clone().update(cx, |s, _| {
-                s.configs.iter_mut().for_each(|c| c.host_managed = true)
+                s.configs_mut()
+                    .iter_mut()
+                    .for_each(|c| c.host_managed = true)
             })
         })
     }
@@ -1296,10 +1300,10 @@ mod tests {
             crate::store::automations::schedule_ui_fixture()
         };
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.capabilities = Some(serde_json::json!({ "features": { "auth": true } }));
-        rt.providers_loaded = true;
-        rt.models_loaded = true;
-        rt.providers = providers;
+        rt.connection.capabilities = Some(serde_json::json!({ "features": { "auth": true } }));
+        rt.auth_state.providers_loaded = true;
+        rt.models_state.models_loaded = true;
+        rt.auth_state.providers = providers;
         store
     }
 
@@ -1359,7 +1363,7 @@ mod tests {
     }
 
     fn choice(cx: &mut gpui_kit::TestAppContext, app: &gpui_kit::Entity<QmtApp>) -> Option<bool> {
-        cx.update(|cx| app.read(cx).store.read(cx).prefs.telemetry)
+        cx.update(|cx| app.read(cx).store.read(cx).prefs().telemetry)
     }
 
     #[gpui_kit::test]
@@ -1475,12 +1479,12 @@ mod tests {
     #[gpui_kit::test]
     fn settings_hides_the_details_behind_the_info_icon(cx: &mut gpui_kit::TestAppContext) {
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.telemetry = Some(true);
+        store.prefs_mut().telemetry = Some(true);
         let (handle, app) = open(cx, 2400., store);
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = super::super::settings::SettingsTab::General;
+                app.settings.tab = super::super::settings::SettingsTab::General;
             })
         });
         render(cx, handle);
@@ -1510,13 +1514,13 @@ mod tests {
             return;
         }
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.telemetry = Some(false);
+        store.prefs_mut().telemetry = Some(false);
         store.use_local_agent_for_test(false);
         let (handle, app) = open(cx, 2400., store);
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = super::super::settings::SettingsTab::General;
+                app.settings.tab = super::super::settings::SettingsTab::General;
             })
         });
         render(cx, handle);

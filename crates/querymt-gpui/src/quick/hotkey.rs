@@ -181,7 +181,10 @@ pub(crate) fn describe(shortcut: &str) -> String {
 
 /// XDG shortcuts-spec trigger (`CTRL+ALT+space`) of a shortcut, for the
 /// portal's `preferred_trigger`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "the portal shortcut is Linux only")
+)]
 pub(crate) fn portal_trigger(shortcut: &str) -> String {
     shortcut
         .split('+')
@@ -388,7 +391,13 @@ impl Hotkey {
     /// Register `shortcut`, keeping the previous one when that fails.
     /// `Ok(())` from the portal only means the request was sent: its answer
     /// arrives as [`Signal::PortalBound`].
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            unused_variables,
+            reason = "`cx` is read by the Linux portal path only"
+        )
+    )]
     pub(crate) fn set(&mut self, shortcut: &str, cx: &mut gpui_kit::App) -> Result<(), String> {
         match self {
             Self::Native(registry) => registry.set(shortcut),

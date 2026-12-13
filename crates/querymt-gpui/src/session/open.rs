@@ -6,9 +6,10 @@
 //! [`OpenSession`] is the entity one open session lives in. It talks to its
 //! agent through a [`Link`] it was given and never reads the store: whatever
 //! the store must do afterwards leaves as an [`OpenSessionEvent`] (design D2).
-// `SessionRef` and parts of the API are used by the surfaces, which land in
-// later groups of this change.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "`SessionRef` and parts of the API are used by the surfaces, which land in later groups"
+)]
 
 use std::collections::HashMap;
 use std::fmt;
@@ -24,10 +25,10 @@ use crate::rpc::RpcClient;
 use crate::store::mcp_notice::{self, SkippedMcp};
 use crate::store::mcp_secrets::SecretError;
 use crate::store::mcp_servers::McpSnapshot;
-use crate::store::{
-    Attachment, HYDRATE_BYTES, ImageSendMode, Model, SESSION_FLUSH_MS, json_size,
-    load_error_report, prompt_content,
-};
+use crate::store::models::HYDRATE_BYTES;
+use crate::store::prefs::ImageSendMode;
+use crate::store::wire::{json_size, load_error_report, prompt_content};
+use crate::store::{Attachment, Model, SESSION_FLUSH_MS};
 use crate::util::now_ms;
 
 /// Id of a configured agent.

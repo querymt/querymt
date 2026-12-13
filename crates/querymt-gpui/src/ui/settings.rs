@@ -10,8 +10,14 @@ use gpui_kit::*;
 use super::kit::{danger_btn, flat_btn, subtle};
 use super::mesh::panel;
 use super::{QmtApp, kit};
-use crate::store::{ImageSendMode, ProviderAuth, SendShortcut};
+use crate::store::ProviderAuth;
+use crate::store::prefs::{ImageSendMode, SendShortcut};
 use crate::theme::{Accent, Appearance, Palette, Preset, ThemeId, palette};
+
+mod providers;
+mod state;
+
+pub(super) use state::SettingsUi;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -384,7 +390,7 @@ fn keycap(k: &str, p: &Palette, cx: &App) -> Div {
 impl QmtApp {
     pub(super) fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
-        let tab = self.settings_tab;
+        let tab = self.settings.tab;
         // Desktop: only agents with MCP servers to sign in to get the tab.
         let connectors = self.has_connectors(cx) || tab == SettingsTab::Connectors;
 
@@ -420,7 +426,7 @@ impl QmtApp {
                                 .child(div().text_xs().text_color(p.dim).child(*desc)),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.settings_tab = t;
+                            this.settings.tab = t;
                             if t == SettingsTab::Profiles {
                                 this.refresh_templates();
                             }
@@ -534,7 +540,7 @@ impl QmtApp {
     }
 
     fn settings_general(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let prefs = self.store.read(cx).prefs.clone();
+        let prefs = self.store.read(cx).prefs().clone();
 
         let sidebar = settings_card(p)
             .child(simple_row(
@@ -566,7 +572,7 @@ impl QmtApp {
             ));
 
         // ---- Advanced: prompt encoding
-        let advanced_open = self.general_advanced_open;
+        let advanced_open = self.settings.general_advanced_open;
         let advanced = advanced_open.then(|| {
             let modes = [
                 (ImageSendMode::Image, "Native image"),
@@ -613,7 +619,7 @@ impl QmtApp {
             "How prompts are sent to agents, and developer tools.",
             advanced_open,
             cx.listener(|this, _, _, cx| {
-                this.general_advanced_open = !this.general_advanced_open;
+                this.settings.general_advanced_open = !this.settings.general_advanced_open;
                 cx.notify();
             }),
             advanced,
@@ -621,7 +627,7 @@ impl QmtApp {
         );
 
         // ---- Danger zone: reset app data
-        let danger_open = self.general_danger_open;
+        let danger_open = self.settings.general_danger_open;
         let danger = danger_open.then(|| {
             settings_card(p).child(simple_row(
                 "Reset app data",
@@ -632,7 +638,7 @@ impl QmtApp {
                 danger_btn("reset-app-data", true, p)
                     .child("Reset app data")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_reset = true;
+                        this.settings.confirm_reset = true;
                         cx.notify();
                     })),
                 true,
@@ -645,7 +651,7 @@ impl QmtApp {
             "Irreversible actions for app data.",
             danger_open,
             cx.listener(|this, _, _, cx| {
-                this.general_danger_open = !this.general_danger_open;
+                this.settings.general_danger_open = !this.settings.general_danger_open;
                 cx.notify();
             }),
             danger,
@@ -702,7 +708,7 @@ impl QmtApp {
         use crate::quick::hotkey;
 
         let enabled = prefs.quick.enabled;
-        let recording = self.quick_recording;
+        let recording = self.settings.quick_recording;
         let shortcut = if prefs.quick.shortcut.is_empty() {
             hotkey::default_shortcut()
         } else {
@@ -712,16 +718,16 @@ impl QmtApp {
         let recorder = div()
             .id("quick-record-area")
             .debug_selector(|| "quick-record".into())
-            .track_focus(&self.quick_focus)
+            .track_focus(&self.settings.quick_focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if !this.quick_recording {
+                if !this.settings.quick_recording {
                     return;
                 }
                 cx.stop_propagation();
                 if ev.keystroke.key == "escape" {
-                    this.quick_recording = false;
+                    this.settings.quick_recording = false;
                 } else if let Some(shortcut) = hotkey::shortcut_from_keystroke(&ev.keystroke) {
-                    this.quick_recording = false;
+                    this.settings.quick_recording = false;
                     this.store
                         .update(cx, |s, cx| s.set_quick_shortcut(&shortcut, cx));
                 }
@@ -735,9 +741,9 @@ impl QmtApp {
                         hotkey::describe(shortcut)
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.quick_recording = !this.quick_recording;
-                        if this.quick_recording {
-                            this.quick_focus.focus(window, cx);
+                        this.settings.quick_recording = !this.settings.quick_recording;
+                        if this.settings.quick_recording {
+                            this.settings.quick_focus.focus(window, cx);
                         }
                         cx.notify();
                     })),
@@ -751,7 +757,7 @@ impl QmtApp {
                     .checked(enabled)
                     .on_click(cx.listener(|this, v: &bool, _, cx| {
                         let v = *v;
-                        this.quick_recording = false;
+                        this.settings.quick_recording = false;
                         this.store.update(cx, |s, cx| s.set_quick_enabled(v, cx));
                     })),
                 true,
@@ -774,7 +780,7 @@ impl QmtApp {
                 (host.hotkey_status(), host.hotkey_error().map(str::to_owned))
             })
             .unwrap_or((hotkey::HotkeyStatus::Off, None));
-        if self.quick_recording {
+        if self.settings.quick_recording {
             return "Press the keys to use, with at least one modifier. Esc cancels.".into();
         }
         hotkey::status_lines(&status, error.as_deref()).join(" ")
@@ -785,7 +791,7 @@ impl QmtApp {
     pub(super) fn appearance_controls(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         // Copy out `Copy` values: this runs on every render.
         let (mode, dark_theme, light_theme, accent) = {
-            let prefs = &self.store.read(cx).prefs;
+            let prefs = &self.store.read(cx).prefs();
             (
                 prefs.dark,
                 prefs.theme_id(true),
@@ -942,7 +948,7 @@ impl QmtApp {
                 "light",
             )
         };
-        let open = self.theme_menu == Some(dark);
+        let open = self.settings.theme_menu == Some(dark);
         let trigger = flat_btn(kit::keyed("theme-select", key), true, true, p)
             .debug_selector(move || format!("theme-select-{key}"))
             .min_w(px(176.))
@@ -961,7 +967,7 @@ impl QmtApp {
                 if this.dismissed.closed_by(&format!("theme:{dark}"), ev) {
                     return;
                 }
-                this.theme_menu = if this.theme_menu == Some(dark) {
+                this.settings.theme_menu = if this.settings.theme_menu == Some(dark) {
                     None
                 } else {
                     Some(dark)
@@ -1005,7 +1011,7 @@ impl QmtApp {
                             )
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.theme_menu = None;
+                            this.settings.theme_menu = None;
                             this.store.update(cx, |s, cx| {
                                 s.update_prefs(
                                     |prefs| {
@@ -1042,7 +1048,7 @@ impl QmtApp {
                     .when(p.overlay_shadow(), |el| el.shadow_lg())
                     .occlude()
                     .on_mouse_down_out(cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        if this.theme_menu.take().is_some() {
+                        if this.settings.theme_menu.take().is_some() {
                             this.dismissed.record(format!("theme:{dark}"), ev);
                         }
                         cx.notify();
@@ -1061,7 +1067,7 @@ impl QmtApp {
     }
 
     fn settings_appearance(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let prefs = self.store.read(cx).prefs.clone();
+        let prefs = self.store.read(cx).prefs().clone();
         let text_card = self.text_card(p, cx);
         let motion_card = settings_card(p).child(simple_row(
                 "Fade in streamed text",
@@ -1078,7 +1084,7 @@ impl QmtApp {
             ));
 
         // ---- Mouse-wheel scrolling (collapsible: rarely changed).
-        let scroll_open = self.appearance_scroll_open;
+        let scroll_open = self.settings.appearance_scroll_open;
         let scroll = scroll_open.then(|| {
             let smoothing = if prefs.scroll_smoothing.is_empty() {
                 super::smooth_scroll::DEFAULT_PRESET
@@ -1166,7 +1172,7 @@ impl QmtApp {
             "Smoothing, curve and inertia. Trackpads are unaffected.",
             scroll_open,
             cx.listener(|this, _, _, cx| {
-                this.appearance_scroll_open = !this.appearance_scroll_open;
+                this.settings.appearance_scroll_open = !this.settings.appearance_scroll_open;
                 cx.notify();
             }),
             scroll,
@@ -1184,7 +1190,7 @@ impl QmtApp {
     fn settings_keys(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mac = cx.platform_info().is_mac();
         let m: &'static str = if mac { "Cmd" } else { "Ctrl" };
-        let send = self.store.read(cx).prefs.send_shortcut;
+        let send = self.store.read(cx).prefs().send_shortcut;
         let send_keys: Vec<&'static str> = match send {
             SendShortcut::Enter => vec!["Enter"],
             SendShortcut::ShiftEnter => vec!["Shift", "Enter"],
@@ -1352,713 +1358,19 @@ impl QmtApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let store = self.store.read(cx);
-        let not_running = |p: &Palette| {
-            panel(p)
+        let Some(v) = Self::provider_view(list_only, p, self.store.read(cx)) else {
+            return panel(p)
                 .p_4()
                 .text_sm()
                 .text_color(p.muted)
                 .child("The agent is not running, so providers cannot be shown. Open Agents to start it or see why it failed.")
-                .into_any_element()
+                .into_any_element();
         };
-        let Some(agent) = store.primary_agent() else {
-            return not_running(p);
-        };
-        let Some(rt) = store.runtime(&agent) else {
-            return not_running(p);
-        };
-
-        // Desktop `sortProvidersByAction`: attention, then setup, then connected.
-        let mut providers = rt.providers.clone();
-        providers.sort_by(|a, b| {
-            provider_state(a)
-                .rank()
-                .cmp(&provider_state(b).rank())
-                .then_with(|| {
-                    a.display_name
-                        .to_lowercase()
-                        .cmp(&b.display_name.to_lowercase())
-                })
-        });
-        let oauth = rt.oauth.clone();
-        let accounts = rt.accounts.clone();
-        let error = rt.action_error.clone();
-        let maintenance = rt.maintenance.clone();
-        let failed = rt.failed_plugins.clone();
-        let plugin_progress = rt.plugin_progress.clone();
-        let model_count = rt.models.len();
-        let (can_set_key, can_clear_key, can_set_method) = (
-            rt.supports_method("querymt/auth/setApiToken"),
-            rt.supports_method("querymt/auth/clearApiToken"),
-            rt.supports_method("querymt/auth/setMethod"),
-        );
-        let busy: Vec<(bool, bool)> = providers
-            .iter()
-            .map(|pr| {
-                let any = ["key", "oauth", "method"]
-                    .iter()
-                    .any(|k| store.is_pending(&agent, &format!("{k}:{}", pr.provider)));
-                (
-                    any,
-                    store.is_pending(&agent, &format!("method:{}", pr.provider)),
-                )
-            })
-            .collect();
-        let (refreshing_models, updating_plugins) = (
-            store.is_pending(&agent, "models"),
-            store.is_pending(&agent, "plugins"),
-        );
-        let sign_in_locked = oauth.is_some();
-        let usage_failed = !list_only && accounts.failed && !store.accounts_loading(&agent);
-
-        let (subtle_border, subtle_surface) = subtle(p);
-
-        // ---- overview (desktop `ProviderOverview`)
-        let connected = providers
-            .iter()
-            .filter(|pr| provider_state(pr) == ProviderState::Connected)
-            .count();
-        let attention = providers
-            .iter()
-            .filter(|pr| provider_state(pr) == ProviderState::Attention)
-            .count();
-        let setup = providers.len() - connected - attention;
-        let overview = h_flex()
-            .gap_2()
-            .text_sm()
-            .text_color(p.muted)
-            .child(format!("{connected} connected · {model_count} models"))
-            .when(setup > 0, |el| {
-                el.child(kit::chip(format!("{setup} need setup"), p))
-            })
-            .when(attention > 0, |el| {
-                el.child(kit::tone_chip(
-                    format!("{attention} need attention"),
-                    p.warn,
-                ))
-            });
-
-        // ---- provider rows (desktop `ProviderConnectionRow`)
-        let count = providers.len();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (ix, pr) in providers.iter().enumerate() {
-            let state = provider_state(pr);
-            let entry = (!list_only)
-                .then(|| accounts.by_provider.get(&pr.provider))
-                .flatten();
-            let account = (!list_only)
-                .then(|| accounts.account(&pr.provider))
-                .flatten();
-            let (pending, method_pending) = busy[ix];
-            let pkey: SharedString = pr.provider.clone().into();
-            let open = self.provider_open.contains(&pr.provider);
-            let signing = oauth.as_ref().is_some_and(|f| f.provider == pr.provider);
-            let primary = match state {
-                ProviderState::Attention if pr.supports_oauth => "Reconnect",
-                ProviderState::Setup => "Set up",
-                _ => "Manage",
-            };
-
-            let primary_el: AnyElement = if signing {
-                let a = agent.clone();
-                h_flex()
-                    .gap_1()
-                    .child(
-                        flat_btn(kit::keyed("prov-signing", pkey.clone()), false, true, p)
-                            .child(kit::spinner(
-                                kit::keyed("prov-spin", pkey.clone()),
-                                14.,
-                                p.muted,
-                            ))
-                            .child("Signing in…"),
-                    )
-                    .child(
-                        kit::icon_button(
-                            kit::keyed("prov-cancel", pkey.clone()),
-                            IconName::CircleStop,
-                            "Cancel sign-in",
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.store.update(cx, |s, cx| s.cancel_oauth(&a, cx))
-                        })),
-                    )
-                    .into_any_element()
-            } else {
-                // The whole header toggles the details; only an expired OAuth
-                // connection keeps an explicit Reconnect action beside the chevron.
-                let reconnect = primary == "Reconnect";
-                let enabled = !pending && !sign_in_locked;
-                let (a, prov) = (agent.clone(), pr.provider.clone());
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .when(reconnect, |el| {
-                        el.child(
-                            flat_btn(kit::keyed("prov-reconnect", pkey.clone()), enabled, true, p)
-                                .text_color(p.warn)
-                                .child(kit::icon(IconName::LogIn, 14., p.warn))
-                                .child("Reconnect")
-                                .when(enabled, |el| {
-                                    el.on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.store.update(cx, |s, cx| s.start_oauth(&a, &prov, cx));
-                                    }))
-                                }),
-                        )
-                    })
-                    .child(
-                        div()
-                            .size(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(kit::icon(
-                                if open {
-                                    IconName::ChevronUp
-                                } else {
-                                    IconName::ChevronDown
-                                },
-                                15.,
-                                p.muted,
-                            )),
-                    )
-                    .into_any_element()
-            };
-
-            // Finish an OAuth flow in place (desktop opens a dialog for this).
-            let oauth_box = oauth.as_ref().filter(|_| signing).map(|flow| {
-                let (a, a2) = (agent.clone(), agent.clone());
-                v_flex()
-                    .gap_2()
-                    .p_3()
-                    .rounded(px(8.))
-                    .bg(subtle_surface)
-                    .child(div().text_size(kit::rpx(11.8)).text_color(p.muted).child(if flow.needs_code {
-                        "A browser window opened. After approving, paste the callback URL or code here."
-                    } else {
-                        "A browser window opened. Approve the device there, then press Done."
-                    }))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .when(flow.needs_code, |el| el.child(Input::new(&self.oauth_code).small().flex_1()))
-                            .when(!flow.needs_code, |el| el.child(div().flex_1()))
-                            .child(kit::button(kit::keyed("oauth-cancel", pkey.clone())).small().label("Cancel").on_click(cx.listener(move |this, _, _, cx| {
-                                this.store.update(cx, |s, cx| s.cancel_oauth(&a, cx))
-                            })))
-                            .child(kit::button(kit::keyed("oauth-done", pkey.clone())).small().primary().label("Done").on_click(cx.listener(move |this, _, window, cx| {
-                                let code = this.oauth_code.read(cx).value().trim().to_string();
-                                this.oauth_code.update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
-                                this.store.update(cx, |s, cx| s.complete_oauth(&a2, code, cx));
-                            }))),
-                    )
-            });
-
-            let details = open.then(|| {
-                let detail_row = |first: bool| {
-                    h_flex()
-                        .min_h(px(54.))
-                        .justify_between()
-                        .gap_4()
-                        .px(px(12.))
-                        .py(px(10.4))
-                        .when(!first, |el| el.border_t_1().border_color(subtle_border))
-                };
-                let label = |title: &'static str, sub: Div| {
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(div().text_size(kit::rpx(11.8)).font_semibold().text_color(p.text).child(title))
-                        .child(sub.mt(px(2.5)).text_size(kit::rpx(11.2)).text_color(p.muted))
-                };
-
-                // Authentication method: a pill select.
-                let current = pr.preferred_method.clone().unwrap_or_else(|| "auto".into());
-                let mut choices: Vec<(&'static str, &'static str)> = vec![("auto", "Auto"), ("api_key", "API key")];
-                if pr.supports_oauth {
-                    choices.push(("oauth", "OAuth"));
-                }
-                if pr.env_var_name.is_some() {
-                    choices.push(("env_var", "Env var"));
-                }
-                let current_label = choices.iter().find(|c| c.0 == current).map_or(current.clone(), |c| c.1.to_string());
-                let menu_open = self.method_menu.as_deref() == Some(pr.provider.as_str());
-                let select_enabled = can_set_method && !method_pending;
-                let prov = pr.provider.clone();
-                let trigger = flat_btn(kit::keyed("prov-method", pkey.clone()), select_enabled, true, p)
-                    .min_w(px(128.))
-                    .justify_between()
-                    .child(current_label)
-                    .child(if method_pending {
-                        kit::spinner(kit::keyed("prov-method-spin", pkey.clone()), 13., p.muted).into_any_element()
-                    } else {
-                        kit::icon(if menu_open { IconName::ChevronUp } else { IconName::ChevronDown }, 13., p.muted).into_any_element()
-                    })
-                    .when(select_enabled, |el| {
-                        el.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                            if this.dismissed.closed_by(&format!("method:{prov}"), ev) {
-                                return;
-                            }
-                            this.method_menu = if this.method_menu.as_deref() == Some(prov.as_str()) { None } else { Some(prov.clone()) };
-                            cx.notify();
-                        }))
-                    });
-                let menu = menu_open.then(|| {
-                    let hover = p.card_hover;
-                    let items: Vec<AnyElement> = choices
-                        .iter()
-                        .map(|(value, text)| {
-                            let (a, prov, value) = (agent.clone(), pr.provider.clone(), value.to_string());
-                            let selected = value == current;
-                            h_flex()
-                                .id(kit::keyed("prov-method-opt", format!("{}:{value}", pr.provider)))
-                                .h(px(30.))
-                                .px_2()
-                                .gap_2()
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .text_size(kit::rpx(12.))
-                                .hover(move |s| s.bg(hover))
-                                .child(div().flex_1().child(*text))
-                                .when(selected, |el| el.child(kit::icon(IconName::Check, 13., p.accent)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.method_menu = None;
-                                    if !selected {
-                                        this.store.update(cx, |s, cx| s.set_auth_method(&a, &prov, &value, cx));
-                                    }
-                                    cx.notify();
-                                }))
-                                .into_any_element()
-                        })
-                        .collect();
-                    deferred(
-                        v_flex()
-                            .id(kit::keyed("prov-method-menu", pkey.clone()))
-                            .absolute()
-                            .top(px(36.))
-                            .right_0()
-                            .w(px(160.))
-                            .p_1()
-                            .rounded(px(10.))
-                            .bg(p.surface)
-                            .border_1()
-                            .border_color(p.border)
-                            .shadow_lg()
-                            .occlude()
-                            .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                if let Some(prov) = this.method_menu.take() {
-                                    this.dismissed.record(format!("method:{prov}"), ev);
-                                }
-                                cx.notify();
-                            }))
-                            .children(items),
-                    )
-                    .with_priority(1)
-                });
-
-                let show_set = can_set_key && pr.env_var_name.as_deref().is_some_and(|v| !v.trim().is_empty());
-                let show_clear = show_set && can_clear_key && pr.has_stored_api_key;
-                let oauth_connected = pr.oauth_status.as_deref() == Some("connected");
-                let mut actions: Vec<AnyElement> = Vec::new();
-                if pr.supports_oauth && !oauth_connected {
-                    let enabled = !pending && !sign_in_locked;
-                    let (a, prov) = (agent.clone(), pr.provider.clone());
-                    actions.push(
-                        flat_btn(kit::keyed("prov-signin", pkey.clone()), enabled, true, p)
-                            .child(kit::icon(IconName::LogIn, 14., p.text))
-                            .child(if pr.oauth_status.as_deref() == Some("expired") { "Reconnect OAuth" } else { "Sign in with OAuth" })
-                            .when(enabled, |el| el.on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |s, cx| s.start_oauth(&a, &prov, cx)))))
-                            .into_any_element(),
-                    );
-                }
-                if pr.supports_oauth && oauth_connected {
-                    let (a, prov) = (agent.clone(), pr.provider.clone());
-                    actions.push(
-                        flat_btn(kit::keyed("prov-signout", pkey.clone()), !pending, true, p)
-                            .child(kit::icon(IconName::LogOut, 14., p.text))
-                            .child("Disconnect OAuth")
-                            .when(!pending, |el| el.on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |s, cx| s.logout_provider(&a, &prov, cx)))))
-                            .into_any_element(),
-                    );
-                }
-                if show_set {
-                    let prov = pr.provider.clone();
-                    actions.push(
-                        flat_btn(kit::keyed("prov-setkey", pkey.clone()), !pending, true, p)
-                            .child(kit::icon(IconName::KeyRound, 14., p.text))
-                            .child(if pr.has_stored_api_key { "Replace API key" } else { "Set API key" })
-                            .when(!pending, |el| {
-                                el.on_click(cx.listener(move |this, _, window, cx| {
-                                    this.key_editing = Some(prov.clone());
-                                    this.key_input.update(cx, |s, cx| {
-                                        s.set_value(SharedString::default(), window, cx);
-                                        s.focus(window, cx);
-                                    });
-                                    cx.notify();
-                                }))
-                            })
-                            .into_any_element(),
-                    );
-                }
-                if show_clear {
-                    let (a, prov) = (agent.clone(), pr.provider.clone());
-                    actions.push(
-                        danger_btn(kit::keyed("prov-clearkey", pkey.clone()), !pending, p)
-                            .child(kit::icon(IconName::Trash, 14., p.danger))
-                            .child("Clear API key")
-                            .when(!pending, |el| el.on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |s, cx| s.clear_api_key(&a, &prov, cx)))))
-                            .into_any_element(),
-                    );
-                }
-
-                let editing = self.key_editing.as_deref() == Some(pr.provider.as_str());
-                let editor = editing.then(|| {
-                    let (a, prov) = (agent.clone(), pr.provider.clone());
-                    h_flex()
-                        .gap_2()
-                        .px(px(12.))
-                        .py(px(11.2))
-                        .border_t_1()
-                        .border_color(subtle_border)
-                        .child(Input::new(&self.key_input).small().flex_1().mask_toggle())
-                        .child(kit::button(kit::keyed("key-cancel", pkey.clone())).small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                            this.key_editing = None;
-                            cx.notify();
-                        })))
-                        .child(kit::button(kit::keyed("key-save", pkey.clone())).small().primary().label("Save").on_click(cx.listener(move |this, _, window, cx| {
-                            let key = this.key_input.read(cx).value().trim().to_string();
-                            if key.is_empty() {
-                                return;
-                            }
-                            this.key_editing = None;
-                            this.key_input.update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
-                            this.store.update(cx, |s, cx| s.set_api_key(&a, &prov, key, cx));
-                        })))
-                });
-
-                v_flex()
-                    .mt_1()
-                    .rounded(px(8.))
-                    .bg(subtle_surface)
-                    .child(
-                        detail_row(true)
-                            .child(label(
-                                "Authentication method",
-                                div().child(if can_set_method {
-                                    "Choose the preferred credential source."
-                                } else {
-                                    "This agent version does not support changing the preferred auth method."
-                                }),
-                            ))
-                            .child(div().relative().flex_none().child(trigger).children(menu)),
-                    )
-                    .child(detail_row(false).child(label("Provider ID", div().font_family(kit::mono_family(cx)).truncate().child(pr.provider.clone()))))
-                    .when_some(pr.env_var_name.clone(), |el, env| {
-                        el.child(
-                            detail_row(false)
-                                .child(label("Environment variable", div().font_family(kit::mono_family(cx)).truncate().child(env)))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(kit::rpx(11.2))
-                                        .text_color(if pr.has_env_api_key { p.success } else { p.dim })
-                                        .child(if pr.has_env_api_key { "Available" } else { "Not set" }),
-                                ),
-                        )
-                    })
-                    .when(!actions.is_empty(), |el| {
-                        el.child(h_flex().flex_wrap().gap(px(7.2)).px(px(12.)).py(px(11.2)).border_t_1().border_color(subtle_border).children(actions))
-                    })
-                    .children(editor)
-            });
-
-            let hover = p.card_hover;
-            let strip = match state {
-                ProviderState::Connected => Some(p.success),
-                ProviderState::Attention => Some(p.warn),
-                ProviderState::Setup => None,
-            };
-            // GPUI's overflow mask is rectangular, so the list can't clip its
-            // rows: the first and last rows round their own outer corners.
-            let (first, last) = (ix == 0, ix + 1 == count);
-            let prov = pr.provider.clone();
-            let has_body = oauth_box.is_some() || details.is_some();
-            rows.push(
-                v_flex()
-                    .id(kit::keyed("prov-row", pkey.clone()))
-                    .relative()
-                    .min_w_0()
-                    .bg(if open { hover } else { p.card })
-                    .when(first, |el| el.rounded_t(px(12.)))
-                    .when(last, |el| el.rounded_b(px(12.)))
-                    .when(!first, |el| el.border_t_1().border_color(subtle_border))
-                    .child(
-                        h_flex()
-                            .id(kit::keyed("prov-head", pkey))
-                            .relative()
-                            .min_w_0()
-                            .gap_3()
-                            .px_3()
-                            .py_2()
-                            .cursor_pointer()
-                            .when(first, |el| el.rounded_t(px(12.)))
-                            .when(last && !has_body, |el| el.rounded_b(px(12.)))
-                            .hover(move |s| s.bg(hover))
-                            .child(kit::dot(strip.unwrap_or(p.status_muted)))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .font_semibold()
-                                            .text_sm()
-                                            .truncate()
-                                            .child(pr.display_name.clone()),
-                                    )
-                                    .child(kit::chip(provider_summary(pr), p))
-                                    .when_some(
-                                        account.and_then(|a| a.plan.as_deref()),
-                                        |el, plan| el.child(kit::chip(capitalize(plan), p)),
-                                    ),
-                            )
-                            .when(!open, |el| {
-                                el.children(
-                                    account
-                                        .and_then(crate::store::accounts::headline_limit)
-                                        .map(|limit| kit::account_meter(limit, false, p)),
-                                )
-                            })
-                            .child(primary_el)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.provider_open.remove(&prov) {
-                                    this.provider_open.insert(prov.clone());
-                                }
-                                this.method_menu = None;
-                                cx.notify();
-                            })),
-                    )
-                    .when(has_body, |el| {
-                        el.child(
-                            v_flex()
-                                .min_w_0()
-                                .gap(px(7.2))
-                                .px(px(12.))
-                                .pb(px(12.))
-                                .children(entry.and_then(|entry| provider_usage(Some(entry), p)))
-                                .children(oauth_box)
-                                .children(details),
-                        )
-                    })
-                    .into_any_element(),
-            );
-        }
-        let list = if rows.is_empty() {
-            panel(p)
-                .p_4()
-                .text_sm()
-                .text_color(p.muted)
-                .child("No auth-enabled providers reported by this agent.")
-                .into_any_element()
-        } else {
-            v_flex()
-                .min_w_0()
-                .rounded(px(12.))
-                .bg(p.card)
-                .children(rows)
-                .into_any_element()
-        };
-
-        // ---- Advanced maintenance (desktop `ProviderMaintenance`)
-        let maintenance_el =
-            {
-                let (a, a2) = (agent.clone(), agent.clone());
-                let refresh = flat_btn("maint-refresh", !refreshing_models, false, p)
-                    .child(if refreshing_models {
-                        kit::spinner("maint-refresh-spin", 14., p.muted).into_any_element()
-                    } else {
-                        kit::icon(IconName::RefreshCw, 14., p.text).into_any_element()
-                    })
-                    .child(if refreshing_models {
-                        "Refreshing…"
-                    } else {
-                        "Refresh models"
-                    })
-                    .when(!refreshing_models, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| {
-                            this.store.update(cx, |s, cx| s.refresh_models(&a, cx))
-                        }))
-                    });
-                let update = flat_btn("maint-update", !updating_plugins, false, p)
-                    .debug_selector(|| "maint-update".into())
-                    .when(updating_plugins, |el| {
-                        el.child(kit::spinner("maint-update-spin", 14., p.muted))
-                    })
-                    .child(if updating_plugins {
-                        "Updating…"
-                    } else {
-                        "Update plugins"
-                    })
-                    .when(!updating_plugins, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| {
-                            this.store.update(cx, |s, cx| s.update_plugins(&a2, cx))
-                        }))
-                    });
-                // Desktop `provider-maintenance-progress`.
-                let progress_box = plugin_progress.clone().map(|pr| {
-                    v_flex()
-                        .id("maint-progress")
-                        .debug_selector(|| "maint-progress".into())
-                        .mx(px(14.4))
-                        .my(px(11.2))
-                        .px_3()
-                        .py_2()
-                        .gap(px(6.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(subtle_border)
-                        .bg(subtle_surface)
-                        .text_size(kit::rpx(12.))
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .font_semibold()
-                                        .text_color(p.text)
-                                        .child(pr.plugin.clone()),
-                                )
-                                .child(div().text_color(p.muted).child(pr.status())),
-                        )
-                        .when_some(pr.percent, |el, pct| {
-                            el.child(
-                                div()
-                                    .h(px(4.))
-                                    .w_full()
-                                    .rounded_full()
-                                    .bg(subtle_border)
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(pct as f32 / 100.))
-                                            .rounded_full()
-                                            .bg(p.accent),
-                                    ),
-                            )
-                        })
-                        .when_some(pr.message, |el, msg| {
-                            el.child(div().text_color(p.muted).child(msg))
-                        })
-                });
-                let failed_open = self.failed_plugins_open;
-                let failed_box =
-                    (!failed.is_empty()).then(|| {
-                        let n = failed.len();
-                        v_flex()
-                            .px(px(14.4))
-                            .py(px(8.8))
-                            .border_t_1()
-                            .border_color(subtle_border)
-                            .child(
-                                h_flex()
-                                    .id("maint-failed")
-                                    .justify_between()
-                                    .gap_4()
-                                    .cursor_pointer()
-                                    .text_size(kit::rpx(11.8))
-                                    .font_semibold()
-                                    .text_color(p.danger)
-                                    .child(format!(
-                                        "{n} plugin {}",
-                                        if n == 1 {
-                                            "update needs attention"
-                                        } else {
-                                            "updates need attention"
-                                        }
-                                    ))
-                                    .child(kit::icon(
-                                        if failed_open {
-                                            IconName::ChevronUp
-                                        } else {
-                                            IconName::ChevronDown
-                                        },
-                                        14.,
-                                        p.danger,
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.failed_plugins_open = !this.failed_plugins_open;
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(failed_open, |el| {
-                                el.child(v_flex().mt(px(8.8)).gap(px(5.6)).children(
-                                    failed.iter().map(|(name, msg)| {
-                                        h_flex()
-                                            .items_start()
-                                            .gap(px(11.2))
-                                            .text_size(kit::rpx(11.5))
-                                            .child(
-                                                div()
-                                                    .min_w(px(112.))
-                                                    .text_color(p.text)
-                                                    .font_semibold()
-                                                    .child(name.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_color(p.muted)
-                                                    .child(msg.clone()),
-                                            )
-                                    }),
-                                ))
-                            })
-                    });
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(subtle_border)
-                            .pt_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_xs()
-                                    .text_color(p.muted)
-                                    .child("Maintenance"),
-                            )
-                            .child(refresh)
-                            .child(update),
-                    )
-                    .children(progress_box)
-                    .when_some(maintenance.clone(), |el, (msg, is_err)| {
-                        let color = if is_err { p.danger } else { p.success };
-                        el.child(
-                            div()
-                                .mx(px(14.4))
-                                .my(px(11.2))
-                                .px_3()
-                                .py_2()
-                                .rounded(px(8.))
-                                .bg(color.opacity(0.1))
-                                .text_size(kit::rpx(12.))
-                                .text_color(color)
-                                .child(msg),
-                        )
-                    })
-                    .children(failed_box)
-            };
-
+        let list = self.provider_rows(&v, cx);
         v_flex()
             .gap(px(12.8))
-            .when(!list_only, |el| el.child(overview))
-            .when(usage_failed, |el| {
+            .when(!list_only, |el| el.child(Self::provider_overview(&v)))
+            .when(v.usage_failed, |el| {
                 el.child(
                     div()
                         .text_sm()
@@ -2066,42 +1378,24 @@ impl QmtApp {
                         .child("Usage unavailable"),
                 )
             })
-            .when_some(error, |el, err| {
-                let a = agent.clone();
-                el.child(
-                    h_flex()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(10.))
-                        .bg(p.danger.opacity(0.1))
-                        .text_sm()
-                        .child(kit::icon(IconName::CircleAlert, 15., p.danger))
-                        .child(div().flex_1().child(err))
-                        .child(
-                            kit::icon_button("prov-err", IconName::X, "Dismiss").on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.store.update(cx, |s, cx| s.clear_action_error(&a, cx))
-                                }),
-                            ),
-                        ),
-                )
+            .when_some(v.error.clone(), |el, err| {
+                el.child(Self::provider_error(&v, err, cx))
             })
             .child(list)
-            .when(!list_only, |el| el.child(maintenance_el))
+            .when(!list_only, |el| el.child(self.provider_maintenance(&v, cx)))
             .into_any_element()
     }
 
     /// Re-read the curated templates and their enabled state.
     pub(super) fn refresh_templates(&mut self) {
-        self.templates = crate::profile_templates::list();
+        self.settings.templates = crate::profile_templates::list();
     }
 
     fn enable_template(&mut self, id: &str, cx: &mut Context<Self>) {
         let feedback = match crate::profile_templates::enable(id) {
             Ok(updated) => {
                 let message = format!("{} is ready to use.", updated.name);
-                if let Ok(list) = &mut self.templates
+                if let Ok(list) = &mut self.settings.templates
                     && let Some(slot) = list.iter_mut().find(|t| t.id == updated.id)
                 {
                     *slot = updated;
@@ -2117,7 +1411,9 @@ impl QmtApp {
             }
             Err(err) => (err, true),
         };
-        self.template_feedback.insert(id.to_string(), feedback);
+        self.settings
+            .template_feedback
+            .insert(id.to_string(), feedback);
         cx.notify();
     }
 
@@ -2135,7 +1431,7 @@ impl QmtApp {
                 .into_any_element()
         };
 
-        let list: AnyElement = match &self.templates {
+        let list: AnyElement = match &self.settings.templates {
             Err(err) => profile_state_panel(
                 "Profiles could not be loaded",
                 err.clone(),
@@ -2155,8 +1451,8 @@ impl QmtApp {
                 let hover = p.card_hover;
                 let rows = templates.iter().enumerate().map(|(ix, t)| {
                     let key: SharedString = t.id.clone().into();
-                    let open = self.template_details.contains(&t.id);
-                    let feedback = self.template_feedback.get(&t.id).cloned();
+                    let open = self.settings.template_details.contains(&t.id);
+                    let feedback = self.settings.template_feedback.get(&t.id).cloned();
 
                     let enable = (!t.enabled()).then(|| {
                         let id = t.id.clone();
@@ -2292,8 +1588,8 @@ impl QmtApp {
                                 )
                                 .child(end)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.template_details.remove(&id) {
-                                        this.template_details.insert(id.clone());
+                                    if !this.settings.template_details.remove(&id) {
+                                        this.settings.template_details.insert(id.clone());
                                     }
                                     cx.notify();
                                 })),
@@ -2320,7 +1616,7 @@ impl QmtApp {
             }
         };
 
-        let help_open = self.templates_help_open;
+        let help_open = self.settings.templates_help_open;
         let help = help_open.then(|| {
             v_flex()
                 .px(px(14.4))
@@ -2345,7 +1641,7 @@ impl QmtApp {
             "Storage, updates, and existing copies",
             help_open,
             cx.listener(|this, _, _, cx| {
-                this.templates_help_open = !this.templates_help_open;
+                this.settings.templates_help_open = !this.settings.templates_help_open;
                 cx.notify();
             }),
             help,
@@ -2482,13 +1778,13 @@ mod tests {
             host.update(cx, |host, _| {
                 host.set_hotkey_for_test(Hotkey::Unavailable("no GlobalShortcuts portal".into()))
             });
-            store.update(cx, |s, _| s.prefs.quick.enabled = true);
+            store.update(cx, |s, _| s.prefs_mut().quick.enabled = true);
             window
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::General;
+                app.settings.tab = SettingsTab::General;
             });
             window.render_frame(cx);
         })
@@ -2508,7 +1804,7 @@ mod tests {
         use querymt::plugin::{ProviderAccount, UsageLimit};
         let mut store = crate::store::automations::schedule_ui_fixture();
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.providers.push(ProviderAuth {
+        rt.auth_state.providers.push(ProviderAuth {
             provider: "test".into(),
             display_name: "Test provider".into(),
             ..Default::default()
@@ -2516,7 +1812,8 @@ mod tests {
         let mut account = ProviderAccount::new();
         account.push_limit(UsageLimit::new("quiet", 7.));
         account.push_limit(UsageLimit::new("busy", 85.));
-        rt.accounts
+        rt.auth_state
+            .accounts
             .by_provider
             .insert("test".into(), AccountEntry::Ok(account));
         let (handle, app) = cx.update(|cx| {
@@ -2531,7 +1828,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.page = Page::Settings;
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
                 cx.notify();
             });
             window.render_frame(cx);
@@ -2568,8 +1865,8 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::General;
-                app.general_advanced_open = true;
+                app.settings.tab = SettingsTab::General;
+                app.settings.general_advanced_open = true;
             });
             window.render_frame(cx);
         })
@@ -2579,7 +1876,7 @@ mod tests {
             .debug_bounds("sw-developer")
             .expect("Developer mode switch");
         vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
-        assert!(store.read_with(cx, |s, _| s.prefs.developer_mode));
+        assert!(store.read_with(cx, |s, _| s.prefs().developer_mode));
     }
 
     #[gpui_kit::test]
@@ -2605,7 +1902,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
             });
             window.render_frame(cx);
         })
@@ -2687,7 +1984,7 @@ mod tests {
             crate::theme::apply(Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        prefs(&mut store.prefs);
+        prefs(store.prefs_mut());
         let (handle, app, store) = cx.update(|cx| {
             let store = cx.new(|_| store);
             let (handle, app) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
@@ -2700,7 +1997,7 @@ mod tests {
             app.update(cx, |app, cx| {
                 app.apply_theme(window, cx);
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Appearance;
+                app.settings.tab = SettingsTab::Appearance;
             });
             window.render_frame(cx);
         })
@@ -2802,7 +2099,7 @@ mod tests {
         click(cx, handle, "theme-option-tokyo-night");
         let tokyo = theme("tokyo-night", true);
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.theme_dark.clone()),
+            store.read_with(cx, |s, _| s.prefs().theme_dark.clone()),
             "tokyo-night"
         );
         let bg = shown_bg(cx);
@@ -2839,7 +2136,7 @@ mod tests {
         );
         click(cx, handle, "theme-option-solarized-light");
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.theme_light.clone()),
+            store.read_with(cx, |s, _| s.prefs().theme_light.clone()),
             "solarized-light"
         );
         assert_eq!(cx.update(|cx| *crate::theme::palette(cx)), before);
@@ -2859,7 +2156,7 @@ mod tests {
                 assert!(bounds(cx, handle, &format!("theme-selected-{}", id.key())).is_none());
             }
             assert_eq!(
-                store.read_with(cx, |s, _| s.prefs.theme_dark.clone()),
+                store.read_with(cx, |s, _| s.prefs().theme_dark.clone()),
                 saved
             );
         }
@@ -2895,14 +2192,14 @@ mod tests {
     #[gpui_kit::test]
     fn theme_swatch_is_selected_by_default(cx: &mut TestAppContext) {
         let (handle, _, store) = appearance_page(cx, |_| {});
-        let prefs = store.read_with(cx, |s, _| s.prefs.clone());
+        let prefs = store.read_with(cx, |s, _| s.prefs().clone());
         assert_eq!(prefs.accent_choice(), Accent::Theme);
         assert!(bounds(cx, handle, "accent-theme").is_some());
         // Orange is a preset like any other: not selected until picked.
         assert_ne!(prefs.accent_choice(), Accent::Preset(Preset::ORANGE));
         click(cx, handle, "accent-orange");
         assert_eq!(
-            store.read_with(cx, |s, _| s.prefs.accent_choice()),
+            store.read_with(cx, |s, _| s.prefs().accent_choice()),
             Accent::Preset(Preset::ORANGE)
         );
     }
@@ -2932,7 +2229,7 @@ mod tests {
         let accent = |cx: &mut TestAppContext| cx.update(|cx| crate::theme::palette(cx).accent);
         assert_ne!(accent(cx), tokyo.accent());
         click(cx, handle, "accent-theme");
-        assert_eq!(store.read_with(cx, |s, _| s.prefs.accent.clone()), "");
+        assert_eq!(store.read_with(cx, |s, _| s.prefs().accent.clone()), "");
         assert_eq!(accent(cx), tokyo.accent());
     }
 

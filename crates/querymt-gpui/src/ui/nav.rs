@@ -36,7 +36,7 @@ const EMBEDDED_AGENT: &str = "qmtcode-embedded";
 
 /// The agent id as a session URL names it.
 pub(crate) fn url_agent(store: &crate::store::AgentsStore, id: &str) -> String {
-    if store.configs.iter().any(|c| c.id == id && c.host_managed) {
+    if store.configs().iter().any(|c| c.id == id && c.host_managed) {
         EMBEDDED_AGENT.into()
     } else {
         id.into()
@@ -46,7 +46,7 @@ pub(crate) fn url_agent(store: &crate::store::AgentsStore, id: &str) -> String {
 /// The agent id a session URL's agent stands for.
 pub(crate) fn agent_of_url(store: &crate::store::AgentsStore, agent: &str) -> String {
     if agent == EMBEDDED_AGENT
-        && let Some(c) = store.configs.iter().find(|c| c.host_managed)
+        && let Some(c) = store.configs().iter().find(|c| c.host_managed)
     {
         return c.id.clone();
     }
@@ -318,7 +318,10 @@ impl History {
     }
 
     /// Step back or forward; the route to show.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // the web walks the browser's
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "the web walks the browser's")
+    )]
     pub(crate) fn go(&mut self, forward: bool) -> Option<Route> {
         if !self.can_go(forward) {
             return None;
@@ -337,7 +340,7 @@ impl History {
     /// fallen off the back) gets a slot of its own, never another's: ids
     /// grow with time, so it goes where its id sorts. `None` (an entry
     /// without one) gets a new id, which the next record writes to it.
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))] // web only
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code, reason = "web only"))]
     pub(crate) fn travelled(&mut self, id: Option<u64>, route: Route) {
         self.restoring = true;
         if let Some(at) = id.and_then(|id| self.entries.iter().position(|(i, _)| *i == id)) {
@@ -509,12 +512,12 @@ impl QmtApp {
             Page::Start => Route::Start,
             Page::Inbox => Route::Inbox,
             // Filters matching no tab are not a place of their own.
-            Page::Sessions => Route::Sessions(self.session_filters.tab()?),
+            Page::Sessions => Route::Sessions(self.sessions.filters.tab()?),
             Page::Workspaces => Route::Workspaces,
             Page::Agents => Route::Agents,
             Page::Mesh => Route::Mesh,
             Page::Automations => Route::Automations,
-            Page::Settings => Route::Settings(self.settings_tab),
+            Page::Settings => Route::Settings(self.settings.tab),
             Page::Session => {
                 let key = self.main_key(cx)?;
                 Route::Session {
@@ -529,7 +532,7 @@ impl QmtApp {
     /// Record where the window is now (each frame; see the module docs).
     pub(super) fn sync_route(&mut self, cx: &App) {
         // A deep-linked session not listed yet: the URL already says where.
-        if self.pending_open.is_some() {
+        if self.start.pending_open.is_some() {
             return;
         }
         let Some(route) = self.current_route(cx) else {
@@ -584,10 +587,10 @@ impl QmtApp {
     ) {
         self.close_palette(cx);
         // This travel replaces a session still waiting from an earlier one.
-        self.pending_open = None;
+        self.start.pending_open = None;
         match route {
-            Route::Sessions(tab) => self.session_filters.set_tab(*tab),
-            Route::Settings(tab) => self.settings_tab = *tab,
+            Route::Sessions(tab) => self.sessions.filters.set_tab(*tab),
+            Route::Settings(tab) => self.settings.tab = *tab,
             Route::Session { agent, session } => {
                 let agent = agent_of_url(self.store.read(cx), agent);
                 let key = SessionKey::new(agent.as_str(), session.as_str());
@@ -631,7 +634,7 @@ impl QmtApp {
         match summary {
             Some(s) => self.open_summary(&s, cx),
             None => {
-                self.pending_open = Some(super::PendingOpen {
+                self.start.pending_open = Some(super::PendingOpen {
                     agent: (!agent.is_empty()).then(|| agent.to_owned()),
                     session: session.to_owned(),
                 });
@@ -644,36 +647,30 @@ impl QmtApp {
     /// belongs to it, not to the history).
     pub(super) fn overlay_open(&self, cx: &App) -> bool {
         self.preview.is_some()
-            || self.palette_open
+            || self.palette_ui.has_overlay()
             || self.side.menu.is_some()
-            || self.theme_menu.is_some()
+            || self.settings.has_overlay(self.page == Page::Settings)
             || self.log_view.scope.is_some()
             || self.model_picker.read(cx).is_open()
-            || self.options_open
-            || self.option_menu.is_some()
-            || self.pane.read(cx).options_open
-            || self.confirm_reset
+            || self.start.has_overlay()
+            || self.pane.read(cx).composer.options_open
             || self.confirm_undo.is_some()
             || self.fork.is_some()
             || self.worktree.is_some()
-            || self.confirm_delete.is_some()
-            || self.confirm_session_delete.is_some()
-            || self.mesh_confirm_open()
-            || self.dialog.is_some()
-            || self.invite_form
-            || self.join_open(cx)
-            || self.details.is_some()
+            || self.sessions.has_overlay()
+            || self.agents.has_overlay()
+            || self
+                .mesh
+                .has_overlay(self.join_open(cx), self.page == Page::Mesh)
             || self.delegates.open
             || self.workspace_overlay_open()
             || self.automation_overlay_open()
-            || (self.page == Page::Settings && self.method_menu.is_some())
-            || (self.page == Page::Mesh && self.sharing.editor_open())
     }
 
     /// Give up on a session still to be opened: going elsewhere is a new
     /// history entry, not the one it was travelled to.
     pub(super) fn abandon_pending_open(&mut self) {
-        if self.pending_open.take().is_some() {
+        if self.start.pending_open.take().is_some() {
             self.nav.history.cancel_restore();
         }
     }
@@ -693,12 +690,12 @@ impl QmtApp {
             Page::Session => self.pane.update(cx, |pane, cx| pane.reload(cx)),
             Page::Automations => self.load_automations(true, cx),
             Page::Mesh | Page::Settings => {
-                if self.page == Page::Settings && self.settings_tab == SettingsTab::Profiles {
+                if self.page == Page::Settings && self.settings.tab == SettingsTab::Profiles {
                     self.refresh_templates();
                 }
                 if let Some(agent) = primary {
                     let providers =
-                        self.page == Page::Settings && self.settings_tab == SettingsTab::Providers;
+                        self.page == Page::Settings && self.settings.tab == SettingsTab::Providers;
                     self.store.update(cx, |s, cx| {
                         s.refresh_extras(&agent, cx);
                         if providers {
@@ -795,11 +792,17 @@ mod browser {
 
     /// Parameters of the page rather than of a route, carried into every
     /// URL: `agent` (the server to talk to) and `theme`.
-    #[cfg_attr(not(any(target_family = "wasm", test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_family = "wasm", test)),
+        allow(dead_code, reason = "read by the web build and tests only")
+    )]
     const KEPT: [&str; 2] = ["agent", "theme"];
 
     /// `path` with the [`KEPT`] parameters of the current `query` added.
-    #[cfg_attr(not(any(target_family = "wasm", test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_family = "wasm", test)),
+        allow(dead_code, reason = "read by the web build and tests only")
+    )]
     pub(in crate::ui::nav) fn keep_params(path: &str, query: &str) -> String {
         let kept: Vec<&str> = query
             .trim_start_matches('?')
@@ -1101,15 +1104,15 @@ mod tests {
             let rig = rig(cx);
             update(cx, &rig, |app, _, cx| app.go(Page::Sessions, cx));
             update(cx, &rig, |app, _, cx| {
-                app.session_filters.set_tab(SessionTab::Archived);
+                app.sessions.filters.set_tab(SessionTab::Archived);
                 cx.notify();
             });
             update(cx, &rig, |app, _, cx| {
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
                 app.go(Page::Settings, cx);
             });
             update(cx, &rig, |app, _, cx| {
-                app.settings_tab = SettingsTab::Appearance;
+                app.settings.tab = SettingsTab::Appearance;
                 cx.notify();
             });
             let expect = [
@@ -1167,19 +1170,19 @@ mod tests {
             // In a text field it edits the text.
             update(cx, &rig, |app, window, cx| {
                 app.go(Page::Start, cx);
-                app.prompt.update(cx, |s, cx| s.focus(window, cx));
+                app.start.prompt.update(cx, |s, cx| s.focus(window, cx));
             });
             VisualTestContext::from_window(rig.handle, cx).simulate_input("abc");
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Start));
             let text = rig
                 .app
-                .read_with(cx, |app, cx| app.prompt.read(cx).value().to_string());
+                .read_with(cx, |app, cx| app.start.prompt.read(cx).value().to_string());
             assert_eq!(text, "ab");
             // An open dialog keeps it too.
             update(cx, &rig, |app, window, cx| {
                 app.app_focus.focus(window, cx);
-                app.confirm_reset = true;
+                app.settings.confirm_reset = true;
             });
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Start));
@@ -1195,13 +1198,15 @@ mod tests {
             // An open sharing dialog is an overlay (checked before a frame:
             // this fixture has no sharing data, so a frame closes it).
             let covered = rig.app.update(cx, |app, cx| {
-                app.sharing.open_models_modal_for_test("peer-a", "codex");
+                app.mesh
+                    .sharing
+                    .open_models_modal_for_test("peer-a", "codex");
                 app.overlay_open(cx)
             });
             assert!(covered);
             // Closed, Backspace goes back again.
             update(cx, &rig, |app, _, _| {
-                app.sharing.close_editor();
+                app.mesh.sharing.close_editor();
             });
             assert!(!rig.app.update(cx, |app, cx| app.overlay_open(cx)));
             keys(cx, &rig, "backspace");
@@ -1244,17 +1249,17 @@ mod tests {
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Automations));
             update(cx, &rig, |app, window, cx| {
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
                 app.go(Page::Settings, cx);
                 app.app_focus.focus(window, cx);
-                app.method_menu = Some("codex".into());
+                app.settings.method_menu = Some("codex".into());
             });
             keys(cx, &rig, "backspace");
             assert_eq!(
                 route(cx, &rig),
                 Some(Route::Settings(SettingsTab::Providers))
             );
-            update(cx, &rig, |app, _, _| app.method_menu = None);
+            update(cx, &rig, |app, _, _| app.settings.method_menu = None);
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Automations));
         }
@@ -1266,7 +1271,7 @@ mod tests {
             let rig = rig(cx);
             update(cx, &rig, |app, _, cx| app.go(Page::Sessions, cx));
             update(cx, &rig, |app, _, cx| {
-                app.session_filters.resolution = super::super::super::ResolutionFilter::Any;
+                app.sessions.filters.resolution = super::super::super::ResolutionFilter::Any;
                 cx.notify();
             });
             assert_eq!(route(cx, &rig), None);
@@ -1303,7 +1308,10 @@ mod tests {
             for _ in 0..3 {
                 walk(cx, &rig, false);
             }
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_some()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_some())
+            );
             update(cx, &rig, |app, _, cx| app.go(Page::Inbox, cx));
             assert_eq!(route(cx, &rig), Some(Route::Inbox));
             walk(cx, &rig, false);
@@ -1322,11 +1330,17 @@ mod tests {
             update(cx, &rig, |app, window, cx| {
                 app.show_route(&ghost(), window, cx)
             });
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_some()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_some())
+            );
             update(cx, &rig, |app, _, cx| {
                 app.open_session("test-agent", "s-42", "/w", "Fix the parser", cx)
             });
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_none()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_none())
+            );
         }
 
         /// The browser can still travel to a deleted session's entry: it
@@ -1348,7 +1362,10 @@ mod tests {
             update(cx, &rig, |app, window, cx| {
                 app.show_route(&gone, window, cx)
             });
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_none()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_none())
+            );
             assert_eq!(route(cx, &rig), Some(Route::Sessions(SessionTab::Open)));
         }
     }

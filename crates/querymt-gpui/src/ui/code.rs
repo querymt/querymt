@@ -364,7 +364,10 @@ fn segments(output: &str) -> Vec<Segment> {
 }
 
 /// Highlighted, line-numbered code card (`clamp` caps the total code lines).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 fn code_card(
     id: impl Into<ElementId>,
     numbers: &[Option<u64>],
@@ -469,7 +472,10 @@ pub fn read_line_count(output: &str) -> usize {
 
 /// `flat` renders only the code, borderless, to fill a card attached to the
 /// tool header (the tool's own notes like "(File has more lines…)" are dropped).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 pub fn read_output(
     id: &str,
     output: &str,

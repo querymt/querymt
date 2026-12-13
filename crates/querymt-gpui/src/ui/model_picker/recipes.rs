@@ -643,7 +643,8 @@ impl ModelPicker {
     /// The recipe info of the model with selection key `key`.
     pub(super) fn recipe_of_key(&self, key: &str, cx: &App) -> Option<(Model, RecipeInfo)> {
         let agent = self.agent(cx)?;
-        let model = crate::store::find_model_exact(self.store.read(cx).models(&agent), key)?;
+        let model =
+            crate::store::types::model::find_model_exact(self.store.read(cx).models(&agent), key)?;
         let info = model.recipe()?;
         Some((model.clone(), info))
     }

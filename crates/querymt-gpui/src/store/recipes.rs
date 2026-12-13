@@ -304,12 +304,14 @@ impl AgentsStore {
     pub(crate) fn recipe_downloading(&self, agent: &str) -> Option<(String, String)> {
         let rt = self.runtime(agent)?;
         if let Some((id, _)) = rt
+            .models_state
             .recipes
             .downloads
             .iter()
             .find(|(_, v)| matches!(v, DownloadView::Downloading { .. }))
         {
             let title = rt
+                .models_state
                 .models
                 .iter()
                 .filter_map(Model::recipe)
@@ -317,7 +319,8 @@ impl AgentsStore {
                 .map_or_else(|| id.clone(), |r| r.title);
             return Some((id.clone(), title));
         }
-        rt.models
+        rt.models_state
+            .models
             .iter()
             .filter_map(Model::recipe)
             .find(|r| r.state == "downloading")
@@ -343,7 +346,7 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent) else {
             return;
         };
-        for model in &mut rt.models {
+        for model in &mut rt.models_state.models {
             let pin = model.raw.pointer_mut("/recipe/pin");
             if let Some(pin) = pin
                 && pin.get("artifact").and_then(Value::as_str) == Some(artifact)
@@ -357,7 +360,7 @@ impl AgentsStore {
     pub(crate) fn recipe_row_state(&self, agent: &str, info: &RecipeInfo) -> RowState {
         let own = self
             .runtime(agent)
-            .and_then(|rt| rt.recipes.downloads.get(&info.id));
+            .and_then(|rt| rt.models_state.recipes.downloads.get(&info.id));
         match own {
             Some(DownloadView::Downloading { done, total }) => {
                 return RowState::Downloading {
@@ -408,25 +411,28 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent) else {
             return false;
         };
-        let Some(rpc) = rt.rpc.clone() else {
+        let Some(rpc) = rt.connection.rpc.clone() else {
             return false;
         };
         let id = recipe.id.clone();
-        rt.recipes.downloads.insert(
+        rt.models_state.recipes.downloads.insert(
             id.clone(),
             DownloadView::Downloading {
                 done: 0,
                 total: recipe.size_bytes,
             },
         );
-        rt.recipes.started.insert(id.clone(), recipe.title.clone());
-        rt.recipes.pending = target.map(|target| PendingPick {
+        rt.models_state
+            .recipes
+            .started
+            .insert(id.clone(), recipe.title.clone());
+        rt.models_state.recipes.pending = target.map(|target| PendingPick {
             recipe_id: id.clone(),
             key,
             target,
         });
         cx.notify();
-        let (agent, generation) = (agent.to_string(), rt.generation);
+        let (agent, generation) = (agent.to_string(), rt.connection.generation);
         let request = rpc.request_detailed("_querymt/recipes/download", json!({ "id": id }));
         let task = cx.spawn(async move |this, cx| {
             let result = request.await;
@@ -445,7 +451,7 @@ impl AgentsStore {
                 cx.notify();
             });
         });
-        rt.tasks.push(task);
+        rt.connection.tasks.push(task);
         true
     }
 
@@ -469,15 +475,19 @@ impl AgentsStore {
             },
             _ => DownloadView::Failed(error.message.clone()),
         };
-        rt.recipes.downloads.insert(id.to_string(), view);
-        rt.recipes.started.remove(id);
+        rt.models_state
+            .recipes
+            .downloads
+            .insert(id.to_string(), view);
+        rt.models_state.recipes.started.remove(id);
         if rt
+            .models_state
             .recipes
             .pending
             .as_ref()
             .is_some_and(|p| p.recipe_id == id)
         {
-            rt.recipes.pending = None;
+            rt.models_state.recipes.pending = None;
         }
     }
 
@@ -487,9 +497,13 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent) else {
             return;
         };
-        rt.recipes.downloads.remove(id);
-        let title = rt.recipes.started.remove(id);
-        let pending = rt.recipes.pending.take_if(|p| p.recipe_id == id);
+        rt.models_state.recipes.downloads.remove(id);
+        let title = rt.models_state.recipes.started.remove(id);
+        let pending = rt
+            .models_state
+            .recipes
+            .pending
+            .take_if(|p| p.recipe_id == id);
         let mut chosen = false;
         if let Some(pending) = pending {
             chosen = self.apply_pending_pick(agent, &pending, cx);
@@ -497,7 +511,7 @@ impl AgentsStore {
         if let Some(title) = title
             && let Some(rt) = self.runtime.get_mut(agent)
         {
-            rt.recipes.notices.push(RecipeNotice {
+            rt.models_state.recipes.notices.push(RecipeNotice {
                 text: if chosen {
                     format!("\"{title}\" is ready and now in use.")
                 } else {
@@ -561,7 +575,10 @@ impl AgentsStore {
     /// itself goes on.)
     pub(crate) fn forget_pending_pick(&mut self, agent: &str, target: &PickTarget) {
         if let Some(rt) = self.runtime.get_mut(agent) {
-            rt.recipes.pending.take_if(|p| p.target.same_target(target));
+            rt.models_state
+                .recipes
+                .pending
+                .take_if(|p| p.target.same_target(target));
         }
     }
 
@@ -571,22 +588,23 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(agent) else {
             return;
         };
-        rt.recipes.downloads.remove(id);
-        rt.recipes.started.remove(id);
+        rt.models_state.recipes.downloads.remove(id);
+        rt.models_state.recipes.started.remove(id);
         if rt
+            .models_state
             .recipes
             .pending
             .as_ref()
             .is_some_and(|p| p.recipe_id == id)
         {
-            rt.recipes.pending = None;
+            rt.models_state.recipes.pending = None;
         }
-        if let Some(rpc) = rt.rpc.clone() {
+        if let Some(rpc) = rt.connection.rpc.clone() {
             let request = rpc.request("_querymt/recipes/cancelDownload", json!({ "id": id }));
             let task = cx.spawn(async move |_, _| {
                 let _ = request.await;
             });
-            rt.tasks.push(task);
+            rt.connection.tasks.push(task);
         }
         cx.notify();
     }
@@ -610,7 +628,8 @@ impl AgentsStore {
         match state {
             "downloading" => {
                 if let Some(rt) = self.runtime.get_mut(agent) {
-                    rt.recipes
+                    rt.models_state
+                        .recipes
                         .downloads
                         .insert(id.to_string(), DownloadView::Downloading { done, total });
                 }
@@ -623,36 +642,39 @@ impl AgentsStore {
                     .unwrap_or("unknown cause")
                     .to_string();
                 if let Some(rt) = self.runtime.get_mut(agent) {
-                    if let Some(title) = rt.recipes.started.remove(id) {
-                        rt.recipes.notices.push(RecipeNotice {
+                    if let Some(title) = rt.models_state.recipes.started.remove(id) {
+                        rt.models_state.recipes.notices.push(RecipeNotice {
                             text: format!("Download of \"{title}\" failed: {cause}"),
                             failed: true,
                         });
                     }
                     if rt
+                        .models_state
                         .recipes
                         .pending
                         .as_ref()
                         .is_some_and(|p| p.recipe_id == id)
                     {
-                        rt.recipes.pending = None;
+                        rt.models_state.recipes.pending = None;
                     }
-                    rt.recipes
+                    rt.models_state
+                        .recipes
                         .downloads
                         .insert(id.to_string(), DownloadView::Failed(cause));
                 }
             }
             "cancelled" => {
                 if let Some(rt) = self.runtime.get_mut(agent) {
-                    rt.recipes.downloads.remove(id);
-                    rt.recipes.started.remove(id);
+                    rt.models_state.recipes.downloads.remove(id);
+                    rt.models_state.recipes.started.remove(id);
                     if rt
+                        .models_state
                         .recipes
                         .pending
                         .as_ref()
                         .is_some_and(|p| p.recipe_id == id)
                     {
-                        rt.recipes.pending = None;
+                        rt.models_state.recipes.pending = None;
                     }
                 }
             }
@@ -665,7 +687,7 @@ impl AgentsStore {
     pub(crate) fn take_recipe_notices(&mut self) -> Vec<RecipeNotice> {
         self.runtime
             .values_mut()
-            .flat_map(|rt| std::mem::take(&mut rt.recipes.notices))
+            .flat_map(|rt| std::mem::take(&mut rt.models_state.recipes.notices))
             .collect()
     }
 
@@ -677,7 +699,7 @@ impl AgentsStore {
         method: &str,
         params: Value,
     ) -> Option<impl std::future::Future<Output = Result<Value, CallError>> + 'static + use<>> {
-        let rpc = self.runtime(agent)?.rpc.clone()?;
+        let rpc = self.runtime(agent)?.connection.rpc.clone()?;
         let request = rpc.request_detailed(&format!("_{method}"), params);
         Some(async move { request.await.map_err(|e| CallError::from_rpc(&e)) })
     }
@@ -714,8 +736,9 @@ mod tests {
         let (_rpc, requests) = store.rpc_for_test(AGENT);
         std::mem::forget(requests);
         let rt = store.runtime_mut_for_test(AGENT);
-        rt.capabilities = Some(json!({"methods": ["querymt/recipes/preview"]}));
-        rt.models
+        rt.connection.capabilities = Some(json!({"methods": ["querymt/recipes/preview"]}));
+        rt.models_state
+            .models
             .extend(crate::store::parse_models(&json!({"models": [{
                 "id": GEMMA, "label": "Gemma 4", "provider": "llama_cpp", "model": "recipe:gemma4",
                 "source": "recipe",

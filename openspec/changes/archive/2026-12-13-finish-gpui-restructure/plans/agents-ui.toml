@@ -1,0 +1,11 @@
+# AgentsUi (task 5.5): the state of the Agents page, read by
+# `gpui-restructure regroup --groups <this file>`.
+owner = "ui/QmtApp#"
+file = "src/ui/mod.rs"
+
+[[group]]
+name = "AgentsUi"
+field = "agents"
+doc = "State of the Agents page: the add/edit dialog and its three inputs, the open agent details and the delete confirmation."
+fields = ["dialog", "details", "confirm_delete", "d_name", "d_command", "d_address"]
+rename = { d_name = "name", d_command = "command", d_address = "address" }
