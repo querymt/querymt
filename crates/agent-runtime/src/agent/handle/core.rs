@@ -424,7 +424,7 @@ impl LocalAgentHandle {
     ) -> Result<Vec<SessionConfigOption>, Error> {
         // Remote profiles belong to the owner, not this viewing node.
         if is_remote {
-            return Ok(Self::remote_config_options(state));
+            return Ok(Self::remote_config_options(state, None));
         }
         let mut options = self
             .session_profile_config_options(
@@ -433,18 +433,38 @@ impl LocalAgentHandle {
                 state.reasoning_effort,
             )
             .await?;
-        options.push(Self::model_option_of(state));
+        let host = self.session_host(session_id).await?;
+        options.push(host.handle().local_model_option_of(state));
         Ok(options)
+    }
+
+    fn local_model_option_of(
+        &self,
+        state: &crate::agent::session_control::SessionControlState,
+    ) -> SessionConfigOption {
+        let mut option = Self::model_option_of(state, None);
+        let initial = self.config.provider.initial_config();
+        if let (Some(provider), Some(model), Some(meta)) =
+            (&initial.provider, &initial.model, option.meta.as_mut())
+        {
+            meta.get_mut("querymt").unwrap()["profileModelId"] =
+                format!("{provider}/{model}").into();
+        }
+        option
     }
 
     fn model_option_of(
         state: &crate::agent::session_control::SessionControlState,
+        owner_node_id: Option<&str>,
     ) -> SessionConfigOption {
         let binding = &state.effective_model;
         crate::agent::session_registry::model_config_option(
             &binding.provider,
             &binding.model,
-            binding.provider_node_id.as_deref(),
+            match binding.provider_node_id.as_deref() {
+                None | Some("local") if owner_node_id.is_some() => owner_node_id,
+                node => node,
+            },
             crate::session::recipes::reported_model_id(binding),
         )
     }
@@ -508,7 +528,7 @@ impl LocalAgentHandle {
         windowed: bool,
     ) -> Result<Vec<SessionConfigOption>, Error> {
         use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
-        let (state, _) = self
+        let (state, resolved) = self
             .with_remote_attachment(
                 session_id,
                 SessionOperation::Read,
@@ -519,18 +539,22 @@ impl LocalAgentHandle {
             )
             .await
             .map_err(SessionOperationError::into_acp_error)?;
-        Ok(Self::remote_config_options(&state))
+        Ok(Self::remote_config_options(
+            &state,
+            resolved.session_ref.remote_node_id(),
+        ))
     }
 
     /// Configuration options of an owner's session control state.
     pub(crate) fn remote_config_options(
         state: &crate::agent::session_control::SessionControlState,
+        owner_node_id: Option<&str>,
     ) -> Vec<SessionConfigOption> {
         let mut options = crate::agent::session_registry::config_options(
             state.active_mode,
             state.reasoning_effort,
         );
-        options.push(Self::model_option_of(state));
+        options.push(Self::model_option_of(state, owner_node_id));
         options
     }
 
@@ -1250,13 +1274,7 @@ impl LocalAgentHandle {
                 .get_session_control()
                 .await
                 .map_err(Error::from)?;
-            let model = state.effective_model;
-            config_options.push(crate::agent::session_registry::model_config_option(
-                &model.provider,
-                &model.model,
-                model.provider_node_id.as_deref(),
-                crate::session::recipes::reported_model_id(&model),
-            ));
+            config_options.push(profile_handle.local_model_option_of(&state));
             let mut response = LoadSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(current_mode))
                 .config_options(config_options);

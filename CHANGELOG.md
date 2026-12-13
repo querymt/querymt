@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **BREAKING: Explicit model routing in qmacp.** `new`, `prompt --new`, `set-model`,
+  and `models` accept a node selector. Model writes require an exact advertisement
+  on that node and fresh session readback; they never fall back to another copy.
+  Added verified session-scoped delegate commands and creation-time delegate flags.
+- **BREAKING: ACP delegate model pins.** An explicit owner peer ID now pins that
+  node rather than inheriting profile routing. Servers advertise strict model
+  routing v1 and support revision-checked effort-only `setDelegateModel` writes
+  with no `modelId` or `nodeId`. Null model still clears a model override.
+
 ## 1.0.0 - 2026-12-11
 
 ### Added

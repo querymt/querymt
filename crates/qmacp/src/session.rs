@@ -29,6 +29,64 @@ pub enum Delivery {
 
 pub struct OpenedSession {
     pub status: Value,
+    pub model_option: Value,
+}
+
+pub fn model_option(raw: &Value) -> &Value {
+    raw.get("configOptions")
+        .or_else(|| raw.get("config_options"))
+        .unwrap_or(raw)
+        .as_array()
+        .and_then(|options| options.iter().find(|option| option["id"] == "model"))
+        .unwrap_or(&Value::Null)
+}
+
+fn opened_session(
+    session_id: &str,
+    modes: Option<&acp::SessionModeState>,
+    raw: &Value,
+) -> OpenedSession {
+    OpenedSession {
+        status: config_status(session_id, modes, raw),
+        model_option: model_option(raw).clone(),
+    }
+}
+
+pub async fn readback_method(client: &AcpClient) -> Result<bool, CliError> {
+    let caps = &client
+        .initialize()
+        .await
+        .map_err(CliError::from_request)?
+        .agent_capabilities;
+    if caps.session_capabilities.resume.is_some() {
+        Ok(true)
+    } else if caps.load_session {
+        Ok(false)
+    } else {
+        Err(CliError::unsupported(
+            "server does not advertise session/resume or session/load for model readback",
+        ))
+    }
+}
+
+pub async fn read_session_config(
+    client: &AcpClient,
+    session_id: &str,
+    cwd: PathBuf,
+) -> Result<OpenedSession, CliError> {
+    if readback_method(client).await? {
+        let (response, raw) = client
+            .resume_session(session_id.to_owned(), cwd)
+            .await
+            .map_err(CliError::from_request)?;
+        Ok(opened_session(session_id, response.modes.as_ref(), &raw))
+    } else {
+        let (response, raw) = client
+            .load_session(session_id.to_owned(), cwd)
+            .await
+            .map_err(CliError::from_request)?;
+        Ok(opened_session(session_id, response.modes.as_ref(), &raw))
+    }
 }
 
 const SESSION_LOAD_SNAPSHOT_META_KEY: &str = "querymt/sessionLoadSnapshot.v1";
@@ -258,7 +316,7 @@ pub fn config_values_from_raw(raw: &Value) -> Value {
     Value::Object(values)
 }
 
-fn current_config_value(option: &Value) -> Option<Value> {
+pub fn current_config_value(option: &Value) -> Option<Value> {
     option
         .get("currentValue")
         .cloned()
@@ -764,11 +822,11 @@ pub async fn open_session(
     let resumed_status = if can_resume {
         match client.resume_session(session_id.clone(), cwd.clone()).await {
             Ok((response, raw)) => {
-                let status = config_status(&session_id, response.modes.as_ref(), &raw);
-                if status.get("model").is_some_and(|value| !value.is_null()) {
-                    return Ok(OpenedSession { status });
+                let opened = opened_session(&session_id, response.modes.as_ref(), &raw);
+                if !opened.status["model"].is_null() {
+                    return Ok(opened);
                 }
-                Some(status)
+                Some(opened)
             }
             Err(error) => {
                 resume_error = Some(error);
@@ -780,17 +838,15 @@ pub async fn open_session(
     };
     if !can_load {
         return match (resumed_status, resume_error) {
-            (Some(status), _) => Ok(OpenedSession { status }),
+            (Some(opened), _) => Ok(opened),
             (None, Some(error)) => Err(CliError::from_request(error)),
             (None, None) => Err(CliError::unsupported("the agent cannot open the session")),
         };
     }
     match client.load_session(session_id.clone(), cwd).await {
-        Ok((loaded, raw)) => Ok(OpenedSession {
-            status: config_status(&session_id, loaded.modes.as_ref(), &raw),
-        }),
+        Ok((loaded, raw)) => Ok(opened_session(&session_id, loaded.modes.as_ref(), &raw)),
         Err(err) => match resumed_status {
-            Some(status) => Ok(OpenedSession { status }),
+            Some(opened) => Ok(opened),
             None => Err(CliError::from_request(err)),
         },
     }

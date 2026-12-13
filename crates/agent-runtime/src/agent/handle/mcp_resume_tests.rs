@@ -1466,6 +1466,118 @@ mod access {
         async fn shutdown(&self) {}
     }
 
+    #[tokio::test]
+    async fn standalone_effort_update_leaves_the_delegate_route_unchanged() {
+        use crate::acp::protocol::ExtRequest;
+        use crate::control::delegate_models::DELEGATE_ASSIGNMENT_CONFLICT_ACP_CODE;
+        use crate::delegation::DelegateModelOverride;
+        use crate::test_utils::delegation::{DelegateBehavior, TestHarness};
+        use serde_json::{Value, json};
+
+        async fn call(
+            handle: &LocalAgentHandle,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, Error> {
+            let response = handle
+                .ext_method(ExtRequest::new(
+                    method.to_owned(),
+                    Arc::from(
+                        serde_json::value::RawValue::from_string(params.to_string()).unwrap(),
+                    ),
+                ))
+                .await?;
+            Ok(serde_json::from_str(response.0.get()).unwrap())
+        }
+
+        let harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
+        let handle = LocalAgentHandle::from_config(harness.config.clone());
+        let runtime = harness.delegator.clone();
+        let view = Arc::new(ProfileRuntimeView {
+            metadata: ProfileMetadata {
+                id: "alpha".into(),
+                name: "alpha".into(),
+                description: None,
+                tags: vec![],
+                source: ProfileSource::Embedded {
+                    key: "alpha".into(),
+                },
+                config_kind: None,
+                fingerprint: None,
+            },
+            handle: runtime,
+            provider_lock: None,
+        });
+        handle.set_profiles(Arc::new(OneProfile {
+            view,
+            builds: Default::default(),
+        }));
+        let sid = &harness.env.session_id;
+        let store = harness.config.provider.history_store();
+        let stored = DelegateModelOverride {
+            model_id: "missing/unadvertised".into(),
+            node_id: Some("unadvertised-peer".into()),
+        };
+        store
+            .set_delegate_assignment(sid, "agent1", Some(stored.clone()), Some(0))
+            .await
+            .unwrap();
+        let read = "querymt/session/delegateModels";
+        let write = "querymt/session/setDelegateModel";
+        let capabilities = call(&handle, "querymt/capabilities", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(capabilities["strict_model_routing_version"], 1);
+        let mut revision = call(&handle, read, json!({"sessionId": sid}))
+            .await
+            .unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        for (agent, effort, expected_model) in [
+            ("agent1", json!("high"), json!(stored)),
+            ("agent2", json!("auto"), Value::Null),
+            ("agent1", Value::Null, json!(stored)),
+        ] {
+            let ack = call(&handle, write, json!({
+                "sessionId": sid, "agentId": agent, "reasoningEffort": effort, "expectedRevision": revision,
+            })).await.unwrap();
+            assert_eq!(ack["revision"], revision + 1);
+            revision += 1;
+            let state = call(&handle, read, json!({"sessionId": sid}))
+                .await
+                .unwrap();
+            assert_eq!(state["revision"], revision);
+            let assignment = state["assignments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["agent_id"] == agent)
+                .unwrap();
+            assert_eq!(assignment["model"], expected_model);
+            assert_eq!(assignment["reasoning_effort"], effort);
+        }
+        let error = call(&handle, write, json!({
+            "sessionId": sid, "agentId": "agent1", "reasoningEffort": "low", "expectedRevision": revision - 1,
+        })).await.unwrap_err();
+        assert_eq!(i32::from(error.code), DELEGATE_ASSIGNMENT_CONFLICT_ACP_CODE);
+        for invalid in [
+            json!({"sessionId": sid, "agentId": "agent1", "reasoningEffort": "high"}),
+            json!({"sessionId": sid, "agentId": "agent1", "expectedRevision": revision}),
+            json!({"sessionId": sid, "agentId": "agent1", "expectedRevision": revision, "reasoningEffort": "high", "nodeId": "local"}),
+        ] {
+            assert_eq!(
+                i32::from(call(&handle, write, invalid).await.unwrap_err().code),
+                -32602
+            );
+        }
+        assert_eq!(
+            call(&handle, read, json!({"sessionId": sid}))
+                .await
+                .unwrap()["revision"],
+            revision
+        );
+    }
+
     /// Session of a profile: the session runs in the profile's runtime, not in
     /// the connection's own registry. The lookup only observes built runtimes
     /// and never asks the host for one (which would build it).

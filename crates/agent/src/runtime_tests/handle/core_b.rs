@@ -820,7 +820,7 @@ async fn delegate_assignment_changes_notify_and_failed_writes_do_not() {
 }
 
 #[tokio::test]
-async fn test_querymt_session_set_delegate_model_sets_and_clears_override() {
+async fn delegate_update_and_reset_verify_persistent_state() {
     let (f, _profile_dir) =
         profile_fixture_with_files(&[("quorum.toml", QUORUM_PROFILE_TOML)]).await;
     let session_id = persisted_delegate_parent(&f).await;
@@ -849,7 +849,8 @@ async fn test_querymt_session_set_delegate_model_sets_and_clears_override() {
             "agent_id": "coder",
             "model_id": "test/test-model",
             "reasoning_effort": "high",
-            "expected_revision": 0
+            "expected_revision": 0,
+            "node_id": "local"
         }),
     )
     .await;
@@ -857,6 +858,7 @@ async fn test_querymt_session_set_delegate_model_sets_and_clears_override() {
     assert_eq!(set["reasoning_effort_supported"], true);
     assert_eq!(set["revision"], 1);
     assert_eq!(set["model"]["model_id"], "test/test-model");
+    assert_eq!(set["model"]["node_id"], "local");
     assert_eq!(set["reasoning_effort"], "high");
     let current = ext_method_json(
         &f.handle,
@@ -906,6 +908,18 @@ async fn test_querymt_session_set_delegate_model_sets_and_clears_override() {
     assert_eq!(cleared["revision"], 3);
     assert!(cleared["model"].is_null());
     assert!(cleared["reasoning_effort"].is_null());
+    let read = ext_method_json(
+        &f.handle,
+        "querymt/session/delegateModels",
+        serde_json::json!({"sessionId": session_id}),
+    )
+    .await;
+    assert_eq!(read["revision"], cleared["revision"]);
+    let coder = &read["assignments"][0];
+    assert_eq!(coder["source"], "profile_default");
+    assert_eq!(coder["configured_default_model_id"], "test/test-model");
+    assert!(coder["model"].is_null());
+    assert!(coder["reasoning_effort"].is_null());
     let runtime = f
         .handle
         .profiles()
@@ -923,6 +937,49 @@ async fn test_querymt_session_set_delegate_model_sets_and_clears_override() {
             .is_none(),
         "read/write must not materialize an actor"
     );
+}
+
+#[tokio::test]
+async fn creation_effort_alone_leaves_delegate_routes_unchanged() {
+    let (f, _dir) = profile_fixture_with_files(&[("quorum.toml", QUORUM_PROFILE_TOML)]).await;
+    let created = f
+        .handle
+        .new_session(
+            crate::acp::protocol::NewSessionRequest::new(std::path::PathBuf::new()).meta(
+                serde_json::Map::from_iter([(
+                    "querymt".into(),
+                    serde_json::json!({"profile_id":"quorum"}),
+                )]),
+            ),
+        )
+        .await
+        .unwrap();
+    let id = created.session_id.to_string();
+    let load = |id: &str| serde_json::json!({"sessionId": id});
+    let before = ext_method_json(&f.handle, "querymt/session/delegateModels", load(&id)).await;
+    let mut revision = before["revision"].clone();
+    for agent in ["coder", "reviewer"] {
+        let ack = ext_method_json(
+            &f.handle,
+            "querymt/session/setDelegateModel",
+            serde_json::json!({
+                "sessionId":id,"agentId":agent,"reasoningEffort":"high","expectedRevision":revision,
+            }),
+        )
+        .await;
+        revision = ack["revision"].clone();
+        let read = ext_method_json(&f.handle, "querymt/session/delegateModels", load(&id)).await;
+        assert_eq!(read["revision"], revision);
+        let assignment = read["assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["agent_id"] == agent)
+            .unwrap();
+        assert_eq!(assignment["source"], "profile_default");
+        assert!(assignment["model"].is_null());
+        assert_eq!(assignment["reasoning_effort"], "high");
+    }
 }
 
 #[tokio::test]

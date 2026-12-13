@@ -111,8 +111,10 @@ In order:
 8. **Routing and model.** A routing-table policy with a resolved peer sets the child's provider
    node. Then overrides are resolved (`DelegateModelOverrideStore::resolve`: durable
    assignments in the session store win even if empty, the in-memory cache is only a
-   fallback). A model override is applied with `set_session_model`; reasoning effort is applied
-   afterwards because a model change rebuilds the LLM config. With no reasoning override the
+    fallback). A model override is applied with `set_session_model`; a node pin takes precedence
+    over routing-table selection, including an explicit pin to the owner. An override without
+    a node inherits the routing-table selection. Reasoning effort is applied afterwards because
+    a model change rebuilds the LLM config. With no reasoning override the
    child inherits the parent's effort. Any failure here tears down the child and fails.
 9. `SessionForked` (origin delegation) is emitted through `DelegationProgress::announce_child`,
    including the confirmed model. The announcement is one-shot and built from the `ForkLink`

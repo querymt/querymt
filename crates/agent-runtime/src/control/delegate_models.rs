@@ -102,11 +102,15 @@ pub struct SetDelegateModelRequest {
     pub session_id: String,
     #[serde(alias = "agentId")]
     pub agent_id: String,
-    /// Present and null clears the override. Omitted is invalid, not a wipe.
-    #[serde(alias = "modelId")]
+    /// Null clears the model. Omitted preserves it in a revision-checked effort-only write.
+    #[serde(
+        default,
+        alias = "modelId",
+        skip_serializing_if = "OptionalNullable::is_missing"
+    )]
     #[typeshare(typescript(type = "string | null"))]
-    pub model_id: RequiredNullable<String>,
-    #[serde(default, alias = "nodeId")]
+    pub model_id: OptionalNullable<String>,
+    #[serde(default, alias = "nodeId", skip_serializing_if = "Option::is_none")]
     #[typeshare(typescript(type = "string | null"))]
     pub node_id: Option<String>,
     /// Omitted preserves the current setting; null restores parent-session inheritance.
@@ -205,12 +209,16 @@ mod tests {
     use crate::delegation::DelegateReasoningEffort;
 
     #[test]
-    fn omitted_model_id_is_rejected() {
-        let error = serde_json::from_str::<SetDelegateModelRequest>(
-            r#"{"session_id":"s","agent_id":"coder"}"#,
+    fn effort_only_forwarding_preserves_omitted_model_id() {
+        let parsed: SetDelegateModelRequest = serde_json::from_str(
+            r#"{"sessionId":"s","agentId":"coder","reasoningEffort":null,"expectedRevision":1}"#,
         )
-        .unwrap_err();
-        assert!(error.to_string().contains("model_id"));
+        .unwrap();
+        assert_eq!(parsed.model_id, OptionalNullable::Missing);
+        let wire = serde_json::to_value(parsed).unwrap();
+        assert!(wire.get("model_id").is_none());
+        assert!(wire.get("node_id").is_none());
+        assert_eq!(wire.get("reasoning_effort"), Some(&serde_json::Value::Null));
     }
 
     #[test]
@@ -218,7 +226,7 @@ mod tests {
         let parsed: SetDelegateModelRequest =
             serde_json::from_str(r#"{"session_id":"s","agent_id":"coder","model_id":null}"#)
                 .unwrap();
-        assert!(parsed.model_id.0.is_none());
+        assert_eq!(parsed.model_id, OptionalNullable::Null);
         assert!(parsed.node_id.is_none());
         assert_eq!(parsed.reasoning_effort, OptionalNullable::Missing);
     }
@@ -227,7 +235,7 @@ mod tests {
     fn camel_case_null_model_id_clears() {
         let parsed: SetDelegateModelRequest =
             serde_json::from_str(r#"{"sessionId":"s","agentId":"coder","modelId":null}"#).unwrap();
-        assert!(parsed.model_id.0.is_none());
+        assert_eq!(parsed.model_id, OptionalNullable::Null);
     }
 
     #[test]
@@ -236,7 +244,10 @@ mod tests {
             r#"{"session_id":"s","agent_id":"coder","model_id":"test/test-model"}"#,
         )
         .unwrap();
-        assert_eq!(parsed.model_id.0.as_deref(), Some("test/test-model"));
+        assert_eq!(
+            parsed.model_id,
+            OptionalNullable::Value("test/test-model".into())
+        );
     }
 
     #[test]

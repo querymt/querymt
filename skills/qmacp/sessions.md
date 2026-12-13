@@ -16,7 +16,11 @@ qmacp --quiet account                       # plan, usage limits, credits per pr
 qmacp --quiet account --provider codex --refresh
 ```
 
-Do not invent profile/model IDs. Refresh only when a fresh provider scan is needed.
+Do not invent profile, model, or node IDs. Use `mesh nodes` and `models --node`
+for the copies available on a node. `local` is the connected ACP server. Exact
+peer IDs win over unique case-sensitive labels. `models --usage` associates
+provider accounts and peer quotas with the right copies. A model selection
+automatically refreshes the catalog and checks the exact model and selected node.
 `account` answers are cached for 60 s on the server; `--refresh` asks the
 providers again. Each entry has `status` `ok`, `unsupported`, `unauthenticated`
 or `error`; only `ok` carries `account`.

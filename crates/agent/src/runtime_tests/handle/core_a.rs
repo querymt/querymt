@@ -931,6 +931,177 @@ async fn test_new_session_binds_requested_profile_from_querymt_meta() {
     );
 }
 
+async fn new_routing_fixture_session(
+    f: &HandleFixture,
+    profile: &str,
+) -> crate::acp::protocol::NewSessionResponse {
+    let runtime = f
+        .handle
+        .profiles()
+        .unwrap()
+        .runtime_for_profile(profile)
+        .await
+        .unwrap();
+    runtime
+        .handle()
+        .config
+        .provider
+        .plugin_registry()
+        .register_static_as(
+            "test",
+            Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
+                MockLlmProvider::new(),
+                vec![],
+            ))),
+        );
+    f.handle
+        .new_session(
+            crate::acp::protocol::NewSessionRequest::new(std::path::PathBuf::new()).meta(
+                serde_json::Map::from_iter([(
+                    "querymt".into(),
+                    serde_json::json!({"profile_id": profile}),
+                )]),
+            ),
+        )
+        .await
+        .unwrap()
+}
+
+fn reported_model(options: &[crate::acp::protocol::SessionConfigOption]) -> serde_json::Value {
+    serde_json::to_value(
+        options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "model")
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+async fn pin_fixture_model(
+    f: &HandleFixture,
+    session: &str,
+    model: &str,
+    node: &str,
+) -> crate::acp::protocol::SetSessionConfigOptionResponse {
+    let (provider, name) = model.split_once('/').unwrap();
+    f.handle.set_session_config_option(crate::acp::protocol::SetSessionConfigOptionRequest::new(session.to_owned(), "model", model).meta(
+        serde_json::Map::from_iter([("querymt".into(), serde_json::json!({"modelEntry":{
+            "id":model, "label":name, "source":"catalog", "provider":provider, "model":name, "node_id":node,
+        }}))]),
+    )).await.unwrap()
+}
+
+#[tokio::test]
+async fn node_only_creation_pins_the_profile_model() {
+    let (f, _dir) = profile_fixture_with_files(&[("alpha.toml", ALPHA_PROFILE_TOML)]).await;
+    #[cfg(feature = "remote")]
+    let node = {
+        f.handle.set_mesh(
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .clone(),
+        );
+        crate::agent::remote::test_helpers::fixtures::random_node_id()
+    };
+    #[cfg(not(feature = "remote"))]
+    let node = "local".to_owned();
+    let created = new_routing_fixture_session(&f, "alpha").await;
+    let id = created.session_id.to_string();
+    let initial = reported_model(created.config_options.as_deref().unwrap());
+    let model = initial["currentValue"].as_str().unwrap();
+    pin_fixture_model(&f, &id, model, &node).await;
+    let loaded = f
+        .handle
+        .load_session(LoadSessionRequest::new(id, std::path::PathBuf::new()))
+        .await
+        .unwrap();
+    let observed = reported_model(loaded.config_options.as_deref().unwrap());
+    assert_eq!(observed["currentValue"], model);
+    let route = &observed["_meta"]["querymt"]["modelEntry"]["node_id"];
+    #[cfg(feature = "remote")]
+    assert_eq!(route, &serde_json::json!(node));
+    #[cfg(not(feature = "remote"))]
+    assert!(
+        route.is_null(),
+        "reselecting the current local model is a no-op"
+    );
+}
+
+#[tokio::test]
+async fn explicit_model_survives_profile_and_mode_selection() {
+    use crate::acp::protocol::{SetSessionConfigOptionRequest, SetSessionModeRequest};
+    let (f, _dir) = profile_fixture_with_files(&[
+        ("alpha.toml", ALPHA_PROFILE_TOML),
+        ("quorum.toml", QUORUM_PROFILE_TOML),
+    ])
+    .await;
+    for profile in ["alpha", "quorum"] {
+        let created = new_routing_fixture_session(&f, profile).await;
+        let id = created.session_id.to_string();
+        let switch = |mode: &str| {
+            f.handle
+                .set_session_mode(SetSessionModeRequest::new(id.clone(), mode.to_owned()))
+        };
+        switch("plan").await.unwrap();
+        pin_fixture_model(&f, &id, "test/saved-plan", "local").await;
+        switch("build").await.unwrap();
+        pin_fixture_model(&f, &id, "test/explicit", "local").await;
+        switch("plan").await.unwrap();
+        pin_fixture_model(&f, &id, "test/explicit", "local").await;
+        f.handle
+            .set_session_config_option(SetSessionConfigOptionRequest::new(
+                id.clone(),
+                "reasoning_effort",
+                "high",
+            ))
+            .await
+            .unwrap();
+        let loaded = f
+            .handle
+            .load_session(LoadSessionRequest::new(id, std::path::PathBuf::new()))
+            .await
+            .unwrap();
+        assert_eq!(loaded.modes.unwrap().current_mode_id.0.as_ref(), "plan");
+        let options = loaded.config_options.unwrap();
+        let observed = reported_model(&options);
+        assert_eq!(observed["currentValue"], "test/explicit");
+        assert_eq!(
+            observed["_meta"]["querymt"]["modelEntry"]["node_id"],
+            "local"
+        );
+        for (key, value) in [("profile", profile), ("reasoning_effort", "high")] {
+            let option = serde_json::to_value(
+                options
+                    .iter()
+                    .find(|option| option.id.0.as_ref() == key)
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(option["currentValue"], value);
+        }
+    }
+}
+
+#[tokio::test]
+async fn receipts_agree_with_independent_status() {
+    let (f, _dir) = profile_fixture_with_files(&[("alpha.toml", ALPHA_PROFILE_TOML)]).await;
+    let id = new_routing_fixture_session(&f, "alpha")
+        .await
+        .session_id
+        .to_string();
+    let ack = pin_fixture_model(&f, &id, "test/reselected", "local").await;
+    let independent = LocalAgentHandle::from_config(f.handle.config.clone());
+    independent.set_profiles(f.handle.profiles().unwrap());
+    let loaded = independent
+        .load_session(LoadSessionRequest::new(id, std::path::PathBuf::new()))
+        .await
+        .unwrap();
+    assert_eq!(
+        reported_model(&ack.config_options),
+        reported_model(loaded.config_options.as_deref().unwrap())
+    );
+}
+
 #[tokio::test]
 async fn deleting_a_profile_bound_session_discards_its_todo_list() {
     use crate::tools::builtins::todo::{TodoItem, TodoPriority, TodoStatus};

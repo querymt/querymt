@@ -118,6 +118,9 @@ pub enum Command {
         query: Option<String>,
         #[arg(long)]
         provider: Option<String>,
+        /// Only models served by this node (label, peer ID, or local).
+        #[arg(long)]
+        node: Option<String>,
         /// Add the usage behind the listed models: provider accounts, a mesh
         /// peer's host account and grant quotas. Sources a server or peer does
         /// not offer are listed in `usageUnavailable`.
@@ -139,12 +142,8 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         profile: Option<String>,
-        #[arg(long)]
-        mode: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        effort: Option<String>,
+        #[command(flatten)]
+        main: MainSettings,
         /// Emit an early creation receipt before configuration (NDJSON).
         #[arg(long)]
         stream: bool,
@@ -229,7 +228,22 @@ pub enum Command {
     /// Set session mode (build|plan|review).
     SetMode { session_id: String, mode: String },
     /// Set session model id.
-    SetModel { session_id: String, model: String },
+    SetModel {
+        session_id: String,
+        model: String,
+        /// Pin the model to this label, peer ID, or local (the default).
+        #[arg(long)]
+        node: Option<String>,
+    },
+    /// List this session's profile delegates and their assignment revision.
+    Delegates { session_id: String },
+    /// Update and verify a single delegate assignment.
+    SetDelegateModel {
+        session_id: String,
+        agent: String,
+        #[command(flatten)]
+        edit: DelegateEdit,
+    },
     /// Set reasoning effort (auto|low|medium|high|max).
     SetEffort { session_id: String, effort: String },
     /// Send a prompt. `prompt --new TEXT` or `prompt SESSION_ID TEXT`.
@@ -241,12 +255,8 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         profile: Option<String>,
-        #[arg(long)]
-        mode: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        effort: Option<String>,
+        #[command(flatten)]
+        main: MainSettings,
         #[arg(long)]
         timeout: Option<u64>,
         /// How to send text to an existing session.
@@ -527,16 +537,12 @@ pub async fn run(
             refresh,
             query,
             provider,
+            node,
             usage,
-        } => {
-            let listed = models(client, refresh, query, provider).await?;
-            let listed = if usage {
-                crate::models_usage::attach(client, listed).await
-            } else {
-                listed
-            };
-            write_ok(pretty, listed)
-        }
+        } => write_ok(
+            pretty,
+            models(client, refresh, query, provider, node, usage).await?,
+        ),
         Command::Account { provider, refresh } => write_ok(
             pretty,
             session::provider_accounts(client, provider, refresh).await?,
@@ -544,13 +550,11 @@ pub async fn run(
         Command::New {
             cwd,
             profile,
-            mode,
-            model,
-            effort,
+            main,
             stream,
         } => write_ok(
             pretty,
-            new_session(client, cwd, profile, mode, model, effort, stream).await?,
+            new_session(client, cwd, profile, main, stream).await?,
         ),
         Command::Sessions {
             cwd,
@@ -636,9 +640,25 @@ pub async fn run(
         Command::SetMode { session_id, mode } => {
             write_ok(pretty, set_mode(client, session_id, mode).await?)
         }
-        Command::SetModel { session_id, model } => {
-            write_ok(pretty, set_model(client, session_id, model).await?)
+        Command::SetModel {
+            session_id,
+            model,
+            node,
+        } => write_ok(
+            pretty,
+            set_model(client, session_id, model, node.as_deref()).await?,
+        ),
+        Command::Delegates { session_id } => {
+            write_ok(pretty, delegates(client, &session_id).await?)
         }
+        Command::SetDelegateModel {
+            session_id,
+            agent,
+            edit,
+        } => write_ok(
+            pretty,
+            set_delegate_model(client, &session_id, &agent, edit).await?,
+        ),
         Command::SetEffort { session_id, effort } => {
             write_ok(pretty, set_effort(client, session_id, effort).await?)
         }
@@ -646,9 +666,7 @@ pub async fn run(
             new,
             cwd,
             profile,
-            mode,
-            model,
-            effort,
+            main,
             timeout,
             delivery,
             until_idle,
@@ -660,9 +678,7 @@ pub async fn run(
                     new,
                     cwd,
                     profile,
-                    mode,
-                    model,
-                    effort,
+                    main,
                     timeout,
                     delivery,
                     until_idle,
@@ -949,8 +965,33 @@ async fn models(
     refresh: bool,
     query: Option<String>,
     provider: Option<String>,
+    node: Option<String>,
+    usage: bool,
 ) -> Result<Value, CliError> {
-    client.initialize().await.map_err(CliError::from_request)?;
+    let caps = crate::mesh::routing_capabilities(client, None).await?;
+    let nodes = crate::mesh::ModelNodes::discover(client, &caps, node.as_deref()).await?;
+    let selected = node
+        .as_deref()
+        .map(|selector| nodes.resolve(selector))
+        .transpose()?;
+    let mut listed = session::filter_models(
+        model_catalog(client, refresh).await?,
+        query.as_deref(),
+        provider.as_deref(),
+    );
+    if let Some(selected) = selected
+        && let Some(entries) = listed.get_mut("models").and_then(Value::as_array_mut)
+    {
+        entries.retain(|entry| nodes.inventory_node(entry) == selected);
+    }
+    if usage {
+        listed = crate::models_usage::attach(client, listed).await;
+    }
+    nodes.normalize_inventory(&mut listed);
+    Ok(listed)
+}
+
+async fn model_catalog(client: &AcpClient, refresh: bool) -> Result<Value, CliError> {
     let (method, params) = if refresh {
         (
             "querymt/refreshModels",
@@ -963,25 +1004,212 @@ async fn models(
         .extension(method, params)
         .await
         .map_err(CliError::from_request)?;
-    Ok(session::filter_models(
-        extension_payload(&response),
-        query.as_deref(),
-        provider.as_deref(),
-    ))
+    Ok(extension_payload(&response))
+}
+
+#[derive(clap::Args, Debug)]
+pub struct MainSettings {
+    #[arg(long)]
+    mode: Option<String>,
+    /// Select a concrete provider/model.
+    #[arg(long)]
+    model: Option<String>,
+    /// Pin the selected or profile model to a label, peer ID, or local.
+    #[arg(long)]
+    node: Option<String>,
+    #[arg(long)]
+    effort: Option<String>,
+    #[command(flatten)]
+    delegates: DelegateOptions,
+}
+
+#[derive(Default)]
+struct CreationTargets {
+    main: Option<MainTarget>,
+    delegates: Option<DelegateBatch>,
+}
+
+struct MainTarget {
+    nodes: crate::mesh::ModelNodes,
+    node: crate::mesh::ModelNode,
+}
+
+impl MainSettings {
+    async fn resolve(&self, client: &AcpClient) -> Result<CreationTargets, CliError> {
+        let main_pin = self.model.is_some() || self.node.is_some();
+        let mut delegates = self.delegates.parse()?;
+        if !main_pin && delegates.is_none() {
+            return Ok(CreationTargets::default());
+        }
+        let mut methods = Vec::new();
+        if delegates.is_some() {
+            methods.extend([DELEGATES, SET_DELEGATE]);
+        }
+        if main_pin || delegates.as_ref().is_some_and(DelegateBatch::has_pins) {
+            methods.push(REFRESH_MODELS);
+        }
+        let caps = crate::mesh::routing_capabilities(client, Some(&methods)).await?;
+        if main_pin {
+            session::readback_method(client).await?;
+        }
+        let selector = self
+            .node
+            .as_deref()
+            .filter(|node| *node != "local")
+            .or_else(|| delegates.as_ref().and_then(DelegateBatch::peer_selector));
+        let discovery = if main_pin || delegates.as_ref().is_some_and(DelegateBatch::has_pins) {
+            Some(crate::mesh::ModelNodes::discover(client, &caps, selector).await?)
+        } else {
+            None
+        };
+        if let Some(batch) = delegates.as_mut() {
+            if let Some(nodes) = discovery.as_ref() {
+                for selector in batch.node.values() {
+                    nodes.resolve(selector)?;
+                }
+            }
+            batch.discovery = discovery.clone();
+        }
+        let main = if main_pin {
+            let nodes = discovery.expect("discovery ran for a main pin");
+            let node = nodes.resolve(self.node.as_deref().unwrap_or("local"))?;
+            Some(MainTarget { nodes, node })
+        } else {
+            None
+        };
+        Ok(CreationTargets { main, delegates })
+    }
+
+    async fn configure_created(
+        self,
+        client: &AcpClient,
+        session_id: &str,
+        cwd: PathBuf,
+        created_mode: Option<&str>,
+        created_raw: &Value,
+        targets: CreationTargets,
+    ) -> Result<Value, CliError> {
+        let Some(MainTarget { nodes, node }) = targets.main else {
+            apply_config(client, session_id, self.mode, None, self.effort).await?;
+            let confirmed = apply_delegate_batch(targets.delegates, client, session_id).await?;
+            let mut observed = status(client, session_id.to_owned(), Some(cwd)).await.unwrap_or_else(|error| {
+                json!({"sessionId": session_id, "node": null, "observationState": "unavailable", "error": error.to_string()})
+            });
+            if let Some(confirmed) = confirmed {
+                observed["delegates"] = json!(confirmed);
+            }
+            return Ok(observed);
+        };
+        // Node-only creation resolves the current profile model before mode changes.
+        let initial = if self.model.is_none() {
+            Some(session::read_session_config(client, session_id, cwd.clone()).await?)
+        } else {
+            None
+        };
+        let model = self
+            .model
+            .or_else(|| {
+                initial
+                    .as_ref()
+                    .and_then(|initial| session::current_config_value(&initial.model_option))
+                    .and_then(|value| value.as_str().map(str::to_owned))
+            })
+            .ok_or_else(|| {
+                CliError::rpc(format!(
+                    "cannot read the profile model to pin to {}",
+                    node.selector()
+                ))
+            })?;
+        let catalog = model_catalog(client, true).await?;
+        let mut pin = ModelPin::preflight(&catalog, &nodes, node, &model)?;
+        if pin.applied_id != model {
+            let option = initial.as_ref().map_or_else(
+                || session::model_option(created_raw),
+                |initial| &initial.model_option,
+            );
+            let profile_id = option
+                .pointer("/_meta/querymt/profileModelId")
+                .and_then(Value::as_str);
+            if profile_id == Some(model.as_str())
+                || (profile_id.is_none()
+                    && session::current_config_value(option)
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        == Some(&model))
+            {
+                pin.applied_id = model;
+            }
+        }
+        pin.write(client, session_id).await?;
+        let verify = async {
+            let requested_mode = self.mode.clone();
+            apply_config(client, session_id, self.mode, None, None).await?;
+            if requested_mode
+                .as_deref()
+                .is_some_and(|mode| Some(mode) != created_mode)
+            {
+                pin.write(client, session_id).await?;
+            }
+            let requested_effort = self.effort.as_deref().map(str::to_ascii_lowercase);
+            apply_config(client, session_id, None, None, self.effort).await?;
+            let confirmed = apply_delegate_batch(targets.delegates, client, session_id).await?;
+            let recover = |error: CliError| {
+                if let Some(confirmed) = &confirmed {
+                    error.with_recovery(json!({"confirmedDelegates": confirmed}))
+                } else {
+                    error
+                }
+            };
+            let mut observed = session::read_session_config(client, session_id, cwd)
+                .await
+                .map_err(&recover)?;
+            pin.verify(&nodes, &mut observed).map_err(&recover)?;
+            for (key, expected) in [
+                ("mode", requested_mode),
+                ("reasoningEffort", requested_effort),
+            ] {
+                if let Some(expected) = expected
+                    && observed.status[key].as_str() != Some(&expected)
+                {
+                    return Err(recover(
+                        CliError::rpc(format!("{key} readback differs from the requested value"))
+                            .with_recovery(
+                                json!({"expected": expected, "observed": observed.status[key]}),
+                            ),
+                    ));
+                }
+            }
+            if let Some(confirmed) = confirmed {
+                observed.status["delegates"] = json!(confirmed);
+            }
+            Ok::<_, CliError>(observed.status)
+        }
+        .await;
+        verify.map_err(|error| {
+            if error
+                .recovery()
+                .and_then(|value| value.get("configWriteState"))
+                .is_some()
+            {
+                error
+            } else {
+                error.with_recovery(json!({"configWriteState": "acknowledged_unverified"}))
+            }
+        })
+    }
 }
 
 async fn new_session(
     client: &AcpClient,
     cwd: Option<PathBuf>,
     profile: Option<String>,
-    mode: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
+    main: MainSettings,
     stream: bool,
 ) -> Result<Value, CliError> {
     client.initialize().await.map_err(CliError::from_request)?;
     let cwd = session::resolve_cwd(cwd).map_err(CliError::rpc)?;
-    let (created, _) = client
+    let target = main.resolve(client).await?;
+    let (created, raw) = client
         .new_session(cwd.clone(), profile.as_deref())
         .await
         .map_err(|error| request_failure(error, json!({"stage": "create"})))?;
@@ -999,10 +1227,21 @@ async fn new_session(
         }))
         .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
     }
-    apply_config(client, &session_id, mode, model, effort)
+    let mode = created
+        .modes
+        .as_ref()
+        .map(|state| state.current_mode_id.to_string());
+    let status = main
+        .configure_created(
+            client,
+            &session_id,
+            cwd.clone(),
+            mode.as_deref(),
+            &raw,
+            target,
+        )
         .await
         .map_err(|error| error.with_recovery(recovery))?;
-    let status = session::created_session_status(client, &session_id, cwd.clone()).await;
     let mut result = json!({
         "sessionId": session_id,
         "cwd": cwd,
@@ -1371,6 +1610,12 @@ async fn inspect(
         messages,
         tools,
     );
+    project_observed_node(
+        client,
+        &mut compact["status"],
+        session::model_option(&load_value),
+    )
+    .await;
     compact["cursors"] = json!(cursors);
     Ok(compact)
 }
@@ -1382,7 +1627,8 @@ async fn status(
 ) -> Result<Value, CliError> {
     client.initialize().await.map_err(CliError::from_request)?;
     let cwd = session::existing_session_cwd(cwd).map_err(CliError::rpc)?;
-    let opened = open_session(client, session_id.clone(), cwd).await?;
+    let mut opened = open_session(client, session_id.clone(), cwd).await?;
+    project_observed_node(client, &mut opened.status, &opened.model_option).await;
     Ok(opened.status)
 }
 
@@ -1398,24 +1644,571 @@ async fn set_mode(client: &AcpClient, session_id: String, mode: String) -> Resul
     }))
 }
 
+const REFRESH_MODELS: &str = "querymt/refreshModels";
+
+struct ModelPin {
+    node: crate::mesh::ModelNode,
+    entry: Value,
+    applied_id: String,
+}
+
+impl ModelPin {
+    fn preflight(
+        catalog: &Value,
+        nodes: &crate::mesh::ModelNodes,
+        node: crate::mesh::ModelNode,
+        model: &str,
+    ) -> Result<Self, CliError> {
+        let selector = node.selector();
+        if !model
+            .split_once('/')
+            .is_some_and(|(provider, name)| !provider.is_empty() && !name.is_empty() && name != "*")
+        {
+            return Err(CliError::Usage(format!(
+                "expected a concrete provider/model ID, got {model:?}"
+            )));
+        }
+        if let crate::mesh::ModelNode::Peer(id) = &node
+            && catalog["meta"]["remote_node_availability"][id] != "available"
+        {
+            return Err(CliError::rpc(format!(
+                "node {selector} is unavailable for model {model}"
+            )));
+        }
+        let mut entry = catalog["models"]
+            .as_array()
+            .and_then(|entries| {
+                entries.iter().find(|entry| {
+                    entry["id"] == model
+                        && entry["model"] != "*"
+                        && nodes.inventory_node(entry) == node
+                })
+            })
+            .cloned()
+            .ok_or_else(|| {
+                CliError::rpc(format!(
+                    "model {model} is not advertised on node {selector}"
+                ))
+            })?;
+        let applied_id = entry["default_recipe"].as_str().unwrap_or(model).to_owned();
+        entry["node_id"] = json!(selector);
+        Ok(Self {
+            node,
+            entry,
+            applied_id,
+        })
+    }
+
+    async fn write(&self, client: &AcpClient, session_id: &str) -> Result<(), CliError> {
+        let model = self.entry["id"]
+            .as_str()
+            .expect("catalog match has a model ID");
+        client
+            .set_model_entry(session_id, model, self.entry.clone())
+            .await
+            .map_err(|error| {
+                let rejected = error
+                    .downcast_ref::<qmacp::client::RpcResponseError>()
+                    .is_some_and(qmacp::client::RpcResponseError::is_rejection);
+                CliError::from_request(error).with_recovery(json!({
+                    "sessionId": session_id, "stage": "configure", "model": model,
+                    "node": self.node.selector(),
+                    "configWriteState": if rejected { "rejected" } else { "unknown" },
+                }))
+            })?;
+        Ok(())
+    }
+
+    fn verify(
+        &self,
+        nodes: &crate::mesh::ModelNodes,
+        opened: &mut session::OpenedSession,
+    ) -> Result<(), CliError> {
+        let observed_node = nodes.observed_node(&opened.model_option);
+        let observed_model = session::current_config_value(&opened.model_option);
+        let node_value = observed_node.as_ref().map(|node| nodes.node_json(node));
+        if observed_model.as_ref().and_then(Value::as_str) != Some(self.applied_id.as_str())
+            || observed_node.as_ref() != Some(&self.node)
+        {
+            return Err(
+                CliError::rpc("model routing readback differs from the requested binding")
+                    .with_recovery(json!({
+                        "expected": {"model": self.applied_id, "node": nodes.node_json(&self.node)},
+                        "observed": {"model": observed_model, "node": node_value},
+                    })),
+            );
+        }
+        opened.status["node"] = json!(node_value);
+        Ok(())
+    }
+}
+
+async fn project_observed_node(client: &AcpClient, status: &mut Value, option: &Value) {
+    status["node"] = Value::Null;
+    if option
+        .pointer("/_meta/querymt/modelEntry/node_id")
+        .is_some()
+        && let Ok(caps) = crate::mesh::routing_capabilities(client, None).await
+        && let Ok(nodes) = crate::mesh::ModelNodes::discover(client, &caps, None).await
+        && let Some(node) = nodes.observed_node(option)
+    {
+        status["node"] = nodes.node_json(&node);
+    }
+}
+
 async fn set_model(
     client: &AcpClient,
     session_id: String,
     model: String,
+    node: Option<&str>,
 ) -> Result<Value, CliError> {
-    client.initialize().await.map_err(CliError::from_request)?;
-    let (_, raw) = client
-        .set_config(session_id.clone(), "model", &model)
+    let caps = crate::mesh::routing_capabilities(client, Some(&[REFRESH_MODELS])).await?;
+    session::readback_method(client).await?;
+    let nodes = crate::mesh::ModelNodes::discover(client, &caps, node).await?;
+    let target = nodes.resolve(node.unwrap_or("local"))?;
+    let catalog = model_catalog(client, true).await?;
+    let mut pin = ModelPin::preflight(&catalog, &nodes, target, &model)?;
+    let cwd = PathBuf::new();
+    if pin.applied_id != model {
+        let before = session::read_session_config(client, &session_id, cwd.clone()).await?;
+        if before
+            .model_option
+            .pointer("/_meta/querymt/profileModelId")
+            .and_then(Value::as_str)
+            == Some(&model)
+        {
+            pin.applied_id = model;
+        }
+    }
+    pin.write(client, &session_id).await?;
+    let verified = async {
+        let mut opened = session::read_session_config(client, &session_id, cwd).await?;
+        pin.verify(&nodes, &mut opened)?;
+        Ok::<_, CliError>(opened.status)
+    }.await.map_err(|error| error.with_recovery(json!({
+        "sessionId": session_id, "stage": "configure", "configWriteState": "acknowledged_unverified",
+    })))?;
+    Ok(json!({
+        "sessionId": session_id, "model": verified["model"], "node": verified["node"], "config": verified["config"],
+    }))
+}
+
+const DELEGATES: &str = "querymt/session/delegateModels";
+const SET_DELEGATE: &str = "querymt/session/setDelegateModel";
+
+#[derive(clap::Args, Debug)]
+pub struct DelegateEdit {
+    model: Option<String>,
+    /// Select a label, peer ID, or local (the default for model assignments).
+    #[arg(long)]
+    node: Option<String>,
+    /// Set inherit, auto, low, medium, high, or max. Omit to preserve effort.
+    #[arg(long)]
+    effort: Option<String>,
+    /// Restore the profile model and parent effort without a node override.
+    #[arg(long)]
+    reset: bool,
+}
+
+fn delegate_effort(effort: &str) -> Result<Value, CliError> {
+    match effort {
+        "inherit" => Ok(Value::Null),
+        "auto" | "low" | "medium" | "high" | "max" => Ok(json!(effort)),
+        _ => Err(CliError::Usage(format!(
+            "invalid delegate effort {effort:?}; use inherit, auto, low, medium, high, or max"
+        ))),
+    }
+}
+
+async fn read_delegates(client: &AcpClient, session_id: &str) -> Result<Value, CliError> {
+    let raw = client
+        .extension(DELEGATES, json!({"sessionId": session_id}))
         .await
         .map_err(CliError::from_request)?;
-    Ok(json!({
-        "sessionId": session_id,
-        "model": session::config_values_from_raw(&raw)
-            .get("model")
-            .cloned()
-            .unwrap_or(json!(model)),
-        "config": session::config_values_from_raw(&raw),
-    }))
+    let snapshot = extension_payload(&raw);
+    if snapshot["version"].as_u64() != Some(1) {
+        return Err(CliError::unsupported(
+            "server does not support delegate assignment responses v1",
+        ));
+    }
+    if snapshot["session_id"] != session_id || !snapshot["assignments"].is_array() {
+        return Err(CliError::rpc(
+            "invalid session delegate assignment response",
+        ));
+    }
+    Ok(snapshot)
+}
+
+async fn delegates(client: &AcpClient, session_id: &str) -> Result<Value, CliError> {
+    delegate_capabilities(client, &[DELEGATES]).await?;
+    read_delegates(client, session_id).await
+}
+
+/// Delegate reads and resets need only the delegate methods, not strict routing.
+async fn delegate_capabilities(client: &AcpClient, methods: &[&str]) -> Result<Value, CliError> {
+    let caps = crate::mesh::routing_capabilities(client, None).await?;
+    if let Some(method) = methods
+        .iter()
+        .find(|method| !crate::mesh::advertises(&caps, "methods", method))
+    {
+        return Err(CliError::unsupported(format!(
+            "server does not advertise {method}"
+        )));
+    }
+    Ok(caps)
+}
+
+fn editable_revision(snapshot: &Value) -> Result<u64, CliError> {
+    snapshot["revision"]
+        .as_u64()
+        .filter(|_| snapshot["durable"] == true && snapshot["editable"] == true)
+        .ok_or_else(|| {
+            CliError::rpc("delegate assignment snapshot has no editable durable revision")
+        })
+}
+
+fn delegate_assignment<'a>(snapshot: &'a Value, agent: &str) -> Result<&'a Value, CliError> {
+    snapshot["assignments"]
+        .as_array()
+        .and_then(|assignments| assignments.iter().find(|row| row["agent_id"] == agent))
+        .ok_or_else(|| CliError::Usage(format!("unknown delegate {agent:?}")))
+}
+
+#[derive(clap::Args, Debug)]
+struct DelegateOptions {
+    /// Pin AGENT (or *) to a model for the new session.
+    #[arg(long = "delegate-model", value_name = "AGENT=MODEL")]
+    models: Vec<String>,
+    /// Pin AGENT (or *) to a node for the new session.
+    #[arg(long = "delegate-node", value_name = "AGENT=NODE")]
+    nodes: Vec<String>,
+    /// Set AGENT's (or every delegate's) reasoning effort without changing its route.
+    #[arg(long = "delegate-effort", value_name = "AGENT=EFFORT")]
+    efforts: Vec<String>,
+}
+
+type DelegateField = std::collections::BTreeMap<String, String>;
+
+struct DelegateBatch {
+    model: DelegateField,
+    node: DelegateField,
+    effort: DelegateField,
+    discovery: Option<crate::mesh::ModelNodes>,
+}
+
+impl DelegateOptions {
+    fn is_empty(&self) -> bool {
+        self.models.is_empty() && self.nodes.is_empty() && self.efforts.is_empty()
+    }
+
+    fn parse(&self) -> Result<Option<DelegateBatch>, CliError> {
+        fn field(inputs: &[String], name: &str) -> Result<DelegateField, CliError> {
+            let mut field = DelegateField::new();
+            for input in inputs {
+                let (agent, value) = input
+                    .split_once('=')
+                    .filter(|(agent, value)| !agent.is_empty() && !value.is_empty())
+                    .ok_or_else(|| {
+                        CliError::Usage(format!("{name} expects AGENT=VALUE, got {input:?}"))
+                    })?;
+                if field.insert(agent.into(), value.into()).is_some() {
+                    return Err(CliError::Usage(format!(
+                        "duplicate {name} assignment for {agent:?}"
+                    )));
+                }
+            }
+            Ok(field)
+        }
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let effort = field(&self.efforts, "--delegate-effort")?;
+        for value in effort.values() {
+            delegate_effort(value)?;
+        }
+        Ok(Some(DelegateBatch {
+            model: field(&self.models, "--delegate-model")?,
+            node: field(&self.nodes, "--delegate-node")?,
+            effort,
+            discovery: None,
+        }))
+    }
+}
+
+impl DelegateBatch {
+    fn has_pins(&self) -> bool {
+        !self.model.is_empty() || !self.node.is_empty()
+    }
+
+    fn peer_selector(&self) -> Option<&str> {
+        self.node
+            .values()
+            .map(String::as_str)
+            .find(|node| *node != "local")
+    }
+
+    async fn preflight(
+        &self,
+        client: &AcpClient,
+        snapshot: &Value,
+    ) -> Result<Vec<(String, DelegateWrite)>, CliError> {
+        let assignments = snapshot["assignments"]
+            .as_array()
+            .expect("validated delegate snapshot");
+        let fields = [&self.model, &self.node, &self.effort];
+        for selector in fields.iter().flat_map(|field| field.keys()) {
+            if selector == "*" {
+                if assignments.is_empty() {
+                    return Err(CliError::Usage("* matches no delegates".into()));
+                }
+            } else {
+                delegate_assignment(snapshot, selector)?;
+            }
+        }
+        let mut planned = Vec::new();
+        let catalog = if self.has_pins() {
+            Some(model_catalog(client, true).await?)
+        } else {
+            None
+        };
+        for row in assignments {
+            let agent = row["agent_id"]
+                .as_str()
+                .ok_or_else(|| CliError::rpc("delegate assignment has no agent ID"))?;
+            let value =
+                |field: &DelegateField| field.get(agent).or_else(|| field.get("*")).cloned();
+            let model = value(&self.model);
+            let node = value(&self.node);
+            let effort = value(&self.effort)
+                .as_deref()
+                .map(delegate_effort)
+                .transpose()?;
+            let write = if model.is_some() || node.is_some() {
+                let selector = node.as_deref().unwrap_or("local");
+                let model = model
+                    .or_else(|| {
+                        row["model"]["model_id"]
+                            .as_str()
+                            .or_else(|| row["configured_default_model_id"].as_str())
+                            .map(str::to_owned)
+                    })
+                    .ok_or_else(|| {
+                        CliError::rpc(format!(
+                            "cannot pin delegate {agent:?} to {selector:?}: no model is known"
+                        ))
+                    })?;
+                let nodes = self
+                    .discovery
+                    .as_ref()
+                    .expect("discovery ran for delegate pins");
+                let target = nodes.resolve(selector)?;
+                let pin = ModelPin::preflight(
+                    catalog
+                        .as_ref()
+                        .expect("catalog was read for delegate pins"),
+                    nodes,
+                    target,
+                    &model,
+                )
+                .map_err(|error| {
+                    error.with_recovery(json!({"agentId": agent, "model": model, "node": selector}))
+                })?;
+                let physical = nodes.node_json(&pin.node)["id"]
+                    .as_str()
+                    .unwrap_or(pin.node.selector())
+                    .to_owned();
+                DelegateWrite {
+                    model: Some(json!(model)),
+                    node: Some(physical),
+                    effort,
+                }
+            } else if effort.is_some() {
+                DelegateWrite {
+                    model: None,
+                    node: None,
+                    effort,
+                }
+            } else {
+                continue;
+            };
+            planned.push((agent.to_owned(), write));
+        }
+        planned.sort_by(|(a, _), (b, _)| a.cmp(b));
+        Ok(planned)
+    }
+}
+
+async fn apply_delegate_batch(
+    batch: Option<DelegateBatch>,
+    client: &AcpClient,
+    session_id: &str,
+) -> Result<Option<Vec<Value>>, CliError> {
+    let Some(batch) = batch else {
+        return Ok(None);
+    };
+    let mut snapshot = read_delegates(client, session_id).await?;
+    editable_revision(&snapshot)?;
+    let planned = batch.preflight(client, &snapshot).await?;
+    let mut confirmed = Vec::new();
+    for (agent, write) in planned {
+        snapshot = write
+            .apply(client, session_id, &agent, &snapshot)
+            .await
+            .map_err(|error| error.with_recovery(json!({"confirmedDelegates": confirmed})))?;
+        let mut assignment = delegate_assignment(&snapshot, &agent)?.clone();
+        assignment["revision"] = snapshot["revision"].clone();
+        confirmed.push(assignment);
+    }
+    Ok(Some(confirmed))
+}
+
+struct DelegateWrite {
+    /// Missing fields preserve their values; null explicitly clears an override.
+    model: Option<Value>,
+    node: Option<String>,
+    effort: Option<Value>,
+}
+
+impl DelegateWrite {
+    async fn apply(
+        self,
+        client: &AcpClient,
+        session_id: &str,
+        agent: &str,
+        before: &Value,
+    ) -> Result<Value, CliError> {
+        let revision = editable_revision(before)?;
+        let assignment = delegate_assignment(before, agent)?;
+        let expected_model = match &self.model {
+            None => assignment["model"].clone(),
+            Some(Value::Null) => Value::Null,
+            Some(model) => json!({"model_id": model, "node_id": self.node}),
+        };
+        let expected_effort = self
+            .effort
+            .as_ref()
+            .unwrap_or(&assignment["reasoning_effort"]);
+        let mut params =
+            json!({"sessionId": session_id, "agentId": agent, "expectedRevision": revision});
+        if let Some(model) = self.model {
+            params["modelId"] = model;
+        }
+        if let Some(node) = self.node {
+            params["nodeId"] = json!(node);
+        }
+        if let Some(effort) = self.effort.as_ref() {
+            params["reasoningEffort"] = effort.clone();
+        }
+        let mut recovery = json!({"sessionId": session_id, "agentId": agent, "expectedRevision": revision, "stage": "configure"});
+        let ack = client
+            .extension(SET_DELEGATE, params)
+            .await
+            .map_err(|error| {
+                let rejected = error
+                    .downcast_ref::<qmacp::client::RpcResponseError>()
+                    .is_some_and(|rpc| {
+                        rpc.is_rejection()
+                            || rpc
+                                .data()
+                                .is_some_and(|data| data["code"] == "delegate_assignment_conflict")
+                    });
+                let mut context = recovery.clone();
+                context["configWriteState"] = json!(if rejected { "rejected" } else { "unknown" });
+                CliError::from_request(error).with_recovery(context)
+            })?;
+        let ack = extension_payload(&ack);
+        recovery["configWriteState"] = json!("acknowledged_unverified");
+        recovery["acknowledgedRevision"] = ack["revision"].clone();
+        let verified = async {
+            let after = read_delegates(client, session_id).await?;
+            let observed = delegate_assignment(&after, agent).ok();
+            let valid_ack = ack["version"] == 1 && ack["durable"] == true
+                && ack["session_id"] == session_id && ack["agent_id"] == agent;
+            if !valid_ack || editable_revision(&after).ok() != ack["revision"].as_u64()
+                || ack["revision"].as_u64().is_none_or(|ack| ack < revision)
+                || !observed.is_some_and(|observed| {
+                    observed.get("model") == Some(&expected_model)
+                        && observed.get("reasoning_effort") == Some(expected_effort)
+                        && observed.get("configured_default_model_id") == assignment.get("configured_default_model_id")
+                })
+            {
+                return Err(CliError::rpc("delegate assignment readback differs from the requested state").with_recovery(json!({
+                    "expected": {"model": expected_model, "reasoning_effort": expected_effort, "revision": ack["revision"]},
+                    "observed": {"assignment": observed, "revision": after["revision"]},
+                })));
+            }
+            Ok(after)
+        }.await;
+        verified.map_err(|error| error.with_recovery(recovery))
+    }
+}
+
+async fn set_delegate_model(
+    client: &AcpClient,
+    session_id: &str,
+    agent: &str,
+    edit: DelegateEdit,
+) -> Result<Value, CliError> {
+    let DelegateEdit {
+        model,
+        node,
+        effort,
+        reset,
+    } = edit;
+    if reset && (model.is_some() || node.is_some() || effort.is_some()) {
+        return Err(CliError::Usage(
+            "--reset cannot be combined with a model, --node, or --effort".into(),
+        ));
+    }
+    if !reset && model.is_none() && (node.is_some() || effort.is_none()) {
+        return Err(CliError::Usage(
+            "specify a model, --effort without --node, or --reset".into(),
+        ));
+    }
+    let effort = effort.as_deref().map(delegate_effort).transpose()?;
+    let caps = if reset {
+        delegate_capabilities(client, &[DELEGATES, SET_DELEGATE]).await?
+    } else if model.is_some() {
+        let methods = [DELEGATES, SET_DELEGATE, REFRESH_MODELS];
+        crate::mesh::routing_capabilities(client, Some(&methods)).await?
+    } else {
+        crate::mesh::routing_capabilities(client, Some(&[DELEGATES, SET_DELEGATE])).await?
+    };
+    let before = read_delegates(client, session_id).await?;
+    editable_revision(&before)?;
+    delegate_assignment(&before, agent)?;
+    let write = if let Some(model) = model {
+        let nodes = crate::mesh::ModelNodes::discover(client, &caps, node.as_deref()).await?;
+        let target = nodes.resolve(node.as_deref().unwrap_or("local"))?;
+        let catalog = model_catalog(client, true).await?;
+        let pin = ModelPin::preflight(&catalog, &nodes, target, &model)?;
+        let physical = nodes.node_json(&pin.node)["id"]
+            .as_str()
+            .unwrap_or(pin.node.selector())
+            .to_owned();
+        DelegateWrite {
+            model: Some(json!(model)),
+            node: Some(physical),
+            effort,
+        }
+    } else if reset {
+        DelegateWrite {
+            model: Some(Value::Null),
+            node: None,
+            effort: Some(Value::Null),
+        }
+    } else {
+        DelegateWrite {
+            model: None,
+            node: None,
+            effort,
+        }
+    };
+    let after = write.apply(client, session_id, agent, &before).await?;
+    Ok(
+        json!({"sessionId": session_id, "agentId": agent, "assignment": delegate_assignment(&after, agent)?,
+        "revision": after["revision"], "durable": after["durable"], "editable": after["editable"]}),
+    )
 }
 
 async fn set_effort(
@@ -1442,9 +2235,7 @@ struct PromptArgs {
     new: bool,
     cwd: Option<PathBuf>,
     profile: Option<String>,
-    mode: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
+    main: MainSettings,
     timeout: Option<u64>,
     delivery: Delivery,
     until_idle: bool,
@@ -1457,9 +2248,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
         new,
         cwd,
         profile,
-        mode,
-        model,
-        effort,
+        main,
         timeout,
         delivery,
         until_idle,
@@ -1468,19 +2257,28 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
     } = args;
     let (session_id, text) = parse_prompt_args(new, args)?;
     let text = read_prompt_text(text)?;
-    session::validate_prompt(new, cwd.as_deref(), false, profile.as_deref(), delivery)
-        .map_err(|error| CliError::Usage(error.into()))?;
+    validate_prompt_settings(new, cwd.as_deref(), profile.as_deref(), delivery, &main)?;
     let cwd = if new {
         Some(session::resolve_cwd(cwd).map_err(CliError::rpc)?)
     } else {
-        None
+        cwd
     };
     let initialized = client.initialize().await.map_err(CliError::from_request)?;
+    let target = if new {
+        main.resolve(client).await?
+    } else {
+        CreationTargets::default()
+    };
+    let mut created_info = None;
     let session_id = if new {
-        let (created, _) = client
+        let (created, raw) = client
             .new_session(cwd.clone().unwrap_or_default(), profile.as_deref())
             .await
             .map_err(|error| request_failure(error, json!({"stage": "create"})))?;
+        created_info = Some((
+            created.modes.map(|state| state.current_mode_id.to_string()),
+            raw,
+        ));
         created.session_id.to_string()
     } else {
         session_id.ok_or_else(|| CliError::Usage("prompt requires SESSION_ID or --new".into()))?
@@ -1507,19 +2305,39 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
     };
     // Queue/steer do not need replay or runtime restoration, even when waiting later.
     if !new && chosen == Delivery::Prompt {
-        open_session(client, session_id.clone(), PathBuf::new())
+        open_session(
+            client,
+            session_id.clone(),
+            session::existing_session_cwd(cwd.clone()).map_err(CliError::rpc)?,
+        )
+        .await
+        .map_err(|error| error.with_recovery(recovery.clone()))?;
+    }
+    let mut configured = json!({
+        "type": "session", "sessionId": session_id, "cwd": cwd,
+        "delivery": delivery_name(chosen),
+    });
+    if let Some((created_mode, raw)) = created_info {
+        let status = main
+            .configure_created(
+                client,
+                &session_id,
+                cwd.clone().unwrap_or_default(),
+                created_mode.as_deref(),
+                &raw,
+                target,
+            )
+            .await
+            .map_err(|error| error.with_recovery(recovery.clone()))?;
+        configured["status"] = status;
+    } else {
+        apply_config(client, &session_id, main.mode, main.model, main.effort)
             .await
             .map_err(|error| error.with_recovery(recovery.clone()))?;
     }
-    apply_config(client, &session_id, mode, model, effort)
-        .await
-        .map_err(|error| error.with_recovery(recovery.clone()))?;
     recovery["delivery"] = json!(delivery_name(chosen));
-    output::write_event(&json!({
-        "type": "session", "sessionId": session_id, "cwd": cwd,
-        "delivery": delivery_name(chosen),
-    }))
-    .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
+    output::write_event(&configured)
+        .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
     client.capture_assistant_text(Some(&session_id)).await;
     let timeout = timeout.map(Duration::from_secs);
     recovery["stage"] = json!("submit");
@@ -1730,6 +2548,28 @@ async fn exec(
     Ok(last)
 }
 
+fn validate_prompt_settings(
+    new: bool,
+    cwd: Option<&std::path::Path>,
+    profile: Option<&str>,
+    delivery: Delivery,
+    settings: &MainSettings,
+) -> Result<(), CliError> {
+    // qmcp keeps the shared validator's creation-only cwd rule. qmacp also
+    // accepts a server-side cwd when reopening a session before a direct prompt.
+    if !new {
+        session::validate_cwd(cwd, false).map_err(|error| CliError::Usage(error.into()))?;
+    }
+    session::validate_prompt(new, cwd.filter(|_| new), false, profile, delivery)
+        .map_err(|error| CliError::Usage(error.into()))?;
+    if !new && (settings.node.is_some() || !settings.delegates.is_empty()) {
+        return Err(CliError::Usage(
+            "--node and --delegate-* require prompt --new".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_batch_command(command: &Command) -> Result<(), CliError> {
     let validation = match command {
         Command::Prompt {
@@ -1737,8 +2577,17 @@ fn validate_batch_command(command: &Command) -> Result<(), CliError> {
             cwd,
             profile,
             delivery,
+            main,
             ..
-        } => session::validate_prompt(*new, cwd.as_deref(), false, profile.as_deref(), *delivery),
+        } => {
+            return validate_prompt_settings(
+                *new,
+                cwd.as_deref(),
+                profile.as_deref(),
+                *delivery,
+                main,
+            );
+        }
         Command::New { cwd, .. }
         | Command::Sessions { cwd, .. }
         | Command::Find { cwd, .. }

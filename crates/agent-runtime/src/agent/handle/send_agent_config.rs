@@ -94,11 +94,14 @@ impl ControlChange {
                 model_id,
                 requested_node,
             } => {
-                let provider_node_id = requested_node.clone().or_else(|| {
-                    session_ref
-                        .is_remote()
-                        .then(|| local_node.map(str::to_owned))
-                        .flatten()
+                let provider_node_id = Some(match requested_node.as_deref() {
+                    None | Some("local") if session_ref.is_remote() => local_node
+                        .ok_or_else(|| {
+                            AgentError::RemoteActor("local mesh node is unavailable".into())
+                        })?
+                        .to_owned(),
+                    None => "local".to_owned(),
+                    Some(node) => node.to_owned(),
                 });
                 session_ref
                     .set_session_model(SessionModelSelection {
@@ -200,31 +203,36 @@ impl LocalAgentHandle {
     fn requested_model_node(
         meta: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Result<Option<String>, Error> {
-        #[derive(serde::Deserialize)]
-        struct QuerymtMeta {
-            #[serde(rename = "modelEntry")]
-            model_entry: crate::model_registry::ModelEntry,
-        }
-
-        #[derive(serde::Deserialize)]
-        struct RequestMeta {
-            querymt: QuerymtMeta,
-        }
-
-        meta.and_then(|m| {
-            serde_json::from_value::<RequestMeta>(serde_json::Value::Object(m.clone())).ok()
-        })
-        .and_then(|m| m.querymt.model_entry.node_id)
-        .map(|node_id| {
-            crate::agent::remote::NodeId::parse(&node_id)
-                .map(|node| node.to_string())
-                .map_err(|e| {
-                    Error::invalid_params().data(serde_json::json!({
-                        "error": format!("invalid modelEntry.node_id '{}': {}", node_id, e),
-                    }))
-                })
-        })
-        .transpose()
+        let Some(entry) = meta
+            .and_then(|meta| meta.get("querymt"))
+            .and_then(|meta| meta.get("modelEntry"))
+        else {
+            return Ok(None);
+        };
+        let entry = serde_json::from_value::<crate::model_registry::ModelEntry>(entry.clone())
+            .map_err(|error| {
+                Error::invalid_params().data(format!("invalid modelEntry: {error}"))
+            })?;
+        entry
+            .node_id
+            .map(|node_id| {
+                if node_id == "local" {
+                    return Ok(node_id);
+                }
+                #[cfg(not(feature = "remote"))]
+                return Err(Error::invalid_params().data(serde_json::json!({
+                    "error": "a modelEntry.node_id other than local requires the remote feature",
+                })));
+                #[cfg(feature = "remote")]
+                crate::agent::remote::NodeId::parse(&node_id)
+                    .map(|node| node.to_string())
+                    .map_err(|e| {
+                        Error::invalid_params().data(serde_json::json!({
+                            "error": format!("invalid modelEntry.node_id '{}': {}", node_id, e),
+                        }))
+                    })
+            })
+            .transpose()
     }
 
     pub(super) async fn handle_set_session_model(
@@ -358,10 +366,47 @@ mod tests {
     use crate::acp::protocol::SetSessionConfigOptionRequest;
 
     /// A well-formed libp2p peer id.
+    #[cfg(feature = "remote")]
     const NODE: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+    #[cfg(not(feature = "remote"))]
+    const NODE: &str = "local";
 
     fn request(config_id: &str, value: &str) -> SetSessionConfigOptionRequest {
         SetSessionConfigOptionRequest::new("session", config_id.to_string(), value)
+    }
+
+    #[tokio::test]
+    async fn omitted_node_selects_the_acp_server() {
+        let (config, dir) = crate::agent::remote::tests::test_agent_config().await;
+        let handle = LocalAgentHandle::from_config(config);
+        let cwd = dir.path().to_path_buf();
+        let session = handle
+            .new_session(NewSessionRequest::new(cwd.clone()))
+            .await
+            .unwrap();
+        let model = "mock/model@variant";
+        handle
+            .handle_set_session_config_option(SetSessionConfigOptionRequest::new(
+                session.session_id.clone(),
+                "model",
+                model,
+            ))
+            .await
+            .unwrap();
+
+        let resumed = handle
+            .handle_resume_session(ResumeSessionRequest::new(session.session_id, cwd))
+            .await
+            .unwrap();
+        let json = serde_json::to_value(resumed).unwrap();
+        let option = json["configOptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["id"] == "model")
+            .unwrap();
+        assert_eq!(option["currentValue"], model);
+        assert_eq!(option["_meta"]["querymt"]["modelEntry"]["node_id"], "local");
     }
 
     #[test]

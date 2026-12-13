@@ -441,9 +441,9 @@ async fn remote_delegate_controls_reach_owner_and_preserve_revision_errors() {
         .iter()
         .find(|role| role["agent_id"] == "coder")
         .unwrap();
-    assert!(
-        coder["model"]["node_id"].is_null(),
-        "B-local model persists owner-local, not A-local"
+    assert_eq!(
+        coder["model"]["node_id"], node_id,
+        "an explicit owner node is a physical pin"
     );
     async fn get_error(
         handle: &LocalAgentHandle,

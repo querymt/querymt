@@ -14,6 +14,225 @@ const SET_QUOTA: &str = "querymt/mesh/setPeerQuota";
 const RESET_QUOTA: &str = "querymt/mesh/resetPeerQuota";
 const CHANGED: &str = "querymt/mesh/peerAccessChanged";
 const ACCOUNT_USAGE: &str = "querymt/mesh/providerAccountUsage";
+const STATUS: &str = "querymt/mesh/status";
+
+pub(crate) fn advertises(caps: &Value, list: &str, name: &str) -> bool {
+    caps[list]
+        .as_array()
+        .is_some_and(|entries| entries.iter().any(|entry| entry == name))
+}
+
+/// The same capability response serves read-only discovery and strict writes.
+pub(crate) async fn routing_capabilities(
+    client: &AcpClient,
+    strict_methods: Option<&[&str]>,
+) -> Result<Value, CliError> {
+    client.initialize().await.map_err(CliError::from_request)?;
+    let caps = match client.extension("querymt/capabilities", json!({})).await {
+        Ok(reply) => extension_payload(&reply),
+        Err(err) => match CliError::from_request(err) {
+            CliError::Unsupported { .. } if strict_methods.is_none() => Value::Null,
+            err => return Err(err),
+        },
+    };
+    if let Some(methods) = strict_methods {
+        if caps["strict_model_routing_version"].as_u64() != Some(1) {
+            return Err(CliError::unsupported(
+                "server does not advertise strict model routing v1",
+            ));
+        }
+        if let Some(method) = methods
+            .iter()
+            .find(|method| !advertises(&caps, "methods", method))
+        {
+            return Err(CliError::unsupported(format!(
+                "server does not advertise {method}"
+            )));
+        }
+    }
+    Ok(caps)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ModelNode {
+    Local,
+    Peer(String),
+}
+
+impl ModelNode {
+    pub(crate) fn selector(&self) -> &str {
+        match self {
+            Self::Local => "local",
+            Self::Peer(id) => id,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ModelNodes {
+    server_id: Option<String>,
+    server_label: Option<String>,
+    peers: Vec<(String, String)>,
+    discovered: bool,
+    owner_relative_is_local: bool,
+}
+
+impl ModelNodes {
+    pub(crate) async fn discover(
+        client: &AcpClient,
+        caps: &Value,
+        selector: Option<&str>,
+    ) -> Result<Self, CliError> {
+        let explicit_peer = selector.is_some_and(|node| node != "local");
+        let mut result = Self {
+            // Strict servers qualify remote owners before returning config options.
+            owner_relative_is_local: caps["strict_model_routing_version"].as_u64() == Some(1)
+                || caps["features"]["remote_sessions"].as_bool() == Some(false),
+            ..Self::default()
+        };
+        if advertises(caps, "methods", STATUS) {
+            match client.extension(STATUS, json!({})).await {
+                Ok(reply) => {
+                    let status = extension_payload(&reply);
+                    result.server_id = node_field(&status, "peer_id").map(str::to_owned);
+                    result.server_label = node_field(&status, "hostname").map(str::to_owned);
+                }
+                Err(err) if explicit_peer => return Err(CliError::from_request(err)),
+                Err(_) => {}
+            }
+        }
+        if advertises(caps, "methods", NODES) {
+            match client.extension(NODES, json!({})).await {
+                Ok(reply) => {
+                    let payload = extension_payload(&reply);
+                    if let Some(peers) = payload["nodes"].as_array() {
+                        result.discovered = true;
+                        result.peers = peers
+                            .iter()
+                            .filter_map(|peer| {
+                                let id = node_field(peer, "id")?;
+                                let label = node_field(peer, "label").unwrap_or(id);
+                                Some((id.to_owned(), label.to_owned()))
+                            })
+                            .collect();
+                        result.peers.sort_unstable();
+                        result.peers.dedup();
+                    } else if explicit_peer {
+                        return Err(CliError::rpc("invalid mesh node discovery response"));
+                    }
+                }
+                Err(err) if explicit_peer => return Err(CliError::from_request(err)),
+                Err(_) => {}
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn resolve(&self, selector: &str) -> Result<ModelNode, CliError> {
+        if selector == "local" || self.server_id.as_deref() == Some(selector) {
+            return Ok(ModelNode::Local);
+        }
+        if !self.discovered {
+            return Err(CliError::unsupported(
+                "server does not advertise mesh node discovery",
+            ));
+        }
+        if self.peers.iter().any(|(id, _)| id == selector) {
+            return Ok(ModelNode::Peer(selector.into()));
+        }
+        let mut matches: Vec<_> = self
+            .peers
+            .iter()
+            .filter_map(|(id, label)| (label == selector).then_some(id.as_str()))
+            .collect();
+        if let Some(id) = self.server_id.as_deref()
+            && self.server_label.as_deref() == Some(selector)
+        {
+            matches.push(id);
+        }
+        matches.sort_unstable();
+        matches.dedup();
+        match matches.as_slice() {
+            [id] if Some(*id) == self.server_id.as_deref() => Ok(ModelNode::Local),
+            [id] => Ok(ModelNode::Peer((*id).into())),
+            [] => Err(CliError::Usage(format!(
+                "unknown node {selector:?}; run qmacp mesh nodes"
+            ))),
+            ids => Err(CliError::Usage(format!(
+                "ambiguous node {selector:?}: {}",
+                ids.join(", ")
+            ))),
+        }
+    }
+
+    pub(crate) fn observed_node(&self, model_option: &Value) -> Option<ModelNode> {
+        match model_option.pointer("/_meta/querymt/modelEntry/node_id")? {
+            Value::Null if self.owner_relative_is_local => Some(ModelNode::Local),
+            Value::String(node) if node == "local" => {
+                self.owner_relative_is_local.then_some(ModelNode::Local)
+            }
+            Value::String(node) if self.server_id.as_deref() == Some(node) => {
+                Some(ModelNode::Local)
+            }
+            Value::String(node) if !node.is_empty() => Some(ModelNode::Peer(node.clone())),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn node_json(&self, node: &ModelNode) -> Value {
+        match node {
+            ModelNode::Local => json!({"id": self.server_id, "label": "local", "local": true}),
+            ModelNode::Peer(id) => {
+                let label = self
+                    .peers
+                    .iter()
+                    .find(|(peer, _)| peer == id)
+                    .map_or(id.as_str(), |(_, label)| label);
+                json!({"id": id, "label": label, "local": false})
+            }
+        }
+    }
+
+    pub(crate) fn inventory_node(&self, entry: &Value) -> ModelNode {
+        match node_field(entry, "node_id") {
+            None | Some("local") => ModelNode::Local,
+            Some(id) if self.server_id.as_deref() == Some(id) => ModelNode::Local,
+            Some(id) => ModelNode::Peer(id.into()),
+        }
+    }
+
+    pub(crate) fn normalize_inventory(&self, payload: &mut Value) {
+        let Some(models) = payload.get_mut("models").and_then(Value::as_array_mut) else {
+            return;
+        };
+        for entry in models.iter_mut().filter(|entry| entry.is_object()) {
+            match self.inventory_node(entry) {
+                ModelNode::Local => {
+                    entry["node_id"] = json!(self.server_id);
+                    entry["node_label"] = json!("local");
+                    entry["local"] = json!(true);
+                }
+                ModelNode::Peer(id) => {
+                    let label = self
+                        .peers
+                        .iter()
+                        .find_map(|(peer, label)| {
+                            (peer == &id && label != &id).then_some(label.as_str())
+                        })
+                        .or_else(|| node_field(entry, "node_label"))
+                        .unwrap_or(&id);
+                    entry["node_label"] = json!(label);
+                    entry["node_id"] = json!(id);
+                    entry["local"] = json!(false);
+                }
+            }
+        }
+    }
+}
+
+fn node_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value[key].as_str().filter(|node| !node.is_empty())
+}
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum MeshCommand {

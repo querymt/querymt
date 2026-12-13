@@ -3615,6 +3615,51 @@ mod tests {
         fixture.clean_up().await;
     }
 
+    #[tokio::test]
+    async fn forwarded_writes_preserve_the_selected_physical_node() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
+        let model = owner_model_id(&fixture).await;
+        let viewer = fixture.viewer.local_mesh_node_id().unwrap();
+        let peer = libp2p::PeerId::random().to_string();
+        for (selector, expected) in [(peer.as_str(), &peer), ("local", &viewer)] {
+            let (provider, name) = model.split_once('/').unwrap();
+            let req =
+                config_request(&fixture, "model", &model).meta(serde_json::Map::from_iter([(
+                    "querymt".into(),
+                    serde_json::json!({"modelEntry": {
+                        "id": model, "label": name, "source": "preset", "provider": provider,
+                        "model": name, "node_id": selector,
+                    }}),
+                )]));
+            SendAgent::set_session_config_option(&*fixture.viewer, req)
+                .await
+                .unwrap();
+            let state = fixture
+                .actor
+                .ask(crate::agent::messages::GetSessionControl)
+                .await
+                .unwrap();
+            assert_eq!(
+                state.effective_model.provider_node_id.as_ref(),
+                Some(expected)
+            );
+            let load = serde_json::to_value(load_response(&fixture).await).unwrap();
+            let model_option = load["configOptions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|option| option["id"] == "model")
+                .unwrap();
+            assert_eq!(
+                model_option["_meta"]["querymt"]["modelEntry"]["node_id"],
+                *expected
+            );
+        }
+        fixture.clean_up().await;
+    }
+
     /// `session/set_model` shares the connecting path.
     #[tokio::test]
     async fn model_selection_through_session_set_model_on_an_unattached_session() {

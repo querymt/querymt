@@ -172,13 +172,22 @@ Reads do not set models, replay client preferences, or create session actors.
 ```
 
 The response includes `version`, `session_id`, `agent_id`, confirmed `model`,
-`reasoning_effort`, `revision`, and `durable`. Every write must include `model_id`;
-omitting it is `InvalidParams`. Omit `node_id` (or use `null`) for a local model.
-Reset the model with an explicit `model_id: null` and no node. The optional
-`reasoning_effort` field preserves the existing setting when omitted, clears it back
-to parent-session inheritance when null, and accepts `auto`, `low`, `medium`, `high`,
-or `max`. Snake-case request fields also accept their camelCase aliases. An empty
-node string is rejected rather than silently selecting local execution.
+`reasoning_effort`, `revision`, and `durable`. On servers advertising
+`strict_model_routing_version: 1` in `querymt/capabilities`, use `node_id: "local"`
+to pin the connected ACP server or use an explicit peer ID. An explicit owner
+ID pins that node too. An omitted or null node on a model override inherits
+profile routing; it is not an explicit local pin. These options choose where
+inference runs, not where the delegate itself executes.
+
+For an effort-only update, omit both `model_id` and `node_id`, send `reasoning_effort`,
+and supply the durable `expected_revision`. The server preserves the stored model
+and node without checking the catalog, even if the pinned route is unavailable.
+Omitting `model_id` otherwise is invalid. The optional `reasoning_effort` field
+preserves effort when omitted, restores parent-session inheritance when null, and
+accepts `auto`, `low`, `medium`, `high`, or `max`. `auto` is explicit, not inheritance.
+The qmacp `--reset` operation sends `model_id: null` and `reasoning_effort: null`
+without `node_id` to restore the profile model and parent effort without a pin.
+Snake-case fields also accept their camelCase aliases. Empty node strings are invalid.
 
 Use the revision from readback to avoid lost updates. A stale write fails without
 changing anything. The ACP error code is `-32020`, not `InvalidParams`
