@@ -28,7 +28,7 @@ Move plans and group files go under `openspec/changes/finish-gpui-restructure/pl
 
 ## 2. Close out `restructure-gpui-large-modules`
 
-- [ ] 2.1 Once the `restructure-gpui-large-modules` branch has merged into `main` as a merge commit, add its pure-move commits to `.git-blame-ignore-revs`, one hash per line, each with a comment naming its task (design D8). The candidates come from that change's `tasks.md`: the "pure move" commits of 4.2 to 4.10 (`33cff9959`, `87f7dad82`, `e9a620da0`, `50b828acf`, `f241bcb11`, `e8c75b8b4`, `5d42ae8d2`, `aebbe0ea1`, `145c0711a`), the test-file moves (`a95f7a561`, `a5ecd4e6d`, `3b561735c`, `cb5498a36`, `7848c12a8`, `e4bf5fded`) and the file splits (`82b047bd5`, `185c5c8ad`, `1a14c5467`, `4b30959d2`, `08de04a47`, `d855cd2c8`, `83d9857a5`). Include only commits that `git show --stat` confirms are moves, and leave out structural commits (5.x, the extractions). Verify that `git merge-base --is-ancestor <hash> main` succeeds for every listed hash and that `git blame --ignore-revs-file .git-blame-ignore-revs crates/querymt-gpui/src/store.rs` runs.
+- [ ] 2.1 Add the pure-move commits of `restructure-gpui-large-modules` to `.git-blame-ignore-revs`, one hash per line, each with a comment naming its task (design D8). Both changes sit on the branch `restructure-gpui-large-modules`, which merges into `dev` as a merge commit (no squash, no rebase), so the hashes are final once on that branch. The candidates come from that change's `tasks.md`: the "pure move" commits of 4.2 to 4.10 (`33cff9959`, `87f7dad82`, `e9a620da0`, `50b828acf`, `f241bcb11`, `e8c75b8b4`, `5d42ae8d2`, `aebbe0ea1`, `145c0711a`), the test-file moves (`a95f7a561`, `a5ecd4e6d`, `3b561735c`, `cb5498a36`, `7848c12a8`, `e4bf5fded`) and the file splits (`82b047bd5`, `185c5c8ad`, `1a14c5467`, `4b30959d2`, `08de04a47`, `d855cd2c8`, `83d9857a5`). Include only commits that `git show --stat` confirms are moves, and leave out structural commits (5.x, the extractions) and any commit that mostly changes the restructure tool. Verify that `git merge-base --is-ancestor <hash> HEAD` succeeds for every listed hash and that `git blame --ignore-revs-file .git-blame-ignore-revs crates/querymt-gpui/src/store.rs` runs. After the merge into `dev`, repeat the ancestor check against `origin/dev` (and later `main`); a hash that git cannot find is skipped silently.
 - [ ] 2.2 Archive `restructure-gpui-large-modules` (`openspec-archive-change`, after 1.1 and 2.1). Then repoint every citation of `openspec/changes/restructure-gpui-large-modules/` in `crates/querymt-gpui/knowledge/*.md`, `crates/querymt-gpui/src` module docs and `.qmt/knowledge.toml` to the archive directory. Verify that `rg -n 'changes/restructure-gpui-large-modules' crates/querymt-gpui .qmt` finds nothing, that `openspec list` no longer shows the change, and that the repository knowledge check exits 0.
 
 ## 3. `regroup`: field attributes and renames
@@ -135,11 +135,11 @@ Work was stopped here, on branch `restructure-gpui-large-modules` (one commit pe
   - The regroup tool is at `crates/querymt-gpui/tools/restructure/target/debug/gpui-restructure`. A regroup needs fresh host and wasm indexes of the current HEAD (`index` and `index --target wasm32-unknown-unknown`, about 5 minutes) and goes stale after every commit.
   - The plans are in `plans/`: `sessions-ui`, `settings-ui`, `agents-ui`, `mesh-ui`, `palette-ui`, `option-select`, `start-ui` and `session-pane-groups`.
   - New sub-state code goes in a child module (`<page>/state.rs`, `<page>/regions.rs`); a group that holds an `Entity` or `FocusHandle` cannot derive `Default`; in test modules do not `use super::*` (the gpui glob shadows `#[test]`).
-  - Next step: run 8.3, then wait for the merge of `restructure-gpui-large-modules` and do 2.1 and 2.2, then archive this change with `/openspec-archive-change`.
+  - Next step: 2.1 and 2.2 on the branch (it merges into `dev` as a merge commit), then archive this change.
 
 ## Workflow follow-up
 
-- Archive `finish-gpui-restructure` after review.
+- Archive `finish-gpui-restructure` as the last commit of the branch (done together with 2.2).
 - Promoting a sub-state to its own GPUI entity or `RenderOnce` component (design D3) is a
   separate, behaviour-bearing proposal if a sub-state turns out to be self-contained.
 - Optional ratchet: lower `too-many-lines-threshold` from 250 to 200 in

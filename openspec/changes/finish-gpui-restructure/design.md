@@ -53,7 +53,8 @@ The facts that shape the approach:
   `QmtApp::render_header` (258) and `QuickPanel::render_empty` (281) are over 250. By clippy's
   count they are 214 and 241, so they pass the lint.
 - The earlier change's move commits are on the branch `restructure-gpui-large-modules`,
-  which has not merged into `main`. `.git-blame-ignore-revs` exists but lists no hashes.
+  which also carries this change and merges into `dev`, not `main`. `.git-blame-ignore-revs`
+  exists but lists no hashes.
 
 ## Goals / Non-Goals
 
@@ -250,10 +251,13 @@ not just this lint.
 
 ### D8. Closing out the earlier change
 
-- **`.git-blame-ignore-revs`:** once `restructure-gpui-large-modules` has merged as a merge
-  commit, add its pure-move commits (the commits its `tasks.md` records as "pure move", plus
+- **`.git-blame-ignore-revs`:** both changes sit on one branch that merges into `dev` as a
+  merge commit (no squash, no rebase; a later `dev` to `main` merge must keep the commits
+  too). Add the pure-move commits of `restructure-gpui-large-modules` (the commits its `tasks.md` records as "pure move", plus
   the test-file moves of 6.1, 7.3 to 7.6 and 7.2's rig move). Before adding each hash, verify
-  it with `git merge-base --is-ancestor <hash> main`. Structural commits (5.x regroups,
+  it with `git merge-base --is-ancestor <hash> HEAD`, and again against `origin/dev` after
+  the merge (git skips an unknown hash silently, so a rewritten hash would stop working
+  unnoticed). Commits that mostly change the restructure tool are left out too. Structural commits (5.x regroups,
   extractions) are not listed: they change what a line says.
 - **Caller paths (earlier D4):** `crate::store::X` re-exports stay the supported path. One
   pass with `rust-analyzer ssr` moves callers onto the module path only for re-exports used
@@ -261,8 +265,8 @@ not just this lint.
   names (`AgentConfig`, `SessionSummary`, `Model`, …) keep their re-export, because a rewrite
   across the UI would churn every in-flight branch for no reader benefit. `gpui-restructure
   report` provides the per-re-export reader counts.
-- **Archive:** archive `restructure-gpui-large-modules` with `openspec-archive-change` after
-  D1 lands and its branch has merged. Then repoint `knowledge/README.md` (the
+- **Archive:** archive `restructure-gpui-large-modules` with `openspec-archive-change` on
+  the same branch after D1 lands. Then repoint `knowledge/README.md` (the
   `restructure-gpui-large-modules` bullet that cites
   `openspec/changes/restructure-gpui-large-modules/design.md`) and any other citation of
   that path to the archive directory.
