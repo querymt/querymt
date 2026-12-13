@@ -81,6 +81,12 @@
             '';
         });
 
+        # Darwin uses the SDK headers; libSystem has no separate dev output.
+        bindgenExtraClangArgs =
+          if pkgs.stdenv.hostPlatform.isLinux
+          then "-isystem ${pkgs.stdenv.cc.libc.dev}/include"
+          else null;
+
         commonInputs = with pkgs; [
           rustToolchain
           openssl
@@ -352,7 +358,7 @@
             ];
             buildInputs = commonInputs;
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-            BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
+            BINDGEN_EXTRA_CLANG_ARGS = bindgenExtraClangArgs;
             # The dashboard embeds QueryMT Desktop web, built above.
             QMT_UI_DIST = "${querymtGpuiWeb}";
             env.QMT_GIT_SHA = sourceRevision;
@@ -399,7 +405,7 @@
             ];
             buildInputs = commonInputs;
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-            BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
+            BINDGEN_EXTRA_CLANG_ARGS = bindgenExtraClangArgs;
             env.QMT_GIT_SHA = sourceRevision;
             # Use bundled AWS-LC, as qmtcode does, rather than requiring a system install.
             dontCargoUseSystemLibs = true;
