@@ -201,8 +201,17 @@ impl LocalAgentHandle {
     /// Live actor for a session, wherever it is registered: this handle or an
     /// already built profile runtime or delegate. `None` when no actor is
     /// materialized. Unlike [`Self::bound_session_handle`], never builds a
-    /// runtime or delegate.
-    pub async fn owned_session_ref(&self, session_id: &str) -> Option<Arc<dyn SessionEndpoint>> {
+    /// runtime or delegate. `pub` only under `test-support` (DEV-108).
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn owned_session_ref(&self, id: &str) -> Option<Arc<dyn SessionEndpoint>> {
+        self.live_session_ref(id).await
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) async fn owned_session_ref(&self, id: &str) -> Option<Arc<dyn SessionEndpoint>> {
+        self.live_session_ref(id).await
+    }
+
+    async fn live_session_ref(&self, session_id: &str) -> Option<Arc<dyn SessionEndpoint>> {
         let own = self.registry.lock().await.get(session_id).cloned();
         if own.is_some() {
             return own;

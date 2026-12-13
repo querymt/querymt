@@ -4184,6 +4184,13 @@ mod tests {
             root: Arc::downgrade(&fixture.delegate),
         });
         *progress.hold.lock() = Some(fixture.delegate.hold_session(&child_id, None));
+        assert!(
+            fixture
+                .delegate
+                .session_is_busy(&child_id)
+                .await
+                .expect("busy")
+        );
         drop(creating);
 
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -4276,6 +4283,13 @@ mod tests {
             root: Arc::downgrade(&fixture.delegate),
         });
         *progress.hold.lock() = Some(fixture.delegate.hold_session(&child_id, None));
+        assert!(
+            fixture
+                .delegate
+                .session_is_busy(&child_id)
+                .await
+                .expect("busy")
+        );
         drop(creating);
 
         tokio::time::timeout(Duration::from_secs(10), finalizer)
