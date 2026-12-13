@@ -46,7 +46,10 @@ read the store and hold open sessions.
    open conversation, wrapping a `SessionView` read model projected from
    `querymt_agent_session_core::SessionCore`. See [sessions.md](sessions.md).
 5. **UI** (`src/ui/*.rs`): `QmtApp` root view with pages, and `SessionPane`, the one
-   session surface reused by the main window and the quick panel. See [ui.md](ui.md).
+   session surface reused by the main window and the quick panel. `QmtApp` keeps the shell
+   and holds each page's state in a plain sub-state (`SessionsUi`, `SettingsUi`, `AgentsUi`,
+   `MeshUi`, `PaletteUi`, `StartUi`) that never takes `Context`; the table of groups, modules
+   and owned state is in [ui.md](ui.md), "QmtApp sub-states".
 6. **Quick panel** (`src/quick/`, native only): floating HUD chat summoned by a global
    shortcut, tray icon, single-instance socket, and `qmt://` invite links delivered to the
    running app (the Join dialog; see [agent-connection.md](agent-connection.md) for the flow).

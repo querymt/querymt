@@ -91,7 +91,7 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   Access and Tools as values with the same subtitle, its providers as lines with meters and a
   line per model limit. The save bar is pinned under the scrolling body (`save_bar`)), and
   `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
-  (`close_topmost` order: Join, Invite, the mesh confirmations (`close_mesh_confirm`: restart
+  (`close_topmost` order: Join, Invite, the mesh confirmations (`MeshUi::close_confirm`: restart
   and `MeshAction`), then on the Mesh page the models dialog, quota editor and machine dialog
   (`SharingPage::close_editor`)); closing a machine dialog keeps unsaved drafts and returns focus to its row.
   The palette has `Join mesh…` (any page) and `Invite machine…` (mesh on only).
@@ -99,6 +99,45 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   `QmtApp::show_session_for_test` and `show_page_for_test` (opens a `Page` the way the
   sidebar does, through `go`), and `findable`, which makes the sidebar's Mesh entry
   findable by its element id (`Mesh`) in test builds and is a no-op otherwise.
+
+### QmtApp sub-states
+
+`QmtApp` keeps the shell (the store, `page`, `nav`, `smooth_scroll`, `app_focus` and
+`preview_focus`, the shared `pane`, `inbox_cards` and `model_picker`, `preview`, `fork`,
+`worktree`, `confirm_undo`, `copied`, the header-press flags, `last_escape`, `dismissed`,
+`_subs`) and the page structs that existed before (`AutomationPage`, `DelegateDialog`,
+`SetupState`, `WorkspacesPage`, `TextUi`, `LogView`, `SideUi`). The state of every other
+page or popover is a plain struct held by value, in the module of its page (design D3 and
+D4 of `finish-gpui-restructure`):
+
+| Group (`QmtApp` field) | Module | Owns |
+|---|---|---|
+| `SessionsUi` (`sessions`) | `ui/sessions/state.rs` | search input, filters, open groups, the virtual list, group limits, child rows, the delete confirmation |
+| `SettingsUi` (`settings`) | `ui/settings/state.rs` | open tab, menus and disclosures, provider key editor, profile templates, the quick-panel shortcut recorder (native) |
+| `AgentsUi` (`agents`) | `ui/agents/state.rs` | the add/edit dialog (`AgentDialog`) and its three inputs, the open details sheet, the delete confirmation |
+| `MeshUi` (`mesh`) | `ui/mesh/state.rs` | Invite and Join dialogs (`invite_*`, `join_input`), connection details, `SharingPage`, the restart confirmation (native) and `MeshAction` |
+| `PaletteUi` (`palette_ui`) | `ui/keys/palette.rs` | the command list state, open flag, mode, row to highlight, the targets last drawn |
+| `StartUi` (`start`) | `ui/start/state.rs` | workspace and prompt fields, options panel flag, attachments, launch progress and task, a pending open, the workspace field |
+| `OptionSelect` (`start.select`) | `ui/profile_select.rs` | the open Profile or Target select, its search, cursor, scroll and menu bounds |
+
+Rules:
+
+- A sub-state never takes `Context`. Its methods take `&self` or `&mut self` and return
+  values (`has_overlay`, `close_overlays`, `step_cursor`); the `QmtApp` method calls it,
+  then does the side effects (`cx.notify()`, store updates, focus). A constructor that
+  creates handles takes `&mut Window` and `&mut App` (`SessionsUi::new`,
+  `StartUi::new`); the subscriptions stay in `QmtApp::new`, which only composes the
+  groups.
+- `QmtApp::overlay_open` is the shell checks plus the `has_overlay()` of each group. Escape
+  (`close_topmost`) keeps its own order, interleaved with the shell's dialogs, so a group
+  offers the closing steps it has (`close_menus`, `close_confirm`) and not one combined call.
+- New state of a page goes into its group, not onto `QmtApp`. Logic that touches no
+  handle gets a plain `#[test]`; logic with an input or a focus handle uses
+  `#[gpui_kit::test]` with a `TestAppContext` (a group builds from its handles in a
+  private `with_*` constructor for that). In a test module import names explicitly: the
+  gpui glob brings a `test` macro that shadows `#[test]`.
+- The regroup is done with `gpui-restructure regroup` and a plan in
+  `openspec/changes/finish-gpui-restructure/plans/` (see [development.md](development.md)).
 
 ## SessionPane: one session surface, two densities
 
@@ -716,12 +755,12 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   "Resolved". A row whose session is running (`SessionSummary::running`) ends its first line
   with the sidebar's spinner (`PaletteEntry::busy`, keyed by session id). With an empty search `sync_session_highlight` (on opening and on every query
   change) puts the highlight on the second row when the first is the session the main
-  window shows and there is another, else on the first; it sets `palette_highlight`, which
+  window shows and there is another, else on the first; it sets `palette_ui.highlight`, which
   the next `render_palette` applies after the frame, as the theme list's is. Any other
-  scope or a non-empty search clears a `palette_highlight` not drawn yet, so a highlight
+  scope or a non-empty search clears a `palette_ui.highlight` not drawn yet, so a highlight
   meant for the empty session scope never lands on another scope's rows. Rows are built
   and filtered once per frame in `render_palette` (`scoped_groups`) and their targets kept in
-  `palette_rows`, which Tab (`highlighted_target`), Enter and the theme preview read. The
+  `palette_ui.rows`, which Tab (`highlighted_target`), Enter and the theme preview read. The
   footer shows one line, the first that applies: the Enter/Tab hint (`palette-key-hint`, an
   available command with optional input highlighted), the scope's empty-state line
   (`palette-empty`, `empty_line`), the prefix line in the session scope with an empty search
@@ -821,7 +860,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 
 | File | Purpose |
 |------|---------|
-| `../src/ui/mod.rs` | `QmtApp` root view, `Page`, modals, palette state, `open_main_window`; test-only hooks for the film harness (`show_page_for_test`, the findable Mesh entry). |
+| `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window`; test-only hooks for the film harness (`show_page_for_test`, the findable Mesh entry). |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
@@ -843,6 +882,12 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots. |
+| `../src/ui/sessions/state.rs` | `SessionsUi`: the Sessions page state (search, filters, groups, list, delete confirmation); `sessions/regions.rs` is `render_sessions` by region. |
+| `../src/ui/settings/state.rs` | `SettingsUi`: the Settings page state; `settings/providers.rs` is the Providers section by card and region. |
+| `../src/ui/agents/state.rs` | `AgentsUi` and `AgentDialog`; `agents/row.rs` is one agent row, `agents/details.rs` the details sheet, and `agents.rs` the page and the modal overlays. |
+| `../src/ui/mesh/state.rs` | `MeshUi`: the Mesh page and dialogs state (`confirm_open`, `close_confirm`, `has_overlay`). |
+| `../src/ui/mesh_join/cards.rs` | The Join dialog's card per stage (`JoinView`, restart question, steps, form with preview). |
+| `../src/ui/start/state.rs` | `StartUi`: the Start page state, with the nested `OptionSelect`; `start/regions.rs` is `render_start` by region (`StartView`). |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button; a permission's command summary fill (`summary_fill`). |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options), what its card's Copy puts on the clipboard. |
@@ -858,7 +903,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mesh_sharing/quota.rs` | The limit lines, the limit editor and the saved limits that do not apply now. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
 | `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, and the sidebar-session shortcuts. |
-| `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
+| `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteUi` (its state), `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |

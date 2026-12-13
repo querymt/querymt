@@ -33,7 +33,7 @@
     },
     "row:crates/querymt-gpui/src/ui/connectors.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/connectors.rs": "sha256-v1:f7a5a80c050142d6c136a54fb2d35cfb46225a26262d0e775078ba44fcebbd50"
+        "crates/querymt-gpui/src/ui/connectors.rs": "sha256-v1:3302ee5d29e848fde98d767d91fc60ae527a4ffaab7cca7b3717217124f6650b"
       },
       "text": "sha256-v1:d91f8a2fe32b5b875ac5660f99e07a264ed3938dc13dc792588d96fb4bbaa2d3"
     },
