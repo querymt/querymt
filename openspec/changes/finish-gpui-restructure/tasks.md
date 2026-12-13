@@ -112,15 +112,15 @@ Each regroup is one structural commit. Write the group in `plans/qmt-app-groups.
   - Run: rg too_many_lines crates/querymt-gpui/src --type rust: only source_budget_tests.rs (the D7 guard, its doc and its two tests); cargo cl-gpui clean on host; wasm: cargo clippy -p querymt-gpui --target wasm32-unknown-unknown -- -D warnings clean, but the --all-targets form from the task cannot build here because gpui-pre's test-support feature pulls proptest -> rusty-fork -> wait-timeout, which does not compile for wasm32 (a dependency, not querymt-gpui), so the wasm clippy covers the shipped bin only; QmtApp now has 33 fields (was 89): the D4 shell and page structs plus the six groups sessions, settings, agents, mesh, palette_ui and start (start.select nested); SessionPane has 16 fields (was 38): store, density, glass, palette, composer, session, back, transcript, items, chrome, smooth_scroll, dismissed, cards, reserved_w and the two subscriptions
 - [x] 8.2 Run the full gate on the final tree (both checks, `cargo t-gpui --no-fail-fast`, fmt, `cargo cl-gpui`), and run the release web build `bash crates/querymt-gpui/web/build.sh --release` to confirm `crates/querymt-gpui/dist/querymt_gpui_bg.wasm` is produced. `cargo tree -i querymt-gpui` (run in `crates/querymt-gpui`) shows no Cargo dependents. `querymt-agent` embeds the wasm build only through `QMT_UI_DIST`, which the `test-gpui.yml` dashboard-embed job covers.
   - Run: full gate on the final tree: cargo check host and wasm32 clean, cargo t-gpui --no-fail-fast 1756 passed 9 skipped, cargo fmt check ok, cargo cl-gpui clean; bash crates/querymt-gpui/web/build.sh --release exits 0 and writes crates/querymt-gpui/dist/querymt_gpui_bg.wasm (20,300,768 bytes); cargo tree -i querymt-gpui (in crates/querymt-gpui) prints only querymt-gpui, no dependents
-- [ ] 8.3 Verify that `openspec validate finish-gpui-restructure --strict` passes.
+- [x] 8.3 Verify that `openspec validate finish-gpui-restructure --strict` passes.
+  - Run: openspec validate finish-gpui-restructure --strict: valid
 
-## Progress (stopped after 8.2)
+## Progress (stopped after 8.3)
 
-Work was stopped here at the user's request, on branch `restructure-gpui-large-modules` (one commit per task, gate green at each).
+Work was stopped here, on branch `restructure-gpui-large-modules` (one commit per task, gate green at each).
 
-- **Done (32 of 35):** 1.1, 1.2, 3.1 to 3.3, 4.1 to 4.5, 5.1 to 5.14, 6.1 to 6.4, 7.1, 7.2, 8.1, 8.2.
+- **Done (33 of 35):** 1.1, 1.2, 3.1 to 3.3, 4.1 to 4.5, 5.1 to 5.14, 6.1 to 6.4, 7.1, 7.2, 8.1, 8.2, 8.3.
 - **Not done:**
-  - 8.3 (`openspec validate finish-gpui-restructure --strict`) was not run as a task. It is a one-line check.
   - 2.1 and 2.2 are **blocked**: they need `restructure-gpui-large-modules` merged into `main` as a merge commit, and it has not merged. 2.2 also needs 2.1. The pure-move hashes in 2.1 can only be verified with `git merge-base --is-ancestor <hash> main` after that merge.
 - **State of the tree:** no `#[expect(clippy::too_many_lines)]` is left (8.1); the D7 guard in `src/source_budget_tests.rs` fails on any new one; `QmtApp` has 33 fields (was 89) and `SessionPane` 16 (was 38); `cargo t-gpui` 1756 passed, `cargo cl-gpui` clean, release web build produced; the repository knowledge check exits 0 (it needs a new `acknowledge --whole-document --apply` for a note whenever a source it cites changes).
 - **Deviations from the task text** (each is also recorded under its task):
