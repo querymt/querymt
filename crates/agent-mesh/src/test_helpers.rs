@@ -203,24 +203,6 @@ pub mod fixtures {
         (config, temp_dir)
     }
 
-    /// The members `[[remote_agents]]` make, as the composition root wraps the
-    /// data of `remote_members_from_config` (`api/agent.rs` of `querymt-agent`).
-    pub fn remote_members_from_config(
-        remotes: &[querymt_agent_runtime::config::RemoteAgentConfig],
-        peers: &[querymt_agent_runtime::config::MeshPeerConfig],
-    ) -> anyhow::Result<Vec<querymt_agent_runtime::delegation::roster::Member>> {
-        use querymt_agent_core::delegation::roster::MemberOrigin;
-        use querymt_agent_runtime::delegation::roster::{Member, MemberAgent};
-        Ok(
-            crate::remote_setup::remote_members_from_config(remotes, peers)?
-                .into_iter()
-                .map(|(info, remote)| {
-                    Member::built(info, MemberOrigin::Config, MemberAgent::Remote(remote))
-                })
-                .collect(),
-        )
-    }
-
     pub fn random_node_id() -> String {
         NodeId::from_peer_id(
             libp2p::identity::Keypair::generate_ed25519()

@@ -11,13 +11,12 @@ use querymt_agent_runtime::agent::delegation_loop_fixtures::{
 use querymt_agent_runtime::control::delegation_notifications::DelegationStage;
 use querymt_agent_runtime::test_utils::delegation::{DelegateBehavior, TestHarness};
 
-use crate::handle::remote_mesh::RemoteMeshExt as _;
+use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 
 /// Records a delegation to "agent" under the stored authority of a peer
 /// with a restricted grant and waits for its end: `Ok` with the result of the
 /// delegation, `Err` with the error it failed with.
 async fn peer_delegation(harness: &TestHarness) -> Result<Option<String>, String> {
-    use crate::peer_turn::PeerTurn;
     use querymt_agent_runtime::agent::session_actor::TurnAuthority;
     use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
     use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig, NodeId};
@@ -51,7 +50,9 @@ async fn peer_delegation(harness: &TestHarness) -> Result<Option<String>, String
         auto_fallback: false,
         access: Default::default(),
     };
-    let mesh = crate::bootstrap_mesh_runtime(&config, store).await.unwrap();
+    let mesh = querymt_agent_mesh::bootstrap_mesh_runtime(&config, store)
+        .await
+        .unwrap();
     let mesh = mesh.as_mesh_handle();
     harness.delegator.set_mesh(mesh.clone());
     let store = mesh.quota_store();
@@ -59,7 +60,7 @@ async fn peer_delegation(harness: &TestHarness) -> Result<Option<String>, String
         host: NodeId::from_peer_id(*mesh.peer_id()),
         peer: NodeId::from_peer_id(libp2p::PeerId::random()),
     };
-    let granted = store
+    store
         .replace_grant(
             &key,
             uuid::Uuid::nil(),
@@ -75,7 +76,15 @@ async fn peer_delegation(harness: &TestHarness) -> Result<Option<String>, String
         )
         .await
         .unwrap();
-    let authority = TurnAuthority::External(PeerTurn::test_peer(key, granted.grant, store.clone()));
+    let principal = harness
+        .config
+        .provider
+        .provider_route()
+        .expect("the mesh provider route is installed")
+        .stored_principal(&key.host.to_string(), &key.peer.to_string())
+        .await
+        .unwrap();
+    let authority = TurnAuthority::External(principal);
     let parent = harness.parent_session_id();
     let delegation = harness
         .record_shared_delegation("agent", "Report completion without files", &authority)
@@ -177,8 +186,8 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
             use kameo::actor::Spawn;
             use querymt_agent_runtime::send_agent::SendAgent;
             use querymt_agent_runtime::session::backend::StorageBackend;
-            let mesh = crate::test_helpers::fixtures::get_test_mesh().await;
-            let owner = crate::extension::handle_with_mesh(config.clone());
+            let mesh = querymt_agent_mesh::test_helpers::fixtures::get_test_mesh().await;
+            let owner = querymt_agent_mesh::extension::handle_with_mesh(config.clone());
             owner.set_mesh(mesh.clone());
             owner
                 .load_session(querymt_agent_core::protocol::LoadSessionRequest::new(
@@ -200,8 +209,8 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                 expected.delegation_activity[0].stage,
                 Some(DelegationStage::Verifying)
             );
-            let manager = crate::RemoteNodeManager::spawn(
-                crate::RemoteNodeManager::new(
+            let manager = querymt_agent_mesh::RemoteNodeManager::spawn(
+                querymt_agent_mesh::RemoteNodeManager::new(
                     config.clone(),
                     owner.registry.clone(),
                     std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
@@ -212,17 +221,19 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                 )
                 .with_node_name("verifier-owner".to_string()),
             );
-            crate::test_helpers::fixtures::route_node_manager(mesh, &manager);
+            querymt_agent_mesh::test_helpers::fixtures::route_node_manager(mesh, &manager);
             mesh.register_actor(
                 manager.clone(),
-                crate::scope::scoped_node_manager_for_peer(
-                    &crate::scope::MeshScopeId::lan_default(),
+                querymt_agent_mesh::scope::scoped_node_manager_for_peer(
+                    &querymt_agent_mesh::scope::MeshScopeId::lan_default(),
                     mesh.peer_id(),
                 ),
             )
             .await;
             let mut viewer = querymt_agent_runtime::test_utils::TestAgent::new().await;
-            viewer.handle = Arc::new(crate::extension::handle_with_mesh(viewer.config.clone()));
+            viewer.handle = Arc::new(querymt_agent_mesh::extension::handle_with_mesh(
+                viewer.config.clone(),
+            ));
             viewer.handle.set_mesh(mesh.clone());
             let node = mesh.peer_id().to_string();
             viewer

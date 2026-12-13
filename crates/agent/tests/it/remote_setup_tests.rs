@@ -1,12 +1,9 @@
-#![cfg(test)]
-
-use super::remote_setup::spawn_and_register_local_mesh_actors_with_name;
-use crate::handle::remote_mesh::RemoteMeshExt as _;
-use crate::test_helpers::fixtures::{
-    NodeManagerFixture, get_test_mesh, remote_members_from_config,
-};
-use crate::{MeshRuntimeHandle, MeshScopeId, NodeId};
+use crate::remote_members::remote_members_from_config;
 use querymt::LLMParams;
+use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
+use querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors_with_name;
+use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
+use querymt_agent_mesh::{MeshRuntimeHandle, MeshScopeId, NodeId};
 use querymt_agent_runtime::agent::LocalAgentHandle;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
@@ -47,7 +44,7 @@ async fn mesh_publication_triggers_local_only_model_refresh() {
         )
         .build(),
     );
-    let handle = crate::extension::handle_with_mesh(config);
+    let handle = querymt_agent_mesh::extension::handle_with_mesh(config);
     let mesh = get_test_mesh().await;
     handle.set_mesh(mesh.clone());
 
@@ -149,19 +146,22 @@ async fn configured_peer_address_routes_to_owner_and_creates_delegation_session(
     runtime
         .register_actor(
             owner.actor_ref.clone(),
-            crate::scope::scoped_node_manager_for_peer(&scope, &owner_node_id),
+            querymt_agent_mesh::scope::scoped_node_manager_for_peer(&scope, &owner_node_id),
         )
         .await;
     runtime
         .register_actor(
             decoy.actor_ref.clone(),
-            crate::scope::scoped_node_manager_for_peer(&scope, &decoy_node_id),
+            querymt_agent_mesh::scope::scoped_node_manager_for_peer(&scope, &decoy_node_id),
         )
         .await;
     runtime
         .register_actor(
             wrong_scope.actor_ref.clone(),
-            crate::scope::scoped_node_manager_for_peer(&unrelated_scope, &owner_node_id),
+            querymt_agent_mesh::scope::scoped_node_manager_for_peer(
+                &unrelated_scope,
+                &owner_node_id,
+            ),
         )
         .await;
 
@@ -175,7 +175,7 @@ async fn configured_peer_address_routes_to_owner_and_creates_delegation_session(
         let actor = fixture.actor_ref.clone();
         async move {
             actor
-                .ask(crate::ListRemoteSessions {
+                .ask(querymt_agent_mesh::ListRemoteSessions {
                     offset: None,
                     limit: None,
                 })
@@ -217,7 +217,10 @@ async fn peer_node_resolver_precedes_configured_address_fallback() {
     MeshRuntimeHandle::from(mesh.clone())
         .register_actor(
             owner.actor_ref.clone(),
-            crate::scope::scoped_node_manager_for_peer(&scope, &resolved_node_id.to_string()),
+            querymt_agent_mesh::scope::scoped_node_manager_for_peer(
+                &scope,
+                &resolved_node_id.to_string(),
+            ),
         )
         .await;
 
@@ -243,7 +246,7 @@ async fn peer_node_resolver_precedes_configured_address_fallback() {
     assert!(
         owner
             .actor_ref
-            .ask(crate::ListRemoteSessions {
+            .ask(querymt_agent_mesh::ListRemoteSessions {
                 offset: None,
                 limit: None,
             })
@@ -257,7 +260,7 @@ async fn peer_node_resolver_precedes_configured_address_fallback() {
 }
 
 /// A root runtime on `mesh` that delegations are opened from.
-async fn root_handle(mesh: &crate::MeshHandle) -> Arc<LocalAgentHandle> {
+async fn root_handle(mesh: &querymt_agent_mesh::MeshHandle) -> Arc<LocalAgentHandle> {
     let (plugins, _dir) =
         querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
     std::mem::forget(_dir);
@@ -274,7 +277,7 @@ async fn root_handle(mesh: &crate::MeshHandle) -> Arc<LocalAgentHandle> {
         )
         .build(),
     );
-    let handle = Arc::new(crate::extension::handle_with_mesh(config));
+    let handle = Arc::new(querymt_agent_mesh::extension::handle_with_mesh(config));
     handle.set_mesh(mesh.clone());
     handle
 }

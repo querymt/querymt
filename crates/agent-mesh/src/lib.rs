@@ -80,9 +80,6 @@ mod provider_host_tests;
 mod mesh_provider_tests;
 
 #[cfg(test)]
-mod remote_setup_tests;
-
-#[cfg(test)]
 mod event_relay_mesh_tests;
 
 #[cfg(test)]
@@ -107,19 +104,10 @@ mod tool_calls_mesh_tests;
 mod error_mesh_tests;
 
 #[cfg(test)]
-mod delegation_mesh_tests;
-
-#[cfg(test)]
-mod root_mesh_tests;
-
-#[cfg(test)]
 mod handle_mesh_tests;
 
 #[cfg(test)]
 mod capabilities_mesh_tests;
-
-#[cfg(test)]
-mod delegation_loop_mesh_tests;
 
 #[cfg(test)]
 mod mcp_resume_mesh_tests;

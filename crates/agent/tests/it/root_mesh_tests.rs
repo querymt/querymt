@@ -27,7 +27,7 @@ async fn root_with_members_and_storage(
     Arc<querymt_agent_runtime::session::sqlite_storage::SqliteStorage>,
 ) {
     root_over_with_extensions(
-        crate::extension::factories(),
+        querymt_agent_mesh::extension::factories(),
         MockLlmProvider::new(),
         tools,
         protocol_plans,
@@ -37,12 +37,13 @@ async fn root_with_members_and_storage(
     .await
 }
 
-use crate::handle::remote_mesh::RemoteMeshExt as _;
-use crate::scope::{MeshScopeId, scoped_node_manager_for_peer};
-use crate::test_helpers::fixtures::remote_members_from_config;
-use crate::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
-use crate::{MeshRuntimeHandle, NodeId};
+use crate::remote_members::remote_members_from_config;
 use querymt_agent_core::delegation::roster::{MemberLocation, MemberOrigin};
+use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
+use querymt_agent_mesh::scope::{MeshScopeId, scoped_node_manager_for_peer};
+use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
+use querymt_agent_mesh::test_helpers::seed_loopback_peer_run;
+use querymt_agent_mesh::{MeshRuntimeHandle, NodeId};
 use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
 
 fn random_peer_id() -> libp2p::PeerId {
@@ -152,7 +153,7 @@ async fn delegation_succeeds_once_the_peer_appears() {
         .expect("the next delegation reaches the peer without a restart");
     let hosted = peer
         .actor_ref
-        .ask(crate::ListRemoteSessions {
+        .ask(querymt_agent_mesh::ListRemoteSessions {
             offset: None,
             limit: None,
         })
@@ -382,7 +383,7 @@ async fn delegated_remote_session_is_not_listed_as_a_user_session() {
     // sees the origin, and the owner's own root listing leaves it out.
     let hosted = peer
         .actor_ref
-        .ask(crate::ListRemoteSessions {
+        .ask(querymt_agent_mesh::ListRemoteSessions {
             offset: None,
             limit: None,
         })
@@ -396,7 +397,7 @@ async fn delegated_remote_session_is_not_listed_as_a_user_session() {
     assert_eq!(on_peer.fork_origin.as_deref(), Some("delegation"));
     let roots = peer
         .actor_ref
-        .ask(crate::ListRemoteSessionsWithLifecycle {
+        .ask(querymt_agent_mesh::ListRemoteSessionsWithLifecycle {
             offset: None,
             limit: None,
             cwd: None,
@@ -524,41 +525,23 @@ async fn remote_member_interaction_reaches_the_user() {
     );
     // The root started the child's turn over the mesh (here: this node is
     // both), and only the peer that started a turn may answer its requests.
-    let run_id = querymt_agent_core::model::TurnId::new();
-    {
-        use querymt_remote::peer_access::{GrantStore, PeerGrant, PeerGrantKey};
-        let mesh = get_test_mesh().await;
-        let node = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
-        let store: std::sync::Arc<dyn GrantStore> = mesh.quota_store().clone();
-        let root_peer = crate::peer_turn::PeerTurn::test_peer(
-            PeerGrantKey {
-                host: node.clone(),
-                peer: node,
-            },
-            PeerGrant::Full,
-            store,
-        );
-        let child_actor = delegation
-            .peer
-            .registry
-            .lock()
-            .await
-            .local_actor_ref(&child)
-            .expect("the peer hosts the child session")
-            .clone();
-        let child_session = querymt_agent_runtime::agent::local_session::LocalSession::new(
-            child.clone(),
-            child_actor,
-        );
-        crate::test_helpers::seed_peer_run(&child_session, run_id, root_peer).await;
-    }
+    let child_actor = delegation
+        .peer
+        .registry
+        .lock()
+        .await
+        .local_actor_ref(&child)
+        .expect("the peer hosts the child session")
+        .clone();
+    let mesh = get_test_mesh().await;
+    let run_id = seed_loopback_peer_run(&child_actor, mesh).await;
     let (tx, waiter) = tokio::sync::oneshot::channel();
     register_pending_permission(
         &delegation.peer.config.pending_elicitations,
         "remote-perm".to_string(),
         child.clone(),
         request.clone(),
-        Some(run_id.to_string()),
+        Some(run_id),
         Some("remote-call".to_string()),
         tx,
     )
