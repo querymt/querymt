@@ -516,7 +516,10 @@ impl QmtApp {
         kit::page(content)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn automation_row(
         &self,
         agent: &str,

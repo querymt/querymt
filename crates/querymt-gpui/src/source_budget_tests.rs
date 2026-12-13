@@ -7,9 +7,14 @@
 //!   lines below it (ceilings only go down: lower the ceiling, and remove the
 //!   entry once the file is under the budget);
 //! * `impl AgentsStore` appears outside `src/store.rs` and `src/store/`;
-//! * `too_many_lines` appears inside an `allow(..)` or `expect(..)` attribute
-//!   (OpenSpec change `finish-gpui-restructure`, design D7): split the
-//!   function instead of suppressing the lint.
+//! * `too_many_lines`, `cognitive_complexity` or `type_complexity` appears
+//!   inside an `allow(..)` or `expect(..)` attribute (OpenSpec change
+//!   `finish-gpui-restructure`, design D7): split the function instead of
+//!   suppressing the lint;
+//! * a file has more `too_many_arguments` suppressions than its entry in
+//!   [`ARGUMENT_DEBT`] (the table only shrinks);
+//! * a struct has more than [`MAX_STRUCT_FIELDS`] fields and is not in
+//!   [`FIELD_EXCEPTIONS`], or is over its ceiling there.
 //!
 //! *Production lines* are a file's lines minus test code: whole test files
 //! (`tests.rs`, `*_tests.rs`, `test_support.rs`, anything under a `tests/`
@@ -36,6 +41,44 @@ const EXCEPTIONS: &[(&str, usize)] = &[
     ("src/ui/automations.rs", 2_684),
     ("src/ui/kit.rs", 2_598),
     ("src/ui/session_view/tool_cards.rs", 3_151),
+];
+
+/// Lints that are never suppressed: a function that trips one is split.
+const NEVER_SUPPRESSED: &[&str] = &["too_many_lines", "cognitive_complexity", "type_complexity"];
+
+/// `#[expect(clippy::too_many_arguments)]` per file. Each is a parameter list
+/// that should become a view struct. The table only shrinks: a new function
+/// takes at most 7 parameters, and a fixed one drops its attribute (clippy
+/// fails the unfulfilled `expect`) and lowers its entry here.
+const ARGUMENT_DEBT: &[(&str, usize)] = &[
+    ("src/film/mod.rs", 1),
+    ("src/quick/panel.rs", 1),
+    ("src/store/fork.rs", 2),
+    ("src/store/updates.rs", 1),
+    ("src/ui/automations.rs", 1),
+    ("src/ui/code.rs", 2),
+    ("src/ui/inbox.rs", 2),
+    ("src/ui/log_view.rs", 1),
+    ("src/ui/mesh_sharing/providers.rs", 4),
+    ("src/ui/mesh_sharing/quota.rs", 3),
+    ("src/ui/sessions.rs", 1),
+    ("src/ui/sidebar.rs", 1),
+    ("src/update/install/macos.rs", 1),
+];
+
+/// Fields a struct may have without an entry in [`FIELD_EXCEPTIONS`].
+const MAX_STRUCT_FIELDS: usize = 35;
+
+/// How far below its ceiling a struct may sit before the ceiling is lowered.
+const FIELD_HEADROOM: usize = 5;
+
+/// Structs over [`MAX_STRUCT_FIELDS`]: file, struct and the ceiling of its
+/// fields. Regroup the fields into sub-structs, as `QmtApp` was, instead of
+/// raising a ceiling.
+const FIELD_EXCEPTIONS: &[(&str, &str, usize)] = &[
+    ("src/quick/panel.rs", "QuickPanel", 49),
+    ("src/session.rs", "SessionView", 41),
+    ("src/store/prefs.rs", "Prefs", 41),
 ];
 
 /// Replace the contents of comments, string literals and char literals with
@@ -322,13 +365,14 @@ fn impls_agents_store(src: &str) -> bool {
     false
 }
 
-/// `true` when the source has `too_many_lines` inside an `allow(..)` or
-/// `expect(..)`, whether on its own attribute or inside a `cfg_attr`. Strings
+/// The lints of `lints` named inside an `allow(..)` or `expect(..)`, one entry
+/// per mention, whether on its own attribute or inside a `cfg_attr`. Strings
 /// and comments are blanked first, so a `reason = ".."` or a doc mention does
 /// not count.
-fn suppresses_too_many_lines(src: &str) -> bool {
+fn suppressed(src: &str, lints: &[&str]) -> Vec<String> {
     let is_ident = |c: char| c.is_alphanumeric() || c == '_';
     let blanked: Vec<char> = blank_literals(src).chars().collect();
+    let mut found = Vec::new();
     for keyword in ["allow", "expect"] {
         let word: Vec<char> = keyword.chars().collect();
         let mut i = 0;
@@ -341,16 +385,82 @@ fn suppresses_too_many_lines(src: &str) -> bool {
                 if blanked.get(open) == Some(&'(')
                     && let Some(close) = matching_paren(&blanked, open)
                 {
-                    let inner: String = blanked[open..close].iter().collect();
-                    if inner.contains("too_many_lines") {
-                        return true;
+                    let inner: Vec<char> = blanked[open + 1..close].to_vec();
+                    for lint in lints {
+                        found.extend(mentions(&inner, lint).iter().map(|_| (*lint).to_string()));
                     }
                 }
             }
             i += 1;
         }
     }
-    false
+    found
+}
+
+/// Positions where `lint` appears in `chars` as a whole identifier.
+fn mentions(chars: &[char], lint: &str) -> Vec<usize> {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    let word: Vec<char> = lint.chars().collect();
+    (0..chars.len().saturating_sub(word.len() - 1))
+        .filter(|&i| {
+            chars[i..i + word.len()] == word[..]
+                && (i == 0 || !is_ident(chars[i - 1]))
+                && !chars.get(i + word.len()).is_some_and(|c| is_ident(*c))
+        })
+        .collect()
+}
+
+/// Every `struct Name { .. }` of the source with its number of fields. Tuple
+/// and unit structs have no names to count and are skipped.
+fn struct_field_counts(src: &str) -> Vec<(String, usize)> {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    let blanked: Vec<char> = blank_literals(src).chars().collect();
+    let mut out = Vec::new();
+    for at in mentions(&blanked, "struct") {
+        let name_start = skip_ws(&blanked, at + "struct".len());
+        let name: String = blanked[name_start..]
+            .iter()
+            .take_while(|c| is_ident(**c))
+            .collect();
+        if name.is_empty() || name_start == at + "struct".len() {
+            continue;
+        }
+        let mut i = name_start + name.len();
+        while i < blanked.len() && !matches!(blanked[i], '{' | ';' | '(') {
+            i += 1;
+        }
+        if blanked.get(i) != Some(&'{') {
+            continue;
+        }
+        let Some(close) = matching_brace(&blanked, i) else {
+            continue;
+        };
+        out.push((name, top_level_entries(&blanked[i + 1..close])));
+    }
+    out
+}
+
+/// Comma separated entries of a struct body, ignoring commas inside brackets,
+/// parentheses, braces and generics (`->` is not a closing angle bracket).
+fn top_level_entries(body: &[char]) -> usize {
+    let mut depth = 0usize;
+    let mut entries = 0usize;
+    let mut has_text = false;
+    for (i, c) in body.iter().enumerate() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '>' if i == 0 || body[i - 1] != '-' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                entries += usize::from(has_text);
+                has_text = false;
+                continue;
+            }
+            _ => {}
+        }
+        has_text |= !c.is_whitespace();
+    }
+    entries + usize::from(has_text)
 }
 
 fn matching_paren(chars: &[char], open: usize) -> Option<usize> {
@@ -396,6 +506,7 @@ fn source_budget() {
     source_files(&src, &mut files);
     let mut failures = Vec::new();
     let mut seen_exceptions = Vec::new();
+    let mut seen_field_exceptions: Vec<(String, String)> = Vec::new();
     for path in &files {
         let rel = path
             .strip_prefix(&src)
@@ -424,10 +535,53 @@ fn source_budget() {
             )),
             None => {}
         }
-        if suppresses_too_many_lines(&text) {
+        for lint in suppressed(&text, NEVER_SUPPRESSED)
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+        {
             failures.push(format!(
-                "src/{rel}: `too_many_lines` in an allow or expect attribute; split the function instead of suppressing the lint"
+                "src/{rel}: `{lint}` in an allow or expect attribute; split the function instead of suppressing the lint"
             ));
+        }
+        let debt = suppressed(&text, &["too_many_arguments"]).len();
+        let ceiling = ARGUMENT_DEBT
+            .iter()
+            .find(|(p, _)| *p == format!("src/{rel}"))
+            .map_or(0, |(_, n)| *n);
+        if debt > ceiling {
+            failures.push(format!(
+                "src/{rel}: {debt} `too_many_arguments` suppressions, the table allows {ceiling}; group the parameters into a view struct instead of suppressing the lint"
+            ));
+        } else if debt < ceiling {
+            failures.push(format!(
+                "src/{rel}: {debt} `too_many_arguments` suppressions, ARGUMENT_DEBT says {ceiling}; lower the entry{}",
+                if debt == 0 { " (remove it)" } else { "" }
+            ));
+        }
+        for (name, fields) in struct_field_counts(&text) {
+            let exception = FIELD_EXCEPTIONS
+                .iter()
+                .find(|(p, n, _)| *p == format!("src/{rel}") && *n == name);
+            match exception {
+                Some((_, _, max)) => {
+                    seen_field_exceptions.push((format!("src/{rel}"), name.clone()));
+                    if fields > *max {
+                        failures.push(format!(
+                            "src/{rel}: struct {name} has {fields} fields, over its ceiling of {max}; regroup the fields into sub-structs"
+                        ));
+                    } else if fields + FIELD_HEADROOM < *max {
+                        failures.push(format!(
+                            "src/{rel}: struct {name} has {fields} fields, more than {FIELD_HEADROOM} below its ceiling of {max}; lower the ceiling to {}{}",
+                            fields + FIELD_HEADROOM,
+                            if fields <= MAX_STRUCT_FIELDS { " (it fits the limit: remove the exception)" } else { "" }
+                        ));
+                    }
+                }
+                None if fields > MAX_STRUCT_FIELDS => failures.push(format!(
+                    "src/{rel}: struct {name} has {fields} fields, over the limit of {MAX_STRUCT_FIELDS}; regroup them into sub-structs"
+                )),
+                None => {}
+            }
         }
         if !is_store_file(&rel) && impls_agents_store(&text) {
             failures.push(format!(
@@ -439,6 +593,23 @@ fn source_budget() {
         if !seen_exceptions.contains(p) {
             failures.push(format!(
                 "{p}: listed in EXCEPTIONS but the file does not exist; remove the entry"
+            ));
+        }
+    }
+    for (p, name, _) in FIELD_EXCEPTIONS {
+        if !seen_field_exceptions.contains(&((*p).to_string(), (*name).to_string())) {
+            failures.push(format!(
+                "{p}: struct {name} is listed in FIELD_EXCEPTIONS but does not exist; remove the entry"
+            ));
+        }
+    }
+    for (p, _) in ARGUMENT_DEBT {
+        if !files
+            .iter()
+            .any(|f| f.ends_with(p.trim_start_matches("src/")))
+        {
+            failures.push(format!(
+                "{p}: listed in ARGUMENT_DEBT but the file does not exist; remove the entry"
             ));
         }
     }
@@ -498,37 +669,101 @@ mod counter {
     }
 
     #[test]
-    fn a_too_many_lines_expect_is_found() {
-        assert!(suppresses_too_many_lines(
-            "#[expect(clippy::too_many_lines, reason = \"long\")]\nfn f() {}\n"
-        ));
-        assert!(suppresses_too_many_lines(
-            "#[allow(clippy::too_many_lines)]\nfn f() {}\n"
-        ));
-        assert!(suppresses_too_many_lines(
-            "#![allow(clippy::needless_return, clippy::too_many_lines)]\n"
-        ));
-        assert!(suppresses_too_many_lines(
-            "#[cfg_attr(test, expect(\n    clippy::too_many_lines,\n))]\nfn f() {}\n"
-        ));
-        assert!(!suppresses_too_many_lines(
-            "#[expect(clippy::needless_return)]\nfn f() {}\n"
-        ));
+    fn a_structural_suppression_is_found() {
+        let one = |src: &str, lint: &str| suppressed(src, &[lint]).len();
+        assert_eq!(
+            one(
+                "#[expect(clippy::too_many_lines, reason = \"long\")]\nfn f() {}\n",
+                "too_many_lines"
+            ),
+            1
+        );
+        assert_eq!(
+            one(
+                "#[allow(clippy::too_many_lines)]\nfn f() {}\n",
+                "too_many_lines"
+            ),
+            1
+        );
+        assert_eq!(
+            one(
+                "#![allow(clippy::needless_return, clippy::too_many_lines)]\n",
+                "too_many_lines"
+            ),
+            1
+        );
+        assert_eq!(
+            one(
+                "#[cfg_attr(test, expect(\n    clippy::cognitive_complexity,\n))]\nfn f() {}\n",
+                "cognitive_complexity"
+            ),
+            1
+        );
+        assert_eq!(
+            one(
+                "#[expect(clippy::too_many_arguments, reason = \"a\")]\nfn f() {}\n#[expect(clippy::too_many_arguments, reason = \"b\")]\nfn g() {}\n",
+                "too_many_arguments"
+            ),
+            2
+        );
+        assert_eq!(
+            one(
+                "#[expect(clippy::needless_return)]\nfn f() {}\n",
+                "too_many_lines"
+            ),
+            0
+        );
     }
 
     #[test]
-    fn too_many_lines_in_a_comment_or_string_is_ignored() {
-        assert!(!suppresses_too_many_lines(
-            "// #[expect(clippy::too_many_lines)]\n/* allow(too_many_lines) */\nfn f() {}\n"
-        ));
-        assert!(!suppresses_too_many_lines(
-            "const S: &str = \"#[allow(clippy::too_many_lines)]\";\n"
-        ));
-        assert!(!suppresses_too_many_lines(
-            "#[expect(clippy::needless_return, reason = \"not too_many_lines\")]\nfn f() {}\n"
-        ));
-        assert!(!suppresses_too_many_lines(
-            "fn allowed() { let expected = 1; }\n"
-        ));
+    fn a_suppression_in_a_comment_or_string_is_ignored() {
+        let lints = &["too_many_lines", "too_many_arguments"];
+        assert!(
+            suppressed(
+                "// #[expect(clippy::too_many_lines)]\n/* allow(too_many_lines) */\nfn f() {}\n",
+                lints
+            )
+            .is_empty()
+        );
+        assert!(
+            suppressed(
+                "const S: &str = \"#[allow(clippy::too_many_lines)]\";\n",
+                lints
+            )
+            .is_empty()
+        );
+        assert!(
+            suppressed(
+                "#[expect(clippy::needless_return, reason = \"not too_many_lines\")]\nfn f() {}\n",
+                lints
+            )
+            .is_empty()
+        );
+        assert!(suppressed("fn allowed() { let expected = 1; }\n", lints).is_empty());
+        // Only the whole lint name counts.
+        assert!(suppressed("#[allow(clippy::too_many_lines_x)]\n", lints).is_empty());
+    }
+
+    #[test]
+    fn struct_fields_are_counted_in_code_only() {
+        let src = concat!(
+            "/// doc, with a comma\n",
+            "pub struct A {\n",
+            "    /// a field, documented\n",
+            "    pub a: HashMap<String, Vec<u8>>,\n",
+            "    #[serde(default, skip)]\n",
+            "    b: Box<dyn Fn(u32, u32) -> u32>,\n",
+            "    c: (u8, u8),\n",
+            "    d: [u8; 4], // trailing, comment\n",
+            "}\n",
+            "struct Tuple(u8, u8);\n",
+            "struct Unit;\n",
+            "struct Generic<T: Clone> where T: Default { x: T }\n",
+            "const S: &str = \"struct Fake { a, b, c }\";\n",
+        );
+        assert_eq!(
+            struct_field_counts(src),
+            vec![("A".to_string(), 4), ("Generic".to_string(), 1)]
+        );
     }
 }

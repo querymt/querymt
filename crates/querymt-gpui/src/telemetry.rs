@@ -24,7 +24,10 @@
 //! | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Metric export interval in ms (SDK standard). |
 //! | `RUST_LOG` | `error` | Console filter, independent of export. |
 
-#![cfg_attr(target_family = "wasm", allow(dead_code))]
+#![cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 
 #[cfg(not(target_family = "wasm"))]
 pub use native::*;

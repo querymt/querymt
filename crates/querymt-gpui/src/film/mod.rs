@@ -1021,7 +1021,10 @@ fn film(resolved: &Resolved) -> Report {
 }
 
 /// Run one step at frame `n`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 fn apply_step(
     film: &mut Film,
     step: &Step,

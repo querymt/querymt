@@ -110,7 +110,10 @@ pub enum JoinStage {
     Editing,
     /// Mesh is off and sessions are open: the restart is asked first
     /// (native only: the browser starts no processes).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "not used by the web build")
+    )]
     ConfirmRestart {
         sessions: usize,
     },

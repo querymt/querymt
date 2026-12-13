@@ -271,7 +271,10 @@ pub enum PickerLayout {
 }
 
 impl PickerLayout {
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub fn other(self) -> Self {
         match self {
             Self::List => Self::Grid,
@@ -544,7 +547,10 @@ impl AgentsStore {
     }
 
     /// Turn the quick panel on or off.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub fn set_quick_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.prefs.set_quick_enabled(on) {
             self.save();
@@ -553,7 +559,10 @@ impl AgentsStore {
     }
 
     /// The shortcut of the quick panel (`global-hotkey` form).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub fn set_quick_shortcut(&mut self, shortcut: &str, cx: &mut Context<Self>) {
         if self.prefs.set_quick_shortcut(shortcut) {
             self.save();
@@ -563,13 +572,19 @@ impl AgentsStore {
 
     /// Remember where the quick panel was left on `display`, in memory: the
     /// panel writes it to disk once the window stops moving.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub fn remember_quick_position(&mut self, display: String, position: QuickPosition) {
         self.prefs.remember_quick_position(display, position);
     }
 
     /// The layout of the quick panel's session picker.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub fn set_quick_picker_layout(&mut self, layout: PickerLayout, cx: &mut Context<Self>) {
         if self.prefs.set_quick_picker_layout(layout) {
             self.save();

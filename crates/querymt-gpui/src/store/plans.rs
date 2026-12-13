@@ -53,7 +53,10 @@ impl AgentsStore {
 
     /// Progress of `summary`'s session: its live plan when it is open in the
     /// app and has one, else the listed plans.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // read by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "read by the desktop-only quick panel")
+    )]
     pub fn plan_digest(&self, summary: &SessionSummary, cx: &App) -> Option<PlanDigest> {
         let key = crate::session::open::SessionKey::new(&summary.agent_id, &summary.id);
         let live = self

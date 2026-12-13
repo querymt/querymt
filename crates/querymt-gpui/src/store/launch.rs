@@ -29,7 +29,7 @@ pub struct Placement {
 
 impl Placement {
     /// The agent's own machine, in the folder itself.
-    #[allow(dead_code)] // the quick panel launches with it (group 6)
+    #[allow(dead_code, reason = "the quick panel launches with it (group 6)")]
     pub fn local() -> Self {
         Self::default()
     }

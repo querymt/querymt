@@ -99,7 +99,10 @@ pub(super) enum McpSection {
     Hidden,
     /// The items, disabled with `reason` when there is one. The browser
     /// build never makes one (`menu_section`).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "not used by the web build")
+    )]
     Shown {
         reason: Option<&'static str>,
         servers: Vec<MenuServer>,

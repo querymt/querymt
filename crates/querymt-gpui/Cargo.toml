@@ -11,10 +11,15 @@ publish = false
 # `workspace = true` once the crate is clean.
 [lints]
 
-# Function length is a guardrail of `restructure-gpui-large-modules` (design D12);
-# threshold in clippy.toml. Remaining offenders carry an `#[expect]` with a reason.
+# Structure guardrails (thresholds in clippy.toml; `source_budget` in src/ covers what clippy
+# cannot: file size, struct fields, and the suppression tables). `cargo cl-gpui` runs these
+# with `-D warnings`. Every `#[allow]` and `#[expect]` needs a `reason`. A structural lint
+# (`too_many_arguments` and the others) is suppressed only through the `ARGUMENT_DEBT` table
+# and `#[expect]`, which fails once the function is fixed.
 [lints.clippy]
 too_many_lines = "warn"
+cognitive_complexity = "warn"
+allow_attributes_without_reason = "warn"
 
 [[bin]]
 name = "querymt-gpui"

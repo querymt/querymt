@@ -2314,7 +2314,10 @@ impl QuickPanel {
     /// what it is doing; then, centred on the row, its bar (one section per
     /// todo; in colour while live, grey and still once idle), how long ago an
     /// idle one was active, and its shortcut.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn picker_list_row(
         &self,
         ix: usize,

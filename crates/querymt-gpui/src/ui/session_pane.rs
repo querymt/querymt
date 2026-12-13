@@ -306,32 +306,47 @@ impl SessionPane {
     }
 
     /// There is a delegating session to return to.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn can_go_back(&self) -> bool {
         !self.back.is_empty()
     }
 
     /// The composer's input, for hosts that draw it themselves.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn prompt_input(&self) -> &Entity<TextareaState> {
         &self.composer.prompt
     }
 
     /// The files attached to the draft, which the caller now owns.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn take_attachments(&mut self) -> Vec<Attachment> {
         self.composer.attach_error = None;
         std::mem::take(&mut self.composer.attachments)
     }
 
     /// Text in the composer.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn draft(&self, cx: &App) -> String {
         self.composer.prompt.read(cx).value().to_string()
     }
 
     /// Replace the composer's text.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = SharedString::from(text.to_owned());
         self.composer
@@ -342,7 +357,10 @@ impl SessionPane {
     /// Height of the transcript's viewport and how much taller than it the
     /// content is (0 when it fits), as of the last layout. The quick panel
     /// grows by the overflow (design D13).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn content_metrics(&self) -> (f32, f32) {
         let list = &self.transcript.list;
         (
@@ -376,7 +394,10 @@ impl SessionPane {
     }
 
     /// The pane sits on a translucent material.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn set_glass(&mut self, glass: bool, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.glass, glass) != glass {
             cx.notify();
@@ -385,7 +406,10 @@ impl SessionPane {
 
     /// Paint the pane, its markdown and its diffs with `palette` instead of
     /// the app's; `None` goes back to the app's.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn set_palette(&mut self, palette: Option<Palette>, cx: &mut Context<Self>) {
         if self.palette != palette {
             self.palette = palette;
@@ -399,7 +423,10 @@ impl SessionPane {
     /// grows to `bar_max_lines`, which the host sizes to the room it has (a
     /// long prompt must not stop at the density's limit while the window
     /// could still grow); otherwise the composer grows to the density's limit.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn set_composer_bar(
         &mut self,
         bar: bool,
@@ -446,7 +473,10 @@ impl SessionPane {
 
     /// The composer is shown: a new chat, or a session that takes input. A
     /// read-only session (archived, handed off) has none to focus.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn takes_input(&self, cx: &App) -> bool {
         self.view(cx).is_none_or(|v| v.access.is_none())
     }
@@ -701,7 +731,10 @@ impl SessionPane {
     /// Switch the session shown to its next reasoning effort (Cmd/Ctrl+T in
     /// the quick panel). Nothing happens while the agent offers none or a
     /// change is still pending.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn cycle_reasoning(&mut self, cx: &mut Context<Self>) {
         let Some(option) = self.view(cx).and_then(|v| {
             v.reasoning_option()
@@ -794,14 +827,20 @@ impl QmtApp {
     /// Show `target` in the main window's pane, as the quick panel's "open in
     /// main window" does. The session is the one the panel holds, so it is
     /// not loaded again.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn show_session(&mut self, target: SessionRef, cx: &mut Context<Self>) {
         self.open_ref(target, cx);
     }
 
     /// Do what the main window does when its pane asks for `event`; the quick
     /// panel hands such requests over after showing its session here.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn apply_pane_event(
         &mut self,
         event: SessionPaneEvent,

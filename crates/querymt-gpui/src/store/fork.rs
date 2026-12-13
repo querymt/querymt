@@ -100,7 +100,10 @@ impl AgentsStore {
 
     /// Send `session/fork`. `open`: open the fork when it is made, if its
     /// source is still the open session.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn start_fork(
         &mut self,
         agent_id: String,
@@ -135,7 +138,10 @@ impl AgentsStore {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn finish_fork(
         &mut self,
         agent_id: &str,

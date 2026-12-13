@@ -10,7 +10,10 @@ pub(crate) enum Density {
     /// The quick panel: collapsed rows, small caps, hover actions, a one-line
     /// composer, no usage ring, details or options panel.
     // Built by the quick panel (tasks 6.x) and by tests until then.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "only tests build the compact density")
+    )]
     Compact,
 }
 

@@ -10,7 +10,10 @@
 use async_channel::{Receiver, Sender};
 
 #[derive(Clone, Debug)]
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 pub enum Target {
     /// A local ACP process (native only). `telemetry`: whether it may report
     /// to QueryMT; when not it is started with `QMT_NO_TELEMETRY=1`.
@@ -22,7 +25,10 @@ pub enum Target {
     WebSocket(String),
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 pub enum Inbound {
     Message(String),
     /// A line the agent process wrote to stderr.
@@ -44,10 +50,16 @@ pub struct Connection {
 /// Tells whether a local agent process has exited. The thread that owns the
 /// child marks it after `wait`; anyone else can wait for it with a timeout.
 #[derive(Clone, Debug, Default)]
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 pub struct Exit(std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 impl Exit {
     pub fn mark(&self) {
         let (flag, wake) = &*self.0;

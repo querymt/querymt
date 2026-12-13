@@ -1067,7 +1067,10 @@ impl QmtApp {
     }
 
     /// The entry of `s`, followed by its child sessions when expanded.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn push_session_entries(
         &self,
         out: &mut Vec<Entry>,

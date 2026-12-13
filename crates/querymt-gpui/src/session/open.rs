@@ -6,9 +6,10 @@
 //! [`OpenSession`] is the entity one open session lives in. It talks to its
 //! agent through a [`Link`] it was given and never reads the store: whatever
 //! the store must do afterwards leaves as an [`OpenSessionEvent`] (design D2).
-// `SessionRef` and parts of the API are used by the surfaces, which land in
-// later groups of this change.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "`SessionRef` and parts of the API are used by the surfaces, which land in later groups"
+)]
 
 use std::collections::HashMap;
 use std::fmt;

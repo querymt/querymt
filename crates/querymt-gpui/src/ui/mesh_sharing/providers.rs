@@ -168,7 +168,10 @@ impl QmtApp {
             )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn outgoing_editor(
         &mut self,
         agent: &str,
@@ -610,7 +613,10 @@ impl QmtApp {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn custom_editor(
         &mut self,
         agent: &str,
@@ -738,7 +744,10 @@ impl QmtApp {
 
     /// The controls of an open provider row: which models, adding a model
     /// limit, and stopping the share.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn provider_header(
         peer: &PeerView,
         access: &PeerAccess,
@@ -875,7 +884,10 @@ impl QmtApp {
 
     /// One shared provider: its name, which models, its limit, and the
     /// limits of single models underneath.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn provider_row(
         &mut self,
         agent: &str,

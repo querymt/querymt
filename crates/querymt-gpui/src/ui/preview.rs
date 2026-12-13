@@ -479,7 +479,6 @@ pub(super) fn attachment_strip<T: AttachmentHost>(
 }
 
 /// 56px image thumbnail with a corner remove button (desktop `session-image-preview`).
-#[allow(clippy::too_many_arguments)]
 fn composer_thumb<T: AttachmentHost>(
     a: &Attachment,
     image: Arc<Image>,

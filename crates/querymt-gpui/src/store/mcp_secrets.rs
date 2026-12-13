@@ -59,7 +59,10 @@ impl std::fmt::Debug for McpSecret {
 pub(crate) enum SecretError {
     /// The store has no entry for the server. (Only the native backends
     /// report it; the browser has no store at all.)
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "not used by the web build")
+    )]
     Missing,
     /// The store could not be used, or the entry is not readable.
     Unavailable(String),

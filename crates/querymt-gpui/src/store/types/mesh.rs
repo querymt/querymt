@@ -41,6 +41,6 @@ pub struct MeshInvite {
     pub max_uses: u64,
     pub uses_remaining: u64,
     pub status: String,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "decoded from the wire; no surface shows it yet")]
     pub created_at: f64,
 }

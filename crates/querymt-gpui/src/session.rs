@@ -704,7 +704,10 @@ pub struct PlanEntry {
 }
 
 /// Plan id of the agent's todo list (`todowrite`).
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // read by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "read by the desktop-only quick panel")
+)]
 pub const TODO_PLAN_ID: &str = "querymt-todos";
 
 /// An `items` plan of a listed session (`_meta["querymt/plans"]` of a
@@ -766,7 +769,10 @@ pub struct PlanDigest {
     pub entries: Vec<PlanEntry>,
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // read by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "read by the desktop-only quick panel")
+)]
 impl PlanDigest {
     /// Digest of one plan's entries; no entries, no digest.
     pub fn from_entries(entries: &[PlanEntry]) -> Option<Self> {

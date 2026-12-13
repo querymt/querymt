@@ -260,7 +260,7 @@ impl AgentsStore {
                     .is_some_and(|d| !d.is_null() && d.as_bool() != Some(false));
                 rt.connection.state = ConnState::Connected;
                 rt.connection.connected_at = Some(now_ms());
-                #[cfg_attr(target_family = "wasm", allow(unused_mut))]
+                #[cfg_attr(target_family = "wasm", allow(unused_mut, reason = "not used by the web build"))]
                 let mut reconnected = std::mem::take(&mut rt.connection.reconnect_attempt) > 0;
                 rt.log(format!(
                     "Initialized {} {}",
@@ -677,7 +677,10 @@ pub(super) async fn load_details(
             if this
                 .update(cx, |s, cx| {
                     if let Some(rt) = s.live(&id, generation) {
-                        #[allow(clippy::redundant_closure_call)]
+                        #[allow(
+                            clippy::redundant_closure_call,
+                            reason = "`$f` is a closure literal at some call sites and a path at others"
+                        )]
                         ($f)(rt);
                         cx.notify();
                         true

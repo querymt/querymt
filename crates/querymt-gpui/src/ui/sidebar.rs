@@ -804,7 +804,10 @@ impl QmtApp {
     /// showing where the dragged row would land, and a right-click menu.
     /// `gap`: space between this list's rows; the drop line sits in it.
     /// `len`: rows in the list, so the line at either end stays inside it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn tab_row(
         &self,
         row: Stateful<Div>,

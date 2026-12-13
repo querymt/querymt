@@ -11,7 +11,10 @@
 
 mod prefs;
 
-#[allow(unused_imports)] // `Channel` is used by the native update logic only
+#[allow(
+    unused_imports,
+    reason = "`Channel` is used by the native update logic only"
+)]
 pub use prefs::{Channel, UpdatePrefs};
 
 // `build.rs` includes this file by path; the app only checks it in tests.

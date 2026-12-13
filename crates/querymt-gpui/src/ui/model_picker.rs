@@ -103,7 +103,10 @@ pub(crate) enum PickerFrame {
     /// quick panel, design D17). `probe` (a measuring canvas of the host,
     /// absolutely placed) goes over the whole sheet; see
     /// [`ModelPicker::sheet_height`].
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "not used by the web build")
+    )]
     // used by the desktop-only quick panel
     Sheet { probe: AnyElement },
 }
@@ -112,7 +115,10 @@ pub(crate) enum PickerFrame {
 const LIST_PAD_BOTTOM: f32 = 8.;
 
 /// Model rows a sheet makes room for; the rest scroll (search narrows them).
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
 const SHEET_MODEL_ROWS: usize = 5;
 
 pub(crate) struct ModelPicker {
@@ -258,14 +264,20 @@ impl ModelPicker {
     }
 
     /// Show the reasoning-effort control for launch targets too (default).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn with_launch_reasoning(mut self, shown: bool) -> Self {
         self.launch_reasoning = shown;
         self
     }
 
     /// Paint with `palette` instead of the app's.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn set_palette(&mut self, palette: Option<Palette>) {
         self.palette = palette;
     }
@@ -275,7 +287,10 @@ impl ModelPicker {
         self.palette.unwrap_or_else(|| *palette(cx))
     }
 
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }
@@ -621,7 +636,10 @@ impl ModelPicker {
     /// That is `whole`, less the rows' box, plus what those rows and their
     /// padding take. Read after the sheet's layout (the handle holds the
     /// bounds of the last one).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn sheet_measure(&self) -> impl Fn(f32) -> f32 + 'static + use<> {
         let (rows, cap) = (self.scroll.clone(), self.sheet_cap.clone());
         move |whole| Self::sheet_height(&rows, cap.get(), whole)

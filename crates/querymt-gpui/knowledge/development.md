@@ -452,21 +452,34 @@ would drift from the code. To restore it, run `git checkout 71d5c5717 -- crates/
 Its plans, with the notes on how each regroup was done, are in the archived changes' `plans/`
 directories.
 
-**The lint.** `clippy::too_many_lines` is `warn` in `Cargo.toml` with
-`too-many-lines-threshold = 250` in `clippy.toml`; `cargo cl-gpui` runs it with
-`-D warnings`, over test functions too. When a function is too long, split it (a view struct
-read once, then one function per region, as in `ui/start/regions.rs`); do not suppress the
-lint. The `source_budget` test fails when `too_many_lines` appears inside an `allow(..)` or
-`expect(..)` attribute anywhere under `src/` (it blanks strings and comments first, so a
-`reason` or a doc mention does not count).
+**The lint.** `cargo cl-gpui` runs clippy over every target with `-D warnings`. `Cargo.toml`
+turns on `too_many_lines`, `cognitive_complexity` and `allow_attributes_without_reason`, and
+`clippy.toml` sets `too-many-lines-threshold = 241` and `cognitive-complexity-threshold = 31`.
+Each value is the worst function the crate has today, so no function gets longer or harder to
+follow; lower a value when its worst function shrinks, never raise one. `too_many_arguments`
+keeps clippy's default of 7. When a function is too long, too tangled or takes too many
+parameters, split it (a view struct read once, then one function per region, as in
+`ui/start/regions.rs`); do not suppress the lint. Every `#[allow]` and `#[expect]` needs a
+`reason`. Clippy cannot count file size, struct size or suppressions, so `source_budget` does.
 
 **The budget.** The `source_budget` test (`src/source_budget_tests.rs`, in `cargo t-gpui`)
-fails when a file has more than 2,000 production lines (whole test files and the bodies of
-inline `#[cfg(test)] mod name { .. }` blocks do not count), when a file in its exceptions
-table is over its ceiling or more than 500 lines below it (lower the ceiling, and drop the
-entry once the file is under budget), when `impl AgentsStore` appears outside
-`src/store.rs` and `src/store/`, and for a suppressed `too_many_lines` (see "The lint"). Never
-raise a ceiling: split the file.
+fails when:
+
+- a file has more than 2,000 production lines (whole test files and the bodies of inline
+  `#[cfg(test)] mod name { .. }` blocks do not count), or a file in its exceptions table is over
+  its ceiling or more than 500 lines below it (lower the ceiling, and drop the entry once the
+  file is under budget);
+- `impl AgentsStore` appears outside `src/store.rs` and `src/store/`;
+- `too_many_lines`, `cognitive_complexity` or `type_complexity` appears inside an `allow(..)` or
+  `expect(..)` (it blanks strings and comments first, so a `reason` or a doc mention does not
+  count);
+- a file has more `#[expect(clippy::too_many_arguments)]` than its entry in `ARGUMENT_DEBT`
+  allows. Those are parameter lists waiting for a view struct; the table only shrinks, and a
+  fixed function drops its attribute (clippy fails the unfulfilled `expect`) and lowers the entry;
+- a struct has more than 35 fields, or more than its ceiling in `FIELD_EXCEPTIONS`
+  (`QuickPanel`, `SessionView`, `Prefs`). Regroup the fields as `QmtApp` was.
+
+Never raise a ceiling: split the file or the struct.
 
 Move commits contain only moves and the `mod`, `use` and visibility edits the compiler asks
 for, and land as merge commits (never squashed) so that `git blame -C -C -M` and

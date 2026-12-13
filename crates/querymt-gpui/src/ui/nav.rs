@@ -318,7 +318,10 @@ impl History {
     }
 
     /// Step back or forward; the route to show.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // the web walks the browser's
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "the web walks the browser's")
+    )]
     pub(crate) fn go(&mut self, forward: bool) -> Option<Route> {
         if !self.can_go(forward) {
             return None;
@@ -337,7 +340,7 @@ impl History {
     /// fallen off the back) gets a slot of its own, never another's: ids
     /// grow with time, so it goes where its id sorts. `None` (an entry
     /// without one) gets a new id, which the next record writes to it.
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))] // web only
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code, reason = "web only"))]
     pub(crate) fn travelled(&mut self, id: Option<u64>, route: Route) {
         self.restoring = true;
         if let Some(at) = id.and_then(|id| self.entries.iter().position(|(i, _)| *i == id)) {
@@ -789,11 +792,17 @@ mod browser {
 
     /// Parameters of the page rather than of a route, carried into every
     /// URL: `agent` (the server to talk to) and `theme`.
-    #[cfg_attr(not(any(target_family = "wasm", test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_family = "wasm", test)),
+        allow(dead_code, reason = "read by the web build and tests only")
+    )]
     const KEPT: [&str; 2] = ["agent", "theme"];
 
     /// `path` with the [`KEPT`] parameters of the current `query` added.
-    #[cfg_attr(not(any(target_family = "wasm", test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_family = "wasm", test)),
+        allow(dead_code, reason = "read by the web build and tests only")
+    )]
     pub(in crate::ui::nav) fn keep_params(path: &str, query: &str) -> String {
         let kept: Vec<&str> = query
             .trim_start_matches('?')

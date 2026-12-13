@@ -145,7 +145,10 @@ pub fn enable(id: &str) -> Result<TemplateInfo, String> {
     enable_in(&user_dir()?, id)
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 fn info(dir: &Path, template: &Template) -> TemplateInfo {
     let path = dir.join(format!("{}.toml", template.id));
     TemplateInfo {
@@ -157,12 +160,18 @@ fn info(dir: &Path, template: &Template) -> TemplateInfo {
     }
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 fn list_in(dir: &Path) -> Vec<TemplateInfo> {
     TEMPLATES.iter().map(|t| info(dir, t)).collect()
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 fn enable_in(dir: &Path, id: &str) -> Result<TemplateInfo, String> {
     let template = TEMPLATES
         .iter()

@@ -292,7 +292,10 @@ fn card_btn(
 
 /// One choice row: radio (`multi == false`) or checkbox, label and description
 /// (desktop `.elicitation-option-row`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 fn option_row(
     id: ElementId,
     multi: bool,
@@ -584,7 +587,10 @@ impl RequestCards {
     }
 
     /// The control and description of one form field.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn field_block(
         &mut self,
         req: &PendingRequest,

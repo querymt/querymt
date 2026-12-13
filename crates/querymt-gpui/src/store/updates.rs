@@ -617,7 +617,10 @@ struct AssetSource {
 }
 
 /// Download `source` to `dest` on its own thread, checking size and SHA-256.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "the macOS installer downloads its own copy")
+)]
 async fn download_to(
     cx: &AsyncApp,
     feed: Feed,
@@ -640,7 +643,10 @@ async fn download_to(
 
 /// Stop the local agents and wait for them; an error names the ones that did
 /// not stop, and the caller must not change any installed file.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "the macOS installer downloads its own copy")
+)]
 async fn stop_agents(this: &WeakEntity<AgentsStore>, cx: &mut AsyncApp) -> Result<(), String> {
     let stop = this
         .update(cx, |s, cx| {
@@ -662,7 +668,10 @@ async fn stop_agents(this: &WeakEntity<AgentsStore>, cx: &mut AsyncApp) -> Resul
 
 /// The install of `kind`, from the download to the point where the new
 /// version is in place (or, on Windows, the setup has been started).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 async fn run_install(
     this: &WeakEntity<AgentsStore>,
     cx: &mut AsyncApp,

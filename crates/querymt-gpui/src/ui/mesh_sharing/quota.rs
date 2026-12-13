@@ -106,7 +106,10 @@ impl QmtApp {
     }
 
     /// One limit: its amount, usage and actions, or its editor.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn quota_line(
         &mut self,
         agent: &str,
@@ -331,7 +334,10 @@ impl QmtApp {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn quota_editor(
         &self,
         _agent: &str,
@@ -472,7 +478,10 @@ impl QmtApp {
     /// not shared). Hidden under No access and Full access, where limits do
     /// not apply at all and the list would only be noise; they come back
     /// with Custom.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn idle_limits(
         &mut self,
         agent: &str,

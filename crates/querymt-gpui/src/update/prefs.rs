@@ -14,7 +14,10 @@ pub enum Channel {
 impl Channel {
     // The preference types are in the web build, the update code that names a
     // channel is not.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "not used by the web build")
+    )]
     pub fn as_str(self) -> &'static str {
         match self {
             Channel::Stable => "stable",

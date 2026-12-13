@@ -47,7 +47,6 @@ impl QmtApp {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn peer_row(
         &self,
         agent: &str,

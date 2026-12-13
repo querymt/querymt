@@ -196,7 +196,10 @@ pub(super) fn local_fs(store: &AgentsStore, agent: Option<&str>) -> bool {
 
 /// What a field tells its owner.
 #[derive(Clone, Debug)]
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
 pub(crate) enum WorkspaceEvent {
     /// A suggestion was chosen with Enter or a click (Tab only completes
     /// into it). The input holds the path.
@@ -291,7 +294,10 @@ impl WorkspaceField {
     }
 
     /// Paint with `palette` instead of the app's.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn set_palette(&mut self, palette: Option<Palette>, cx: &mut Context<Self>) {
         if self.palette != palette {
             self.palette = palette;
@@ -302,7 +308,10 @@ impl WorkspaceField {
     /// Lay the suggestions out under the field, taking room in the host's
     /// layout, rather than in a dropdown that takes none: a host that sizes
     /// itself to what it lays out (the quick panel) then has room for them.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn set_inline(&mut self, inline: bool) {
         self.inline = inline;
     }

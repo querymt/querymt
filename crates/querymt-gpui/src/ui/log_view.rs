@@ -1234,7 +1234,10 @@ fn time_cell(at_ms: f64, p: &Palette) -> Div {
 
 /// One message of an opened event: a title, the JSON, and a copy button
 /// that takes the message as kept.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 fn body_block(
     id: (&'static str, u64),
     title: String,

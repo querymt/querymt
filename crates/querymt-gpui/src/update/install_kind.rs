@@ -152,7 +152,10 @@ const NSIS_UNINSTALL_KEY: &str =
 /// InstallLocation` (`    InstallLocation    REG_SZ    C:\Path`).
 // Only the Windows probe reads `reg` output; the parsing is the same
 // everywhere and its tests run everywhere.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "the registry lookup runs on Windows only")
+)]
 pub fn parse_reg_install_location(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let line = line.trim();

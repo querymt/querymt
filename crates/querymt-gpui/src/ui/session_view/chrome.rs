@@ -37,7 +37,10 @@ pub(super) fn activity(view: &SessionView) -> (String, Option<String>) {
 
 /// What a conversation runs with, as the quick panel's header shows it
 /// (design D20).
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
 pub(crate) struct RunLabels {
     /// The model's name.
     pub model: String,
@@ -424,7 +427,10 @@ impl SessionPane {
     /// What the session shown runs with, as text for the quick panel's header
     /// (design D20): the model's name and, when the agent offers a reasoning
     /// option, the effort's name. `None` without a session.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "used by the desktop-only quick panel")
+    )]
     pub(crate) fn run_labels(&self, cx: &App) -> Option<RunLabels> {
         let store = self.store.read(cx);
         let view = self.view(cx)?;
