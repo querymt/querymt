@@ -146,7 +146,7 @@ Which change a citation means, by topic:
   the quick-panel change); `src/store/mcp_tools.rs` cites task 6.2 only. See
   [mcp-servers.md](mcp-servers.md).
 - **`restructure-gpui-large-modules`**
-  (`openspec/changes/restructure-gpui-large-modules/design.md`): the split of the large
+  (`openspec/changes/archive/2026-12-13-restructure-gpui-large-modules/design.md`): the split of the large
   files, with the layout of `src/store/` in D5, the field visibility rule in D6
   (`pub(super)` for what a sibling module needs), the sub-states in D7, the `AgentRuntime`
   groups in D8, the private `AgentsStore` fields in D9, the layout of the UI splits (`model_picker/`,
