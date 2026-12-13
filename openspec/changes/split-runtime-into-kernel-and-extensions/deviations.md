@@ -1524,3 +1524,11 @@
 - Open: four `querymt-agent` tests fail because their `HandleFixture` builds a handle with `local_handle*`, which no longer lists the roster methods: `runtime_tests::handle::roster_ext::{runtime_changes_are_gone_after_restart, unknown_profile_is_rejected, adding_a_member_to_one_profile_leaves_another_unchanged}` and `runtime_tests::handle::capabilities::test_querymt_capabilities_lists_control_surface`. Fix for the next coder: list `members_factory(test_roster_on(..))` in the fixture through `local_handle_with_extensions` (as hooks tests list their factory).
 - Contradicts a requirement or design decision: no
 - Status: open
+
+## DEV-200: The replay fixture's scripted session is a fixed event script, not a mock-provider run
+- Ref: tasks.md 9.1, design D11 ("recorded from a scripted session")
+- Planned: script the session with the mock-provider fixtures of `test_utils` / `test-support`.
+- Implemented: `acp/recorded_replay_tests.rs` builds the journal from a fixed list of event kinds with fixed ids, sequence numbers and timestamps; the generator writes it once. No agent turn runs.
+- Why: many of the 42 kinds (`ProviderChanged`, `McpServerAuthRequired`, `DelegationFailed`, `SessionForked`, steering, queue, compaction failure, ...) cannot come from one mock turn, and a real run would stamp ids and times that differ per run.
+- Contradicts a requirement or design decision: no
+- Status: open

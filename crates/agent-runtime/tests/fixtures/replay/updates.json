@@ -1,0 +1,3277 @@
+{
+  "live": [
+    {
+      "seq": 1,
+      "kind": "provider_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "querymt": {
+                  "contextInvalidated": true,
+                  "model": {
+                    "provider": "provider",
+                    "model": "model-a",
+                    "contextLimit": 200000
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "kind": "session_mode_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "current_mode_update",
+              "currentModeId": "plan"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "kind": "session_config_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "config_option_update",
+              "configOptions": [
+                {
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select",
+                  "currentValue": "provider/model-a",
+                  "options": [
+                    {
+                      "value": "provider/model-a",
+                      "name": "model-a"
+                    }
+                  ],
+                  "_meta": {
+                    "querymt": {
+                      "modelEntry": {
+                        "id": "provider/model-a",
+                        "provider": "provider",
+                        "model": "model-a",
+                        "node_id": null
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "mode",
+                  "name": "Session Mode",
+                  "description": "Controls how the agent operates for this session",
+                  "category": "mode",
+                  "type": "select",
+                  "currentValue": "build",
+                  "options": [
+                    {
+                      "value": "build",
+                      "name": "Build",
+                      "description": "Full read/write mode"
+                    },
+                    {
+                      "value": "plan",
+                      "name": "Plan",
+                      "description": "Read-only planning mode"
+                    },
+                    {
+                      "value": "review",
+                      "name": "Review",
+                      "description": "Read-only review mode"
+                    }
+                  ]
+                },
+                {
+                  "id": "reasoning_effort",
+                  "name": "Reasoning Effort",
+                  "description": "Controls reasoning depth for this session",
+                  "category": "thought_level",
+                  "type": "select",
+                  "currentValue": "high",
+                  "options": [
+                    {
+                      "value": "auto",
+                      "name": "Auto",
+                      "description": "Use model-specific defaults"
+                    },
+                    {
+                      "value": "low",
+                      "name": "Low",
+                      "description": "Minimal thinking, fastest responses"
+                    },
+                    {
+                      "value": "medium",
+                      "name": "Medium",
+                      "description": "Balanced thinking"
+                    },
+                    {
+                      "value": "high",
+                      "name": "High",
+                      "description": "Thorough thinking"
+                    },
+                    {
+                      "value": "max",
+                      "name": "Max",
+                      "description": "Deepest thinking, highest budget"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "kind": "session_metadata_updated",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "session_info_update",
+              "title": "Recorded session",
+              "updatedAt": "2024-01-02T03:04:05Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "kind": "slash_commands_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "available_commands_update",
+              "availableCommands": [
+                {
+                  "name": "compact",
+                  "description": "Compact the context"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 6,
+      "kind": "skill_problems_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "notice",
+              "severity": "warning",
+              "title": "1 skill problem",
+              "description": "/skills/broken/SKILL.md: missing name",
+              "_meta": {
+                "querymt": {
+                  "skillProblems": [
+                    {
+                      "path": "/skills/broken/SKILL.md",
+                      "source": "/skills",
+                      "kind": "invalid_definition",
+                      "message": "missing name"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 7,
+      "kind": "tools_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/toolsChanged",
+          "params": {
+            "session_id": "s-1"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 8,
+      "kind": "runtime_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/runtimeChanged",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "runtime": {
+              "phase": "idle",
+              "active_run_id": null,
+              "steerable": false,
+              "pending_steering_count": 0,
+              "queued_input_count": 0,
+              "run_started_at_ms": null,
+              "observation": {
+                "availability": "live",
+                "epoch": "epoch-1",
+                "revision": 1
+              },
+              "delegation_activity": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 9,
+      "kind": "delegate_models_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegateModelsChanged",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "revision": 3
+          }
+        }
+      ]
+    },
+    {
+      "seq": 10,
+      "kind": "mcp_server_auth_required",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/mcpAuthRequired",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "server_name": "docs",
+            "provider_id": "docs-oauth",
+            "error": "token expired",
+            "kind": "auth_required"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "kind": "prompt_received",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "fix the build"
+              },
+              "messageId": "user-1"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "cursor_update",
+              "cursorId": "m:user-1",
+              "capabilities": {
+                "fork": {}
+              },
+              "anchor": {
+                "type": "user_message",
+                "messageId": "user-1",
+                "position": "after"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 12,
+      "kind": "user_prompt_block",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "and run the tests"
+              },
+              "messageId": "user-2",
+              "_meta": {
+                "querymt": {
+                  "client_prompt_id": "client-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 13,
+      "kind": "prompt_received",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "cursor_update",
+              "cursorId": "m:user-2",
+              "capabilities": {
+                "fork": {}
+              },
+              "anchor": {
+                "type": "user_message",
+                "messageId": "user-2",
+                "position": "after"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 14,
+      "kind": "run_started",
+      "state": {
+        "sessionId": "s-1",
+        "state": "running",
+        "runId": "run-1",
+        "atMs": 1700000014000
+      },
+      "notifications": []
+    },
+    {
+      "seq": 15,
+      "kind": "input_queued",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "input-1",
+            "delivery": "queue",
+            "state": "queued",
+            "position": 1
+          }
+        }
+      ]
+    },
+    {
+      "seq": 16,
+      "kind": "steering_accepted",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "steer-1",
+            "delivery": "steer",
+            "state": "accepted",
+            "run_id": "run-1",
+            "position": 1
+          }
+        }
+      ]
+    },
+    {
+      "seq": 17,
+      "kind": "steering_applied",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "steer-1",
+            "delivery": "steer",
+            "state": "applied",
+            "run_id": "run-1",
+            "boundary": "tool_result",
+            "latency_ms": 40
+          }
+        }
+      ]
+    },
+    {
+      "seq": 18,
+      "kind": "steering_accepted",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "steer-2",
+            "delivery": "steer",
+            "state": "accepted",
+            "run_id": "run-1",
+            "position": 1
+          }
+        }
+      ]
+    },
+    {
+      "seq": 19,
+      "kind": "steering_discarded",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "steer-2",
+            "delivery": "steer",
+            "state": "discarded",
+            "run_id": "run-1",
+            "reason": "run_ended"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 20,
+      "kind": "input_queued",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "input-2",
+            "delivery": "queue",
+            "state": "queued",
+            "position": 2
+          }
+        }
+      ]
+    },
+    {
+      "seq": 21,
+      "kind": "queued_input_discarded",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "input-2",
+            "delivery": "queue",
+            "state": "discarded",
+            "reason": "cleared"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 22,
+      "kind": "llm_attempt_started",
+      "state": null,
+      "notifications": []
+    },
+    {
+      "seq": 23,
+      "kind": "llm_request_start",
+      "state": null,
+      "notifications": []
+    },
+    {
+      "seq": 24,
+      "kind": "assistant_content_delta",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Looking at "
+              },
+              "messageId": "asst-1",
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 25,
+      "kind": "assistant_content_delta",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "the build."
+              },
+              "messageId": "asst-1",
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "kind": "assistant_message_stored",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "cursor_update",
+              "cursorId": "m:asst-1",
+              "capabilities": {
+                "fork": {}
+              },
+              "anchor": {
+                "type": "agent_message",
+                "messageId": "asst-1",
+                "position": "after"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 27,
+      "kind": "llm_attempt_settled",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "querymt": {
+                  "accounting": {
+                    "version": 1,
+                    "session": {
+                      "knownSubtotalUsd": 0.0006150000000000001,
+                      "completeTotalUsd": 0.0006150000000000001,
+                      "complete": true,
+                      "billing": "metered",
+                      "reasons": [],
+                      "pricedAttempts": 1,
+                      "excludedAttempts": 0,
+                      "unresolvedAttempts": 0,
+                      "incompleteAttempts": 0,
+                      "unaccountedGenerations": 0
+                    },
+                    "cycle": {
+                      "cycleId": "cycle-1",
+                      "scope": {
+                        "knownSubtotalUsd": 0.0006150000000000001,
+                        "completeTotalUsd": 0.0006150000000000001,
+                        "complete": true,
+                        "billing": "metered",
+                        "reasons": [],
+                        "pricedAttempts": 1,
+                        "excludedAttempts": 0,
+                        "unresolvedAttempts": 0,
+                        "incompleteAttempts": 0,
+                        "unaccountedGenerations": 0
+                      },
+                      "budget": {
+                        "knownSubtotalUsd": 0.0006150000000000001,
+                        "completeTotalUsd": 0.0006150000000000001,
+                        "reasons": [],
+                        "incompleteAttempts": 0,
+                        "bestEffort": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 28,
+      "kind": "llm_request_end",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "usage_update",
+              "used": 4200,
+              "size": 200000,
+              "_meta": {
+                "querymt": {
+                  "usage": {
+                    "version": 1,
+                    "latestRequest": null,
+                    "sessionTotals": null,
+                    "partial": true
+                  },
+                  "accounting": {
+                    "version": 1,
+                    "session": {
+                      "knownSubtotalUsd": 0.0006150000000000001,
+                      "completeTotalUsd": null,
+                      "complete": false,
+                      "billing": "metered",
+                      "reasons": [
+                        {
+                          "kind": "unaccounted_history"
+                        }
+                      ],
+                      "pricedAttempts": 1,
+                      "excludedAttempts": 0,
+                      "unresolvedAttempts": 0,
+                      "incompleteAttempts": 0,
+                      "unaccountedGenerations": 1
+                    },
+                    "cycle": {
+                      "cycleId": "cycle-1",
+                      "scope": {
+                        "knownSubtotalUsd": 0.0006150000000000001,
+                        "completeTotalUsd": 0.0006150000000000001,
+                        "complete": true,
+                        "billing": "metered",
+                        "reasons": [],
+                        "pricedAttempts": 1,
+                        "excludedAttempts": 0,
+                        "unresolvedAttempts": 0,
+                        "incompleteAttempts": 0,
+                        "unaccountedGenerations": 0
+                      },
+                      "budget": {
+                        "knownSubtotalUsd": 0.0006150000000000001,
+                        "completeTotalUsd": 0.0006150000000000001,
+                        "reasons": [],
+                        "incompleteAttempts": 0,
+                        "bestEffort": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 29,
+      "kind": "tool_call_start",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "plan_update",
+              "plan": {
+                "type": "items",
+                "planId": "querymt-todos",
+                "entries": [
+                  {
+                    "content": "fix the build",
+                    "priority": "high",
+                    "status": "in_progress"
+                  },
+                  {
+                    "content": "run the tests",
+                    "priority": "medium",
+                    "status": "pending"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "querymt/plans": [
+                  {
+                    "type": "items",
+                    "planId": "querymt-todos",
+                    "entries": [
+                      {
+                        "content": "fix the build",
+                        "priority": "high",
+                        "status": "in_progress"
+                      },
+                      {
+                        "content": "run the tests",
+                        "priority": "medium",
+                        "status": "pending"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 30,
+      "kind": "tool_call_end",
+      "state": null,
+      "notifications": []
+    },
+    {
+      "seq": 31,
+      "kind": "tool_call_start",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call-shell",
+              "title": "Run shell",
+              "kind": "execute",
+              "status": "in_progress",
+              "rawInput": {
+                "command": "cargo check"
+              },
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 32,
+      "kind": "tool_call_progress",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-shell",
+              "kind": "execute",
+              "status": "in_progress",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "compiling (50%)"
+                  }
+                }
+              ],
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 33,
+      "kind": "permission_requested",
+      "state": {
+        "sessionId": "s-1",
+        "state": "requires_action",
+        "runId": "run-1",
+        "atMs": 1700000033000
+      },
+      "notifications": []
+    },
+    {
+      "seq": 34,
+      "kind": "permission_granted",
+      "state": {
+        "sessionId": "s-1",
+        "state": "running",
+        "runId": "run-1",
+        "atMs": 1700000034000
+      },
+      "notifications": []
+    },
+    {
+      "seq": 35,
+      "kind": "tool_call_end",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-shell",
+              "kind": "execute",
+              "status": "completed",
+              "title": "Run shell",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "Finished dev"
+                  }
+                }
+              ],
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "cursor_update",
+              "cursorId": "c:call-shell",
+              "anchor": {
+                "type": "tool_call",
+                "toolCallId": "call-shell",
+                "position": "after"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 36,
+      "kind": "elicitation_requested",
+      "state": {
+        "sessionId": "s-1",
+        "state": "requires_action",
+        "runId": "run-1",
+        "atMs": 1700000036000
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "elicitation/requested",
+          "params": {
+            "elicitationId": "elicit-1",
+            "sessionId": "s-1",
+            "message": "Which target?",
+            "requestedSchema": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string"
+                }
+              }
+            },
+            "source": "mcp:docs"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 37,
+      "kind": "elicitation_resolved",
+      "state": {
+        "sessionId": "s-1",
+        "state": "running",
+        "runId": "run-1",
+        "atMs": 1700000037000
+      },
+      "notifications": []
+    },
+    {
+      "seq": 38,
+      "kind": "todo_plan_restored",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "plan_update",
+              "plan": {
+                "type": "items",
+                "planId": "querymt-todos",
+                "entries": [
+                  {
+                    "content": "fix the build",
+                    "priority": "high",
+                    "status": "completed"
+                  },
+                  {
+                    "content": "run the tests",
+                    "priority": "medium",
+                    "status": "in_progress"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "querymt/plans": [
+                  {
+                    "type": "items",
+                    "planId": "querymt-todos",
+                    "entries": [
+                      {
+                        "content": "fix the build",
+                        "priority": "high",
+                        "status": "completed"
+                      },
+                      {
+                        "content": "run the tests",
+                        "priority": "medium",
+                        "status": "in_progress"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 39,
+      "kind": "hook_notice",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "notice",
+              "severity": "info",
+              "title": "post_tool",
+              "description": "formatted 2 files"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 40,
+      "kind": "output_limit_recovery",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "notice",
+              "severity": "info",
+              "title": "Output limit hit; retrying at 64000 tokens"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 41,
+      "kind": "compaction_start",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "compaction_update",
+              "compactionId": "compaction-1",
+              "status": "in_progress",
+              "_meta": {
+                "querymt": {
+                  "compaction": {
+                    "tokensBefore": 4200
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 42,
+      "kind": "compaction_summary_chunk",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "compaction_summary_chunk",
+              "compactionId": "compaction-1",
+              "content": {
+                "type": "text",
+                "text": "The build was fixed."
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 43,
+      "kind": "compaction_end",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "compaction_update",
+              "compactionId": "compaction-1",
+              "status": "completed",
+              "summary": [
+                {
+                  "type": "text",
+                  "text": "The build was fixed."
+                }
+              ],
+              "_meta": {
+                "querymt": {
+                  "compaction": {
+                    "tokensBefore": 4200,
+                    "tokensAfter": 900
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "usage_update",
+              "used": 900,
+              "size": 200000,
+              "_meta": {
+                "querymt": {
+                  "usage": {
+                    "version": 1,
+                    "latestRequest": null,
+                    "sessionTotals": null,
+                    "partial": true
+                  },
+                  "accounting": {
+                    "version": 1,
+                    "session": {
+                      "knownSubtotalUsd": 0.0006150000000000001,
+                      "completeTotalUsd": null,
+                      "complete": false,
+                      "billing": "metered",
+                      "reasons": [
+                        {
+                          "kind": "unaccounted_history"
+                        }
+                      ],
+                      "pricedAttempts": 1,
+                      "excludedAttempts": 0,
+                      "unresolvedAttempts": 0,
+                      "incompleteAttempts": 0,
+                      "unaccountedGenerations": 1
+                    },
+                    "cycle": {
+                      "cycleId": "cycle-1",
+                      "scope": {
+                        "knownSubtotalUsd": 0.0006150000000000001,
+                        "completeTotalUsd": 0.0006150000000000001,
+                        "complete": true,
+                        "billing": "metered",
+                        "reasons": [],
+                        "pricedAttempts": 1,
+                        "excludedAttempts": 0,
+                        "unresolvedAttempts": 0,
+                        "incompleteAttempts": 0,
+                        "unaccountedGenerations": 0
+                      },
+                      "budget": {
+                        "knownSubtotalUsd": 0.0006150000000000001,
+                        "completeTotalUsd": 0.0006150000000000001,
+                        "reasons": [],
+                        "incompleteAttempts": 0,
+                        "bestEffort": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "cursor_update",
+              "cursorId": "k:compaction-1",
+              "anchor": {
+                "type": "compaction",
+                "compactionId": "compaction-1",
+                "position": "after"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 44,
+      "kind": "compaction_start",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "compaction_update",
+              "compactionId": "compaction-2",
+              "status": "in_progress",
+              "_meta": {
+                "querymt": {
+                  "compaction": {
+                    "tokensBefore": 900
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 45,
+      "kind": "compaction_failed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "compaction_update",
+              "compactionId": "compaction-2",
+              "status": "failed",
+              "error": "provider error",
+              "_meta": {
+                "querymt": {
+                  "compaction": {
+                    "tokensBefore": 900
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 46,
+      "kind": "tool_call_start",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call-delegate-1",
+              "title": "Run delegate",
+              "status": "in_progress",
+              "rawInput": {
+                "target_agent_id": "coder",
+                "objective": "fix the lint"
+              },
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 47,
+      "kind": "delegation_requested",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-1",
+            "toolCallId": "call-delegate-1",
+            "state": "requested",
+            "targetAgentId": "coder",
+            "objective": "fix the lint",
+            "requestedAt": 1700000047,
+            "updatedAt": 1700000047,
+            "activity": "historical",
+            "sessionSeq": 47
+          }
+        }
+      ]
+    },
+    {
+      "seq": 48,
+      "kind": "delegation_stage_changed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-1",
+            "toolCallId": "call-delegate-1",
+            "state": "requested",
+            "targetAgentId": "coder",
+            "objective": "fix the lint",
+            "requestedAt": 1700000047,
+            "updatedAt": 1700000048,
+            "activity": "live",
+            "stage": "queued",
+            "sessionSeq": 48,
+            "sourceEpoch": "workflow-1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-delegate-1",
+              "_meta": {
+                "querymt": {
+                  "delegation": {
+                    "delegationId": "delegation-1",
+                    "stage": "queued"
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 49,
+      "kind": "session_forked",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-1",
+            "toolCallId": "call-delegate-1",
+            "state": "forked",
+            "targetAgentId": "coder",
+            "objective": "fix the lint",
+            "childSessionId": "c-1",
+            "selectedModelId": "provider/model-a",
+            "requestedAt": 1700000047,
+            "forkedAt": 1700000049,
+            "updatedAt": 1700000049,
+            "activity": "live",
+            "stage": "queued",
+            "sessionSeq": 49,
+            "sourceEpoch": "workflow-1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "c-1",
+              "title": "coder",
+              "description": "fix the lint",
+              "capabilities": {
+                "cancel": {}
+              },
+              "state": {
+                "state": "running"
+              },
+              "_meta": {
+                "querymt": {
+                  "delegationId": "delegation-1",
+                  "modelId": "provider/model-a",
+                  "requestedAt": 1700000047,
+                  "forkedAt": 1700000049,
+                  "updatedAt": 1700000049
+                }
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-delegate-1",
+              "content": [
+                {
+                  "type": "session",
+                  "sessionId": "c-1"
+                }
+              ],
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 50,
+      "kind": "assistant_content_delta",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "c-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "working on it"
+              },
+              "messageId": "child-msg-1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 51,
+      "kind": "delegation_failed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-1",
+            "toolCallId": "call-delegate-1",
+            "state": "failed",
+            "targetAgentId": "coder",
+            "objective": "fix the lint",
+            "childSessionId": "c-1",
+            "selectedModelId": "provider/model-a",
+            "requestedAt": 1700000047,
+            "forkedAt": 1700000049,
+            "finishedAt": 1700000051,
+            "updatedAt": 1700000051,
+            "error": "lint still fails",
+            "activity": "live",
+            "stage": "queued",
+            "sessionSeq": 51,
+            "sourceEpoch": "workflow-1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "c-1",
+              "title": "coder",
+              "description": "fix the lint",
+              "capabilities": null,
+              "state": {
+                "state": "idle"
+              },
+              "_meta": {
+                "querymt": {
+                  "delegationId": "delegation-1",
+                  "modelId": "provider/model-a",
+                  "requestedAt": 1700000047,
+                  "forkedAt": 1700000049,
+                  "finishedAt": 1700000051,
+                  "updatedAt": 1700000051
+                }
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-delegate-1",
+              "status": "failed",
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 52,
+      "kind": "tool_call_start",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call-delegate-2",
+              "title": "Run delegate",
+              "status": "in_progress",
+              "rawInput": {
+                "target_agent_id": "coder",
+                "objective": "update the docs"
+              },
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 53,
+      "kind": "delegation_requested",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-2",
+            "toolCallId": "call-delegate-2",
+            "state": "requested",
+            "targetAgentId": "coder",
+            "objective": "update the docs",
+            "requestedAt": 1700000053,
+            "updatedAt": 1700000053,
+            "activity": "historical",
+            "sessionSeq": 53
+          }
+        }
+      ]
+    },
+    {
+      "seq": 54,
+      "kind": "session_forked",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-2",
+            "toolCallId": "call-delegate-2",
+            "state": "forked",
+            "targetAgentId": "coder",
+            "objective": "update the docs",
+            "childSessionId": "c-2",
+            "selectedModelId": "provider/model-a",
+            "requestedAt": 1700000053,
+            "forkedAt": 1700000054,
+            "updatedAt": 1700000054,
+            "activity": "historical",
+            "sessionSeq": 54
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "c-2",
+              "title": "coder",
+              "description": "update the docs",
+              "capabilities": {
+                "cancel": {}
+              },
+              "state": {
+                "state": "running"
+              },
+              "_meta": {
+                "querymt": {
+                  "delegationId": "delegation-2",
+                  "modelId": "provider/model-a",
+                  "requestedAt": 1700000053,
+                  "forkedAt": 1700000054,
+                  "updatedAt": 1700000054
+                }
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-delegate-2",
+              "content": [
+                {
+                  "type": "session",
+                  "sessionId": "c-2"
+                }
+              ],
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 55,
+      "kind": "delegation_cancelled",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-2",
+            "toolCallId": "call-delegate-2",
+            "state": "cancelled",
+            "targetAgentId": "coder",
+            "objective": "update the docs",
+            "childSessionId": "c-2",
+            "selectedModelId": "provider/model-a",
+            "requestedAt": 1700000053,
+            "forkedAt": 1700000054,
+            "finishedAt": 1700000055,
+            "updatedAt": 1700000055,
+            "activity": "historical",
+            "sessionSeq": 55
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "c-2",
+              "title": "coder",
+              "description": "update the docs",
+              "capabilities": null,
+              "state": {
+                "state": "idle"
+              },
+              "_meta": {
+                "querymt": {
+                  "delegationId": "delegation-2",
+                  "modelId": "provider/model-a",
+                  "requestedAt": 1700000053,
+                  "forkedAt": 1700000054,
+                  "finishedAt": 1700000055,
+                  "updatedAt": 1700000055
+                }
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-delegate-2",
+              "status": "failed",
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 56,
+      "kind": "delegation_requested",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-3",
+            "state": "requested",
+            "targetAgentId": "coder",
+            "objective": "review the change",
+            "requestedAt": 1700000056,
+            "updatedAt": 1700000056,
+            "activity": "historical",
+            "sessionSeq": 56
+          }
+        }
+      ]
+    },
+    {
+      "seq": 57,
+      "kind": "session_forked",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-3",
+            "state": "forked",
+            "targetAgentId": "coder",
+            "objective": "review the change",
+            "childSessionId": "c-3",
+            "selectedModelId": "provider/model-a",
+            "requestedAt": 1700000056,
+            "forkedAt": 1700000057,
+            "updatedAt": 1700000057,
+            "activity": "historical",
+            "sessionSeq": 57
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "c-3",
+              "title": "coder",
+              "description": "review the change",
+              "capabilities": {
+                "cancel": {}
+              },
+              "state": {
+                "state": "running"
+              },
+              "_meta": {
+                "querymt": {
+                  "delegationId": "delegation-3",
+                  "modelId": "provider/model-a",
+                  "requestedAt": 1700000056,
+                  "forkedAt": 1700000057,
+                  "updatedAt": 1700000057
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 58,
+      "kind": "delegation_completed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/delegationUpdate",
+          "params": {
+            "version": 1,
+            "sessionId": "s-1",
+            "delegationId": "delegation-3",
+            "state": "completed",
+            "targetAgentId": "coder",
+            "objective": "review the change",
+            "childSessionId": "c-3",
+            "selectedModelId": "provider/model-a",
+            "requestedAt": 1700000056,
+            "forkedAt": 1700000057,
+            "finishedAt": 1700000058,
+            "updatedAt": 1700000058,
+            "resultSummary": "looks good",
+            "activity": "historical",
+            "sessionSeq": 58
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "c-3",
+              "title": "coder",
+              "description": "review the change",
+              "capabilities": null,
+              "state": {
+                "state": "idle"
+              },
+              "_meta": {
+                "querymt": {
+                  "delegationId": "delegation-3",
+                  "modelId": "provider/model-a",
+                  "requestedAt": 1700000056,
+                  "forkedAt": 1700000057,
+                  "finishedAt": 1700000058,
+                  "updatedAt": 1700000058
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 59,
+      "kind": "assistant_thinking_delta",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_thought_chunk",
+              "content": {
+                "type": "text",
+                "text": "weighing options"
+              },
+              "messageId": "asst-2",
+              "_meta": {
+                "querymt": {
+                  "reasoning_part_id": "rs_1:summary:0",
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 60,
+      "kind": "slash_command_reply",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "all good"
+              },
+              "_meta": {
+                "querymt": {
+                  "slashCommand": {
+                    "name": "status",
+                    "arguments": "",
+                    "source": "builtin",
+                    "effect": "action"
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 61,
+      "kind": "worktree_command_output",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "created worktree"
+              },
+              "_meta": {
+                "querymt": {
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 62,
+      "kind": "worktree_command_completed",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "worktree ready"
+              },
+              "messageId": "worktree-cmd-wt-cmd-1",
+              "_meta": {
+                "querymt": {
+                  "worktreeCommand": {
+                    "command": "new",
+                    "code": "worktree_created"
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 63,
+      "kind": "worktree_ownership_transferred",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "This session's workspace ws-1 was handed off to session s-2. This session is now read-only."
+              },
+              "messageId": "worktree-handoff-ws-1-s-2",
+              "_meta": {
+                "querymt": {
+                  "worktreeHandoff": {
+                    "workspaceId": "ws-1",
+                    "successorSessionId": "s-2",
+                    "summarySeeded": true
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 64,
+      "kind": "worktree_archived",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "This session's workspace ws-1 was archived. This session is now read-only; run `/worktree remove` to delete the checkout."
+              },
+              "messageId": "worktree-archived-ws-1",
+              "_meta": {
+                "querymt": {
+                  "worktreeArchived": {
+                    "workspaceId": "ws-1",
+                    "bySessionId": "s-1"
+                  },
+                  "runId": "run-1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 65,
+      "kind": "middleware_stopped",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "notice",
+              "severity": "warning",
+              "title": "Step limit reached",
+              "description": "step limit of 50 reached"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 66,
+      "kind": "queued_input_started",
+      "state": null,
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "querymt/session/inputState",
+          "params": {
+            "version": 1,
+            "session_id": "s-1",
+            "input_id": "input-1",
+            "delivery": "queue",
+            "state": "started",
+            "run_id": "run-2"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 67,
+      "kind": "run_completed",
+      "state": {
+        "sessionId": "s-1",
+        "state": "idle",
+        "runId": "run-1",
+        "stopReason": "max_turn_requests",
+        "atMs": 1700000067000
+      },
+      "notifications": []
+    }
+  ],
+  "replay": [
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "current_mode_update",
+        "currentModeId": "build"
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "config_option_update",
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "type": "select",
+            "currentValue": "provider/model-a",
+            "options": [
+              {
+                "value": "provider/model-a",
+                "name": "model-a"
+              }
+            ],
+            "_meta": {
+              "querymt": {
+                "modelEntry": {
+                  "id": "provider/model-a",
+                  "provider": "provider",
+                  "model": "model-a",
+                  "node_id": null
+                }
+              }
+            }
+          },
+          {
+            "id": "mode",
+            "name": "Session Mode",
+            "description": "Controls how the agent operates for this session",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "build",
+            "options": [
+              {
+                "value": "build",
+                "name": "Build",
+                "description": "Full read/write mode"
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Read-only planning mode"
+              },
+              {
+                "value": "review",
+                "name": "Review",
+                "description": "Read-only review mode"
+              }
+            ]
+          },
+          {
+            "id": "reasoning_effort",
+            "name": "Reasoning Effort",
+            "description": "Controls reasoning depth for this session",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "auto",
+                "name": "Auto",
+                "description": "Use model-specific defaults"
+              },
+              {
+                "value": "low",
+                "name": "Low",
+                "description": "Minimal thinking, fastest responses"
+              },
+              {
+                "value": "medium",
+                "name": "Medium",
+                "description": "Balanced thinking"
+              },
+              {
+                "value": "high",
+                "name": "High",
+                "description": "Thorough thinking"
+              },
+              {
+                "value": "max",
+                "name": "Max",
+                "description": "Deepest thinking, highest budget"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "Recorded session",
+        "updatedAt": "2024-01-02T03:04:05Z"
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 900,
+        "size": 200000,
+        "_meta": {
+          "querymt": {
+            "usage": {
+              "version": 1,
+              "latestRequest": null,
+              "sessionTotals": null,
+              "partial": true
+            },
+            "accounting": {
+              "version": 1,
+              "session": {
+                "knownSubtotalUsd": 0.0006150000000000001,
+                "completeTotalUsd": null,
+                "complete": false,
+                "billing": "metered",
+                "reasons": [
+                  {
+                    "kind": "unaccounted_history"
+                  }
+                ],
+                "pricedAttempts": 1,
+                "excludedAttempts": 0,
+                "unresolvedAttempts": 0,
+                "incompleteAttempts": 0,
+                "unaccountedGenerations": 1
+              },
+              "cycle": {
+                "cycleId": "cycle-1",
+                "scope": {
+                  "knownSubtotalUsd": 0.0006150000000000001,
+                  "completeTotalUsd": 0.0006150000000000001,
+                  "complete": true,
+                  "billing": "metered",
+                  "reasons": [],
+                  "pricedAttempts": 1,
+                  "excludedAttempts": 0,
+                  "unresolvedAttempts": 0,
+                  "incompleteAttempts": 0,
+                  "unaccountedGenerations": 0
+                },
+                "budget": {
+                  "knownSubtotalUsd": 0.0006150000000000001,
+                  "completeTotalUsd": 0.0006150000000000001,
+                  "reasons": [],
+                  "incompleteAttempts": 0,
+                  "bestEffort": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "plan_update",
+        "plan": {
+          "type": "items",
+          "planId": "querymt-todos",
+          "entries": [
+            {
+              "content": "fix the build",
+              "priority": "high",
+              "status": "in_progress"
+            },
+            {
+              "content": "run the tests",
+              "priority": "medium",
+              "status": "pending"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "subagent_update",
+        "sessionId": "c-1",
+        "title": "coder",
+        "description": "fix the lint",
+        "capabilities": null,
+        "state": {
+          "state": "idle"
+        },
+        "_meta": {
+          "querymt": {
+            "delegationId": "delegation-1",
+            "modelId": "provider/model-a",
+            "requestedAt": 1700000047,
+            "forkedAt": 1700000049,
+            "finishedAt": 1700000051,
+            "updatedAt": 1700000051
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "subagent_update",
+        "sessionId": "c-2",
+        "title": "coder",
+        "description": "update the docs",
+        "capabilities": null,
+        "state": {
+          "state": "idle"
+        },
+        "_meta": {
+          "querymt": {
+            "delegationId": "delegation-2",
+            "modelId": "provider/model-a",
+            "requestedAt": 1700000053,
+            "forkedAt": 1700000054,
+            "finishedAt": 1700000055,
+            "updatedAt": 1700000055
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "subagent_update",
+        "sessionId": "c-3",
+        "title": "coder",
+        "description": "review the change",
+        "capabilities": null,
+        "state": {
+          "state": "idle"
+        },
+        "_meta": {
+          "querymt": {
+            "delegationId": "delegation-3",
+            "modelId": "provider/model-a",
+            "requestedAt": 1700000056,
+            "forkedAt": 1700000057,
+            "finishedAt": 1700000058,
+            "updatedAt": 1700000058
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "fix the build"
+        },
+        "messageId": "user-1"
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "cursor_update",
+        "cursorId": "m:user-1",
+        "capabilities": {
+          "fork": {}
+        },
+        "anchor": {
+          "type": "user_message",
+          "messageId": "user-1",
+          "position": "after"
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "and run the tests"
+        },
+        "messageId": "user-2"
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "cursor_update",
+        "cursorId": "m:user-2",
+        "capabilities": {
+          "fork": {}
+        },
+        "anchor": {
+          "type": "user_message",
+          "messageId": "user-2",
+          "position": "after"
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Looking at the build."
+        },
+        "messageId": "asst-1",
+        "_meta": {
+          "querymt": {
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "cursor_update",
+        "cursorId": "m:asst-1",
+        "capabilities": {
+          "fork": {}
+        },
+        "anchor": {
+          "type": "agent_message",
+          "messageId": "asst-1",
+          "position": "after"
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-shell",
+        "title": "Run shell",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+          "command": "cargo check"
+        },
+        "_meta": {
+          "querymt": {
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-shell",
+        "kind": "execute",
+        "status": "completed",
+        "title": "Run shell",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "Finished dev"
+            }
+          }
+        ],
+        "_meta": {
+          "querymt": {
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "cursor_update",
+        "cursorId": "c:call-shell",
+        "anchor": {
+          "type": "tool_call",
+          "toolCallId": "call-shell",
+          "position": "after"
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "compaction_update",
+        "compactionId": "compaction-1",
+        "status": "completed",
+        "summary": [
+          {
+            "type": "text",
+            "text": "The build was fixed."
+          }
+        ],
+        "_meta": {
+          "querymt": {
+            "compaction": {
+              "tokensBefore": 4200,
+              "tokensAfter": 900
+            },
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "cursor_update",
+        "cursorId": "k:compaction-1",
+        "anchor": {
+          "type": "compaction",
+          "compactionId": "compaction-1",
+          "position": "after"
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "compaction_update",
+        "compactionId": "compaction-2",
+        "status": "failed",
+        "error": "provider error",
+        "_meta": {
+          "querymt": {
+            "compaction": {
+              "tokensBefore": 900
+            },
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-delegate-1",
+        "title": "Run delegate",
+        "status": "in_progress",
+        "rawInput": {
+          "target_agent_id": "coder",
+          "objective": "fix the lint"
+        },
+        "_meta": {
+          "querymt": {
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-delegate-1",
+        "content": [
+          {
+            "type": "session",
+            "sessionId": "c-1"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-delegate-1",
+        "status": "failed"
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-delegate-2",
+        "title": "Run delegate",
+        "status": "in_progress",
+        "rawInput": {
+          "target_agent_id": "coder",
+          "objective": "update the docs"
+        },
+        "_meta": {
+          "querymt": {
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-delegate-2",
+        "content": [
+          {
+            "type": "session",
+            "sessionId": "c-2"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-delegate-2",
+        "status": "failed"
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "worktree ready"
+        },
+        "messageId": "worktree-cmd-wt-cmd-1",
+        "_meta": {
+          "querymt": {
+            "worktreeCommand": {
+              "command": "new",
+              "code": "worktree_created"
+            },
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "This session's workspace ws-1 was handed off to session s-2. This session is now read-only."
+        },
+        "messageId": "worktree-handoff-ws-1-s-2",
+        "_meta": {
+          "querymt": {
+            "worktreeHandoff": {
+              "workspaceId": "ws-1",
+              "successorSessionId": "s-2",
+              "summarySeeded": true
+            },
+            "runId": "run-1"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "s-1",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "This session's workspace ws-1 was archived. This session is now read-only; run `/worktree remove` to delete the checkout."
+        },
+        "messageId": "worktree-archived-ws-1",
+        "_meta": {
+          "querymt": {
+            "worktreeArchived": {
+              "workspaceId": "ws-1",
+              "bySessionId": "s-1"
+            },
+            "runId": "run-1"
+          }
+        }
+      }
+    }
+  ],
+  "replay_events": [
+    {
+      "seq": 1,
+      "kind": "provider_changed",
+      "updates": []
+    },
+    {
+      "seq": 2,
+      "kind": "session_mode_changed",
+      "updates": []
+    },
+    {
+      "seq": 3,
+      "kind": "session_config_changed",
+      "updates": []
+    },
+    {
+      "seq": 4,
+      "kind": "session_metadata_updated",
+      "updates": []
+    },
+    {
+      "seq": 5,
+      "kind": "slash_commands_changed",
+      "updates": []
+    },
+    {
+      "seq": 6,
+      "kind": "skill_problems_changed",
+      "updates": []
+    },
+    {
+      "seq": 7,
+      "kind": "tools_changed",
+      "updates": []
+    },
+    {
+      "seq": 8,
+      "kind": "runtime_changed",
+      "updates": []
+    },
+    {
+      "seq": 9,
+      "kind": "delegate_models_changed",
+      "updates": []
+    },
+    {
+      "seq": 10,
+      "kind": "mcp_server_auth_required",
+      "updates": []
+    },
+    {
+      "seq": 11,
+      "kind": "prompt_received",
+      "updates": [
+        {
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "fix the build"
+          },
+          "messageId": "user-1"
+        }
+      ]
+    },
+    {
+      "seq": 12,
+      "kind": "user_prompt_block",
+      "updates": []
+    },
+    {
+      "seq": 13,
+      "kind": "prompt_received",
+      "updates": [
+        {
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "and run the tests"
+          },
+          "messageId": "user-2"
+        }
+      ]
+    },
+    {
+      "seq": 14,
+      "kind": "run_started",
+      "updates": []
+    },
+    {
+      "seq": 15,
+      "kind": "input_queued",
+      "updates": []
+    },
+    {
+      "seq": 16,
+      "kind": "steering_accepted",
+      "updates": []
+    },
+    {
+      "seq": 17,
+      "kind": "steering_applied",
+      "updates": []
+    },
+    {
+      "seq": 18,
+      "kind": "steering_accepted",
+      "updates": []
+    },
+    {
+      "seq": 19,
+      "kind": "steering_discarded",
+      "updates": []
+    },
+    {
+      "seq": 20,
+      "kind": "input_queued",
+      "updates": []
+    },
+    {
+      "seq": 21,
+      "kind": "queued_input_discarded",
+      "updates": []
+    },
+    {
+      "seq": 22,
+      "kind": "llm_attempt_started",
+      "updates": []
+    },
+    {
+      "seq": 23,
+      "kind": "llm_request_start",
+      "updates": []
+    },
+    {
+      "seq": 24,
+      "kind": "assistant_content_delta",
+      "updates": []
+    },
+    {
+      "seq": 25,
+      "kind": "assistant_content_delta",
+      "updates": []
+    },
+    {
+      "seq": 26,
+      "kind": "assistant_message_stored",
+      "updates": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "Looking at the build."
+          },
+          "messageId": "asst-1"
+        }
+      ]
+    },
+    {
+      "seq": 27,
+      "kind": "llm_attempt_settled",
+      "updates": []
+    },
+    {
+      "seq": 28,
+      "kind": "llm_request_end",
+      "updates": []
+    },
+    {
+      "seq": 29,
+      "kind": "tool_call_start",
+      "updates": [
+        {
+          "sessionUpdate": "plan",
+          "entries": [
+            {
+              "content": "fix the build",
+              "priority": "high",
+              "status": "in_progress"
+            },
+            {
+              "content": "run the tests",
+              "priority": "medium",
+              "status": "pending"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "seq": 30,
+      "kind": "tool_call_end",
+      "updates": []
+    },
+    {
+      "seq": 31,
+      "kind": "tool_call_start",
+      "updates": [
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call-shell",
+          "title": "Run shell",
+          "kind": "execute",
+          "status": "in_progress",
+          "rawInput": {
+            "command": "cargo check"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 32,
+      "kind": "tool_call_progress",
+      "updates": []
+    },
+    {
+      "seq": 33,
+      "kind": "permission_requested",
+      "updates": []
+    },
+    {
+      "seq": 34,
+      "kind": "permission_granted",
+      "updates": []
+    },
+    {
+      "seq": 35,
+      "kind": "tool_call_end",
+      "updates": [
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-shell",
+          "kind": "execute",
+          "status": "completed",
+          "title": "Run shell",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "Finished dev"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "seq": 36,
+      "kind": "elicitation_requested",
+      "updates": []
+    },
+    {
+      "seq": 37,
+      "kind": "elicitation_resolved",
+      "updates": []
+    },
+    {
+      "seq": 38,
+      "kind": "todo_plan_restored",
+      "updates": []
+    },
+    {
+      "seq": 39,
+      "kind": "hook_notice",
+      "updates": []
+    },
+    {
+      "seq": 40,
+      "kind": "output_limit_recovery",
+      "updates": []
+    },
+    {
+      "seq": 41,
+      "kind": "compaction_start",
+      "updates": []
+    },
+    {
+      "seq": 42,
+      "kind": "compaction_summary_chunk",
+      "updates": []
+    },
+    {
+      "seq": 43,
+      "kind": "compaction_end",
+      "updates": []
+    },
+    {
+      "seq": 44,
+      "kind": "compaction_start",
+      "updates": []
+    },
+    {
+      "seq": 45,
+      "kind": "compaction_failed",
+      "updates": []
+    },
+    {
+      "seq": 46,
+      "kind": "tool_call_start",
+      "updates": [
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call-delegate-1",
+          "title": "Run delegate",
+          "status": "in_progress",
+          "rawInput": {
+            "target_agent_id": "coder",
+            "objective": "fix the lint"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 47,
+      "kind": "delegation_requested",
+      "updates": []
+    },
+    {
+      "seq": 48,
+      "kind": "delegation_stage_changed",
+      "updates": []
+    },
+    {
+      "seq": 49,
+      "kind": "session_forked",
+      "updates": []
+    },
+    {
+      "seq": 50,
+      "kind": "assistant_content_delta",
+      "updates": []
+    },
+    {
+      "seq": 51,
+      "kind": "delegation_failed",
+      "updates": []
+    },
+    {
+      "seq": 52,
+      "kind": "tool_call_start",
+      "updates": [
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call-delegate-2",
+          "title": "Run delegate",
+          "status": "in_progress",
+          "rawInput": {
+            "target_agent_id": "coder",
+            "objective": "update the docs"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 53,
+      "kind": "delegation_requested",
+      "updates": []
+    },
+    {
+      "seq": 54,
+      "kind": "session_forked",
+      "updates": []
+    },
+    {
+      "seq": 55,
+      "kind": "delegation_cancelled",
+      "updates": []
+    },
+    {
+      "seq": 56,
+      "kind": "delegation_requested",
+      "updates": []
+    },
+    {
+      "seq": 57,
+      "kind": "session_forked",
+      "updates": []
+    },
+    {
+      "seq": 58,
+      "kind": "delegation_completed",
+      "updates": []
+    },
+    {
+      "seq": 59,
+      "kind": "assistant_thinking_delta",
+      "updates": [
+        {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "weighing options"
+          },
+          "messageId": "asst-2",
+          "_meta": {
+            "querymt": {
+              "reasoning_part_id": "rs_1:summary:0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 60,
+      "kind": "slash_command_reply",
+      "updates": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "all good"
+          },
+          "_meta": {
+            "querymt": {
+              "slashCommand": {
+                "name": "status",
+                "arguments": "",
+                "source": "builtin",
+                "effect": "action"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 61,
+      "kind": "worktree_command_output",
+      "updates": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "created worktree"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 62,
+      "kind": "worktree_command_completed",
+      "updates": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "worktree ready"
+          },
+          "messageId": "worktree-cmd-wt-cmd-1",
+          "_meta": {
+            "querymt": {
+              "worktreeCommand": {
+                "command": "new",
+                "code": "worktree_created"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 63,
+      "kind": "worktree_ownership_transferred",
+      "updates": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "This session's workspace ws-1 was handed off to session s-2. This session is now read-only."
+          },
+          "messageId": "worktree-handoff-ws-1-s-2",
+          "_meta": {
+            "querymt": {
+              "worktreeHandoff": {
+                "workspaceId": "ws-1",
+                "successorSessionId": "s-2",
+                "summarySeeded": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 64,
+      "kind": "worktree_archived",
+      "updates": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "This session's workspace ws-1 was archived. This session is now read-only; run `/worktree remove` to delete the checkout."
+          },
+          "messageId": "worktree-archived-ws-1",
+          "_meta": {
+            "querymt": {
+              "worktreeArchived": {
+                "workspaceId": "ws-1",
+                "bySessionId": "s-1"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seq": 65,
+      "kind": "middleware_stopped",
+      "updates": []
+    },
+    {
+      "seq": 66,
+      "kind": "queued_input_started",
+      "updates": []
+    },
+    {
+      "seq": 67,
+      "kind": "run_completed",
+      "updates": []
+    }
+  ]
+}
