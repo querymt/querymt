@@ -45,6 +45,9 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   surface drops its handle the session closes; the next input routed to it finds a dead
   weak entry and prunes it. There is no manual reference counting and no close call to the
   agent.
+  A `SessionPane` keeps its own composer, chrome and transcript-item state in the groups
+  `ComposerState`, `ChromeState` and `ItemsState` (see [ui.md](ui.md)); none of that is on
+  the `OpenSession`, which two panes of the same session share.
 
 ## Calls go one way
 

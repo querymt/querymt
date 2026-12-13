@@ -147,6 +147,23 @@ stack for delegated sessions and verified transcript references (`Vec<SessionRef
 transcript list, expanded rows, the composer, attachments and the request-card drafts.
 Two panes showing the same session share the `OpenSession` and nothing else.
 
+The state that is not the pane's shell is in three plain groups in `session_pane.rs`, held
+by value (design D3 and D5 of `finish-gpui-restructure`; like the `QmtApp` sub-states they
+never take `Context`):
+
+| Group (`SessionPane` field) | Owns | Logic on the group |
+|---|---|---|
+| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the delivery mode, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
+| `ChromeState` (`chrome`) | the details panel, actions menu, plan and waiting list flags, the usage ring's totals, pin and hover | `close_popover` (waiting list, details, menu, first open one), `close_all` (details and menu) |
+| `ItemsState` (`items`) | expanded rows (`expanded`), the copied marker, the find bar, the turn changes panel, the edit card viewers (`diff_cards`) | `retain_for_session`: the viewers belong to one session |
+
+What stays on `SessionPane` itself: the store, `density`, `glass`, `palette` (the only
+field no other module reads, so the only private one), `session`, `back`, `transcript`,
+`smooth_scroll`, `dismissed`, `cards`, `reserved_w` and the subscriptions. The
+`session_view/` modules, `find.rs`, `diff_view.rs`, `turn_diff.rs`, `delegates.rs` and the
+other `ui/` modules read the others, so those are `pub(super)`; the quick panel reaches a
+pane only through its methods.
+
 - The header uses the view's nonempty title, otherwise falling back to the catalog. An
   explicit null shows "Untitled session" without falling back to a potentially stale
   catalog title.
@@ -242,7 +259,7 @@ files are replaced only when a call changes, never per frame or per scroll step.
 `TurnDiff.view` is built when a turn opens (folds and scroll start fresh); when a running
 turn's calls change, `DiffView::set_patch` replaces the files (the kit resets the viewport)
 and scrolls back to the file that was at the top, read from the first header drawn in the
-last frame, since the kit exposes no scroll position; `SessionPane.diff_cards`
+last frame, since the kit exposes no scroll position; `SessionPane.items.diff_cards`
 holds one `DiffView` per expanded edit card (`sync_diff_cards`, run at the top of
 `render_session`: created on expand, dropped on collapse or when the session changes), handed
 to the row renderer through `RenderCtx.diff_cards`. An edit card is as tall as its diff, up
@@ -534,7 +551,7 @@ The matcher (`Matcher`, `match_ranges`) is a case-insensitive literal match. A w
 in the query matches spaces and tabs, never a newline, so a match stays in one block. Case
 folding is per char with a byte map back into the text, so offsets stay on char boundaries.
 
-The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.rs`):
+The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `find.rs`):
 
 - **Keys** (D5): `FindInSession` in `keys.rs` is bound to `cmd-f` / `ctrl-f` with no context.
   `QmtApp` handles it only for `Page::Session` with the palette closed. The composer is not
@@ -866,7 +883,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
-| `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
+| `../src/ui/session_pane.rs` | `SessionPane` and its groups `ComposerState`, `ChromeState` and `ItemsState`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
 | `../src/ui/session_view.rs` | The session page's module root: the shared constants (`CODE_PX`, `CHAT_MAX`, the dock sizes), the module declarations and the imports the parts share. |
 | `../src/ui/session_view/render_ctx.rs` | `Density` and `RenderCtx`: what a frame's rows are built from, and the row signatures. |
 | `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building and the scroll probe. |

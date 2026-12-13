@@ -140,8 +140,9 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   `bar_max_lines(display, scale, error)` (`panel.rs`), then scrolls: as many lines as fit
   under the window's cap (the lesser of `MAX_HEIGHT` and 70 % of the display), less the root's border
   and, while an error shows above the bar, `ERROR_ROOM`. `render` passes it to
-  `SessionPane::set_composer_bar(bar, max_lines, cx)`; a conversation's composer keeps the
-  density's own limit (6 compact). Without that the bar would stop at the composer's six
+  `SessionPane::set_composer_bar(bar, max_lines, cx)`, which sets `composer.rest_lines` and
+  `composer.max_lines` of the pane's `ComposerState` (see [ui.md](ui.md)); a conversation's
+  composer keeps the density's own limit (6 compact). Without that the bar would stop at the composer's six
   lines and the window with it, however long the prompt.
 - **Corner radii** are three, so every shape reads as concentric with the panel's 20 px
   (`chrome::RADIUS`): the panel itself; `Density::HUD_SURFACE_RADIUS` (12 = 20 less the 8 px

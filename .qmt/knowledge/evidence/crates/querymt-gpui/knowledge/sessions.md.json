@@ -143,7 +143,7 @@
         "crates/querymt-gpui/src/store/hub.rs#AgentsStore::open": "symbol-v1:7d01e1955fde6ce6",
         "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp": "symbol-v1:1627795ee27b815d"
       },
-      "text": "sha256-v1:a4db4b5ca5cd1738ce7cd1ede0392ea7000e433008ec50378d042ba71a09ed3a"
+      "text": "sha256-v1:a5dc13629bf6a1b09639b3c73b0baa8c05a4eb70f97e356c160c8ee3f7c6061e"
     },
     "section:[\"Open sessions, the session core and the transcript projection\",\"Sending\"]": {
       "dependencies": {
