@@ -96,12 +96,11 @@ impl LocalAgentHandle {
                 &crate::agent::remote::node_manager::GetRemoteDelegateModels(request),
             )
             .await?;
-        let viewer = self.mesh().map(|mesh| mesh.peer_id().to_string());
         for assignment in &mut result.assignments {
-            Self::qualify_owner_model(&mut assignment.model.0, node_id, viewer.as_deref());
+            Self::qualify_owner_model(&mut assignment.model.0, node_id);
         }
         for assignment in &mut result.orphaned_overrides {
-            Self::qualify_owner_model(&mut assignment.model.0, node_id, viewer.as_deref());
+            Self::qualify_owner_model(&mut assignment.model.0, node_id);
         }
         Ok(result)
     }
@@ -110,14 +109,11 @@ impl LocalAgentHandle {
     fn qualify_owner_model(
         model: &mut Option<crate::delegation::DelegateModelOverride>,
         node_id: &str,
-        viewer: Option<&str>,
     ) {
-        if let Some(model) = model {
-            model.node_id = match model.node_id.as_deref() {
-                None => Some(node_id.to_owned()),
-                Some(node) if Some(node) == viewer => None,
-                _ => model.node_id.clone(),
-            };
+        if let Some(model) = model
+            && model.node_id.as_deref() == Some("local")
+        {
+            model.node_id = Some(node_id.to_owned());
         }
     }
 
@@ -127,9 +123,8 @@ impl LocalAgentHandle {
         node_id: &str,
         mut request: crate::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<crate::control::delegate_models::SetDelegateModelResponse, Error> {
-        // In the client catalog an unqualified model is local to this viewer,
-        // not to the owner receiving the forwarded request.
-        if request.model_id.0.is_some() && request.node_id.is_none() {
+        // Only explicit `local` pins the viewer. An omitted delegate node inherits routing.
+        if request.node_id.as_deref() == Some("local") {
             request.node_id = Some(
                 self.mesh()
                     .ok_or_else(Error::method_not_found)?
@@ -144,13 +139,7 @@ impl LocalAgentHandle {
                 &crate::agent::remote::node_manager::SetRemoteDelegateModel(request),
             )
             .await?;
-        Self::qualify_owner_model(
-            &mut result.model.0,
-            node_id,
-            self.mesh()
-                .map(|mesh| mesh.peer_id().to_string())
-                .as_deref(),
-        );
+        Self::qualify_owner_model(&mut result.model.0, node_id);
         Ok(result)
     }
 
@@ -897,8 +886,9 @@ mod tests {
     #[test]
     fn delegate_models_preserve_physical_provider_nodes_across_owner_and_viewer() {
         for (reported, expected) in [
-            (None, Some("B")),
-            (Some("A"), None),
+            (None, None),
+            (Some("local"), Some("B")),
+            (Some("A"), Some("A")),
             (Some("B"), Some("B")),
             (Some("C"), Some("C")),
         ] {
@@ -906,11 +896,11 @@ mod tests {
                 model_id: "provider/model".into(),
                 node_id: reported.map(str::to_owned),
             });
-            LocalAgentHandle::qualify_owner_model(&mut model, "B", Some("A"));
+            LocalAgentHandle::qualify_owner_model(&mut model, "B");
             assert_eq!(model.unwrap().node_id.as_deref(), expected);
         }
         let mut inherited = None;
-        LocalAgentHandle::qualify_owner_model(&mut inherited, "B", Some("A"));
+        LocalAgentHandle::qualify_owner_model(&mut inherited, "B");
         assert!(inherited.is_none());
     }
 

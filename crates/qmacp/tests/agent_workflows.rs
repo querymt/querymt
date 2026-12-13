@@ -1,6 +1,7 @@
 //! All write-like RPCs in these tests go to disposable in-memory mock servers.
 
 use std::process::{Output, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -448,21 +449,351 @@ fn quota(model: Option<&str>) -> Value {
 
 /// Provider usage is listed once per provider (and peer); a model carries only
 /// a quota set on it. The host account is read once per peer provider.
+fn inventory_fixture() -> Value {
+    json!({"models": [
+        {"id":"codex/x", "provider":"codex", "model":"x"},
+        {"id":"codex/x", "provider":"codex", "model":"x", "node_id":"peer"},
+        {"id":"codex/y", "provider":"codex", "model":"y", "node_id":"peer"},
+        {"id":"other/x", "provider":"other", "model":"x", "node_id":"peer"},
+    ]})
+}
+
+fn discovery_reply(request: &Value) -> Reply {
+    match request["method"].as_str() {
+        Some("_querymt/capabilities") => Reply::Result(json!({
+            "methods":["querymt/mesh/nodes", "querymt/mesh/status"],
+        })),
+        Some("_querymt/mesh/status") => Reply::Result(json!({"peer_id":"server-id"})),
+        Some("_querymt/mesh/nodes") => Reply::Result(json!({"nodes":[
+            {"id":"peer", "label":"Shelf"}, {"id":"peer", "label":"Shelf"},
+            {"id":"label-collision", "label":"peer"}, {"id":"reserved", "label":"local"},
+            {"id":"p2", "label":"Common"}, {"id":"p1", "label":"Common"},
+        ]})),
+        Some("_querymt/models") => Reply::Result(inventory_fixture()),
+        Some("_querymt/refreshModels") => {
+            assert_eq!(request["params"]["wait_for_completion"], true);
+            Reply::Result(inventory_fixture())
+        }
+        _ => unexpected(request),
+    }
+}
+
 #[tokio::test]
-async fn models_usage_groups_provider_and_model_budgets() {
+async fn node_labels_and_peer_ids_resolve_deterministically() {
+    for (selector, expected) in [
+        ("Shelf", "peer"),
+        ("peer", "peer"),
+        ("local", "server-id"),
+        ("server-id", "server-id"),
+    ] {
+        let server = MockServer::start(discovery_reply).await;
+        let out = invoke(
+            cli().args([
+                "--quiet",
+                "--url",
+                &server.url,
+                "models",
+                "--node",
+                selector,
+            ]),
+            None,
+        )
+        .await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let rows = events(&out)[0]["models"].as_array().unwrap().clone();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|model| model["node_id"] == expected));
+        server.finish().await;
+    }
+    for (selector, error) in [("Common", "p1, p2"), ("shelf", "qmacp mesh nodes")] {
+        let server = MockServer::start(discovery_reply).await;
+        let out = invoke(
+            cli().args([
+                "--quiet",
+                "--url",
+                &server.url,
+                "models",
+                "--node",
+                selector,
+            ]),
+            None,
+        )
+        .await;
+        assert_eq!(out.status.code(), Some(1));
+        assert!(events(&out)[0].to_string().contains(error));
+        let requests = server.finish().await;
+        assert_eq!(requests.last().unwrap()["method"], "_querymt/mesh/nodes");
+    }
+}
+
+#[tokio::test]
+async fn inventory_lists_labeled_copies_and_combines_filters() {
+    for filtered in [false, true] {
+        let server = MockServer::start(discovery_reply).await;
+        let mut command = cli();
+        command.args(["--quiet", "--url", &server.url, "models"]);
+        if filtered {
+            command.args([
+                "--node",
+                "Shelf",
+                "--query",
+                "/x",
+                "--provider",
+                "codex",
+                "--refresh",
+            ]);
+        }
+        let out = invoke(&mut command, None).await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let records = events(&out);
+        let models = records[0]["models"].as_array().unwrap();
+        assert_eq!(models.len(), if filtered { 1 } else { 4 });
+        if !filtered {
+            assert_eq!(models[0]["id"], "codex/x");
+            assert_eq!(models[0]["node_label"], "local");
+        }
+        let peer = &models[usize::from(!filtered)];
+        assert_eq!(peer["id"], "codex/x");
+        assert_eq!(peer["node_label"], "Shelf");
+        assert_eq!(peer["local"], false);
+        server.finish().await;
+    }
+}
+
+fn pin_entry(id: &str, node: Option<&str>, recipe: Option<&str>) -> Value {
+    let (provider, model) = id.split_once('/').unwrap();
+    json!({"id": id, "provider": provider, "model": model, "label": model,
+        "source": if recipe.is_some() { "cached" } else { "catalog" },
+        "node_id": node, "default_recipe": recipe})
+}
+
+async fn pin_fixture(
+    catalog: Value,
+    profile_model: Option<&'static str>,
+    readback: Option<(&'static str, Option<&'static str>)>,
+) -> MockServer {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let written = AtomicBool::new(false);
+    MockServer::start(move |request| match request["method"].as_str() {
+        Some("_querymt/capabilities") => Reply::Result(json!({
+            "strict_model_routing_version": 1,
+            "methods":["querymt/mesh/nodes", "querymt/mesh/status", "querymt/refreshModels"],
+        })),
+        Some("_querymt/refreshModels") => {
+            assert_eq!(request["params"]["wait_for_completion"], true);
+            Reply::Result(catalog.clone())
+        }
+        Some("session/set_config_option") => {
+            assert!(readback.is_some(), "preflight must fail before a write");
+            assert!(!written.swap(true, Ordering::SeqCst), "a write may never be retried");
+            Reply::Result(json!({"configOptions": []}))
+        }
+        Some("session/resume") => {
+            let (model, node) = if written.load(Ordering::SeqCst) {
+                readback.expect("test configured a readback")
+            } else {
+                ("test/previous", None)
+            };
+            Reply::Result(json!({"configOptions":[{
+                "id":"model", "name":"Model", "type":"select", "currentValue":model,
+                "options":[{"value":model,"name":model}],
+                "_meta":{"querymt":{"modelEntry":{"node_id": node}, "profileModelId": profile_model}},
+            }]}))
+        }
+        _ => discovery_reply(request),
+    }).await
+}
+
+#[tokio::test]
+async fn omitted_node_selects_the_acp_server() {
+    let model = "test/thing@variant";
+    let server = pin_fixture(
+        json!({"models":[pin_entry(model, None, None), pin_entry(model, Some("peer"), None)]}),
+        None,
+        Some((model, None)),
+    )
+    .await;
+    let out = invoke(
+        cli().args([
+            "--quiet",
+            "--url",
+            &server.url,
+            "set-model",
+            "session",
+            model,
+        ]),
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let reply = &events(&out)[0];
+    assert_eq!(reply["model"], model);
+    assert_eq!(
+        reply["node"],
+        json!({"id":"server-id", "label":"local", "local":true})
+    );
+    let requests = server.finish().await;
+    let write = &requests[requests.len() - 2];
+    assert_eq!(write["method"], "session/set_config_option");
+    assert_eq!(write["params"]["value"], model);
+    assert_eq!(
+        write["params"]["_meta"]["querymt"]["modelEntry"]["node_id"],
+        "local"
+    );
+    assert_eq!(requests.last().unwrap()["method"], "session/resume");
+}
+
+#[tokio::test]
+async fn provider_wide_advertisement_does_not_match_a_concrete_model() {
+    let server = pin_fixture(
+        json!({"models":[pin_entry("test/*", None, None)]}),
+        None,
+        None,
+    )
+    .await;
+    let out = invoke(
+        cli().args([
+            "--quiet",
+            "--url",
+            &server.url,
+            "set-model",
+            "session",
+            "test/specific",
+        ]),
+        None,
+    )
+    .await;
+    assert_eq!(out.status.code(), Some(3));
+    assert!(
+        events(&out)[0]
+            .to_string()
+            .contains("not advertised on node local")
+    );
+    assert_eq!(
+        server.finish().await.last().unwrap()["method"],
+        "_querymt/refreshModels"
+    );
+}
+
+#[tokio::test]
+async fn pin_preflight_uses_a_completed_catalog_refresh() {
+    for available in [false, true] {
+        let server = pin_fixture(json!({
+            "models":[pin_entry("test/model", Some("peer"), None)],
+            "meta":{"remote_node_availability":{"peer":if available { "available" } else { "unavailable" }}},
+        }), None, available.then_some(("test/model", Some("peer")))).await;
+        let out = invoke(
+            cli().args([
+                "--quiet",
+                "--url",
+                &server.url,
+                "set-model",
+                "session",
+                "test/model",
+                "--node",
+                "Shelf",
+            ]),
+            None,
+        )
+        .await;
+        assert_eq!(
+            out.status.code(),
+            Some(if available { 0 } else { 3 }),
+            "{:?}",
+            events(&out)
+        );
+        let requests = server.finish().await;
+        if available {
+            let tail = &requests[requests.len() - 3..];
+            assert_eq!(tail[0]["method"], "_querymt/refreshModels");
+            assert_eq!(tail[1]["method"], "session/set_config_option");
+            assert_eq!(
+                tail[1]["params"]["_meta"]["querymt"]["modelEntry"]["node_id"],
+                "peer"
+            );
+            assert_eq!(tail[2]["method"], "session/resume");
+            assert_eq!(
+                events(&out)[0]["node"],
+                json!({"id":"peer", "label":"Shelf", "local":false})
+            );
+        } else {
+            assert_eq!(requests.last().unwrap()["method"], "_querymt/refreshModels");
+            assert!(
+                events(&out)[0]
+                    .to_string()
+                    .contains("peer is unavailable for model test/model")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cached_file_selects_its_default_recipe() {
+    const FILE: &str = "test/hf:fixture:file.gguf";
+    const RECIPE: &str = "test/recipe:fixture";
+    for (profile, observed, success) in [
+        (None, RECIPE, true),
+        (Some(FILE), FILE, true),
+        (None, FILE, false),
+    ] {
+        let server = pin_fixture(
+            json!({"models":[pin_entry(FILE, None, Some(RECIPE))]}),
+            profile,
+            Some((observed, None)),
+        )
+        .await;
+        let out = invoke(
+            cli().args([
+                "--quiet",
+                "--url",
+                &server.url,
+                "set-model",
+                "session",
+                FILE,
+            ]),
+            None,
+        )
+        .await;
+        let reply = &events(&out)[0];
+        assert_eq!(
+            out.status.code(),
+            Some(if success { 0 } else { 3 }),
+            "{reply:?}"
+        );
+        if success {
+            assert_eq!(reply["model"], observed);
+        } else {
+            assert_eq!(reply["recovery"]["expected"]["model"], RECIPE);
+            assert_eq!(reply["recovery"]["observed"]["model"], observed);
+        }
+        let requests = server.finish().await;
+        let tail = &requests[requests.len() - 3..];
+        assert_eq!(tail[0]["method"], "session/resume");
+        assert_eq!(tail[1]["params"]["value"], FILE);
+        assert_eq!(tail[2]["method"], "session/resume");
+    }
+}
+
+#[tokio::test]
+async fn inventory_labels_local_and_remote_copies() {
     let host = json!({"fetched_at": 1, "plan": "plus",
         "limits": [{"id": "weekly", "used_percent": 12.0, "reached": false}]});
     let host_reply = host.clone();
     let server = MockServer::start(move |request| match request["method"].as_str() {
-        Some("_querymt/models") => Reply::Result(usage_models()),
+        Some("_querymt/models") => {
+            let mut catalog = usage_models();
+            catalog["models"][0] = json!({"id":"codex/x", "provider":"codex", "model":"x"});
+            Reply::Result(catalog)
+        }
+        Some("_querymt/mesh/status") => Reply::Result(json!({"peer_id": "server-id"})),
         Some("_querymt/capabilities") => Reply::Result(json!({
             "features": {"auth_account": true},
             "mesh_access_version": 1,
             "methods": ["querymt/auth/account", "querymt/mesh/getPeerAccess",
-                        "querymt/mesh/providerAccountUsage"],
+                        "querymt/mesh/providerAccountUsage", "querymt/mesh/status"],
         })),
         Some("_querymt/auth/account") => Reply::Result(json!({"accounts": [
-            {"provider": "local", "status": "ok", "account": {"limits": []}},
+            {"provider": "codex", "status": "ok", "account": {"limits": []}},
             {"provider": "unlisted", "status": "ok"},
         ]})),
         Some("_querymt/mesh/getPeerAccess") => Reply::Result(json!({
@@ -492,10 +823,16 @@ async fn models_usage_groups_provider_and_model_budgets() {
     assert_eq!(
         result["providerUsage"],
         json!([
-            {"provider": "local", "account": {"provider": "local", "status": "ok", "account": {"limits": []}}},
+            {"provider": "codex", "account": {"provider": "codex", "status": "ok", "account": {"limits": []}}},
             {"provider": "codex", "nodeId": "peer", "hostAccount": host, "grantQuotas": [quota(None)]},
         ])
     );
+    assert_eq!(result["models"][0]["id"], result["models"][1]["id"]);
+    assert_eq!(result["models"][0]["node_id"], "server-id");
+    assert_eq!(result["models"][0]["node_label"], "local");
+    assert_eq!(result["models"][0]["local"], true);
+    assert_eq!(result["models"][1]["node_label"], "peer");
+    assert_eq!(result["models"][1]["local"], false);
     assert_eq!(
         result["models"][1]["modelUsage"],
         json!({"grantQuotas": [quota(Some("x"))]})
@@ -608,7 +945,26 @@ async fn models_usage_distinguishes_unavailable_and_empty_grants() {
         .await;
         assert!(out.status.success(), "{:?}", events(&out));
         let result = &events(&out)[0];
-        assert_eq!(result["models"], usage_models()["models"]);
+        let mut expected = usage_models();
+        for (index, row) in expected["models"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            row["node_id"] = if index == 0 {
+                Value::Null
+            } else {
+                json!("peer")
+            };
+            row["node_label"] = if index == 0 {
+                json!("local")
+            } else {
+                json!("peer")
+            };
+            row["local"] = json!(index == 0);
+        }
+        assert_eq!(result["models"], expected["models"]);
         assert_eq!(result["providerUsage"], json!([]));
         let grant = result["usageUnavailable"]
             .as_array()
@@ -1149,8 +1505,1002 @@ async fn rejected_and_uncertain_submissions_keep_the_generated_input_id() {
     }
 }
 
+fn delegate_state() -> Arc<std::sync::Mutex<Value>> {
+    Arc::new(std::sync::Mutex::new(json!({
+        "version":1, "session_id":"delegating-session", "profile_id":"quorum", "durable":true, "editable":true, "revision":4,
+        "assignments":[
+            {"agent_id":"coder", "source":"override", "model":{"model_id":"test/unadvertised", "node_id":"old-peer"}, "configured_default_model_id":"test/coder", "reasoning_effort":"auto"},
+            {"agent_id":"reviewer", "source":"profile_default", "model":null, "configured_default_model_id":"test/reviewer", "reasoning_effort":null},
+        ],
+        "orphaned_overrides":[{"agent_id":"retired", "model":{"model_id":"test/retired"}, "reasoning_effort":null}],
+    })))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DelegateReply {
+    Normal,
+    OldServer,
+    Conflict,
+    LostReply,
+    BadReadback,
+    Batch,
+    BatchMissing,
+    BatchPartial,
+}
+
+async fn delegate_fixture(state: Arc<std::sync::Mutex<Value>>, reply: DelegateReply) -> MockServer {
+    delegate_fixture_with_file(state, reply, None).await
+}
+
+async fn delegate_fixture_with_file(
+    state: Arc<std::sync::Mutex<Value>>,
+    reply: DelegateReply,
+    file: Option<std::path::PathBuf>,
+) -> MockServer {
+    let mut writes = 0;
+    let batch = matches!(
+        reply,
+        DelegateReply::Batch | DelegateReply::BatchMissing | DelegateReply::BatchPartial
+    );
+    MockServer::start(move |request| {
+        let mut state = state.lock().unwrap();
+        let params = &request["params"];
+        match request["method"].as_str().unwrap() {
+            "_querymt/capabilities" => Reply::Result(json!({
+                "strict_model_routing_version": if reply == DelegateReply::OldServer { Value::Null } else { json!(1) },
+                "methods": ["querymt/session/delegateModels", "querymt/session/setDelegateModel", "querymt/refreshModels", "querymt/mesh/status", "querymt/mesh/nodes"],
+            })),
+            "_querymt/refreshModels" => {
+                assert_eq!(params["wait_for_completion"], true);
+                let mut models = vec![pin_entry("test/next",None,None), pin_entry("test/reviewer",None,None)];
+                if batch {
+                    models.extend([pin_entry("test/next",Some("peer"),None), pin_entry("test/unadvertised",Some("peer"),None)]);
+                    if reply != DelegateReply::BatchMissing { models.push(pin_entry("test/reviewer",Some("peer"),None)); }
+                }
+                Reply::Result(json!({"models":models,"meta":{"remote_node_availability":{"peer":"available"}}}))
+            }
+            "session/new" if batch => Reply::Result(json!({"sessionId":state["session_id"]})),
+            "session/resume" if batch => Reply::Result(json!({"configOptions":[{
+                "id":"model","name":"Model","type":"select","currentValue":"test/main","options":[],
+                "_meta":{"querymt":{"modelEntry":{"node_id":"main-peer"}}},
+            }]})),
+            "session/prompt" if batch => Reply::Result(json!({"stopReason":"end_turn"})),
+            "_querymt/session/delegateModels" => {
+                assert_eq!(params["sessionId"], state["session_id"]);
+                let mut snapshot = state.clone();
+                if writes > 0 && reply == DelegateReply::BadReadback { snapshot["revision"] = json!(999); }
+                Reply::Result(snapshot)
+            }
+            "_querymt/session/setDelegateModel" => {
+                assert!(writes < if batch { 2 } else { 1 }, "not retried");
+                writes += 1;
+                assert_eq!(params["expectedRevision"], state["revision"]);
+                if reply == DelegateReply::Conflict {
+                    return Reply::ErrorWithData(json!({"code":-32020,"message":"revision conflict","data":{"code":"delegate_assignment_conflict","actual_revision":5}}));
+                }
+                let assignment = state["assignments"].as_array_mut().unwrap().iter_mut().find(|row| row["agent_id"] == params["agentId"]).unwrap();
+                if let Some(model) = params.get("modelId") {
+                    assignment["model"] = if model.is_null() { Value::Null } else { json!({"model_id":model,"node_id":params["nodeId"]}) };
+                    assignment["source"] = if model.is_null() { json!("profile_default") } else { json!("override") };
+                }
+                if let Some(effort) = params.get("reasoningEffort") { assignment["reasoning_effort"] = effort.clone(); }
+                let next_rev = state["revision"].as_u64().unwrap() + 1;
+                state["revision"] = json!(next_rev);
+                if let Some(file) = &file {
+                    std::fs::write(file, serde_json::to_vec(&*state).unwrap()).unwrap();
+                }
+                if reply == DelegateReply::LostReply || reply == DelegateReply::BatchPartial && writes == 2 { return Reply::Disconnect; }
+                Reply::Result(json!({"version":1,"durable":true,"session_id":params["sessionId"],"agent_id":params["agentId"],"revision":next_rev}))
+            }
+            _ => discovery_reply(request),
+        }
+    }).await
+}
+
+async fn invoke_delegate(server: &MockServer, agent: &str, flags: &[&str]) -> Output {
+    invoke(
+        cli()
+            .args([
+                "--quiet",
+                "--url",
+                &server.url,
+                "set-delegate-model",
+                "delegating-session",
+                agent,
+            ])
+            .args(flags),
+        None,
+    )
+    .await
+}
+
+fn delegate_requests(requests: &[Value]) -> Vec<&Value> {
+    requests
+        .iter()
+        .filter(|request| {
+            matches!(
+                request["method"].as_str(),
+                Some("_querymt/session/delegateModels" | "_querymt/session/setDelegateModel")
+            )
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn new_and_prompt_new_preserve_creation_on_configuration_failure() {
+async fn standalone_effort_update_leaves_the_delegate_route_unchanged() {
+    let state = delegate_state();
+    for (agent, effort, expected_effort) in [
+        ("coder", "high", json!("high")),
+        ("reviewer", "auto", json!("auto")),
+        ("coder", "inherit", Value::Null),
+    ] {
+        let server = delegate_fixture(state.clone(), DelegateReply::Normal).await;
+        let out = invoke_delegate(&server, agent, &["--effort", effort]).await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let record = &events(&out)[0];
+        assert_eq!(
+            record["assignment"]["model"]["node_id"],
+            if agent == "coder" {
+                json!("old-peer")
+            } else {
+                Value::Null
+            }
+        );
+        assert_eq!(record["assignment"]["reasoning_effort"], expected_effort);
+        let requests = server.finish().await;
+        assert_eq!(requests.len(), 5, "no discovery or catalog requests");
+        let calls = delegate_requests(&requests);
+        assert_eq!(calls[0]["method"], "_querymt/session/delegateModels");
+        assert_eq!(calls[1]["method"], "_querymt/session/setDelegateModel");
+        assert!(calls[1]["params"].get("modelId").is_none());
+        assert!(calls[1]["params"].get("nodeId").is_none());
+        assert_eq!(calls[2]["method"], "_querymt/session/delegateModels");
+    }
+    let server = delegate_fixture(state, DelegateReply::OldServer).await;
+    let out = invoke_delegate(&server, "coder", &["--effort", "low"]).await;
+    assert_eq!(out.status.code(), Some(3));
+    assert!(delegate_requests(&server.finish().await).is_empty());
+}
+
+#[tokio::test]
+async fn delegate_model_selection_defaults_to_local() {
+    let server = delegate_fixture(delegate_state(), DelegateReply::Normal).await;
+    let out = invoke_delegate(&server, "coder", &["test/next"]).await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let assignment = &events(&out)[0]["assignment"];
+    assert_eq!(
+        assignment["model"],
+        json!({"model_id":"test/next","node_id":"server-id"})
+    );
+    assert_eq!(assignment["reasoning_effort"], "auto");
+    let requests = server.finish().await;
+    let calls = delegate_requests(&requests);
+    assert_eq!(calls[1]["params"]["nodeId"], "server-id");
+    assert!(calls[1]["params"].get("reasoningEffort").is_none());
+}
+
+#[tokio::test]
+async fn delegate_listing_distinguishes_defaults_from_overrides() {
+    let server = delegate_fixture(delegate_state(), DelegateReply::OldServer).await;
+    let out = invoke(
+        cli().args([
+            "--quiet",
+            "--url",
+            &server.url,
+            "delegates",
+            "delegating-session",
+        ]),
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let snapshot = &events(&out)[0];
+    assert_eq!(snapshot["revision"], 4);
+    assert_eq!(snapshot["durable"], true);
+    assert_eq!(snapshot["editable"], true);
+    assert_eq!(snapshot["assignments"][0]["source"], "override");
+    assert_eq!(snapshot["assignments"][0]["reasoning_effort"], "auto");
+    assert_eq!(snapshot["assignments"][1]["source"], "profile_default");
+    assert_eq!(snapshot["assignments"][1]["reasoning_effort"], Value::Null);
+    assert_eq!(snapshot["orphaned_overrides"][0]["agent_id"], "retired");
+    assert_eq!(delegate_requests(&server.finish().await).len(), 1);
+}
+
+#[tokio::test]
+async fn delegate_update_and_reset_verify_persistent_state() {
+    let state = delegate_state();
+    let file = test_config_dir().join("delegate-assignments.json");
+    std::fs::write(&file, serde_json::to_vec(&*state.lock().unwrap()).unwrap()).unwrap();
+    for (flags, prior) in [
+        (&["test/next", "--effort", "high"][..], 4),
+        (&["--reset"][..], 5),
+    ] {
+        let stored = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let server = delegate_fixture_with_file(
+            Arc::new(std::sync::Mutex::new(stored)),
+            DelegateReply::Normal,
+            Some(file.clone()),
+        )
+        .await;
+        let out = invoke_delegate(&server, "coder", flags).await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let requests = server.finish().await;
+        let calls = delegate_requests(&requests);
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1]["params"]["expectedRevision"], prior);
+        assert_eq!(events(&out)[0]["revision"], prior + 1);
+        if prior == 5 {
+            let assignment = &events(&out)[0]["assignment"];
+            assert_eq!(assignment["configured_default_model_id"], "test/coder");
+            assert_eq!(assignment["model"], Value::Null);
+            assert_eq!(assignment["reasoning_effort"], Value::Null);
+            assert_eq!(calls[1]["params"].get("modelId"), Some(&Value::Null));
+            assert_eq!(
+                calls[1]["params"].get("reasoningEffort"),
+                Some(&Value::Null)
+            );
+            assert!(calls[1]["params"].get("nodeId").is_none());
+        }
+    }
+    std::fs::remove_file(file).unwrap();
+    // A reset is a verified null write: it needs the delegate methods, not strict routing.
+    let server = delegate_fixture(delegate_state(), DelegateReply::OldServer).await;
+    let out = invoke_delegate(&server, "coder", &["--reset"]).await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    assert_eq!(delegate_requests(&server.finish().await).len(), 3);
+    for invalid in [
+        &["--reset", "test/next"][..],
+        &["--reset", "--node", "local"][..],
+        &["--reset", "--effort", "high"][..],
+    ] {
+        let server = delegate_fixture(state.clone(), DelegateReply::Normal).await;
+        let out = invoke_delegate(&server, "coder", invalid).await;
+        assert_eq!(out.status.code(), Some(1), "{:?}", events(&out));
+        assert!(delegate_requests(&server.finish().await).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn delegate_write_needs_an_editable_revision() {
+    for (agent, field, value, exit) in [
+        ("coder", "editable", json!(false), 3),
+        ("coder", "revision", Value::Null, 3),
+        ("unknown", "editable", json!(true), 1),
+    ] {
+        let state = delegate_state();
+        state.lock().unwrap()[field] = value;
+        let server = delegate_fixture(state, DelegateReply::Normal).await;
+        let out = invoke_delegate(&server, agent, &["--effort", "high"]).await;
+        assert_eq!(out.status.code(), Some(exit), "{:?}", events(&out));
+        assert_eq!(delegate_requests(&server.finish().await).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn conflicting_or_uncertain_delegate_write_is_not_retried() {
+    for (reply, class, exit, count) in [
+        (DelegateReply::Conflict, "rejected", 3, 2),
+        (DelegateReply::LostReply, "unknown", 2, 2),
+        (DelegateReply::BadReadback, "acknowledged_unverified", 3, 3),
+    ] {
+        let server = delegate_fixture(delegate_state(), reply).await;
+        let out = invoke_delegate(&server, "coder", &["--effort", "low"]).await;
+        let error = &events(&out)[0];
+        assert_eq!(out.status.code(), Some(exit), "{error}");
+        assert_eq!(error["recovery"]["expectedRevision"], 4);
+        assert_eq!(error["recovery"]["agentId"], "coder");
+        assert_eq!(error["recovery"]["configWriteState"], class);
+        assert_eq!(delegate_requests(&server.finish().await).len(), count);
+    }
+}
+
+fn assert_verified_batch(requests: &[Value], count: usize) {
+    let calls = delegate_requests(requests);
+    assert_eq!(calls.len(), 1 + count * 2);
+    for (index, pair) in calls[1..].as_chunks::<2>().0.iter().enumerate() {
+        assert_eq!(pair[0]["method"], "_querymt/session/setDelegateModel");
+        assert_eq!(pair[0]["params"]["expectedRevision"], 4 + index);
+        assert_eq!(pair[1]["method"], "_querymt/session/delegateModels");
+    }
+    let last = requests
+        .iter()
+        .rev()
+        .take(2)
+        .map(|request| request["method"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    // Discovery for receipt labels can follow the final model read. The prompt
+    // must still come after both the delegate readbacks and the model read.
+    assert_eq!(last[0], "session/prompt");
+    let model_read = requests
+        .iter()
+        .position(|request| request["method"] == "session/resume")
+        .unwrap();
+    let delegate_read = requests
+        .iter()
+        .rposition(|request| request["method"] == "_querymt/session/delegateModels")
+        .unwrap();
+    assert!(delegate_read < model_read);
+}
+
+#[tokio::test]
+async fn creation_effort_alone_leaves_delegate_routes_unchanged() {
+    for (flags, count, pins) in [
+        (&["--delegate-effort", "coder=high"][..], 1, false),
+        (&["--delegate-effort", "*=high"][..], 2, false),
+        (
+            &[
+                "--delegate-effort",
+                "*=high",
+                "--delegate-model",
+                "reviewer=test/next",
+            ][..],
+            2,
+            true,
+        ),
+    ] {
+        let server = delegate_fixture(delegate_state(), DelegateReply::Batch).await;
+        let out = invoke_creation(&server, true, "quorum", flags).await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let status = created_status(&out);
+        let assignments = status["delegates"].as_array().unwrap();
+        assert_eq!(assignments[0]["model"]["node_id"], "old-peer");
+        assert_eq!(assignments[0]["reasoning_effort"], "high");
+        if count == 2 {
+            assert_eq!(
+                assignments[1]["model"]["node_id"],
+                if pins {
+                    json!("server-id")
+                } else {
+                    Value::Null
+                }
+            );
+        }
+        let requests = server.finish().await;
+        assert_verified_batch(&requests, count);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request["method"] == "_querymt/refreshModels")
+                .count(),
+            usize::from(pins)
+        );
+        assert!(
+            delegate_requests(&requests)[1]["params"]
+                .get("modelId")
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn wildcard_node_keeps_each_delegate_model() {
+    let server = delegate_fixture(delegate_state(), DelegateReply::Batch).await;
+    let out = invoke_creation(
+        &server,
+        true,
+        "quorum",
+        &[
+            "--delegate-node",
+            "*=Shelf",
+            "--delegate-effort",
+            "reviewer=max",
+        ],
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let status = created_status(&out);
+    assert_eq!(
+        status["delegates"][0]["model"],
+        json!({"model_id":"test/unadvertised","node_id":"peer"})
+    );
+    assert_eq!(
+        status["delegates"][1]["model"],
+        json!({"model_id":"test/reviewer","node_id":"peer"})
+    );
+    assert_eq!(status["delegates"][1]["reasoning_effort"], "max");
+    assert_verified_batch(&server.finish().await, 2);
+}
+
+#[tokio::test]
+async fn explicit_delegate_fields_override_wildcard_fields() {
+    let server = delegate_fixture(delegate_state(), DelegateReply::Batch).await;
+    let out = invoke_creation(
+        &server,
+        false,
+        "quorum",
+        &[
+            "--delegate-model",
+            "*=test/next",
+            "--delegate-node",
+            "*=Shelf",
+            "--delegate-effort",
+            "*=medium",
+            "--delegate-model",
+            "reviewer=test/reviewer",
+            "--delegate-node",
+            "reviewer=local",
+            "--delegate-effort",
+            "coder=inherit",
+        ],
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let status = created_status(&out);
+    assert_eq!(
+        status["delegates"][0]["model"],
+        json!({"model_id":"test/next","node_id":"peer"})
+    );
+    assert_eq!(status["delegates"][0]["reasoning_effort"], Value::Null);
+    assert_eq!(
+        status["delegates"][1]["model"],
+        json!({"model_id":"test/reviewer","node_id":"server-id"})
+    );
+    assert_eq!(status["delegates"][1]["reasoning_effort"], "medium");
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn invalid_delegate_batch_cannot_submit_a_prompt() {
+    for (flags, error, code) in [
+        (&["--delegate-effort", "retired=high"][..], "retired", 1),
+        (
+            &[
+                "--delegate-model",
+                "coder=test/next",
+                "--delegate-model",
+                "coder=test/next",
+            ][..],
+            "duplicate",
+            1,
+        ),
+        (&["--delegate-node", "*=Shelf"][..], "test/reviewer", 3),
+    ] {
+        let server = delegate_fixture(delegate_state(), DelegateReply::BatchMissing).await;
+        let out = invoke_creation(&server, true, "quorum", flags).await;
+        assert_eq!(out.status.code(), Some(code), "{:?}", events(&out));
+        assert!(events(&out).last().unwrap().to_string().contains(error));
+        let requests = server.finish().await;
+        assert!(!requests.iter().any(|request| matches!(
+            request["method"].as_str(),
+            Some("_querymt/session/setDelegateModel" | "session/prompt")
+        )));
+    }
+}
+
+#[tokio::test]
+async fn partial_delegate_batch_preserves_recovery_information() {
+    let server = delegate_fixture(delegate_state(), DelegateReply::BatchPartial).await;
+    let out = invoke_creation(&server, true, "quorum", &["--delegate-effort", "*=max"]).await;
+    assert_eq!(out.status.code(), Some(2), "{:?}", events(&out));
+    let records = events(&out);
+    let recovery = &records.last().unwrap()["recovery"];
+    assert_eq!(recovery["sessionId"], "delegating-session");
+    assert_eq!(recovery["creationState"], "created");
+    assert_eq!(recovery["deliveryState"], "not_submitted");
+    assert_eq!(recovery["agentId"], "reviewer");
+    assert_eq!(recovery["expectedRevision"], 5);
+    assert_eq!(recovery["configWriteState"], "unknown");
+    assert_eq!(recovery["confirmedDelegates"].as_array().unwrap().len(), 1);
+    assert_eq!(recovery["confirmedDelegates"][0]["agent_id"], "coder");
+    assert_eq!(recovery["confirmedDelegates"][0]["reasoning_effort"], "max");
+    let requests = server.finish().await;
+    assert_eq!(
+        requests.last().unwrap()["method"],
+        "_querymt/session/setDelegateModel"
+    );
+    assert_eq!(delegate_requests(&requests).len(), 4);
+}
+
+#[tokio::test]
+async fn existing_session_prompt_rejects_creation_routing_flags() {
+    let cwd = std::env::current_dir().unwrap();
+    for (flag, value) in [
+        ("--node", "local"),
+        ("--delegate-model", "coder=test/model"),
+        ("--delegate-node", "coder=local"),
+        ("--delegate-effort", "coder=high"),
+    ] {
+        for with_cwd in [false, true] {
+            for batch in [false, true] {
+                let server = MockServer::start(unexpected).await;
+                let mut command = cli();
+                command.args(["--url", &server.url, "--quiet"]);
+                let directory = if with_cwd {
+                    format!("--cwd '{}'", cwd.display())
+                } else {
+                    String::new()
+                };
+                if batch {
+                    command.args([
+                        "exec",
+                        &format!("prompt {directory} {flag} {value} existing work"),
+                    ]);
+                } else {
+                    command.arg("prompt");
+                    if with_cwd {
+                        command.arg("--cwd").arg(&cwd);
+                    }
+                    command.args([flag, value, "existing", "work"]);
+                }
+                let out = invoke(&mut command, None).await;
+                assert_eq!(out.status.code(), Some(1), "{:?}", events(&out));
+                assert!(
+                    events(&out)
+                        .last()
+                        .unwrap()
+                        .to_string()
+                        .contains("require prompt --new")
+                );
+                assert!(
+                    server
+                        .finish()
+                        .await
+                        .iter()
+                        .all(|request| request["method"] == "initialize")
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn existing_session_prompt_uses_cwd_to_reopen_in_direct_and_exec_modes() {
+    let cwd = std::env::current_dir().unwrap();
+    for batch in [false, true] {
+        let server = MockServer::start(|request| match request["method"].as_str().unwrap() {
+            "session/resume" | "session/load" => Reply::Result(json!({})),
+            "session/prompt" => Reply::Result(json!({"stopReason":"end_turn"})),
+            _ => unexpected(request),
+        })
+        .await;
+        let mut command = cli();
+        command.args(["--url", &server.url, "--quiet"]);
+        if batch {
+            command.args([
+                "exec",
+                &format!(
+                    "prompt --cwd '{}' --delivery prompt --until-idle=false existing work",
+                    cwd.display()
+                ),
+            ]);
+        } else {
+            command.args(["prompt", "--cwd"]).arg(&cwd).args([
+                "--delivery",
+                "prompt",
+                "--until-idle=false",
+                "existing",
+                "work",
+            ]);
+        }
+        let out = invoke(&mut command, None).await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let requests = server.finish().await;
+        assert_eq!(requests[1]["method"], "session/resume");
+        assert_eq!(requests[1]["params"]["cwd"], json!(cwd));
+        assert_eq!(requests.last().unwrap()["method"], "session/prompt");
+    }
+}
+
+#[tokio::test]
+async fn older_servers_do_not_get_unverified_writes() {
+    for (args, version, methods, missing) in [
+        (
+            &["set-model", "s", "test/model"][..],
+            None,
+            vec!["querymt/refreshModels"],
+            "strict model routing",
+        ),
+        (
+            &["new", "--model", "test/model"][..],
+            Some(1),
+            vec![],
+            "querymt/refreshModels",
+        ),
+        (
+            &["prompt", "--new", "--node", "peer", "work"][..],
+            Some(1),
+            vec!["querymt/refreshModels"],
+            "mesh node discovery",
+        ),
+        (
+            &["set-delegate-model", "s", "coder", "--reset"][..],
+            Some(1),
+            vec!["querymt/session/setDelegateModel"],
+            "delegateModels",
+        ),
+        (
+            &["new", "--delegate-effort", "*=auto"][..],
+            Some(1),
+            vec!["querymt/session/delegateModels"],
+            "setDelegateModel",
+        ),
+        (
+            &["models", "--node", "peer"][..],
+            None,
+            vec![],
+            "mesh node discovery",
+        ),
+    ] {
+        let server = MockServer::start(move |request| match request["method"].as_str().unwrap() {
+            "_querymt/capabilities" => {
+                Reply::Result(json!({"strict_model_routing_version":version, "methods":methods}))
+            }
+            _ => unexpected(request),
+        })
+        .await;
+        let out = invoke(
+            cli().args(["--quiet", "--url", &server.url]).args(args),
+            None,
+        )
+        .await;
+        assert_eq!(out.status.code(), Some(3), "{:?}", events(&out));
+        let error = &events(&out)[0];
+        assert_eq!(error["kind"], "unsupported");
+        assert!(
+            error["error"].as_str().unwrap().contains(missing),
+            "{error}"
+        );
+        assert_eq!(server.finish().await.len(), 2);
+    }
+    for mode in ["status", "models"] {
+        let server = MockServer::start(|request| match request["method"].as_str().unwrap() {
+            "_querymt/capabilities" => Reply::Error(-32601, "method not found"),
+            "_querymt/models" => Reply::Result(json!({"models":[pin_entry("test/model",None,None)]})),
+            "session/resume" => Reply::Result(json!({"configOptions":[{"id":"model","name":"Model","type":"select","currentValue":"test/model","options":[], "_meta":{"querymt":{"modelEntry":{"node_id":null}}}}]})),
+            _ => unexpected(request),
+        }).await;
+        let mut command = cli();
+        command.args(["--quiet", "--url", &server.url, mode]);
+        if mode == "status" {
+            command.arg("s");
+        }
+        let out = invoke(&mut command, None).await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        if mode == "status" {
+            let status = &events(&out)[0];
+            assert_eq!(status["model"], "test/model");
+            assert_eq!(status.get("node"), Some(&Value::Null));
+        }
+        server.finish().await;
+    }
+}
+
+const PROFILE_MODEL: &str = "test/profile-model";
+const EXPLICIT_MODEL: &str = "test/explicit-model";
+
+struct CreationBinding {
+    profile: String,
+    model: String,
+    node: String,
+    mode: String,
+    effort: String,
+}
+
+impl Default for CreationBinding {
+    fn default() -> Self {
+        Self {
+            profile: String::new(),
+            model: PROFILE_MODEL.into(),
+            node: "profile-peer".into(),
+            mode: "build".into(),
+            effort: "auto".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CreationScenario {
+    Valid,
+    NoModel,
+    NoAdvertisement,
+    Offline,
+    WrongNode,
+    NoNode,
+}
+
+type CreationState = Arc<std::sync::Mutex<CreationBinding>>;
+
+async fn creation_fixture(state: CreationState, scenario: CreationScenario) -> MockServer {
+    MockServer::start(move |request| {
+        let mut state = state.lock().unwrap();
+        let params = &request["params"];
+        match request["method"].as_str().unwrap() {
+            "_querymt/capabilities" => Reply::Result(json!({
+                "strict_model_routing_version": 1,
+                "methods": ["querymt/mesh/status", "querymt/mesh/nodes", "querymt/refreshModels"],
+            })),
+            "_querymt/refreshModels" => {
+                assert_eq!(params["wait_for_completion"], true);
+                let mut models = vec![pin_entry(EXPLICIT_MODEL, None, None), pin_entry(PROFILE_MODEL, None, None)];
+                if scenario != CreationScenario::NoAdvertisement {
+                    models.extend([pin_entry(EXPLICIT_MODEL, Some("peer"), None), pin_entry(PROFILE_MODEL, Some("peer"), None)]);
+                }
+                Reply::Result(json!({"models": models, "meta":{"remote_node_availability":{"peer":if scenario == CreationScenario::Offline { "unavailable" } else { "available" }}}}))
+            }
+            "session/new" => {
+                state.profile = params["_meta"]["querymt"]["profile_id"].as_str().unwrap().into();
+                Reply::Result(json!({"sessionId": "created-session", "modes": {"currentModeId":"build","availableModes":[]}}))
+            }
+            "session/set_mode" => {
+                state.mode = params["modeId"].as_str().unwrap().into();
+                // The target mode has its own saved binding.
+                state.model = "test/saved-plan-model".into();
+                state.node = "different-peer".into();
+                Reply::Result(json!({}))
+            }
+            "session/set_config_option" => {
+                match params["configId"].as_str().unwrap() {
+                    "model" => {
+                        state.model = params["value"].as_str().unwrap().into();
+                        state.node = params["_meta"]["querymt"]["modelEntry"]["node_id"].as_str().unwrap().into();
+                    }
+                    "reasoning_effort" => state.effort = params["value"].as_str().unwrap().into(),
+                    other => panic!("unexpected config ID {other}"),
+                }
+                Reply::Result(json!({"configOptions":[]}))
+            }
+            "session/resume" => {
+                let mut querymt = json!({"profileModelId":PROFILE_MODEL, "modelEntry":{}});
+                if scenario != CreationScenario::NoNode {
+                    querymt["modelEntry"]["node_id"] = if scenario == CreationScenario::WrongNode { json!("wrong-peer") } else { json!(state.node) };
+                }
+                let select = |id: &str, value: &str| json!({"id":id,"name":id,"type":"select","currentValue":value,"options":[{"value":value,"name":value}]});
+                let mut model = select("model", &state.model);
+                model["_meta"] = json!({"querymt":querymt});
+                let mut config = vec![select("profile", &state.profile), select("reasoning_effort", &state.effort)];
+                if scenario != CreationScenario::NoModel { config.push(model); }
+                Reply::Result(json!({"configOptions":config, "modes":{"currentModeId":state.mode,"availableModes":[]}}))
+            }
+            "session/prompt" => Reply::Result(json!({"stopReason":"end_turn"})),
+            _ => discovery_reply(request),
+        }
+    }).await
+}
+
+async fn invoke_creation(
+    server: &MockServer,
+    prompt: bool,
+    profile: &str,
+    flags: &[&str],
+) -> Output {
+    let mut command = cli();
+    command.args(["--url", &server.url, "--quiet"]);
+    if prompt {
+        command.args(["prompt", "--new", "--until-idle=false"]);
+    } else {
+        command.arg("new");
+    }
+    command.args(["--profile", profile]).args(flags);
+    if prompt {
+        command.arg("work");
+    }
+    invoke(&mut command, None).await
+}
+
+fn created_status(out: &Output) -> Value {
+    events(out)
+        .into_iter()
+        .find_map(|event| event.get("status").cloned())
+        .expect("configured status in receipt")
+}
+
+fn creation_requests(requests: &[Value]) -> Vec<&str> {
+    requests
+        .iter()
+        .map(|request| request["method"].as_str().unwrap())
+        .filter(|method| method.starts_with("session/") || *method == "_querymt/refreshModels")
+        .collect()
+}
+
+#[tokio::test]
+async fn creation_without_routing_flags_leaves_the_profile_route_alone() {
+    for prompt in [false, true] {
+        let server = creation_fixture(CreationState::default(), CreationScenario::Valid).await;
+        let out = invoke_creation(&server, prompt, "quorum", &[]).await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let status = created_status(&out);
+        assert_eq!(status["model"], PROFILE_MODEL);
+        assert_eq!(status["node"]["id"], "profile-peer");
+        let requests = server.finish().await;
+        let mut expected = vec!["session/new", "session/resume"];
+        if prompt {
+            expected.push("session/prompt");
+        }
+        assert_eq!(creation_requests(&requests), expected);
+    }
+}
+
+#[tokio::test]
+async fn missing_or_unavailable_model_does_not_fall_back() {
+    for prompt in [false, true] {
+        for (scenario, reason) in [
+            (CreationScenario::NoAdvertisement, "not advertised"),
+            (CreationScenario::Offline, "unavailable"),
+        ] {
+            let server = creation_fixture(CreationState::default(), scenario).await;
+            let out = invoke_creation(
+                &server,
+                prompt,
+                "solo",
+                &["--model", EXPLICIT_MODEL, "--node", "Shelf"],
+            )
+            .await;
+            assert_eq!(out.status.code(), Some(3), "{:?}", events(&out));
+            let error = events(&out).pop().unwrap();
+            assert!(error.to_string().contains(reason));
+            assert!(error.to_string().contains(EXPLICIT_MODEL));
+            assert!(error.to_string().contains("peer"));
+            assert_eq!(error["recovery"]["deliveryState"], "not_submitted");
+            assert_eq!(
+                creation_requests(&server.finish().await),
+                ["session/new", "_querymt/refreshModels"]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn node_only_creation_pins_the_profile_model() {
+    for prompt in [false, true] {
+        for scenario in [
+            CreationScenario::Valid,
+            CreationScenario::NoModel,
+            CreationScenario::NoAdvertisement,
+        ] {
+            let server = creation_fixture(CreationState::default(), scenario).await;
+            let out = invoke_creation(
+                &server,
+                prompt,
+                "solo",
+                &["--node", "Shelf", "--mode", "plan"],
+            )
+            .await;
+            let requests = server.finish().await;
+            let methods = creation_requests(&requests);
+            let prefix = ["session/new", "session/resume"];
+            assert_eq!(methods[..2], prefix);
+            if scenario == CreationScenario::Valid {
+                assert!(out.status.success(), "{:?}", events(&out));
+                assert_eq!(created_status(&out)["model"], PROFILE_MODEL);
+                assert_eq!(created_status(&out)["node"]["id"], "peer");
+                assert_eq!(
+                    &methods[2..7],
+                    &[
+                        "_querymt/refreshModels",
+                        "session/set_config_option",
+                        "session/set_mode",
+                        "session/set_config_option",
+                        "session/resume"
+                    ]
+                );
+                assert_eq!(methods.get(7), prompt.then_some(&"session/prompt"));
+            } else {
+                assert_eq!(out.status.code(), Some(3), "{:?}", events(&out));
+                assert_eq!(
+                    methods.len(),
+                    if scenario == CreationScenario::NoModel {
+                        2
+                    } else {
+                        3
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn explicit_model_survives_profile_and_mode_selection() {
+    for (profile, prompt) in [("solo", false), ("quorum", true)] {
+        let server = creation_fixture(CreationState::default(), CreationScenario::Valid).await;
+        let out = invoke_creation(
+            &server,
+            prompt,
+            profile,
+            &[
+                "--model",
+                EXPLICIT_MODEL,
+                "--node",
+                "Shelf",
+                "--mode",
+                "plan",
+                "--effort",
+                "high",
+            ],
+        )
+        .await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let status = created_status(&out);
+        assert_eq!(status["profile"], profile);
+        assert_eq!(status["mode"], "plan");
+        assert_eq!(status["model"], EXPLICIT_MODEL);
+        assert_eq!(status["node"]["id"], "peer");
+        assert_eq!(status["reasoningEffort"], "high");
+        let requests = server.finish().await;
+        let mut expected = vec![
+            "session/new",
+            "_querymt/refreshModels",
+            "session/set_config_option",
+            "session/set_mode",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/resume",
+        ];
+        if prompt {
+            expected.push("session/prompt");
+        }
+        assert_eq!(creation_requests(&requests), expected);
+        let configs: Vec<_> = requests
+            .iter()
+            .filter(|request| request["method"] == "session/set_config_option")
+            .map(|request| &request["params"])
+            .collect();
+        assert_eq!(configs[0], configs[1]);
+        assert_eq!(configs[2]["configId"], "reasoning_effort");
+    }
+}
+
+#[tokio::test]
+async fn receipts_agree_with_independent_status() {
+    let state = CreationState::default();
+    let server = creation_fixture(state.clone(), CreationScenario::Valid).await;
+    let out = invoke_creation(
+        &server,
+        false,
+        "solo",
+        &["--model", EXPLICIT_MODEL, "--node", "Shelf"],
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let receipt = created_status(&out);
+    server.finish().await;
+    let server = creation_fixture(state, CreationScenario::Valid).await;
+    let out = invoke(
+        cli().args(["--quiet", "--url", &server.url, "status", "created-session"]),
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    assert_eq!(receipt["node"], events(&out)[0]["node"]);
+    assert_eq!(receipt["model"], events(&out)[0]["model"]);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn an_unverified_or_different_pair_fails() {
+    for scenario in [CreationScenario::WrongNode, CreationScenario::NoNode] {
+        let server = creation_fixture(CreationState::default(), scenario).await;
+        let out = invoke_creation(
+            &server,
+            true,
+            "quorum",
+            &["--model", EXPLICIT_MODEL, "--node", "Shelf"],
+        )
+        .await;
+        assert_eq!(out.status.code(), Some(3), "{:?}", events(&out));
+        let error = events(&out).pop().unwrap();
+        assert_eq!(
+            error["recovery"]["configWriteState"],
+            "acknowledged_unverified"
+        );
+        assert_eq!(error["recovery"]["expected"]["node"]["id"], "peer");
+        assert_eq!(
+            error["recovery"]["observed"]["node"]["id"],
+            if scenario == CreationScenario::NoNode {
+                Value::Null
+            } else {
+                json!("wrong-peer")
+            }
+        );
+        assert_eq!(
+            creation_requests(&server.finish().await).last(),
+            Some(&"session/resume")
+        );
+    }
+}
+
+#[tokio::test]
+async fn configuration_failure_retains_the_created_session_id() {
     for prompt in [false, true] {
         let server = MockServer::start(|request| match request["method"].as_str().unwrap() {
             "session/new" => Reply::Result(json!({"sessionId": "created-session"})),
@@ -1225,7 +2575,7 @@ async fn exec_checks_cwd_before_any_mutation_including_nested_commands() {
     for invalid in [
         "new --cwd relative",
         "exec 'new --cwd relative'",
-        "prompt --cwd /tmp worker-b work",
+        "prompt --cwd relative worker-b work",
         "prompt --profile beta worker-b work",
     ] {
         let server = MockServer::start(unexpected).await;
@@ -1514,6 +2864,7 @@ async fn creation_and_submission_receipts_are_flushed_before_pending_work_finish
 async fn prompt_new_preserves_creation_when_prompt_delivery_becomes_uncertain() {
     let server = MockServer::start(|request| match request["method"].as_str().unwrap() {
         "session/new" => Reply::Result(json!({"sessionId": "created-session"})),
+        "session/resume" | "session/load" => Reply::Result(json!({})),
         "session/prompt" => Reply::Disconnect,
         _ => unexpected(request),
     })
@@ -2231,6 +3582,7 @@ async fn accepted_queue_and_steer_recovery_does_not_claim_prompt_outcome() {
 async fn cancelled_prompt_returns_its_text_without_an_idle_poll() {
     let server = MockServer::start(|request| match request["method"].as_str().unwrap() {
         "session/new" => Reply::Result(json!({"sessionId": "created-session"})),
+        "session/resume" | "session/load" => Reply::Result(json!({})),
         "session/prompt" => {
             let mut chunk = assistant_chunk("partial answer");
             chunk["params"]["sessionId"] = json!("created-session");

@@ -72,6 +72,8 @@ pub struct CapabilitiesInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_access_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict_model_routing_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elicitation_recovery:
         Option<crate::control::elicitation_recovery::ElicitationRecoveryCapability>,
 }
@@ -282,6 +284,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         methods,
         notifications,
         mesh_access_version: None,
+        strict_model_routing_version: Some(1),
         elicitation_recovery: Some(
             crate::control::elicitation_recovery::ElicitationRecoveryCapability::default(),
         ),

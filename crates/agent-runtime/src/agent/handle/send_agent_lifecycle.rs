@@ -538,7 +538,7 @@ impl LocalAgentHandle {
                 )
                 .await
                 .map_err(|error| error.to_acp_error())?;
-            let (state, _) = self
+            let (state, resolved) = self
                 .with_remote_attachment(
                     session_id,
                     SessionOperation::Read,
@@ -552,7 +552,10 @@ impl LocalAgentHandle {
             let mode = state.active_mode;
             Ok(ResumeSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(mode))
-                .config_options(Self::remote_config_options(&state)))
+                .config_options(Self::remote_config_options(
+                    &state,
+                    resolved.session_ref.remote_node_id(),
+                )))
         })
     }
 }

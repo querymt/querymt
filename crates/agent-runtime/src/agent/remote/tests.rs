@@ -3940,6 +3940,31 @@ mod node_manager_tests {
     }
 
     #[tokio::test]
+    async fn a_pinned_route_obeys_mesh_admission_at_execution() {
+        use crate::error::AgentError;
+        use querymt_remote::peer_access::PeerGrant;
+
+        let fixture = ThirdNode::new("third-node-revoked-grant").await;
+        fixture.grant(PeerGrant::Full).await;
+        assert!(
+            fixture
+                .start(None)
+                .await
+                .unwrap()
+                .uses_explicit_mesh_provider()
+        );
+
+        // The same stored third-node binding is now disallowed. Turn preparation
+        // must reject it before constructing any provider or switching to the host's provider.
+        fixture.grant(ThirdNode::sessions_only()).await;
+        assert!(matches!(
+            fixture.start(None).await,
+            Err(AgentError::MeshAccessDenied)
+        ));
+        fixture.mesh.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn the_host_forwards_only_the_prompters_pass() {
         use crate::error::AgentError;
 

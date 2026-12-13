@@ -1167,6 +1167,7 @@ fn resolve_delegate_provider_node(
     routed_node_id: Option<String>,
 ) -> Result<Option<String>, String> {
     match override_node_id {
+        Some("local") => Ok(Some("local".to_owned())),
         Some(node_id) => crate::agent::remote::NodeId::parse(node_id)
             .map(|node_id| Some(node_id.to_string()))
             .map_err(|err| {
@@ -4032,14 +4033,16 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[test]
-    fn model_override_prefers_explicit_provider_node_over_route() {
-        let explicit_node_id = random_provider_node_id();
-        let routed_node_id = random_provider_node_id();
+    fn local_delegate_pin_overrides_inherited_routing() {
+        let owner = random_provider_node_id();
+        let inherited = random_provider_node_id();
 
-        assert_eq!(
-            resolve_delegate_provider_node(Some(explicit_node_id.as_str()), Some(routed_node_id),),
-            Ok(Some(explicit_node_id))
-        );
+        for selected in ["local", &owner] {
+            assert_eq!(
+                resolve_delegate_provider_node(Some(selected), Some(inherited.clone())),
+                Ok(Some(selected.to_string()))
+            );
+        }
     }
 
     #[cfg(feature = "remote")]

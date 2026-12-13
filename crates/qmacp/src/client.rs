@@ -526,6 +526,20 @@ impl AcpClient {
             .await
     }
 
+    pub async fn set_model_entry(
+        &self,
+        session_id: &str,
+        value: &str,
+        model_entry: Value,
+    ) -> Result<(acp::SetSessionConfigOptionResponse, Value)> {
+        self.request_json(
+            acp::SetSessionConfigOptionRequest::new(session_id.to_owned(), "model", value).meta(
+                Map::from_iter([("querymt".into(), json!({"modelEntry": model_entry}))]),
+            ),
+        )
+        .await
+    }
+
     pub async fn set_config(
         &self,
         session_id: String,

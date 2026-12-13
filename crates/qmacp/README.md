@@ -255,6 +255,59 @@ Configure: `set-mode` (`build|plan|review`), `set-model`, `set-effort` (`auto|lo
 
 Work: `prompt`, `follow`, `watch`, `steer`, `queue`, `discard-queued`, `exec`, `cancel`, `runtime`
 
+### Verified model routing
+
+```sh
+qmacp --quiet mesh nodes
+qmacp --quiet models --refresh --node "$NODE" --provider "$PROVIDER"
+qmacp --quiet new --profile "$PROFILE" --node "$NODE"
+qmacp --quiet prompt --new --profile "$PROFILE" --model "$MAIN_MODEL" --node local \
+  --mode plan --effort high --delegate-node '*=<label>' --delegate-effort 'coder=high' 'text'
+qmacp --quiet set-model "$SESSION_ID" "$MAIN_MODEL" --node "$NODE"
+qmacp --quiet status "$SESSION_ID"
+qmacp --quiet delegates "$SESSION_ID"
+qmacp --quiet set-delegate-model "$SESSION_ID" coder "$DELEGATE_MODEL" --node "$NODE"
+qmacp --quiet set-delegate-model "$SESSION_ID" coder --effort inherit
+qmacp --quiet set-delegate-model "$SESSION_ID" coder --reset
+```
+
+Use discovered IDs and substitute a real delegate ID and node label in the example.
+`--node` accepts the reserved `local` (the **connected ACP server**, not the CLI
+machine or a remote session owner), an exact peer ID, or a unique case-sensitive
+label, in that order. `models` lists separate node copies and combines `--node`
+with `--query`, `--provider`, `--refresh`, and `--usage`. Inventory has `node_id`,
+`node_label`, and `local`; session status and receipts pair `model` with
+`node: {id, label, local}`, or `node: null` if it is unknown.
+
+An explicit main model with no node pins `local`. On creation, `--node` alone
+pins the profile's reported main model. Neither flag leaves the profile route
+alone. Creation selects the profile, pins the main model, switches mode and
+carries the pin into it if needed, sets effort, and verifies delegate assignments
+before final main readback. Put creation flags before prompt text. Existing
+session prompts accept `--cwd` to reopen a session, but not creation node or
+delegate flags.
+
+`--delegate-model AGENT=MODEL`, `--delegate-node AGENT=NODE`, and
+`--delegate-effort AGENT=EFFORT` are repeatable on both creation commands.
+Named values override `*` per field. A node-only assignment keeps that delegate's
+model; a model without a node pins `local`. An effort-only assignment preserves
+the route without looking it up. `inherit` uses parent effort; `auto` is an explicit
+override. Only `--reset` restores the profile model and parent effort without a
+node override; do not combine it with a model, node, or effort argument.
+
+A pin requires strict routing v1 and an exact advertisement on the requested node
+in a completed catalog refresh. Cached entries for an unavailable peer do not
+count, and qmacp never falls back to another copy. Readback, not the write reply
+or an event, confirms the effective pair (including any default recipe). The
+first prompt waits for setup to be verified. Receipts do not reserve quota or
+prove inference; mesh policy is checked again when the provider is used.
+
+If setup fails after creation, keep `recovery.sessionId`; the first prompt was
+not submitted. Delegate writes use successive revisions. On partial failure,
+keep `confirmedDelegates` and the failed `agentId` and `expectedRevision`.
+After a lost reply or unverified write, read `status` or `delegates` before
+retrying. qmacp never retries a write or rolls back earlier confirmed assignments.
+
 ### Mesh access
 
 `mesh nodes` lists discoverable nodes; the other `mesh` commands require the

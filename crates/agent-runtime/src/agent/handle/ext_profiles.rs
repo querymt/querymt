@@ -329,6 +329,15 @@ impl LocalAgentHandle {
         use crate::control::delegate_models::*;
         let session_id = parsed.session_id.trim();
         let agent_id = parsed.agent_id.trim();
+        if parsed.model_id.is_missing()
+            && (parsed.expected_revision.is_none()
+                || parsed.reasoning_effort.is_missing()
+                || parsed.node_id.is_some())
+        {
+            return Err(Error::invalid_params().data(
+                "omitting model_id requires expected_revision and reasoning_effort without node_id",
+            ));
+        }
         if session_id.is_empty() || agent_id.is_empty() {
             return Err(Error::invalid_params().data(serde_json::json!({
                 "message": "session_id and agent_id must be non-empty strings",
@@ -393,7 +402,7 @@ impl LocalAgentHandle {
             }
         };
         let stored_orphan = orphan_route.model.is_some() || orphan_route.reasoning_effort.is_some();
-        let clears_orphan = parsed.model_id.0.is_none()
+        let clears_orphan = matches!(parsed.model_id, OptionalNullable::Null)
             && match &parsed.reasoning_effort {
                 crate::control::delegate_models::OptionalNullable::Missing => {
                     orphan_route.reasoning_effort.is_none()
@@ -410,28 +419,32 @@ impl LocalAgentHandle {
             })));
         }
 
-        let model = match parsed.model_id.0 {
-            Some(model_id) => {
+        let model = match parsed.model_id {
+            // The assignment comes from the same durable snapshot whose revision is checked
+            // by the write below; never project or revalidate its stored route.
+            OptionalNullable::Missing => orphan_route.model,
+            OptionalNullable::Value(model_id) => {
                 let model_id = model_id.trim();
                 if model_id.is_empty() {
                     return Err(Error::invalid_params().data(serde_json::json!({
                         "message": "model_id must be null or a non-empty string",
                     })));
                 }
-                let node_id = parsed.node_id.as_deref().map(str::trim).map(str::to_string);
-                let node_id = node_id.filter(|node| Some(node) != owner_node_id.as_ref());
-                if node_id.as_ref().is_some_and(String::is_empty) {
+                let node_id = parsed.node_id.as_deref().map(str::trim);
+                if node_id == Some("") {
                     return Err(
                         Error::invalid_params().data("node_id must be null or a non-empty string")
                     );
                 }
                 #[cfg(not(feature = "remote"))]
-                if node_id.is_some() {
+                if node_id.is_some_and(|node| node != "local") {
                     return Err(Error::invalid_params().data(serde_json::json!({
-                        "message": "node_id requires the remote feature",
+                        "message": "node_id other than local requires the remote feature",
                     })));
                 }
 
+                let catalog_node = node_id
+                    .filter(|node| *node != "local" && Some(*node) != owner_node_id.as_deref());
                 let mut models = profile_handle.model_inventory.models_or_refresh().await;
                 if models.is_empty() {
                     models =
@@ -439,11 +452,12 @@ impl LocalAgentHandle {
                 }
                 let model_exists = models
                     .iter()
-                    .any(|entry| entry.id == model_id && entry.node_id == node_id);
+                    .any(|entry| entry.id == model_id && entry.node_id.as_deref() == catalog_node);
                 let current_delegate_model =
                     Self::configured_delegate_model_id(&profile_handle, agent_id);
                 if !model_exists
-                    && (node_id.is_some() || current_delegate_model.as_deref() != Some(model_id))
+                    && (catalog_node.is_some()
+                        || current_delegate_model.as_deref() != Some(model_id))
                 {
                     return Err(Error::invalid_params().data(serde_json::json!({
                         "message": "unknown model or provider node",
@@ -454,10 +468,13 @@ impl LocalAgentHandle {
 
                 Some(crate::delegation::DelegateModelOverride {
                     model_id: model_id.to_string(),
-                    node_id,
+                    node_id: node_id.map(|node| match node {
+                        "local" => owner_node_id.unwrap_or_else(|| "local".to_owned()),
+                        _ => node.to_owned(),
+                    }),
                 })
             }
-            None => {
+            OptionalNullable::Null => {
                 if parsed.node_id.is_some() {
                     return Err(Error::invalid_params().data(serde_json::json!({
                         "message": "node_id cannot be set when model_id is null",

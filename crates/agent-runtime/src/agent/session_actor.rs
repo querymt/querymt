@@ -1931,7 +1931,7 @@ impl SessionActor {
             .list_provider_names()
             .contains(&provider_name.as_str())
             || plugin_registry.get(provider_name).await.is_some();
-        if !is_known_local_provider && provider_node_id.is_none() {
+        if !is_known_local_provider && self.is_local_node(provider_node_id.as_deref()) {
             return Err(AgentError::UnknownProvider {
                 name: provider_name.clone(),
             });
