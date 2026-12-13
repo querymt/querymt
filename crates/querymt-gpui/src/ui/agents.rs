@@ -642,7 +642,7 @@ impl QmtApp {
         let p = *palette(cx);
         let scrim = |id: &'static str| modal_scrim(id, radii, &p);
 
-        if self.confirm_reset {
+        if self.settings.confirm_reset {
             let card = self
                 .modal_card(&p)
                 .w(px(460.))
@@ -666,14 +666,14 @@ impl QmtApp {
                         .gap_2()
                         .child(kit::button("reset-cancel").label("Cancel").on_click(
                             cx.listener(|this, _, _, cx| {
-                                this.confirm_reset = false;
+                                this.settings.confirm_reset = false;
                                 cx.notify();
                             }),
                         ))
                         .child(kit::button("reset-ok").danger().label("Reset").on_click(
                             cx.listener(|this, _, window, cx| {
-                                this.confirm_reset = false;
-                                this.general_danger_open = false;
+                                this.settings.confirm_reset = false;
+                                this.settings.general_danger_open = false;
                                 this.page = Page::Start;
                                 this.store.update(cx, |s, cx| s.reset_app_data(cx));
                                 this.apply_theme(window, cx);

@@ -434,7 +434,7 @@ impl QmtApp {
             PaletteTarget::RunSetup => return self.open_setup(None, cx),
             PaletteTarget::Page(page) => self.go(page, cx),
             PaletteTarget::TextSettings => {
-                self.settings_tab = super::super::settings::SettingsTab::Appearance;
+                self.settings.tab = super::super::settings::SettingsTab::Appearance;
                 self.go(Page::Settings, cx)
             }
             PaletteTarget::Session(s) => self.open_summary(&s, cx),

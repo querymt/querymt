@@ -1,0 +1,16 @@
+# SettingsUi (task 5.3): the state of the Settings page. The native-only
+# `quick_recording` and `quick_focus` keep their `#[cfg]` inside the group.
+owner = "ui/QmtApp#"
+file = "src/ui/mod.rs"
+
+[[group]]
+name = "SettingsUi"
+field = "settings"
+doc = "State of the Settings page: the open tab, menus and disclosures, the provider key editor, the profile templates and the quick-panel shortcut recorder."
+fields = [
+    "settings_tab", "key_editing", "provider_open", "method_menu", "theme_menu",
+    "failed_plugins_open", "general_advanced_open", "usage_data_info_open", "general_danger_open",
+    "confirm_reset", "templates", "template_feedback", "template_details", "templates_help_open",
+    "appearance_scroll_open", "key_input", "oauth_code", "quick_recording", "quick_focus",
+]
+rename = { settings_tab = "tab" }

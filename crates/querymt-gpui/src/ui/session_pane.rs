@@ -810,7 +810,7 @@ impl QmtApp {
                 self.new_session_in(cwd, agent, window, cx)
             }
             SessionPaneEvent::ConnectorSettings => {
-                self.settings_tab = super::settings::SettingsTab::Connectors;
+                self.settings.tab = super::settings::SettingsTab::Connectors;
                 self.go(Page::Settings, cx);
             }
             // Only the quick panel's pane asks for it.

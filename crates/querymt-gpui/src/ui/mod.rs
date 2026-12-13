@@ -52,7 +52,6 @@ mod workspaces;
 mod worktree;
 
 use gpui_kit::assets::IconName;
-use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::command::CommandState;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
@@ -308,46 +307,16 @@ pub struct QmtApp {
     confirm_mesh: Option<mesh::MeshConfirm>,
     /// Mesh page: a revoke or a leave waiting for its confirmation.
     mesh_action: Option<mesh::MeshAction>,
-    settings_tab: SettingsTab,
-    /// Settings is recording the quick panel's shortcut: the next key
-    /// combination becomes it.
-    #[cfg(not(target_family = "wasm"))]
-    quick_recording: bool,
-    #[cfg(not(target_family = "wasm"))]
-    quick_focus: FocusHandle,
-    key_editing: Option<String>,
-    /// Providers settings: expanded provider rows, the open auth-method menu,
-    /// and the Advanced maintenance / failed-plugin disclosures.
-    provider_open: HashSet<String>,
-    method_menu: Option<String>,
-    /// Appearance whose theme select is open (`true`: dark).
-    theme_menu: Option<bool>,
+    /// State of the Settings page: the open tab, menus and disclosures, the provider key editor, the profile templates and the quick-panel shortcut recorder.
+    settings: settings::SettingsUi,
     /// Appearance > Text: open family menu, its search, the size inputs.
     text: text_settings::TextUi,
-    failed_plugins_open: bool,
-    /// General settings: Advanced / Danger zone disclosures and the reset confirmation.
-    general_advanced_open: bool,
-    /// The details under the Usage data switch are open (Settings; setup always shows them).
-    usage_data_info_open: bool,
-    general_danger_open: bool,
-    confirm_reset: bool,
-    /// Profiles settings: curated templates (or why they could not be read),
-    /// per-row feedback `(message, is_error)`, open Details rows and the
-    /// "How profiles work" disclosure.
-    templates: Result<Vec<crate::profile_templates::TemplateInfo>, String>,
-    template_feedback: HashMap<String, (String, bool)>,
-    template_details: HashSet<String>,
-    templates_help_open: bool,
     /// Workspace undo awaiting confirmation: user turn to go back to.
     confirm_undo: Option<String>,
     /// Fork from a reply awaiting confirmation, or being created.
     fork: Option<fork::ForkDialog>,
     /// New worktree session / worktree handoff dialog.
     worktree: Option<worktree::WorktreeDialog>,
-    /// Appearance settings: the mouse-wheel scrolling disclosure.
-    appearance_scroll_open: bool,
-    key_input: Entity<InputState>,
-    oauth_code: Entity<InputState>,
     /// The session the main window shows.
     pane: Entity<session_pane::SessionPane>,
     /// Cards of the Inbox page.
@@ -414,10 +383,6 @@ impl QmtApp {
         (self.page, self.palette_open)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: finish-gpui-restructure"
-    )]
     pub fn new(store: Entity<AgentsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cwd_value = store.read(cx).prefs().cwd.clone();
         let cwd = cx.new(|cx| {
@@ -440,13 +405,7 @@ impl QmtApp {
         let d_command = cx.new(|cx| InputState::new(window, cx).placeholder("qmtcode --acp"));
         let d_address = cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:42069"));
         let join_input = cx.new(|cx| InputState::new(window, cx).placeholder("qmt://mesh/join/…"));
-        let key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Paste API key")
-                .masked(true)
-        });
-        let oauth_code =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Callback URL or code"));
+        let mut settings = settings::SettingsUi::new(window, cx);
 
         let mut subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
@@ -544,11 +503,10 @@ impl QmtApp {
             nav::Route::Session { .. } => Page::Start,
             r => r.page(),
         });
-        let mut settings_tab = SettingsTab::General;
         let mut pending_open = None;
         match &first {
             Some(nav::Route::Sessions(tab)) => sessions.filters.set_tab(*tab),
-            Some(nav::Route::Settings(tab)) => settings_tab = *tab,
+            Some(nav::Route::Settings(tab)) => settings.tab = *tab,
             Some(nav::Route::Session { agent, session }) => {
                 pending_open = Some(PendingOpen {
                     agent: (!agent.is_empty()).then(|| nav::agent_of_url(store.read(cx), agent)),
@@ -629,31 +587,11 @@ impl QmtApp {
             #[cfg(not(target_family = "wasm"))]
             confirm_mesh: None,
             mesh_action: None,
-            settings_tab,
-            #[cfg(not(target_family = "wasm"))]
-            quick_recording: false,
-            #[cfg(not(target_family = "wasm"))]
-            quick_focus: cx.focus_handle(),
-            key_editing: None,
-            provider_open: HashSet::new(),
-            method_menu: None,
-            theme_menu: None,
+            settings,
             text: text_settings::TextUi::new(window, cx),
-            failed_plugins_open: false,
-            general_advanced_open: false,
-            usage_data_info_open: false,
-            general_danger_open: false,
-            templates: crate::profile_templates::list(),
-            template_feedback: HashMap::new(),
-            template_details: HashSet::new(),
-            templates_help_open: false,
-            confirm_reset: false,
             confirm_undo: None,
             fork: None,
             worktree: None,
-            appearance_scroll_open: false,
-            key_input,
-            oauth_code,
             pane,
             inbox_cards,
             preview: None,
@@ -745,7 +683,7 @@ impl QmtApp {
             self.store.update(cx, |s, cx| {
                 s.refresh_extras(&agent, cx);
                 // Provider usage in Settings > Providers; kept a minute.
-                if page == Page::Settings && self.settings_tab == SettingsTab::Providers {
+                if page == Page::Settings && self.settings.tab == SettingsTab::Providers {
                     s.load_accounts(&agent, false, cx);
                 }
             });
@@ -812,7 +750,7 @@ impl QmtApp {
             return true;
         }
         if self.side.menu.take().is_some()
-            || self.theme_menu.take().is_some()
+            || self.settings.close_menus()
             || self.text.menu.take().is_some()
         {
             return true;
@@ -827,7 +765,7 @@ impl QmtApp {
         if self.pane.update(cx, |pane, _| pane.close_popover()) {
             return true;
         }
-        if std::mem::take(&mut self.confirm_reset)
+        if self.settings.close_confirmation()
             || self.confirm_undo.take().is_some()
             || self.close_fork_dialog()
             || self.close_worktree_dialog()

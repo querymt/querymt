@@ -824,7 +824,7 @@ mod tests {
             app.update(cx, |app, cx| {
                 app.apply_theme(window, cx);
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Appearance;
+                app.settings.tab = SettingsTab::Appearance;
             });
             window.render_frame(cx);
         })

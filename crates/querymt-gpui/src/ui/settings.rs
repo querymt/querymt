@@ -13,6 +13,10 @@ use super::{QmtApp, kit};
 use crate::store::{ImageSendMode, ProviderAuth, SendShortcut};
 use crate::theme::{Accent, Appearance, Palette, Preset, ThemeId, palette};
 
+mod state;
+
+pub(super) use state::SettingsUi;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
@@ -384,7 +388,7 @@ fn keycap(k: &str, p: &Palette, cx: &App) -> Div {
 impl QmtApp {
     pub(super) fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
-        let tab = self.settings_tab;
+        let tab = self.settings.tab;
         // Desktop: only agents with MCP servers to sign in to get the tab.
         let connectors = self.has_connectors(cx) || tab == SettingsTab::Connectors;
 
@@ -420,7 +424,7 @@ impl QmtApp {
                                 .child(div().text_xs().text_color(p.dim).child(*desc)),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.settings_tab = t;
+                            this.settings.tab = t;
                             if t == SettingsTab::Profiles {
                                 this.refresh_templates();
                             }
@@ -566,7 +570,7 @@ impl QmtApp {
             ));
 
         // ---- Advanced: prompt encoding
-        let advanced_open = self.general_advanced_open;
+        let advanced_open = self.settings.general_advanced_open;
         let advanced = advanced_open.then(|| {
             let modes = [
                 (ImageSendMode::Image, "Native image"),
@@ -613,7 +617,7 @@ impl QmtApp {
             "How prompts are sent to agents, and developer tools.",
             advanced_open,
             cx.listener(|this, _, _, cx| {
-                this.general_advanced_open = !this.general_advanced_open;
+                this.settings.general_advanced_open = !this.settings.general_advanced_open;
                 cx.notify();
             }),
             advanced,
@@ -621,7 +625,7 @@ impl QmtApp {
         );
 
         // ---- Danger zone: reset app data
-        let danger_open = self.general_danger_open;
+        let danger_open = self.settings.general_danger_open;
         let danger = danger_open.then(|| {
             settings_card(p).child(simple_row(
                 "Reset app data",
@@ -632,7 +636,7 @@ impl QmtApp {
                 danger_btn("reset-app-data", true, p)
                     .child("Reset app data")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_reset = true;
+                        this.settings.confirm_reset = true;
                         cx.notify();
                     })),
                 true,
@@ -645,7 +649,7 @@ impl QmtApp {
             "Irreversible actions for app data.",
             danger_open,
             cx.listener(|this, _, _, cx| {
-                this.general_danger_open = !this.general_danger_open;
+                this.settings.general_danger_open = !this.settings.general_danger_open;
                 cx.notify();
             }),
             danger,
@@ -702,7 +706,7 @@ impl QmtApp {
         use crate::quick::hotkey;
 
         let enabled = prefs.quick.enabled;
-        let recording = self.quick_recording;
+        let recording = self.settings.quick_recording;
         let shortcut = if prefs.quick.shortcut.is_empty() {
             hotkey::default_shortcut()
         } else {
@@ -712,16 +716,16 @@ impl QmtApp {
         let recorder = div()
             .id("quick-record-area")
             .debug_selector(|| "quick-record".into())
-            .track_focus(&self.quick_focus)
+            .track_focus(&self.settings.quick_focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if !this.quick_recording {
+                if !this.settings.quick_recording {
                     return;
                 }
                 cx.stop_propagation();
                 if ev.keystroke.key == "escape" {
-                    this.quick_recording = false;
+                    this.settings.quick_recording = false;
                 } else if let Some(shortcut) = hotkey::shortcut_from_keystroke(&ev.keystroke) {
-                    this.quick_recording = false;
+                    this.settings.quick_recording = false;
                     this.store
                         .update(cx, |s, cx| s.set_quick_shortcut(&shortcut, cx));
                 }
@@ -735,9 +739,9 @@ impl QmtApp {
                         hotkey::describe(shortcut)
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.quick_recording = !this.quick_recording;
-                        if this.quick_recording {
-                            this.quick_focus.focus(window, cx);
+                        this.settings.quick_recording = !this.settings.quick_recording;
+                        if this.settings.quick_recording {
+                            this.settings.quick_focus.focus(window, cx);
                         }
                         cx.notify();
                     })),
@@ -751,7 +755,7 @@ impl QmtApp {
                     .checked(enabled)
                     .on_click(cx.listener(|this, v: &bool, _, cx| {
                         let v = *v;
-                        this.quick_recording = false;
+                        this.settings.quick_recording = false;
                         this.store.update(cx, |s, cx| s.set_quick_enabled(v, cx));
                     })),
                 true,
@@ -774,7 +778,7 @@ impl QmtApp {
                 (host.hotkey_status(), host.hotkey_error().map(str::to_owned))
             })
             .unwrap_or((hotkey::HotkeyStatus::Off, None));
-        if self.quick_recording {
+        if self.settings.quick_recording {
             return "Press the keys to use, with at least one modifier. Esc cancels.".into();
         }
         hotkey::status_lines(&status, error.as_deref()).join(" ")
@@ -942,7 +946,7 @@ impl QmtApp {
                 "light",
             )
         };
-        let open = self.theme_menu == Some(dark);
+        let open = self.settings.theme_menu == Some(dark);
         let trigger = flat_btn(kit::keyed("theme-select", key), true, true, p)
             .debug_selector(move || format!("theme-select-{key}"))
             .min_w(px(176.))
@@ -961,7 +965,7 @@ impl QmtApp {
                 if this.dismissed.closed_by(&format!("theme:{dark}"), ev) {
                     return;
                 }
-                this.theme_menu = if this.theme_menu == Some(dark) {
+                this.settings.theme_menu = if this.settings.theme_menu == Some(dark) {
                     None
                 } else {
                     Some(dark)
@@ -1005,7 +1009,7 @@ impl QmtApp {
                             )
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.theme_menu = None;
+                            this.settings.theme_menu = None;
                             this.store.update(cx, |s, cx| {
                                 s.update_prefs(
                                     |prefs| {
@@ -1042,7 +1046,7 @@ impl QmtApp {
                     .when(p.overlay_shadow(), |el| el.shadow_lg())
                     .occlude()
                     .on_mouse_down_out(cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        if this.theme_menu.take().is_some() {
+                        if this.settings.theme_menu.take().is_some() {
                             this.dismissed.record(format!("theme:{dark}"), ev);
                         }
                         cx.notify();
@@ -1078,7 +1082,7 @@ impl QmtApp {
             ));
 
         // ---- Mouse-wheel scrolling (collapsible: rarely changed).
-        let scroll_open = self.appearance_scroll_open;
+        let scroll_open = self.settings.appearance_scroll_open;
         let scroll = scroll_open.then(|| {
             let smoothing = if prefs.scroll_smoothing.is_empty() {
                 super::smooth_scroll::DEFAULT_PRESET
@@ -1166,7 +1170,7 @@ impl QmtApp {
             "Smoothing, curve and inertia. Trackpads are unaffected.",
             scroll_open,
             cx.listener(|this, _, _, cx| {
-                this.appearance_scroll_open = !this.appearance_scroll_open;
+                this.settings.appearance_scroll_open = !this.settings.appearance_scroll_open;
                 cx.notify();
             }),
             scroll,
@@ -1455,7 +1459,7 @@ impl QmtApp {
                 .flatten();
             let (pending, method_pending) = busy[ix];
             let pkey: SharedString = pr.provider.clone().into();
-            let open = self.provider_open.contains(&pr.provider);
+            let open = self.settings.provider_open.contains(&pr.provider);
             let signing = oauth.as_ref().is_some_and(|f| f.provider == pr.provider);
             let primary = match state {
                 ProviderState::Attention if pr.supports_oauth => "Reconnect",
@@ -1545,14 +1549,14 @@ impl QmtApp {
                     .child(
                         h_flex()
                             .gap_2()
-                            .when(flow.needs_code, |el| el.child(Input::new(&self.oauth_code).small().flex_1()))
+                            .when(flow.needs_code, |el| el.child(Input::new(&self.settings.oauth_code).small().flex_1()))
                             .when(!flow.needs_code, |el| el.child(div().flex_1()))
                             .child(kit::button(kit::keyed("oauth-cancel", pkey.clone())).small().label("Cancel").on_click(cx.listener(move |this, _, _, cx| {
                                 this.store.update(cx, |s, cx| s.cancel_oauth(&a, cx))
                             })))
                             .child(kit::button(kit::keyed("oauth-done", pkey.clone())).small().primary().label("Done").on_click(cx.listener(move |this, _, window, cx| {
-                                let code = this.oauth_code.read(cx).value().trim().to_string();
-                                this.oauth_code.update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
+                                let code = this.settings.oauth_code.read(cx).value().trim().to_string();
+                                this.settings.oauth_code.update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
                                 this.store.update(cx, |s, cx| s.complete_oauth(&a2, code, cx));
                             }))),
                     )
@@ -1587,7 +1591,7 @@ impl QmtApp {
                     choices.push(("env_var", "Env var"));
                 }
                 let current_label = choices.iter().find(|c| c.0 == current).map_or(current.clone(), |c| c.1.to_string());
-                let menu_open = self.method_menu.as_deref() == Some(pr.provider.as_str());
+                let menu_open = self.settings.method_menu.as_deref() == Some(pr.provider.as_str());
                 let select_enabled = can_set_method && !method_pending;
                 let prov = pr.provider.clone();
                 let trigger = flat_btn(kit::keyed("prov-method", pkey.clone()), select_enabled, true, p)
@@ -1604,7 +1608,7 @@ impl QmtApp {
                             if this.dismissed.closed_by(&format!("method:{prov}"), ev) {
                                 return;
                             }
-                            this.method_menu = if this.method_menu.as_deref() == Some(prov.as_str()) { None } else { Some(prov.clone()) };
+                            this.settings.method_menu = if this.settings.method_menu.as_deref() == Some(prov.as_str()) { None } else { Some(prov.clone()) };
                             cx.notify();
                         }))
                     });
@@ -1627,7 +1631,7 @@ impl QmtApp {
                                 .child(div().flex_1().child(*text))
                                 .when(selected, |el| el.child(kit::icon(IconName::Check, 13., p.accent)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.method_menu = None;
+                                    this.settings.method_menu = None;
                                     if !selected {
                                         this.store.update(cx, |s, cx| s.set_auth_method(&a, &prov, &value, cx));
                                     }
@@ -1651,7 +1655,7 @@ impl QmtApp {
                             .shadow_lg()
                             .occlude()
                             .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                if let Some(prov) = this.method_menu.take() {
+                                if let Some(prov) = this.settings.method_menu.take() {
                                     this.dismissed.record(format!("method:{prov}"), ev);
                                 }
                                 cx.notify();
@@ -1694,8 +1698,8 @@ impl QmtApp {
                             .child(if pr.has_stored_api_key { "Replace API key" } else { "Set API key" })
                             .when(!pending, |el| {
                                 el.on_click(cx.listener(move |this, _, window, cx| {
-                                    this.key_editing = Some(prov.clone());
-                                    this.key_input.update(cx, |s, cx| {
+                                    this.settings.key_editing = Some(prov.clone());
+                                    this.settings.key_input.update(cx, |s, cx| {
                                         s.set_value(SharedString::default(), window, cx);
                                         s.focus(window, cx);
                                     });
@@ -1716,7 +1720,7 @@ impl QmtApp {
                     );
                 }
 
-                let editing = self.key_editing.as_deref() == Some(pr.provider.as_str());
+                let editing = self.settings.key_editing.as_deref() == Some(pr.provider.as_str());
                 let editor = editing.then(|| {
                     let (a, prov) = (agent.clone(), pr.provider.clone());
                     h_flex()
@@ -1725,18 +1729,18 @@ impl QmtApp {
                         .py(px(11.2))
                         .border_t_1()
                         .border_color(subtle_border)
-                        .child(Input::new(&self.key_input).small().flex_1().mask_toggle())
+                        .child(Input::new(&self.settings.key_input).small().flex_1().mask_toggle())
                         .child(kit::button(kit::keyed("key-cancel", pkey.clone())).small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                            this.key_editing = None;
+                            this.settings.key_editing = None;
                             cx.notify();
                         })))
                         .child(kit::button(kit::keyed("key-save", pkey.clone())).small().primary().label("Save").on_click(cx.listener(move |this, _, window, cx| {
-                            let key = this.key_input.read(cx).value().trim().to_string();
+                            let key = this.settings.key_input.read(cx).value().trim().to_string();
                             if key.is_empty() {
                                 return;
                             }
-                            this.key_editing = None;
-                            this.key_input.update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
+                            this.settings.key_editing = None;
+                            this.settings.key_input.update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
                             this.store.update(cx, |s, cx| s.set_api_key(&a, &prov, key, cx));
                         })))
                 });
@@ -1837,10 +1841,10 @@ impl QmtApp {
                             })
                             .child(primary_el)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.provider_open.remove(&prov) {
-                                    this.provider_open.insert(prov.clone());
+                                if !this.settings.provider_open.remove(&prov) {
+                                    this.settings.provider_open.insert(prov.clone());
                                 }
-                                this.method_menu = None;
+                                this.settings.method_menu = None;
                                 cx.notify();
                             })),
                     )
@@ -1957,7 +1961,7 @@ impl QmtApp {
                             el.child(div().text_color(p.muted).child(msg))
                         })
                 });
-                let failed_open = self.failed_plugins_open;
+                let failed_open = self.settings.failed_plugins_open;
                 let failed_box =
                     (!failed.is_empty()).then(|| {
                         let n = failed.len();
@@ -1993,7 +1997,8 @@ impl QmtApp {
                                         p.danger,
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.failed_plugins_open = !this.failed_plugins_open;
+                                        this.settings.failed_plugins_open =
+                                            !this.settings.failed_plugins_open;
                                         cx.notify();
                                     })),
                             )
@@ -2098,14 +2103,14 @@ impl QmtApp {
 
     /// Re-read the curated templates and their enabled state.
     pub(super) fn refresh_templates(&mut self) {
-        self.templates = crate::profile_templates::list();
+        self.settings.templates = crate::profile_templates::list();
     }
 
     fn enable_template(&mut self, id: &str, cx: &mut Context<Self>) {
         let feedback = match crate::profile_templates::enable(id) {
             Ok(updated) => {
                 let message = format!("{} is ready to use.", updated.name);
-                if let Ok(list) = &mut self.templates
+                if let Ok(list) = &mut self.settings.templates
                     && let Some(slot) = list.iter_mut().find(|t| t.id == updated.id)
                 {
                     *slot = updated;
@@ -2121,7 +2126,9 @@ impl QmtApp {
             }
             Err(err) => (err, true),
         };
-        self.template_feedback.insert(id.to_string(), feedback);
+        self.settings
+            .template_feedback
+            .insert(id.to_string(), feedback);
         cx.notify();
     }
 
@@ -2139,7 +2146,7 @@ impl QmtApp {
                 .into_any_element()
         };
 
-        let list: AnyElement = match &self.templates {
+        let list: AnyElement = match &self.settings.templates {
             Err(err) => profile_state_panel(
                 "Profiles could not be loaded",
                 err.clone(),
@@ -2159,8 +2166,8 @@ impl QmtApp {
                 let hover = p.card_hover;
                 let rows = templates.iter().enumerate().map(|(ix, t)| {
                     let key: SharedString = t.id.clone().into();
-                    let open = self.template_details.contains(&t.id);
-                    let feedback = self.template_feedback.get(&t.id).cloned();
+                    let open = self.settings.template_details.contains(&t.id);
+                    let feedback = self.settings.template_feedback.get(&t.id).cloned();
 
                     let enable = (!t.enabled()).then(|| {
                         let id = t.id.clone();
@@ -2296,8 +2303,8 @@ impl QmtApp {
                                 )
                                 .child(end)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.template_details.remove(&id) {
-                                        this.template_details.insert(id.clone());
+                                    if !this.settings.template_details.remove(&id) {
+                                        this.settings.template_details.insert(id.clone());
                                     }
                                     cx.notify();
                                 })),
@@ -2324,7 +2331,7 @@ impl QmtApp {
             }
         };
 
-        let help_open = self.templates_help_open;
+        let help_open = self.settings.templates_help_open;
         let help = help_open.then(|| {
             v_flex()
                 .px(px(14.4))
@@ -2349,7 +2356,7 @@ impl QmtApp {
             "Storage, updates, and existing copies",
             help_open,
             cx.listener(|this, _, _, cx| {
-                this.templates_help_open = !this.templates_help_open;
+                this.settings.templates_help_open = !this.settings.templates_help_open;
                 cx.notify();
             }),
             help,
@@ -2492,7 +2499,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::General;
+                app.settings.tab = SettingsTab::General;
             });
             window.render_frame(cx);
         })
@@ -2536,7 +2543,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.page = Page::Settings;
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
                 cx.notify();
             });
             window.render_frame(cx);
@@ -2573,8 +2580,8 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::General;
-                app.general_advanced_open = true;
+                app.settings.tab = SettingsTab::General;
+                app.settings.general_advanced_open = true;
             });
             window.render_frame(cx);
         })
@@ -2610,7 +2617,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
             });
             window.render_frame(cx);
         })
@@ -2705,7 +2712,7 @@ mod tests {
             app.update(cx, |app, cx| {
                 app.apply_theme(window, cx);
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Appearance;
+                app.settings.tab = SettingsTab::Appearance;
             });
             window.render_frame(cx);
         })

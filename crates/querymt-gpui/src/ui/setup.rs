@@ -225,7 +225,7 @@ impl QmtApp {
             CheckAction::RetryAgent(id) => self.store.update(cx, |s, cx| s.connect(&id, cx)),
             CheckAction::AddAgent => self.open_add_dialog(window, cx),
             CheckAction::OpenProviders => {
-                self.settings_tab = SettingsTab::Providers;
+                self.settings.tab = SettingsTab::Providers;
                 self.go(Page::Settings, cx);
             }
             CheckAction::RefreshProviders(id) => {
@@ -1484,7 +1484,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = super::super::settings::SettingsTab::General;
+                app.settings.tab = super::super::settings::SettingsTab::General;
             })
         });
         render(cx, handle);
@@ -1520,7 +1520,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = super::super::settings::SettingsTab::General;
+                app.settings.tab = super::super::settings::SettingsTab::General;
             })
         });
         render(cx, handle);

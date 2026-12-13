@@ -514,7 +514,7 @@ impl QmtApp {
             Page::Agents => Route::Agents,
             Page::Mesh => Route::Mesh,
             Page::Automations => Route::Automations,
-            Page::Settings => Route::Settings(self.settings_tab),
+            Page::Settings => Route::Settings(self.settings.tab),
             Page::Session => {
                 let key = self.main_key(cx)?;
                 Route::Session {
@@ -587,7 +587,7 @@ impl QmtApp {
         self.pending_open = None;
         match route {
             Route::Sessions(tab) => self.sessions.filters.set_tab(*tab),
-            Route::Settings(tab) => self.settings_tab = *tab,
+            Route::Settings(tab) => self.settings.tab = *tab,
             Route::Session { agent, session } => {
                 let agent = agent_of_url(self.store.read(cx), agent);
                 let key = SessionKey::new(agent.as_str(), session.as_str());
@@ -646,13 +646,12 @@ impl QmtApp {
         self.preview.is_some()
             || self.palette_open
             || self.side.menu.is_some()
-            || self.theme_menu.is_some()
+            || self.settings.has_overlay(self.page == Page::Settings)
             || self.log_view.scope.is_some()
             || self.model_picker.read(cx).is_open()
             || self.options_open
             || self.option_menu.is_some()
             || self.pane.read(cx).options_open
-            || self.confirm_reset
             || self.confirm_undo.is_some()
             || self.fork.is_some()
             || self.worktree.is_some()
@@ -666,7 +665,6 @@ impl QmtApp {
             || self.delegates.open
             || self.workspace_overlay_open()
             || self.automation_overlay_open()
-            || (self.page == Page::Settings && self.method_menu.is_some())
             || (self.page == Page::Mesh && self.sharing.editor_open())
     }
 
@@ -693,12 +691,12 @@ impl QmtApp {
             Page::Session => self.pane.update(cx, |pane, cx| pane.reload(cx)),
             Page::Automations => self.load_automations(true, cx),
             Page::Mesh | Page::Settings => {
-                if self.page == Page::Settings && self.settings_tab == SettingsTab::Profiles {
+                if self.page == Page::Settings && self.settings.tab == SettingsTab::Profiles {
                     self.refresh_templates();
                 }
                 if let Some(agent) = primary {
                     let providers =
-                        self.page == Page::Settings && self.settings_tab == SettingsTab::Providers;
+                        self.page == Page::Settings && self.settings.tab == SettingsTab::Providers;
                     self.store.update(cx, |s, cx| {
                         s.refresh_extras(&agent, cx);
                         if providers {
@@ -1105,11 +1103,11 @@ mod tests {
                 cx.notify();
             });
             update(cx, &rig, |app, _, cx| {
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
                 app.go(Page::Settings, cx);
             });
             update(cx, &rig, |app, _, cx| {
-                app.settings_tab = SettingsTab::Appearance;
+                app.settings.tab = SettingsTab::Appearance;
                 cx.notify();
             });
             let expect = [
@@ -1179,7 +1177,7 @@ mod tests {
             // An open dialog keeps it too.
             update(cx, &rig, |app, window, cx| {
                 app.app_focus.focus(window, cx);
-                app.confirm_reset = true;
+                app.settings.confirm_reset = true;
             });
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Start));
@@ -1244,17 +1242,17 @@ mod tests {
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Automations));
             update(cx, &rig, |app, window, cx| {
-                app.settings_tab = SettingsTab::Providers;
+                app.settings.tab = SettingsTab::Providers;
                 app.go(Page::Settings, cx);
                 app.app_focus.focus(window, cx);
-                app.method_menu = Some("codex".into());
+                app.settings.method_menu = Some("codex".into());
             });
             keys(cx, &rig, "backspace");
             assert_eq!(
                 route(cx, &rig),
                 Some(Route::Settings(SettingsTab::Providers))
             );
-            update(cx, &rig, |app, _, _| app.method_menu = None);
+            update(cx, &rig, |app, _, _| app.settings.method_menu = None);
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Automations));
         }

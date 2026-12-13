@@ -328,9 +328,16 @@ impl QmtApp {
                 };
                 // Finish the OAuth flow in place, like a provider's.
                 let flow = oauth.as_ref().filter(|_| signing).map(|flow| {
-                    oauth_flow_box(&self.store, &self.oauth_code, &agent, flow, key.clone(), p)
-                        .mx(px(12.))
-                        .mb(px(12.))
+                    oauth_flow_box(
+                        &self.store,
+                        &self.settings.oauth_code,
+                        &agent,
+                        flow,
+                        key.clone(),
+                        p,
+                    )
+                    .mx(px(12.))
+                    .mb(px(12.))
                 });
                 // What the line under the name says: the login state, and
                 // the host when the server can be attached.
@@ -535,7 +542,7 @@ mod tests {
             app.update(cx, |app, cx| {
                 assert!(app.has_connectors(cx), "the tab shows for MCP servers");
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Connectors;
+                app.settings.tab = SettingsTab::Connectors;
             });
             window.render_frame(cx);
         })
@@ -582,7 +589,7 @@ mod tests {
             cx.update_window(handle, |_, window, cx| {
                 app.update(cx, |app, cx| {
                     app.go(Page::Settings, cx);
-                    app.settings_tab = SettingsTab::Connectors;
+                    app.settings.tab = SettingsTab::Connectors;
                 });
                 window.render_frame(cx);
             })
@@ -655,7 +662,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Connectors;
+                app.settings.tab = SettingsTab::Connectors;
             });
             window.render_frame(cx);
         })

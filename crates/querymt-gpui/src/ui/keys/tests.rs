@@ -443,7 +443,7 @@ fn font_and_zoom_words_find_the_text_settings(cx: &mut TestAppContext) {
     pick(cx, &rig, PaletteTarget::TextSettings);
     rig.app.read_with(cx, |app, _| {
         assert_eq!(app.page_for_test().0, Page::Settings);
-        assert!(app.settings_tab == crate::ui::settings::SettingsTab::Appearance);
+        assert!(app.settings.tab == crate::ui::settings::SettingsTab::Appearance);
     });
 }
 
