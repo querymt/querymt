@@ -50,7 +50,8 @@ Each task is one commit: split by region (design D2), remove the `#[expect]` whe
   - Run: split `render_log_view` into `log_header`, `log_toolbar` and `log_body`; `#[expect]` removed. Gate: both checks, `test(/log_view/)` 4 passed, `cargo t-gpui --no-fail-fast` 1744 passed (1 leaky) / 9 skipped, fmt, `cargo cl-gpui` clean.
 - [x] 4.3 Split `QmtApp::delegate_list` (`src/ui/delegates.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/delegates/)`.
   - Run: split `delegate_list` into `delegate_conflict`, `delegate_error`, `delegate_unavailable`, `delegate_persistence`, `delegate_rows`, `delegate_row` and `delegate_orphans` (shared inputs in a private `RouteCtx`); `#[expect]` removed. Gate: both checks, `test(/delegates/)` 7 passed, `cargo t-gpui --no-fail-fast` 1744 passed / 9 skipped, fmt, `cargo cl-gpui` clean.
-- [ ] 4.4 Split `QmtApp::render_side_menu` (`src/ui/sidebar.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/sidebar/)`.
+- [x] 4.4 Split `QmtApp::render_side_menu` (`src/ui/sidebar.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/sidebar/)`.
+  - Run: split `render_side_menu` into free item builders (`side_pin_item`, `side_lifecycle_items`, `side_fork_item`, `side_fork_error`, `side_move_item`, `side_delete_item`) and `side_copy_path_item` / `side_copy_id_item`; element IDs unchanged; `#[expect]` removed. Gate: both checks, `test(/sidebar/)` 24 passed, `cargo t-gpui --no-fail-fast` 1744 passed / 9 skipped, fmt, `cargo cl-gpui` clean.
 - [ ] 4.5 Split `RequestCards::request_card` (`src/ui/inbox.rs`) and remove its `#[expect]`. Verify the gate with filter `test(/inbox|request_card/)`, and that the film check of `smoke.toml` matches its baseline.
 
 ## 5. `QmtApp` sub-states, each followed by its page's long functions

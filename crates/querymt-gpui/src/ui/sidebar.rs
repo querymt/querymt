@@ -951,10 +951,6 @@ impl QmtApp {
 
     /// The right-click menu of a sidebar session (the actions of the
     /// session's own menu, Fork, Move, and Delete).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: finish-gpui-restructure"
-    )]
     pub(super) fn render_side_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.side.menu.as_ref()?;
         let p = *palette(cx);
@@ -975,7 +971,6 @@ impl QmtApp {
         };
         let fork_ready = can_fork && !forking && !s.running();
         let (up, down) = place.map_or((false, false), |(ix, n)| (ix > 0, ix + 1 < n));
-        let (pinned, resolved, archived) = (s.pinned, s.resolved, s.archived);
         let (can_pin, can_lifecycle, can_delete) = {
             let rt = self.store.read(cx).runtime(&s.agent_id);
             let local = s.remote.is_none();
@@ -987,16 +982,6 @@ impl QmtApp {
                 rt.is_some_and(|r| r.is_connected() && r.catalog.can_delete_sessions) && local,
             )
         };
-        let item = |id: &'static str, icon: IconName, label: &str| {
-            kit::menu_item(id, icon, label.to_string(), &p).debug_selector(move || id.into())
-        };
-        let (a1, s1) = (s.agent_id.clone(), s.id.clone());
-        let (a2, s2) = (s.agent_id.clone(), s.id.clone());
-        let (a3, s3) = (s.agent_id.clone(), s.id.clone());
-        let (cwd, sid) = (s.cwd.clone(), s.id.clone());
-        let path_done = self.copied.as_deref() == Some(COPIED_SIDE_PATH);
-        let id_done = self.copied.as_deref() == Some(COPIED_SIDE_ID);
-        let rule = || div().my_1().child(kit::divider(&p));
         let panel = v_flex()
             .id("side-menu")
             .w(px(220.))
@@ -1030,179 +1015,30 @@ impl QmtApp {
                 )
                 .map(|row| row.panel(|app| app.side.menu = None, cx)),
             )
-            .when(can_pin, |el| {
-                el.child(
-                    item(
-                        "side-pin",
-                        if pinned {
-                            IconName::PinOff
-                        } else {
-                            IconName::Pin
-                        },
-                        if pinned { "Unpin" } else { "Pin" },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store
-                            .update(cx, |st, cx| st.set_pinned(&a1, &s1, !pinned, cx));
-                    })),
-                )
-            })
+            .when(can_pin, |el| el.child(side_pin_item(&s, &p, cx)))
             .when(can_lifecycle, |el| {
-                el.child(
-                    item(
-                        "side-resolve",
-                        if resolved {
-                            IconName::RotateCcw
-                        } else {
-                            IconName::CircleCheck
-                        },
-                        if resolved { "Reopen" } else { "Mark resolved" },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store.update(cx, |st, cx| {
-                            st.set_lifecycle(&a2, &s2, Some(!resolved), None, cx)
-                        });
-                    })),
-                )
-                .child(
-                    item(
-                        "side-archive",
-                        if archived {
-                            IconName::ArchiveRestore
-                        } else {
-                            IconName::Archive
-                        },
-                        if archived { "Unarchive" } else { "Archive" },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store.update(cx, |st, cx| {
-                            st.set_lifecycle(&a3, &s3, None, Some(!archived), cx)
-                        });
-                    })),
-                )
+                let (resolve, archive) = side_lifecycle_items(&s, &p, cx);
+                el.child(resolve).child(archive)
             })
-            .when(can_pin || can_lifecycle, |el| el.child(rule()))
+            .when(can_pin || can_lifecycle, |el| el.child(side_rule(&p)))
             .when(can_fork, |el| {
-                el.child(
-                    item(
-                        "side-fork",
-                        IconName::GitFork,
-                        if forking {
-                            "Forking…"
-                        } else {
-                            "Fork from last turn"
-                        },
-                    )
-                    .when(forking, |el| {
-                        el.child(
-                            div()
-                                .debug_selector(|| "side-fork-spin".into())
-                                .ml_auto()
-                                .child(kit::spinner("side-fork-spin", 12., p.dim)),
-                        )
-                    })
-                    // Mid-turn the last message is not a turn's end.
-                    .when(!fork_ready, |el| el.opacity(0.5).cursor_default())
-                    .when(fork_ready, |el| {
-                        el.on_click(cx.listener(|this, _, _, cx| this.fork_from_menu(cx)))
-                    }),
-                )
-                .when_some(fork_error, |el, error| {
-                    el.child(
-                        h_flex()
-                            .debug_selector(|| "side-fork-error".into())
-                            .px_2()
-                            .pb_1()
-                            .gap_1p5()
-                            .items_start()
-                            .text_xs()
-                            .text_color(p.danger)
-                            .child(kit::icon(IconName::TriangleAlert, 12., p.danger))
-                            .child(div().flex_1().min_w_0().whitespace_normal().child(error)),
-                    )
-                })
+                el.child(side_fork_item(forking, fork_ready, &p, cx))
+                    .when_some(fork_error, |el, error| el.child(side_fork_error(error, &p)))
             })
             .when(up, |el| {
-                let k = key.clone();
-                el.child(
-                    item("side-move-top", IconName::ArrowUpToLine, "Move to top").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.side.menu = None;
-                            this.store.update(cx, |st, cx| {
-                                st.move_sidebar_session_to_end(list, &k, true, cx)
-                            });
-                        }),
-                    ),
-                )
+                el.child(side_move_item(true, list, key.clone(), &p, cx))
             })
             .when(down, |el| {
-                let k = key.clone();
-                el.child(
-                    item(
-                        "side-move-bottom",
-                        IconName::ArrowDownToLine,
-                        "Move to bottom",
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store.update(cx, |st, cx| {
-                            st.move_sidebar_session_to_end(list, &k, false, cx)
-                        });
-                    })),
-                )
+                el.child(side_move_item(false, list, key.clone(), &p, cx))
             })
-            .when(can_fork || up || down, |el| el.child(rule()))
+            .when(can_fork || up || down, |el| el.child(side_rule(&p)))
             // Like the session menu: copy items stay open and read "Copied".
-            .when(!cwd.is_empty(), |el| {
-                el.child(
-                    item(
-                        "side-copy-path",
-                        if path_done {
-                            IconName::Check
-                        } else {
-                            IconName::FolderOpen
-                        },
-                        if path_done {
-                            "Copied"
-                        } else {
-                            "Copy project path"
-                        },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(cwd.clone()));
-                        this.flash_copied(COPIED_SIDE_PATH.into(), cx);
-                    })),
-                )
+            .when(!s.cwd.is_empty(), |el| {
+                el.child(self.side_copy_path_item(&s, &p, cx))
             })
-            .child(
-                item(
-                    "side-copy-id",
-                    if id_done {
-                        IconName::Check
-                    } else {
-                        IconName::FingerprintPattern
-                    },
-                    if id_done { "Copied" } else { "Copy session ID" },
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(sid.clone()));
-                    this.flash_copied(COPIED_SIDE_ID.into(), cx);
-                })),
-            )
+            .child(self.side_copy_id_item(&s, &p, cx))
             .when(can_delete, |el| {
-                let s = s.clone();
-                el.child(rule()).child(
-                    danger_item("side-delete", IconName::Trash, "Delete session…", &p).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.side.menu = None;
-                            this.confirm_session_delete = Some(s.clone());
-                            cx.notify();
-                        }),
-                    ),
-                )
+                el.child(side_rule(&p)).child(side_delete_item(&s, &p, cx))
             });
         Some(
             deferred(
@@ -1214,6 +1050,54 @@ impl QmtApp {
             .with_priority(3)
             .into_any_element(),
         )
+    }
+
+    fn side_copy_path_item(
+        &self,
+        s: &SessionSummary,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let cwd = s.cwd.clone();
+        let done = self.copied.as_deref() == Some(COPIED_SIDE_PATH);
+        side_item(
+            "side-copy-path",
+            if done {
+                IconName::Check
+            } else {
+                IconName::FolderOpen
+            },
+            if done { "Copied" } else { "Copy project path" },
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(cwd.clone()));
+            this.flash_copied(COPIED_SIDE_PATH.into(), cx);
+        }))
+    }
+
+    fn side_copy_id_item(
+        &self,
+        s: &SessionSummary,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let sid = s.id.clone();
+        let done = self.copied.as_deref() == Some(COPIED_SIDE_ID);
+        side_item(
+            "side-copy-id",
+            if done {
+                IconName::Check
+            } else {
+                IconName::FingerprintPattern
+            },
+            if done { "Copied" } else { "Copy session ID" },
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(sid.clone()));
+            this.flash_copied(COPIED_SIDE_ID.into(), cx);
+        }))
     }
 }
 
@@ -1241,6 +1125,161 @@ fn drop_line(after: bool, gap: Option<f32>, p: &Palette) -> Div {
                 .bg(p.bg),
         )
         .child(div().flex_1().h(px(1.5)).bg(color))
+}
+
+/// One item of the sidebar session menu.
+fn side_item(id: &'static str, icon: IconName, label: &str, p: &Palette) -> Stateful<Div> {
+    kit::menu_item(id, icon, label.to_string(), p).debug_selector(move || id.into())
+}
+
+/// The divider between groups of the menu.
+fn side_rule(p: &Palette) -> Div {
+    div().my_1().child(kit::divider(p))
+}
+
+fn side_pin_item(s: &SessionSummary, p: &Palette, cx: &mut Context<QmtApp>) -> Stateful<Div> {
+    let (agent, id, pinned) = (s.agent_id.clone(), s.id.clone(), s.pinned);
+    side_item(
+        "side-pin",
+        if pinned {
+            IconName::PinOff
+        } else {
+            IconName::Pin
+        },
+        if pinned { "Unpin" } else { "Pin" },
+        p,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store
+            .update(cx, |st, cx| st.set_pinned(&agent, &id, !pinned, cx));
+    }))
+}
+
+/// Mark resolved / Reopen, and Archive / Unarchive.
+fn side_lifecycle_items(
+    s: &SessionSummary,
+    p: &Palette,
+    cx: &mut Context<QmtApp>,
+) -> (Stateful<Div>, Stateful<Div>) {
+    let (resolved, archived) = (s.resolved, s.archived);
+    let (a2, s2) = (s.agent_id.clone(), s.id.clone());
+    let (a3, s3) = (s.agent_id.clone(), s.id.clone());
+    let resolve = side_item(
+        "side-resolve",
+        if resolved {
+            IconName::RotateCcw
+        } else {
+            IconName::CircleCheck
+        },
+        if resolved { "Reopen" } else { "Mark resolved" },
+        p,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store.update(cx, |st, cx| {
+            st.set_lifecycle(&a2, &s2, Some(!resolved), None, cx)
+        });
+    }));
+    let archive = side_item(
+        "side-archive",
+        if archived {
+            IconName::ArchiveRestore
+        } else {
+            IconName::Archive
+        },
+        if archived { "Unarchive" } else { "Archive" },
+        p,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store.update(cx, |st, cx| {
+            st.set_lifecycle(&a3, &s3, None, Some(!archived), cx)
+        });
+    }));
+    (resolve, archive)
+}
+
+fn side_fork_item(
+    forking: bool,
+    fork_ready: bool,
+    p: &Palette,
+    cx: &mut Context<QmtApp>,
+) -> Stateful<Div> {
+    side_item(
+        "side-fork",
+        IconName::GitFork,
+        if forking {
+            "Forking…"
+        } else {
+            "Fork from last turn"
+        },
+        p,
+    )
+    .when(forking, |el| {
+        el.child(
+            div()
+                .debug_selector(|| "side-fork-spin".into())
+                .ml_auto()
+                .child(kit::spinner("side-fork-spin", 12., p.dim)),
+        )
+    })
+    // Mid-turn the last message is not a turn's end.
+    .when(!fork_ready, |el| el.opacity(0.5).cursor_default())
+    .when(fork_ready, |el| {
+        el.on_click(cx.listener(|this, _, _, cx| this.fork_from_menu(cx)))
+    })
+}
+
+/// Why forking failed; the menu stays open to show it.
+fn side_fork_error(error: String, p: &Palette) -> Div {
+    h_flex()
+        .debug_selector(|| "side-fork-error".into())
+        .px_2()
+        .pb_1()
+        .gap_1p5()
+        .items_start()
+        .text_xs()
+        .text_color(p.danger)
+        .child(kit::icon(IconName::TriangleAlert, 12., p.danger))
+        .child(div().flex_1().min_w_0().whitespace_normal().child(error))
+}
+
+/// Move to top, or to bottom.
+fn side_move_item(
+    top: bool,
+    list: SideList,
+    key: String,
+    p: &Palette,
+    cx: &mut Context<QmtApp>,
+) -> Stateful<Div> {
+    let item = if top {
+        side_item("side-move-top", IconName::ArrowUpToLine, "Move to top", p)
+    } else {
+        side_item(
+            "side-move-bottom",
+            IconName::ArrowDownToLine,
+            "Move to bottom",
+            p,
+        )
+    };
+    item.on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store.update(cx, |st, cx| {
+            st.move_sidebar_session_to_end(list, &key, top, cx)
+        });
+    }))
+}
+
+fn side_delete_item(s: &SessionSummary, p: &Palette, cx: &mut Context<QmtApp>) -> Stateful<Div> {
+    let s = s.clone();
+    danger_item("side-delete", IconName::Trash, "Delete session…", p).on_click(cx.listener(
+        move |this, _, _, cx| {
+            this.side.menu = None;
+            this.confirm_session_delete = Some(s.clone());
+            cx.notify();
+        },
+    ))
 }
 
 /// [`kit::menu_item`] in the destructive tone.
