@@ -518,10 +518,6 @@ impl QmtApp {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "split pending: finish-gpui-restructure"
-    )]
     pub(super) fn render_log_view(
         &mut self,
         radii: Corners<Pixels>,
@@ -533,18 +529,71 @@ impl QmtApp {
         let events = matches!(scope, LogScope::Events { .. });
         let query = self.log_view.query.read(cx).value().trim().to_lowercase();
         let (total, title, subtitle) = self.sync_log_view(&scope, &query, cx);
+
+        let header = self.log_header(&scope, title, subtitle, total, cx);
+        let toolbar = self.log_toolbar(&query, events, total, window, cx);
+        let well = div()
+            .debug_selector(|| "log-well".into())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mx_5()
+            .mb_5()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.bg)
+            .child(self.log_body(events, total, cx))
+            .child(kit::corner_mask(10., p.surface));
+
+        let card = v_flex()
+            .id("log-view")
+            .w(relative(0.92))
+            .max_w(px(1120.))
+            .h(relative(0.88))
+            .max_h(px(900.))
+            .rounded(px(16.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(header)
+            .child(toolbar)
+            .child(well);
+        Some(
+            modal_scrim("scrim-log-view", radii, &p)
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_log_view();
+                    cx.notify();
+                }))
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    /// The title and subtitle, and the actions on all of the log.
+    fn log_header(
+        &self,
+        scope: &LogScope,
+        title: String,
+        subtitle: String,
+        total: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = *palette(cx);
+        let events = matches!(scope, LogScope::Events { .. });
         let shown = self.log_view.shown.len();
-        let filtered = self.log_view.filtered(&query);
         let following = self.log_view.list.is_following_tail();
         let wrap = self.log_view.wrap;
         let copied = self.copied.as_deref() == Some(COPIED_LOG);
-        let noun = if events { "events" } else { "lines" };
-
-        // ---- header: what this is, and the actions on all of it
         let action =
             |id: &'static str, icon: IconName, tip: &'static str| kit::icon_button(id, icon, tip);
         let agent = scope.agent().to_string();
-        let header = h_flex()
+        h_flex()
             .gap_3()
             .px_5()
             .pt_4()
@@ -653,9 +702,22 @@ impl QmtApp {
                             },
                         )),
                     ),
-            );
+            )
+    }
 
-        // ---- toolbar: search, filters, count
+    /// Search, the filters of the scope, and the count of what is shown.
+    fn log_toolbar(
+        &self,
+        query: &str,
+        events: bool,
+        total: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = *palette(cx);
+        let shown = self.log_view.shown.len();
+        let filtered = self.log_view.filtered(query);
+        let noun = if events { "events" } else { "lines" };
         let focused = self
             .log_view
             .query
@@ -731,7 +793,7 @@ impl QmtApp {
         } else {
             format!("{} {noun}", kit::short_num(total as u64))
         };
-        let toolbar = h_flex()
+        h_flex()
             .gap_2()
             .px_5()
             .pb_3()
@@ -745,10 +807,14 @@ impl QmtApp {
                     .text_xs()
                     .text_color(p.dim)
                     .child(count),
-            );
+            )
+    }
 
-        // ---- body: the rows, or why there are none
-        let body = if shown == 0 {
+    /// The rows, or why there are none.
+    fn log_body(&self, events: bool, total: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = *palette(cx);
+        let shown = self.log_view.shown.len();
+        if shown == 0 {
             let (icon, title, text) = match (events, total) {
                 (false, 0) => (
                     IconName::ScrollText,
@@ -819,48 +885,7 @@ impl QmtApp {
             .size_full()
             .py_1()
             .into_any_element()
-        };
-        let well = div()
-            .debug_selector(|| "log-well".into())
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .mx_5()
-            .mb_5()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.bg)
-            .child(body)
-            .child(kit::corner_mask(10., p.surface));
-
-        let card = v_flex()
-            .id("log-view")
-            .w(relative(0.92))
-            .max_w(px(1120.))
-            .h(relative(0.88))
-            .max_h(px(900.))
-            .rounded(px(16.))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(header)
-            .child(toolbar)
-            .child(well);
-        Some(
-            modal_scrim("scrim-log-view", radii, &p)
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_log_view();
-                    cx.notify();
-                }))
-                .child(card)
-                .into_any_element(),
-        )
+        }
     }
 
     /// The shown rows as plain text.
