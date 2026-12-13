@@ -1,5 +1,5 @@
-pub(super) mod agent;
-pub(super) mod mesh;
-pub(super) mod model;
-pub(super) mod provider;
-pub(super) mod session;
+pub(crate) mod agent;
+pub(crate) mod mesh;
+pub(crate) mod model;
+pub(crate) mod provider;
+pub(crate) mod session;

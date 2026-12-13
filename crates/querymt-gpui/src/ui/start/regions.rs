@@ -11,7 +11,9 @@ use gpui_kit::*;
 
 use super::{START_OPTIONS, add_menu, drop_zone, mode_tone, paste_handler, toolbar_button};
 use crate::store::launch::WorktreeMode;
-use crate::store::{ConnState, DEFAULT_PROFILE, LAUNCH_MODES, SessionSummary};
+use crate::store::prefs::LAUNCH_MODES;
+use crate::store::types::provider::DEFAULT_PROFILE;
+use crate::store::{ConnState, SessionSummary};
 use crate::theme::{Palette, palette};
 use crate::ui::kit::{self, ButtonExt as _};
 use crate::ui::{Page, QmtApp, mcp_composer};

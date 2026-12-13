@@ -10,7 +10,8 @@ use gpui_kit::*;
 use super::kit::{danger_btn, flat_btn, subtle};
 use super::mesh::panel;
 use super::{QmtApp, kit};
-use crate::store::{ImageSendMode, ProviderAuth, SendShortcut};
+use crate::store::ProviderAuth;
+use crate::store::prefs::{ImageSendMode, SendShortcut};
 use crate::theme::{Accent, Appearance, Palette, Preset, ThemeId, palette};
 
 mod providers;

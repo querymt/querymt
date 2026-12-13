@@ -32,7 +32,8 @@ use std::rc::Rc;
 use super::kit::{self, ButtonExt as _};
 use super::smooth_scroll::SmoothScroll;
 use crate::session::open::{OpenSession, SessionKey};
-use crate::store::{AgentsStore, LAUNCH_REASONING, Model};
+use crate::store::prefs::LAUNCH_REASONING;
+use crate::store::{AgentsStore, Model};
 use crate::theme::{Palette, palette};
 
 mod card;

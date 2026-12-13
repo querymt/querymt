@@ -369,7 +369,7 @@ impl SessionPane {
         .capture_action(cx.listener(|this, a: &Enter, window, cx| {
             // A compact composer always sends on Enter (`session_composer`).
             let send = if this.density.is_compact() {
-                crate::store::SendShortcut::Enter
+                crate::store::prefs::SendShortcut::Enter
             } else {
                 this.store.read(cx).prefs().send_shortcut
             };

@@ -10,7 +10,8 @@ use gpui_kit::*;
 
 use super::kit::ButtonExt as _;
 use super::{Page, QmtApp, kit};
-use crate::store::{AgentConfig, ConnState, Endpoint, normalize_address};
+use crate::store::types::agent::normalize_address;
+use crate::store::{AgentConfig, ConnState, Endpoint};
 use crate::theme::{Palette, palette};
 
 mod details;

@@ -949,7 +949,7 @@ fn refresh_while_open(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn highlighted_model_disappears(cx: &mut TestAppContext) {
-    let key = crate::store::model_key("codex/remote", Some("peer-thor"));
+    let key = crate::store::types::model::model_key("codex/remote", Some("peer-thor"));
     let rig = rig(cx, 0, Page::Start, |store| {
         crate::store::launch::add_models_for_test(
             store,
@@ -993,7 +993,7 @@ fn highlighted_model_disappears(cx: &mut TestAppContext) {
 /// highlight returns to is brought into view.
 #[gpui_kit::test]
 fn the_returned_highlight_is_in_view(cx: &mut TestAppContext) {
-    let key = crate::store::model_key("codex/remote", Some("peer-thor"));
+    let key = crate::store::types::model::model_key("codex/remote", Some("peer-thor"));
     let rig = rig(cx, 30, Page::Start, |store| {
         crate::store::launch::add_models_for_test(
             store,

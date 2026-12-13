@@ -74,7 +74,7 @@ fn main() {
     use clap::Parser as _;
     let args = CliArgs::parse();
     let quick = args.quick;
-    let panel_enabled = store::persisted_quick_prefs().enabled;
+    let panel_enabled = store::persist::persisted_quick_prefs().enabled;
     // A link goes to the running instance, whether or not the panel is on;
     // with none running this launch keeps it until its window exists.
     if let Some(link) = &args.link

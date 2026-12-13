@@ -27,7 +27,8 @@ use async_channel::{Receiver, Sender};
 use gpui_kit::*;
 
 use crate::session::open::{OpenSession, SessionRef};
-use crate::store::{AgentsStore, QuickPrefs};
+use crate::store::AgentsStore;
+use crate::store::prefs::QuickPrefs;
 use crate::ui::{QmtApp, SessionPaneEvent};
 use hotkey::Hotkey;
 pub(crate) use hotkey::HotkeyStatus;

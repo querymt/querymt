@@ -865,13 +865,15 @@ fn a_plain_machine_row_gets_the_focus_back(cx: &mut gpui_kit::TestAppContext) {
                 let rt = s.runtime_mut_for_test("test-agent");
                 rt.connection.capabilities = Some(json!({ "features": { "mesh": true } }));
                 if !rt.mesh_state.mesh_nodes.iter().any(|n| n.id == "peer-a-id") {
-                    rt.mesh_state.mesh_nodes.push(crate::store::MeshNode {
-                        id: "peer-a-id".into(),
-                        label: "thor".into(),
-                        active_sessions: 0,
-                        capabilities: Vec::new(),
-                        transport: String::new(),
-                    });
+                    rt.mesh_state
+                        .mesh_nodes
+                        .push(crate::store::types::mesh::MeshNode {
+                            id: "peer-a-id".into(),
+                            label: "thor".into(),
+                            active_sessions: 0,
+                            capabilities: Vec::new(),
+                            transport: String::new(),
+                        });
                 }
             });
             app.mesh.sharing.open_machine("peer-a-id");

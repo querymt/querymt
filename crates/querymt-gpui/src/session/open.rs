@@ -24,10 +24,10 @@ use crate::rpc::RpcClient;
 use crate::store::mcp_notice::{self, SkippedMcp};
 use crate::store::mcp_secrets::SecretError;
 use crate::store::mcp_servers::McpSnapshot;
-use crate::store::{
-    Attachment, HYDRATE_BYTES, ImageSendMode, Model, SESSION_FLUSH_MS, json_size,
-    load_error_report, prompt_content,
-};
+use crate::store::models::HYDRATE_BYTES;
+use crate::store::prefs::ImageSendMode;
+use crate::store::wire::{json_size, load_error_report, prompt_content};
+use crate::store::{Attachment, Model, SESSION_FLUSH_MS};
 use crate::util::now_ms;
 
 /// Id of a configured agent.

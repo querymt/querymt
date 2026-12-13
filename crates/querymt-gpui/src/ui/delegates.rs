@@ -12,10 +12,11 @@ use super::agents::modal_scrim;
 use super::kit::ButtonExt as _;
 use super::{QmtApp, kit};
 use crate::session::open::SessionKey;
+use crate::store::Model;
 use crate::store::delegates::{
     Assignment, DelegateState, Orphan, REASONING, Route, RouteChange, Routes,
 };
-use crate::store::{Model, find_model};
+use crate::store::types::model::find_model;
 use crate::theme::{Palette, palette};
 
 /// Height of the delegate's model list.

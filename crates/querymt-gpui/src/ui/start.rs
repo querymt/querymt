@@ -14,7 +14,8 @@ use super::mcp_composer::{self, McpHost, McpSection, McpTarget};
 use super::model_picker::Target;
 use super::{Page, QmtApp, kit};
 use crate::store::launch::WorktreeMode;
-use crate::store::{Attachment, LAUNCH_MODES, Model};
+use crate::store::prefs::LAUNCH_MODES;
+use crate::store::{Attachment, Model};
 use crate::theme::Palette;
 use crate::util::now_ms;
 

@@ -349,9 +349,10 @@ mod tests {
 
     use super::super::{Page, QmtApp};
     use crate::session::SessionView;
+    use crate::store::SessionSummary;
     use crate::store::launch::WorktreeSupport;
+    use crate::store::types::session::Worktree;
     use crate::store::worktree::WorktreeAction;
-    use crate::store::{SessionSummary, Worktree};
 
     struct Harness {
         handle: gpui_kit::AnyWindowHandle,

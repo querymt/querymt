@@ -18,7 +18,8 @@ use super::{
     ArchiveFilter, LocationFilter, Page, QmtApp, ResolutionFilter, RuntimeFilter, SessionFilters,
     SessionTab, kit,
 };
-use crate::store::{AgentsStore, SessionSummary, Worktree};
+use crate::store::types::session::Worktree;
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
 use crate::util::{absolute_time, short_time, workspace_name};
 

@@ -16,10 +16,10 @@ use std::collections::HashMap;
 use super::mesh::panel;
 use super::{Page, QmtApp, kit};
 use crate::session::open::{SessionKey, SessionRef};
-use crate::store::{
-    AgentsStore, FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind,
-    RequestStatus, SessionSummary,
+use crate::store::requests::{
+    FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind, RequestStatus,
 };
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
 use crate::util::{now_ms, workspace_name};
 

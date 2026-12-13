@@ -1283,7 +1283,8 @@ mod tests {
         assert_eq!(command_of(&vcx, &store), "qmtcode --acp");
     }
 
-    use crate::store::{MeshInvite, MeshNode, MeshStatus};
+    use crate::store::MeshStatus;
+    use crate::store::types::mesh::{MeshInvite, MeshNode};
 
     fn invite(id: &str, status: &str) -> MeshInvite {
         MeshInvite {
@@ -1516,12 +1517,13 @@ mod tests {
                 rt.connection.capabilities = Some(json!({
                     "features": { "mesh": true }, "methods": ["querymt/mesh/leave"]
                 }));
-                rt.mesh_state.mesh.as_mut().unwrap().scopes = vec![crate::store::MeshScope {
-                    kind: "iroh".into(),
-                    id: "mesh-1".into(),
-                    name: Some("studio".into()),
-                    role: Some("member".into()),
-                }];
+                rt.mesh_state.mesh.as_mut().unwrap().scopes =
+                    vec![crate::store::types::mesh::MeshScope {
+                        kind: "iroh".into(),
+                        id: "mesh-1".into(),
+                        name: Some("studio".into()),
+                        role: Some("member".into()),
+                    }];
                 s.rpc_for_test("test-agent")
             })
         });
@@ -1613,7 +1615,7 @@ mod tests {
                     .mesh
                     .as_mut()
                     .unwrap()
-                    .scopes = vec![crate::store::MeshScope {
+                    .scopes = vec![crate::store::types::mesh::MeshScope {
                     kind: "iroh".into(),
                     id: "mesh-1".into(),
                     name: Some("studio".into()),

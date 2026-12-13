@@ -14,7 +14,8 @@ use super::{QuickHost, QuickPanel, QuickState, RELEASE_AFTER};
 use crate::rpc::RpcClient;
 use crate::session::open::{OpenSession, SessionKey, SessionRef};
 use crate::session::{ListedPlan, PlanEntry, SessionView};
-use crate::store::{AgentsStore, ConnState, PickerLayout, Prefs, SessionSummary};
+use crate::store::prefs::PickerLayout;
+use crate::store::{AgentsStore, ConnState, Prefs, SessionSummary};
 use crate::ui::QmtApp;
 
 struct Rig {
@@ -3396,7 +3397,7 @@ fn a_worktree_row_names_its_project_and_only_a_branch_a_person_named(cx: &mut Te
     let worktree = |id: &str, branch: &str| {
         let mut s = summary(id, id, "idle", "2");
         s.cwd = format!("/home/me/.qmt/worktrees/ab12/{id}");
-        s.worktree = Some(crate::store::Worktree {
+        s.worktree = Some(crate::store::types::session::Worktree {
             branch: Some(branch.into()),
             source_cwd: Some("/home/me/qmt/querymt".into()),
             ..Default::default()
@@ -4136,7 +4137,7 @@ mod placement {
     use gpui_kit::{Bounds, point, px, size};
 
     use crate::quick::panel::{placed, position_of};
-    use crate::store::QuickPosition;
+    use crate::store::prefs::QuickPosition;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<gpui_kit::Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))

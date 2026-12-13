@@ -32,7 +32,7 @@ const HEADROOM: usize = 500;
 /// Each ceiling is the file's production size when the test landed plus
 /// [`HEADROOM`].
 const EXCEPTIONS: &[(&str, usize)] = &[
-    ("src/quick/panel.rs", 4_214),
+    ("src/quick/panel.rs", 4_213),
     ("src/ui/automations.rs", 2_684),
     ("src/ui/kit.rs", 2_598),
     ("src/ui/session_view/tool_cards.rs", 3_151),

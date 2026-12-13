@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use super::{QmtApp, kit};
 use crate::store::launch::OWNER_DEFAULT_PROFILE;
-use crate::store::{DEFAULT_PROFILE, Profile};
+use crate::store::types::provider::{DEFAULT_PROFILE, Profile};
 use crate::theme::Palette;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -720,7 +720,7 @@ mod tests {
         assert_eq!(names("9f3e"), ["thor"]);
         assert_eq!(names("cccc5c"), ["Nothing phone (1)"]);
     }
-    use crate::store::{DEFAULT_PROFILE, Profile};
+    use crate::store::types::provider::{DEFAULT_PROFILE, Profile};
 
     fn profile(id: &str, name: &str, description: &str) -> Profile {
         Profile {

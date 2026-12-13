@@ -11,7 +11,7 @@ pub(super) struct ProvView {
     list_only: bool,
     p: Palette,
     providers: Vec<ProviderAuth>,
-    oauth: Option<crate::store::OAuthFlow>,
+    oauth: Option<crate::store::runtime::OAuthFlow>,
     accounts: crate::store::accounts::Accounts,
     pub(super) error: Option<String>,
     maintenance: Option<(String, bool)>,

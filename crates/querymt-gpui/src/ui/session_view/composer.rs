@@ -456,7 +456,7 @@ impl SessionPane {
                 // A compact composer always sends on Enter and breaks the
                 // line on Shift+Enter, whatever the main window's setting.
                 let send = if this.density.is_compact() {
-                    crate::store::SendShortcut::Enter
+                    crate::store::prefs::SendShortcut::Enter
                 } else {
                     this.store.read(cx).prefs().send_shortcut
                 };

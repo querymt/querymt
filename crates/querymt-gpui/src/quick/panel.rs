@@ -24,9 +24,8 @@ use super::{Picks, Resume};
 use crate::session::PlanDigest;
 use crate::session::open::{OpenSession, SessionKey, SessionRef};
 use crate::store::launch::{LaunchError, LaunchRequest, Placement};
-use crate::store::{
-    AgentsStore, LAUNCH_MODES, LAUNCH_REASONING, PickerLayout, QuickPosition, SessionSummary,
-};
+use crate::store::prefs::{LAUNCH_MODES, LAUNCH_REASONING, PickerLayout, QuickPosition};
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
 use crate::ui::keys::{
     ChooseFolder, CycleReasoning, NewSession, OpenModelPicker, OpenSidebarSession,

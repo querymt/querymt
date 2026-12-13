@@ -83,9 +83,9 @@ impl ModelPicker {
             // or the agent's recent picks. A covered file stays as the current model (a
             // profile's own model runs as the file), but not as a recent pick.
             let mut models: Vec<Model> = Vec::new();
-            let current = self
-                .selected_key(&agent, cx)
-                .and_then(|key| crate::store::find_model(store.models(&agent), &key).cloned());
+            let current = self.selected_key(&agent, cx).and_then(|key| {
+                crate::store::types::model::find_model(store.models(&agent), &key).cloned()
+            });
             if let Some(current) = current {
                 models.push(named(&current));
             }

@@ -13,7 +13,8 @@ use super::kit::{accent_btn, flat_btn, subtle};
 use super::mesh::panel;
 use super::{QmtApp, kit};
 use crate::store::AgentsStore;
-use crate::store::{OAuthFlow, ProviderAuth};
+use crate::store::ProviderAuth;
+use crate::store::runtime::OAuthFlow;
 use crate::theme::Palette;
 use gpui_kit::component::input::InputState;
 

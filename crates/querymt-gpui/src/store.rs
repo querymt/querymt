@@ -41,24 +41,23 @@ mod catalog;
 mod connection;
 mod hub;
 mod invites;
-mod models;
+pub(crate) mod models;
 #[cfg(test)]
 mod open_tests;
-mod persist;
-mod prefs;
+pub(crate) mod persist;
+pub(crate) mod prefs;
 mod references;
-mod requests;
-mod runtime;
+pub(crate) mod requests;
+pub(crate) mod runtime;
 #[cfg(test)]
 mod test_support;
-mod types;
-mod wire;
+pub(crate) mod types;
+pub(crate) mod wire;
 use catalog::{CATALOG_PAGES, fetch_session_page, fetch_session_pages, merge_sessions, root_scope};
 #[cfg(test)]
 use connection::load_details;
 use hub::OpenSessions;
-pub use launch::LaunchState;
-pub(crate) use models::HYDRATE_BYTES;
+use launch::LaunchState;
 #[cfg(test)]
 use models::parse_models;
 use models::{ModelsAnswer, ModelsRead, fetch_models};
@@ -67,36 +66,33 @@ use persist::LOCAL_QMTCODE_ID;
 #[cfg(test)]
 use persist::Persisted;
 use persist::{load_persisted, save_persisted, seed_configs, startup_state};
-#[cfg(not(target_family = "wasm"))]
-pub use persist::{persisted_quick_prefs, persisted_telemetry};
-pub use prefs::{
-    AppearanceVersion, DiffLayout, ImageSendMode, LAUNCH_MODES, LAUNCH_REASONING, Prefs,
-    SendShortcut,
-};
 #[cfg(any(test, not(target_family = "wasm")))]
-pub use prefs::{PickerLayout, QuickPosition, QuickPrefs};
+use prefs::QuickPrefs;
+use prefs::{AppearanceVersion, ImageSendMode};
+pub use prefs::{DiffLayout, Prefs};
 use references::DelegateReferences;
-pub use requests::{
-    FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind, RequestStatus,
-    Requests,
-};
+use requests::{FieldKind, FormField, PendingRequest, RequestKind, Requests};
 use requests::{parse_request, recover_elicitations, supports_elicitation_recovery};
-pub use runtime::{AgentRuntime, ConnState, OAuthFlow};
+use runtime::OAuthFlow;
+pub use runtime::{AgentRuntime, ConnState};
 #[cfg(test)]
 use runtime::{AuthState, Catalog, Connection, MeshState, ModelsState};
 #[cfg(test)]
 use test_support::next_request;
+use types::agent::normalize_address;
 use types::agent::same_endpoint;
-pub use types::agent::{AgentConfig, Endpoint, normalize_address};
-pub use types::mesh::{MeshInvite, MeshNode, MeshScope, MeshStatus};
-pub use types::model::{Model, find_model, find_model_exact, model_key};
-pub use types::provider::{DEFAULT_PROFILE, Profile, ProviderAuth};
+pub use types::agent::{AgentConfig, Endpoint};
+pub use types::mesh::MeshStatus;
+use types::mesh::{MeshInvite, MeshNode, MeshScope};
+pub use types::model::Model;
+use types::model::{find_model, find_model_exact, model_key};
+pub use types::provider::ProviderAuth;
+use types::provider::{DEFAULT_PROFILE, Profile};
 use types::provider::{parse_auth_status, parse_profiles, parse_provider_errors};
-pub use types::session::{Attachment, RemoteOwner, SessionSummary, Worktree};
+use types::session::Worktree;
+pub use types::session::{Attachment, RemoteOwner, SessionSummary};
+use wire::prompt_content;
 use wire::{apply_option_value, config_options, find_option, str_at, strs, update_options};
-pub(crate) use wire::{json_size, load_error_report, prompt_content};
-
-use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Image, ImageFormat,
@@ -104,6 +100,7 @@ use gpui_kit::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::{collections::HashMap, rc::Rc, time::Duration};
 use tracing::Instrument as _;
 
 use crate::rpc::{Incoming, RpcClient};

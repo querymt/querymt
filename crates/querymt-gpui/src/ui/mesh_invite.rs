@@ -435,15 +435,17 @@ mod tests {
                     rt.mesh_state
                         .invite_links
                         .insert("i1".into(), "qmt://mesh/join/A".into());
-                    rt.mesh_state.mesh_invites.push(crate::store::MeshInvite {
-                        id: "i1".into(),
-                        mesh_name: Some("studio.local".into()),
-                        expires_at: crate::util::now_ms() / 1000. + 5. * 3600. + 60.,
-                        max_uses: 1,
-                        uses_remaining: 1,
-                        status: "pending".into(),
-                        created_at: 0.,
-                    });
+                    rt.mesh_state
+                        .mesh_invites
+                        .push(crate::store::types::mesh::MeshInvite {
+                            id: "i1".into(),
+                            mesh_name: Some("studio.local".into()),
+                            expires_at: crate::util::now_ms() / 1000. + 5. * 3600. + 60.,
+                            max_uses: 1,
+                            uses_remaining: 1,
+                            status: "pending".into(),
+                            created_at: 0.,
+                        });
                 })
             })
         });
