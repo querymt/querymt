@@ -75,6 +75,7 @@ DEFAULT_INDEXES = {
     "mesh": "crates/agent-mesh",
     "scheduler": "crates/agent-scheduler",
     "hooks": "crates/agent-hooks",
+    "delegation": "crates/agent-delegation",
     "testkit": "crates/agent-testkit",
     "agent": "crates/agent",
 }
@@ -86,17 +87,6 @@ PACKAGE_RULES = [
     ("config", ["config/", "template.rs"]),
     ("testkit", ["test_utils/"]),
     ("worktree", ["agent/handle/ext_worktree_ops.rs"]),
-    (
-        "delegation",
-        [
-            "delegation/",
-            "agent/builtin_tools/delegate.rs",
-            "agent/handle/roster_changes.rs",
-            "agent/handle/ext_roster.rs",
-            "agent/delegation_loop_tests.rs",
-            "agent/delegation_loop_fixtures.rs",
-        ],
-    ),
     ("skills", ["skills/", "slash_commands/", "agent/slash_reload.rs"]),
     ("dotagents", ["dotagents/"]),
     (

@@ -3,8 +3,8 @@ id: agent-delegation
 title: Delegation lifecycle
 description: How the root agent's delegation request is claimed, run in a child session (optionally in an isolated worktree), summarized, verified, completed, cancelled or stopped as stalled, and how the parent waits for it.
 tags: delegation, roster, orchestrator, worktree, isolation, cancellation, watchdog, stall
-knowledge_paths: ["crates/agent-runtime/src/delegation/*.rs", "crates/agent-core/src/delegation/*.rs"]
-knowledge_sources: ["crates/agent-runtime/src/delegation/core.rs", "crates/agent-runtime/src/delegation/roster.rs", "crates/agent-runtime/src/delegation/watchdog.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/config/delegates.rs"]
+knowledge_paths: ["crates/agent-delegation/src/*.rs", "crates/agent-core/src/delegation/*.rs"]
+knowledge_sources: ["crates/agent-delegation/src/core.rs", "crates/agent-delegation/src/roster.rs", "crates/agent-delegation/src/watchdog.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/config/delegates.rs"]
 ---
 
 # Delegation lifecycle
@@ -14,7 +14,7 @@ The root agent hands work to a delegate through the `delegate` tool. The executi
 isolation (`inherit` becomes `isolated` or `shared`, using the tool call, then the delegate's
 configured value, then the parent's execution mode), records the delegation and emits
 `DelegationRequested`. Everything after that is done by the `DelegationOrchestrator` in
-`crates/agent-runtime/src/delegation/core.rs`, which therefore only sees `Isolated` or
+`crates/agent-delegation/src/core.rs`, which therefore only sees `Isolated` or
 `Shared`. Configuration
 fields are described in the agent-config note; user documentation is
 `docs/docs/agent/delegation.md`.
@@ -275,6 +275,6 @@ a delegate's summary or failure enters the parent's history.
 - A failed summary never fails a delegation.
 - Model overrides are applied before reasoning effort.
 
-Source: `crates/agent-runtime/src/delegation/core.rs`, `watchdog.rs`, `summarizer.rs`,
+Source: `crates/agent-delegation/src/core.rs`, `watchdog.rs`, `summarizer.rs`,
 `crates/agent-core/src/delegation/model_overrides.rs`,
 `crates/agent-runtime/src/agent/execution/wait.rs`.

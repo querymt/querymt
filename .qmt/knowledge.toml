@@ -39,7 +39,7 @@ include = [
   "crates/agent-core/src/config/*.rs",
   "crates/agent-runtime/src/config/*.rs",
   "crates/agent-core/src/delegation/*.rs",
-  "crates/agent-runtime/src/delegation/*.rs",
+  "crates/agent-delegation/src/*.rs",
   "crates/agent-mesh/src/lib.rs",
   "crates/agent-mesh/src/extension.rs",
   "crates/agent-mesh/src/node_manager.rs",

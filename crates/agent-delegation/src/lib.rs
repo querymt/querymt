@@ -68,3 +68,86 @@ pub(crate) mod template_vars_tests;
 mod wait_driver_tests;
 #[cfg(test)]
 mod wait_turn_tests;
+
+/// Log and tracing targets come from module paths. The delegation paths start
+/// with `querymt_agent_delegation` since task 8.3, so a bare `querymt_agent=debug`
+/// filter keeps matching them (`env_logger` and `tracing_subscriber::EnvFilter`
+/// match targets by string prefix), while a filter written against the old
+/// `querymt_agent_runtime::delegation` path no longer does.
+#[cfg(test)]
+mod log_target_tests {
+    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const DELEGATION_PATH: &str = module_path!();
+
+    fn core_target() -> String {
+        // The module path of `core`, where the orchestrator logs.
+        let parent = DELEGATION_PATH
+            .strip_suffix("::log_target_tests")
+            .expect("test module path ends with ::log_target_tests");
+        format!("{parent}::core")
+    }
+
+    fn env_logger_enables(filter: &str, target: &str) -> bool {
+        use log::Log;
+        let logger = env_logger::Builder::new().parse_filters(filter).build();
+        let metadata = log::Metadata::builder()
+            .level(log::Level::Debug)
+            .target(target)
+            .build();
+        logger.enabled(&metadata)
+    }
+
+    /// Evaluates `tracing::enabled!` at a fresh call site (tracing caches
+    /// interest per call site) under an `EnvFilter` built from `$filter`.
+    macro_rules! tracing_enables {
+        ($filter:expr) => {{
+            let subscriber = tracing_subscriber::registry().with(EnvFilter::new($filter));
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::enabled!(target: DELEGATION_PATH, tracing::Level::DEBUG)
+            })
+        }};
+    }
+
+    #[test]
+    fn agent_log_targets_keep_querymt_agent_prefix() {
+        assert!(
+            DELEGATION_PATH.starts_with("querymt_agent"),
+            "delegation log targets must keep the `querymt_agent` prefix, got {DELEGATION_PATH}"
+        );
+        assert_eq!(
+            DELEGATION_PATH,
+            "querymt_agent_delegation::log_target_tests"
+        );
+        assert_eq!(core_target(), "querymt_agent_delegation::core");
+    }
+
+    #[test]
+    fn env_logger_filters_match_delegation_targets() {
+        let target = core_target();
+        assert!(env_logger_enables("querymt_agent=debug", &target));
+        assert!(env_logger_enables(
+            "querymt_agent_delegation=debug",
+            &target
+        ));
+        assert!(env_logger_enables(
+            "querymt_agent_delegation::core=debug",
+            &target
+        ));
+        // A filter written against the old runtime path no longer matches.
+        assert!(!env_logger_enables(
+            "querymt_agent_runtime::delegation=debug",
+            &target
+        ));
+        assert!(!env_logger_enables("libp2p=debug", &target));
+    }
+
+    #[test]
+    fn tracing_env_filters_match_delegation_targets() {
+        assert!(tracing_enables!("querymt_agent=debug"));
+        assert!(tracing_enables!("querymt_agent_delegation=debug"));
+        assert!(!tracing_enables!("querymt_agent_runtime::delegation=debug"));
+        assert!(!tracing_enables!("libp2p=debug"));
+    }
+}

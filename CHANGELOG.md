@@ -96,6 +96,26 @@
   `LocalAgentHandle::from_config_with`); `AgentBuilder::hooks` does it.
   `AgentConfig::{has_owner_rules, may_modify_workspace_in_tool_segment}` are
   public. A handle built without the extension runs no hook.
+- **BREAKING (log targets): delegation logs under `querymt_agent_delegation`.**
+  Delegation moved to the package `querymt-agent-delegation`, so its log and
+  tracing targets start with `querymt_agent_delegation::` and not
+  `querymt_agent_runtime::delegation`. A bare `querymt_agent=debug` filter still
+  matches them; a filter written against `querymt_agent_runtime::delegation`
+  no longer does. The `querymt-agent` crate keeps the re-export
+  `querymt_agent::delegation`.
+- **BREAKING (Rust API, `querymt-agent-runtime`): the runtime no longer has
+  delegation.** `querymt_agent_runtime::delegation` (the orchestrator, the
+  roster, `build_root`, `RosterHandle`, `DelegationHandle`), the `delegate`
+  tool (`agent::builtin_tools::DelegateTool`) and the `querymt/agents/*`
+  methods are the package `querymt-agent-delegation`; `AgentBuilder::build`
+  installs them. A handle built with `querymt_agent::local_handle*` serves
+  `querymt/agents/*` only when its composition lists
+  `querymt_agent_delegation::members::members_factory`. `AgentConfig` has no
+  `roster` or `delegate_model_overrides`. `querymt_agent::tools::builtins::DelegateTool`
+  and `querymt_agent::delegation` keep their paths.
+- **BREAKING (Rust API, `querymt-agent-runtime`): `dotagents` no longer
+  exports `merge_protocol_targets`, `DotagentsTargetMerge` and
+  `protocol_layer_collision`.** They had no user outside their tests.
 - **BREAKING (Rust API, `querymt-agent`): the scheduler API is on the
   `Schedules` extension value.** `LocalAgentHandle::schedules()` and
   `AgentConfig::schedule_repository` (with `AgentConfigBuilder::with_schedule_repository`)
