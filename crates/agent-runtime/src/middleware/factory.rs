@@ -34,7 +34,7 @@ pub struct FactoryCx<'a> {
 
 impl<'a> FactoryCx<'a> {
     /// The context of the configuration built so far.
-    pub(crate) fn of(config: &'a AgentConfig) -> Self {
+    pub fn of(config: &'a AgentConfig) -> Self {
         Self { config }
     }
 

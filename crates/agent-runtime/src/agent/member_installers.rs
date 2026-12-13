@@ -214,7 +214,7 @@ pub(crate) fn knowledge_installs(
 /// What a member of a roster that belongs to no runtime gets (the standalone
 /// rosters of tests): the skills.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn standalone_installers() -> Vec<Arc<dyn MemberInstaller>> {
+pub fn standalone_installers() -> Vec<Arc<dyn MemberInstaller>> {
     vec![Arc::new(SkillsMember {
         project_root: ".".into(),
     })]

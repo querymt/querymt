@@ -4,8 +4,8 @@
 //! map. Moved from `elicitation.rs` and `acp/shared.rs` (task 8.3).
 
 mod elicitation_tests {
-    use crate::elicitation::*;
-    use crate::test_utils::delegation::DelegateTestFixture;
+    use crate::test_utils::DelegateTestFixture;
+    use querymt_agent_runtime::elicitation::*;
     use tokio::sync::oneshot;
 
     #[tokio::test]
@@ -100,9 +100,9 @@ mod elicitation_tests {
 }
 
 mod acp_shared_tests {
-    use crate::acp::shared::*;
-    use crate::elicitation::ElicitationAction;
-    use crate::test_utils::delegation::DelegateTestFixture;
+    use crate::test_utils::DelegateTestFixture;
+    use querymt_agent_runtime::acp::shared::*;
+    use querymt_agent_runtime::elicitation::ElicitationAction;
     use std::collections::HashMap;
     use std::sync::Arc;
     use tokio::sync::{Mutex, oneshot};
@@ -170,7 +170,10 @@ mod acp_shared_tests {
         let (tx, rx) = oneshot::channel();
         fixture.delegate.pending_elicitations().lock().await.insert(
             elicitation_id.clone(),
-            crate::elicitation::PendingElicitation::for_test("delegate-session", tx),
+            querymt_agent_runtime::elicitation::PendingElicitation::for_test(
+                "delegate-session",
+                tx,
+            ),
         );
 
         let session_owners = SessionOwnerMap::default();

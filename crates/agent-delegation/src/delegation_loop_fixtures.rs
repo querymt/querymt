@@ -3,32 +3,32 @@
 //! scenario of a managed verification that is cancelled. This module holds no
 //! test; the tests are in `delegation_loop_tests` (`cfg(test)`).
 
-use crate::delegation::DelegationOrchestrator;
-use crate::session::domain::{Delegation, DelegationStatus};
-use crate::test_utils::delegation::{DelegateBehavior, TestHarness};
+use crate::DelegationOrchestrator;
+use crate::test_utils::{DelegateBehavior, TestHarness};
 use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus};
 use std::sync::Arc;
 use time::OffsetDateTime;
 
 /// An orchestrator over the roster of `config`, bound to a fresh root handle.
 /// The root is leaked: the orchestrator holds it weakly and tests end soon after.
 pub(crate) fn orchestrator_for(
-    parent: &Arc<crate::agent::LocalAgentHandle>,
+    parent: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
 ) -> DelegationOrchestrator {
     orchestrator_with(parent, &Default::default())
 }
 
 /// [`orchestrator_for`] with explicit delegation settings.
 pub(crate) fn orchestrator_with(
-    parent: &Arc<crate::agent::LocalAgentHandle>,
-    settings: &crate::config::DelegationSettings,
+    parent: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    settings: &querymt_agent_runtime::config::DelegationSettings,
 ) -> DelegationOrchestrator {
-    let root = Arc::new(crate::agent::LocalAgentHandle::from_config(
+    let root = Arc::new(querymt_agent_runtime::agent::LocalAgentHandle::from_config(
         parent.config.clone(),
     ));
     let orchestrator = DelegationOrchestrator::new(
         &root,
-        crate::delegation::members::roster_of(parent).expect("the parent has a roster"),
+        crate::members::roster_of(parent).expect("the parent has a roster"),
         settings,
         None,
     );
@@ -38,10 +38,10 @@ pub(crate) fn orchestrator_with(
 
 /// The built local member `id` of `parent`'s roster.
 pub(crate) fn delegate_of(
-    parent: &crate::agent::LocalAgentHandle,
+    parent: &querymt_agent_runtime::agent::LocalAgentHandle,
     id: &str,
-) -> Arc<crate::agent::LocalAgentHandle> {
-    crate::delegation::members::roster_of(parent)
+) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
+    crate::members::roster_of(parent)
         .expect("roster")
         .snapshot()
         .get(id)
@@ -51,10 +51,10 @@ pub(crate) fn delegate_of(
 
 /// What a composition's check sees while the verifier is live.
 pub struct VerifyingScenario<'a> {
-    pub config: &'a Arc<crate::agent::agent_config::AgentConfig>,
+    pub config: &'a Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
     pub parent_id: &'a str,
     pub delegation: &'a Delegation,
-    pub activity: &'a [crate::control::delegation_notifications::DelegationUpdateNotification],
+    pub activity: &'a [querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification],
 }
 
 /// The scenario of `managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct`;
@@ -67,7 +67,9 @@ pub async fn managed_verification_cancel_scenario(
         Box<dyn std::future::Future<Output = ()> + 'a>,
     >,
 ) {
-    use crate::control::delegation_notifications::{DelegationActivity, DelegationStage};
+    use querymt_agent_runtime::control::delegation_notifications::{
+        DelegationActivity, DelegationStage,
+    };
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
     harness.stop_harness_orchestrator();
     let config = harness.config.clone();
@@ -107,9 +109,11 @@ pub async fn managed_verification_cancel_scenario(
         })
         .await
         .unwrap();
-    let mut verification_tools = crate::tools::ToolRegistry::new();
-    verification_tools.add(Arc::new(crate::tools::builtins::ShellTool::new()));
-    let settings = crate::config::DelegationSettings {
+    let mut verification_tools = querymt_agent_runtime::tools::ToolRegistry::new();
+    verification_tools.add(Arc::new(
+        querymt_agent_runtime::tools::builtins::ShellTool::new(),
+    ));
+    let settings = querymt_agent_runtime::config::DelegationSettings {
         verification: true,
         cancel_grace_secs: 2,
         ..Default::default()
@@ -164,7 +168,7 @@ pub async fn managed_verification_cancel_scenario(
         .unwrap();
     assert_eq!(
         child.phase,
-        crate::agent::messages::SessionRuntimePhase::Idle
+        querymt_agent_runtime::agent::messages::SessionRuntimePhase::Idle
     );
     assert_eq!(activity[0].stage, Some(DelegationStage::Verifying));
     while_verifying(VerifyingScenario {
@@ -217,7 +221,7 @@ pub async fn managed_verification_cancel_scenario(
     assert_eq!(during[0].activity, DelegationActivity::Live);
     assert_eq!(
         during[0].state,
-        crate::control::delegation_notifications::DelegationUpdateState::Cancelled
+        querymt_agent_runtime::control::delegation_notifications::DelegationUpdateState::Cancelled
     );
     assert_eq!(during[0].stage, Some(DelegationStage::CancelRequested));
     tokio::fs::write(release_file, "released").await.unwrap();

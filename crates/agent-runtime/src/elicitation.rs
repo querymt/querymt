@@ -112,9 +112,9 @@ pub struct PendingElicitation {
     pub sender: oneshot::Sender<ElicitationResponse>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PendingElicitation {
-    pub(crate) fn for_test(
+    pub fn for_test(
         session_id: impl Into<String>,
         sender: oneshot::Sender<ElicitationResponse>,
     ) -> Self {

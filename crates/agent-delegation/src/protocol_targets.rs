@@ -13,8 +13,8 @@
 //!    diagnostic are never registered, so no process is launched.
 
 use super::roster::RosterSnapshot;
-use crate::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 use querymt_agent_core::dotagents::diagnostics::{DotagentsDiagnostic, DotagentsDiagnosticCode};
+use querymt_agent_runtime::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 
 /// Outcome of merging protocol plans against an explicit registry.
 #[derive(Debug, Default)]
@@ -80,7 +80,7 @@ pub fn merge_protocol_targets(
 /// Resolve collisions between protocol layers before explicit config wins.
 ///
 /// Cross-layer precedence is already settled upstream by
-/// [`crate::dotagents::merge_layers`], which applies layers in ascending order so a
+/// [`querymt_agent_runtime::dotagents::merge_layers`], which applies layers in ascending order so a
 /// later (workspace) layer replaces a matching ID from an earlier (global) one.
 /// By the time plans exist, each ID has exactly one winning definition and its
 /// [`querymt_agent_core::dotagents::layer::DotagentsSource`] records the layer that supplied it.

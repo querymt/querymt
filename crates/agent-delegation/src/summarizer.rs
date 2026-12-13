@@ -5,10 +5,6 @@
 //! provides the coder with context about decisions made, files to modify, patterns
 //! to follow, and implementation steps.
 
-use crate::agent::utils::{genai, render_prompt_for_display};
-use crate::config::DelegationSummaryConfig;
-use crate::session::error::{SessionError, SessionResult};
-use crate::session::provider::{ProviderRequest, SessionProvider};
 use futures_util::{FutureExt, StreamExt};
 use querymt::LLMProvider;
 use querymt::chat::{
@@ -16,6 +12,10 @@ use querymt::chat::{
     FinishReason, StreamChunk,
 };
 use querymt_agent_core::model::{AgentMessage, MessagePart};
+use querymt_agent_runtime::agent::utils::{genai, render_prompt_for_display};
+use querymt_agent_runtime::config::DelegationSummaryConfig;
+use querymt_agent_runtime::session::error::{SessionError, SessionResult};
+use querymt_agent_runtime::session::provider::{ProviderRequest, SessionProvider};
 use querymt_agent_services::accounting::BillingBasis;
 use querymt_agent_services::accounting::{
     AccountingError, AttemptOperation, AttemptPurpose, AttemptRecorder, CycleAccounting,
@@ -201,9 +201,12 @@ impl DelegationSummarizer {
         // Check token threshold — below threshold, inject raw formatted history
         // directly into the delegate context (no LLM summarization needed)
         // A history that cannot be projected is too large to inline.
-        let estimated_tokens =
-            crate::session::pruning::estimate_history_tokens(parent_history, None, false)
-                .unwrap_or(usize::MAX);
+        let estimated_tokens = querymt_agent_runtime::session::pruning::estimate_history_tokens(
+            parent_history,
+            None,
+            false,
+        )
+        .unwrap_or(usize::MAX);
         span.record("estimated_tokens", estimated_tokens as u64);
         if estimated_tokens < self.min_history_tokens {
             span.record("strategy", "raw");
@@ -700,10 +703,12 @@ mod tests {
         AttemptOperation,
         Arc<querymt_agent_services::accounting::SessionAccounting>,
     ) {
-        use crate::session::backend::StorageBackend;
-        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-            .await
-            .unwrap();
+        use querymt_agent_runtime::session::backend::StorageBackend;
+        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            ":memory:".into(),
+        )
+        .await
+        .unwrap();
         let journal = storage.event_journal();
         let accounting = querymt_agent_services::accounting::SessionAccounting::hydrate(
             "parent",
@@ -754,11 +759,9 @@ mod tests {
         }
 
         fn non_streaming(result: Result<String, LLMError>) -> Self {
-            Self::output(
-                result.map(|text| {
-                    crate::test_utils::mocks::MockChatResponse::text_only(&text).into()
-                }),
-            )
+            Self::output(result.map(|text| {
+                querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(&text).into()
+            }))
         }
 
         fn output(result: Result<ChatOutput, LLMError>) -> Self {
@@ -886,7 +889,10 @@ mod tests {
             assert_private, attr, capture,
         };
         let mut output: ChatOutput =
-            crate::test_utils::mocks::MockChatResponse::text_only("SECRET_RESPONSE").into();
+            querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(
+                "SECRET_RESPONSE",
+            )
+            .into();
         output.finish_reason = Some(FinishReason::Stop);
         output.response_id = Some("summary-response-id".into());
         output.provenance = Some(querymt::chat::ChatOutputProvenance {
@@ -1019,7 +1025,10 @@ mod tests {
         finish: FinishReason,
     ) -> ChatOutput {
         let mut output: ChatOutput =
-            crate::test_utils::mocks::MockChatResponse::text_only("SECRET_RESPONSE").into();
+            querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(
+                "SECRET_RESPONSE",
+            )
+            .into();
         output.status = status;
         output.finish_reason = Some(finish);
         output.response_id = Some("partial-summary-id".into());
@@ -1238,7 +1247,10 @@ mod tests {
             };
             let mut chunks = if structured {
                 let output: ChatOutput =
-                    crate::test_utils::mocks::MockChatResponse::text_only("SECRET_RESPONSE").into();
+                    querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(
+                        "SECRET_RESPONSE",
+                    )
+                    .into();
                 vec![
                     StreamChunk::Structured(StructuredStreamEvent::ResponseMetadata {
                         response_id: Some("stream-summary-id".into()),
@@ -1421,7 +1433,7 @@ mod tests {
             capture(summarizer.summarize(&history, "SECRET_ARGUMENT", &test_op().await)).await;
         summarizer.min_history_tokens = 0;
         let (request, summary) =
-            crate::session::compaction::SessionCompaction::create_compaction_messages(
+            querymt_agent_runtime::session::compaction::SessionCompaction::create_compaction_messages(
                 "s1",
                 "SECRET_RESPONSE",
                 100,
@@ -1596,7 +1608,7 @@ mod tests {
     /// testing format_conversation / prepare_llm_input which don't call the LLM).
     fn test_summarizer() -> DelegationSummarizer {
         let provider: Arc<dyn LLMProvider> =
-            Arc::new(crate::test_utils::mocks::MockLlmProvider::new());
+            Arc::new(querymt_agent_runtime::test_utils::mocks::MockLlmProvider::new());
         summarizer_with_provider(provider, Duration::from_secs(30))
     }
 
@@ -2003,7 +2015,7 @@ mod tests {
             let summarizer = summarizer_with_provider(provider.clone(), Duration::from_secs(5));
             let (op, accounting) = test_op_with().await;
             let (request, summary) =
-                crate::session::compaction::SessionCompaction::create_compaction_messages(
+                querymt_agent_runtime::session::compaction::SessionCompaction::create_compaction_messages(
                     "s",
                     "already summarized",
                     10,
@@ -2044,7 +2056,7 @@ mod tests {
 
         fn compaction_pair() -> Vec<AgentMessage> {
             let (request, summary) =
-                crate::session::compaction::SessionCompaction::create_compaction_messages(
+                querymt_agent_runtime::session::compaction::SessionCompaction::create_compaction_messages(
                     "s",
                     "already summarized",
                     10,
@@ -2167,11 +2179,13 @@ mod tests {
             let (good, accounting) = test_op_with().await;
             drop(good);
             let storage = {
-                use crate::session::backend::StorageBackend;
-                crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                    .await
-                    .unwrap()
-                    .event_journal()
+                use querymt_agent_runtime::session::backend::StorageBackend;
+                querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                    ":memory:".into(),
+                )
+                .await
+                .unwrap()
+                .event_journal()
             };
             let recorder = Arc::new(AttemptRecorder::new(
                 querymt_agent_services::session_event_stream::SessionEventStream::new(

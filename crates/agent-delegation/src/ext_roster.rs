@@ -1,18 +1,22 @@
 //! `querymt/agents/list|add|remove`: reading and changing the roster over ACP
 //! (design D9). Changes last for the life of the runtime.
 
-use super::roster_changes::{
+use crate::member::MemberSpec;
+use crate::members::DelegationMembers;
+use crate::roster::{MemberLocation, MemberOrigin, RosterError, RosterGeneration};
+use crate::roster_changes::{
     RosterChanged, announce_roster_change, apply_roster_add, apply_roster_remove,
     run_subagent_change_hooks,
 };
-use super::utils::{ext_json_response, format_error_chain, format_prefixed_error_chain};
-use super::*;
-use crate::delegation::member::MemberSpec;
-use crate::delegation::members::DelegationMembers;
-use crate::delegation::roster::{MemberLocation, MemberOrigin, RosterError, RosterGeneration};
-use crate::extension::{
+use querymt_agent_runtime::acp::protocol::{Error, ExtRequest, ExtResponse};
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::handle::utils::{
+    ext_json_response, format_error_chain, format_prefixed_error_chain,
+};
+use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, InstallError, Method, Notification, RawParams, RawReply,
 };
+use std::sync::Arc;
 
 #[derive(serde::Deserialize, Default)]
 struct ListRequest {
@@ -126,7 +130,7 @@ pub(crate) async fn handle_ext_agents_list(
     let parsed: Option<ListRequest> = parse(&req, "agents/list params")?;
     let requested = parsed.and_then(|request| request.profile_id);
     let target = roster_target(handle, requested.as_deref()).await?;
-    let snapshot = crate::delegation::members::roster_of(target.handle(handle))
+    let snapshot = crate::members::roster_of(target.handle(handle))
         .map(|roster| roster.snapshot())
         .unwrap_or_default();
     let agents = snapshot
@@ -225,14 +229,15 @@ served!(
 struct AgentsChanged;
 
 impl Notification for AgentsChanged {
-    const NAME: &'static str = crate::acp::shared::QMT_NOTIFICATION_AGENTS_CHANGED;
+    const NAME: &'static str = querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_AGENTS_CHANGED;
     type Payload = serde_json::Value;
 }
 
 struct DelegationUpdate;
 
 impl Notification for DelegationUpdate {
-    const NAME: &'static str = crate::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE;
+    const NAME: &'static str =
+        querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE;
     type Payload = serde_json::Value;
 }
 

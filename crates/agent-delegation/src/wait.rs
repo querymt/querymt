@@ -7,12 +7,12 @@
 //! owns, recovering outcomes from the journal (a read that outlives a pass is
 //! kept in the set), the any/all policy and the text the model is told.
 
-use crate::config::DelegationWaitPolicy;
-use crate::delegation::{format_delegation_completion_message, format_delegation_failure_message};
-use crate::session::projection::EventJournal;
+use crate::{format_delegation_completion_message, format_delegation_failure_message};
 use async_trait::async_trait;
 use log::warn;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
+use querymt_agent_runtime::config::DelegationWaitPolicy;
+use querymt_agent_runtime::session::projection::EventJournal;
 use querymt_agent_services::event_fanout::EventFanout;
 use querymt_agent_services::tools::{WaitReport, WaitSet, Waiter};
 use std::collections::{HashSet, VecDeque};

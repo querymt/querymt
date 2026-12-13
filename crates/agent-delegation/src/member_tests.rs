@@ -1,12 +1,12 @@
 //! Protocol delegation targets built through the one member build function.
 
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
-use crate::agent::LocalAgentHandle;
-use crate::config::DotagentsSubAgentPlan;
-use crate::config::SkillsConfig;
-use crate::delegation::AgentInfo;
-use crate::session::sqlite_storage::SqliteStorage;
+use crate::AgentInfo;
 use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::config::DotagentsSubAgentPlan;
+use querymt_agent_runtime::config::SkillsConfig;
+use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
 use std::sync::Arc;
 
 fn plan(id: &str, tools: Option<Vec<&str>>) -> DotagentsSubAgentPlan {
@@ -14,7 +14,7 @@ fn plan(id: &str, tools: Option<Vec<&str>>) -> DotagentsSubAgentPlan {
         id: id.into(),
         info: AgentInfo {
             isolation: Default::default(),
-            id: crate::delegation::roster::AgentId::try_from(id).unwrap(),
+            id: crate::roster::AgentId::try_from(id).unwrap(),
             name: id.into(),
             description: "d".into(),
             capabilities: vec![],
@@ -33,12 +33,13 @@ fn plan(id: &str, tools: Option<Vec<&str>>) -> DotagentsSubAgentPlan {
 async fn ctx_for(
     skills: Option<SkillsConfig>,
 ) -> (MemberContext, Option<SkillsConfig>, tempfile::TempDir) {
-    let (registry, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+    let (registry, dir) =
+        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
     let ctx = MemberContext::new(
         DelegateBuildParams {
             plugin_registry: Arc::new(registry),
-            snapshot_policy: crate::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },
@@ -57,7 +58,7 @@ fn handle_of(
     build_local_member(&spec, &f.0).expect("target is created")
 }
 
-fn catalog_of(h: &LocalAgentHandle) -> Option<Arc<crate::skills::SkillCatalog>> {
+fn catalog_of(h: &LocalAgentHandle) -> Option<Arc<querymt_agent_runtime::skills::SkillCatalog>> {
     h.config.skill_catalog.clone()
 }
 
@@ -92,19 +93,19 @@ async fn parent_without_skills_yields_no_catalog() {
 #[tokio::test]
 async fn quorum_style_target_applies_the_registering_permissions() {
     let mut skills = SkillsConfig::default();
-    skills
-        .permissions
-        .patterns
-        .insert("docs.*".into(), crate::skills::PermissionLevel::Allow);
+    skills.permissions.patterns.insert(
+        "docs.*".into(),
+        querymt_agent_runtime::skills::PermissionLevel::Allow,
+    );
     let f = ctx_for(Some(skills)).await;
     let catalog = catalog_of(&handle_of(&f, &plan("t", None))).unwrap();
     assert_eq!(
         catalog.permissions().check_mcp("docs", "x"),
-        crate::skills::PermissionLevel::Allow
+        querymt_agent_runtime::skills::PermissionLevel::Allow
     );
     assert_eq!(
         catalog.permissions().check_mcp("ops", "x"),
-        crate::skills::PermissionLevel::Ask
+        querymt_agent_runtime::skills::PermissionLevel::Ask
     );
 }
 
@@ -112,15 +113,15 @@ fn plan_with_servers(tools: Vec<&str>, servers: &[&str]) -> DotagentsSubAgentPla
     let mut p = plan("t", Some(tools));
     p.mcp_servers = servers
         .iter()
-        .map(|name| crate::config::McpServerConfig::stdio(*name, "cmd"))
+        .map(|name| querymt_agent_runtime::config::McpServerConfig::stdio(*name, "cmd"))
         .collect();
     p
 }
 
 #[tokio::test]
 async fn restricted_target_with_mcp_servers_keeps_only_listed_tools() {
-    use crate::agent::core::ToolPolicy;
-    use crate::config::ToolRef;
+    use querymt_agent_runtime::agent::core::ToolPolicy;
+    use querymt_agent_runtime::config::ToolRef;
     let f = ctx_for(None).await;
     let h = handle_of(
         &f,
@@ -136,8 +137,8 @@ async fn restricted_target_with_mcp_servers_keeps_only_listed_tools() {
 
 #[tokio::test]
 async fn restricted_target_without_servers_is_builtin_only() {
-    use crate::agent::core::ToolPolicy;
-    use crate::config::ToolRef;
+    use querymt_agent_runtime::agent::core::ToolPolicy;
+    use querymt_agent_runtime::config::ToolRef;
     let f = ctx_for(None).await;
     let h = handle_of(&f, &plan_with_servers(vec!["read_tool"], &[]));
     let config = &h.config.tool_config;
@@ -154,17 +155,18 @@ async fn restricted_target_without_servers_is_builtin_only() {
 async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
     // The middleware installer is the parent runtime's: a roster of a
     // runtime derives its members with it.
-    let (registry, _dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+    let (registry, _dir) =
+        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
     let parent = super::member::parent_for_tests(
         DelegateBuildParams::for_tests(Arc::new(registry)),
         ".".into(),
         storage,
     );
-    let roster = crate::delegation::members::roster_of(&parent).expect("roster");
-    let mut spec = MemberBuildSpec::new(crate::delegation::roster::AgentId::try_from("m").unwrap());
+    let roster = crate::members::roster_of(&parent).expect("roster");
+    let mut spec = MemberBuildSpec::new(crate::roster::AgentId::try_from("m").unwrap());
     spec.llm_config = Some(querymt::LLMParams::new().provider("p").model("m"));
-    spec.middleware = vec![crate::config::MiddlewareEntry {
+    spec.middleware = vec![querymt_agent_runtime::config::MiddlewareEntry {
         middleware_type: "limits".into(),
         config: serde_json::json!({"cache_write_cost_per_million": -2.0}),
     }];
@@ -181,8 +183,8 @@ async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
 }
 
 mod member_spec {
-    use crate::delegation::member::{MemberBuildSpec, MemberSpec, available_local_tool_names};
-    use crate::delegation::roster::{AgentId, RosterError};
+    use crate::member::{MemberBuildSpec, MemberSpec, available_local_tool_names};
+    use crate::roster::{AgentId, RosterError};
     use serde_json::json;
 
     fn parse(value: serde_json::Value) -> Result<MemberSpec, serde_json::Error> {
@@ -269,12 +271,12 @@ mod member_spec {
 /// Repository knowledge for delegates (spec: delegate-repository-knowledge).
 mod repository_knowledge {
     use super::*;
-    use crate::config::{
+    use crate::member::{available_local_tool_names, build_member_for_tests};
+    use querymt_agent_runtime::config::{
         DelegateConfig, RepositoryKnowledgeDeliverySettings, RepositoryKnowledgeSettings, ToolRef,
     };
-    use crate::delegation::member::{available_local_tool_names, build_member_for_tests};
-    use crate::knowledge::repository::RepositoryKnowledgeRegistry;
-    use crate::tools::builtins::REPOSITORY_TOOL_NAMES;
+    use querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry;
+    use querymt_agent_runtime::tools::builtins::REPOSITORY_TOOL_NAMES;
     use serde::Deserialize;
 
     pub(super) fn delegate(toml: &str) -> DelegateConfig {
@@ -297,7 +299,8 @@ mod repository_knowledge {
         spec: &MemberBuildSpec,
         registry: Option<Arc<RepositoryKnowledgeRegistry>>,
     ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
-        let (plugins, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+        let (plugins, dir) =
+            querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let mut params = DelegateBuildParams::for_tests(Arc::new(plugins));
         params.repository_knowledge = registry;
@@ -358,7 +361,7 @@ mod repository_knowledge {
 
     #[tokio::test]
     async fn delegate_answers_a_repository_query_from_its_own_checkout() {
-        use crate::tools::{ToolContext, ToolError};
+        use querymt_agent_runtime::tools::{ToolContext, ToolError};
         struct Ctx {
             cwd: std::path::PathBuf,
             registry: Arc<RepositoryKnowledgeRegistry>,

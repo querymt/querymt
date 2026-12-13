@@ -37,7 +37,7 @@ pub struct StageCx<'a> {
 /// What a handler failed with, as the hook engine reported it before the
 /// hook points were stages: the call sites that turned that error into a
 /// message keep the same text.
-pub(crate) fn handler_cause(error: StageError) -> anyhow::Error {
+pub fn handler_cause(error: StageError) -> anyhow::Error {
     /// The handler's own error, shown and chained as it was.
     struct Cause(Box<dyn std::error::Error + Send + Sync>);
 
@@ -72,7 +72,7 @@ pub(crate) fn handler_cause(error: StageError) -> anyhow::Error {
 /// table of the original; installing extensions on a runtime replaces the
 /// table of that runtime's config (the same table the runtime raises
 /// through). It is the field that becomes part of `KernelContext` (task 7.7).
-pub(crate) struct StageSlot(arc_swap::ArcSwap<StageTable>);
+pub struct StageSlot(arc_swap::ArcSwap<StageTable>);
 
 impl StageSlot {
     pub(crate) fn new(table: Arc<StageTable>) -> Self {
@@ -83,7 +83,8 @@ impl StageSlot {
         self.0.store(table);
     }
 
-    pub(crate) fn load(&self) -> Arc<StageTable> {
+    /// The table the slot holds now.
+    pub fn load(&self) -> Arc<StageTable> {
         self.0.load_full()
     }
 }
@@ -95,13 +96,13 @@ impl crate::agent::agent_config::AgentConfig {
     /// # Errors
     ///
     /// The error of a `Decide` handler.
-    pub(crate) async fn raise<S: Stage>(&self, stage: S) -> Result<S::Outcome, StageError> {
+    pub async fn raise<S: Stage>(&self, stage: S) -> Result<S::Outcome, StageError> {
         let cx = StageCx::of_config(self);
         cx.table.clone().raise(&cx, &stage).await
     }
 
     /// Whether this config's table has a handler of stage `S`.
-    pub(crate) fn handles<S: Stage>(&self) -> bool {
+    pub fn handles<S: Stage>(&self) -> bool {
         self.stages.load().handles::<S>()
     }
 
@@ -217,7 +218,7 @@ pub(crate) type Predicate = Arc<dyn Fn() -> bool + Send + Sync>;
 /// extensions state at install (tasks 7.1a and 7.6, design D6 "Facts an
 /// extension states at install", "Restricted cold resume").
 #[derive(Default)]
-pub(crate) struct StageTable {
+pub struct StageTable {
     lists: TypeMap,
     erased: HashMap<TypeId, ErasedRaise>,
     owner_rules: Vec<Predicate>,
@@ -266,7 +267,8 @@ impl StageTable {
         self.erased.insert(TypeId::of::<S>(), raise_boxed::<S>);
     }
 
-    pub(crate) fn handles<S: Stage>(&self) -> bool {
+    /// Whether the table has a handler of stage `S`.
+    pub fn handles<S: Stage>(&self) -> bool {
         self.lists.contains::<StageList<S>>()
     }
 

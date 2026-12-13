@@ -41,28 +41,30 @@ fn format_stop_hook_continuation_message(
 
 pub(crate) mod cache_hints;
 mod error;
-pub(crate) use error::TurnError;
+pub use error::TurnError;
+pub use maintenance::COMPACTION_CONTINUATION_NOTICE;
 pub(crate) mod llm_retry;
 mod maintenance;
 pub(crate) mod prefix;
 pub(crate) use maintenance::{
-    COMPACTION_CONTINUATION_NOTICE, CompactionOutcome, SummaryContext, SummaryOutcome,
-    TRIGGER_HANDOFF, TRIGGER_MANUAL, compact_history_with, summarize_history,
+    CompactionOutcome, SummaryContext, SummaryOutcome, TRIGGER_HANDOFF, TRIGGER_MANUAL,
+    compact_history_with, summarize_history,
 };
 mod progress_sink;
 pub(crate) mod stage;
-pub(crate) mod tool_calls;
+pub mod tool_calls;
 #[cfg(any(test, feature = "test-support"))]
 pub use tool_calls::harness;
 pub(crate) mod tool_history;
 mod transitions;
-pub(crate) mod turn;
+pub mod turn;
 pub use turn::ExecutionOrigin;
 mod after_call;
-pub(crate) mod wait;
+pub mod wait;
 mod wave_plan;
-pub(crate) use stage::{Stage, Step, resolve_model, resolve_model_once, run_turn, stopping};
-pub(crate) use wait::OpenWait;
+pub use stage::{Stage, Step, run_turn};
+pub(crate) use stage::{resolve_model, resolve_model_once, stopping};
+pub use wait::OpenWait;
 
 use crate::acp::protocol::StopReason;
 use crate::agent::execution::turn::{Turn, TurnEnv};

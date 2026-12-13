@@ -178,7 +178,7 @@ pub struct AgentConfig {
     /// The handlers of the stages the turn raises (task 7.1). Always set:
     /// the builder starts it empty, and a runtime that installs its
     /// extensions replaces it with its own table (see `StageSlot`).
-    pub(crate) stages: crate::extension::StageSlot,
+    pub stages: crate::extension::StageSlot,
     /// Managed Git worktree workspace service for isolated session creation.
     ///
     /// `None` keeps every session local (existing behavior). When set, new
@@ -451,7 +451,7 @@ impl AgentConfig {
 
     /// Record `handle` (built on this config) as the session layer for
     /// worktree operations run by tools. The first binding wins.
-    pub(crate) fn bind_owner_host(&self, handle: &Arc<crate::agent::LocalAgentHandle>) {
+    pub fn bind_owner_host(&self, handle: &Arc<crate::agent::LocalAgentHandle>) {
         let weak: std::sync::Weak<crate::agent::LocalAgentHandle> = Arc::downgrade(handle);
         if self.owner_host.set(weak).is_err() {
             // Clones share the binding: a config bound to one handle and then

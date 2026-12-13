@@ -48,8 +48,7 @@ pub fn extract_acp_trace_context_from_meta(
 }
 
 /// Inject the current execution context into transient ACP request metadata only.
-pub(crate) fn inject_current_acp_trace_context()
--> Option<serde_json::Map<String, serde_json::Value>> {
+pub fn inject_current_acp_trace_context() -> Option<serde_json::Map<String, serde_json::Value>> {
     use tracing_opentelemetry::OpenTelemetrySpanExt;
 
     let context = tracing::Span::current().context();

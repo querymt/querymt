@@ -28,6 +28,7 @@ test-support = [
     "dep:querymt-agent-sqlite",
     "querymt-agent-sqlite/test-support",
     "dep:mockall",
+    "dep:tracing-subscriber",
     "dep:rusqlite",
     "rmcp/server",
     "opentelemetry_sdk/testing",
@@ -99,6 +100,7 @@ tracing-opentelemetry = "0.34"
 tempfile = "3.0"
 querymt-agent-sqlite = { path = "../agent-sqlite", optional = true }
 mockall = { workspace = true, optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 rusqlite = { workspace = true, features = ["uuid", "time"], optional = true }
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 

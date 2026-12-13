@@ -14983,6 +14983,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-delegation"
+version = "0.6.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "env_logger",
+ "futures-util",
+ "kameo",
+ "log",
+ "mockall",
+ "once_cell",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-protocol-types",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-agent-sqlite",
+ "querymt-remote",
+ "querymt-workspace-hack",
+ "rmcp",
+ "rusqlite",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sync_wrapper 1.0.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "querymt-agent-hooks"
 version = "0.6.0"
 dependencies = [

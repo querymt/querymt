@@ -82,7 +82,7 @@ pub struct SessionProvider {
     /// Agent identifier used for `{{ agent_id }}` in system prompt templates.
     /// Set at build time via `with_agent_id` so that session creation can
     /// resolve per-agent template variables.
-    pub(crate) agent_id: Option<String>,
+    pub agent_id: Option<String>,
     /// User-declared template variables (`[agent.vars]`) of this agent. Empty
     /// unless set at build time via `AgentConfigBuilder::with_template_vars`.
     pub(crate) template_vars: Arc<crate::template::TemplateVars>,
@@ -966,7 +966,7 @@ impl Clone for SessionProvider {
 /// per run by [`SessionHandle::resolve_model`] and fixed for the run; what the
 /// run offers the model (its tools) is not part of it.
 #[derive(Clone)]
-pub(crate) struct ResolvedModel {
+pub struct ResolvedModel {
     pub(crate) provider: Arc<dyn LLMProvider>,
     /// Capabilities, output caps and configured effort.
     pub(crate) profile: Arc<ModelProfile>,

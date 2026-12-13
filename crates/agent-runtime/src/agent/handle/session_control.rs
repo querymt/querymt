@@ -202,10 +202,7 @@ impl LocalAgentHandle {
     /// already built profile runtime or delegate. `None` when no actor is
     /// materialized. Unlike [`Self::bound_session_handle`], never builds a
     /// runtime or delegate.
-    pub(crate) async fn owned_session_ref(
-        &self,
-        session_id: &str,
-    ) -> Option<Arc<dyn SessionEndpoint>> {
+    pub async fn owned_session_ref(&self, session_id: &str) -> Option<Arc<dyn SessionEndpoint>> {
         let own = self.registry.lock().await.get(session_id).cloned();
         if own.is_some() {
             return own;

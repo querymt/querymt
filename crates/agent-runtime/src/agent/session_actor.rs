@@ -444,7 +444,7 @@ pub enum TurnAuthority {
 }
 
 impl TurnAuthority {
-    pub(crate) fn stored_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
+    pub fn stored_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
         match self {
             Self::Local => crate::session::domain_schedule::ScheduleOrigin::Local,
             Self::External(principal) => principal.origin().stored(),
@@ -476,7 +476,7 @@ impl TurnAuthority {
         }
     }
 
-    pub(crate) fn origin_label(&self) -> &'static str {
+    pub fn origin_label(&self) -> &'static str {
         match self {
             Self::Local => "local",
             Self::External(principal) => principal.origin_label(),
@@ -2977,7 +2977,7 @@ impl SessionActor {
 impl TurnAuthority {
     /// The authority a stored origin runs under. A peer's turn needs the
     /// provider route of the mesh; without one there is no peer to admit.
-    pub(crate) async fn from_stored_origin(
+    pub async fn from_stored_origin(
         origin: crate::session::domain_schedule::ScheduleOrigin,
         route: Option<Arc<dyn crate::extension::ProviderRoute>>,
     ) -> Result<TurnAuthority, AgentError> {

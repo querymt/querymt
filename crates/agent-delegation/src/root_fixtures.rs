@@ -3,15 +3,15 @@
 
 use super::member::{DelegateBuildParams, MemberBuildSpec};
 use super::root::{RootParts, build_root};
-use crate::agent::LocalAgentHandle;
-use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::agent::core::SnapshotPolicy;
-use crate::config::ToolSpec;
-use crate::session::sqlite_storage::SqliteStorage;
-use crate::test_utils::{
+use querymt::LLMParams;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_runtime::agent::core::SnapshotPolicy;
+use querymt_agent_runtime::config::ToolSpec;
+use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+use querymt_agent_runtime::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
-use querymt::LLMParams;
 use std::sync::Arc;
 
 /// A root with one member `helper`, whose `tools` selection is `tools`.
@@ -21,7 +21,7 @@ pub(crate) async fn root_with_member(tools: &[&str]) -> (Arc<LocalAgentHandle>, 
 
 pub(crate) async fn root_with_member_and_plans(
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
     root_with_members(tools, protocol_plans, vec![]).await
 }
@@ -30,7 +30,7 @@ pub(crate) async fn root_with_member_and_plans(
 /// (remote agents) registered first.
 pub(crate) async fn root_with_members(
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
     let (root, dir, _storage) =
@@ -41,7 +41,7 @@ pub(crate) async fn root_with_members(
 /// Like [`root_with_members`], also returning the root's storage.
 pub(crate) async fn root_with_members_and_storage(
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over(
@@ -59,7 +59,7 @@ pub(crate) async fn root_with_members_and_storage(
 pub(crate) async fn root_over(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
@@ -69,7 +69,7 @@ pub(crate) async fn root_over(
         protocol_plans,
         preregistered,
         helper,
-        crate::template::TemplateVars::default(),
+        querymt_agent_runtime::template::TemplateVars::default(),
         None,
     )
     .await
@@ -79,10 +79,10 @@ pub(crate) async fn root_over(
 pub(crate) async fn root_over_with_vars(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-    template_vars: crate::template::TemplateVars,
+    template_vars: querymt_agent_runtime::template::TemplateVars,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
@@ -100,10 +100,12 @@ pub(crate) async fn root_over_with_vars(
 pub(crate) async fn root_over_knowledge(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    knowledge: Option<
+        Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
+    >,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
@@ -111,7 +113,7 @@ pub(crate) async fn root_over_knowledge(
         protocol_plans,
         preregistered,
         helper,
-        crate::template::TemplateVars::default(),
+        querymt_agent_runtime::template::TemplateVars::default(),
         knowledge,
     )
     .await
@@ -121,11 +123,13 @@ pub(crate) async fn root_over_knowledge(
 pub(crate) async fn root_over_parts(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-    template_vars: crate::template::TemplateVars,
-    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    template_vars: querymt_agent_runtime::template::TemplateVars,
+    knowledge: Option<
+        Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
+    >,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with(
         mock,
@@ -143,10 +147,10 @@ pub(crate) async fn root_over_parts(
 /// `root_over` for a composition: the root is composed with `extensions`,
 /// and the members built by delegation with what their installers add.
 pub async fn root_over_with_extensions(
-    extensions: Vec<crate::extension::ExtensionFactory>,
+    extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
@@ -156,7 +160,7 @@ pub async fn root_over_with_extensions(
         protocol_plans,
         preregistered,
         helper,
-        crate::template::TemplateVars::default(),
+        querymt_agent_runtime::template::TemplateVars::default(),
         None,
         extensions,
     )
@@ -167,12 +171,14 @@ pub async fn root_over_with_extensions(
 pub(crate) async fn root_over_parts_with(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-    template_vars: crate::template::TemplateVars,
-    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
-    extensions: Vec<crate::extension::ExtensionFactory>,
+    template_vars: querymt_agent_runtime::template::TemplateVars,
+    knowledge: Option<
+        Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
+    >,
+    extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with_stages(
         mock,
@@ -183,7 +189,7 @@ pub(crate) async fn root_over_parts_with(
         template_vars,
         knowledge,
         extensions,
-        crate::extension::scripted_stage_tests::Stages::none(),
+        querymt_agent_runtime::extension::scripted_stage_tests::Stages::none(),
     )
     .await
 }
@@ -194,13 +200,15 @@ pub(crate) async fn root_over_parts_with(
 pub(crate) async fn root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-    template_vars: crate::template::TemplateVars,
-    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
-    extensions: Vec<crate::extension::ExtensionFactory>,
-    stages: crate::extension::scripted_stage_tests::Stages,
+    template_vars: querymt_agent_runtime::template::TemplateVars,
+    knowledge: Option<
+        Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
+    >,
+    extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     let built = unstarted_root_over_parts_with_stages(
         mock,
@@ -225,13 +233,15 @@ pub(crate) async fn root_over_parts_with_stages(
 pub(crate) async fn unstarted_root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-    template_vars: crate::template::TemplateVars,
-    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
-    mut extensions: Vec<crate::extension::ExtensionFactory>,
-    stages: crate::extension::scripted_stage_tests::Stages,
+    template_vars: querymt_agent_runtime::template::TemplateVars,
+    knowledge: Option<
+        Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
+    >,
+    mut extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     extensions.extend(stages.factories());
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
@@ -288,7 +298,7 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
     (root, dir, storage)
 }
 
-pub fn protocol_plans(id: &str) -> crate::config::DotagentsSubAgentPlans {
+pub fn protocol_plans(id: &str) -> querymt_agent_runtime::config::DotagentsSubAgentPlans {
     protocol_plans_with_body(id, &format!("{id} body"))
 }
 
@@ -296,9 +306,9 @@ pub fn protocol_plans(id: &str) -> crate::config::DotagentsSubAgentPlans {
 pub(crate) fn protocol_plans_with_body(
     id: &str,
     body: &str,
-) -> crate::config::DotagentsSubAgentPlans {
-    use crate::config::DotagentsSubAgentPlan;
+) -> querymt_agent_runtime::config::DotagentsSubAgentPlans {
     use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
+    use querymt_agent_runtime::config::DotagentsSubAgentPlan;
     // The plan `dotagents::plans_from_manifest` makes of a manifest with one
     // enabled internal delegation target and nothing else; built directly so
     // that the delegation fixtures do not name the dotagents package.
@@ -311,7 +321,7 @@ pub(crate) fn protocol_plans_with_body(
         id: id.to_string(),
         info: super::AgentInfo {
             isolation: Default::default(),
-            id: crate::delegation::roster::AgentId::try_from(id).expect("non-empty id"),
+            id: crate::roster::AgentId::try_from(id).expect("non-empty id"),
             name: id.to_string(),
             description: format!("{id} description"),
             capabilities: Vec::new(),
@@ -328,7 +338,7 @@ pub(crate) fn protocol_plans_with_body(
         source,
         diagnostics: Vec::new(),
     };
-    let mut plans = crate::config::DotagentsSubAgentPlans::default();
+    let mut plans = querymt_agent_runtime::config::DotagentsSubAgentPlans::default();
     plans.plans.insert(plan.id.clone(), plan);
     plans
 }

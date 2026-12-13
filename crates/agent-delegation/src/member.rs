@@ -7,11 +7,13 @@
 //! `config/member.rs`.
 
 use super::roster::{AgentId, RosterError};
-use crate::agent::core::SnapshotPolicy;
-use crate::config::{DelegateConfig, DelegationSettings, RemoteAgentConfig, ToolSpec};
-use crate::session::backend::StorageBackend;
-use crate::worktree::DelegationIsolation;
 use querymt::plugin::host::PluginRegistry;
+use querymt_agent_runtime::agent::core::SnapshotPolicy;
+use querymt_agent_runtime::config::{
+    DelegateConfig, DelegationSettings, RemoteAgentConfig, ToolSpec,
+};
+use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_runtime::worktree::DelegationIsolation;
 use querymt_agent_services::event_fanout::EventFanout;
 use std::sync::Arc;
 
@@ -61,7 +63,7 @@ impl MemberSpec {
         Ok(())
     }
 }
-pub use crate::config::{
+pub use querymt_agent_runtime::config::{
     MemberBuildSpec, RuntimeScope, available_local_tool_names, infer_required_capabilities,
     parse_tool_specs,
 };
@@ -82,7 +84,9 @@ pub(crate) fn check_member_against(
             .tools
             .iter()
             .filter_map(ToolSpec::as_builtin)
-            .find(|name| crate::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name))
+            .find(|name| {
+                querymt_agent_runtime::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name)
+            })
     {
         return Err(RosterError::RepositoryKnowledgeDisabled {
             id: spec.id.clone(),
@@ -102,8 +106,9 @@ pub(crate) fn check_member_against(
 pub struct DelegateBuildParams {
     pub plugin_registry: Arc<PluginRegistry>,
     pub snapshot_policy: SnapshotPolicy,
-    pub workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
-    pub repository_knowledge: Option<crate::agent::member_installers::SharedRepositoryKnowledge>,
+    pub workspace_service: Option<Arc<querymt_agent_runtime::worktree::WorkspaceService>>,
+    pub repository_knowledge:
+        Option<querymt_agent_runtime::agent::member_installers::SharedRepositoryKnowledge>,
 }
 
 impl DelegateBuildParams {
@@ -130,7 +135,7 @@ pub struct MemberContext {
     /// The runtime this roster belongs to, set once its handle is installed
     /// (`build_root`). A member is derived with what that runtime's
     /// `MemberInstaller` port lists.
-    parent: std::sync::OnceLock<std::sync::Weak<crate::agent::LocalAgentHandle>>,
+    parent: std::sync::OnceLock<std::sync::Weak<querymt_agent_runtime::agent::LocalAgentHandle>>,
 }
 
 impl MemberContext {
@@ -151,11 +156,11 @@ impl MemberContext {
 
     /// Binds the roster to the runtime whose port its members are derived
     /// with. The first binding stays.
-    pub(crate) fn bind_parent(&self, parent: &Arc<crate::agent::LocalAgentHandle>) {
+    pub(crate) fn bind_parent(&self, parent: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>) {
         let _ = self.parent.set(Arc::downgrade(parent));
     }
 
-    fn parent(&self) -> Option<Arc<crate::agent::LocalAgentHandle>> {
+    fn parent(&self) -> Option<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
         self.parent.get().and_then(std::sync::Weak::upgrade)
     }
 
@@ -182,9 +187,9 @@ pub(crate) fn parent_for_tests(
     params: DelegateBuildParams,
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
-) -> Arc<crate::agent::LocalAgentHandle> {
+) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
     use super::roster::{AgentRoster, RosterSnapshot};
-    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     let plugin_registry = params.plugin_registry.clone();
     let knowledge = params.repository_knowledge.clone();
     let workspace_service = params.workspace_service.clone();
@@ -207,10 +212,12 @@ pub(crate) fn parent_for_tests(
     if let Some(service) = workspace_service {
         builder = builder.with_workspace_service(service);
     }
-    let handle = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
-        Arc::new(builder.build()),
-        vec![crate::delegation::members::members_factory(roster.clone())],
-    ));
+    let handle = Arc::new(
+        querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+            Arc::new(builder.build()),
+            vec![crate::members::members_factory(roster.clone())],
+        ),
+    );
     handle.config.bind_owner_host(&handle);
     roster.context().bind_parent(&handle);
     handle
@@ -225,9 +232,9 @@ pub fn build_member_for_tests(
     params: DelegateBuildParams,
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
-) -> anyhow::Result<Arc<crate::agent::LocalAgentHandle>> {
+) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
     let parent = parent_for_tests(params, skills_root, storage);
-    let roster = crate::delegation::members::roster_of(&parent).expect("the parent has a roster");
+    let roster = crate::members::roster_of(&parent).expect("the parent has a roster");
     build_local_member(spec, roster.context())
 }
 
@@ -236,9 +243,9 @@ pub fn build_member_for_tests(
 pub(crate) fn build_local_member(
     spec: &MemberBuildSpec,
     ctx: &MemberContext,
-) -> anyhow::Result<Arc<crate::agent::LocalAgentHandle>> {
+) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
     check_member_against(spec, ctx)?;
-    let base = crate::agent::derive_member::MemberBase {
+    let base = querymt_agent_runtime::agent::derive_member::MemberBase {
         plugin_registry: ctx.params.plugin_registry.clone(),
         storage: ctx.storage.clone(),
         event_fanout: ctx.event_fanout.clone(),
@@ -250,11 +257,20 @@ pub(crate) fn build_local_member(
         {
             // A roster that belongs to no runtime (the standalone rosters of
             // tests): members get the skills only.
-            let installers = crate::agent::member_installers::standalone_installers();
-            return crate::agent::derive_member::derive_member(spec, &base, &installers);
+            let installers =
+                querymt_agent_runtime::agent::member_installers::standalone_installers();
+            return querymt_agent_runtime::agent::derive_member::derive_member(
+                spec,
+                &base,
+                &installers,
+            );
         }
         #[cfg(not(any(test, feature = "test-support")))]
         anyhow::bail!("the runtime of this roster is gone");
     };
-    crate::agent::derive_member::derive_member(spec, &base, parent.ports().member_installers())
+    querymt_agent_runtime::agent::derive_member::derive_member(
+        spec,
+        &base,
+        parent.ports().member_installers(),
+    )
 }

@@ -4,15 +4,13 @@
 //! persisted. A change takes effect for the next turn of every session,
 //! because the `delegate` tool renders its definition from the roster.
 
-use super::LocalAgentHandle;
-use crate::config::{DelegateConfig, RemoteAgentConfig};
-use crate::delegation::member::{
-    MemberBuildSpec, MemberSpec, available_local_tool_names, build_local_member,
-};
-use crate::delegation::roster::{
+use crate::member::{MemberBuildSpec, MemberSpec, available_local_tool_names, build_local_member};
+use crate::roster::{
     AgentId, AgentRoster, Member, MemberAgent, MemberOrigin, RosterChange, RosterChangeKind,
     RosterError, RosterGeneration,
 };
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::config::{DelegateConfig, RemoteAgentConfig};
 use std::sync::Arc;
 
 /// The payload of `querymt/agents/changed` and of the replies to
@@ -82,7 +80,7 @@ impl RosterHandle for LocalAgentHandle {
         &self,
         spec: MemberBuildSpec,
     ) -> Result<RosterGeneration, RosterError> {
-        let roster = crate::delegation::members::roster_of(self)
+        let roster = crate::members::roster_of(self)
             .filter(|roster| roster.delegation_enabled())
             .ok_or(RosterError::DelegationDisabled)?;
         if let Some(existing) = roster.snapshot().get(spec.id.as_str()) {
@@ -131,7 +129,7 @@ pub(crate) fn apply_roster_add(
     handle: &LocalAgentHandle,
     spec: MemberSpec,
 ) -> Result<RosterChange, RosterError> {
-    let roster = crate::delegation::members::roster_of(handle)
+    let roster = crate::members::roster_of(handle)
         .filter(|roster| roster.delegation_enabled())
         .ok_or(RosterError::DelegationDisabled)?;
     let id = AgentId::try_from(spec.raw_id())?;
@@ -154,7 +152,7 @@ pub(crate) fn apply_roster_remove(
     handle: &LocalAgentHandle,
     id: &str,
 ) -> Result<RosterChange, RosterError> {
-    let roster = crate::delegation::members::roster_of(handle)
+    let roster = crate::members::roster_of(handle)
         .filter(|roster| roster.delegation_enabled())
         .ok_or(RosterError::DelegationDisabled)?;
     roster.remove_change(id)
@@ -198,8 +196,8 @@ fn remote_runtime_member(
     id: AgentId,
     remote: RemoteAgentConfig,
 ) -> Result<Member, RosterError> {
-    use crate::delegation::AgentInfo;
-    use crate::delegation::roster::RemoteMember;
+    use crate::AgentInfo;
+    use crate::roster::RemoteMember;
 
     if !handle
         .ports()
@@ -259,8 +257,8 @@ pub(crate) async fn run_subagent_change_hooks(
         capabilities: change.capabilities.clone(),
         origin: change.origin.to_string(),
         location: match change.location {
-            crate::delegation::roster::MemberLocation::Local => "local",
-            crate::delegation::roster::MemberLocation::Remote => "remote",
+            crate::roster::MemberLocation::Local => "local",
+            crate::roster::MemberLocation::Remote => "remote",
             _ => unreachable!("MemberLocation has two variants"),
         }
         .to_string(),
@@ -281,7 +279,7 @@ pub(crate) async fn run_subagent_change_hooks(
         Err(error) => log::warn!(
             "{label} hook for '{}' failed: {}",
             change.id,
-            crate::extension::handler_cause(error)
+            querymt_agent_runtime::extension::handler_cause(error)
         ),
     }
 }

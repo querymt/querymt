@@ -136,7 +136,7 @@ impl MemberBuildSpec {
     }
 
     /// The roster entry for this member.
-    pub(crate) fn info(&self) -> AgentInfo {
+    pub fn info(&self) -> AgentInfo {
         AgentInfo {
             isolation: self.isolation,
             id: self.id.clone(),

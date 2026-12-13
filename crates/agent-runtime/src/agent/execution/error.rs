@@ -23,7 +23,7 @@ use querymt::error::LLMError;
 
 /// Why a run failed.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum TurnError {
+pub enum TurnError {
     /// The provider could not be built or a model request failed for good.
     #[error("LLM {operation} error (provider={provider}, model={model}): {source}")]
     Provider {

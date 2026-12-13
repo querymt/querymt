@@ -3,10 +3,12 @@
 //! built protocol target. Moved from `agent/execution/tool_calls.rs`
 //! (`mcp_tool_tests`) with the extraction of delegation (task 8.3).
 
-use crate::agent::execution::tool_calls::execute_tool_call;
-use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
-use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call};
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
+use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+use querymt_agent_runtime::test_utils::{
+    MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
+};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,12 +35,10 @@ async fn collect(
 /// shared fanout and can be answered through the planner (quorum) handle.
 #[tokio::test]
 async fn delegate_skill_approval_is_answerable_through_the_planner() {
-    use crate::delegation::roster::{
-        AgentRoster, Member, MemberAgent, MemberOrigin, test_roster_on,
-    };
-    use crate::elicitation::{ElicitationAction, ElicitationResponse};
-    use crate::skills::{SkillCatalog, SkillPermissions};
-    use crate::test_utils::mcp_harness::ScriptedSkill;
+    use crate::roster::{AgentRoster, Member, MemberAgent, MemberOrigin, test_roster_on};
+    use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
+    use querymt_agent_runtime::skills::{SkillCatalog, SkillPermissions};
+    use querymt_agent_runtime::test_utils::mcp_harness::ScriptedSkill;
 
     let harness = McpHarness::start(HarnessOptions {
         skills: Some(vec![ScriptedSkill::new("a", "A")]),
@@ -49,30 +49,31 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
     let mut config = agent.config.as_ref().clone();
     config.skill_catalog = Some(Arc::new(SkillCatalog::from_parts(
-        crate::skills::SkillRegistry::new(),
+        querymt_agent_runtime::skills::SkillRegistry::new(),
         Arc::new(SkillPermissions::default()),
         vec![],
         false,
         std::path::PathBuf::from("."),
     )));
-    let delegate = Arc::new(crate::agent::LocalAgentHandle::from_config(Arc::new(
-        config.clone(),
-    )));
+    let delegate = Arc::new(querymt_agent_runtime::agent::LocalAgentHandle::from_config(
+        Arc::new(config.clone()),
+    ));
     let planner_agent =
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
-    let (plugins, _dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+    let (plugins, _dir) =
+        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
     let roster: Arc<AgentRoster> = test_roster_on(Arc::new(plugins), planner_agent.storage.clone());
     roster
         .add(Member::built(
-            crate::test_utils::delegation::agent_info("coder"),
+            crate::test_utils::agent_info("coder"),
             MemberOrigin::Config,
             MemberAgent::Local(delegate.clone()),
         ))
         .unwrap();
     let planner_config = planner_agent.config.as_ref().clone();
-    let planner = crate::agent::LocalAgentHandle::from_config_with(
+    let planner = querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
         Arc::new(planner_config),
-        vec![crate::delegation::members::members_factory(roster)],
+        vec![crate::members::members_factory(roster)],
     );
 
     let (exec, turn) = agent.turn_with_mcp(harness.tool_state.clone()).await;
@@ -99,9 +100,10 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
             }
         };
         assert!(id.starts_with("skill-permission-harness.a-"), "{id}");
-        let sender = crate::elicitation::take_pending_elicitation_sender(&planner, &id)
-            .await
-            .expect("planner finds the delegate's pending approval");
+        let sender =
+            querymt_agent_runtime::elicitation::take_pending_elicitation_sender(&planner, &id)
+                .await
+                .expect("planner finds the delegate's pending approval");
         sender
             .send(ElicitationResponse {
                 action: ElicitationAction::Accept,
@@ -125,20 +127,20 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
 /// as `build_root` wires them. The target is in the root's roster.
 struct ProtocolTargetFixture {
     agent: TestAgent,
-    root: crate::agent::LocalAgentHandle,
-    target: Arc<crate::agent::LocalAgentHandle>,
+    root: querymt_agent_runtime::agent::LocalAgentHandle,
+    target: Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
     harness: McpHarness,
     _dir: tempfile::TempDir,
 }
 
 async fn protocol_target_fixture() -> ProtocolTargetFixture {
-    use crate::config::SkillsConfig;
-    use crate::delegation::member::{
-        DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member,
+    use crate::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
+    use crate::roster::{Member, MemberAgent, MemberOrigin, test_roster_on};
+    use querymt_agent_runtime::config::SkillsConfig;
+    use querymt_agent_runtime::dotagents::{
+        DotagentsLayer, DotagentsSource, DotagentsSubAgentPlan,
     };
-    use crate::delegation::roster::{Member, MemberAgent, MemberOrigin, test_roster_on};
-    use crate::dotagents::{DotagentsLayer, DotagentsSource, DotagentsSubAgentPlan};
-    use crate::test_utils::mcp_harness::ScriptedSkill;
+    use querymt_agent_runtime::test_utils::mcp_harness::ScriptedSkill;
 
     let harness = McpHarness::start(HarnessOptions {
         skills: Some(vec![ScriptedSkill::new("a", "A")]),
@@ -147,12 +149,13 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     .await;
     let agent =
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
-    let (plugins, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+    let (plugins, dir) =
+        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
     let plugins = Arc::new(plugins);
 
     let plan = DotagentsSubAgentPlan {
         id: "writer".into(),
-        info: crate::test_utils::delegation::agent_info("writer"),
+        info: crate::test_utils::agent_info("writer"),
         system_prompt: String::new(),
         model: None,
         tools: None,
@@ -165,7 +168,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     let ctx = MemberContext::new(
         DelegateBuildParams {
             plugin_registry: plugins.clone(),
-            snapshot_policy: crate::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },
@@ -188,9 +191,9 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
         ))
         .unwrap();
     let root_config = agent.config.as_ref().clone();
-    let root = crate::agent::LocalAgentHandle::from_config_with(
+    let root = querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
         Arc::new(root_config),
-        vec![crate::delegation::members::members_factory(roster)],
+        vec![crate::members::members_factory(roster)],
     );
     ProtocolTargetFixture {
         agent,
@@ -205,7 +208,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
 /// user.
 #[tokio::test]
 async fn protocol_target_skill_approval_reaches_the_user() {
-    use crate::elicitation::{ElicitationAction, ElicitationResponse};
+    use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
 
     let fx = protocol_target_fixture().await;
     let config = fx.target.config.clone();
@@ -235,7 +238,7 @@ async fn protocol_target_skill_approval_reaches_the_user() {
             assert!(schema.contains(label), "missing `{label}` in {schema}");
         }
         // The user's answer, given through the root, reaches the target.
-        let resolution = crate::elicitation::resolve_elicitation_from_connection(
+        let resolution = querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
             &fx.root,
             Some(&exec.session_id),
             &id,
@@ -249,7 +252,7 @@ async fn protocol_target_skill_approval_reaches_the_user() {
         .expect("answer accepted");
         assert_eq!(
             resolution,
-            crate::elicitation::ElicitationResolution::Resolved
+            querymt_agent_runtime::elicitation::ElicitationResolution::Resolved
         );
     };
     let (result, ()) = tokio::join!(run, answer);
@@ -269,11 +272,11 @@ async fn protocol_target_skill_approval_reaches_the_user() {
 /// reaches the user.
 #[tokio::test]
 async fn protocol_target_tool_permission_request_reaches_the_user() {
-    use crate::elicitation::ElicitationResponse;
+    use querymt_agent_runtime::elicitation::ElicitationResponse;
 
     let fx = protocol_target_fixture().await;
     let mut config = fx.target.config.as_ref().clone();
-    config.permissions = crate::config::Permissions::new()
+    config.permissions = querymt_agent_runtime::config::Permissions::new()
         .always_ask(["read_tool".parse().unwrap()])
         .timeout(Duration::from_secs(10));
     let dir = tempfile::tempdir().unwrap();
@@ -304,7 +307,7 @@ async fn protocol_target_tool_permission_request_reaches_the_user() {
                 break permission_id.clone();
             }
         };
-        let resolution = crate::elicitation::resolve_elicitation_from_connection(
+        let resolution = querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
             &fx.root,
             Some(&exec.session_id),
             &id,
@@ -315,7 +318,7 @@ async fn protocol_target_tool_permission_request_reaches_the_user() {
         .expect("answer accepted");
         assert_eq!(
             resolution,
-            crate::elicitation::ElicitationResolution::Resolved
+            querymt_agent_runtime::elicitation::ElicitationResolution::Resolved
         );
         id
     };

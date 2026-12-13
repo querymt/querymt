@@ -1,37 +1,37 @@
-use crate::agent::delegation_loop_fixtures::{
+use crate::DelegationOrchestrator;
+use crate::delegation_loop_fixtures::{
     delegate_of, managed_verification_cancel_scenario, orchestrator_for, orchestrator_with,
 };
-use crate::agent::execution::CycleOutcome;
-use crate::delegation::DelegationOrchestrator;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::model::MessagePart;
+use querymt_agent_runtime::agent::execution::CycleOutcome;
 
-use crate::session::domain::{Delegation, DelegationStatus};
-use crate::test_utils::delegation::{
-    DELEGATE_CONTEXT_WINDOW_TOKENS, DelegateBehavior, TestHarness,
-};
-use crate::test_utils::{
-    MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory,
-    mock_querymt_tool_call,
-};
+use crate::test_utils::{DELEGATE_CONTEXT_WINDOW_TOKENS, DelegateBehavior, TestHarness};
 use kameo::actor::Spawn;
 use mockall::Sequence;
 use querymt::LLMParams;
 use querymt::chat::FinishReason;
 use querymt::chat::ReasoningEffort;
+use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus};
+use querymt_agent_runtime::test_utils::{
+    MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory,
+    mock_querymt_tool_call,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, Notify};
 
-// Mock implementations moved to crate::test_utils::mocks
+// Mock implementations moved to querymt_agent_runtime::test_utils::mocks
 
 #[tokio::test(flavor = "current_thread")]
 async fn genai_delegation_concurrent_parent_prompts_reach_child_agents_without_persisting_context()
 {
-    use crate::acp::protocol::{ContentBlock, LoadSessionRequest, PromptRequest, TextContent};
-    use crate::send_agent::SendAgent as _;
     use opentelemetry::Value;
+    use querymt_agent_runtime::acp::protocol::{
+        ContentBlock, LoadSessionRequest, PromptRequest, TextContent,
+    };
+    use querymt_agent_runtime::send_agent::SendAgent as _;
     use querymt_agent_services::tools::trace_support::genai_trace::{
         assert_private, attr, capture_local_tasks,
     };
@@ -57,14 +57,14 @@ async fn genai_delegation_concurrent_parent_prompts_reach_child_agents_without_p
                 tools: Vec::new().into_boxed_slice(),
             }));
             let (registry, _summary_dir) =
-                crate::test_utils::helpers::mock_plugin_registry(factory).unwrap();
-            let provider = crate::session::provider::SessionProvider::new(
+                querymt_agent_runtime::test_utils::helpers::mock_plugin_registry(factory).unwrap();
+            let provider = querymt_agent_runtime::session::provider::SessionProvider::new(
                 Arc::new(registry),
                 harness.config.provider.history_store(),
                 LLMParams::new().provider("mock").model("summary-model"),
             );
-            let summarizer = crate::delegation::DelegationSummarizer::from_config(
-                &crate::config::DelegationSummaryConfig {
+            let summarizer = crate::DelegationSummarizer::from_config(
+                &querymt_agent_runtime::config::DelegationSummaryConfig {
                     provider: "mock".into(),
                     model: "summary-model".into(),
                     min_history_tokens: 0,
@@ -80,7 +80,8 @@ async fn genai_delegation_concurrent_parent_prompts_reach_child_agents_without_p
             );
             harness.orchestrator_handle =
                 Some(orchestrator.start_listening(config.event_sink.fanout()));
-            let handle = crate::agent::LocalAgentHandle::from_config(harness.config.clone());
+            let handle =
+                querymt_agent_runtime::agent::LocalAgentHandle::from_config(harness.config.clone());
             let parent_id = harness.env.session_id.clone();
             handle
                 .load_session(LoadSessionRequest::new(
@@ -522,34 +523,36 @@ async fn genai_delegation_absent_remote_and_replayed_events_do_not_inherit_consu
     }
 }
 
-// Helper functions moved to crate::test_utils::helpers
+// Helper functions moved to querymt_agent_runtime::test_utils::helpers
 
 #[tokio::test]
 async fn delegate_session_inherits_parent_connection_bridge() {
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
-    let bridge_handle = crate::agent::LocalAgentHandle::from_config_with(
+    let bridge_handle = querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
         harness.config.clone(),
-        vec![crate::delegation::members::members_factory(
-            crate::delegation::members::roster_of(&harness.delegator).expect("roster"),
+        vec![crate::members::members_factory(
+            crate::members::roster_of(&harness.delegator).expect("roster"),
         )],
     );
-    let parent_runtime = crate::agent::core::SessionRuntime::new(
+    let parent_runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
         None,
         HashMap::new(),
-        crate::agent::core::McpToolState::empty(),
+        querymt_agent_runtime::agent::core::McpToolState::empty(),
     );
-    let parent_actor = crate::agent::SessionActor::new(
+    let parent_actor = querymt_agent_runtime::agent::SessionActor::new(
         harness.config.clone(),
         harness.env.session_id.clone(),
         parent_runtime,
     );
-    let parent_actor = crate::agent::SessionActor::spawn(parent_actor);
+    let parent_actor = querymt_agent_runtime::agent::SessionActor::spawn(parent_actor);
     bridge_handle.registry.lock().await.insert(
         harness.env.session_id.clone(),
-        crate::agent::local_endpoint::test_endpoint(parent_actor),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(parent_actor),
     );
     let (bridge_tx, _bridge_rx) = tokio::sync::mpsc::channel(4);
-    let bridge = crate::acp::client_bridge::ClientBridgeSender::for_connection(bridge_tx, "conn");
+    let bridge = querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::for_connection(
+        bridge_tx, "conn",
+    );
     bridge_handle
         .set_session_bridge(&harness.env.session_id, bridge)
         .await
@@ -585,7 +588,7 @@ async fn delegate_session_inherits_parent_connection_bridge() {
 
     target.registry.lock().await.remove(&child_session_id);
     child
-        .tell(crate::agent::messages::Shutdown)
+        .tell(querymt_agent_runtime::agent::messages::Shutdown)
         .await
         .expect("stop child actor");
     child.wait_for_shutdown().await;
@@ -610,25 +613,30 @@ async fn delegate_session_inherits_parent_connection_bridge() {
 #[tokio::test]
 async fn delegate_setup_failure_removes_inherited_bridge_route() {
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
-    let bridge_handle = crate::agent::LocalAgentHandle::from_config(harness.config.clone());
-    let parent_actor = crate::agent::SessionActor::spawn(crate::agent::SessionActor::new(
-        harness.config.clone(),
-        harness.env.session_id.clone(),
-        crate::agent::core::SessionRuntime::new(
-            None,
-            HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
+    let bridge_handle =
+        querymt_agent_runtime::agent::LocalAgentHandle::from_config(harness.config.clone());
+    let parent_actor = querymt_agent_runtime::agent::SessionActor::spawn(
+        querymt_agent_runtime::agent::SessionActor::new(
+            harness.config.clone(),
+            harness.env.session_id.clone(),
+            querymt_agent_runtime::agent::core::SessionRuntime::new(
+                None,
+                HashMap::new(),
+                querymt_agent_runtime::agent::core::McpToolState::empty(),
+            ),
         ),
-    ));
+    );
     bridge_handle.registry.lock().await.insert(
         harness.env.session_id.clone(),
-        crate::agent::local_endpoint::test_endpoint(parent_actor),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(parent_actor),
     );
     let (bridge_tx, _bridge_rx) = tokio::sync::mpsc::channel(4);
     bridge_handle
         .set_session_bridge(
             &harness.env.session_id,
-            crate::acp::client_bridge::ClientBridgeSender::for_connection(bridge_tx, "conn"),
+            querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::for_connection(
+                bridge_tx, "conn",
+            ),
         )
         .await
         .expect("set parent bridge");
@@ -639,7 +647,7 @@ async fn delegate_setup_failure_removes_inherited_bridge_route() {
         .set_delegate_assignment(
             &harness.env.session_id,
             "agent",
-            Some(crate::delegation::DelegateModelOverride {
+            Some(crate::DelegateModelOverride {
                 model_id: "missing/override-model".into(),
                 node_id: None,
             }),
@@ -748,7 +756,7 @@ async fn missing_target_fails_and_unblocks_parent() {
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
     harness.stop_harness_orchestrator();
     let config = harness.config.clone();
-    let (empty_roster, empty_dir) = crate::delegation::roster::test_roster().await;
+    let (empty_roster, empty_dir) = crate::roster::test_roster().await;
     std::mem::forget(empty_dir);
     let missing_target = Arc::new(DelegationOrchestrator::new(
         &harness.delegator,
@@ -784,9 +792,9 @@ async fn missing_target_fails_and_unblocks_parent() {
 
 mod watchdog {
     use super::*;
-    use crate::delegation::handoff_tests::{Terminal, request, wait_terminal};
-    use crate::test_utils::delegation::HarnessMember;
-    use crate::worktree::DelegationIsolation;
+    use crate::handoff_tests::{Terminal, request, wait_terminal};
+    use crate::test_utils::HarnessMember;
+    use querymt_agent_runtime::worktree::DelegationIsolation;
     use std::time::Duration;
 
     const LIMIT: Duration = Duration::from_millis(300);
@@ -825,8 +833,8 @@ mod watchdog {
         }
     }
 
-    fn settings(max_parallel: usize) -> crate::config::DelegationSettings {
-        crate::config::DelegationSettings {
+    fn settings(max_parallel: usize) -> querymt_agent_runtime::config::DelegationSettings {
+        querymt_agent_runtime::config::DelegationSettings {
             max_parallel: std::num::NonZeroUsize::new(max_parallel).unwrap(),
             ..Default::default()
         }
@@ -884,7 +892,7 @@ mod watchdog {
 
     /// The `reason` of the durable `delegation_cancelled` event, if the event exists.
     async fn cancelled_reason_in(
-        config: &crate::agent::agent_config::AgentConfig,
+        config: &querymt_agent_runtime::agent::agent_config::AgentConfig,
         session_id: &str,
         delegation_id: &str,
     ) -> Option<Option<String>> {
@@ -1044,7 +1052,7 @@ mod watchdog {
             .create_session(
                 None,
                 None,
-                &crate::session::store::SessionExecutionConfig::default(),
+                &querymt_agent_runtime::session::store::SessionExecutionConfig::default(),
             )
             .await
             .expect("second session")
@@ -1066,7 +1074,7 @@ mod watchdog {
     fn is_stage(
         event: &querymt_agent_core::events::EventEnvelope,
         delegation_id: &str,
-        stage: crate::control::delegation_notifications::DelegationStage,
+        stage: querymt_agent_runtime::control::delegation_notifications::DelegationStage,
     ) -> bool {
         matches!(
             event.kind(),
@@ -1083,7 +1091,7 @@ mod watchdog {
         >,
         delegation_id: &str,
     ) {
-        use crate::control::delegation_notifications::DelegationStage;
+        use querymt_agent_runtime::control::delegation_notifications::DelegationStage;
         tokio::time::timeout(UPPER_BOUND, async {
             while !is_stage(
                 &events.recv().await.expect("event stream"),
@@ -1104,7 +1112,7 @@ mod watchdog {
         waiting: &str,
         running: &str,
     ) {
-        use crate::control::delegation_notifications::DelegationStage;
+        use querymt_agent_runtime::control::delegation_notifications::DelegationStage;
         tokio::time::timeout(UPPER_BOUND, async {
             loop {
                 let event = events.recv().await.expect("event stream");
@@ -1305,14 +1313,14 @@ mod watchdog {
     /// A parent whose single delegation (`agent`) sits at its gate; returns once
     /// the child is created.
     async fn parent_run_with_gated_child(
-        wait_policy: crate::config::DelegationWaitPolicy,
+        wait_policy: querymt_agent_runtime::config::DelegationWaitPolicy,
         limit: Duration,
     ) -> (TestHarness, Gate) {
         let gate = Gate::new();
         let h = TestHarness::new_with_watchdog(
             vec![gate.member("agent")],
             false,
-            crate::config::DelegationSettings {
+            querymt_agent_runtime::config::DelegationSettings {
                 wait_policy,
                 ..settings(5)
             },
@@ -1336,8 +1344,11 @@ mod watchdog {
 
     #[tokio::test]
     async fn reason_names_the_limit_and_last_event() {
-        let (mut h, gate) =
-            parent_run_with_gated_child(crate::config::DelegationWaitPolicy::All, LIMIT).await;
+        let (mut h, gate) = parent_run_with_gated_child(
+            querymt_agent_runtime::config::DelegationWaitPolicy::All,
+            LIMIT,
+        )
+        .await;
         let config = h.config.clone();
         let store = config.provider.history_store();
         let parent = h.env.session_id.clone();
@@ -1388,8 +1399,11 @@ mod watchdog {
 
     #[tokio::test]
     async fn stalled_delegate_under_wait_policy_any() {
-        let (mut h, gate) =
-            parent_run_with_gated_child(crate::config::DelegationWaitPolicy::Any, LIMIT).await;
+        let (mut h, gate) = parent_run_with_gated_child(
+            querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+            LIMIT,
+        )
+        .await;
         let config = h.config.clone();
         let store = config.provider.history_store();
         let parent = h.env.session_id.clone();
@@ -1418,8 +1432,11 @@ mod watchdog {
     async fn watchdog_adds_nothing_to_model_context() {
         // Ten times the limit, in sub-second units.
         let limit = Duration::from_millis(60);
-        let (mut h, gate) =
-            parent_run_with_gated_child(crate::config::DelegationWaitPolicy::Any, limit).await;
+        let (mut h, gate) = parent_run_with_gated_child(
+            querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+            limit,
+        )
+        .await;
         let config = h.config.clone();
         let store = config.provider.history_store();
         let parent = h.env.session_id.clone();
@@ -1524,7 +1541,7 @@ async fn test_delegate_reasoning_override_wins_over_parent() {
             &harness.env.session_id,
             "agent",
             None,
-            Some(Some(crate::delegation::DelegateReasoningEffort::Medium)),
+            Some(Some(crate::DelegateReasoningEffort::Medium)),
             Some(0),
         )
         .await
@@ -1556,7 +1573,7 @@ async fn test_delegate_explicit_auto_reasoning_overrides_parent() {
             &harness.env.session_id,
             "agent",
             None,
-            Some(Some(crate::delegation::DelegateReasoningEffort::Auto)),
+            Some(Some(crate::DelegateReasoningEffort::Auto)),
             Some(0),
         )
         .await
@@ -1587,7 +1604,7 @@ async fn test_delegate_model_override_applies_before_prompt() {
         .set_delegate_assignment(
             &harness.env.session_id,
             "agent",
-            Some(crate::delegation::DelegateModelOverride {
+            Some(crate::DelegateModelOverride {
                 model_id: "mock/override-model".into(),
                 node_id: None,
             }),
@@ -1779,7 +1796,7 @@ async fn test_delegation_failure_recovery() {
     store
         .patch_session_lifecycle(
             &child_session_id,
-            &crate::session::lifecycle::SessionLifecyclePatch {
+            &querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
             },
@@ -1791,7 +1808,9 @@ async fn test_delegation_failure_recovery() {
             .claim_delegation(&failed_delegation.public_id)
             .await
             .expect("replay claim"),
-        crate::session::domain::DelegationClaim::InvalidState(DelegationStatus::Failed)
+        querymt_agent_runtime::session::domain::DelegationClaim::InvalidState(
+            DelegationStatus::Failed
+        )
     );
     assert!(
         !harness.session_lifecycle(&child_session_id).await.resolved,
@@ -1873,7 +1892,7 @@ async fn test_delegation_completion_message_format_and_replay_safety() {
     store
         .patch_session_lifecycle(
             &child_session_id,
-            &crate::session::lifecycle::SessionLifecyclePatch {
+            &querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
             },
@@ -1982,8 +2001,8 @@ async fn watchdog_cancellation_resolves_child_and_preserves_reopen() {
             None,
         )],
         false,
-        crate::config::DelegationSettings {
-            wait_policy: crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationSettings {
+            wait_policy: querymt_agent_runtime::config::DelegationWaitPolicy::All,
             ..Default::default()
         },
         Some(std::time::Duration::from_millis(300)),
@@ -2010,7 +2029,7 @@ async fn watchdog_cancellation_resolves_child_and_preserves_reopen() {
     let lifecycle = store
         .patch_session_lifecycle(
             &child_session_id,
-            &crate::session::lifecycle::SessionLifecyclePatch {
+            &querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
             },
@@ -2067,7 +2086,7 @@ async fn watchdog_cancellation_resolves_child_and_preserves_reopen() {
     store
         .patch_session_lifecycle(
             &child_session_id,
-            &crate::session::lifecycle::SessionLifecyclePatch {
+            &querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
             },
@@ -2200,9 +2219,9 @@ async fn cancelled_delegation_resolves_child_after_terminal_claim() {
 
 #[tokio::test]
 async fn client_cancels_a_running_child() {
-    use crate::acp::protocol::MaybeUndefined;
-    use crate::acp::protocol::{CancelNotification, StateUpdate};
-    use crate::send_agent::SendAgent as _;
+    use querymt_agent_runtime::acp::protocol::MaybeUndefined;
+    use querymt_agent_runtime::acp::protocol::{CancelNotification, StateUpdate};
+    use querymt_agent_runtime::send_agent::SendAgent as _;
 
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -2246,7 +2265,9 @@ async fn client_cancels_a_running_child() {
         .event_sink
         .live_delegation_activity(&parent_session_id)
         .into_iter()
-        .find_map(|snapshot| crate::acp::shared::subagent_update_from_snapshot(&snapshot))
+        .find_map(|snapshot| {
+            querymt_agent_runtime::acp::shared::subagent_update_from_snapshot(&snapshot)
+        })
         .expect("running child is announced");
     assert!(matches!(
         running.state,
@@ -2255,7 +2276,7 @@ async fn client_cancels_a_running_child() {
     assert!(matches!(running.capabilities, MaybeUndefined::Value(_)));
 
     // The client cancels the child session, not the parent.
-    let client_handle = crate::agent::LocalAgentHandle::from_config(config.clone());
+    let client_handle = querymt_agent_runtime::agent::LocalAgentHandle::from_config(config.clone());
     client_handle
         .cancel(CancelNotification::new(child_session_id.clone()))
         .await
@@ -2303,11 +2324,13 @@ async fn client_cancels_a_running_child() {
     // What a client that advertised `subagents` receives: the child ends
     // `idle` without the cancel capability, and the delegate tool call, which
     // ended `completed` when the delegation was accepted, ends `failed`.
-    let mut translator = crate::acp::shared::AcpLiveEventTranslator::new();
-    translator.set_capabilities(crate::acp::shared::AcpSessionUpdateCapabilities {
-        subagents: true,
-        ..Default::default()
-    });
+    let mut translator = querymt_agent_runtime::acp::shared::AcpLiveEventTranslator::new();
+    translator.set_capabilities(
+        querymt_agent_runtime::acp::shared::AcpSessionUpdateCapabilities {
+            subagents: true,
+            ..Default::default()
+        },
+    );
     let mut received = Vec::new();
     for event in &events {
         for (session_id, update) in translator
@@ -2354,7 +2377,9 @@ async fn client_cancels_a_running_child() {
         .fanout()
         .delegation_snapshots(std::slice::from_ref(&parent_session_id))
         .into_iter()
-        .find_map(|snapshot| crate::acp::shared::subagent_update_from_snapshot(&snapshot))
+        .find_map(|snapshot| {
+            querymt_agent_runtime::acp::shared::subagent_update_from_snapshot(&snapshot)
+        })
         .expect("child is still reported");
     assert!(matches!(
         idle.state,
@@ -2413,9 +2438,11 @@ async fn a_run_cut_off_after_its_grace_period_is_still_reported_cancelled() {
         })
         .await
         .unwrap();
-    let mut verification_tools = crate::tools::ToolRegistry::new();
-    verification_tools.add(Arc::new(crate::tools::builtins::ShellTool::new()));
-    let settings = crate::config::DelegationSettings {
+    let mut verification_tools = querymt_agent_runtime::tools::ToolRegistry::new();
+    verification_tools.add(Arc::new(
+        querymt_agent_runtime::tools::builtins::ShellTool::new(),
+    ));
+    let settings = querymt_agent_runtime::config::DelegationSettings {
         verification: true,
         cancel_grace_secs: 1,
         ..Default::default()
@@ -2548,7 +2575,7 @@ async fn verification_failure_resolves_terminal_delegate_child() {
         })
         .await
         .expect("create verification delegation");
-    let settings = crate::config::DelegationSettings {
+    let settings = querymt_agent_runtime::config::DelegationSettings {
         verification: true,
         ..Default::default()
     };

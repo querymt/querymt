@@ -5,17 +5,19 @@
 
 use super::handoff_tests::{Terminal, delegate, request, wait_terminal};
 use super::{DelegationOrchestrator, DelegationSummarizer};
-use crate::session::domain::DelegationStatus;
-use crate::session::store::SessionStore as _;
-use crate::test_utils::delegation::{DelegateBehavior, TestHarness};
-use crate::test_utils::mocks::{MockChatResponse, MockLlmProvider, SharedLlmProvider};
-use crate::test_utils::{TestProviderFactory, helpers::mock_plugin_registry};
-use crate::worktree::DelegationIsolation;
+use crate::test_utils::{DelegateBehavior, TestHarness};
 use opentelemetry::Value;
 use opentelemetry::trace::SpanId;
 use opentelemetry_sdk::trace::SpanData;
 use querymt::LLMParams;
 use querymt::chat::FinishReason;
+use querymt_agent_runtime::session::domain::DelegationStatus;
+use querymt_agent_runtime::session::store::SessionStore as _;
+use querymt_agent_runtime::test_utils::mocks::{
+    MockChatResponse, MockLlmProvider, SharedLlmProvider,
+};
+use querymt_agent_runtime::test_utils::{TestProviderFactory, helpers::mock_plugin_registry};
+use querymt_agent_runtime::worktree::DelegationIsolation;
 use querymt_agent_services::tools::trace_support::genai_trace::{attr, capture_local_tasks};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -165,14 +167,14 @@ async fn queued_delegation_shows_its_wait() {
         .await;
         // One slot: the second delegation queues behind the first.
         h.stop_harness_orchestrator();
-        let settings = crate::config::DelegationSettings {
+        let settings = querymt_agent_runtime::config::DelegationSettings {
             max_parallel: std::num::NonZeroUsize::new(1).unwrap(),
             ..Default::default()
         };
         let orchestrator = Arc::new(
             DelegationOrchestrator::new(
                 &h.delegator,
-                crate::delegation::members::roster_of(&h.delegator).expect("roster"),
+                crate::members::roster_of(&h.delegator).expect("roster"),
                 &settings,
                 None,
             )
@@ -285,13 +287,13 @@ async fn summarize_span_records_rejected_outcome() {
             tools: Vec::new().into_boxed_slice(),
         }));
         let (registry, _dir) = mock_plugin_registry(factory).unwrap();
-        let provider = crate::session::provider::SessionProvider::new(
+        let provider = querymt_agent_runtime::session::provider::SessionProvider::new(
             Arc::new(registry),
             h.config.provider.history_store(),
             LLMParams::new().provider("mock").model("summary-model"),
         );
         let summarizer = DelegationSummarizer::from_config(
-            &crate::config::DelegationSummaryConfig {
+            &querymt_agent_runtime::config::DelegationSummaryConfig {
                 provider: "mock".into(),
                 model: "summary-model".into(),
                 min_history_tokens: 0,
@@ -306,7 +308,7 @@ async fn summarize_span_records_rejected_outcome() {
         let orchestrator = Arc::new(
             DelegationOrchestrator::new(
                 &h.delegator,
-                crate::delegation::members::roster_of(&h.delegator).expect("roster"),
+                crate::members::roster_of(&h.delegator).expect("roster"),
                 &Default::default(),
                 None,
             )

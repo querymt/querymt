@@ -41,9 +41,7 @@ pub mod tools {
 
     pub mod builtins {
         #[allow(unused_imports)]
-        pub use crate::agent::builtin_tools::{
-            all_builtin_tools, builtin_tool_names,
-        };
+        pub use crate::agent::builtin_tools::{all_builtin_tools, builtin_tool_names};
         pub use querymt_agent_services::tools::builtins::*;
     }
 }

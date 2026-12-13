@@ -68,7 +68,7 @@ fn open_tool_span(config: &AgentConfig, call: &MiddlewareToolCall, env: &TurnEnv
 /// [`prepare_tool_call`] and [`execute_prepared_tool_call`]); this convenience
 /// composes the two for tests.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) async fn execute_tool_call(
+pub async fn execute_tool_call(
     config: &AgentConfig,
     call: &MiddlewareToolCall,
     env: &TurnEnv,

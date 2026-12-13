@@ -4,14 +4,14 @@ use super::member::{
     DelegateBuildParams, MemberBuildSpec, MemberContext, available_local_tool_names,
     build_local_member,
 };
-use crate::agent::LocalAgentHandle;
-use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::config::{Config, ConfigSource, SingleAgentConfig, load_config};
-use crate::session::sqlite_storage::SqliteStorage;
-use crate::template::TemplateVars;
-use crate::test_utils::warn_capture::WarnEvents;
-use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestProviderFactory};
 use querymt::LLMParams;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_runtime::config::{Config, ConfigSource, SingleAgentConfig, load_config};
+use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+use querymt_agent_runtime::template::TemplateVars;
+use querymt_agent_runtime::test_utils::warn_capture::WarnEvents;
+use querymt_agent_runtime::test_utils::{MockLlmProvider, SharedLlmProvider, TestProviderFactory};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -52,7 +52,8 @@ async fn fixture() -> Fixture {
         MockLlmProvider::new(),
         vec![],
     )));
-    let (registry, dir) = crate::test_utils::mock_plugin_registry(factory).expect("registry");
+    let (registry, dir) =
+        querymt_agent_runtime::test_utils::mock_plugin_registry(factory).expect("registry");
     Fixture {
         registry: Arc::new(registry),
         storage: Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap()),

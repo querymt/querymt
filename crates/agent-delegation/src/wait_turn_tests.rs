@@ -13,22 +13,22 @@ use querymt::chat::Tool;
 use tempfile::TempDir;
 use tokio::sync::{Mutex, oneshot};
 
-use crate::acp::protocol::ContentBlock;
-use crate::agent::agent_config::AgentConfig;
-use crate::agent::core::ToolPolicy;
-use crate::agent::execution::CycleOutcome;
-use crate::agent::execution::turn::{Turn, TurnEnv};
-use crate::session::backend::StorageBackend;
-use crate::session::provider::SessionHandle;
-use crate::session::runtime::RuntimeContext;
-use crate::session::store::SessionStore;
-use crate::test_utils::{
+use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::acp::protocol::ContentBlock;
+use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::core::ToolPolicy;
+use querymt_agent_runtime::agent::execution::CycleOutcome;
+use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
+use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_runtime::session::provider::SessionHandle;
+use querymt_agent_runtime::session::runtime::RuntimeContext;
+use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_runtime::test_utils::{
     MockChatResponse, MockLlmProvider, MockSessionStore, SharedLlmProvider, TestProviderFactory,
     mock_llm_config, mock_plugin_registry, mock_querymt_tool_call, mock_session,
 };
-use querymt_agent_core::events::AgentEventKind;
 
-// Mock implementations moved to crate::test_utils::mocks
+// Mock implementations moved to querymt_agent_runtime::test_utils::mocks
 
 struct TestHarness {
     config: Arc<AgentConfig>,
@@ -128,7 +128,7 @@ impl TestHarness {
                 if fail_for_mock.load(Ordering::SeqCst)
                     && message.role == querymt::chat::ChatRole::Assistant
                 {
-                    return Err(crate::session::error::SessionError::Other(
+                    return Err(querymt_agent_runtime::session::error::SessionError::Other(
                         "disk full".into(),
                     ));
                 }
@@ -177,7 +177,7 @@ impl TestHarness {
             .times(0..);
 
         let store: Arc<dyn SessionStore> = Arc::new(store);
-        let provider_context = crate::session::provider::SessionProvider::new(
+        let provider_context = querymt_agent_runtime::session::provider::SessionProvider::new(
             registry,
             store.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
@@ -197,41 +197,47 @@ impl TestHarness {
             .expect("load context");
 
         let event_journal_storage = Arc::new(
-            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                .await
-                .expect("create event journal storage"),
+            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                ":memory:".into(),
+            )
+            .await
+            .expect("create event journal storage"),
         );
 
-        let mut builder = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-            event_journal_storage.clone(),
-            provider_context,
-            event_journal_storage.event_journal(),
-        )
-        .with_tool_policy(ToolPolicy::ProviderOnly);
+        let mut builder =
+            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+                event_journal_storage.clone(),
+                provider_context,
+                event_journal_storage.event_journal(),
+            )
+            .with_tool_policy(ToolPolicy::ProviderOnly);
         // The turn asks the `delegate` tool what a finished call sets off, so
         // the harness registers it (its calls still run on the mock provider).
-        let (roster, _roster_dir) = crate::delegation::roster::test_roster().await;
-        let waiter = Arc::new(crate::delegation::wait::DelegationWaiter::new(
+        let (roster, _roster_dir) = crate::roster::test_roster().await;
+        let waiter = Arc::new(crate::wait::DelegationWaiter::new(
             event_journal_storage.event_journal(),
             builder.event_fanout(),
             Default::default(),
         ));
         builder
             .tool_registry_mut()
-            .add(Arc::new(crate::agent::builtin_tools::DelegateTool::new(
-                roster, waiter,
-            )));
+            .add(Arc::new(crate::delegate::DelegateTool::new(roster, waiter)));
         let config = Arc::new(builder.build());
 
         // Create a SessionRuntime for the execution context
-        let session_runtime = crate::agent::core::SessionRuntime::new(
+        let session_runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
             None,
             HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
+            querymt_agent_runtime::agent::core::McpToolState::empty(),
         );
 
-        let (mut env, turn) =
-            crate::test_utils::turn_parts(&config, context, session_runtime, runtime_context).await;
+        let (mut env, turn) = querymt_agent_runtime::test_utils::turn_parts(
+            &config,
+            context,
+            session_runtime,
+            runtime_context,
+        )
+        .await;
         env.tool_config.policy = ToolPolicy::ProviderOnly;
 
         Self {
@@ -267,16 +273,19 @@ impl TestHarness {
         self.run_result().await.expect("state machine")
     }
 
-    async fn run_result(&mut self) -> Result<CycleOutcome, crate::agent::execution::TurnError> {
+    async fn run_result(
+        &mut self,
+    ) -> Result<CycleOutcome, querymt_agent_runtime::agent::execution::TurnError> {
         self.refresh_env().await;
-        self.turn.history = crate::agent::execution::turn::History::load(&self.env.session_handle)
-            .await
-            .expect("history loads");
-        crate::agent::execution::run_turn(
+        self.turn.history =
+            querymt_agent_runtime::agent::execution::turn::History::load(&self.env.session_handle)
+                .await
+                .expect("history loads");
+        querymt_agent_runtime::agent::execution::run_turn(
             &self.config,
             &self.env,
             &mut self.turn,
-            crate::agent::core::AgentMode::Build,
+            querymt_agent_runtime::agent::core::AgentMode::Build,
         )
         .await
     }
@@ -353,9 +362,11 @@ async fn test_waiting_for_event_delegation() {
 async fn a_run_ending_after_a_steer_waits_for_its_suspended_delegation() {
     let (delegation_tx, delegation_rx) = oneshot::channel();
     let mut harness = TestHarness::new(vec![], Some(delegation_tx)).await;
-    let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
-        querymt_agent_core::model::TurnId::new(),
-    ));
+    let inbox = Arc::new(
+        querymt_agent_runtime::agent::turn_control::SteeringInbox::new(
+            querymt_agent_core::model::TurnId::new(),
+        ),
+    );
     harness.env.steering = Some(inbox.clone());
     let tool_call = mock_querymt_tool_call(
         "call-1",
@@ -424,9 +435,9 @@ async fn a_run_ending_after_a_steer_waits_for_its_suspended_delegation() {
             .push(
                 "steer-1".to_string(),
                 None,
-                vec![ContentBlock::Text(crate::acp::protocol::TextContent::new(
-                    "how is it going?",
-                ))],
+                vec![ContentBlock::Text(
+                    querymt_agent_runtime::acp::protocol::TextContent::new("how is it going?"),
+                )],
             )
             .await
             .expect("steering is queued");

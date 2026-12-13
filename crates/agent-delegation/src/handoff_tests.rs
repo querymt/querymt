@@ -3,14 +3,14 @@
 //! repository and a real managed-workspace service; the "coder" edits are
 //! written into the worktree by the test, between delegations.
 
-use crate::agent::session_mcp::{
+use crate::test_utils::{DelegateBehavior, HarnessMember, TestHarness};
+use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::agent::session_mcp::{
     SessionMcpAttachment, SessionMcpAttachmentContext, SessionMcpAttachmentSource,
 };
-use crate::session::backend::StorageBackend;
-use crate::session::domain::{Delegation, DelegationStatus, ForkOrigin};
-use crate::test_utils::delegation::{DelegateBehavior, HarnessMember, TestHarness};
-use crate::worktree::{DelegationIsolation, WorkspaceLifecycle, WorkspaceRecord};
-use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus, ForkOrigin};
+use querymt_agent_runtime::worktree::{DelegationIsolation, WorkspaceLifecycle, WorkspaceRecord};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -53,8 +53,11 @@ impl SessionMcpAttachmentSource for FailingAttachments {
     async fn attachments(
         &self,
         _context: &SessionMcpAttachmentContext,
-    ) -> Result<Vec<SessionMcpAttachment>, crate::acp::protocol::Error> {
-        Err(crate::acp::protocol::Error::internal_error().data("injected actor start failure"))
+    ) -> Result<Vec<SessionMcpAttachment>, querymt_agent_runtime::acp::protocol::Error> {
+        Err(
+            querymt_agent_runtime::acp::protocol::Error::internal_error()
+                .data("injected actor start failure"),
+        )
     }
 }
 
@@ -153,7 +156,7 @@ async fn delegate_as(
     (delegation, terminal)
 }
 
-fn service(h: &TestHarness) -> Arc<crate::worktree::WorkspaceService> {
+fn service(h: &TestHarness) -> Arc<querymt_agent_runtime::worktree::WorkspaceService> {
     h.workspace
         .as_ref()
         .expect("workspace harness")
@@ -278,7 +281,7 @@ async fn reviewer_takes_over_a_coders_worktree() {
 
 /// The member (not the root) holds a delegate's actor in a config-file run.
 async fn member_holds(h: &TestHarness, member: &str, session_id: &str) -> bool {
-    let member = crate::delegation::members::roster_of(&h.delegator)
+    let member = crate::members::roster_of(&h.delegator)
         .expect("roster")
         .local_member(member)
         .expect("local member");
@@ -307,10 +310,10 @@ async fn handoff_unloads_an_idle_delegate_owner_in_a_config_runtime() {
         "the root's own registry does not hold it"
     );
 
-    let handed = crate::worktree::WorktreeOps::new(service(&h))
+    let handed = querymt_agent_runtime::worktree::WorktreeOps::new(service(&h))
         .handoff(
             &*h.delegator,
-            &crate::worktree::WorkspaceTarget::Workspace(w1.id.to_string()),
+            &querymt_agent_runtime::worktree::WorkspaceTarget::Workspace(w1.id.to_string()),
             Default::default(),
         )
         .await
@@ -561,7 +564,7 @@ async fn cancelling_an_unchanged_delegate_removes_its_worktree() {
 #[tokio::test]
 async fn cancellation_is_published_when_cleanup_outlasts_the_grace_period() {
     let entered = Arc::new(Notify::new());
-    let settings = crate::config::DelegationSettings {
+    let settings = querymt_agent_runtime::config::DelegationSettings {
         cancel_grace_secs: 1,
         ..Default::default()
     };
@@ -586,7 +589,7 @@ async fn cancellation_is_published_when_cleanup_outlasts_the_grace_period() {
     let w = workspace_of(&h, &d1.public_id).await;
     // Something else executing in the checkout keeps the removal waiting
     // (`owner_active`) past the grace period.
-    let activity = crate::worktree::gate::CheckoutActivityLease::acquire(
+    let activity = querymt_agent_runtime::worktree::gate::CheckoutActivityLease::acquire(
         service(&h).storage_root(),
         &w.checkout_path,
         false,
@@ -623,7 +626,7 @@ async fn store_compaction(
 ) {
     let store = h.config.provider.history_store();
     let (request, answer) =
-        crate::session::compaction::SessionCompaction::create_compaction_messages(
+        querymt_agent_runtime::session::compaction::SessionCompaction::create_compaction_messages(
             session, summary, 10,
         );
     store.add_message(session, request).await.unwrap();
@@ -1156,7 +1159,7 @@ async fn handoff_from_another_sessions_delegation() {
         .create_session(
             Some(h.workspace.as_ref().unwrap().repo.path().to_path_buf()),
             None,
-            &crate::session::store::SessionExecutionConfig::default(),
+            &querymt_agent_runtime::session::store::SessionExecutionConfig::default(),
         )
         .await
         .expect("second session")
@@ -1471,7 +1474,7 @@ async fn cancel_during_session_creation(
             let event = stages.recv().await.expect("event stream");
             if let AgentEventKind::DelegationStageChanged {
                 delegation_id: id,
-                stage: Some(crate::control::delegation_notifications::DelegationStage::CancelRequested),
+                stage: Some(querymt_agent_runtime::control::delegation_notifications::DelegationStage::CancelRequested),
                 ..
             } = event.kind()
                 && id == delegation_id
@@ -1485,8 +1488,8 @@ async fn cancel_during_session_creation(
     std::fs::write(release, "").expect("release the gate");
 }
 
-fn one_second_grace() -> crate::config::DelegationSettings {
-    crate::config::DelegationSettings {
+fn one_second_grace() -> querymt_agent_runtime::config::DelegationSettings {
+    querymt_agent_runtime::config::DelegationSettings {
         cancel_grace_secs: 1,
         ..Default::default()
     }
@@ -1563,7 +1566,7 @@ async fn a_handoff_cut_off_during_session_creation_leaves_a_usable_worktree() {
     assert_eq!(route.agent_id.as_deref(), Some("reviewer"));
     assert_eq!(
         route.provider_lock_digest.as_deref(),
-        Some(crate::test_utils::delegation::LOCKED_PROFILE_LOCK_DIGEST)
+        Some(crate::test_utils::LOCKED_PROFILE_LOCK_DIGEST)
     );
     assert!(
         reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
@@ -1706,8 +1709,8 @@ async fn a_fresh_delegation_cut_off_during_session_creation_is_cleaned_up() {
 fn finishing_gate(
     entered: &std::path::Path,
     release: &std::path::Path,
-) -> crate::extension::scripted_stage_tests::Stages {
-    crate::test_utils::delegation::FileGate::<
+) -> querymt_agent_runtime::extension::scripted_stage_tests::Stages {
+    crate::test_utils::FileGate::<
         querymt_agent_services::control::delegation_stages::PostDelegationRequest,
     >::stages(entered, release)
 }
@@ -1759,10 +1762,10 @@ async fn handoff_waits_for_a_finishing_delegation() {
     )
     .await;
     // So is `/worktree handoff`.
-    let err = crate::worktree::WorktreeOps::new(service(&h))
+    let err = querymt_agent_runtime::worktree::WorktreeOps::new(service(&h))
         .handoff(
             &*h.delegator,
-            &crate::worktree::WorkspaceTarget::Workspace(w.id.to_string()),
+            &querymt_agent_runtime::worktree::WorkspaceTarget::Workspace(w.id.to_string()),
             Default::default(),
         )
         .await
@@ -1897,10 +1900,8 @@ async fn accept_after_a_failed_coder() {
         Some(DelegationStatus::Failed)
     );
     write(&w, "late.txt", "C");
-    let published = crate::worktree::WorktreeOps::new(service(&h))
-        .publish(&crate::worktree::WorkspaceTarget::Workspace(
-            w.id.to_string(),
-        ))
+    let published = querymt_agent_runtime::worktree::WorktreeOps::new(service(&h))
+        .publish(&querymt_agent_runtime::worktree::WorkspaceTarget::Workspace(w.id.to_string()))
         .await
         .expect("publish without a delegation");
     let unowned = published.result.result_commit.expect("result commit");
@@ -1914,8 +1915,8 @@ async fn accept_after_a_failed_coder() {
 /// --remove` does.
 #[tokio::test]
 async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
-    use crate::tools::Tool as _;
     use querymt_agent_core::config::workspace::AfterAccept;
+    use querymt_agent_runtime::tools::Tool as _;
 
     let h = TestHarness::new_with_workspace_members(vec![
         member("coder", DelegateBehavior::AlwaysOk),
@@ -1952,14 +1953,14 @@ async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
     // The harness's service with `after_accept = "remove"`.
     let shared = service(&h);
     let removing = Arc::new(
-        crate::worktree::WorkspaceService::new(
+        querymt_agent_runtime::worktree::WorkspaceService::new(
             shared.ops().clone(),
             shared.registry().clone(),
             shared.storage_root(),
         )
         .with_after_accept(AfterAccept::Remove),
     );
-    let context = crate::tools::context_impl::AgentToolContext::new(
+    let context = querymt_agent_runtime::tools::context_impl::AgentToolContext::new(
         h.env.session_id.clone(),
         Some(repo.clone()),
         None,
@@ -1967,7 +1968,7 @@ async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
     .with_workspace_service(Some(removing))
     .with_owner_host(Some(h.delegator.clone()))
     .with_session_store(h.config.provider.history_store());
-    let outcome = crate::tools::builtins::AcceptDelegationResultTool::new()
+    let outcome = querymt_agent_runtime::tools::builtins::AcceptDelegationResultTool::new()
         .call(
             serde_json::json!({ "delegation_id": d1.public_id, "result_commit": r2 }),
             &context,
@@ -2018,16 +2019,16 @@ fn suggested_commit(text: &str, delegation_id: &str) -> String {
 /// Calls `accept_delegation_result` as the orchestrator's model does: the
 /// real tool, in the delegating session, with the store's statuses.
 async fn accept_via_tool(h: &TestHarness, delegation_id: &str, result_commit: &str) -> String {
-    use crate::tools::Tool as _;
+    use querymt_agent_runtime::tools::Tool as _;
     let repo = h.workspace.as_ref().unwrap().repo.path().to_path_buf();
-    let context = crate::tools::context_impl::AgentToolContext::new(
+    let context = querymt_agent_runtime::tools::context_impl::AgentToolContext::new(
         h.env.session_id.clone(),
         Some(repo),
         None,
     )
     .with_workspace_service(Some(service(h)))
     .with_session_store(h.config.provider.history_store());
-    let parts = crate::tools::builtins::AcceptDelegationResultTool::new()
+    let parts = querymt_agent_runtime::tools::builtins::AcceptDelegationResultTool::new()
         .call(
             serde_json::json!({
                 "delegation_id": delegation_id,
@@ -2061,15 +2062,15 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
 
 #[tokio::test]
 async fn handoff_is_disclosed_to_the_caller_and_hooks() {
-    use crate::extension::scripted_stage_tests::{Scripted, Stages};
-    use crate::test_utils::{MockChatResponse, mock_querymt_tool_call};
     use mockall::Sequence;
+    use querymt_agent_runtime::extension::scripted_stage_tests::{Scripted, Stages};
+    use querymt_agent_runtime::test_utils::{MockChatResponse, mock_querymt_tool_call};
     use querymt_agent_services::control::delegation_stages::PreDelegationRequest;
 
     let pre_delegation = Scripted::<PreDelegationRequest>::recording();
     let installed = pre_delegation.clone();
     let hooks = Stages::new(move |b| {
-        crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+        querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
         b.handler::<PreDelegationRequest>(installed);
     });
     let mut h = TestHarness::new_with_stages(DelegateBehavior::AlwaysOk, hooks).await;

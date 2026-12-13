@@ -99,7 +99,7 @@ impl TestAgent {
     }
 
     /// Like [`Self::turn`], with the given live MCP tool state.
-    pub(crate) async fn turn_with_mcp(
+    pub async fn turn_with_mcp(
         &self,
         mcp_tool_state: Arc<crate::agent::core::McpToolState>,
     ) -> (TurnEnv, Turn) {
@@ -107,7 +107,7 @@ impl TestAgent {
     }
 
     /// Like [`Self::turn`], rooted at `cwd`.
-    pub(crate) async fn turn_in(&self, cwd: std::path::PathBuf) -> (TurnEnv, Turn) {
+    pub async fn turn_in(&self, cwd: std::path::PathBuf) -> (TurnEnv, Turn) {
         self.turn_with(Some(cwd), crate::agent::core::McpToolState::empty())
             .await
     }
@@ -236,7 +236,7 @@ impl TestAgent {
 /// actor does; a fixture whose provider cannot be resolved fails here, with
 /// the resolution error. Tests that need no provider use
 /// [`inert_turn_parts`].
-pub(crate) async fn turn_parts(
+pub async fn turn_parts(
     config: &crate::agent::agent_config::AgentConfig,
     session_handle: crate::session::provider::SessionHandle,
     runtime: Arc<crate::agent::core::SessionRuntime>,
@@ -253,7 +253,7 @@ pub(crate) async fn turn_parts(
 /// than a model request: its model is an inert one that declares nothing and
 /// answers no request (mockall panics on an unexpected call), whatever the
 /// session's provider is.
-pub(crate) async fn inert_turn_parts(
+pub async fn inert_turn_parts(
     config: &crate::agent::agent_config::AgentConfig,
     session_handle: crate::session::provider::SessionHandle,
     runtime: Arc<crate::agent::core::SessionRuntime>,
@@ -309,7 +309,7 @@ async fn turn_parts_with(
 impl TurnEnv {
     /// This env with its tool set built from `config`, for tests that run a
     /// step under a config other than the one the fixture was created with.
-    pub(crate) fn tools_from(mut self, config: &crate::agent::agent_config::AgentConfig) -> Self {
+    pub fn tools_from(mut self, config: &crate::agent::agent_config::AgentConfig) -> Self {
         self.tool_set = Self::build_tool_set(config, &self.runtime, &self.tool_config);
         self
     }

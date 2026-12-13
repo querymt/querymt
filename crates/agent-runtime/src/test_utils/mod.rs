@@ -9,7 +9,7 @@ pub mod helpers;
 pub mod hook_rig;
 pub mod mcp_harness;
 pub mod mocks;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod warn_capture;
 
 // Re-export commonly used items

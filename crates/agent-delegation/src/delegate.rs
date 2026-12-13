@@ -4,10 +4,12 @@
 //! The actual delegation execution is handled asynchronously by the
 //! `DelegationOrchestrator` which listens for `DelegationRequested` events.
 
-use crate::tools::{CapabilityRequirement, Tool as ToolTrait, ToolContext, ToolError};
 use async_trait::async_trait;
 use querymt::chat::{FunctionTool, Tool, ToolResultPart};
 use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::tools::{
+    CapabilityRequirement, Tool as ToolTrait, ToolContext, ToolError,
+};
 use querymt_agent_services::control::delegation_stages::{PreDelegationRequest, UpdatedDelegation};
 use querymt_agent_services::tools::{AfterCallCx, AfterCallError, WaitTicket, Waiter};
 use serde_json::{Value, json};
@@ -16,25 +18,25 @@ use serde_json::{Value, json};
 /// its definition always lists the current members and a call validates
 /// against the same roster. Only `build_root` registers it.
 pub struct DelegateTool {
-    roster: std::sync::Arc<crate::delegation::roster::AgentRoster>,
+    roster: std::sync::Arc<crate::roster::AgentRoster>,
     /// True when the runtime has a workspace service: a restricted turn then
     /// does not offer `delegate`.
     workspace_present: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The workspace service of the runtime, which says how the parent
     /// session executes (the default of a delegate's isolation).
-    workspace: Option<std::sync::Arc<crate::worktree::WorkspaceService>>,
+    workspace: Option<std::sync::Arc<querymt_agent_runtime::worktree::WorkspaceService>>,
     /// The waiter of the turn's wait for the delegations this tool starts.
     waiter: std::sync::Arc<dyn Waiter>,
     /// Whether the runtime's delegation service was started. Absent for a
     /// tool that is not part of a root built by `build_root`.
-    service_gate: Option<std::sync::Arc<crate::delegation::service::ServiceGate>>,
+    service_gate: Option<std::sync::Arc<crate::service::ServiceGate>>,
 }
 
 impl DelegateTool {
-    pub const NAME: &'static str = crate::config::DELEGATE_TOOL_NAME;
+    pub const NAME: &'static str = querymt_agent_runtime::config::DELEGATE_TOOL_NAME;
 
     pub(crate) fn new(
-        roster: std::sync::Arc<crate::delegation::roster::AgentRoster>,
+        roster: std::sync::Arc<crate::roster::AgentRoster>,
         waiter: std::sync::Arc<dyn Waiter>,
     ) -> Self {
         Self {
@@ -49,7 +51,7 @@ impl DelegateTool {
     /// Tell the tool where to read whether the delegation service runs.
     pub(crate) fn with_service_gate(
         mut self,
-        gate: std::sync::Arc<crate::delegation::service::ServiceGate>,
+        gate: std::sync::Arc<crate::service::ServiceGate>,
     ) -> Self {
         self.service_gate = Some(gate);
         self
@@ -58,7 +60,7 @@ impl DelegateTool {
     /// Give the tool the runtime's workspace service.
     pub(crate) fn with_workspace_service(
         mut self,
-        service: Option<std::sync::Arc<crate::worktree::WorkspaceService>>,
+        service: Option<std::sync::Arc<querymt_agent_runtime::worktree::WorkspaceService>>,
     ) -> Self {
         self.workspace = service;
         self
@@ -74,7 +76,7 @@ impl DelegateTool {
     }
 
     /// The member list appended to the tool description, in ID order.
-    fn member_listing(snapshot: &crate::delegation::roster::RosterSnapshot) -> String {
+    fn member_listing(snapshot: &crate::roster::RosterSnapshot) -> String {
         use std::fmt::Write;
 
         let mut out = String::from("\n\nAvailable agents:\n");
@@ -106,7 +108,10 @@ impl ToolTrait for DelegateTool {
     /// A restricted turn delegates only to members on this host that run
     /// without isolation, and opens no workspace. `None` when a workspace
     /// service exists or no such member is left.
-    fn restricted_definition(&self, _cx: &dyn crate::tools::RestrictedCx) -> Option<Tool> {
+    fn restricted_definition(
+        &self,
+        _cx: &dyn querymt_agent_runtime::tools::RestrictedCx,
+    ) -> Option<Tool> {
         if self
             .workspace_present
             .as_ref()
@@ -119,8 +124,9 @@ impl ToolTrait for DelegateTool {
             .snapshot()
             .iter()
             .filter(|member| {
-                member.location() == crate::delegation::roster::MemberLocation::Local
-                    && member.info().isolation != crate::worktree::DelegationIsolation::Isolated
+                member.location() == crate::roster::MemberLocation::Local
+                    && member.info().isolation
+                        != querymt_agent_runtime::worktree::DelegationIsolation::Isolated
             })
             .map(|member| member.id().to_string())
             .collect();
@@ -145,11 +151,11 @@ impl ToolTrait for DelegateTool {
         &self,
         cx: &mut dyn AfterCallCx,
     ) -> Result<Option<WaitTicket>, AfterCallError> {
-        use crate::worktree::{DelegationIsolation, ResolvedIsolation};
+        use querymt_agent_runtime::worktree::{DelegationIsolation, ResolvedIsolation};
 
         if !cx.allows_tool(Self::NAME) {
             return Err(AfterCallError::Other(
-                crate::error::AgentError::MeshAccessDenied.into(),
+                querymt_agent_runtime::error::AgentError::MeshAccessDenied.into(),
             ));
         }
         let args = cx.stored_args().clone();
@@ -197,10 +203,11 @@ impl ToolTrait for DelegateTool {
                 turn_id: cx.turn_id().to_string(),
                 cwd: cx.cwd().map(|path| path.to_path_buf()),
                 model: cx.model().to_string(),
-                permission_mode: crate::extension::hook_stages::permission_mode_label(
-                    cx.permission_mode(),
-                )
-                .to_string(),
+                permission_mode:
+                    querymt_agent_runtime::extension::hook_stages::permission_mode_label(
+                        cx.permission_mode(),
+                    )
+                    .to_string(),
                 tool_use_id: cx.call_id().to_string(),
                 target_agent_id: target_agent_id.clone(),
                 objective: objective.clone(),
@@ -211,7 +218,9 @@ impl ToolTrait for DelegateTool {
                 handoff_from: handoff_from.clone(),
             })
             .await
-            .map_err(|error| AfterCallError::Other(crate::extension::handler_cause(error)))?;
+            .map_err(|error| {
+                AfterCallError::Other(querymt_agent_runtime::extension::handler_cause(error))
+            })?;
         for notice in pre_hook.notices {
             cx.emit(AgentEventKind::HookNotice {
                 event_name: notice.event_name,
@@ -281,7 +290,7 @@ impl ToolTrait for DelegateTool {
                         "cannot resolve delegation workspace policy: {err}"
                     ))
                 })?,
-            None => crate::worktree::ExecutionMode::Local,
+            None => querymt_agent_runtime::worktree::ExecutionMode::Local,
         };
         let configured_isolation = self
             .roster
@@ -289,11 +298,12 @@ impl ToolTrait for DelegateTool {
             .get(&target_agent_id)
             .map(|member| member.info().isolation)
             .unwrap_or_default();
-        let (resolved_isolation, isolation_source) = crate::worktree::resolve_delegation_policy(
-            parent_mode,
-            requested_isolation,
-            configured_isolation,
-        );
+        let (resolved_isolation, isolation_source) =
+            querymt_agent_runtime::worktree::resolve_delegation_policy(
+                parent_mode,
+                requested_isolation,
+                configured_isolation,
+            );
 
         cx.set_stored_args(json!({
             "target_agent_id": target_agent_id,
@@ -459,7 +469,7 @@ impl ToolTrait for DelegateTool {
                 .as_str()
                 .ok_or_else(|| ToolError::InvalidRequest("isolation must be a string".into()))?;
             if value
-                .parse::<crate::worktree::DelegationIsolation>()
+                .parse::<querymt_agent_runtime::worktree::DelegationIsolation>()
                 .is_err()
             {
                 return Err(ToolError::InvalidRequest(format!(
@@ -533,7 +543,7 @@ impl ToolTrait for DelegateTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::delegation::roster::{MemberOrigin, test_member, test_roster};
+    use crate::roster::{MemberOrigin, test_member, test_roster};
     use std::path::Path;
 
     struct TestContext;

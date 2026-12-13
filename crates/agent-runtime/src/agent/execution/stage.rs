@@ -34,7 +34,7 @@ use tracing::{Instrument, debug_span, info_span, instrument};
 ///
 /// A cancelled run is not a position: it is [`CycleOutcome::Cancelled`].
 #[derive(Debug, strum::IntoStaticStr)]
-pub(crate) enum Stage {
+pub enum Stage {
     /// Reconcile, drain steering, run step middleware and prepare a request.
     BeforeRequest,
     /// Send the prepared request.
@@ -60,7 +60,7 @@ pub(crate) enum Stage {
 const _: () = assert!(size_of::<Stage>() <= 64);
 
 /// What a step returns: the next stage, or the end of the run.
-pub(crate) type Step = ControlFlow<CycleOutcome, Stage>;
+pub type Step = ControlFlow<CycleOutcome, Stage>;
 
 /// The step that ends the run as cancelled.
 pub(crate) fn cancelled() -> Step {
@@ -99,7 +99,7 @@ pub(crate) struct Run<'a> {
 /// The turn future is built and boxed here, so callers hold a pointer instead
 /// of the turn's whole state (large in unoptimized builds, where it would add
 /// to every caller's stack frame).
-pub(crate) fn run_turn<'a>(
+pub fn run_turn<'a>(
     config: &'a AgentConfig,
     env: &'a TurnEnv,
     turn: &'a mut Turn,

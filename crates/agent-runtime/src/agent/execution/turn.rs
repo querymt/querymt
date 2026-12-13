@@ -75,7 +75,7 @@ impl ExecutionOrigin {
 /// configuration and the mode. What is not: `runtime` is a handle to live
 /// session state, so the MCP tools a run offers can change between two of its
 /// requests (they are collected for every request, never kept here).
-pub(crate) struct TurnEnv {
+pub struct TurnEnv {
     /// The session ID for this execution.
     pub session_id: String,
     /// The run this execution belongs to: hook payloads, run events and
@@ -133,7 +133,7 @@ impl TurnEnv {
         }
     }
 
-    pub(crate) fn turn_authority(&self) -> &TurnAuthority {
+    pub fn turn_authority(&self) -> &TurnAuthority {
         &self.turn_authority
     }
 
@@ -151,7 +151,7 @@ impl TurnEnv {
 
     /// The run's tool lookup: the session-bound `skill` tool (when the agent
     /// has a skill catalog) over the agent's tool registry.
-    pub(crate) fn build_tool_set(
+    pub fn build_tool_set(
         config: &AgentConfig,
         runtime: &SessionRuntime,
         tool_config: &ToolConfig,
@@ -169,7 +169,7 @@ impl TurnEnv {
     }
 
     /// The run's tool lookup.
-    pub(crate) fn tool_set(&self) -> &ToolSet {
+    pub fn tool_set(&self) -> &ToolSet {
         &self.tool_set
     }
 
@@ -269,7 +269,7 @@ impl TurnEnv {
 
 /// The snapshot taken at the start of the run for undo/redo.
 #[derive(Debug, Default)]
-pub(crate) enum PreTurnSnapshot {
+pub enum PreTurnSnapshot {
     /// No snapshot backend, or the snapshot was already consumed or failed.
     #[default]
     None,
@@ -281,7 +281,7 @@ pub(crate) enum PreTurnSnapshot {
 }
 
 /// Everything that changes while a run executes. One owner, no locks.
-pub(crate) struct Turn {
+pub struct Turn {
     /// Per-run domain state (active task, intent, progress recording).
     pub state: RuntimeContext,
     /// The single source of instruction authority for this run.
@@ -345,7 +345,7 @@ impl Turn {
 
     /// A run that starts from `state` with nothing suspended, reported or
     /// counted.
-    pub(crate) fn new(state: RuntimeContext) -> Self {
+    pub fn new(state: RuntimeContext) -> Self {
         Self {
             state,
             run_objective: None,
@@ -373,13 +373,13 @@ impl Turn {
 /// beside them. Messages are appended only by [`History::commit`], which
 /// writes to the store first.
 #[derive(Debug, Default)]
-pub(crate) struct History {
+pub struct History {
     messages: Vec<AgentMessage>,
 }
 
 impl History {
     /// The stored messages.
-    pub(crate) fn as_slice(&self) -> &[AgentMessage] {
+    pub fn as_slice(&self) -> &[AgentMessage] {
         &self.messages
     }
 
@@ -411,7 +411,7 @@ impl History {
     /// # Errors
     ///
     /// Fails when the store cannot return the history.
-    pub(crate) async fn load(session: &SessionHandle) -> Result<Self, super::TurnError> {
+    pub async fn load(session: &SessionHandle) -> Result<Self, super::TurnError> {
         use tracing::Instrument as _;
         let span = tracing::info_span!(
             "agent.execution.history_load",

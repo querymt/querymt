@@ -39,7 +39,7 @@ impl LocalAgentHandle {
 
     /// The table the runtime raises through; `config.stages` holds the same
     /// one (`Arc::ptr_eq`).
-    pub(crate) fn extension_stages(&self) -> Arc<StageTable> {
+    pub fn extension_stages(&self) -> Arc<StageTable> {
         self.installed().stages.clone()
     }
 

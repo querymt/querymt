@@ -5,8 +5,10 @@
 //! with `tokio_stream`'s `timeout`: every event of the child session restarts
 //! the clock. Nothing is sent to any model.
 
-use crate::elicitation::{PendingElicitationMap, has_pending_elicitation_for_session};
 use querymt_agent_core::events::EventEnvelope;
+use querymt_agent_runtime::elicitation::{
+    PendingElicitationMap, has_pending_elicitation_for_session,
+};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -110,8 +112,8 @@ pub(crate) async fn stalled(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elicitation::PendingElicitation;
     use querymt_agent_core::events::{AgentEventKind, EphemeralEvent, EventOrigin};
+    use querymt_agent_runtime::elicitation::PendingElicitation;
     use tokio::sync::oneshot;
 
     const LIMIT: Duration = Duration::from_secs(2);

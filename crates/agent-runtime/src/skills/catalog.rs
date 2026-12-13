@@ -152,7 +152,7 @@ impl SkillCatalog {
     }
 
     /// Build a catalog from already-resolved parts.
-    pub(crate) fn from_parts(
+    pub fn from_parts(
         initial_registry: SkillRegistry,
         permissions: Arc<SkillPermissions>,
         sources: Vec<SkillSource>,

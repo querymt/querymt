@@ -209,7 +209,7 @@ impl AgentConfigBuilder {
     /// the model catalog's context window (see
     /// `AgentConfig::context_window_override`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_context_window_override(mut self, window: u32) -> Self {
+    pub fn with_context_window_override(mut self, window: u32) -> Self {
         self.context_window_override = Some(window);
         self
     }
@@ -493,7 +493,7 @@ impl AgentConfigBuilder {
     }
 
     /// A flag that reads true once [`Self::with_workspace_service`] is called.
-    pub(crate) fn workspace_present(&self) -> Arc<std::sync::atomic::AtomicBool> {
+    pub fn workspace_present(&self) -> Arc<std::sync::atomic::AtomicBool> {
         self.workspace_present.clone()
     }
 
@@ -716,7 +716,7 @@ impl AgentConfigBuilder {
     }
 
     /// The workspace service set so far.
-    pub(crate) fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
+    pub fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
         self.workspace_service.clone()
     }
 

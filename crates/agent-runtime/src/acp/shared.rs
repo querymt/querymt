@@ -2268,7 +2268,7 @@ pub const SUBAGENT_STAGE_META_KEY: &str = "stage";
 /// delegation reports `idle`, withdraws cancel and carries no stage. The
 /// confirmed model, provider node, delegation id and timestamps are always in
 /// `_meta.querymt`.
-pub(crate) fn subagent_update_from_snapshot(
+pub fn subagent_update_from_snapshot(
     snapshot: &querymt_agent_services::control::delegation_notifications::SubagentSnapshot,
 ) -> Option<crate::acp::protocol::SubagentUpdate> {
     use crate::acp::protocol::{

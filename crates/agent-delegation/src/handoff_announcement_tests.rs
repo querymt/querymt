@@ -4,10 +4,10 @@
 //! pinned by `scripts/count-test-support.py`; it uses that module's helpers.
 
 use super::handoff_tests::{coder_done, delegate, owner, workspace_of};
-use crate::session::backend::StorageBackend as _;
-use crate::test_utils::delegation::{DelegateBehavior, TestHarness};
-use crate::worktree::DelegationIsolation;
+use crate::test_utils::{DelegateBehavior, TestHarness};
 use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::session::backend::StorageBackend as _;
+use querymt_agent_runtime::worktree::DelegationIsolation;
 
 /// The announcement of a delegation handoff leaves no ordered stream of the
 /// previous owner behind: no actor remains to retire it, so the announcing

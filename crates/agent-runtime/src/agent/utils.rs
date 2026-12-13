@@ -135,7 +135,7 @@ pub(crate) mod llm_metrics {
 }
 
 /// Trace-only mapping pinned to semantic-conventions-genai e07f4ebacb08f56db8c4c882d117720333fbca04.
-pub(crate) mod genai {
+pub mod genai {
     use opentelemetry::{Array, Value, trace::Status};
     use querymt::chat::{ChatMessage, ChatOutput, ChatOutputStatus, ChatRole, FinishReason};
     use querymt::error::LLMError;
@@ -194,7 +194,7 @@ pub(crate) mod genai {
     /// treat any structured event as committed, but `message_start`-style metadata and
     /// empty deltas are not tokens, so counting them would collapse TTFT into
     /// time-to-first-chunk.
-    pub(crate) fn chunk_commits_output(chunk: &querymt::chat::StreamChunk) -> bool {
+    pub fn chunk_commits_output(chunk: &querymt::chat::StreamChunk) -> bool {
         use querymt::chat::{
             ChatMessagePartDelta, ChatOutputItem, StreamChunk, StructuredStreamEvent,
         };
@@ -239,7 +239,7 @@ pub(crate) mod genai {
     /// - `qmt.stream.{chunk_count, wait_ms, process_ms, max_gap_ms}`: aggregates only, so
     ///   a slow network is distinguishable from slow local chunk handling.
     #[derive(Default)]
-    pub(crate) struct StreamTiming {
+    pub struct StreamTiming {
         started: Option<std::time::Instant>,
         first_byte: Option<f64>,
         first_chunk: Option<f64>,
@@ -255,7 +255,7 @@ pub(crate) mod genai {
 
     impl StreamTiming {
         /// Call before each physical request attempt. Only the first call starts the clock.
-        pub(crate) fn start(&mut self) {
+        pub fn start(&mut self) {
             // Aggregates describe the final attempt only; the first-byte/chunk/token
             // latencies keep spanning the whole logical call.
             self.last_chunk = None;
@@ -269,7 +269,7 @@ pub(crate) mod genai {
             }
         }
 
-        pub(crate) fn headers_received(&mut self, span: &Span) {
+        pub fn headers_received(&mut self, span: &Span) {
             if let (Some(started), None) = (self.started, self.first_byte) {
                 let secs = started.elapsed().as_secs_f64();
                 span.set_attribute("llm.time_to_first_byte", secs);
@@ -278,7 +278,7 @@ pub(crate) mod genai {
         }
 
         /// `content` is [`chunk_commits_output`] for the chunk.
-        pub(crate) fn chunk_received(&mut self, span: &Span, content: bool) {
+        pub fn chunk_received(&mut self, span: &Span, content: bool) {
             let now = std::time::Instant::now();
             if let Some(started) = self.started {
                 let secs = now.duration_since(started).as_secs_f64();
@@ -300,7 +300,7 @@ pub(crate) mod genai {
 
         /// Bracket each await on the next stream chunk; the time between brackets is
         /// network wait, the time between `wait_end` and the next `wait_begin` is local work.
-        pub(crate) fn wait_begin(&mut self) {
+        pub fn wait_begin(&mut self) {
             let now = std::time::Instant::now();
             if let Some(ended) = self.poll_ended.take() {
                 self.process += now.duration_since(ended);
@@ -308,7 +308,7 @@ pub(crate) mod genai {
             self.poll_started = Some(now);
         }
 
-        pub(crate) fn wait_end(&mut self) {
+        pub fn wait_end(&mut self) {
             let now = std::time::Instant::now();
             if let Some(started) = self.poll_started.take() {
                 self.wait += now.duration_since(started);
@@ -317,7 +317,7 @@ pub(crate) mod genai {
         }
 
         /// Record the stream aggregates once the stream is complete.
-        pub(crate) fn finish(&self, span: &Span) {
+        pub fn finish(&self, span: &Span) {
             if self.chunks == 0 {
                 return;
             }
@@ -473,7 +473,7 @@ pub(crate) mod genai {
         }
     }
 
-    pub(crate) fn provider_name(provider: &str) -> &str {
+    pub fn provider_name(provider: &str) -> &str {
         match provider {
             "codex" => "openai",
             "google" => "gcp.gemini",
@@ -484,14 +484,14 @@ pub(crate) mod genai {
         }
     }
 
-    pub(crate) fn finish_reason(reason: &str) {
+    pub fn finish_reason(reason: &str) {
         Span::current().set_attribute(
             "gen_ai.response.finish_reasons",
             Value::Array(Array::String(vec![reason.to_owned().into()])),
         );
     }
 
-    pub(crate) fn error(error_type: &'static str) {
+    pub fn error(error_type: &'static str) {
         let span = Span::current();
         span.set_attribute("error.type", error_type);
         span.set_status(Status::error(""));
@@ -572,7 +572,7 @@ pub(crate) mod genai {
         })
     }
 
-    pub(crate) fn llm_error(error: &LLMError) {
+    pub fn llm_error(error: &LLMError) {
         if let Some(error_type) = llm_error_type(error) {
             self::error(error_type);
         }
@@ -640,7 +640,7 @@ pub(crate) mod genai {
         }
     }
 
-    pub(crate) fn output(output: &ChatOutput) {
+    pub fn output(output: &ChatOutput) {
         let span = Span::current();
         // Built-in response provenance includes the server-reported model when available.
         // External providers may omit it; never replace the requested model or span name.

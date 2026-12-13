@@ -22,7 +22,7 @@ use uuid::Uuid;
 /// The waits of a turn, each with the waiter that opened it. The turn keeps
 /// the ones a steer parked; a wait of the turn is one set for every ticket of
 /// one waiter.
-pub(crate) struct OpenWait {
+pub struct OpenWait {
     waiter: Arc<dyn Waiter>,
     /// Wrapped so that a run holding it stays `Sync`: the tool wave shares
     /// the run by `&`. Only `&mut` access ever polls it.
@@ -31,7 +31,7 @@ pub(crate) struct OpenWait {
 
 impl OpenWait {
     /// A set of `waiter` for `ids`.
-    pub(crate) fn open(waiter: Arc<dyn Waiter>, session_id: &str, ids: Vec<String>) -> Self {
+    pub fn open(waiter: Arc<dyn Waiter>, session_id: &str, ids: Vec<String>) -> Self {
         let set = waiter.open(session_id, ids);
         Self {
             waiter,
@@ -39,7 +39,7 @@ impl OpenWait {
         }
     }
 
-    pub(crate) fn set(&mut self) -> &mut dyn WaitSet {
+    pub fn set(&mut self) -> &mut dyn WaitSet {
         &mut **self.set.get_mut()
     }
 
@@ -48,7 +48,7 @@ impl OpenWait {
     }
 
     /// Whether the set still awaits something.
-    pub(crate) fn owes(&mut self) -> bool {
+    pub fn owes(&mut self) -> bool {
         !self.set().pending().is_empty()
     }
 }
@@ -77,7 +77,7 @@ async fn wait_for_pending_steering(env: &TurnEnv) {
 /// when it reports. The wait has no timer of its own: whatever ends a wait
 /// (a stalled delegate is cancelled by the delegation orchestrator) arrives
 /// here as the set's report.
-pub(crate) async fn transition_waiting_for_event(
+pub async fn transition_waiting_for_event(
     config: &AgentConfig,
     tickets: Vec<WaitTicket>,
     env: &TurnEnv,
@@ -180,7 +180,7 @@ enum WaitEnd {
 /// What ended since the last pass, from the sets a steer parked. The pass has
 /// one bounded budget, shared by all sets; a read that is slower goes on in
 /// the next pass.
-pub(crate) async fn reconcile_waits(
+pub async fn reconcile_waits(
     config: &AgentConfig,
     env: &TurnEnv,
     turn: &mut Turn,
@@ -215,7 +215,7 @@ pub(crate) async fn reconcile_waits(
 }
 
 /// The budget of one reconcile pass before a request.
-pub(crate) const RECONCILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
+pub const RECONCILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Store a wait completion message as a user message of the run.
 async fn inject_wait_message(

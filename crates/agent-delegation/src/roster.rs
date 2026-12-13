@@ -6,12 +6,12 @@
 
 use super::AgentInfo;
 use super::member::{MemberBuildSpec, MemberContext, build_local_member};
-use crate::acp::protocol::Error as AcpError;
-use crate::agent::LocalAgentHandle;
-use crate::extension::SessionEndpoint;
 use arc_swap::ArcSwap;
 use once_cell::sync::OnceCell;
 use querymt::LLMParams;
+use querymt_agent_runtime::acp::protocol::Error as AcpError;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::extension::SessionEndpoint;
 // The plain data lives in `querymt-agent-core` (design D1); the runtime's own
 // paths and the facade keep resolving. The mesh and the scheduler import from
 // core.
@@ -93,7 +93,7 @@ impl MemberAgent {
     /// Opens a session bound to a preallocated isolated workspace.
     pub async fn create_isolated_delegation_session(
         &self,
-        workspace: crate::worktree::WorkspaceBinding,
+        workspace: querymt_agent_runtime::worktree::WorkspaceBinding,
         parent_session_id: String,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
@@ -112,9 +112,9 @@ impl MemberAgent {
     /// checkout on this node.
     pub async fn create_handoff_delegation_session(
         &self,
-        workspace: crate::worktree::WorkspaceBinding,
+        workspace: querymt_agent_runtime::worktree::WorkspaceBinding,
         parent_session_id: String,
-        pending: crate::worktree::PendingHandoff,
+        pending: querymt_agent_runtime::worktree::PendingHandoff,
         seed: Option<String>,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
@@ -133,8 +133,10 @@ impl MemberAgent {
         &self,
         root: &LocalAgentHandle,
         session_id: &str,
-        patch: crate::session::lifecycle::SessionLifecyclePatch,
-    ) -> crate::session::error::SessionResult<crate::session::lifecycle::SessionLifecycle> {
+        patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+    ) -> querymt_agent_runtime::session::error::SessionResult<
+        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+    > {
         match self {
             Self::Local(handle) => handle.set_session_lifecycle(session_id, patch).await,
             Self::Remote(member) => match root.ports().endpoint_resolver() {
@@ -143,9 +145,11 @@ impl MemberAgent {
                         .set_member_session_lifecycle(root, member, session_id, patch)
                         .await
                 }
-                None => Err(crate::session::error::SessionError::InvalidOperation(
-                    "remote delegation requires a mesh".into(),
-                )),
+                None => Err(
+                    querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                        "remote delegation requires a mesh".into(),
+                    ),
+                ),
             },
         }
     }
@@ -518,7 +522,7 @@ impl AgentRoster {
 #[doc(hidden)]
 pub fn test_roster_on(
     plugin_registry: Arc<querymt::plugin::host::PluginRegistry>,
-    storage: Arc<dyn crate::session::backend::StorageBackend>,
+    storage: Arc<dyn querymt_agent_runtime::session::backend::StorageBackend>,
 ) -> Arc<AgentRoster> {
     Arc::new(AgentRoster::new(
         MemberContext::for_tests(plugin_registry, storage),
@@ -531,9 +535,10 @@ pub fn test_roster_on(
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub async fn test_roster() -> (Arc<AgentRoster>, tempfile::TempDir) {
-    let (registry, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+    let (registry, dir) =
+        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
     let storage = Arc::new(
-        crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap(),
     );
@@ -545,7 +550,7 @@ pub async fn test_roster() -> (Arc<AgentRoster>, tempfile::TempDir) {
 #[doc(hidden)]
 pub fn test_member(id: &str, origin: MemberOrigin) -> Member {
     Member::pending(
-        crate::test_utils::delegation::agent_info(id),
+        crate::test_utils::agent_info(id),
         origin,
         MemberBuildSpec::new(AgentId::try_from(id).unwrap()),
     )
@@ -693,7 +698,7 @@ mod tests {
     #[tokio::test]
     async fn a_member_that_cannot_be_lowered_reports_why_when_resolved() {
         let (roster, _dir) = roster().await;
-        let info = crate::test_utils::delegation::agent_info("broken");
+        let info = crate::test_utils::agent_info("broken");
         roster
             .add(Member::unbuildable(
                 info,

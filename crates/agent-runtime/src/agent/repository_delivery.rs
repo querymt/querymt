@@ -252,7 +252,7 @@ fn orientation_deadline(
 /// It runs before the user's prompt is stored, and so before the run's model
 /// is resolved and its [`TurnEnv`] exists: it takes the three things it reads
 /// of the run (the session, its working directory and its tool policy).
-pub(crate) async fn orientation_contexts(
+pub async fn orientation_contexts(
     config: &AgentConfig,
     session_id: &str,
     cwd: Option<&std::path::Path>,

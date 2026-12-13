@@ -5,16 +5,16 @@
 //! built members (design D3, deviations.md DEV-91 point 2, DEV-100). The
 //! roster and the override store are read here, so the kernel names neither.
 
-use crate::acp::protocol::Error;
-use crate::agent::LocalAgentHandle;
-use crate::agent::session_registry::SessionRegistry;
-use crate::delegation::roster::AgentRoster;
-use crate::extension::{
+use crate::roster::AgentRoster;
+use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
+use querymt_agent_core::delegation::roster::AgentInfo;
+use querymt_agent_runtime::acp::protocol::Error;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::session_registry::SessionRegistry;
+use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, Extension, ExtensionEnv, ExtensionId, HostedSession, InstallError,
     MemberRuntimes, SessionHost,
 };
-use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
-use querymt_agent_core::delegation::roster::AgentInfo;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -182,7 +182,9 @@ impl DelegationMembers {
 /// The factory the composition root lists, for fixtures that build a handle
 /// over a roster without `build_root`.
 #[cfg(any(test, feature = "test-support"))]
-pub fn members_factory(roster: Arc<AgentRoster>) -> crate::extension::ExtensionFactory {
+pub fn members_factory(
+    roster: Arc<AgentRoster>,
+) -> querymt_agent_runtime::extension::ExtensionFactory {
     members_factory_with(roster, DelegateModelOverrideStore::default())
 }
 
@@ -192,7 +194,7 @@ pub fn members_factory(roster: Arc<AgentRoster>) -> crate::extension::ExtensionF
 #[cfg(any(test, feature = "test-support"))]
 pub fn members_factory_without_root_roster(
     roster: Arc<AgentRoster>,
-) -> crate::extension::ExtensionFactory {
+) -> querymt_agent_runtime::extension::ExtensionFactory {
     Box::new(move |env| {
         Arc::new(DelegationMembers::with_slot(
             env,
@@ -209,7 +211,7 @@ pub fn members_factory_without_root_roster(
 pub fn members_factory_with(
     roster: Arc<AgentRoster>,
     overrides: DelegateModelOverrideStore,
-) -> crate::extension::ExtensionFactory {
+) -> querymt_agent_runtime::extension::ExtensionFactory {
     Box::new(move |env| {
         Arc::new(DelegationMembers::of(
             env,
@@ -227,7 +229,7 @@ impl Extension for DelegationMembers {
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         b.ports().session_host(self.host.clone());
         b.ports().member_runtimes(self.members.clone());
-        crate::agent::handle::ext_roster::install_roster_methods(&self, b)?;
+        crate::ext_roster::install_roster_methods(&self, b)?;
         // Read on every `extension_report()`, so the roster is read at
         // `initialize` time.
         let members = self.members.clone();
@@ -243,14 +245,16 @@ impl Extension for DelegationMembers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::agent_config_builder::AgentConfigBuilder;
-    use crate::session::sqlite_storage::SqliteStorage;
-    use crate::test_utils::helpers::empty_plugin_registry;
     use querymt::LLMParams;
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
 
     /// A handle over a configuration, with the given factories.
     async fn handle_with(
-        factories: impl FnOnce(Arc<AgentRoster>) -> Vec<crate::extension::ExtensionFactory>,
+        factories: impl FnOnce(
+            Arc<AgentRoster>,
+        ) -> Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
         let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
         let registry = Arc::new(registry);
@@ -263,7 +267,7 @@ mod tests {
             )
             .build(),
         );
-        let roster = crate::delegation::roster::test_roster_on(registry, storage);
+        let roster = crate::roster::test_roster_on(registry, storage);
         let handle = LocalAgentHandle::from_config_with(config, factories(roster));
         (Arc::new(handle), dir)
     }
@@ -318,16 +322,16 @@ mod tests {
     /// them, and the store is the one the provider was given.
     #[tokio::test]
     async fn infos_list_every_member_in_roster_order_and_build_none() {
-        use crate::delegation::roster::{Member, MemberOrigin};
+        use crate::roster::{Member, MemberOrigin};
         let overrides = DelegateModelOverrideStore::default();
         let (handle, _dir) = handle_with(|roster| {
             let spec = |id: &str| {
-                crate::config::MemberBuildSpec::new(
-                    crate::delegation::roster::AgentId::try_from(id).unwrap(),
+                querymt_agent_runtime::config::MemberBuildSpec::new(
+                    crate::roster::AgentId::try_from(id).unwrap(),
                 )
             };
             for id in ["writer", "alpha"] {
-                let info = crate::test_utils::delegation::agent_info(id);
+                let info = crate::test_utils::agent_info(id);
                 roster
                     .add(Member::pending(info, MemberOrigin::Config, spec(id)))
                     .unwrap();
@@ -353,7 +357,7 @@ mod tests {
             .set(
                 "s",
                 "writer",
-                crate::delegation::DelegateModelOverride {
+                crate::DelegateModelOverride {
                     model_id: "m/x".into(),
                     node_id: None,
                 },

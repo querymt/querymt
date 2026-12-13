@@ -2,13 +2,13 @@
 //! after lag or late entry, steering and cancellation. Moved from the test
 //! module of `agent/execution/wait.rs` (task 8.3).
 
-use crate::agent::agent_config::AgentConfig;
-use crate::agent::execution::turn::{Turn, TurnEnv};
-use crate::agent::execution::wait::*;
-use crate::agent::execution::{CycleOutcome, Stage, Step};
-use crate::session::backend::StorageBackend;
-use crate::session::sqlite_storage::SqliteStorage;
 use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
+use querymt_agent_runtime::agent::execution::wait::*;
+use querymt_agent_runtime::agent::execution::{CycleOutcome, Stage, Step};
+use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
 use querymt_agent_services::tools::{WaitReport, WaitSet, WaitTicket, Waiter};
 use std::sync::Arc;
 
@@ -19,9 +19,9 @@ type Receiver = tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events:
 fn waiter(
     config: &AgentConfig,
     rx: Receiver,
-    policy: crate::config::DelegationWaitPolicy,
+    policy: querymt_agent_runtime::config::DelegationWaitPolicy,
 ) -> Arc<dyn Waiter> {
-    crate::delegation::wait::waiter_over(config.event_sink.journal().clone(), rx, policy)
+    crate::wait::waiter_over(config.event_sink.journal().clone(), rx, policy)
 }
 
 fn tickets_of(waiter: &Arc<dyn Waiter>, ids: &[&str]) -> Vec<WaitTicket> {
@@ -59,7 +59,7 @@ fn stalled(id: &str) -> AgentEventKind {
 }
 
 async fn fixture() -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
-    let (plugins, dir) = crate::test_utils::empty_plugin_registry().unwrap();
+    let (plugins, dir) = querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
     let storage = Arc::new(
         SqliteStorage::connect(dir.path().join("wait.db"))
             .await
@@ -67,7 +67,7 @@ async fn fixture() -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
     );
     let store = storage.session_store();
     let session = store.create_session(None, None, None, None).await.unwrap();
-    let config = crate::agent::agent_config_builder::AgentConfigBuilder::new(
+    let config = querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::new(
         Arc::new(plugins),
         storage,
         querymt::LLMParams::new()
@@ -75,19 +75,25 @@ async fn fixture() -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
             .model("mock-model"),
     )
     .build();
-    let handle =
-        crate::session::provider::SessionHandle::new(config.provider.clone(), session.clone())
-            .await
-            .unwrap();
-    let state = crate::session::runtime::RuntimeContext::new(store, session.public_id.clone())
-        .await
-        .unwrap();
-    let runtime = crate::agent::core::SessionRuntime::new(
+    let handle = querymt_agent_runtime::session::provider::SessionHandle::new(
+        config.provider.clone(),
+        session.clone(),
+    )
+    .await
+    .unwrap();
+    let state = querymt_agent_runtime::session::runtime::RuntimeContext::new(
+        store,
+        session.public_id.clone(),
+    )
+    .await
+    .unwrap();
+    let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
         None,
         Default::default(),
-        crate::agent::core::McpToolState::empty(),
+        querymt_agent_runtime::agent::core::McpToolState::empty(),
     );
-    let (exec, turn) = crate::test_utils::inert_turn_parts(&config, handle, runtime, state).await;
+    let (exec, turn) =
+        querymt_agent_runtime::test_utils::inert_turn_parts(&config, handle, runtime, state).await;
     (config, exec, turn, dir)
 }
 
@@ -106,8 +112,8 @@ async fn last_message_text(config: &AgentConfig, session_id: &str) -> String {
 #[tokio::test]
 async fn recovered_cancellation_keeps_reason() {
     for policy in [
-        crate::config::DelegationWaitPolicy::Any,
-        crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
     ] {
         let (config, exec, mut turn, _dir) = fixture().await;
         config
@@ -157,7 +163,11 @@ async fn waiting_does_not_cancel_an_active_delegate() {
     let (config, exec, mut turn, _dir) = fixture().await;
     let rx = config.subscribe_events();
     let wait = tickets_of(
-        &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+        &waiter(
+            &config,
+            rx,
+            querymt_agent_runtime::config::DelegationWaitPolicy::All,
+        ),
         &["busy-child"],
     );
     tokio::time::pause();
@@ -188,8 +198,8 @@ async fn waiting_does_not_cancel_an_active_delegate() {
 #[tokio::test]
 async fn delegation_wait_recovers_terminal_after_broadcast_lag_or_late_entry() {
     for policy in [
-        crate::config::DelegationWaitPolicy::Any,
-        crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
     ] {
         for late_entry in [false, true] {
             let (config, exec, mut turn, _dir) = fixture().await;
@@ -243,8 +253,8 @@ async fn delegation_wait_recovers_terminal_after_broadcast_lag_or_late_entry() {
 #[tokio::test]
 async fn delegation_wait_recovers_lag_after_wait_entry() {
     for policy in [
-        crate::config::DelegationWaitPolicy::Any,
-        crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
     ] {
         let (config, exec, mut turn, _dir) = fixture().await;
         let rx = config.subscribe_events();
@@ -293,7 +303,7 @@ async fn delegation_wait_recovers_lag_after_wait_entry() {
 }
 
 struct TerminalReadGate {
-    inner: Arc<dyn crate::session::projection::EventJournal>,
+    inner: Arc<dyn querymt_agent_runtime::session::projection::EventJournal>,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
     reads: std::sync::atomic::AtomicUsize,
@@ -304,7 +314,10 @@ struct TerminalReadGate {
 }
 
 impl TerminalReadGate {
-    fn new(inner: Arc<dyn crate::session::projection::EventJournal>, block_after: usize) -> Self {
+    fn new(
+        inner: Arc<dyn querymt_agent_runtime::session::projection::EventJournal>,
+        block_after: usize,
+    ) -> Self {
         Self {
             inner,
             entered: Default::default(),
@@ -319,12 +332,14 @@ impl TerminalReadGate {
 }
 
 #[async_trait::async_trait]
-impl crate::session::projection::EventJournal for TerminalReadGate {
+impl querymt_agent_runtime::session::projection::EventJournal for TerminalReadGate {
     async fn load_delegation_terminals(
         &self,
         session: &str,
         ids: &[String],
-    ) -> crate::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<
+        Vec<querymt_agent_core::events::DurableEvent>,
+    > {
         use std::sync::atomic::Ordering;
         let read = self.reads.fetch_add(1, Ordering::SeqCst);
         let snapshot = if self.snapshot_before_wait.load(Ordering::SeqCst) {
@@ -342,7 +357,7 @@ impl crate::session::projection::EventJournal for TerminalReadGate {
                 Ordering::SeqCst,
             ) {
                 Ok(_) => {
-                    return Err(crate::session::error::SessionError::Other(
+                    return Err(querymt_agent_runtime::session::error::SessionError::Other(
                         "transient terminal read".into(),
                     ));
                 }
@@ -365,8 +380,10 @@ impl crate::session::projection::EventJournal for TerminalReadGate {
     }
     async fn append_durable(
         &self,
-        event: &crate::session::projection::NewDurableEvent,
-    ) -> crate::session::error::SessionResult<querymt_agent_core::events::DurableEvent> {
+        event: &querymt_agent_runtime::session::projection::NewDurableEvent,
+    ) -> querymt_agent_runtime::session::error::SessionResult<
+        querymt_agent_core::events::DurableEvent,
+    > {
         self.inner.append_durable(event).await
     }
     async fn load_session_stream(
@@ -374,14 +391,18 @@ impl crate::session::projection::EventJournal for TerminalReadGate {
         session: &str,
         after: Option<i64>,
         limit: Option<usize>,
-    ) -> crate::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<
+        Vec<querymt_agent_core::events::DurableEvent>,
+    > {
         self.inner.load_session_stream(session, after, limit).await
     }
     async fn load_global_stream(
         &self,
         after: Option<i64>,
         limit: Option<usize>,
-    ) -> crate::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<
+        Vec<querymt_agent_core::events::DurableEvent>,
+    > {
         self.inner.load_global_stream(after, limit).await
     }
     async fn delete_session_events_range(
@@ -389,30 +410,31 @@ impl crate::session::projection::EventJournal for TerminalReadGate {
         session: &str,
         from: i64,
         before: Option<i64>,
-    ) -> crate::session::error::SessionResult<usize> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<usize> {
         self.inner
             .delete_session_events_range(session, from, before)
             .await
     }
     async fn append_durable_from_source(
         &self,
-        event: &crate::session::projection::NewDurableEvent,
-    ) -> crate::session::error::SessionResult<Option<querymt_agent_core::events::DurableEvent>>
-    {
+        event: &querymt_agent_runtime::session::projection::NewDurableEvent,
+    ) -> querymt_agent_runtime::session::error::SessionResult<
+        Option<querymt_agent_core::events::DurableEvent>,
+    > {
         self.inner.append_durable_from_source(event).await
     }
     async fn latest_source_seq(
         &self,
         session: &str,
         node: &str,
-    ) -> crate::session::error::SessionResult<Option<i64>> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<Option<i64>> {
         self.inner.latest_source_seq(session, node).await
     }
     async fn remote_sync_cursor(
         &self,
         session: &str,
         node: &str,
-    ) -> crate::session::error::SessionResult<Option<i64>> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<Option<i64>> {
         self.inner.remote_sync_cursor(session, node).await
     }
     async fn advance_remote_sync_cursor(
@@ -421,7 +443,7 @@ impl crate::session::projection::EventJournal for TerminalReadGate {
         node: &str,
         seq: i64,
         complete: bool,
-    ) -> crate::session::error::SessionResult<()> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<()> {
         self.inner
             .advance_remote_sync_cursor(session, node, seq, complete)
             .await
@@ -430,10 +452,15 @@ impl crate::session::projection::EventJournal for TerminalReadGate {
         &self,
         session: &str,
         node: &str,
-    ) -> crate::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>> {
+    ) -> querymt_agent_runtime::session::error::SessionResult<
+        Vec<querymt_agent_core::events::DurableEvent>,
+    > {
         self.inner.load_remote_session_stream(session, node).await
     }
-    async fn max_stream_seq(&self, session: &str) -> crate::session::error::SessionResult<i64> {
+    async fn max_stream_seq(
+        &self,
+        session: &str,
+    ) -> querymt_agent_runtime::session::error::SessionResult<i64> {
         self.inner.max_stream_seq(session).await
     }
 }
@@ -452,7 +479,11 @@ async fn delayed_durable_recovery_preserves_cancellation_and_cancelled_outcome()
         ));
         let rx = config.subscribe_events();
         let wait = tickets_of(
-            &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+            &waiter(
+                &config,
+                rx,
+                querymt_agent_runtime::config::DelegationWaitPolicy::All,
+            ),
             &["stalled-child"],
         );
         let token = exec.cancellation_token.clone();
@@ -513,8 +544,8 @@ fn gated_sink(config: &mut AgentConfig, block_after: usize) -> Arc<TerminalReadG
 #[tokio::test]
 async fn live_terminal_is_consumed_during_retained_recovery_entry_and_lag() {
     for policy in [
-        crate::config::DelegationWaitPolicy::Any,
-        crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
     ] {
         for lag in [false, true] {
             let (mut config, exec, mut turn, _dir) = fixture().await;
@@ -588,7 +619,11 @@ async fn live_all_outcomes_are_consumed_while_recovery_is_pending() {
     let gate = gated_sink(&mut config, 0);
     let rx = config.subscribe_events();
     let wait = tickets_of(
-        &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+        &waiter(
+            &config,
+            rx,
+            querymt_agent_runtime::config::DelegationWaitPolicy::All,
+        ),
         &["a", "b"],
     );
     let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
@@ -633,8 +668,8 @@ async fn live_all_outcomes_are_consumed_while_recovery_is_pending() {
 async fn transient_recovery_error_is_nonfatal_for_any_all_and_suspended() {
     use std::sync::atomic::Ordering;
     for policy in [
-        crate::config::DelegationWaitPolicy::Any,
-        crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
     ] {
         for lag in [false, true] {
             let (mut config, exec, mut turn, _dir) = fixture().await;
@@ -760,8 +795,8 @@ async fn suspended_live_progress_does_not_wait_for_stalled_recovery() {
 async fn lag_during_captured_recovery_requests_a_followup_read() {
     use std::sync::atomic::Ordering;
     for policy in [
-        crate::config::DelegationWaitPolicy::Any,
-        crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
     ] {
         let (mut config, exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, 0);
@@ -925,7 +960,11 @@ async fn duplicate_live_and_recovered_outcomes_are_summarised_once() {
     gate.snapshot_before_wait.store(true, Ordering::SeqCst);
     let rx = config.subscribe_events();
     let wait = tickets_of(
-        &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+        &waiter(
+            &config,
+            rx,
+            querymt_agent_runtime::config::DelegationWaitPolicy::All,
+        ),
         &["a", "b"],
     );
     let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
@@ -994,7 +1033,11 @@ async fn persistent_recovery_errors_keep_cancel_and_pending_ids() {
         gate.failures.store(usize::MAX, Ordering::SeqCst);
         let rx = config.subscribe_events();
         let wait = tickets_of(
-            &waiter(&config, rx, crate::config::DelegationWaitPolicy::All),
+            &waiter(
+                &config,
+                rx,
+                querymt_agent_runtime::config::DelegationWaitPolicy::All,
+            ),
             &["pending"],
         );
         let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
@@ -1067,15 +1110,17 @@ async fn persistent_recovery_errors_keep_cancel_and_pending_ids() {
 async fn steering_during_recovery_suspends_only_pending_ids_for_reconciliation() {
     use std::sync::atomic::Ordering;
     for policy in [
-        crate::config::DelegationWaitPolicy::Any,
-        crate::config::DelegationWaitPolicy::All,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
     ] {
         let (mut config, mut exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, usize::MAX);
         gate.failures.store(usize::MAX, Ordering::SeqCst);
-        let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
-            querymt_agent_core::model::TurnId::new(),
-        ));
+        let inbox = Arc::new(
+            querymt_agent_runtime::agent::turn_control::SteeringInbox::new(
+                querymt_agent_core::model::TurnId::new(),
+            ),
+        );
         exec.steering = Some(inbox.clone());
         let rx = config.subscribe_events();
         let wait = tickets_of(&waiter(&config, rx, policy.clone()), &["a", "b"]);
@@ -1083,7 +1128,7 @@ async fn steering_during_recovery_suspends_only_pending_ids_for_reconciliation()
             let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
             tokio::pin!(waiting);
             tokio::select! { _ = gate.entered.notified() => {}, _ = &mut waiting => panic!("early wait exit") }
-            if policy == crate::config::DelegationWaitPolicy::All {
+            if policy == querymt_agent_runtime::config::DelegationWaitPolicy::All {
                 config.event_sink.emit_ephemeral(
                     &exec.session_id,
                     AgentEventKind::DelegationCompleted {
@@ -1101,8 +1146,8 @@ async fn steering_during_recovery_suspends_only_pending_ids_for_reconciliation()
                 .push(
                     "steering".into(),
                     None,
-                    vec![crate::acp::protocol::ContentBlock::Text(
-                        crate::acp::protocol::TextContent::new("continue"),
+                    vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
+                        querymt_agent_runtime::acp::protocol::TextContent::new("continue"),
                     )],
                 )
                 .await
@@ -1117,7 +1162,7 @@ async fn steering_during_recovery_suspends_only_pending_ids_for_reconciliation()
         assert!(suspended.contains(&"b".to_string()));
         assert_eq!(
             suspended.contains(&"a".to_string()),
-            policy == crate::config::DelegationWaitPolicy::Any
+            policy == querymt_agent_runtime::config::DelegationWaitPolicy::Any
         );
         assert_eq!(
             inbox.pending_count().await,
@@ -1151,7 +1196,11 @@ async fn run_end_wait_under_any_hands_back_the_unreported_delegations() {
         turn.run_end_wait = run_end_wait;
         let rx = config.subscribe_events();
         let wait = tickets_of(
-            &waiter(&config, rx, crate::config::DelegationWaitPolicy::Any),
+            &waiter(
+                &config,
+                rx,
+                querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+            ),
             &["a", "b"],
         );
         config.event_sink.emit_ephemeral(
@@ -1248,15 +1297,17 @@ async fn suspended_delegation_recovery_does_not_depend_on_live_receiver() {
 
 /// Gives the run a steer that is pending, so the next wait parks at once.
 async fn pending_steer(exec: &mut TurnEnv) {
-    let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
-        querymt_agent_core::model::TurnId::new(),
-    ));
+    let inbox = Arc::new(
+        querymt_agent_runtime::agent::turn_control::SteeringInbox::new(
+            querymt_agent_core::model::TurnId::new(),
+        ),
+    );
     inbox
         .push(
             "steering".into(),
             None,
-            vec![crate::acp::protocol::ContentBlock::Text(
-                crate::acp::protocol::TextContent::new("continue"),
+            vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
+                querymt_agent_runtime::acp::protocol::TextContent::new("continue"),
             )],
         )
         .await
@@ -1297,7 +1348,11 @@ async fn park_by_steer(
 async fn all_wait_after_a_steer_does_not_wait_for_the_parked_delegations() {
     let (config, mut exec, mut turn, _dir) = fixture().await;
     let rx = config.subscribe_events();
-    let waiter = waiter(&config, rx, crate::config::DelegationWaitPolicy::All);
+    let waiter = waiter(
+        &config,
+        rx,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
+    );
     park_by_steer(&config, &mut exec, &mut turn, &waiter, &["b"]).await;
     completed(&config, &exec.session_id, "b").await;
     completed(&config, &exec.session_id, "e").await;
@@ -1323,7 +1378,11 @@ async fn all_wait_after_a_steer_does_not_wait_for_the_parked_delegations() {
 async fn any_wait_after_a_steer_keeps_the_parked_delegations_owed() {
     let (config, mut exec, mut turn, _dir) = fixture().await;
     let rx = config.subscribe_events();
-    let waiter = waiter(&config, rx, crate::config::DelegationWaitPolicy::Any);
+    let waiter = waiter(
+        &config,
+        rx,
+        querymt_agent_runtime::config::DelegationWaitPolicy::Any,
+    );
     park_by_steer(&config, &mut exec, &mut turn, &waiter, &["b"]).await;
     // `b` ends first, but only `e` is what this wait counts.
     completed(&config, &exec.session_id, "b").await;
@@ -1385,10 +1444,16 @@ async fn parked_notice_names_the_delegations_of_the_interrupted_wait() {
 async fn steer_drops_what_an_all_wait_collected() {
     let (config, mut exec, mut turn, _dir) = fixture().await;
     let rx = config.subscribe_events();
-    let waiter = waiter(&config, rx, crate::config::DelegationWaitPolicy::All);
-    let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
-        querymt_agent_core::model::TurnId::new(),
-    ));
+    let waiter = waiter(
+        &config,
+        rx,
+        querymt_agent_runtime::config::DelegationWaitPolicy::All,
+    );
+    let inbox = Arc::new(
+        querymt_agent_runtime::agent::turn_control::SteeringInbox::new(
+            querymt_agent_core::model::TurnId::new(),
+        ),
+    );
     exec.steering = Some(inbox.clone());
     {
         let waiting = transition_waiting_for_event(
@@ -1408,8 +1473,8 @@ async fn steer_drops_what_an_all_wait_collected() {
             .push(
                 "steering".into(),
                 None,
-                vec![crate::acp::protocol::ContentBlock::Text(
-                    crate::acp::protocol::TextContent::new("continue"),
+                vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
+                    querymt_agent_runtime::acp::protocol::TextContent::new("continue"),
                 )],
             )
             .await
@@ -1545,16 +1610,18 @@ fn fake_ticket(waiter: &Arc<FakeWaiter>, id: &str) -> WaitTicket {
 #[tokio::test]
 async fn wait_set_is_parked_on_a_steer() {
     let (config, mut exec, mut turn, _dir) = fixture().await;
-    let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
-        querymt_agent_core::model::TurnId::new(),
-    ));
+    let inbox = Arc::new(
+        querymt_agent_runtime::agent::turn_control::SteeringInbox::new(
+            querymt_agent_core::model::TurnId::new(),
+        ),
+    );
     exec.steering = Some(inbox.clone());
     inbox
         .push(
             "steering".into(),
             None,
-            vec![crate::acp::protocol::ContentBlock::Text(
-                crate::acp::protocol::TextContent::new("continue"),
+            vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
+                querymt_agent_runtime::acp::protocol::TextContent::new("continue"),
             )],
         )
         .await

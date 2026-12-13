@@ -1,18 +1,18 @@
 //! `build_root`: when a runtime's root may delegate.
 
 use super::root_fixtures::*;
-use crate::agent::LocalAgentHandle;
-use crate::config::ToolRef;
-use crate::delegation::DelegationHandle as _;
-use crate::delegation::RosterHandle as _;
-use crate::test_utils::MockLlmProvider;
+use crate::DelegationHandle as _;
+use crate::RosterHandle as _;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::config::ToolRef;
+use querymt_agent_runtime::test_utils::MockLlmProvider;
 use std::sync::Arc;
 
 #[tokio::test]
 async fn every_member_shares_the_runtime_event_stream() {
     let (root, _dir) = root_with_member_and_plans(&[], Some(protocol_plans("writer"))).await;
     let root_fanout = root.config.event_sink.fanout().clone();
-    let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
+    let roster = crate::members::roster_of(&root).expect("root has a roster");
 
     for id in ["helper", "writer"] {
         let member = roster
@@ -34,9 +34,9 @@ async fn every_member_shares_the_runtime_event_stream() {
 
 #[tokio::test]
 async fn protocol_target_activity_reaches_the_parents_client() {
-    use crate::acp::shared::{SessionOwnerMap, is_event_owned};
-    use crate::session::domain::ForkOrigin;
     use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
+    use querymt_agent_runtime::acp::shared::{SessionOwnerMap, is_event_owned};
+    use querymt_agent_runtime::session::domain::ForkOrigin;
 
     let (root, _dir) = root_with_member_and_plans(&[], Some(protocol_plans("writer"))).await;
 
@@ -44,7 +44,7 @@ async fn protocol_target_activity_reaches_the_parents_client() {
     let mut events = root.config.event_sink.fanout().subscribe();
 
     // The protocol target is built after the client subscribed.
-    let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
+    let roster = crate::members::roster_of(&root).expect("root has a roster");
     let member = roster.snapshot().get("writer").cloned().expect("listed");
     let member = roster.resolve(&member).expect("writer builds");
     let member = member.as_local().expect("local member").clone();
@@ -84,7 +84,8 @@ async fn protocol_target_activity_reaches_the_parents_client() {
                 child_session_id: child.clone(),
                 target_agent_id: "writer".into(),
                 origin: ForkOrigin::Delegation,
-                fork_point_type: crate::session::domain::ForkPointType::ProgressEntry,
+                fork_point_type:
+                    querymt_agent_runtime::session::domain::ForkPointType::ProgressEntry,
                 fork_point_ref: "1".into(),
                 instructions: None,
                 selected_model_id: None,
@@ -163,7 +164,7 @@ async fn member_agents_are_not_offered_the_delegate_tool() {
         root.config.tool_registry.find("delegate").is_some(),
         "the root itself is offered `delegate`"
     );
-    let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
+    let roster = crate::members::roster_of(&root).expect("root has a roster");
     let member = roster
         .snapshot()
         .get("helper")
@@ -176,7 +177,7 @@ async fn member_agents_are_not_offered_the_delegate_tool() {
         "a member's tool list must not contain `delegate`"
     );
     assert!(
-        crate::delegation::members::roster_of(&member).is_none(),
+        crate::members::roster_of(&member).is_none(),
         "a member has no roster of its own"
     );
     assert!(member.delegation_orchestrator().is_none());
@@ -191,9 +192,7 @@ async fn delegation_is_disabled() {
         root_with_member_and_plans(&["read_tool"], Some(protocol_plans("writer"))).await;
     assert!(root.delegation_orchestrator().is_none());
     assert!(root.config.tool_registry.find("delegate").is_none());
-    let snapshot = crate::delegation::members::roster_of(&root)
-        .expect("roster")
-        .snapshot();
+    let snapshot = crate::members::roster_of(&root).expect("roster").snapshot();
     let ids: Vec<String> = snapshot.iter().map(|m| m.id().to_string()).collect();
     assert_eq!(ids, ["helper"]);
     root.shutdown().await;
@@ -234,9 +233,9 @@ async fn agent_whose_tools_exclude_delegate_cannot_delegate() {
 /// registry, not the root's.
 #[tokio::test]
 async fn tool_inventory_of_a_member_hosted_session() {
-    use crate::send_agent::SendAgent;
+    use querymt_agent_runtime::send_agent::SendAgent;
     let (root, dir) = root_with_member(&[]).await;
-    let helper = crate::delegation::members::roster_of(&root)
+    let helper = crate::members::roster_of(&root)
         .expect("roster")
         .local_member("helper")
         .expect("helper builds");
@@ -251,13 +250,13 @@ async fn tool_inventory_of_a_member_hosted_session() {
 
     let params = serde_json::json!({ "sessionId": session_id });
     let response = root
-        .ext_method(crate::acp::protocol::ExtRequest::new(
+        .ext_method(querymt_agent_runtime::acp::protocol::ExtRequest::new(
             "querymt/session/tools",
             Arc::from(serde_json::value::RawValue::from_string(params.to_string()).unwrap()),
         ))
         .await
         .expect("the inventory of the member's session");
-    let inventory: crate::control::tool_inventory::ToolInventoryResponse =
+    let inventory: querymt_agent_runtime::control::tool_inventory::ToolInventoryResponse =
         serde_json::from_str(response.0.get()).unwrap();
     assert_eq!(inventory.session_id, session_id);
     assert!(!inventory.tools.is_empty());
@@ -270,7 +269,7 @@ async fn tool_inventory_of_a_member_hosted_session() {
 #[tokio::test]
 async fn member_hosted_session_is_unloaded_idle_and_kept_while_held() {
     let (root, dir) = root_with_member(&[]).await;
-    let helper = crate::delegation::members::roster_of(&root)
+    let helper = crate::members::roster_of(&root)
         .expect("roster")
         .local_member("helper")
         .expect("helper builds");
@@ -317,16 +316,18 @@ async fn member_hosted_session_is_unloaded_idle_and_kept_while_held() {
 /// Changing the roster of a running root (design D9).
 mod roster_changes {
     use super::*;
-    use crate::acp::protocol::{ContentBlock, NewSessionRequest, PromptRequest, TextContent};
-    use crate::delegation::member::MemberSpec;
-    use crate::delegation::roster::{MemberOrigin, RosterError};
-    use crate::send_agent::SendAgent as _;
-    use crate::session::domain::{Delegation, DelegationStatus};
-    use crate::test_utils::MockChatResponse;
-    use crate::tools::{ToolContext, ToolError};
+    use crate::member::MemberSpec;
+    use crate::roster::{MemberOrigin, RosterError};
     use async_trait::async_trait;
     use querymt::chat::Tool;
     use querymt_agent_core::events::AgentEventKind;
+    use querymt_agent_runtime::acp::protocol::{
+        ContentBlock, NewSessionRequest, PromptRequest, TextContent,
+    };
+    use querymt_agent_runtime::send_agent::SendAgent as _;
+    use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus};
+    use querymt_agent_runtime::test_utils::MockChatResponse;
+    use querymt_agent_runtime::tools::{ToolContext, ToolError};
     use std::sync::Mutex;
 
     type Seen = Arc<Mutex<Vec<Vec<Tool>>>>;
@@ -517,7 +518,7 @@ mod roster_changes {
     async fn member_added_to_a_plain_agent_can_be_delegated_to() {
         let (root, _dir, _seen) = plain_root().await;
         assert!(
-            crate::delegation::members::roster_of(&root)
+            crate::members::roster_of(&root)
                 .unwrap()
                 .snapshot()
                 .is_empty()
@@ -525,9 +526,7 @@ mod roster_changes {
 
         let generation = root.add_roster_member(spec("reviewer")).await.unwrap();
         assert_eq!(generation.get(), 1);
-        let snapshot = crate::delegation::members::roster_of(&root)
-            .unwrap()
-            .snapshot();
+        let snapshot = crate::members::roster_of(&root).unwrap().snapshot();
         assert_eq!(
             snapshot.get("reviewer").unwrap().origin(),
             MemberOrigin::Runtime
@@ -635,17 +634,15 @@ mod roster_changes {
 
     #[tokio::test]
     async fn activity_of_a_member_added_after_connect_reaches_the_client() {
-        use crate::acp::shared::{SessionOwnerMap, is_event_owned};
-        use crate::session::domain::{ForkOrigin, ForkPointType};
+        use querymt_agent_runtime::acp::shared::{SessionOwnerMap, is_event_owned};
+        use querymt_agent_runtime::session::domain::{ForkOrigin, ForkPointType};
 
         let (root, _dir, _seen) = plain_root().await;
         // The client subscribes first, the way every ACP transport does.
         let mut events = root.config.event_sink.fanout().subscribe();
 
         root.add_roster_member(spec("reviewer")).await.unwrap();
-        let roster = crate::delegation::members::roster_of(&root)
-            .unwrap()
-            .clone();
+        let roster = crate::members::roster_of(&root).unwrap().clone();
         let member = roster.snapshot().get("reviewer").cloned().unwrap();
         let member = roster.resolve(&member).unwrap().as_local().unwrap().clone();
 
@@ -739,7 +736,7 @@ mod roster_changes {
         );
         assert!(error.to_string().contains("workspace service"), "{error}");
         assert_eq!(
-            crate::delegation::members::roster_of(&root)
+            crate::members::roster_of(&root)
                 .unwrap()
                 .snapshot()
                 .generation()
@@ -777,7 +774,7 @@ mod roster_changes {
             "{text}"
         );
         assert_eq!(
-            crate::delegation::members::roster_of(&root)
+            crate::members::roster_of(&root)
                 .unwrap()
                 .snapshot()
                 .generation()
@@ -793,8 +790,8 @@ mod roster_changes {
 
     #[tokio::test]
     async fn runtime_added_member_with_a_delivery_override() {
-        use crate::config::RepositoryKnowledgeSettings;
-        use crate::knowledge::repository::RepositoryKnowledgeRegistry;
+        use querymt_agent_runtime::config::RepositoryKnowledgeSettings;
+        use querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry;
 
         let repo = tempfile::tempdir().unwrap();
         for (path, body) in [
@@ -836,27 +833,27 @@ mod roster_changes {
             .await
             .expect("member is added");
 
-        let roster = crate::delegation::members::roster_of(&root)
-            .unwrap()
-            .snapshot();
+        let roster = crate::members::roster_of(&root).unwrap().snapshot();
         let scout = roster.get("scout").expect("scout is listed");
-        let Some(crate::delegation::roster::MemberAgent::Local(scout)) = scout.agent() else {
+        let Some(crate::roster::MemberAgent::Local(scout)) = scout.agent() else {
             panic!("scout is local")
         };
         assert!(scout.config.repository_delivery().unwrap().orientation);
         assert!(!root.config.repository_delivery().unwrap().orientation);
 
-        let orient = |config: Arc<crate::agent::agent_config::AgentConfig>| {
+        let orient = |config: Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>| {
             let cwd = repo.path().to_path_buf();
             async move {
                 let store = config.storage.session_store();
                 let session = store.create_session(None, None, None, None).await.unwrap();
-                let state =
-                    crate::session::runtime::RuntimeContext::new(store, session.public_id.clone())
-                        .await
-                        .unwrap();
-                let mut turn = crate::agent::execution::turn::Turn::new(state);
-                crate::agent::repository_delivery::orientation_contexts(
+                let state = querymt_agent_runtime::session::runtime::RuntimeContext::new(
+                    store,
+                    session.public_id.clone(),
+                )
+                .await
+                .unwrap();
+                let mut turn = querymt_agent_runtime::agent::execution::turn::Turn::new(state);
+                querymt_agent_runtime::agent::repository_delivery::orientation_contexts(
                     &config,
                     &session.public_id,
                     Some(&cwd),
@@ -892,7 +889,7 @@ mod roster_changes {
             "{error}"
         );
         assert!(
-            crate::delegation::members::roster_of(&root)
+            crate::members::roster_of(&root)
                 .unwrap()
                 .snapshot()
                 .is_empty()
@@ -909,14 +906,16 @@ mod roster_changes {
 /// one the turn raises through (task 7.1: `AgentConfig::stages`).
 mod stage_table {
     use super::*;
-    use crate::acp::protocol::{ContentBlock, NewSessionRequest, PromptRequest, TextContent};
-    use crate::extension::{
-        AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx,
-    };
-    use crate::send_agent::SendAgent as _;
-    use crate::test_utils::MockChatResponse;
     use async_trait::async_trait;
     use querymt_agent_core::stage::{Stage, StageError, StageOutcome};
+    use querymt_agent_runtime::acp::protocol::{
+        ContentBlock, NewSessionRequest, PromptRequest, TextContent,
+    };
+    use querymt_agent_runtime::extension::{
+        AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx,
+    };
+    use querymt_agent_runtime::send_agent::SendAgent as _;
+    use querymt_agent_runtime::test_utils::MockChatResponse;
 
     struct Ping;
 
@@ -973,7 +972,7 @@ mod stage_table {
 
     #[tokio::test]
     async fn root_member_and_lazy_handles_raise_through_the_table_of_their_config() {
-        let factory: crate::extension::ExtensionFactory =
+        let factory: querymt_agent_runtime::extension::ExtensionFactory =
             Box::new(|_env| Arc::new(PingExtension) as Arc<dyn Extension>);
         let (root, _dir, _storage) =
             root_over_with_extensions(vec![factory], quiet_mock(), &[], None, vec![], true).await;
@@ -984,7 +983,7 @@ mod stage_table {
         assert!(root.extension_stages().handles::<Ping>());
 
         // A member built by `build_local_member`.
-        let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
+        let roster = crate::members::roster_of(&root).expect("root has a roster");
         let member = roster.snapshot().get("helper").cloned().expect("listed");
         let member = roster.resolve(&member).expect("helper builds");
         assert!(same_table(member.as_local().expect("local member")));
@@ -1044,7 +1043,7 @@ mod stage_table {
         assert!(
             !bare
                 .config
-                .handles::<crate::extension::hook_stages::ContextHookRequest>()
+                .handles::<querymt_agent_runtime::extension::hook_stages::ContextHookRequest>()
         );
         let session = bare
             .new_session(NewSessionRequest::new(std::env::temp_dir()))
@@ -1072,10 +1071,12 @@ mod stage_table {
     /// `build_root`: the turn raises through the table its config holds.
     #[tokio::test]
     async fn a_blocking_hook_blocks_the_prompt_of_a_root_built_by_build_root() {
-        use crate::extension::hook_stages::{UserPromptSubmitRequest, UserPromptSubmitResult};
-        use crate::extension::scripted_stage_tests::{Scripted, Stages};
+        use querymt_agent_runtime::extension::hook_stages::{
+            UserPromptSubmitRequest, UserPromptSubmitResult,
+        };
+        use querymt_agent_runtime::extension::scripted_stage_tests::{Scripted, Stages};
         let hooks = Stages::new(|b| {
-            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
             b.handler::<UserPromptSubmitRequest>(Scripted::<UserPromptSubmitRequest>::with(|| {
                 UserPromptSubmitResult {
                     should_block: true,
@@ -1090,7 +1091,7 @@ mod stage_table {
             None,
             vec![],
             false,
-            crate::template::TemplateVars::default(),
+            querymt_agent_runtime::template::TemplateVars::default(),
             None,
             vec![],
             hooks,
@@ -1121,8 +1122,8 @@ mod stage_table {
 /// of the in-place extensions (design D3, task 7.8, deviations.md DEV-92).
 mod installer_registered_on_the_port {
     use super::*;
-    use crate::config::MemberBuildSpec;
-    use crate::extension::{
+    use querymt_agent_runtime::config::MemberBuildSpec;
+    use querymt_agent_runtime::extension::{
         AgentRuntimeBuilder, Extension, ExtensionId, InstallError, MemberBuilder, MemberInstaller,
     };
 
@@ -1158,7 +1159,7 @@ mod installer_registered_on_the_port {
     #[tokio::test]
     async fn is_run_for_a_configured_member_and_for_one_built_on_first_use() {
         let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let factory: crate::extension::ExtensionFactory = {
+        let factory: querymt_agent_runtime::extension::ExtensionFactory = {
             let seen = seen.clone();
             Box::new(move |_env| Arc::new(Registers(seen)) as Arc<dyn Extension>)
         };
@@ -1176,7 +1177,7 @@ mod installer_registered_on_the_port {
 
         // The configured member was built inside `build_root`.
         assert_eq!(*seen.lock(), ["helper"]);
-        let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
+        let roster = crate::members::roster_of(&root).expect("root has a roster");
         let helper = roster.local_member("helper").expect("helper is built");
         assert_eq!(helper.config.provider.agent_id.as_deref(), Some("recorded"));
 
@@ -1192,8 +1193,8 @@ mod installer_registered_on_the_port {
 /// delegation extension starts it, `build_root` does not.
 mod service_lifecycle {
     use super::*;
-    use crate::tools::{ToolContext, ToolError};
     use async_trait::async_trait;
+    use querymt_agent_runtime::tools::{ToolContext, ToolError};
 
     struct NoContext;
 
@@ -1227,10 +1228,10 @@ mod service_lifecycle {
             None,
             vec![],
             true,
-            crate::template::TemplateVars::default(),
+            querymt_agent_runtime::template::TemplateVars::default(),
             None,
             vec![],
-            crate::extension::scripted_stage_tests::Stages::none(),
+            querymt_agent_runtime::extension::scripted_stage_tests::Stages::none(),
         )
         .await;
         (root, dir)

@@ -3,11 +3,11 @@
 //! `agent/handle/ext_methods.rs` (task 8.3), where `TestAgent::new` listed the
 //! members' extension; here the agent lists it itself.
 
-use crate::delegation::members::members_factory;
-use crate::test_utils::TestAgent;
+use crate::members::members_factory;
+use querymt_agent_runtime::test_utils::TestAgent;
 
 async fn agent_with_members() -> (TestAgent, tempfile::TempDir) {
-    let (roster, dir) = crate::delegation::roster::test_roster().await;
+    let (roster, dir) = crate::roster::test_roster().await;
     let agent = TestAgent::new()
         .await
         .with_extensions(vec![members_factory(roster)]);

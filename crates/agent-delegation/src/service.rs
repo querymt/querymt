@@ -9,17 +9,17 @@
 use super::DelegationOrchestrator;
 use super::root::build_summarizer;
 use super::roster::AgentRoster;
-use crate::agent::LocalAgentHandle;
-use crate::agent::agent_config::AgentConfig;
-use crate::config::DelegationSettings;
-use crate::extension::{
-    AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, RoutingTable,
-    WeakAgentRuntime,
-};
-use crate::session::store::SessionStore;
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use querymt::plugin::host::PluginRegistry;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::config::DelegationSettings;
+use querymt_agent_runtime::extension::{
+    AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, RoutingTable,
+    WeakAgentRuntime,
+};
+use querymt_agent_runtime::session::store::SessionStore;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

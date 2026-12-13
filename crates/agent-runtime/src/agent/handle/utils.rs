@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn format_error_chain(err: &anyhow::Error) -> String {
+pub fn format_error_chain(err: &anyhow::Error) -> String {
     let mut parts: Vec<String> = Vec::new();
     for cause in err.chain() {
         let message = cause.to_string();
@@ -11,7 +11,7 @@ pub(super) fn format_error_chain(err: &anyhow::Error) -> String {
     parts.join(": ")
 }
 
-pub(super) fn format_prefixed_error_chain(prefix: &str, err: &anyhow::Error) -> String {
+pub fn format_prefixed_error_chain(prefix: &str, err: &anyhow::Error) -> String {
     format!("{prefix}: {}", format_error_chain(err))
 }
 

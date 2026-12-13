@@ -9,23 +9,23 @@
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext};
 use super::protocol_targets::merge_protocol_targets;
 use super::roster::{AgentRoster, Member, MemberOrigin, RosterError, RosterSnapshot};
-use crate::agent::LocalAgentHandle;
-use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::agent::builtin_tools::DelegateTool;
-use crate::agent::core::ToolConfig;
-use crate::config::{
-    DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
-    SkillsConfig, ToolRef,
-};
-use crate::delegation::DelegationSummarizer;
-use crate::delegation::service::{DelegationExtension, ServiceGate, ServiceParams, ServiceSlot};
-use crate::delegation::wait::DelegationWaiter;
-use crate::middleware::{FactoryCx, Middleware};
-use crate::session::provider::SessionProvider;
-use crate::session::store::SessionStore;
+use crate::DelegationSummarizer;
+use crate::delegate::DelegateTool;
+use crate::service::{DelegationExtension, ServiceGate, ServiceParams, ServiceSlot};
+use crate::wait::DelegationWaiter;
 use anyhow::Result;
 use querymt::plugin::host::PluginRegistry;
 use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
+use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_runtime::agent::core::ToolConfig;
+use querymt_agent_runtime::config::{
+    DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
+    SkillsConfig, ToolRef,
+};
+use querymt_agent_runtime::middleware::{FactoryCx, Middleware};
+use querymt_agent_runtime::session::provider::SessionProvider;
+use querymt_agent_runtime::session::store::SessionStore;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -56,10 +56,10 @@ pub struct RootParts {
     pub middleware_factories: Vec<MiddlewareFactory>,
     pub middleware_entries: Vec<MiddlewareEntry>,
     /// The extensions the composition root adds to the root's runtime.
-    pub extensions: Vec<crate::extension::ExtensionFactory>,
+    pub extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     /// The routing of delegates that run on a peer: its table and tools. Used
     /// only when delegation is enabled.
-    pub peer_routing: Option<crate::extension::PeerRouting>,
+    pub peer_routing: Option<querymt_agent_runtime::extension::PeerRouting>,
 }
 
 /// The one rule for whether a runtime delegates: the flag is on and the root's
@@ -172,7 +172,7 @@ pub async fn build_root(
     // entries is reported after they are built (below), so that a bad
     // delegate is reported first, as when the delegates were built before the
     // root's middleware. Without delegates no handle is built for it.
-    let root_assembly = match crate::middleware::build_from_entries(
+    let root_assembly = match querymt_agent_runtime::middleware::build_from_entries(
         &delegation.middleware_entries,
         &middleware_drivers,
         &initial_config,
@@ -194,7 +194,7 @@ pub async fn build_root(
     let members_roster = roster.clone();
     let members_overrides = overrides.clone();
     extensions.push(Box::new(move |env| {
-        Arc::new(crate::delegation::members::DelegationMembers::of(
+        Arc::new(crate::members::DelegationMembers::of(
             env,
             members_roster,
             members_overrides,

@@ -2,30 +2,32 @@
 //! a mock provider, real local delegate handles with scripted behaviours, and
 //! the middleware stubs that produce them.
 
-use crate::agent::LocalAgentHandle as AgentHandle;
-use crate::agent::agent_config::AgentConfig;
-use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::agent::core::ToolPolicy;
-use crate::agent::execution::CycleOutcome;
-use crate::agent::execution::turn::{Turn, TurnEnv};
-use crate::delegation::roster::{Member, MemberAgent, MemberOrigin};
-use crate::delegation::{AgentInfo, DelegationOrchestrator};
-use crate::middleware::{HookCx, Middleware, StepVerdict, Stop, TurnInfo, TurnMiddleware};
-use crate::session::backend::StorageBackend;
-use crate::session::runtime::RuntimeContext;
-use crate::session::sqlite_storage::SqliteStorage;
-use crate::session::store::{SessionExecutionConfig, SessionStore};
-use crate::test_utils::helpers::empty_plugin_registry;
-use crate::test_utils::{
-    Act, MockChatResponse, MockLlmProvider, ScriptedMiddleware, SharedLlmProvider,
-    TestProviderFactory, mock_plugin_registry, mock_plugin_registry_in, mock_querymt_tool_call,
-};
+use crate::roster::{Member, MemberAgent, MemberOrigin};
+use crate::{AgentInfo, DelegationOrchestrator};
 use anyhow::Result;
 use mockall::Sequence;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::StopType;
 use querymt_agent_core::model::AgentMessage;
+use querymt_agent_runtime::agent::LocalAgentHandle as AgentHandle;
+use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_runtime::agent::core::ToolPolicy;
+use querymt_agent_runtime::agent::execution::CycleOutcome;
+use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
+use querymt_agent_runtime::middleware::{
+    HookCx, Middleware, StepVerdict, Stop, TurnInfo, TurnMiddleware,
+};
+use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_runtime::session::runtime::RuntimeContext;
+use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+use querymt_agent_runtime::session::store::{SessionExecutionConfig, SessionStore};
+use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
+use querymt_agent_runtime::test_utils::{
+    Act, MockChatResponse, MockLlmProvider, ScriptedMiddleware, SharedLlmProvider,
+    TestProviderFactory, mock_plugin_registry, mock_plugin_registry_in, mock_querymt_tool_call,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -76,7 +78,7 @@ impl TurnMiddleware for CancellationGateMiddleware {
     async fn on_step_start(
         &mut self,
         _cx: &mut HookCx<'_>,
-    ) -> crate::middleware::Result<StepVerdict> {
+    ) -> querymt_agent_runtime::middleware::Result<StepVerdict> {
         self.entered.notify_one();
         self.release.notified().await;
         Ok(StepVerdict::Proceed)
@@ -232,28 +234,30 @@ impl<S: querymt_agent_core::stage::Stage + 'static> FileGate<S> {
     pub(crate) fn stages(
         entered: &std::path::Path,
         release: &std::path::Path,
-    ) -> crate::extension::scripted_stage_tests::Stages {
+    ) -> querymt_agent_runtime::extension::scripted_stage_tests::Stages {
         let gate = Arc::new(Self {
             entered: entered.to_path_buf(),
             release: release.to_path_buf(),
             stage: std::marker::PhantomData,
         });
-        crate::extension::scripted_stage_tests::Stages::new(move |b| {
-            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+        querymt_agent_runtime::extension::scripted_stage_tests::Stages::new(move |b| {
+            querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
             b.handler::<S>(gate);
         })
     }
 }
 
 #[async_trait::async_trait]
-impl<S: querymt_agent_core::stage::Stage + 'static> crate::extension::Handles<S> for FileGate<S> {
-    fn phase(&self) -> crate::extension::Phase {
-        crate::extension::Phase::Decide
+impl<S: querymt_agent_core::stage::Stage + 'static> querymt_agent_runtime::extension::Handles<S>
+    for FileGate<S>
+{
+    fn phase(&self) -> querymt_agent_runtime::extension::Phase {
+        querymt_agent_runtime::extension::Phase::Decide
     }
 
     async fn handle(
         &self,
-        _cx: &crate::extension::StageCx<'_>,
+        _cx: &querymt_agent_runtime::extension::StageCx<'_>,
         _stage: &S,
         _out: &mut S::Outcome,
     ) -> Result<(), querymt_agent_core::stage::StageError> {
@@ -276,13 +280,13 @@ pub const LOCKED_PROFILE_LOCKS_JSON: &str = "{\"mock\":{}}";
 pub type HarnessMember = (
     String,
     DelegateBehavior,
-    Option<Arc<dyn crate::agent::session_mcp::SessionMcpAttachmentSource>>,
+    Option<Arc<dyn querymt_agent_runtime::agent::session_mcp::SessionMcpAttachmentSource>>,
 );
 
 /// A real git repository and the managed-workspace service delegates share,
 /// for isolated-delegation tests.
 pub struct WorkspaceFixture {
-    pub service: Arc<crate::worktree::WorkspaceService>,
+    pub service: Arc<querymt_agent_runtime::worktree::WorkspaceService>,
     pub repo: TempDir,
     pub _storage_root: TempDir,
 }
@@ -290,7 +294,7 @@ pub struct WorkspaceFixture {
 pub struct TestHarness {
     pub config: Arc<AgentConfig>,
     /// The root handle the orchestrator is weakly bound to.
-    pub delegator: Arc<crate::agent::LocalAgentHandle>,
+    pub delegator: Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
     pub(crate) env: TurnEnv,
     pub(crate) turn: Turn,
     pub provider: Arc<Mutex<MockLlmProvider>>,
@@ -312,8 +316,8 @@ impl TestHarness {
         &self,
         agent: &str,
         objective: &str,
-        authority: &crate::agent::session_actor::TurnAuthority,
-    ) -> crate::session::domain::Delegation {
+        authority: &querymt_agent_runtime::agent::session_actor::TurnAuthority,
+    ) -> querymt_agent_runtime::session::domain::Delegation {
         self.turn
             .state
             .record_delegation(
@@ -322,7 +326,7 @@ impl TestHarness {
                 None,
                 None,
                 None,
-                crate::worktree::DelegationIsolation::Shared,
+                querymt_agent_runtime::worktree::DelegationIsolation::Shared,
                 authority.stored_origin(),
             )
             .await
@@ -348,7 +352,7 @@ impl TestHarness {
     /// command that records its input).
     pub async fn new_with_stages(
         behavior: DelegateBehavior,
-        stages: crate::extension::scripted_stage_tests::Stages,
+        stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
     ) -> Self {
         let members = ["agent", "agent1", "agent2"]
             .map(|id| (id.to_string(), behavior.clone(), None))
@@ -377,7 +381,7 @@ impl TestHarness {
     /// orchestrator's delegation stages).
     pub async fn new_with_workspace_members_and_stages(
         members: Vec<HarnessMember>,
-        stages: crate::extension::scripted_stage_tests::Stages,
+        stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
     ) -> Self {
         Self::build(vec![], members, None, true, Some(stages)).await
     }
@@ -389,7 +393,7 @@ impl TestHarness {
     pub async fn new_with_watchdog(
         members: Vec<HarnessMember>,
         workspace: bool,
-        settings: crate::config::DelegationSettings,
+        settings: querymt_agent_runtime::config::DelegationSettings,
         wait_timeout: Option<std::time::Duration>,
     ) -> Self {
         Self::build_with(
@@ -411,7 +415,7 @@ impl TestHarness {
     pub async fn new_with_watchdog_and_profile(
         members: Vec<HarnessMember>,
         workspace: bool,
-        settings: crate::config::DelegationSettings,
+        settings: querymt_agent_runtime::config::DelegationSettings,
         wait_timeout: Option<std::time::Duration>,
         profile_id: &str,
     ) -> Self {
@@ -432,7 +436,7 @@ impl TestHarness {
         members: Vec<HarnessMember>,
         delegate_reasoning_effort: Option<ReasoningEffort>,
         with_workspace: bool,
-        stages: Option<crate::extension::scripted_stage_tests::Stages>,
+        stages: Option<querymt_agent_runtime::extension::scripted_stage_tests::Stages>,
     ) -> Self {
         Self::build_with(
             history,
@@ -451,9 +455,9 @@ impl TestHarness {
         members: Vec<HarnessMember>,
         delegate_reasoning_effort: Option<ReasoningEffort>,
         with_workspace: bool,
-        stages: Option<crate::extension::scripted_stage_tests::Stages>,
+        stages: Option<querymt_agent_runtime::extension::scripted_stage_tests::Stages>,
         watchdog: Option<(
-            crate::config::DelegationSettings,
+            querymt_agent_runtime::config::DelegationSettings,
             Option<std::time::Duration>,
         )>,
         profile_id: Option<String>,
@@ -475,7 +479,7 @@ impl TestHarness {
         );
         let store: Arc<dyn SessionStore> = shared_storage.clone();
 
-        let provider_context = crate::session::provider::SessionProvider::new(
+        let provider_context = querymt_agent_runtime::session::provider::SessionProvider::new(
             registry.clone(),
             store.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
@@ -484,13 +488,17 @@ impl TestHarness {
         let provider_context = Arc::new(provider_context);
 
         let workspace = if with_workspace {
-            let repo = crate::worktree::test_support::init_repo();
+            let repo = querymt_agent_runtime::worktree::test_support::init_repo();
             let files = [("README.md", "hello\n")];
-            crate::worktree::test_support::commit_files(repo.path(), "initial", &files);
-            crate::worktree::test_support::materialize(repo.path(), &files);
+            querymt_agent_runtime::worktree::test_support::commit_files(
+                repo.path(),
+                "initial",
+                &files,
+            );
+            querymt_agent_runtime::worktree::test_support::materialize(repo.path(), &files);
             let storage_root = TempDir::new().expect("workspace storage root");
-            let service = Arc::new(crate::worktree::WorkspaceService::new(
-                Arc::new(crate::worktree::GixRepoOps::new()),
+            let service = Arc::new(querymt_agent_runtime::worktree::WorkspaceService::new(
+                Arc::new(querymt_agent_runtime::worktree::GixRepoOps::new()),
                 shared_storage
                     .workspace_repository()
                     .expect("sqlite storage exposes a workspace repository"),
@@ -551,8 +559,7 @@ impl TestHarness {
         // Create delegate agents as real LocalAgentHandles.
         // All delegates share the same in-memory SQLite store so parent_session_id
         // resolves correctly when creating delegation sessions.
-        let roster =
-            crate::delegation::roster::test_roster_on(registry.clone(), shared_storage.clone());
+        let roster = crate::roster::test_roster_on(registry.clone(), shared_storage.clone());
         for (id, behavior, attachments) in members {
             let delegate_handle = build_delegate_handle_in(
                 behavior,
@@ -576,7 +583,7 @@ impl TestHarness {
             None => (Default::default(), None),
         };
         let mut config_builder =
-            crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::from_provider(
                 shared_storage.clone(),
                 provider_context,
                 shared_storage.event_journal(),
@@ -588,14 +595,14 @@ impl TestHarness {
         // The turn asks the `delegate` tool what a finished call sets off, so
         // the harness registers the tool `build_root` registers (its calls
         // still run on the mock provider).
-        let waiter = Arc::new(crate::delegation::wait::DelegationWaiter::new(
+        let waiter = Arc::new(crate::wait::DelegationWaiter::new(
             shared_storage.event_journal(),
             config_builder.event_fanout(),
             settings.wait_policy.clone(),
         ));
         let parent_workspace = config_builder.workspace_service();
         config_builder.tool_registry_mut().add(Arc::new(
-            crate::agent::builtin_tools::DelegateTool::new(roster.clone(), waiter)
+            crate::delegate::DelegateTool::new(roster.clone(), waiter)
                 .with_workspace_service(parent_workspace),
         ));
         let config = Arc::new(config_builder.build());
@@ -604,14 +611,16 @@ impl TestHarness {
         let mut extensions = stages.map(|stages| stages.factories()).unwrap_or_default();
         let overrides =
             querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore::default();
-        extensions.push(crate::delegation::members::members_factory_with(
+        extensions.push(crate::members::members_factory_with(
             roster.clone(),
             overrides.clone(),
         ));
-        let delegator = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
-            config.clone(),
-            extensions,
-        ));
+        let delegator = Arc::new(
+            querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+                config.clone(),
+                extensions,
+            ),
+        );
 
         let mut orchestrator = DelegationOrchestrator::new(&delegator, roster, &settings, None)
             .with_delegate_model_overrides(overrides);
@@ -628,14 +637,19 @@ impl TestHarness {
         let orchestrator_handle = Some(orchestrator.start_listening(config.event_sink.fanout()));
 
         // Create a SessionRuntime for the execution context
-        let session_runtime = crate::agent::core::SessionRuntime::new(
+        let session_runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
             None,
             HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
+            querymt_agent_runtime::agent::core::McpToolState::empty(),
         );
 
-        let (mut env, turn) =
-            crate::test_utils::turn_parts(&config, context, session_runtime, runtime_context).await;
+        let (mut env, turn) = querymt_agent_runtime::test_utils::turn_parts(
+            &config,
+            context,
+            session_runtime,
+            runtime_context,
+        )
+        .await;
         // The `delegate` tool is registered only for its `after_call`: the
         // calls of the harness still run on the mock provider and the
         // request does not offer the tool.
@@ -661,14 +675,15 @@ impl TestHarness {
     }
 
     pub async fn run(&mut self) -> CycleOutcome {
-        self.turn.history = crate::agent::execution::turn::History::load(&self.env.session_handle)
-            .await
-            .expect("history loads");
-        crate::agent::execution::run_turn(
+        self.turn.history =
+            querymt_agent_runtime::agent::execution::turn::History::load(&self.env.session_handle)
+                .await
+                .expect("history loads");
+        querymt_agent_runtime::agent::execution::run_turn(
             &self.config,
             &self.env,
             &mut self.turn,
-            crate::agent::core::AgentMode::Build,
+            querymt_agent_runtime::agent::core::AgentMode::Build,
         )
         .await
         .expect("state machine")
@@ -799,7 +814,7 @@ impl TestHarness {
     pub async fn session_lifecycle(
         &self,
         session_id: &str,
-    ) -> crate::session::lifecycle::SessionLifecycle {
+    ) -> querymt_agent_runtime::session::lifecycle::SessionLifecycle {
         self.config
             .provider
             .history_store()
@@ -841,7 +856,7 @@ pub async fn build_delegate_handle(
     behavior: DelegateBehavior,
     shared_store: Arc<dyn SessionStore>,
     reasoning_effort: Option<ReasoningEffort>,
-) -> Arc<crate::agent::LocalAgentHandle> {
+) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
     build_delegate_handle_in(behavior, shared_store, reasoning_effort, None, None).await
 }
 
@@ -851,9 +866,11 @@ pub async fn build_delegate_handle_in(
     behavior: DelegateBehavior,
     shared_store: Arc<dyn SessionStore>,
     reasoning_effort: Option<ReasoningEffort>,
-    workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
-    attachments: Option<Arc<dyn crate::agent::session_mcp::SessionMcpAttachmentSource>>,
-) -> Arc<crate::agent::LocalAgentHandle> {
+    workspace_service: Option<Arc<querymt_agent_runtime::worktree::WorkspaceService>>,
+    attachments: Option<
+        Arc<dyn querymt_agent_runtime::agent::session_mcp::SessionMcpAttachmentSource>,
+    >,
+) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
     let delegate_provider = Arc::new(Mutex::new(MockLlmProvider::new()));
     {
         let mut mock = delegate_provider.lock().await;
@@ -932,8 +949,9 @@ pub async fn build_delegate_handle_in(
                         ));
                     }
                     assert!(
-                        last.text()
-                            .contains(crate::agent::execution::COMPACTION_CONTINUATION_NOTICE),
+                        last.text().contains(
+                            querymt_agent_runtime::agent::execution::COMPACTION_CONTINUATION_NOTICE
+                        ),
                         "the request ends with the compaction continuation notice, got: {}",
                         last.text()
                     );
@@ -981,7 +999,7 @@ pub async fn build_delegate_handle_in(
                 | DelegateBehavior::RequestOverTheWindowRefusesPrefill
                 | DelegateBehavior::ContextThresholdCompactionThenFails
         ) {
-            crate::test_utils::helpers::mock_plugin_registry_for(
+            querymt_agent_runtime::test_utils::helpers::mock_plugin_registry_for(
                 delegate_temp_dir.path(),
                 Arc::new(ToolUpdatesFactory(delegate_shared)),
             )
@@ -997,7 +1015,7 @@ pub async fn build_delegate_handle_in(
     let mut delegate_params = LLMParams::new().provider("mock").model("mock-model");
     delegate_params.reasoning_effort = reasoning_effort;
     let delegate_session_provider = Arc::new(
-        crate::session::provider::SessionProvider::new(
+        querymt_agent_runtime::session::provider::SessionProvider::new(
             delegate_plugin_registry,
             shared_store,
             delegate_params,
@@ -1010,14 +1028,15 @@ pub async fn build_delegate_handle_in(
             .expect("create delegate event journal storage"),
     );
 
-    let mut builder = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-        delegate_event_storage.clone(),
-        delegate_session_provider,
-        delegate_event_storage.event_journal(),
-    )
-    .with_tool_policy(ToolPolicy::ProviderOnly)
-    .with_max_steps(1)
-    .with_execution_timeout_secs(30);
+    let mut builder =
+        querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+            delegate_event_storage.clone(),
+            delegate_session_provider,
+            delegate_event_storage.event_journal(),
+        )
+        .with_tool_policy(ToolPolicy::ProviderOnly)
+        .with_max_steps(1)
+        .with_execution_timeout_secs(30);
 
     if let Some(service) = workspace_service {
         builder = builder.with_workspace_service(service);
@@ -1037,23 +1056,23 @@ pub async fn build_delegate_handle_in(
         builder = builder.with_middleware(always_stop());
     }
 
-    use crate::extension::hook_stages::SessionStartRequest;
+    use querymt_agent_runtime::extension::hook_stages::SessionStartRequest;
     let session_start_stages = match &behavior {
-        DelegateBehavior::SessionStartFails => {
-            Some(crate::extension::scripted_stage_tests::Stages::new(|b| {
-                crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+        DelegateBehavior::SessionStartFails => Some(
+            querymt_agent_runtime::extension::scripted_stage_tests::Stages::new(|b| {
+                querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
                 b.handler::<SessionStartRequest>(
-                    crate::extension::scripted_stage_tests::Scripted::<SessionStartRequest>::answering(
-                        |_| {
-                            Err(querymt_agent_core::stage::StageError::handler(
-                                <SessionStartRequest as querymt_agent_core::stage::Stage>::NAME,
-                                "injected session start failure",
-                            ))
-                        },
-                    ),
+                    querymt_agent_runtime::extension::scripted_stage_tests::Scripted::<
+                        SessionStartRequest,
+                    >::answering(|_| {
+                        Err(querymt_agent_core::stage::StageError::handler(
+                            <SessionStartRequest as querymt_agent_core::stage::Stage>::NAME,
+                            "injected session start failure",
+                        ))
+                    }),
                 );
-            }))
-        }
+            }),
+        ),
         DelegateBehavior::SessionStartGate { entered, release } => {
             Some(FileGate::<SessionStartRequest>::stages(entered, release))
         }
@@ -1080,11 +1099,11 @@ pub async fn build_delegate_handle_in(
         }
 
         // Enable auto-compaction with zero retries so the test doesn't sleep.
-        builder = builder.with_compaction_config(crate::config::CompactionConfig {
+        builder = builder.with_compaction_config(querymt_agent_runtime::config::CompactionConfig {
             auto: true,
             provider: None,
             model: None,
-            retry: crate::config::RetryConfig {
+            retry: querymt_agent_runtime::config::RetryConfig {
                 max_retries: 0,
                 initial_backoff_ms: 0,
                 backoff_multiplier: 1.0,
@@ -1100,18 +1119,20 @@ pub async fn build_delegate_handle_in(
     // Leak the TempDir so its contents survive the test
     std::mem::forget(delegate_temp_dir);
 
-    Arc::new(crate::agent::LocalAgentHandle::from_config_with(
-        delegate_config,
-        session_start_stages
-            .map(|stages| stages.factories())
-            .unwrap_or_default(),
-    ))
+    Arc::new(
+        querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+            delegate_config,
+            session_start_stages
+                .map(|stages| stages.factories())
+                .unwrap_or_default(),
+        ),
+    )
 }
 
 pub fn agent_info(id: &str) -> AgentInfo {
     AgentInfo {
         isolation: Default::default(),
-        id: crate::delegation::roster::AgentId::try_from(id).expect("non-empty id"),
+        id: crate::roster::AgentId::try_from(id).expect("non-empty id"),
         name: format!("{} name", id),
         description: format!("{} description", id),
         capabilities: vec![],
@@ -1138,29 +1159,29 @@ impl DelegateTestFixture {
             LLMParams::new().provider("mock").model("mock-model"),
         );
         let delegate_config = Arc::new(delegate_builder.build());
-        let delegate = Arc::new(crate::agent::LocalAgentHandle::from_config(delegate_config));
+        let delegate = Arc::new(querymt_agent_runtime::agent::LocalAgentHandle::from_config(
+            delegate_config,
+        ));
 
         let (planner_registry, _config_dir) = empty_plugin_registry()?;
         let planner_registry = Arc::new(planner_registry);
         let planner_storage = Arc::new(SqliteStorage::connect(":memory:".into()).await?);
 
-        let roster = crate::delegation::roster::test_roster_on(
-            planner_registry.clone(),
-            planner_storage.clone(),
-        );
+        let roster =
+            crate::roster::test_roster_on(planner_registry.clone(), planner_storage.clone());
         roster
-            .add(crate::delegation::roster::Member::built(
+            .add(crate::roster::Member::built(
                 AgentInfo {
                     isolation: Default::default(),
-                    id: crate::delegation::roster::AgentId::try_from("coder")?,
+                    id: crate::roster::AgentId::try_from("coder")?,
                     name: "Coder".to_string(),
                     description: "Delegate coder".to_string(),
                     capabilities: vec![],
                     required_capabilities: vec![],
                     meta: None,
                 },
-                crate::delegation::roster::MemberOrigin::Config,
-                crate::delegation::roster::MemberAgent::Local(delegate.clone()),
+                crate::roster::MemberOrigin::Config,
+                crate::roster::MemberAgent::Local(delegate.clone()),
             ))
             .map_err(anyhow::Error::from)?;
 
@@ -1169,10 +1190,12 @@ impl DelegateTestFixture {
             planner_storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         );
-        let planner = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
-            builder.build().into(),
-            vec![crate::delegation::members::members_factory(roster)],
-        ));
+        let planner = Arc::new(
+            querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+                builder.build().into(),
+                vec![crate::members::members_factory(roster)],
+            ),
+        );
 
         Ok(Self {
             planner,

@@ -109,8 +109,8 @@ impl LocalAgentHandle {
 
     /// A runtime with no extensions yet, for the tests that install a
     /// composition of their own with `install_extensions`.
-    #[cfg(test)]
-    pub(crate) fn from_config_uninstalled(config: Arc<AgentConfig>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_config_uninstalled(config: Arc<AgentConfig>) -> Self {
         Self::new_in_place(config)
     }
 
@@ -744,7 +744,7 @@ impl LocalAgentHandle {
     /// The description of every member of this runtime's roster, built or
     /// not, in the roster's order; empty for a runtime no provider lists
     /// members for. Builds none.
-    pub(crate) fn member_infos(&self) -> Vec<querymt_agent_core::delegation::roster::AgentInfo> {
+    pub fn member_infos(&self) -> Vec<querymt_agent_core::delegation::roster::AgentInfo> {
         self.ports()
             .member_runtimes()
             .iter()
@@ -754,7 +754,7 @@ impl LocalAgentHandle {
 
     /// The `provider/model` member `id` is configured with, read without
     /// building it.
-    pub(crate) fn configured_member_model_id(&self, id: &str) -> Option<String> {
+    pub fn configured_member_model_id(&self, id: &str) -> Option<String> {
         self.ports()
             .member_runtimes()
             .iter()
@@ -763,7 +763,7 @@ impl LocalAgentHandle {
 
     /// The store of this runtime's delegate model overrides, when a provider
     /// of the member-runtimes port keeps one.
-    pub(crate) fn delegate_model_overrides(
+    pub fn delegate_model_overrides(
         &self,
     ) -> Option<querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore> {
         self.ports()

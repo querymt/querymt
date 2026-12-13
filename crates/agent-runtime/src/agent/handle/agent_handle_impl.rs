@@ -29,7 +29,7 @@ impl LocalAgentHandle {
         Ok((session_id, session_ref))
     }
 
-    pub(crate) fn supports_confined_delegation(&self) -> bool {
+    pub fn supports_confined_delegation(&self) -> bool {
         self.profiles().is_none()
             && self.config.auth_methods.is_empty()
             && self.session_materializer.supports_restricted_cold_resume()
