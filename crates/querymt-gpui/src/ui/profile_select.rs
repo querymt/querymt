@@ -5,7 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -135,6 +135,71 @@ const MENU_MARGIN: f32 = 8.;
 const MIN_LIST_H: f32 = 96.;
 const MAX_LIST_H: f32 = 280.;
 
+/// The searchable selects of the Start Options (Profile, Target): the open
+/// one, its search and highlighted row, and where the menu was placed. One
+/// menu is open at a time. It holds no `Context`: the page methods call it,
+/// then notify and talk to the store.
+pub(super) struct OptionSelect {
+    /// The open select.
+    pub(super) menu: Option<OptionMenu>,
+    pub(super) query: Entity<InputState>,
+    pub(super) cursor: usize,
+    pub(super) scroll: ScrollHandle,
+    /// Last painted trigger bounds per select and window height, to place the menu.
+    pub(super) triggers: [Bounds<Pixels>; 2],
+    pub(super) viewport_h: Pixels,
+    /// Where the open select menu was placed (it overhangs the Options panel).
+    pub(super) menu_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+}
+
+impl OptionSelect {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
+        Self::with_query(
+            cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Search by name, ID or description")
+            }),
+        )
+    }
+
+    fn with_query(query: Entity<InputState>) -> Self {
+        Self {
+            menu: None,
+            query,
+            cursor: 0,
+            scroll: ScrollHandle::new(),
+            triggers: Default::default(),
+            viewport_h: px(0.),
+            menu_bounds: Default::default(),
+        }
+    }
+
+    /// A menu is open.
+    pub(super) fn has_overlay(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// Typing in the search starts again at the first row.
+    pub(super) fn reset_cursor(&mut self) {
+        self.cursor = 0;
+        self.scroll.scroll_to_item(0);
+    }
+
+    /// Move the highlighted row down or up among `len` rows, wrapping.
+    /// Whether it moved (there is no row to move to when `len` is 0).
+    pub(super) fn step_cursor(&mut self, down: bool, len: usize) -> bool {
+        if len == 0 {
+            return false;
+        }
+        self.cursor = if down {
+            (self.cursor + 1) % len
+        } else {
+            (self.cursor + len - 1) % len
+        };
+        self.scroll.scroll_to_item(self.cursor);
+        true
+    }
+}
+
 /// What a select shows.
 struct Choices {
     agent: String,
@@ -255,10 +320,10 @@ impl QmtApp {
 
     /// Items of the open select matching its search query.
     fn matched_items(&self, cx: &App) -> Vec<ProfileItem> {
-        let Some(menu) = self.option_menu else {
+        let Some(menu) = self.start.select.menu else {
             return Vec::new();
         };
-        let query = self.profile_query.read(cx).value().to_string();
+        let query = self.start.select.query.read(cx).value().to_string();
         self.choices(menu, cx)
             .map_or_else(Vec::new, |c| search(c.items, &query))
     }
@@ -270,30 +335,35 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) {
         let selected = self.choices(menu, cx).map(|c| c.selected);
-        self.option_menu = Some(menu);
-        self.profile_query.update(cx, |s, cx| {
+        self.start.select.menu = Some(menu);
+        self.start.select.query.update(cx, |s, cx| {
             s.set_value(SharedString::default(), window, cx);
             s.set_placeholder(menu.placeholder(), window, cx);
             s.focus(window, cx);
         });
-        self.profile_cursor = self
+        self.start.select.cursor = self
             .matched_items(cx)
             .iter()
             .position(|p| Some(&p.id) == selected.as_ref())
             .unwrap_or(0);
-        self.profile_scroll.scroll_to_item(self.profile_cursor);
+        self.start
+            .select
+            .scroll
+            .scroll_to_item(self.start.select.cursor);
         cx.notify();
     }
 
     pub(super) fn close_option_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.option_menu.take().is_some() {
+        if self.start.select.menu.take().is_some() {
             self.app_focus.focus(window, cx);
             cx.notify();
         }
     }
 
     fn pick_item(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = self.option_menu else { return };
+        let Some(menu) = self.start.select.menu else {
+            return;
+        };
         match (menu, self.choices(menu, cx)) {
             (OptionMenu::Profile, Some(Choices { peer: Some(_), .. })) => {
                 let id = id.to_owned();
@@ -309,7 +379,7 @@ impl QmtApp {
                 self.store
                     .update(cx, |s, cx| s.set_launch_target(&agent, node, cx));
                 // A peer's paths are completed from its sessions.
-                self.workspace.update(cx, |_, cx| cx.notify());
+                self.start.workspace.update(cx, |_, cx| cx.notify());
             }
             (_, None) => {}
         }
@@ -318,7 +388,7 @@ impl QmtApp {
 
     /// Enter in the search box picks the highlighted row.
     pub(super) fn pick_option_at_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(item) = self.matched_items(cx).get(self.profile_cursor) {
+        if let Some(item) = self.matched_items(cx).get(self.start.select.cursor) {
             let id = item.id.clone();
             self.pick_item(&id, window, cx);
         }
@@ -326,16 +396,9 @@ impl QmtApp {
 
     fn move_option_cursor(&mut self, down: bool, cx: &mut Context<Self>) {
         let len = self.matched_items(cx).len();
-        if len == 0 {
-            return;
+        if self.start.select.step_cursor(down, len) {
+            cx.notify();
         }
-        self.profile_cursor = if down {
-            (self.profile_cursor + 1) % len
-        } else {
-            (self.profile_cursor + len - 1) % len
-        };
-        self.profile_scroll.scroll_to_item(self.profile_cursor);
-        cx.notify();
     }
 
     /// The Profile row of the Options popover, when the agent has profiles.
@@ -355,7 +418,7 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let choices = self.choices(menu, cx)?;
-        let open = self.option_menu == Some(menu);
+        let open = self.start.select.menu == Some(menu);
         let current = choices.items.iter().find(|i| i.id == choices.selected);
         let label = current.map_or_else(|| choices.selected.clone(), |i| i.name.clone());
         let icon = current.and_then(|i| i.icon).unwrap_or(IconName::FileCog);
@@ -387,7 +450,7 @@ impl QmtApp {
             if this.dismissed.closed_by(menu.key(), ev) {
                 return;
             }
-            if this.option_menu == Some(menu) {
+            if this.start.select.menu == Some(menu) {
                 this.close_option_menu(window, cx);
             } else {
                 this.open_option_menu(menu, window, cx);
@@ -396,7 +459,7 @@ impl QmtApp {
 
         // Below the trigger, flipped above it when the window is too short,
         // and kept inside the window either way.
-        let trigger_bounds = self.option_triggers[menu as usize];
+        let trigger_bounds = self.start.select.triggers[menu as usize];
         let list = open.then(|| {
             let positioner = Positioner::side(trigger_bounds)
                 .placement(Placement::Bottom)
@@ -404,7 +467,7 @@ impl QmtApp {
                 .offset(px(4.))
                 .margin(px(MENU_MARGIN))
                 .on_position({
-                    let bounds = self.profile_menu_bounds.clone();
+                    let bounds = self.start.select.menu_bounds.clone();
                     move |pos| bounds.set(pos.bounds)
                 });
             deferred(positioner.child(self.render_option_menu(menu, &choices.selected, p, cx)))
@@ -419,11 +482,11 @@ impl QmtApp {
                 .on_prepaint(move |bounds, window, cx| {
                     let viewport = window.viewport_size().height;
                     let _ = this.update(cx, |this, cx| {
-                        let slot = &mut this.option_triggers[menu as usize];
-                        if *slot != bounds || this.profile_viewport_h != viewport {
+                        let slot = &mut this.start.select.triggers[menu as usize];
+                        if *slot != bounds || this.start.select.viewport_h != viewport {
                             *slot = bounds;
-                            this.profile_viewport_h = viewport;
-                            if this.option_menu == Some(menu) {
+                            this.start.select.viewport_h = viewport;
+                            if this.start.select.menu == Some(menu) {
                                 cx.notify();
                             }
                         }
@@ -435,8 +498,8 @@ impl QmtApp {
 
     /// Row-list height that lets the menu fit on the roomier side of the trigger.
     fn option_list_max_h(&self, menu: OptionMenu) -> Pixels {
-        let trigger = self.option_triggers[menu as usize];
-        let below = self.profile_viewport_h - trigger.bottom();
+        let trigger = self.start.select.triggers[menu as usize];
+        let below = self.start.select.viewport_h - trigger.bottom();
         let above = trigger.top();
         // Search box, paddings, gap, offset, window margin and frame inset.
         let chrome = px(32. + 8. + 4. + 2. + 4. + MENU_MARGIN + 16.);
@@ -474,7 +537,7 @@ impl QmtApp {
                     .cursor_pointer()
                     .text_size(kit::rpx(12.))
                     .hover(move |s| s.bg(hover))
-                    .when(ix == self.profile_cursor, |el| el.bg(hover))
+                    .when(ix == self.start.select.cursor, |el| el.bg(hover))
                     .children(item.icon.map(|icon| kit::icon(icon, 13., p.dim)))
                     .child(
                         div()
@@ -557,7 +620,7 @@ impl QmtApp {
                     .border_color(p.border)
                     .child(kit::icon(IconName::Search, 14., p.dim))
                     .child(
-                        Input::new(&self.profile_query)
+                        Input::new(&self.start.select.query)
                             .appearance(false)
                             .small()
                             .flex_1(),
@@ -568,7 +631,7 @@ impl QmtApp {
                     .id(("opt-list", menu as usize))
                     .max_h(self.option_list_max_h(menu))
                     .overflow_y_scroll()
-                    .track_scroll(&self.profile_scroll)
+                    .track_scroll(&self.start.select.scroll)
                     .children(rows)
                     .when(empty, |el| {
                         el.child(
@@ -588,7 +651,35 @@ impl QmtApp {
 #[cfg(test)]
 mod tests {
     // Not a glob: `gpui_kit::*` would shadow the `#[test]` attribute.
-    use super::{OptionMenu, ProfileItem, profile_items, search};
+    use super::{OptionMenu, OptionSelect, ProfileItem, profile_items, search};
+
+    #[gpui_kit::test]
+    fn option_select_moves_the_cursor_within_the_filtered_rows(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::component::input::InputState;
+        let (query, _) = cx.add_window_view(InputState::new);
+        let mut select = OptionSelect::with_query(query);
+        assert!(!select.has_overlay());
+        select.menu = Some(OptionMenu::Profile);
+        assert!(select.has_overlay());
+
+        // Down wraps at the last filtered row, up wraps at the first.
+        assert!(select.step_cursor(true, 3));
+        assert!(select.step_cursor(true, 3));
+        assert_eq!(select.cursor, 2);
+        assert!(select.step_cursor(true, 3));
+        assert_eq!(select.cursor, 0);
+        assert!(select.step_cursor(false, 3));
+        assert_eq!(select.cursor, 2);
+
+        // The search narrows the list: the cursor starts again, and with no
+        // row left it stays put.
+        select.reset_cursor();
+        assert_eq!(select.cursor, 0);
+        assert!(select.step_cursor(true, 1));
+        assert_eq!(select.cursor, 0, "one row: the cursor wraps onto itself");
+        assert!(!select.step_cursor(true, 0));
+        assert_eq!(select.cursor, 0);
+    }
 
     #[test]
     fn host_rows_end_with_the_short_peer_id() {

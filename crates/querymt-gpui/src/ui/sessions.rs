@@ -566,7 +566,8 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.cwd
+        self.start
+            .cwd
             .update(cx, |s, cx| s.set_value(cwd.clone(), window, cx));
         self.store.update(cx, |s, cx| {
             s.set_cwd(cwd);

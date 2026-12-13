@@ -1,0 +1,14 @@
+# OptionSelect (task 5.10, step 1): the Profile / Target selects of the Start
+# Options. `start-ui.toml` then moves the group into StartUi as `start.select`.
+owner = "ui/QmtApp#"
+file = "src/ui/mod.rs"
+
+[[group]]
+name = "OptionSelect"
+field = "select"
+doc = "The searchable selects of the Start Options (Profile, Target): the open one, its search and highlighted row, and where the menu was placed. One menu is open at a time."
+fields = [
+    "option_menu", "profile_query", "profile_cursor", "profile_scroll", "option_triggers",
+    "profile_viewport_h", "profile_menu_bounds",
+]
+rename = { option_menu = "menu", profile_query = "query", profile_cursor = "cursor", profile_scroll = "scroll", option_triggers = "triggers", profile_viewport_h = "viewport_h", profile_menu_bounds = "menu_bounds" }

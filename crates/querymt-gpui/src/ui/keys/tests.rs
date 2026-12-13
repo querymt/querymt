@@ -1210,7 +1210,7 @@ fn prompt_focused(cx: &mut TestAppContext, rig: &Rig) -> bool {
         let prompt = if app.page == Page::Session {
             app.pane.read(cx).prompt.clone()
         } else {
-            app.prompt.clone()
+            app.start.prompt.clone()
         };
         gpui_kit::Focusable::focus_handle(&prompt, cx).is_focused(window)
     })

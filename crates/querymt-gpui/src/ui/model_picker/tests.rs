@@ -1166,7 +1166,7 @@ fn prompt_focused(cx: &mut TestAppContext, rig: &Rig) -> bool {
         let prompt = if app.page == Page::Session {
             app.pane.read(cx).prompt.clone()
         } else {
-            app.prompt.clone()
+            app.start.prompt.clone()
         };
         gpui_kit::Focusable::focus_handle(&prompt, cx).is_focused(window)
     })
@@ -1207,7 +1207,7 @@ fn escape_closes_the_options_and_focuses_the_prompt(cx: &mut TestAppContext) {
         cx.run_until_parked();
         cx.update_window(rig.handle, |_, window, cx| {
             rig.app.update(cx, |app, cx| {
-                app.options_open = page == Page::Start;
+                app.start.options_open = page == Page::Start;
                 app.pane
                     .update(cx, |pane, _| pane.options_open = page == Page::Session);
                 // A click on the Options button leaves the shell focused.
@@ -1219,7 +1219,7 @@ fn escape_closes_the_options_and_focuses_the_prompt(cx: &mut TestAppContext) {
         assert!(!prompt_focused(cx, &rig));
         keys(cx, &rig, "escape");
         rig.app.read_with(cx, |app, cx| {
-            assert!(!app.options_open && !app.pane.read(cx).options_open)
+            assert!(!app.start.options_open && !app.pane.read(cx).options_open)
         });
         assert!(prompt_focused(cx, &rig), "{page:?}: prompt after Esc");
     }

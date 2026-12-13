@@ -111,7 +111,7 @@ impl QmtApp {
     fn header_slot(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.page {
             Page::Start => {
-                let cwd = self.cwd.read(cx).value().trim().to_string();
+                let cwd = self.start.cwd.read(cx).value().trim().to_string();
                 let store = self.store.read(cx);
                 let agent = store
                     .primary_agent()

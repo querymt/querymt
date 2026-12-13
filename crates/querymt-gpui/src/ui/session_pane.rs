@@ -838,9 +838,9 @@ impl QmtApp {
             return self.pane.clone().into_any_element();
         }
         let p = *crate::theme::palette(cx);
-        let busy = self.launch.busy;
-        let err = self.launch.error.clone();
-        let progress = self.launch.label();
+        let busy = self.start.launch.busy;
+        let err = self.start.launch.error.clone();
+        let progress = self.start.launch.label();
         gpui_kit::component::v_flex()
             .size_full()
             .items_center()

@@ -206,7 +206,7 @@ impl QmtApp {
             return;
         };
         let prompt = if self.page == Page::Start {
-            self.prompt.read(cx).value().to_string()
+            self.start.prompt.read(cx).value().to_string()
         } else {
             String::new()
         };
@@ -214,7 +214,7 @@ impl QmtApp {
             agent,
             session,
             prompt,
-            cwd: self.cwd.read(cx).value().to_string(),
+            cwd: self.start.cwd.read(cx).value().to_string(),
         };
         let (store, owner) = (self.store.clone(), cx.entity().downgrade());
         let scroll = self.smooth_scroll.clone();

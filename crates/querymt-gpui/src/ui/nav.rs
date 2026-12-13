@@ -529,7 +529,7 @@ impl QmtApp {
     /// Record where the window is now (each frame; see the module docs).
     pub(super) fn sync_route(&mut self, cx: &App) {
         // A deep-linked session not listed yet: the URL already says where.
-        if self.pending_open.is_some() {
+        if self.start.pending_open.is_some() {
             return;
         }
         let Some(route) = self.current_route(cx) else {
@@ -584,7 +584,7 @@ impl QmtApp {
     ) {
         self.close_palette(cx);
         // This travel replaces a session still waiting from an earlier one.
-        self.pending_open = None;
+        self.start.pending_open = None;
         match route {
             Route::Sessions(tab) => self.sessions.filters.set_tab(*tab),
             Route::Settings(tab) => self.settings.tab = *tab,
@@ -631,7 +631,7 @@ impl QmtApp {
         match summary {
             Some(s) => self.open_summary(&s, cx),
             None => {
-                self.pending_open = Some(super::PendingOpen {
+                self.start.pending_open = Some(super::PendingOpen {
                     agent: (!agent.is_empty()).then(|| agent.to_owned()),
                     session: session.to_owned(),
                 });
@@ -649,8 +649,8 @@ impl QmtApp {
             || self.settings.has_overlay(self.page == Page::Settings)
             || self.log_view.scope.is_some()
             || self.model_picker.read(cx).is_open()
-            || self.options_open
-            || self.option_menu.is_some()
+            || self.start.options_open
+            || self.start.select.menu.is_some()
             || self.pane.read(cx).options_open
             || self.confirm_undo.is_some()
             || self.fork.is_some()
@@ -668,7 +668,7 @@ impl QmtApp {
     /// Give up on a session still to be opened: going elsewhere is a new
     /// history entry, not the one it was travelled to.
     pub(super) fn abandon_pending_open(&mut self) {
-        if self.pending_open.take().is_some() {
+        if self.start.pending_open.take().is_some() {
             self.nav.history.cancel_restore();
         }
     }
@@ -1162,14 +1162,14 @@ mod tests {
             // In a text field it edits the text.
             update(cx, &rig, |app, window, cx| {
                 app.go(Page::Start, cx);
-                app.prompt.update(cx, |s, cx| s.focus(window, cx));
+                app.start.prompt.update(cx, |s, cx| s.focus(window, cx));
             });
             VisualTestContext::from_window(rig.handle, cx).simulate_input("abc");
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Start));
             let text = rig
                 .app
-                .read_with(cx, |app, cx| app.prompt.read(cx).value().to_string());
+                .read_with(cx, |app, cx| app.start.prompt.read(cx).value().to_string());
             assert_eq!(text, "ab");
             // An open dialog keeps it too.
             update(cx, &rig, |app, window, cx| {
@@ -1300,7 +1300,10 @@ mod tests {
             for _ in 0..3 {
                 walk(cx, &rig, false);
             }
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_some()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_some())
+            );
             update(cx, &rig, |app, _, cx| app.go(Page::Inbox, cx));
             assert_eq!(route(cx, &rig), Some(Route::Inbox));
             walk(cx, &rig, false);
@@ -1319,11 +1322,17 @@ mod tests {
             update(cx, &rig, |app, window, cx| {
                 app.show_route(&ghost(), window, cx)
             });
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_some()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_some())
+            );
             update(cx, &rig, |app, _, cx| {
                 app.open_session("test-agent", "s-42", "/w", "Fix the parser", cx)
             });
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_none()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_none())
+            );
         }
 
         /// The browser can still travel to a deleted session's entry: it
@@ -1345,7 +1354,10 @@ mod tests {
             update(cx, &rig, |app, window, cx| {
                 app.show_route(&gone, window, cx)
             });
-            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_none()));
+            assert!(
+                rig.app
+                    .read_with(cx, |app, _| app.start.pending_open.is_none())
+            );
             assert_eq!(route(cx, &rig), Some(Route::Sessions(SessionTab::Open)));
         }
     }

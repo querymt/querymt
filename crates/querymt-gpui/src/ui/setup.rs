@@ -175,7 +175,7 @@ impl QmtApp {
             .update(cx, |s, cx| s.finish_onboarding(skipped, cx));
         self.go(Page::Start, cx);
         if !skipped {
-            self.prompt.update(cx, |s, cx| s.focus(window, cx));
+            self.start.prompt.update(cx, |s, cx| s.focus(window, cx));
         }
     }
 

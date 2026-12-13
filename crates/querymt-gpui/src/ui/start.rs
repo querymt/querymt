@@ -21,6 +21,10 @@ use crate::theme::{Palette, palette};
 use crate::util::{now_ms, short_time, workspace_name};
 
 /// Popover key of the Start composer's Options (see [`kit::Dismissed`]).
+mod state;
+
+pub(super) use state::StartUi;
+
 const START_OPTIONS: &str = "start-options";
 
 /// Attachment limits, same as the desktop composer.
@@ -393,15 +397,15 @@ pub(super) fn drop_zone<T: AttachmentHost>(
 
 impl AttachmentHost for QmtApp {
     fn attachments(&self) -> &[Attachment] {
-        &self.attachments
+        &self.start.attachments
     }
 
     fn attachments_mut(&mut self) -> &mut Vec<Attachment> {
-        &mut self.attachments
+        &mut self.start.attachments
     }
 
     fn set_attach_error(&mut self, error: Option<String>) {
-        self.attach_error = error;
+        self.start.attach_error = error;
     }
 
     fn open_attachment_image(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -705,7 +709,7 @@ impl QmtApp {
     }
 
     pub(super) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.options_open = false;
+        self.start.options_open = false;
         let Some(target) = self.picker_target(cx) else {
             return;
         };
@@ -849,8 +853,8 @@ impl QmtApp {
     )]
     pub(super) fn render_start(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
-        let cwd = self.cwd.read(cx).value().to_string();
-        let prompt_empty = self.prompt.read(cx).value().trim().is_empty();
+        let cwd = self.start.cwd.read(cx).value().to_string();
+        let prompt_empty = self.start.prompt.read(cx).value().trim().is_empty();
         let store = self.store.read(cx);
 
         let connected = store.connected_ids();
@@ -873,9 +877,9 @@ impl QmtApp {
                 _ => None,
             })
             .collect();
-        let launch_busy = self.launch.busy;
-        let launch_error = self.launch.error.clone();
-        let started = self.launch.last_started.is_some();
+        let launch_busy = self.start.launch.busy;
+        let launch_error = self.start.launch.error.clone();
+        let started = self.start.launch.last_started.is_some();
         let mode = store.prefs().mode().to_string();
         let agent_choices: Vec<(String, String)> = connected
             .iter()
@@ -933,7 +937,7 @@ impl QmtApp {
         recent.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         recent.truncate(4);
 
-        let has_input = !prompt_empty || !self.attachments.is_empty();
+        let has_input = !prompt_empty || !self.start.attachments.is_empty();
         let can_start = agent.is_some() && has_input && !launch_busy && !cwd.trim().is_empty();
 
         // ---- heading
@@ -1054,13 +1058,13 @@ impl QmtApp {
                     return;
                 }
                 this.close_option_menu(window, cx);
-                this.options_open = !this.options_open;
-                if !this.options_open {
+                this.start.options_open = !this.start.options_open;
+                if !this.start.options_open {
                     this.restore_focus(window, cx);
                 }
                 // A peer chosen before a reconnect: list its profiles again.
                 let store = this.store.read(cx);
-                if this.options_open
+                if this.start.options_open
                     && let Some(agent) = store.primary_agent()
                     && let Some(node) = store.launch_state().target.clone()
                     && store.peer_profiles(&agent, &node).is_none()
@@ -1078,7 +1082,7 @@ impl QmtApp {
                 mode_tone(LAUNCH_MODES.iter().map(|m| m.0), &mode, &p),
                 &p,
             ))
-            .when(self.options_open, |el| {
+            .when(self.start.options_open, |el| {
                 el.child(
                     deferred(self.render_options_panel(
                         &mode,
@@ -1104,7 +1108,7 @@ impl QmtApp {
                 .border_1()
                 .border_color(p.border)
                 .shadow_sm()
-                .child(self.workspace.clone())
+                .child(self.start.workspace.clone())
                 .child(div().px_1().text_xs().text_color(p.dim).child(
                     match (&target_label, &host) {
                         (Some(peer), _) => {
@@ -1139,14 +1143,14 @@ impl QmtApp {
                             this.cycle_launch_mode(true, cx);
                         }))
                         .child(
-                            Textarea::new(&self.prompt)
+                            Textarea::new(&self.start.prompt)
                                 .appearance(false)
                                 .on_paste(paste_handler(cx)),
                         ),
                 )
                 .children(mcp_chips)
                 .children(attachments)
-                .when_some(self.attach_error.clone(), |el, err| {
+                .when_some(self.start.attach_error.clone(), |el, err| {
                     el.child(
                         h_flex()
                             .gap_1p5()
@@ -1196,7 +1200,7 @@ impl QmtApp {
                 .child(
                     kit::icon_button("dismiss-error", IconName::X, "Dismiss").on_click(
                         cx.listener(|this, _, _, cx| {
-                            this.launch.error = None;
+                            this.start.launch.error = None;
                             cx.notify();
                         }),
                     ),
@@ -1439,14 +1443,14 @@ impl QmtApp {
             .occlude()
             .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                 // A select menu overhangs the panel: a click in it is not outside.
-                if this.option_menu.is_some()
-                    && this.profile_menu_bounds.get().contains(&ev.position)
+                if this.start.select.menu.is_some()
+                    && this.start.select.menu_bounds.get().contains(&ev.position)
                 {
                     return;
                 }
                 this.dismissed.record(START_OPTIONS, ev);
                 this.close_option_menu(window, cx);
-                this.options_open = false;
+                this.start.options_open = false;
                 this.restore_focus(window, cx);
                 cx.notify();
             }))
@@ -1637,7 +1641,7 @@ mod launch_option_tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Start, cx);
-                app.options_open = true;
+                app.start.options_open = true;
             });
             window.render_frame(cx);
             app.update(cx, |app, cx| {
@@ -1655,15 +1659,17 @@ mod launch_option_tests {
             });
             window.render_frame(cx);
             app.update(cx, |app, cx| {
-                assert!(app.option_menu.is_some());
-                app.profile_query
+                assert!(app.start.select.menu.is_some());
+                app.start
+                    .select
+                    .query
                     .update(cx, |s, cx| s.set_value("tho", window, cx));
             });
             window.render_frame(cx);
             app.update(cx, |app, cx| app.pick_option_at_cursor(window, cx));
             window.render_frame(cx);
             app.update(cx, |app, cx| {
-                assert!(app.option_menu.is_none());
+                assert!(app.start.select.menu.is_none());
                 assert_eq!(
                     app.store.read(cx).launch_state().target.as_deref(),
                     Some("thor-id")
@@ -1703,11 +1709,14 @@ mod launch_option_tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Start, cx);
-                app.prompt
+                app.start
+                    .prompt
                     .update(cx, |s, cx| s.set_value("hello", window, cx));
-                app.cwd.update(cx, |s, cx| s.set_value("/work", window, cx));
+                app.start
+                    .cwd
+                    .update(cx, |s, cx| s.set_value("/work", window, cx));
                 app.start_session(window, cx);
-                assert!(app.launch.busy);
+                assert!(app.start.launch.busy);
                 assert_eq!(app.page, Page::Session);
                 assert!(app.pane.read(cx).session().is_none());
             });
@@ -1727,7 +1736,7 @@ mod launch_option_tests {
             rpc.handle(&json!({ "id": request["id"], "result": result }).to_string());
         }
         app.read_with(cx, |app, cx| {
-            assert!(!app.launch.busy && app.launch.error.is_none());
+            assert!(!app.start.launch.busy && app.start.launch.error.is_none());
             let key = crate::session::open::SessionKey::new("test-agent", "s-new");
             assert_eq!(app.main_key(cx), Some(key));
         });
@@ -1770,7 +1779,7 @@ mod mode_model_tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Start, cx);
-                let prompt = app.prompt.clone();
+                let prompt = app.start.prompt.clone();
                 prompt.update(cx, |prompt, cx| prompt.focus(window, cx));
             });
             window.render_frame(cx);

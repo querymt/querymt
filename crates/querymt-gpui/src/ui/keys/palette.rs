@@ -272,7 +272,7 @@ impl QmtApp {
             self.model_picker.update(cx, |picker, cx| {
                 picker.close(cx);
             });
-            self.options_open = false;
+            self.start.options_open = false;
             self.set_palette_query(prefix, window, cx);
             self.palette_ui
                 .state

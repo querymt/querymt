@@ -246,7 +246,8 @@ impl QmtApp {
 
     /// Prefill Start with `path` and focus the prompt.
     fn use_workspace(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.cwd
+        self.start
+            .cwd
             .update(cx, |s, cx| s.set_value(path.clone(), window, cx));
         self.store.update(cx, |s, _| s.set_cwd(path));
         self.new_session(window, cx);
@@ -438,7 +439,7 @@ impl QmtApp {
 
     fn workspace_rows(&self, rows: Vec<Row>, p: &Palette, cx: &mut Context<Self>) -> Div {
         let (_, hover) = kit::subtle(p);
-        let current = self.cwd.read(cx).value().trim().to_string();
+        let current = self.start.cwd.read(cx).value().trim().to_string();
         let items: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
@@ -614,7 +615,7 @@ mod tests {
             window.render_frame(cx);
             app.update(cx, |app, cx| {
                 assert_eq!(app.page, Page::Start);
-                assert_eq!(app.cwd.read(cx).value().as_ref(), dir.as_str());
+                assert_eq!(app.start.cwd.read(cx).value().as_ref(), dir.as_str());
                 app.store.update(cx, |s, cx| s.remove_workspace(&dir, cx));
                 assert!(app.store.read(cx).prefs().workspaces.is_empty());
             });

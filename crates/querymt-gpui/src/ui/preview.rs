@@ -101,7 +101,7 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (images, index) = composer_gallery(&self.attachments, id);
+        let (images, index) = composer_gallery(&self.start.attachments, id);
         self.open_preview(images, index, window, cx);
     }
 
