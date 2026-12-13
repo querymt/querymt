@@ -212,71 +212,12 @@ pub(crate) fn knowledge_installs(
 }
 
 /// What a member of a roster that belongs to no runtime gets (the standalone
-/// rosters of tests): the skills and the mesh's part.
+/// rosters of tests): the skills.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn standalone_installers(
-    composition: Arc<CompositionMember>,
-) -> Vec<Arc<dyn MemberInstaller>> {
-    vec![
-        Arc::new(SkillsMember {
-            project_root: ".".into(),
-        }),
-        composition,
-    ]
-}
-
-/// The extension that registers the mesh's part of a member. The root's
-/// build adds it to the extensions of the runtime, after the ones above and
-/// before the composition root's own.
-pub(crate) fn composition_installs(composition: Arc<CompositionMember>) -> Arc<dyn Extension> {
-    Arc::new(Installs {
-        id: "member mesh",
-        installer: composition,
-    })
-}
-
-/// The mesh's part of a member: the extensions the composition root lists
-/// for members (the mesh's, which a member needs to join the mesh) and the
-/// mesh the member joins when the runtime has joined one. It is the mesh
-/// extension's installer in everything but its package: the mesh package
-/// takes it over with task 7.9, when `set_member_mesh` goes.
-#[derive(Default)]
-pub(crate) struct CompositionMember {
-    extensions: parking_lot::Mutex<Option<crate::extension::MemberExtensions>>,
-    mesh: Arc<parking_lot::Mutex<Option<Arc<dyn crate::extension::MemberMesh>>>>,
-}
-
-impl CompositionMember {
-    pub(crate) fn set_extensions(&self, make: Option<crate::extension::MemberExtensions>) {
-        *self.extensions.lock() = make;
-    }
-
-    pub(crate) fn set_mesh(&self, mesh: Option<Arc<dyn crate::extension::MemberMesh>>) {
-        *self.mesh.lock() = mesh;
-    }
-}
-
-impl MemberInstaller for CompositionMember {
-    fn install_member(
-        &self,
-        _member: &MemberBuildSpec,
-        builder: &mut MemberBuilder,
-    ) -> Result<(), InstallError> {
-        let make = self.extensions.lock().clone();
-        for factory in make.map(|make| make()).unwrap_or_default() {
-            builder.extension(factory);
-        }
-        // The mesh is read once the member is built, as `build_local_member`
-        // did, so a mesh joined while the member was being built is joined.
-        let mesh = self.mesh.clone();
-        builder.after_build(move |member| {
-            let joined = mesh.lock().clone();
-            if let Some(mesh) = joined {
-                mesh.join(member);
-            }
-        });
-        Ok(())
-    }
+pub(crate) fn standalone_installers() -> Vec<Arc<dyn MemberInstaller>> {
+    vec![Arc::new(SkillsMember {
+        project_root: ".".into(),
+    })]
 }
 
 /// Applies middleware from config entries (plus the shared defaults) to a builder.

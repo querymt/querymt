@@ -57,12 +57,6 @@ pub struct RootParts {
     pub middleware_entries: Vec<MiddlewareEntry>,
     /// The extensions the composition root adds to the root's runtime.
     pub extensions: Vec<crate::extension::ExtensionFactory>,
-    /// The mesh that members built by delegation join, when the runtime has
-    /// one (design D2: the mesh's contribution, built by the composition root).
-    pub member_mesh: Option<Arc<dyn crate::extension::MemberMesh>>,
-    /// The extensions that members built by delegation are composed with
-    /// (the mesh's factories, which a member needs to join the mesh).
-    pub member_extensions: Option<crate::extension::MemberExtensions>,
     /// The routing of delegates that run on a peer: its table and tools. Used
     /// only when delegation is enabled.
     pub peer_routing: Option<crate::extension::PeerRouting>,
@@ -133,16 +127,6 @@ pub async fn build_root(
         parts.settings.clone(),
         storage.clone(),
         builder.event_fanout(),
-    )
-    .with_member_extensions(parts.member_extensions.clone());
-    member_ctx.set_member_mesh(parts.member_mesh.clone());
-    // The mesh's part of a member goes on the runtime's port after the
-    // installers of the in-place extensions and before the composition
-    // root's own extensions (it moves into the mesh package with task 7.9).
-    let composition = member_ctx.composition();
-    parts.extensions.insert(
-        0,
-        Box::new(move |_env| crate::agent::member_installers::composition_installs(composition)),
     );
     let roster = build_roster(member_ctx, &mut parts, enabled)?;
     let delegation = parts;

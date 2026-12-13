@@ -760,7 +760,8 @@ async fn a_blocking_hook_blocks_a_root_built_by_build_root() {
 }
 
 /// A member built by `build_local_member`, composed with the hooks extension
-/// through the members' extensions: the hook blocks the member's prompt.
+/// by a `MemberInstaller` on the root's port: the hook blocks the member's
+/// prompt.
 #[tokio::test]
 async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
     let dir = tempfile::tempdir().unwrap();
@@ -777,9 +778,39 @@ async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
             .model("mock-model"),
     );
     let hooks_dir = dir.path().to_path_buf();
-    let member_extensions: querymt_agent_runtime::extension::MemberExtensions = {
+    // The members are composed with the hooks extension by an installer on
+    // the root's port, as the mesh's installer composes them with its own.
+    struct HooksForMembers(std::path::PathBuf);
+    impl querymt_agent_runtime::extension::MemberInstaller for HooksForMembers {
+        fn install_member(
+            &self,
+            _member: &crate::config::MemberBuildSpec,
+            builder: &mut querymt_agent_runtime::extension::MemberBuilder,
+        ) -> Result<(), querymt_agent_runtime::extension::InstallError> {
+            builder.extension(refusing_hooks(&self.0));
+            Ok(())
+        }
+    }
+    struct InstallsHooksForMembers(std::path::PathBuf);
+    impl querymt_agent_runtime::extension::Extension for InstallsHooksForMembers {
+        fn id(&self) -> querymt_agent_runtime::extension::ExtensionId {
+            querymt_agent_runtime::extension::ExtensionId::new("hooks for members")
+        }
+        fn install(
+            self: Arc<Self>,
+            b: &mut querymt_agent_runtime::extension::AgentRuntimeBuilder,
+        ) -> Result<(), querymt_agent_runtime::extension::InstallError> {
+            b.ports()
+                .member_installer(Arc::new(HooksForMembers(self.0.clone())));
+            Ok(())
+        }
+    }
+    let members_get_hooks: querymt_agent_runtime::extension::ExtensionFactory = {
         let hooks_dir = hooks_dir.clone();
-        Arc::new(move || vec![refusing_hooks(&hooks_dir)])
+        Box::new(move |_env| {
+            Arc::new(InstallsHooksForMembers(hooks_dir))
+                as Arc<dyn querymt_agent_runtime::extension::Extension>
+        })
     };
     let mut member = crate::delegation::member::MemberBuildSpec::new(
         crate::delegation::roster::AgentId::try_from("coder").unwrap(),
@@ -803,9 +834,7 @@ async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
             skills: None,
             middleware_factories: vec![],
             middleware_entries: vec![],
-            extensions: vec![],
-            member_mesh: None,
-            member_extensions: Some(member_extensions),
+            extensions: vec![members_get_hooks],
             peer_routing: None,
         },
     )

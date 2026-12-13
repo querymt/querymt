@@ -1045,11 +1045,9 @@ extension/contract.rs: trait Extension
 extension/contract.rs: type WeakAgentRuntime
 extension/delegation_peers.rs: field struct PeerRouting::table
 extension/delegation_peers.rs: field struct PeerRouting::tools
-extension/delegation_peers.rs: fn trait MemberMesh::join
 extension/delegation_peers.rs: fn trait MeshAttach::attach
 extension/delegation_peers.rs: fn trait RoutingTable::resolved_provider_node
 extension/delegation_peers.rs: struct PeerRouting
-extension/delegation_peers.rs: trait MemberMesh
 extension/delegation_peers.rs: trait MeshAttach
 extension/delegation_peers.rs: trait RoutingTable
 extension/endpoint_connect.rs: enum RemoteConnectOutcome
@@ -1127,7 +1125,6 @@ extension/env.rs: field struct ExtensionEnv::state
 extension/env.rs: fn impl ExtensionEnv::endpoints
 extension/env.rs: struct ExtensionEnv
 extension/env.rs: type ExtensionFactory
-extension/env.rs: type MemberExtensions
 extension/error.rs: enum ExtensionError
 extension/error.rs: enum InstallError
 extension/error.rs: fn impl ExtensionError::from_source
@@ -1319,10 +1316,10 @@ extension/mod.rs: mod hook_stages
 extension/mod.rs: mod scripted_stage_tests
 extension/mod.rs: use builder::AgentRuntimeBuilder
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
-extension/mod.rs: use delegation_peers::{MemberMesh, MeshAttach, PeerRouting, RoutingTable}
+extension/mod.rs: use delegation_peers::{MeshAttach, PeerRouting, RoutingTable}
 extension/mod.rs: use endpoint_connect::{
 extension/mod.rs: use endpoint_resolver::{
-extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory, MemberExtensions}
+extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory}
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions

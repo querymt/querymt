@@ -152,12 +152,6 @@ pub struct MemberContext {
     /// (`build_root`). A member is derived with what that runtime's
     /// `MemberInstaller` port lists.
     parent: std::sync::OnceLock<std::sync::Weak<crate::agent::LocalAgentHandle>>,
-    /// The extensions and the mesh the composition root gives every member.
-    /// Set when the runtime joins a mesh, so a member built later (on first
-    /// use, or added at runtime) joins it too. The runtime registers it on
-    /// its port after the installers of the features. Moves into the mesh
-    /// package with task 7.9, which cuts `set_member_mesh`.
-    composition: Arc<crate::agent::member_installers::CompositionMember>,
 }
 
 impl MemberContext {
@@ -173,7 +167,6 @@ impl MemberContext {
             storage,
             event_fanout,
             parent: std::sync::OnceLock::new(),
-            composition: Arc::default(),
         }
     }
 
@@ -185,25 +178,6 @@ impl MemberContext {
 
     fn parent(&self) -> Option<Arc<crate::agent::LocalAgentHandle>> {
         self.parent.get().and_then(std::sync::Weak::upgrade)
-    }
-
-    /// The mesh's part of a member, which the runtime registers on its port.
-    pub(crate) fn composition(&self) -> Arc<crate::agent::member_installers::CompositionMember> {
-        self.composition.clone()
-    }
-
-    /// Composes every member built from now on with the extensions `make`
-    /// lists.
-    pub(crate) fn with_member_extensions(
-        self,
-        make: Option<crate::extension::MemberExtensions>,
-    ) -> Self {
-        self.composition.set_extensions(make);
-        self
-    }
-
-    pub fn set_member_mesh(&self, mesh: Option<Arc<dyn crate::extension::MemberMesh>>) {
-        self.composition.set_mesh(mesh);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -296,9 +270,8 @@ pub(crate) fn build_local_member(
         #[cfg(any(test, feature = "test-support"))]
         {
             // A roster that belongs to no runtime (the standalone rosters of
-            // tests): members get the skills and the mesh's part only.
-            let installers =
-                crate::agent::member_installers::standalone_installers(ctx.composition());
+            // tests): members get the skills only.
+            let installers = crate::agent::member_installers::standalone_installers();
             return crate::agent::derive_member::derive_member(spec, &base, &installers);
         }
         #[cfg(not(any(test, feature = "test-support")))]

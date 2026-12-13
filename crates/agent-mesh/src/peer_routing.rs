@@ -4,7 +4,6 @@
 
 use crate::builtin_tools::{RouteDelegationToPeerTool, UseRemoteProviderTool};
 use crate::handle::remote_mesh::RemoteMeshExt as _;
-use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::routing::{
     ResolvePeer, RouteTarget, RoutingActor, RoutingSnapshotHandle, SetProviderTarget,
     UnresolvePeer, new_routing_snapshot_handle,
@@ -13,7 +12,7 @@ use crate::{GetNodeInfo, MeshHandle, NodeInfo, PeerEvent, RemoteNodeManager};
 use kameo::actor::{ActorRef, Spawn};
 use querymt_agent_core::delegation::roster::AgentId;
 use querymt_agent_runtime::agent::LocalAgentHandle;
-use querymt_agent_runtime::extension::{MemberMesh, MeshAttach, PeerRouting, RoutingTable};
+use querymt_agent_runtime::extension::{MeshAttach, PeerRouting, RoutingTable};
 use std::sync::Arc;
 
 /// A delegate whose LLM calls run on a mesh peer.
@@ -38,14 +37,11 @@ impl RoutingTable for SnapshotTable {
     }
 }
 
-/// A mesh that members built by delegation join.
+/// A mesh that a runtime built outside delegation (a profile's) attaches to.
+/// Its members built later join through the mesh's `MemberInstaller`, which
+/// the runtime has when it was composed with [`crate::extension::factories`]
+/// (every runtime from `AgentBuilder::build` is).
 pub struct MeshMembers(pub MeshHandle);
-
-impl MemberMesh for MeshMembers {
-    fn join(&self, member: &LocalAgentHandle) {
-        member.set_mesh_local(self.0.clone());
-    }
-}
 
 impl MeshAttach for MeshMembers {
     fn attach(&self, runtime: &LocalAgentHandle) {

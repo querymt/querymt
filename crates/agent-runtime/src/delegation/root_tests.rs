@@ -974,8 +974,7 @@ mod stage_table {
         let factory: crate::extension::ExtensionFactory =
             Box::new(|_env| Arc::new(PingExtension) as Arc<dyn Extension>);
         let (root, _dir, _storage) =
-            root_over_with_extensions(vec![factory], None, quiet_mock(), &[], None, vec![], true)
-                .await;
+            root_over_with_extensions(vec![factory], quiet_mock(), &[], None, vec![], true).await;
 
         // The root: the table of the extensions it passed, the one its config
         // holds (the temporary handle of `build_root` did not leave its own).
@@ -1004,7 +1003,7 @@ mod stage_table {
     #[tokio::test]
     async fn a_refused_composition_leaves_the_table_of_the_config() {
         let (root, _dir, _storage) =
-            root_over_with_extensions(vec![], None, quiet_mock(), &[], None, vec![], false).await;
+            root_over_with_extensions(vec![], quiet_mock(), &[], None, vec![], false).await;
         let handle = LocalAgentHandle::from_config_uninstalled(Arc::new((*root.config).clone()));
         let mut ping = AgentRuntimeBuilder::new();
         ping.extension(Arc::new(PingExtension)).unwrap();
@@ -1036,7 +1035,7 @@ mod stage_table {
         });
         mock.expect_tools().return_const(None).times(0..);
         let (root, _dir, _storage) =
-            root_over_with_extensions(vec![], None, mock, &[], None, vec![], false).await;
+            root_over_with_extensions(vec![], mock, &[], None, vec![], false).await;
         let bare = LocalAgentHandle::from_config_uninstalled(Arc::new((*root.config).clone()));
         bare.install_extensions(AgentRuntimeBuilder::new().build().unwrap())
             .unwrap();
@@ -1092,7 +1091,6 @@ mod stage_table {
             crate::template::TemplateVars::default(),
             None,
             vec![],
-            None,
             hooks,
         )
         .await;
@@ -1166,7 +1164,6 @@ mod installer_registered_on_the_port {
         mock.expect_tools().return_const(None).times(0..);
         let (root, _dir, _storage) = root_over_with_extensions(
             vec![factory],
-            None,
             mock,
             &[],
             Some(protocol_plans("writer")),
@@ -1231,7 +1228,6 @@ mod service_lifecycle {
             crate::template::TemplateVars::default(),
             None,
             vec![],
-            None,
             crate::extension::scripted_stage_tests::Stages::none(),
         )
         .await;

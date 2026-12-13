@@ -28,7 +28,6 @@ async fn root_with_members_and_storage(
 ) {
     root_over_with_extensions(
         crate::extension::factories(),
-        Some(Arc::new(crate::extension::factories)),
         MockLlmProvider::new(),
         tools,
         protocol_plans,

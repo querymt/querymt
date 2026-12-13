@@ -136,16 +136,14 @@ pub(crate) async fn root_over_parts(
         template_vars,
         knowledge,
         vec![],
-        None,
     )
     .await
 }
 
-/// `root_over` for a composition: the root and the members built by
-/// delegation are composed with `extensions` and `member_extensions`.
+/// `root_over` for a composition: the root is composed with `extensions`,
+/// and the members built by delegation with what their installers add.
 pub async fn root_over_with_extensions(
     extensions: Vec<crate::extension::ExtensionFactory>,
-    member_extensions: Option<crate::extension::MemberExtensions>,
     mock: MockLlmProvider,
     tools: &[&str],
     protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
@@ -161,7 +159,6 @@ pub async fn root_over_with_extensions(
         crate::template::TemplateVars::default(),
         None,
         extensions,
-        member_extensions,
     )
     .await
 }
@@ -176,7 +173,6 @@ pub(crate) async fn root_over_parts_with(
     template_vars: crate::template::TemplateVars,
     knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
     extensions: Vec<crate::extension::ExtensionFactory>,
-    member_extensions: Option<crate::extension::MemberExtensions>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with_stages(
         mock,
@@ -187,7 +183,6 @@ pub(crate) async fn root_over_parts_with(
         template_vars,
         knowledge,
         extensions,
-        member_extensions,
         crate::extension::scripted_stage_tests::Stages::none(),
     )
     .await
@@ -205,7 +200,6 @@ pub(crate) async fn root_over_parts_with_stages(
     template_vars: crate::template::TemplateVars,
     knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
     extensions: Vec<crate::extension::ExtensionFactory>,
-    member_extensions: Option<crate::extension::MemberExtensions>,
     stages: crate::extension::scripted_stage_tests::Stages,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     let built = unstarted_root_over_parts_with_stages(
@@ -217,7 +211,6 @@ pub(crate) async fn root_over_parts_with_stages(
         template_vars,
         knowledge,
         extensions,
-        member_extensions,
         stages,
     )
     .await;
@@ -238,7 +231,6 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
     template_vars: crate::template::TemplateVars,
     knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
     mut extensions: Vec<crate::extension::ExtensionFactory>,
-    member_extensions: Option<crate::extension::MemberExtensions>,
     stages: crate::extension::scripted_stage_tests::Stages,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     extensions.extend(stages.factories());
@@ -288,8 +280,6 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
             middleware_factories: vec![],
             middleware_entries: vec![],
             extensions,
-            member_mesh: None,
-            member_extensions,
             peer_routing: None,
         },
     )

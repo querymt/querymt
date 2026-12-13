@@ -122,25 +122,18 @@ impl RemoteMeshExt for LocalAgentHandle {
         reason = "public API: the handle is a cheap bundle of `Arc`s that callers hand over"
     )]
     fn set_mesh(&self, mesh: crate::MeshHandle) {
+        // The runtime first: members built from now on join the mesh it holds
+        // as they are built (the mesh's member installer reads it), then the
+        // members built already.
         self.set_mesh_local(mesh.clone());
-        if let Some(roster) = querymt_agent_runtime::delegation::members::roster_of(self) {
-            // Members built from now on join the mesh as they are built.
-            roster
-                .context()
-                .set_member_mesh(Some(Arc::new(crate::peer_routing::MeshMembers(
-                    mesh.clone(),
-                ))));
-        }
         for local in self.local_members() {
             local.set_mesh_local(mesh.clone());
         }
     }
 
     fn clear_mesh(&self) {
+        // The runtime first: a member built from now on finds no mesh.
         self.clear_mesh_local();
-        if let Some(roster) = querymt_agent_runtime::delegation::members::roster_of(self) {
-            roster.context().set_member_mesh(None);
-        }
         for local in self.local_members() {
             local.clear_mesh_local();
         }

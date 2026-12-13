@@ -21,8 +21,10 @@ nodes use each other's sessions, providers and models. It was `agent/remote/` an
   `Mesh` (the `querymt/mesh/*` methods, the model source, the endpoints, the session
   observer, the disconnect task and the shutdown hook that clears the mesh) and
   `RemoteSessions` (the `querymt/remote/*` methods). The composition root (`crates/agent/src/lib.rs`,
-  `extensions()`) lists them first, before the scheduler. Members that delegation builds get
-  `member_extensions()` so they have the same ports.
+  `extensions()`) lists them first, before the scheduler. A runtime composed with them gets the
+  mesh's `MemberInstaller` (`MeshMember`): every member it derives is composed with the mesh's
+  extensions (without the installer) and, once built, joins the mesh the runtime holds then.
+  `set_mesh` / `clear_mesh` do the runtime itself, then its built members (`local_members()`).
 - The mesh is reached from a handle through the kernel's `RuntimeState`
   (`Mesh::of(handle)`), a type-keyed map shared by the handle and the extension environment.
   Tests build a handle with `handle_with_mesh(config)`.

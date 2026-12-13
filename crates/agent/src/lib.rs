@@ -65,20 +65,6 @@ pub fn extensions() -> (
     (factories, schedules)
 }
 
-/// The extensions that the members of a runtime are composed with: the
-/// mesh's, which a member needs to join the mesh. `None` without the mesh.
-#[must_use]
-pub fn member_extensions() -> Option<querymt_agent_runtime::extension::MemberExtensions> {
-    #[cfg(feature = "remote")]
-    {
-        Some(std::sync::Arc::new(mesh_extensions))
-    }
-    #[cfg(not(feature = "remote"))]
-    {
-        None
-    }
-}
-
 /// A runtime handle composed with this build's extensions. The extensions
 /// are installed and not started; the composition root starts them with
 /// `start_extensions`.

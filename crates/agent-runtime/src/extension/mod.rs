@@ -184,14 +184,14 @@ mod turn_principal;
 
 pub use builder::AgentRuntimeBuilder;
 pub use contract::{After, Extension, WeakAgentRuntime};
-pub use delegation_peers::{MemberMesh, MeshAttach, PeerRouting, RoutingTable};
+pub use delegation_peers::{MeshAttach, PeerRouting, RoutingTable};
 pub use endpoint_connect::{
     ConnectedRemoteSession, RemoteConnectOutcome, RemoteSessionConnectError,
 };
 pub use endpoint_resolver::{
     AcpRemoteQuery, DeleteHold, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
 };
-pub use env::{ExtensionEnv, ExtensionFactory, MemberExtensions};
+pub use env::{ExtensionEnv, ExtensionFactory};
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;

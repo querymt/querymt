@@ -1193,23 +1193,21 @@ impl AgentBuilder {
         if let Some(hooks) = hooks {
             extensions.insert(0, crate::hooks::extension::factory(hooks));
         }
-        // The mesh's part of delegation: the members' mesh and the routing of
-        // delegates that run on a peer (built only when delegation is on).
+        // The mesh's part of delegation: the routing of delegates that run on
+        // a peer (built only when delegation is on). The members join the
+        // mesh through the mesh's member installer, when the root joins it.
         #[cfg(feature = "remote")]
-        let (member_mesh, peer_routing) = {
-            use crate::agent::remote::peer_routing::{MeshMembers, setup_peer_routing};
-            let member_mesh = mesh_handle.clone().map(|mesh| {
-                Arc::new(MeshMembers(mesh)) as Arc<dyn querymt_agent_runtime::extension::MemberMesh>
-            });
-            let peer_routing = if crate::delegation::delegation_enabled(
-                self.delegation_enabled,
-                builder.tool_config(),
-            ) {
-                setup_peer_routing(&self.peer_delegates, mesh_handle.as_ref()).await
-            } else {
-                None
-            };
-            (member_mesh, peer_routing)
+        let peer_routing = if crate::delegation::delegation_enabled(
+            self.delegation_enabled,
+            builder.tool_config(),
+        ) {
+            crate::agent::remote::peer_routing::setup_peer_routing(
+                &self.peer_delegates,
+                mesh_handle.as_ref(),
+            )
+            .await
+        } else {
+            None
         };
         let handle = crate::delegation::build_root(
             builder,
@@ -1231,11 +1229,6 @@ impl AgentBuilder {
                 middleware_factories: std::mem::take(&mut self.middleware_factories),
                 middleware_entries: std::mem::take(&mut self.middleware_entries),
                 extensions,
-                member_extensions: crate::member_extensions(),
-                #[cfg(feature = "remote")]
-                member_mesh,
-                #[cfg(not(feature = "remote"))]
-                member_mesh: None,
                 #[cfg(feature = "remote")]
                 peer_routing,
                 #[cfg(not(feature = "remote"))]

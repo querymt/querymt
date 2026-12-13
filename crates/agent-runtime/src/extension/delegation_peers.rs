@@ -26,14 +26,9 @@ pub struct PeerRouting {
     pub tools: Vec<Arc<dyn Tool>>,
 }
 
-/// What a member built by delegation joins when the runtime has a mesh.
-pub trait MemberMesh: Send + Sync + 'static {
-    /// Makes `member` a participant of the mesh.
-    fn join(&self, member: &LocalAgentHandle);
-}
-
 /// What a runtime built outside delegation (a profile's runtime) does to
-/// join the mesh: the whole runtime, its members and its future members.
+/// join the mesh: the whole runtime, its members and its future members (the
+/// mesh's `MemberInstaller` joins the ones built later).
 pub trait MeshAttach: Send + Sync + 'static {
     /// Makes `runtime` a participant of the mesh.
     fn attach(&self, runtime: &LocalAgentHandle);

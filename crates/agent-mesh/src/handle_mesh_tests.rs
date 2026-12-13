@@ -312,7 +312,6 @@ mod restricted_turns_and_owner_hooks {
 async fn added_remote_member_is_listed() {
     let (root, _dir, _) = root_over_with_extensions(
         crate::extension::factories(),
-        Some(Arc::new(crate::extension::factories)),
         MockLlmProvider::new(),
         &[],
         None,

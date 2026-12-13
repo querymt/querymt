@@ -6,13 +6,15 @@
 use crate::handle::ext_mesh::ExtMeshInternalExt as _;
 use crate::handle::ext_remote::ExtRemoteInternalExt as _;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
+use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::mesh_provider::SessionProviderMeshInternalExt as _;
 use crate::session_exports::ExportedSessions;
 use querymt_agent_core::protocol::Error;
 use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::config::MemberBuildSpec;
 use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionFactory, ExtensionId,
-    InstallError, Method, RawParams, RawReply,
+    InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
 };
 use std::sync::Arc;
 
@@ -80,13 +82,56 @@ announced!(
 
 /// The factories of the mesh's extensions, in install order: the composition
 /// root lists them before the extensions that ask the runtime for the mesh
-/// (the scheduler reads the resolver that `Mesh` sets).
+/// (the scheduler reads the resolver that `Mesh` sets). A runtime composed
+/// with them registers the mesh's [`MemberInstaller`]: the members it derives
+/// are composed with the mesh's extensions and join the mesh the runtime has.
 #[must_use]
 pub fn factories() -> Vec<ExtensionFactory> {
     vec![
-        Box::new(|env| Mesh::from_env(env) as Arc<dyn Extension>),
+        Box::new(|env| Mesh::from_env(env, true) as Arc<dyn Extension>),
         Box::new(|_| Arc::new(RemoteSessions) as Arc<dyn Extension>),
     ]
+}
+
+/// The mesh's extensions as a member is composed with them: the same, and no
+/// installer (a member derives no members).
+fn member_factories() -> Vec<ExtensionFactory> {
+    vec![
+        Box::new(|env| Mesh::from_env(env, false) as Arc<dyn Extension>),
+        Box::new(|_| Arc::new(RemoteSessions) as Arc<dyn Extension>),
+    ]
+}
+
+/// The mesh's part of a derived member: its extensions, and the mesh the
+/// runtime has once the member is built (so a mesh joined while the member
+/// was being built is joined). A member built after the runtime left the mesh
+/// has none.
+struct MeshMember {
+    remote: Arc<crate::attachments::RemoteState>,
+}
+
+impl MemberInstaller for MeshMember {
+    fn install_member(
+        &self,
+        _member: &MemberBuildSpec,
+        builder: &mut MemberBuilder,
+    ) -> Result<(), InstallError> {
+        for factory in member_factories() {
+            builder.extension(factory);
+        }
+        let remote = self.remote.clone();
+        builder.after_build(move |member| {
+            let joined = remote
+                .mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(mesh) = joined {
+                member.set_mesh_local(mesh);
+            }
+        });
+        Ok(())
+    }
 }
 
 /// The mesh extension: its methods, and the `EndpointResolver` that says
@@ -103,12 +148,18 @@ pub struct Mesh {
     route: Option<Arc<dyn querymt_agent_runtime::extension::ProviderRoute>>,
     /// The models of the peers, which the model inventory asks.
     models: Arc<crate::model_source::MeshModelSource>,
+    /// Whether the runtime derives members, which the mesh composes with its
+    /// extensions and joins to the mesh.
+    installs_members: bool,
 }
 
 impl Mesh {
     const ID: ExtensionId = ExtensionId::new("mesh");
 
-    fn new(config: &querymt_agent_runtime::agent::agent_config::AgentConfig) -> Self {
+    fn new(
+        config: &querymt_agent_runtime::agent::agent_config::AgentConfig,
+        installs_members: bool,
+    ) -> Self {
         let mesh = config.provider.mesh_state().mesh.clone();
         Self {
             endpoints: Arc::new(crate::endpoints::MeshEndpoints::new(mesh)),
@@ -116,6 +167,7 @@ impl Mesh {
             remote: Arc::default(),
             route: config.provider.provider_route(),
             models: Arc::default(),
+            installs_members,
         }
     }
 
@@ -124,15 +176,17 @@ impl Mesh {
     pub(crate) fn of(handle: &LocalAgentHandle) -> Arc<Self> {
         handle
             .runtime_state()
-            .get_or_init(|| Self::new(&handle.config))
+            .get_or_init(|| Self::new(&handle.config, false))
     }
 
     /// What the factory does for the runtime of `env`: the resolver for the
     /// extensions after it, the task that marks attachments unverified after
     /// a lost connection, and the release on shutdown. The model source is
     /// registered by `install` through the list port.
-    fn from_env(env: &ExtensionEnv) -> Arc<Self> {
-        let mesh = env.state.get_or_init(|| Self::new(&env.config));
+    fn from_env(env: &ExtensionEnv, installs_members: bool) -> Arc<Self> {
+        let mesh = env
+            .state
+            .get_or_init(|| Self::new(&env.config, installs_members));
         env.state.set_endpoints(mesh.endpoints.clone());
         mesh.remote.spawn_disconnect_task(env.registry.clone());
         env.state.on_shutdown(|handle| handle.clear_mesh());
@@ -240,6 +294,11 @@ impl Extension for Mesh {
         }
         b.ports().session_observer(self.exports.clone());
         b.ports().model_source(self.models.clone());
+        if self.installs_members {
+            b.ports().member_installer(Arc::new(MeshMember {
+                remote: self.remote.clone(),
+            }));
+        }
         b.method::<MeshStatus, _, _>(&self, serve_mesh_status)
             .when(always);
         b.method::<MeshJoin, _, _>(&self, serve_mesh_join)
