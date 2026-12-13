@@ -102,12 +102,7 @@ impl LocalAgentHandle {
                 }))
             })?;
 
-        let delegates: Vec<crate::delegation::AgentInfo> = runtime
-            .handle()
-            .config
-            .roster()
-            .map(|roster| roster.snapshot().infos().cloned().collect())
-            .unwrap_or_default();
+        let delegates: Vec<crate::delegation::AgentInfo> = runtime.handle().member_infos();
         let mut agents = vec![serde_json::json!({
             "id": "primary",
             "name": "Session",
@@ -187,22 +182,15 @@ impl LocalAgentHandle {
         let editable = binding.agent_id.is_none()
             && session.fork_origin != Some(crate::session::domain::ForkOrigin::Delegation);
         let agents: Vec<crate::delegation::AgentInfo> = if editable {
-            handle
-                .config
-                .roster()
-                .map(|roster| roster.snapshot().infos().cloned().collect())
-                .unwrap_or_default()
+            handle.member_infos()
         } else {
             Vec::new()
         };
         let legacy_routes = if state.is_none() {
-            Some(
-                handle
-                    .config
-                    .delegate_model_overrides
-                    .list_parent_routes(session_id)
-                    .await,
-            )
+            Some(match handle.delegate_model_overrides() {
+                Some(overrides) => overrides.list_parent_routes(session_id).await,
+                None => std::collections::BTreeMap::new(),
+            })
         } else {
             None
         };
@@ -284,21 +272,15 @@ impl LocalAgentHandle {
 
     fn roster_has(handle: &LocalAgentHandle, agent_id: &str) -> bool {
         handle
-            .config
-            .roster()
-            .is_some_and(|roster| roster.contains(agent_id))
+            .member_infos()
+            .iter()
+            .any(|info| info.id.as_str() == agent_id)
     }
 
     // This is profile configuration, not a resolved Mesh route or historical execution identity.
     fn configured_delegate_model_id(handle: &LocalAgentHandle, agent_id: &str) -> Option<String> {
         // Reads the configuration; listing a member never builds it.
-        let snapshot = handle.config.roster()?.snapshot();
-        let config = snapshot.get(agent_id)?.llm_params()?;
-        Some(format!(
-            "{}/{}",
-            config.provider.as_deref()?,
-            config.model.as_deref()?
-        ))
+        handle.configured_member_model_id(agent_id)
     }
 
     pub(super) async fn handle_ext_set_delegate_model(
@@ -391,13 +373,10 @@ impl LocalAgentHandle {
                 model: state.overrides.get(agent_id).cloned(),
                 reasoning_effort: state.reasoning_overrides.get(agent_id).copied(),
             },
-            None => {
-                profile_handle
-                    .config
-                    .delegate_model_overrides
-                    .get_route(session_id, agent_id)
-                    .await
-            }
+            None => match profile_handle.delegate_model_overrides() {
+                Some(overrides) => overrides.get_route(session_id, agent_id).await,
+                None => crate::delegation::DelegateRouteOverrides::default(),
+            },
         };
         let stored_orphan = orphan_route.model.is_some() || orphan_route.reasoning_effort.is_some();
         let clears_orphan = parsed.model_id.0.is_none()
@@ -508,10 +487,11 @@ impl LocalAgentHandle {
         };
         // The legacy cache is only used by storage backends without durable support.
         let legacy_write = if persisted.is_none() {
+            // A runtime without a store answers as a fresh, empty one.
             Some(
                 profile_handle
-                    .config
-                    .delegate_model_overrides
+                    .delegate_model_overrides()
+                    .unwrap_or_default()
                     .update_route(
                         session_id,
                         agent_id,

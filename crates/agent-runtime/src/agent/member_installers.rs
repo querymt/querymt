@@ -138,12 +138,26 @@ impl Extension for Installs {
     }
 }
 
+/// Whether the runtime derives members: the composition root listed an
+/// extension that provides the member-runtimes port (the delegation
+/// extension `members`, which every root that has a roster lists). Only
+/// such a runtime registers the installers; a member derives no members.
+pub(crate) fn derives_members(extras: &[Arc<dyn Extension>]) -> bool {
+    extras
+        .iter()
+        .any(|extension| extension.id().as_str() == MEMBER_RUNTIMES_EXTENSION)
+}
+
+/// The id of the extension that provides the member-runtimes port, as the
+/// composition root lists it (`delegation::members`).
+const MEMBER_RUNTIMES_EXTENSION: &str = "members";
+
 fn installs(
-    config: &AgentConfig,
+    derives_members: bool,
     id: &'static str,
     installer: impl FnOnce() -> Arc<dyn MemberInstaller>,
 ) -> Option<Arc<dyn Extension>> {
-    config.roster().is_some().then(|| {
+    derives_members.then(|| {
         Arc::new(Installs {
             id,
             installer: installer(),
@@ -153,8 +167,11 @@ fn installs(
 
 /// The skills extension's installer: the members' skill catalogs, from the
 /// folder the runtime discovers skills in.
-pub(crate) fn skills_installs(config: &AgentConfig) -> Option<Arc<dyn Extension>> {
-    installs(config, "member skills", || {
+pub(crate) fn skills_installs(
+    derives_members: bool,
+    config: &AgentConfig,
+) -> Option<Arc<dyn Extension>> {
+    installs(derives_members, "member skills", || {
         Arc::new(SkillsMember {
             project_root: config.project_root.clone(),
         })
@@ -162,13 +179,18 @@ pub(crate) fn skills_installs(config: &AgentConfig) -> Option<Arc<dyn Extension>
 }
 
 /// The middleware extension's installer.
-pub(crate) fn middleware_installs(config: &AgentConfig) -> Option<Arc<dyn Extension>> {
-    installs(config, "member middleware", || Arc::new(MiddlewareMember))
+pub(crate) fn middleware_installs(derives_members: bool) -> Option<Arc<dyn Extension>> {
+    installs(derives_members, "member middleware", || {
+        Arc::new(MiddlewareMember)
+    })
 }
 
 /// The worktree extension's installer: the runtime's workspace service.
-pub(crate) fn worktree_installer(config: &AgentConfig) -> Option<Arc<dyn MemberInstaller>> {
-    config.roster().is_some().then(|| {
+pub(crate) fn worktree_installer(
+    derives_members: bool,
+    config: &AgentConfig,
+) -> Option<Arc<dyn MemberInstaller>> {
+    derives_members.then(|| {
         Arc::new(WorktreeMember {
             service: config.workspace_service(),
         }) as Arc<dyn MemberInstaller>
@@ -177,8 +199,11 @@ pub(crate) fn worktree_installer(config: &AgentConfig) -> Option<Arc<dyn MemberI
 
 /// The repository knowledge delivery extension's installer: the runtime's
 /// registry and retrieval marker.
-pub(crate) fn knowledge_installs(config: &AgentConfig) -> Option<Arc<dyn Extension>> {
-    installs(config, "member knowledge delivery", || {
+pub(crate) fn knowledge_installs(
+    derives_members: bool,
+    config: &AgentConfig,
+) -> Option<Arc<dyn Extension>> {
+    installs(derives_members, "member knowledge delivery", || {
         Arc::new(KnowledgeMember {
             registry: config.repository_knowledge.clone(),
             retrieval_usable: config.repository_retrieval_usable.clone(),

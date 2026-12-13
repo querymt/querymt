@@ -250,14 +250,14 @@ pub(crate) fn parent_for_tests(
             .model("mock-model"),
     )
     .with_project_root(skills_root)
-    .with_repository_knowledge(knowledge)
-    .with_roster(roster.clone());
+    .with_repository_knowledge(knowledge);
     if let Some(service) = workspace_service {
         builder = builder.with_workspace_service(service);
     }
-    let handle = Arc::new(crate::agent::LocalAgentHandle::from_config(Arc::new(
-        builder.build(),
-    )));
+    let handle = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
+        Arc::new(builder.build()),
+        vec![crate::delegation::members::members_factory(roster.clone())],
+    ));
     handle.config.bind_owner_host(&handle);
     roster.context().bind_parent(&handle);
     handle
@@ -274,11 +274,7 @@ pub fn build_member_for_tests(
     storage: Arc<dyn StorageBackend>,
 ) -> anyhow::Result<Arc<crate::agent::LocalAgentHandle>> {
     let parent = parent_for_tests(params, skills_root, storage);
-    let roster = parent
-        .config
-        .roster()
-        .expect("the parent has a roster")
-        .clone();
+    let roster = crate::delegation::members::roster_of(&parent).expect("the parent has a roster");
     build_local_member(spec, roster.context())
 }
 

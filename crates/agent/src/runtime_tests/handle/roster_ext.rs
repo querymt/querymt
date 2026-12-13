@@ -105,7 +105,7 @@ async fn adding_a_member_to_one_profile_leaves_another_unchanged() {
     );
     assert_eq!(list(&f.handle, "beta").await, (0, vec![]));
     // The root of the connection is untouched as well.
-    assert!(f.handle.config.roster().is_none());
+    assert!(querymt_agent_runtime::delegation::members::roster_of(&f.handle).is_none());
 
     let notification = notifications.try_recv().expect("clients are told");
     assert_eq!(notification.method.as_ref(), "querymt/agents/changed");

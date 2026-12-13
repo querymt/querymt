@@ -21,7 +21,7 @@ pub(crate) async fn root_with_member(tools: &[&str]) -> (Arc<LocalAgentHandle>, 
 
 pub(crate) async fn root_with_member_and_plans(
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
     root_with_members(tools, protocol_plans, vec![]).await
 }
@@ -30,7 +30,7 @@ pub(crate) async fn root_with_member_and_plans(
 /// (remote agents) registered first.
 pub(crate) async fn root_with_members(
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
     let (root, dir, _storage) =
@@ -41,7 +41,7 @@ pub(crate) async fn root_with_members(
 /// Like [`root_with_members`], also returning the root's storage.
 pub(crate) async fn root_with_members_and_storage(
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over(
@@ -59,7 +59,7 @@ pub(crate) async fn root_with_members_and_storage(
 pub(crate) async fn root_over(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
@@ -79,7 +79,7 @@ pub(crate) async fn root_over(
 pub(crate) async fn root_over_with_vars(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     template_vars: crate::template::TemplateVars,
@@ -100,7 +100,7 @@ pub(crate) async fn root_over_with_vars(
 pub(crate) async fn root_over_knowledge(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
@@ -121,7 +121,7 @@ pub(crate) async fn root_over_knowledge(
 pub(crate) async fn root_over_parts(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     template_vars: crate::template::TemplateVars,
@@ -148,7 +148,7 @@ pub async fn root_over_with_extensions(
     member_extensions: Option<crate::extension::MemberExtensions>,
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
@@ -170,7 +170,7 @@ pub async fn root_over_with_extensions(
 pub(crate) async fn root_over_parts_with(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     template_vars: crate::template::TemplateVars,
@@ -199,7 +199,7 @@ pub(crate) async fn root_over_parts_with(
 pub(crate) async fn root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     template_vars: crate::template::TemplateVars,
@@ -232,7 +232,7 @@ pub(crate) async fn root_over_parts_with_stages(
 pub(crate) async fn unstarted_root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],
-    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    protocol_plans: Option<crate::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     template_vars: crate::template::TemplateVars,
@@ -298,7 +298,7 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
     (root, dir, storage)
 }
 
-pub fn protocol_plans(id: &str) -> crate::dotagents::DotagentsSubAgentPlans {
+pub fn protocol_plans(id: &str) -> crate::config::DotagentsSubAgentPlans {
     protocol_plans_with_body(id, &format!("{id} body"))
 }
 
@@ -306,32 +306,39 @@ pub fn protocol_plans(id: &str) -> crate::dotagents::DotagentsSubAgentPlans {
 pub(crate) fn protocol_plans_with_body(
     id: &str,
     body: &str,
-) -> crate::dotagents::DotagentsSubAgentPlans {
-    use crate::dotagents::{
-        DotagentsAgent, DotagentsAgentConfig, DotagentsAgentConnection, DotagentsAgentRole,
-        DotagentsLayer, DotagentsManifest, DotagentsSource,
-    };
-    let mut manifest = DotagentsManifest::default();
-    manifest.agents.insert(
-        id.to_string(),
-        DotagentsAgent {
-            id: id.to_string(),
+) -> crate::config::DotagentsSubAgentPlans {
+    use crate::config::DotagentsSubAgentPlan;
+    use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
+    // The plan `dotagents::plans_from_manifest` makes of a manifest with one
+    // enabled internal delegation target and nothing else; built directly so
+    // that the delegation fixtures do not name the dotagents package.
+    let source = DotagentsSource::entry(
+        DotagentsLayer::Workspace,
+        format!(".agents/agents/{id}/agent.md"),
+        id,
+    );
+    let plan = DotagentsSubAgentPlan {
+        id: id.to_string(),
+        info: super::AgentInfo {
+            isolation: Default::default(),
+            id: crate::delegation::roster::AgentId::try_from(id).expect("non-empty id"),
             name: id.to_string(),
             description: format!("{id} description"),
-            enabled: true,
-            role: DotagentsAgentRole::DelegationTarget,
-            connection: DotagentsAgentConnection::default(),
-            capabilities: vec![],
-            config: DotagentsAgentConfig::default(),
-            body: body.to_string(),
-            extensions: Default::default(),
-            source: DotagentsSource::entry(
-                DotagentsLayer::Workspace,
-                format!(".agents/agents/{id}/agent.md"),
-                id,
-            ),
-            fingerprint: format!("fp-{id}"),
+            capabilities: Vec::new(),
+            required_capabilities: Vec::new(),
+            meta: Some(serde_json::json!({
+                "source": source.to_string(),
+                "origin": "dotagents",
+            })),
         },
-    );
-    crate::dotagents::plans_from_manifest(&manifest)
+        system_prompt: body.to_string(),
+        model: None,
+        tools: None,
+        mcp_servers: Vec::new(),
+        source,
+        diagnostics: Vec::new(),
+    };
+    let mut plans = crate::config::DotagentsSubAgentPlans::default();
+    plans.plans.insert(plan.id.clone(), plan);
+    plans
 }

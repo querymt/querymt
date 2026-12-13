@@ -21,7 +21,6 @@ impl LocalAgentHandle {
         self.extensions.get_or_init(|| {
             let installed = Self::default_extensions(
                 &self.profiles,
-                &self.registry,
                 &self.config,
                 &self.feature_state,
                 Vec::new(),

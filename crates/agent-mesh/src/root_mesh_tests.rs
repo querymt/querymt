@@ -93,7 +93,7 @@ async fn open_session(
     ),
     querymt_agent_core::protocol::Error,
 > {
-    let roster = root.config.roster().expect("roster").clone();
+    let roster = querymt_agent_runtime::delegation::members::roster_of(root).expect("roster");
     let member = roster
         .snapshot()
         .get(id)
@@ -111,7 +111,9 @@ async fn remote_member_is_listed_while_its_peer_is_unreachable() {
     let (root, _dir) = root_with_remote(&remotes, &peers).await;
 
     // Listed although no node manager of that peer exists.
-    let snapshot = root.config.roster().expect("roster").snapshot();
+    let snapshot = querymt_agent_runtime::delegation::members::roster_of(&root)
+        .expect("roster")
+        .snapshot();
     let member = snapshot.get("gpu").expect("gpu is listed");
     assert_eq!(member.location(), MemberLocation::Remote);
     assert_eq!(member.origin(), MemberOrigin::Config);
@@ -171,7 +173,9 @@ async fn members_from_every_source_are_listed_together() {
     let members = remote_members_from_config(&remotes, &peers).expect("remote members");
     let (root, _dir) = root_with_members(&[], Some(protocol_plans("writer")), members).await;
 
-    let snapshot = root.config.roster().expect("roster").snapshot();
+    let snapshot = querymt_agent_runtime::delegation::members::roster_of(&root)
+        .expect("roster")
+        .snapshot();
     let listed: Vec<(String, MemberOrigin, MemberLocation)> = snapshot
         .iter()
         .map(|m| (m.id().to_string(), m.origin(), m.location()))
@@ -230,7 +234,7 @@ impl RemoteDelegation {
             .await
             .unwrap()
             .public_id;
-        let roster = root.config.roster().expect("roster").clone();
+        let roster = querymt_agent_runtime::delegation::members::roster_of(&root).expect("roster");
         let member = roster.snapshot().get("gpu").cloned().expect("listed");
         let (child, _session_ref) = roster
             .resolve(&member)
@@ -630,9 +634,7 @@ async fn member_created_after_the_mesh_was_joined_joins_it() {
     );
     root.add_roster_spec(spec).await.expect("member is added");
 
-    let member = root
-        .config
-        .roster()
+    let member = querymt_agent_runtime::delegation::members::roster_of(&root)
         .expect("roster")
         .local_member("late")
         .expect("the member is built");

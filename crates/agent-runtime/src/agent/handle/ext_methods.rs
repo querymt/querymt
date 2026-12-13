@@ -386,10 +386,16 @@ pub(crate) struct Worktree {
 impl Worktree {
     const ID: ExtensionId = ExtensionId::new("worktree");
 
-    pub(crate) fn of(config: &crate::agent::agent_config::AgentConfig) -> Self {
+    pub(crate) fn of(
+        derives_members: bool,
+        config: &crate::agent::agent_config::AgentConfig,
+    ) -> Self {
         Self {
             managed: config.workspace_service().is_some(),
-            member_installer: crate::agent::member_installers::worktree_installer(config),
+            member_installer: crate::agent::member_installers::worktree_installer(
+                derives_members,
+                config,
+            ),
         }
     }
 }
@@ -732,46 +738,14 @@ impl SessionHost for ProfileSessionHost {
     }
 }
 
-/// Resolves a session that lives in a built local member of this runtime
-/// (`LocalAgentHandle::member_hosting_session`).
-pub(crate) struct MemberSessionHost {
-    registry: Arc<Mutex<crate::agent::session_registry::SessionRegistry>>,
-    config: Arc<crate::agent::agent_config::AgentConfig>,
-}
-
-#[async_trait::async_trait]
-impl SessionHost for MemberSessionHost {
-    async fn resolve(&self, session_id: &str) -> Result<Option<HostedSession>, Error> {
-        Ok(self.resolve_loaded(session_id).await)
-    }
-
-    async fn resolve_loaded(&self, session_id: &str) -> Option<HostedSession> {
-        if self.registry.lock().await.get(session_id).is_some() {
-            return None;
-        }
-        let members: Vec<Arc<LocalAgentHandle>> = self
-            .config
-            .roster()
-            .map(|roster| roster.snapshot().built_local().cloned().collect())
-            .unwrap_or_default();
-        for member in members {
-            if member.registry.lock().await.get(session_id).is_some() {
-                let mut hosted = HostedSession::new(member.clone());
-                hosted.agent_id.clone_from(&member.config.provider.agent_id);
-                return Some(hosted);
-            }
-        }
-        None
-    }
-}
-
 impl LocalAgentHandle {
     /// The extensions of a runtime built from a configuration, composed in
     /// place (design D14): the methods of every feature and the `SessionHost`
-    /// providers of the profile host and of the built members.
+    /// of the profile host. The built members' `SessionHost` and the
+    /// member-runtimes port come from the delegation extension of the
+    /// composition root (`delegation::members`).
     pub(crate) fn default_extensions(
         profiles: &ProfileRuntimeSlot,
-        registry: &Arc<Mutex<crate::agent::session_registry::SessionRegistry>>,
         config: &Arc<crate::agent::agent_config::AgentConfig>,
         state: &FeatureState,
         extras: Vec<Arc<dyn Extension>>,
@@ -781,13 +755,6 @@ impl LocalAgentHandle {
             profiles: profiles.clone(),
             history: config.clone(),
         });
-        let member_host = Arc::new(MemberSessionHost {
-            registry: registry.clone(),
-            config: config.clone(),
-        });
-        let member_runtimes = Arc::new(BuiltMembers {
-            config: config.clone(),
-        });
         // What a member of this runtime is derived with (task 7.8): the
         // installers the extensions register on the `MemberInstaller` port,
         // in the order the parts were applied to a member: skills,
@@ -796,11 +763,12 @@ impl LocalAgentHandle {
         // of the composition root). The port lists them in installation
         // order, so the extensions are installed in that order.
         use crate::agent::member_installers as members;
+        let derives = members::derives_members(&extras);
         let mut installs: Vec<Arc<dyn Extension>> = vec![Arc::new(Core), Arc::new(Sessions)];
-        installs.extend(members::skills_installs(config));
-        installs.extend(members::middleware_installs(config));
-        installs.push(Arc::new(Worktree::of(config)));
-        installs.extend(members::knowledge_installs(config));
+        installs.extend(members::skills_installs(derives, config));
+        installs.extend(members::middleware_installs(derives));
+        installs.push(Arc::new(Worktree::of(derives, config)));
+        installs.extend(members::knowledge_installs(derives, config));
         installs.extend([
             state.auth.clone() as Arc<dyn Extension>,
             state.models.clone(),
@@ -810,11 +778,7 @@ impl LocalAgentHandle {
                 session_host: profile_host,
             }),
             Arc::new(super::ext_plugins::Plugins),
-            Arc::new(Hosts {
-                member_host,
-                member_runtimes,
-            }) as Arc<dyn Extension>,
-            Arc::new(crate::acp::extension::Acp),
+            Arc::new(crate::acp::extension::Acp) as Arc<dyn Extension>,
         ]);
         // What the composition root adds: the features that are not part of
         // the kernel (design D14).
@@ -825,40 +789,6 @@ impl LocalAgentHandle {
                 .expect("the in-place extensions do not clash");
         }
         builder.build().expect("the in-place composition builds")
-    }
-}
-
-/// The member runtimes of a runtime that has a roster: the members that
-/// have been built. The delegation extension provides it from task 8.3.
-struct BuiltMembers {
-    config: Arc<crate::agent::agent_config::AgentConfig>,
-}
-
-impl crate::extension::MemberRuntimes for BuiltMembers {
-    fn built(&self) -> Vec<Arc<LocalAgentHandle>> {
-        self.config
-            .roster()
-            .map(|roster| roster.snapshot().built_local().cloned().collect())
-            .unwrap_or_default()
-    }
-}
-
-/// The `SessionHost` of the built members, after the profile host, and the
-/// member runtimes port.
-struct Hosts {
-    member_host: Arc<MemberSessionHost>,
-    member_runtimes: Arc<BuiltMembers>,
-}
-
-impl Extension for Hosts {
-    fn id(&self) -> ExtensionId {
-        ExtensionId::new("members")
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        b.ports().session_host(self.member_host.clone());
-        b.ports().member_runtimes(self.member_runtimes.clone());
-        Ok(())
     }
 }
 

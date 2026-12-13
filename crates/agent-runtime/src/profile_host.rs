@@ -199,7 +199,7 @@ impl ProfileRuntimeView {
     /// Local member by id, built on first use (`None` for unknown ids, remote
     /// members and members that cannot be built).
     pub fn delegate(&self, id: &str) -> Option<Arc<LocalAgentHandle>> {
-        self.handle.config.roster()?.local_member(id)
+        self.handle.local_member(id)
     }
 
     pub fn session_binding(&self) -> SessionProfileBinding {

@@ -70,7 +70,9 @@ pub use session_registry::SessionRegistry;
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
-pub mod delegation_loop_tests;
+pub mod delegation_loop_fixtures;
+#[cfg(test)]
+mod delegation_loop_tests;
 #[cfg(test)]
 mod execution_tests;
 #[cfg(test)]

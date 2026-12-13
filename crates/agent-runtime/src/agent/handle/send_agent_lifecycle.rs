@@ -44,7 +44,7 @@ impl LocalAgentHandle {
 
         // Additive `_meta`: delegation targets, and workspace support when (and
         // only when) this runtime or a profile enables managed worktrees.
-        let mut meta = self.build_delegation_meta().unwrap_or_default();
+        let mut meta = self.extension_report().initialize_meta;
         if let Some(workspace) = self.workspace_capability().await {
             meta.insert(
                 querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
@@ -509,23 +509,18 @@ impl LocalAgentHandle {
 
     #[doc(hidden)]
     pub async fn clear_delegate_model_overrides(&self, session_id: &str) {
-        self.config
-            .delegate_model_overrides
-            .clear_parent(session_id)
-            .await;
+        if let Some(overrides) = self.delegate_model_overrides() {
+            overrides.clear_parent(session_id).await;
+        }
 
         let Some(profiles) = self.profiles() else {
             return;
         };
         if let Some(binding) = profiles.session_binding(session_id).await
             && let Ok(runtime) = profiles.runtime_for_profile(&binding.profile_id).await
+            && let Some(overrides) = runtime.handle().delegate_model_overrides()
         {
-            runtime
-                .handle()
-                .config
-                .delegate_model_overrides
-                .clear_parent(session_id)
-                .await;
+            overrides.clear_parent(session_id).await;
         }
     }
 }

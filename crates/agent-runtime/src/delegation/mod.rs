@@ -3,6 +3,7 @@ mod core;
 #[cfg(any(test, feature = "test-support"))]
 pub use core::resolve_delegate_provider_node;
 pub mod member;
+pub mod members;
 pub mod protocol_targets;
 pub mod root;
 pub mod roster;
@@ -26,8 +27,7 @@ pub use summarizer::DelegationSummarizer;
 
 #[cfg(test)]
 mod handoff_announcement_tests;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+#[cfg(test)]
 pub(crate) mod handoff_tests;
 #[cfg(test)]
 mod member_tests;

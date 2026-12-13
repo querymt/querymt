@@ -2,10 +2,11 @@
 
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
 use crate::agent::LocalAgentHandle;
+use crate::config::DotagentsSubAgentPlan;
 use crate::config::SkillsConfig;
 use crate::delegation::AgentInfo;
-use crate::dotagents::{DotagentsLayer, DotagentsSource, DotagentsSubAgentPlan};
 use crate::session::sqlite_storage::SqliteStorage;
+use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
 use std::sync::Arc;
 
 fn plan(id: &str, tools: Option<Vec<&str>>) -> DotagentsSubAgentPlan {
@@ -160,7 +161,7 @@ async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
         ".".into(),
         storage,
     );
-    let roster = parent.config.roster().expect("roster").clone();
+    let roster = crate::delegation::members::roster_of(&parent).expect("roster");
     let mut spec = MemberBuildSpec::new(crate::delegation::roster::AgentId::try_from("m").unwrap());
     spec.llm_config = Some(querymt::LLMParams::new().provider("p").model("m"));
     spec.middleware = vec![crate::config::MiddlewareEntry {

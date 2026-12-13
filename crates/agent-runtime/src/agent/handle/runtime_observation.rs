@@ -145,16 +145,9 @@ impl LocalAgentHandle {
                     if let Some(local) = runtime.session_handle(None) {
                         ids.extend(
                             local
-                                .config
-                                .roster()
-                                .map(|roster| {
-                                    roster
-                                        .snapshot()
-                                        .iter()
-                                        .map(|member| Some(member.id().to_string()))
-                                        .collect::<Vec<_>>()
-                                })
-                                .unwrap_or_default(),
+                                .member_infos()
+                                .iter()
+                                .map(|info| Some(info.id.to_string())),
                         );
                     }
                     for id in ids {

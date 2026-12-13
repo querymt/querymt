@@ -443,11 +443,30 @@ impl LocalAgentHandle {
         member.registry.lock().await.get(session_id).cloned()
     }
 
+    /// Holds `session_id` of this runtime busy until the guard is dropped or
+    /// [`Self::release_session_hold`] ends the hold: the session is reported
+    /// busy and is not unloaded. `lease` is the shared checkout activity lease
+    /// kept with the hold. Calling package: `querymt-agent-delegation`.
+    pub fn hold_session(
+        &self,
+        session_id: &str,
+        lease: Option<crate::worktree::gate::CheckoutActivityLease>,
+    ) -> super::session_holds::SessionHold {
+        self.session_holds.hold(session_id, lease)
+    }
+
+    /// Ends the hold on `session_id` (and its lease) before its guard is
+    /// dropped. Calling package: `querymt-agent-delegation`.
+    pub fn release_session_hold(&self, session_id: &str) {
+        self.session_holds.release(session_id);
+    }
+
     async fn session_is_busy_in_runtime(&self, session_id: &str) -> Result<bool, Error> {
         use crate::agent::messages::SessionRuntimePhase;
 
-        // A delegation still finishing in this delegate's checkout.
-        if self.delegation_holds.is_held(session_id) {
+        // A session an extension holds busy (a delegation still finishing in
+        // this delegate's checkout).
+        if self.session_holds.is_held(session_id) {
             return Ok(true);
         }
         let session = {
@@ -481,7 +500,7 @@ impl LocalAgentHandle {
 
         // A delegation still finishing in this delegate's checkout reads its
         // history through the actor: never unload it from under it.
-        if self.delegation_holds.is_held(session_id) {
+        if self.session_holds.is_held(session_id) {
             return Ok(true);
         }
         // The idle check and the removal happen under one registry lock, so a

@@ -278,9 +278,7 @@ async fn reviewer_takes_over_a_coders_worktree() {
 
 /// The member (not the root) holds a delegate's actor in a config-file run.
 async fn member_holds(h: &TestHarness, member: &str, session_id: &str) -> bool {
-    let member = h
-        .config
-        .roster()
+    let member = crate::delegation::members::roster_of(&h.delegator)
         .expect("roster")
         .local_member(member)
         .expect("local member");

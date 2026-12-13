@@ -577,8 +577,7 @@ impl TestHarness {
                 provider_context,
                 shared_storage.event_journal(),
             )
-            .with_tool_policy(ToolPolicy::ProviderOnly)
-            .with_roster(roster.clone());
+            .with_tool_policy(ToolPolicy::ProviderOnly);
         if let Some(service) = &workspace_service {
             config_builder = config_builder.with_workspace_service(service.clone());
         }
@@ -598,13 +597,20 @@ impl TestHarness {
         let config = Arc::new(config_builder.build());
 
         // The root handle owns its own session registry.
+        let mut extensions = stages.map(|stages| stages.factories()).unwrap_or_default();
+        let overrides =
+            querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore::default();
+        extensions.push(crate::delegation::members::members_factory_with(
+            roster.clone(),
+            overrides.clone(),
+        ));
         let delegator = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
             config.clone(),
-            stages.map(|stages| stages.factories()).unwrap_or_default(),
+            extensions,
         ));
 
         let mut orchestrator = DelegationOrchestrator::new(&delegator, roster, &settings, None)
-            .with_delegate_model_overrides(config.delegate_model_overrides.clone());
+            .with_delegate_model_overrides(overrides);
         if let Some(wait_timeout) = wait_timeout {
             orchestrator = orchestrator.with_wait_timeout(wait_timeout);
         }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 async fn every_member_shares_the_runtime_event_stream() {
     let (root, _dir) = root_with_member_and_plans(&[], Some(protocol_plans("writer"))).await;
     let root_fanout = root.config.event_sink.fanout().clone();
-    let roster = root.config.roster().expect("root has a roster").clone();
+    let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
 
     for id in ["helper", "writer"] {
         let member = roster
@@ -42,7 +42,7 @@ async fn protocol_target_activity_reaches_the_parents_client() {
     let mut events = root.config.event_sink.fanout().subscribe();
 
     // The protocol target is built after the client subscribed.
-    let roster = root.config.roster().expect("root has a roster").clone();
+    let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
     let member = roster.snapshot().get("writer").cloned().expect("listed");
     let member = roster.resolve(&member).expect("writer builds");
     let member = member.as_local().expect("local member").clone();
@@ -161,7 +161,7 @@ async fn member_agents_are_not_offered_the_delegate_tool() {
         root.config.tool_registry.find("delegate").is_some(),
         "the root itself is offered `delegate`"
     );
-    let roster = root.config.roster().expect("root has a roster").clone();
+    let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
     let member = roster
         .snapshot()
         .get("helper")
@@ -174,7 +174,7 @@ async fn member_agents_are_not_offered_the_delegate_tool() {
         "a member's tool list must not contain `delegate`"
     );
     assert!(
-        member.config.roster().is_none(),
+        crate::delegation::members::roster_of(&member).is_none(),
         "a member has no roster of its own"
     );
     assert!(member.delegation_orchestrator().is_none());
@@ -189,7 +189,9 @@ async fn delegation_is_disabled() {
         root_with_member_and_plans(&["read_tool"], Some(protocol_plans("writer"))).await;
     assert!(root.delegation_orchestrator().is_none());
     assert!(root.config.tool_registry.find("delegate").is_none());
-    let snapshot = root.config.roster().expect("roster").snapshot();
+    let snapshot = crate::delegation::members::roster_of(&root)
+        .expect("roster")
+        .snapshot();
     let ids: Vec<String> = snapshot.iter().map(|m| m.id().to_string()).collect();
     assert_eq!(ids, ["helper"]);
     root.shutdown().await;
@@ -232,9 +234,7 @@ async fn agent_whose_tools_exclude_delegate_cannot_delegate() {
 async fn tool_inventory_of_a_member_hosted_session() {
     use crate::send_agent::SendAgent;
     let (root, dir) = root_with_member(&[]).await;
-    let helper = root
-        .config
-        .roster()
+    let helper = crate::delegation::members::roster_of(&root)
         .expect("roster")
         .local_member("helper")
         .expect("helper builds");
@@ -268,9 +268,7 @@ async fn tool_inventory_of_a_member_hosted_session() {
 #[tokio::test]
 async fn member_hosted_session_is_unloaded_idle_and_kept_while_held() {
     let (root, dir) = root_with_member(&[]).await;
-    let helper = root
-        .config
-        .roster()
+    let helper = crate::delegation::members::roster_of(&root)
         .expect("roster")
         .local_member("helper")
         .expect("helper builds");
@@ -290,7 +288,7 @@ async fn member_hosted_session_is_unloaded_idle_and_kept_while_held() {
         "a member's session is not owned by the root"
     );
 
-    let hold = helper.delegation_holds.hold(&session_id, None);
+    let hold = helper.hold_session(&session_id, None);
     assert!(
         root.session_is_busy(&session_id).await.unwrap(),
         "a held member session is busy when asked of the root"
@@ -516,11 +514,18 @@ mod roster_changes {
     #[tokio::test]
     async fn member_added_to_a_plain_agent_can_be_delegated_to() {
         let (root, _dir, _seen) = plain_root().await;
-        assert!(root.config.roster().unwrap().snapshot().is_empty());
+        assert!(
+            crate::delegation::members::roster_of(&root)
+                .unwrap()
+                .snapshot()
+                .is_empty()
+        );
 
         let generation = root.add_roster_member(spec("reviewer")).await.unwrap();
         assert_eq!(generation.get(), 1);
-        let snapshot = root.config.roster().unwrap().snapshot();
+        let snapshot = crate::delegation::members::roster_of(&root)
+            .unwrap()
+            .snapshot();
         assert_eq!(
             snapshot.get("reviewer").unwrap().origin(),
             MemberOrigin::Runtime
@@ -636,7 +641,9 @@ mod roster_changes {
         let mut events = root.config.event_sink.fanout().subscribe();
 
         root.add_roster_member(spec("reviewer")).await.unwrap();
-        let roster = root.config.roster().unwrap().clone();
+        let roster = crate::delegation::members::roster_of(&root)
+            .unwrap()
+            .clone();
         let member = roster.snapshot().get("reviewer").cloned().unwrap();
         let member = roster.resolve(&member).unwrap().as_local().unwrap().clone();
 
@@ -730,7 +737,11 @@ mod roster_changes {
         );
         assert!(error.to_string().contains("workspace service"), "{error}");
         assert_eq!(
-            root.config.roster().unwrap().snapshot().generation().get(),
+            crate::delegation::members::roster_of(&root)
+                .unwrap()
+                .snapshot()
+                .generation()
+                .get(),
             0
         );
         assert!(
@@ -764,7 +775,11 @@ mod roster_changes {
             "{text}"
         );
         assert_eq!(
-            root.config.roster().unwrap().snapshot().generation().get(),
+            crate::delegation::members::roster_of(&root)
+                .unwrap()
+                .snapshot()
+                .generation()
+                .get(),
             0
         );
         assert!(
@@ -819,7 +834,9 @@ mod roster_changes {
             .await
             .expect("member is added");
 
-        let roster = root.config.roster().unwrap().snapshot();
+        let roster = crate::delegation::members::roster_of(&root)
+            .unwrap()
+            .snapshot();
         let scout = roster.get("scout").expect("scout is listed");
         let Some(crate::delegation::roster::MemberAgent::Local(scout)) = scout.agent() else {
             panic!("scout is local")
@@ -872,7 +889,12 @@ mod roster_changes {
             matches!(error, RosterError::FilePromptPart { .. }),
             "{error}"
         );
-        assert!(root.config.roster().unwrap().snapshot().is_empty());
+        assert!(
+            crate::delegation::members::roster_of(&root)
+                .unwrap()
+                .snapshot()
+                .is_empty()
+        );
         assert!(
             notifications.try_recv().is_err(),
             "a failed add sends nothing"
@@ -961,7 +983,7 @@ mod stage_table {
         assert!(root.extension_stages().handles::<Ping>());
 
         // A member built by `build_local_member`.
-        let roster = root.config.roster().expect("root has a roster").clone();
+        let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
         let member = roster.snapshot().get("helper").cloned().expect("listed");
         let member = roster.resolve(&member).expect("helper builds");
         assert!(same_table(member.as_local().expect("local member")));
@@ -1155,7 +1177,7 @@ mod installer_registered_on_the_port {
 
         // The configured member was built inside `build_root`.
         assert_eq!(*seen.lock(), ["helper"]);
-        let roster = root.config.roster().expect("root has a roster").clone();
+        let roster = crate::delegation::members::roster_of(&root).expect("root has a roster");
         let helper = roster.local_member("helper").expect("helper is built");
         assert_eq!(helper.config.provider.agent_id.as_deref(), Some("recorded"));
 

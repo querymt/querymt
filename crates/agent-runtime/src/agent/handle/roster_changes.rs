@@ -68,9 +68,7 @@ impl LocalAgentHandle {
         &self,
         spec: MemberBuildSpec,
     ) -> Result<RosterGeneration, RosterError> {
-        let roster = self
-            .config
-            .roster()
+        let roster = crate::delegation::members::roster_of(self)
             .filter(|roster| roster.delegation_enabled())
             .ok_or(RosterError::DelegationDisabled)?;
         if let Some(existing) = roster.snapshot().get(spec.id.as_str()) {
@@ -79,7 +77,7 @@ impl LocalAgentHandle {
                 origin: existing.origin(),
             });
         }
-        let member = Self::build_runtime_member(roster, &spec)?;
+        let member = Self::build_runtime_member(&roster, &spec)?;
         let change = roster.add_change(member)?;
         self.after_roster_change(&change, None).await;
         Ok(change.generation)
@@ -117,9 +115,7 @@ impl LocalAgentHandle {
     /// for a profile's runtime, because the announcement must come from the
     /// handle that serves the client and carry the profile ID.
     pub(crate) fn apply_roster_add(&self, spec: MemberSpec) -> Result<RosterChange, RosterError> {
-        let roster = self
-            .config
-            .roster()
+        let roster = crate::delegation::members::roster_of(self)
             .filter(|roster| roster.delegation_enabled())
             .ok_or(RosterError::DelegationDisabled)?;
         let id = AgentId::try_from(spec.raw_id())?;
@@ -131,7 +127,7 @@ impl LocalAgentHandle {
         }
         spec.check_external(&id)?;
         let member = match spec {
-            MemberSpec::Local(delegate) => self.local_runtime_member(roster, &id, *delegate)?,
+            MemberSpec::Local(delegate) => self.local_runtime_member(&roster, &id, *delegate)?,
             MemberSpec::Remote(remote) => self.remote_runtime_member(id, remote)?,
         };
         roster.add_change(member)
@@ -139,9 +135,7 @@ impl LocalAgentHandle {
 
     /// Removes the member without announcing it; see [`Self::apply_roster_add`].
     pub(crate) fn apply_roster_remove(&self, id: &str) -> Result<RosterChange, RosterError> {
-        let roster = self
-            .config
-            .roster()
+        let roster = crate::delegation::members::roster_of(self)
             .filter(|roster| roster.delegation_enabled())
             .ok_or(RosterError::DelegationDisabled)?;
         roster.remove_change(id)

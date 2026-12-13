@@ -1,17 +1,21 @@
-//! Delegate sessions whose delegation is still working in their checkout.
+//! Sessions an extension holds busy.
 //!
-//! After a delegate's prompt ends its actor is idle, but the delegation is
-//! not done: the orchestrator still verifies in the delegate's checkout,
-//! reads the delegate's history through its actor and publishes the
-//! worktree's result. Until then the session must not be unloaded or its
-//! workspace handed off, archived or merged from a snapshot.
+//! A feature can still be working with a session after the session's actor is
+//! idle: the delegation extension verifies in a delegate's checkout, reads the
+//! delegate's history through its actor and publishes the worktree's result.
+//! Until it is done the session must not be unloaded or its workspace handed
+//! off, archived or merged from a snapshot.
 //!
 //! A held session reports itself busy to [`LocalAgentHandle::session_is_busy`]
 //! and [`LocalAgentHandle::unload_session_if_idle`], so every worktree
 //! operation refuses it with `owner_active` without unloading it. The hold
 //! also keeps a shared checkout activity lease, so an exclusive lease (taken by
 //! archive, removal and handoff, also from another process) is refused while
-//! the delegation runs even when the actor itself is gone.
+//! the hold lasts even when the actor itself is gone.
+//!
+//! The hold is state of the runtime that hosts the session (a member's, for a
+//! delegate), not of the extension that takes it: a predicate would exist only
+//! where that extension is installed (deviations.md DEV-91, point 1).
 //!
 //! [`LocalAgentHandle::session_is_busy`]: super::LocalAgentHandle::session_is_busy
 //! [`LocalAgentHandle::unload_session_if_idle`]: super::LocalAgentHandle::unload_session_if_idle
@@ -23,20 +27,22 @@ use std::sync::Arc;
 
 type Held = Arc<Mutex<HashMap<String, Option<CheckoutActivityLease>>>>;
 
-/// The delegate sessions held by a running delegation, by session id.
+/// The sessions an extension holds busy on one runtime, by session id.
 #[derive(Default)]
-pub(crate) struct DelegationHolds {
+pub(crate) struct SessionHolds {
     held: Held,
 }
 
-/// A hold on one delegate session. Dropping it releases the hold (and its
-/// lease) unless [`DelegationHolds::release`] already did.
-pub(crate) struct DelegationHold {
+/// A hold on one session. Dropping it releases the hold (and its lease)
+/// unless [`LocalAgentHandle::release_session_hold`] already did.
+///
+/// [`LocalAgentHandle::release_session_hold`]: super::LocalAgentHandle::release_session_hold
+pub struct SessionHold {
     session_id: String,
     held: Held,
 }
 
-impl DelegationHolds {
+impl SessionHolds {
     /// Holds `session_id` until the returned guard is dropped or the hold is
     /// released. `lease` is the shared checkout activity lease kept with it.
     ///
@@ -46,29 +52,29 @@ impl DelegationHolds {
         &self,
         session_id: &str,
         lease: Option<CheckoutActivityLease>,
-    ) -> DelegationHold {
+    ) -> SessionHold {
         self.held.lock().insert(session_id.to_string(), lease);
-        DelegationHold {
+        SessionHold {
             session_id: session_id.to_string(),
             held: Arc::clone(&self.held),
         }
     }
 
-    /// Whether a delegation still holds `session_id`.
+    /// Whether an extension still holds `session_id`.
     pub(crate) fn is_held(&self, session_id: &str) -> bool {
         self.held.lock().contains_key(session_id)
     }
 
-    /// Releases the hold on `session_id` (and its lease), before the
-    /// delegation reports its terminal state, so the delegating session can
-    /// hand the worktree on as soon as it learns the delegation ended.
+    /// Releases the hold on `session_id` (and its lease), before the holder
+    /// reports its terminal state, so the delegating session can hand the
+    /// worktree on as soon as it learns the delegation ended.
     pub(crate) fn release(&self, session_id: &str) {
         let lease = self.held.lock().remove(session_id);
         drop(lease);
     }
 }
 
-impl Drop for DelegationHold {
+impl Drop for SessionHold {
     fn drop(&mut self) {
         let lease = self.held.lock().remove(&self.session_id);
         drop(lease);
@@ -81,7 +87,7 @@ mod tests {
 
     #[test]
     fn a_hold_ends_with_its_guard_or_an_early_release() {
-        let holds = DelegationHolds::default();
+        let holds = SessionHolds::default();
         let guard = holds.hold("a", None);
         let other = holds.hold("b", None);
         assert!(holds.is_held("a") && holds.is_held("b"));
@@ -102,7 +108,7 @@ mod tests {
         let checkout = tempfile::TempDir::new().unwrap();
         let shared =
             CheckoutActivityLease::acquire(storage.path(), checkout.path(), false).unwrap();
-        let holds = DelegationHolds::default();
+        let holds = SessionHolds::default();
         let _guard = holds.hold("a", Some(shared));
         assert!(
             CheckoutActivityLease::acquire(storage.path(), checkout.path(), true).is_err(),

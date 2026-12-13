@@ -139,7 +139,8 @@ impl TestAgent {
         }
     }
 
-    /// Minimal agent with in-memory SQLite, no event observer.
+    /// Minimal agent with in-memory SQLite, no event observer. Its runtime
+    /// has the members' port and host, as the composition root lists them.
     pub async fn new() -> Self {
         let (registry, tempdir) = empty_plugin_registry().expect("empty plugin registry");
         let storage = Arc::new(
@@ -147,13 +148,18 @@ impl TestAgent {
                 .await
                 .expect("create in-memory sqlite"),
         );
+        let registry = Arc::new(registry);
         let builder = AgentConfigBuilder::new(
-            Arc::new(registry),
+            registry.clone(),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock"),
         );
         let config = Arc::new(builder.build());
-        let handle = Arc::new(AgentHandle::from_config(config.clone()));
+        let roster = crate::delegation::roster::test_roster_on(registry, storage.clone());
+        let handle = Arc::new(AgentHandle::from_config_with(
+            config.clone(),
+            vec![crate::delegation::members::members_factory(roster)],
+        ));
         Self {
             storage,
             config,

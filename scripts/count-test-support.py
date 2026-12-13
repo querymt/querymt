@@ -23,11 +23,11 @@ from pathlib import Path
 # 2026-12-16): gated modules that still hold tests, pinned at today's size. The
 # script fails when one of them grows in lines or in tests (it may shrink), and
 # prints them as exceptions. Key: (declaring file suffix, module name).
-# delegation_loop_tests and handoff_tests are split when they move in 8.3,
-# mcp_resume_tests when its mesh user is next touched.
+# mcp_resume_tests when its mesh user is next touched. (delegation_loop_tests
+# and handoff_tests were split in 8.3: the first is `cfg(test)` with its shared
+# scenario in the gated test-free `delegation_loop_fixtures`, the second is
+# `cfg(test)`; their two exceptions are gone.)
 PINNED = {
-    ("agent/mod.rs", "delegation_loop_tests"): (3269, 40),
-    ("delegation/mod.rs", "handoff_tests"): (2175, 32),
     ("agent/handle/mod.rs", "mcp_resume_tests"): (1975, 36),
 }
 

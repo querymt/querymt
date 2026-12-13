@@ -24,6 +24,10 @@ pub struct ReportParts {
     pub mesh_access_version: Option<u32>,
     /// The elicitation recovery description, when recovery is enabled.
     pub elicitation_recovery: Option<ElicitationRecoveryCapability>,
+    /// What the extensions add to the `_meta` of the ACP `initialize`
+    /// response, in contribution order (the delegation targets). The
+    /// kernel adds its own workspace entry after them.
+    pub initialize_meta: serde_json::Map<String, serde_json::Value>,
 }
 
 impl ReportParts {
@@ -63,6 +67,7 @@ impl ReportParts {
             },
             mesh_access_version: None,
             elicitation_recovery: None,
+            initialize_meta: serde_json::Map::new(),
         }
     }
 }

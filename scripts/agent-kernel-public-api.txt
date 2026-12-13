@@ -23,7 +23,6 @@ agent/agent_config.rs: field struct AgentConfig::auth_methods
 agent/agent_config.rs: field struct AgentConfig::compaction
 agent/agent_config.rs: field struct AgentConfig::default_mode
 agent/agent_config.rs: field struct AgentConfig::default_reasoning_effort
-agent/agent_config.rs: field struct AgentConfig::delegate_model_overrides
 agent/agent_config.rs: field struct AgentConfig::event_sink
 agent/agent_config.rs: field struct AgentConfig::execution_policy
 agent/agent_config.rs: field struct AgentConfig::execution_timeout_secs
@@ -37,7 +36,6 @@ agent/agent_config.rs: field struct AgentConfig::permissions
 agent/agent_config.rs: field struct AgentConfig::provider
 agent/agent_config.rs: field struct AgentConfig::repository_delivery
 agent/agent_config.rs: field struct AgentConfig::repository_knowledge
-agent/agent_config.rs: field struct AgentConfig::roster
 agent/agent_config.rs: field struct AgentConfig::session_bridges
 agent/agent_config.rs: field struct AgentConfig::session_mcp_attachment_source
 agent/agent_config.rs: field struct AgentConfig::shared_oauth_servers
@@ -60,7 +58,6 @@ agent/agent_config.rs: field struct ToolInventory::left_out
 agent/agent_config.rs: field struct ToolInventory::offered
 agent/agent_config.rs: fn impl AgentConfig::budget_cap_usd
 agent/agent_config.rs: fn impl AgentConfig::budget_pricing
-agent/agent_config.rs: fn impl AgentConfig::build_delegation_meta
 agent/agent_config.rs: fn impl AgentConfig::collect_tools
 agent/agent_config.rs: fn impl AgentConfig::create_driver
 agent/agent_config.rs: fn impl AgentConfig::emit_ephemeral_event
@@ -81,7 +78,6 @@ agent/agent_config.rs: fn impl AgentConfig::provider
 agent/agent_config.rs: fn impl AgentConfig::remove_run_lease_file
 agent/agent_config.rs: fn impl AgentConfig::repository_delivery
 agent/agent_config.rs: fn impl AgentConfig::repository_knowledge
-agent/agent_config.rs: fn impl AgentConfig::roster
 agent/agent_config.rs: fn impl AgentConfig::shutdown
 agent/agent_config.rs: fn impl AgentConfig::subscribe_events
 agent/agent_config.rs: fn impl AgentConfig::tool_config_snapshot
@@ -118,7 +114,6 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_client_state
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_enabled
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_management
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_delegate_model_overrides
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_denied_tools
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_event_fanout
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_policy
@@ -366,6 +361,7 @@ agent/handle/mod.rs: field struct LocalAgentHandle::session_materializer
 agent/handle/mod.rs: mod ext_session_history
 agent/handle/mod.rs: mod mcp_resume_tests
 agent/handle/mod.rs: mod runtime_observation
+agent/handle/mod.rs: mod session_holds
 agent/handle/mod.rs: mod session_lifecycle
 agent/handle/mod.rs: mod session_operation
 agent/handle/mod.rs: mod utils
@@ -380,7 +376,6 @@ agent/handle/runtime_observation.rs: fn pause_next_probe
 agent/handle/runtime_observation.rs: struct ProbePause
 agent/handle/send_agent_config.rs: fn impl LocalAgentHandle::set_session_title
 agent/handle/send_agent_lifecycle.rs: fn impl LocalAgentHandle::clear_delegate_model_overrides
-agent/handle/session_config.rs: fn impl LocalAgentHandle::build_delegation_meta
 agent/handle/session_config.rs: fn impl LocalAgentHandle::create_driver
 agent/handle/session_config.rs: fn impl LocalAgentHandle::get_llm_config
 agent/handle/session_config.rs: fn impl LocalAgentHandle::get_session_limits
@@ -390,12 +385,15 @@ agent/handle/session_config.rs: fn impl LocalAgentHandle::session_reasoning_effo
 agent/handle/session_config.rs: fn impl LocalAgentHandle::set_llm_config
 agent/handle/session_config.rs: fn impl LocalAgentHandle::set_provider
 agent/handle/session_config.rs: fn impl LocalAgentHandle::undo
+agent/handle/session_control.rs: fn impl LocalAgentHandle::hold_session
 agent/handle/session_control.rs: fn impl LocalAgentHandle::local_session_ref
+agent/handle/session_control.rs: fn impl LocalAgentHandle::release_session_hold
 agent/handle/session_control.rs: fn impl LocalAgentHandle::session_is_busy
 agent/handle/session_control.rs: fn impl LocalAgentHandle::stop_session
 agent/handle/session_control.rs: fn impl LocalAgentHandle::stop_session_in_runtime
 agent/handle/session_control.rs: fn impl LocalAgentHandle::terminate_for_delete
 agent/handle/session_control.rs: fn impl LocalAgentHandle::unload_session_if_idle
+agent/handle/session_holds.rs: struct SessionHold
 agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::get_session_lifecycle_unloaded
 agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::patch_session_lifecycle_unloaded
 agent/handle/session_lifecycle.rs: fn patch_stored_session_lifecycle
@@ -607,7 +605,7 @@ agent/mod.rs: mod agent_config
 agent/mod.rs: mod agent_config_builder
 agent/mod.rs: mod builtin_tools
 agent/mod.rs: mod core
-agent/mod.rs: mod delegation_loop_tests
+agent/mod.rs: mod delegation_loop_fixtures
 agent/mod.rs: mod derive_member
 agent/mod.rs: mod execution
 agent/mod.rs: mod file_proxy
@@ -1312,6 +1310,10 @@ extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: struct MemberBuilder
 extension/member_installer.rs: trait MemberInstaller
 extension/member_runtimes.rs: fn trait MemberRuntimes::built
+extension/member_runtimes.rs: fn trait MemberRuntimes::configured_model_id
+extension/member_runtimes.rs: fn trait MemberRuntimes::infos
+extension/member_runtimes.rs: fn trait MemberRuntimes::local
+extension/member_runtimes.rs: fn trait MemberRuntimes::model_overrides
 extension/member_runtimes.rs: trait MemberRuntimes
 extension/mod.rs: mod hook_stages
 extension/mod.rs: mod scripted_stage_tests
@@ -1437,6 +1439,7 @@ extension/raw.rs: struct RawReply
 extension/report.rs: field struct ReportParts::agent
 extension/report.rs: field struct ReportParts::elicitation_recovery
 extension/report.rs: field struct ReportParts::features
+extension/report.rs: field struct ReportParts::initialize_meta
 extension/report.rs: field struct ReportParts::mesh_access_version
 extension/report.rs: field struct ReportParts::transport
 extension/report.rs: struct ReportParts

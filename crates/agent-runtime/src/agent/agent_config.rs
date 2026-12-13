@@ -16,7 +16,6 @@ use crate::acp::protocol::AuthMethod;
 use crate::agent::core::{AgentMode, SnapshotPolicy, ToolConfig};
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
 use crate::config::{McpServerConfig, RuntimeExecutionPolicy, ToolRef};
-use crate::delegation::roster::AgentRoster;
 use crate::middleware::{CompositeDriver, Middleware};
 use crate::session::backend::StorageBackend;
 use crate::session::compaction::SessionCompaction;
@@ -109,10 +108,6 @@ pub struct AgentConfig {
     pub provider: Arc<SessionProvider>,
     pub storage: Arc<dyn StorageBackend>,
     pub event_sink: Arc<EventSink>,
-    /// The members this agent can delegate to. `Some` for a runtime's root,
-    /// `None` for a member (members cannot delegate onward).
-    pub roster: Option<Arc<AgentRoster>>,
-    pub delegate_model_overrides: crate::delegation::DelegateModelOverrideStore,
     pub workspace_manager_actor: ActorRef<WorkspaceIndexManagerActor>,
     pub session_bridges: Arc<StdMutex<HashMap<String, SessionBridgeRoute>>>,
 
@@ -337,33 +332,6 @@ impl AgentConfig {
         self.create_driver().limits()
     }
 
-    /// Builds delegation metadata for ACP `AgentCapabilities._meta` field.
-    pub fn build_delegation_meta(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
-        let snapshot = self.roster.as_ref()?.snapshot();
-        if snapshot.is_empty() {
-            return None;
-        }
-        let agents: Vec<&crate::delegation::AgentInfo> =
-            snapshot.iter().map(|member| member.info()).collect();
-
-        let delegation_value = serde_json::json!({
-            "version": "1",
-            "available": true,
-            "agents": agents.iter().map(|agent| {
-                serde_json::json!({
-                    "id": agent.id.as_str(),
-                    "name": agent.name,
-                    "description": agent.description,
-                    "capabilities": agent.capabilities,
-                })
-            }).collect::<Vec<_>>()
-        });
-
-        let mut meta = serde_json::Map::new();
-        meta.insert("mt.query.agent.delegation".to_string(), delegation_value);
-        Some(meta)
-    }
-
     /// Emits an event through the session's ordered stream (auto-classifies as
     /// durable/ephemeral).
     ///
@@ -428,11 +396,6 @@ impl AgentConfig {
     ) -> tokio::sync::broadcast::Receiver<std::sync::Arc<querymt_agent_core::events::EventEnvelope>>
     {
         self.event_sink.fanout().subscribe()
-    }
-
-    /// The roster of members this agent can delegate to, if it is a root.
-    pub fn roster(&self) -> Option<&Arc<AgentRoster>> {
-        self.roster.as_ref()
     }
 
     /// Shared handle to the tool registry (cheap `Arc` clone).
@@ -980,19 +943,6 @@ mod tests {
     async fn subscribe_events_returns_receiver() {
         let (config, _td) = make_config().await;
         let _rx = config.subscribe_events();
-    }
-
-    #[tokio::test]
-    async fn agent_without_roster_has_none() {
-        let (config, _td) = make_config().await;
-        assert!(config.roster().is_none());
-    }
-
-    #[tokio::test]
-    async fn build_delegation_meta_empty_registry_returns_none() {
-        let (config, _td) = make_config().await;
-        let meta = config.build_delegation_meta();
-        assert!(meta.is_none());
     }
 
     #[tokio::test]

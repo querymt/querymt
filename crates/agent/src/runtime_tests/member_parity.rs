@@ -78,6 +78,15 @@ async fn fixture() -> Fixture {
 async fn fixture_with(
     features: impl FnOnce(crate::api::AgentBuilder) -> crate::api::AgentBuilder,
 ) -> Fixture {
+    fixture_configured(features, crate::worktree::DelegationIsolation::Inherit).await
+}
+
+/// [`fixture_with`], with the isolation the delegate `coder` is configured
+/// with.
+async fn fixture_configured(
+    features: impl FnOnce(crate::api::AgentBuilder) -> crate::api::AgentBuilder,
+    isolation: crate::worktree::DelegationIsolation,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     write_skill(dir.path());
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
@@ -160,6 +169,7 @@ async fn fixture_with(
                 .provider("mock", "mock-model")
                 .tools(["skill"])
                 .skills(member_skills)
+                .isolation(isolation)
         });
     let agent = features(builder)
         .infra(AgentInfra {
@@ -277,6 +287,10 @@ fn accepted_differences() -> Vec<(String, &'static str)> {
     accepted.push((
         format!("port:{}", PortId::MemberInstaller),
         "a member derives no members: it has no roster",
+    ));
+    accepted.push((
+        format!("port:{}", PortId::MemberRuntimes),
+        "a member has no members: the delegation extension, which provides the list, is the root's",
     ));
     accepted.push((
         format!("port:{}", PortId::ScheduleControl),
@@ -464,6 +478,240 @@ async fn root_from_the_builder_offers_the_skill_tool_and_keeps_a_grant() {
     let fixture = fixture().await;
     let root = fixture.agent.inner().clone();
     skill_is_offered_and_its_grant_outlives_the_turn(&fixture, root).await;
+}
+
+/// A delegate session held for a running delegation is not unloaded (deviations.md
+/// DEV-91 point 8), for a member built by `build_local_member` in a root from
+/// `Agent::builder()`: the hold is taken by a running isolated delegation of
+/// that root, and the root's unload checks see it; the delegation releases it
+/// when it ends. The checks run while the delegate's turn is over and its
+/// session idle but the delegation still verifies in the delegate's checkout
+/// (a verification step that waits for the test), so only the hold keeps the
+/// session busy.
+#[tokio::test]
+async fn a_delegate_session_held_for_a_running_delegation_is_not_unloaded() {
+    use crate::session::domain::{Delegation, DelegationStatus};
+
+    let workspaces = tempfile::tempdir().unwrap();
+    let signals = tempfile::tempdir().unwrap();
+    let verifying = signals.path().join("verifying");
+    let finish = signals.path().join("finish");
+    let fixture = fixture_configured(
+        |builder| {
+            builder
+                .workspace(crate::config::WorkspaceSettings {
+                    storage_root: Some(workspaces.path().to_path_buf()),
+                    ..crate::config::WorkspaceSettings::enabled()
+                })
+                .delegation_settings(crate::config::DelegationSettings {
+                    verification: true,
+                    ..Default::default()
+                })
+        },
+        crate::worktree::DelegationIsolation::Isolated,
+    )
+    .await;
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .current_dir(fixture.dir.path())
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet"]);
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "initial"]);
+    let root = fixture.agent.inner();
+    let member = fixture
+        .agent
+        .delegate("coder")
+        .expect("the delegate is built");
+    // The delegate asks for its skill, the test answers, the delegate's turn
+    // ends and the delegation verifies in the private checkout it holds until
+    // the test lets the verification finish.
+    let mut events = member.subscribe_events();
+
+    let parent = root
+        .new_session(NewSessionRequest::new(fixture.dir.path().to_path_buf()))
+        .await
+        .unwrap()
+        .session_id
+        .to_string();
+    let store = fixture.agent.storage_backend().session_store();
+    let parent_row = store.get_session(&parent).await.unwrap().expect("row");
+    let delegation = store
+        .create_delegation(Delegation {
+            id: 0,
+            public_id: String::new(),
+            session_id: parent_row.id,
+            task_id: None,
+            target_agent_id: "coder".into(),
+            objective: "a task the delegate waits on".into(),
+            objective_hash: Default::default(),
+            context: None,
+            constraints: None,
+            expected_output: None,
+            verification_spec: Some(crate::verification::VerificationSpec {
+                description: "waits for the test".into(),
+                strategy: Default::default(),
+                steps: vec![crate::verification::VerificationStep::ToolCall {
+                    tool_name: "shell".into(),
+                    arguments: serde_json::json!({
+                        "command": format!(
+                            "touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done",
+                            verifying.display(),
+                            finish.display()
+                        ),
+                        "timeout_secs": 60,
+                    }),
+                    expectation: crate::verification::Expectation::Success,
+                    error_message: None,
+                }],
+            }),
+            planning_summary: None,
+            status: DelegationStatus::Requested,
+            retry_count: 0,
+            created_at: time::OffsetDateTime::now_utc(),
+            completed_at: None,
+            isolation: crate::worktree::DelegationIsolation::Isolated,
+        })
+        .await
+        .unwrap();
+    let delegation_id = delegation.public_id.clone();
+    root.config
+        .emit_event_persisted(
+            &parent,
+            AgentEventKind::DelegationRequested {
+                delegation,
+                tool_call_id: Some("call-1".into()),
+                batch_id: None,
+                cycle_id: None,
+                handoff_from: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (elicitation_id, session_id) = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let envelope = events.recv().await.expect("the event stream is open");
+            if let AgentEventKind::ElicitationRequested { elicitation_id, .. } = envelope.kind() {
+                break (elicitation_id.clone(), envelope.session_id().to_string());
+            }
+        }
+    })
+    .await
+    .expect("the delegate asks for its skill");
+    assert_ne!(session_id, parent, "the question is the delegate session's");
+    assert!(root.registry.lock().await.get(&session_id).is_none());
+    assert!(member.registry.lock().await.get(&session_id).is_some());
+
+    crate::elicitation::take_pending_elicitation_sender(&member, &elicitation_id)
+        .await
+        .expect("the approval is pending")
+        .send(ElicitationResponse {
+            action: ElicitationAction::Accept,
+            content: Some(serde_json::json!({"selection": "Allow for this session"})),
+        })
+        .expect("the delegate is still waiting");
+    // The delegate's turn is over (verification starts after it returns)
+    // and the delegation, still running, verifies in the held checkout.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !verifying.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the delegation verifies");
+
+    assert!(
+        root.session_is_busy(&session_id).await.unwrap(),
+        "a held member session is busy when asked of the root"
+    );
+    assert!(
+        root.unload_session_if_idle(&session_id).await.unwrap(),
+        "a held member session is reported busy and left alone"
+    );
+    assert!(
+        member.registry.lock().await.get(&session_id).is_some(),
+        "the held session was not unloaded"
+    );
+
+    // The delegation ends: it releases its hold before it reports its end.
+    std::fs::write(&finish, "").unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let status = store
+                .get_delegation(&delegation_id)
+                .await
+                .unwrap()
+                .expect("row")
+                .status;
+            if status != DelegationStatus::Running && status != DelegationStatus::Requested {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the delegation ends");
+    assert!(!root.session_is_busy(&session_id).await.unwrap());
+    assert!(!root.unload_session_if_idle(&session_id).await.unwrap());
+    assert!(
+        member.registry.lock().await.get(&session_id).is_none(),
+        "the idle member session was unloaded in its member"
+    );
+    fixture.agent.shutdown().await;
+}
+
+/// A pending elicitation of a member built by `build_local_member` is found
+/// from the root of `Agent::builder()` (deviations.md DEV-91 point 8): the
+/// kernel's walk reaches the member through the member-runtimes port that
+/// the delegation extension provides.
+#[tokio::test]
+async fn pending_elicitations_of_a_member_are_found_from_the_root() {
+    use crate::elicitation::{
+        InteractionKind, PendingElicitation, PendingElicitationForm,
+        take_pending_elicitation_sender,
+    };
+    let fixture = fixture().await;
+    let root = fixture.agent.inner();
+    let member = fixture
+        .agent
+        .delegate("coder")
+        .expect("the delegate is built");
+
+    let (sender, answer) = tokio::sync::oneshot::channel();
+    member.pending_elicitations().lock().await.insert(
+        "member-elicitation".to_string(),
+        PendingElicitation {
+            session_id: "member-session".to_string(),
+            form: PendingElicitationForm::default(),
+            kind: InteractionKind::Elicitation,
+            owner_authority: None,
+            run_id: None,
+            tool_call_id: None,
+            delivery_generation: 0,
+            delivery_connection: None,
+            sender,
+        },
+    );
+    assert!(
+        take_pending_elicitation_sender(&root, "unknown")
+            .await
+            .is_none()
+    );
+    let sender = take_pending_elicitation_sender(&root, "member-elicitation")
+        .await
+        .expect("the member's pending elicitation is found from the root");
+    sender
+        .send(ElicitationResponse {
+            action: ElicitationAction::Accept,
+            content: None,
+        })
+        .unwrap();
+    assert_eq!(answer.await.unwrap().action, ElicitationAction::Accept);
 }
 
 /// A member built by `build_local_member` with a skill: the skill tool is

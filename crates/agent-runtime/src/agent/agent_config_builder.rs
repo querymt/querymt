@@ -12,7 +12,6 @@ use crate::config::{
     CompactionConfig, McpServerConfig, Permissions, PruningConfig, RateLimitConfig,
     RuntimeExecutionPolicy, ToolOutputConfig, ToolSpec,
 };
-use crate::delegation::roster::AgentRoster;
 use crate::middleware::{
     AgentModeMiddleware, ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware,
     Middleware,
@@ -53,8 +52,6 @@ pub struct AgentConfigBuilder {
     project_root: std::path::PathBuf,
     middleware_drivers: Vec<Arc<dyn Middleware>>,
     auth_methods: Vec<AuthMethod>,
-    roster: Option<Arc<AgentRoster>>,
-    delegate_model_overrides: crate::delegation::DelegateModelOverrideStore,
     workspace_manager_actor: kameo::actor::ActorRef<WorkspaceIndexManagerActor>,
     execution_timeout_secs: u64,
     execution_policy: RuntimeExecutionPolicy,
@@ -119,8 +116,6 @@ impl AgentConfigBuilder {
             project_root: ".".into(),
             middleware_drivers: Vec::new(),
             auth_methods: Vec::new(),
-            roster: None,
-            delegate_model_overrides: crate::delegation::DelegateModelOverrideStore::default(),
             workspace_manager_actor: WorkspaceIndexManagerActor::new(
                 WorkspaceIndexManagerConfig::default(),
             ),
@@ -174,8 +169,6 @@ impl AgentConfigBuilder {
             project_root: ".".into(),
             middleware_drivers: Vec::new(),
             auth_methods: Vec::new(),
-            roster: None,
-            delegate_model_overrides: crate::delegation::DelegateModelOverrideStore::default(),
             workspace_manager_actor: WorkspaceIndexManagerActor::new(
                 WorkspaceIndexManagerConfig::default(),
             ),
@@ -240,8 +233,6 @@ impl AgentConfigBuilder {
             provider: self.provider,
             storage: self.storage,
             event_sink,
-            roster: self.roster,
-            delegate_model_overrides: self.delegate_model_overrides,
             workspace_manager_actor: self.workspace_manager_actor,
             session_bridges: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             default_mode: self.default_mode,
@@ -331,23 +322,6 @@ impl AgentConfigBuilder {
                  call with_template_vars right after AgentConfigBuilder::new"
             );
         }
-        self
-    }
-
-    // ── Delegation ────────────────────────────────────────────────────────
-
-    /// Gives this agent a roster to delegate to. Only the root builder
-    /// (`delegation::build_root`) does this.
-    pub(crate) fn with_roster(mut self, roster: Arc<AgentRoster>) -> Self {
-        self.roster = Some(roster);
-        self
-    }
-
-    pub fn with_delegate_model_overrides(
-        mut self,
-        overrides: crate::delegation::DelegateModelOverrideStore,
-    ) -> Self {
-        self.delegate_model_overrides = overrides;
         self
     }
 

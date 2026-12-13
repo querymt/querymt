@@ -970,10 +970,10 @@ impl DelegateTestFixture {
             planner_registry,
             planner_storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
-        )
-        .with_roster(roster);
-        let planner = Arc::new(crate::agent::LocalAgentHandle::from_config(
+        );
+        let planner = Arc::new(crate::agent::LocalAgentHandle::from_config_with(
             builder.build().into(),
+            vec![crate::delegation::members::members_factory(roster)],
         ));
 
         Ok(Self {

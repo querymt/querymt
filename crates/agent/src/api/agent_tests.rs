@@ -647,10 +647,8 @@ async fn list_sessions_groups_and_children_use_shared_api() -> Result<()> {
 async fn delete_session_clears_delegate_model_overrides() -> Result<()> {
     let agent = test_agent().await?;
     let session_id = agent.create_session().await?;
-    agent
-        .inner
-        .config
-        .delegate_model_overrides
+    querymt_agent_runtime::delegation::members::model_overrides_of(&agent.inner)
+        .expect("the root keeps an override store")
         .set(
             &session_id,
             "coder",
@@ -664,10 +662,8 @@ async fn delete_session_clears_delegate_model_overrides() -> Result<()> {
     agent.sessions().delete(&session_id).await?;
 
     assert!(
-        agent
-            .inner
-            .config
-            .delegate_model_overrides
+        querymt_agent_runtime::delegation::members::model_overrides_of(&agent.inner)
+            .expect("the root keeps an override store")
             .get(&session_id, "coder")
             .await
             .is_none()
@@ -4575,10 +4571,7 @@ global_enabled = false
     ids.sort();
     assert_eq!(ids, ["coder", "writer"]);
     assert_eq!(
-        agent
-            .handle()
-            .config
-            .roster()
+        querymt_agent_runtime::delegation::members::roster_of(&agent.handle())
             .unwrap()
             .snapshot()
             .get("coder")
@@ -5039,10 +5032,7 @@ fn local_member(
 
 /// Ids of the root's roster, in roster order.
 fn roster_ids(agent: &Agent) -> Vec<String> {
-    agent
-        .handle()
-        .config
-        .roster()
+    querymt_agent_runtime::delegation::members::roster_of(&agent.handle())
         .map(|roster| {
             roster
                 .snapshot()
@@ -5617,6 +5607,128 @@ model = "gpt-4"
         ))
     }
 
+    /// The ACP `initialize` `_meta` of a root with the delegate `coder`: the
+    /// delegation block lists the roster, with delegation enabled and with it
+    /// disabled (the roster and its block are the members extension's, which
+    /// every root installs), and the JSON is the one the kernel built before
+    /// the block moved to the extension, key and field order included.
+    #[tokio::test]
+    async fn initialize_meta_lists_the_delegation_targets() -> Result<()> {
+        use crate::acp::protocol::{InitializeRequest, ProtocolVersion};
+
+        for tools in [vec!["delegate"], vec!["shell"]] {
+            let enabled = tools.contains(&"delegate");
+            let (infra, _dir) = test_infra().await;
+            let agent = Agent::builder()
+                .cwd("/tmp")
+                .provider("openai", "gpt-4")
+                .tools(tools)
+                .delegate("coder", |d| {
+                    d.provider("openai", "gpt-4").description("Writes code")
+                })
+                .infra(infra)
+                .build()
+                .await?;
+            let response = agent
+                .inner()
+                .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
+                .await?;
+            let meta = response
+                .agent_capabilities
+                .meta
+                .expect("the delegation targets are in _meta");
+            assert_eq!(
+                serde_json::to_string(&meta)?,
+                r#"{"mt.query.agent.delegation":{"version":"1","available":true,"agents":[{"id":"coder","name":"coder","description":"Writes code","capabilities":[]}]}}"#,
+                "delegation enabled: {enabled}"
+            );
+            agent.shutdown().await;
+        }
+
+        // A root with no delegate has no block, and so no `_meta` at all.
+        let (infra, _dir) = test_infra().await;
+        let agent = Agent::builder()
+            .cwd("/tmp")
+            .provider("openai", "gpt-4")
+            .tools(["delegate"])
+            .infra(infra)
+            .build()
+            .await?;
+        let response = agent
+            .inner()
+            .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
+            .await?;
+        assert!(response.agent_capabilities.meta.is_none());
+        agent.shutdown().await;
+        Ok(())
+    }
+
+    /// The root's delegate model overrides, read through its member-runtimes
+    /// port, are cleared for a session that is closed or deleted, and kept
+    /// for a session that is only unloaded (deviations.md DEV-100 point 4).
+    #[tokio::test]
+    async fn delegate_model_overrides_of_the_root_are_cleared_on_close_and_delete_not_on_unload()
+    -> Result<()> {
+        use crate::acp::protocol::{CloseSessionRequest, DeleteSessionRequest, NewSessionRequest};
+
+        let (infra, _dir) = test_infra().await;
+        let cwd = tempfile::TempDir::new()?;
+        let agent = Agent::builder()
+            .cwd(cwd.path())
+            .provider("openai", "gpt-4")
+            .tools(["delegate"])
+            .delegate("coder", |d| d.provider("openai", "gpt-4"))
+            .infra(infra)
+            .build()
+            .await?;
+        let root = agent.inner();
+        let store = querymt_agent_runtime::delegation::members::model_overrides_of(&root)
+            .expect("the root keeps an override store");
+        let set = |session: String| {
+            let store = store.clone();
+            async move {
+                store
+                    .set(
+                        &session,
+                        "coder",
+                        crate::delegation::DelegateModelOverride {
+                            model_id: "openai/gpt-4".into(),
+                            node_id: None,
+                        },
+                    )
+                    .await;
+            }
+        };
+        let new_session = || async {
+            root.new_session(NewSessionRequest::new(cwd.path().to_path_buf()))
+                .await
+                .map(|response| response.session_id.to_string())
+        };
+
+        let unloaded = new_session().await?;
+        set(unloaded.clone()).await;
+        assert!(
+            !root.unload_session_if_idle(&unloaded).await?,
+            "the idle session is unloaded"
+        );
+        assert!(store.get(&unloaded, "coder").await.is_some(), "unload");
+
+        let closed = new_session().await?;
+        set(closed.clone()).await;
+        root.close_session(CloseSessionRequest::new(closed.clone()))
+            .await?;
+        assert!(store.get(&closed, "coder").await.is_none(), "close");
+
+        let deleted = new_session().await?;
+        set(deleted.clone()).await;
+        root.delete_session(DeleteSessionRequest::new(deleted.clone()))
+            .await?;
+        assert!(store.get(&deleted, "coder").await.is_none(), "delete");
+
+        agent.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn members_share_one_workspace_service_and_carry_their_isolation() {
         let root = tempfile::TempDir::new().unwrap();
@@ -5635,7 +5747,9 @@ model = "gpt-4"
         let reviewer = service(&local(agent.delegate("reviewer").unwrap()).config);
         assert!(Arc::ptr_eq(&root_service, &coder) && Arc::ptr_eq(&root_service, &reviewer));
         assert_eq!(root_service.storage_root(), root.path());
-        let snapshot = agent.handle().config.roster().unwrap().snapshot();
+        let snapshot = querymt_agent_runtime::delegation::members::roster_of(&agent.handle())
+            .unwrap()
+            .snapshot();
         let isolation = |id: &str| snapshot.get(id).expect("registered").info().isolation;
         assert_eq!(
             isolation("coder"),

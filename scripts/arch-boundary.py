@@ -91,10 +91,10 @@ PACKAGE_RULES = [
         [
             "delegation/",
             "agent/builtin_tools/delegate.rs",
-            "agent/handle/delegation_hold.rs",
             "agent/handle/roster_changes.rs",
             "agent/handle/ext_roster.rs",
             "agent/delegation_loop_tests.rs",
+            "agent/delegation_loop_fixtures.rs",
         ],
     ),
     ("skills", ["skills/", "slash_commands/", "agent/slash_reload.rs"]),

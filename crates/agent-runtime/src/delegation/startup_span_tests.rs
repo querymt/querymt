@@ -172,7 +172,7 @@ async fn queued_delegation_shows_its_wait() {
         let orchestrator = Arc::new(
             DelegationOrchestrator::new(
                 &h.delegator,
-                h.config.roster().expect("roster").clone(),
+                crate::delegation::members::roster_of(&h.delegator).expect("roster"),
                 &settings,
                 None,
             )
@@ -306,7 +306,7 @@ async fn summarize_span_records_rejected_outcome() {
         let orchestrator = Arc::new(
             DelegationOrchestrator::new(
                 &h.delegator,
-                h.config.roster().expect("roster").clone(),
+                crate::delegation::members::roster_of(&h.delegator).expect("roster"),
                 &Default::default(),
                 None,
             )

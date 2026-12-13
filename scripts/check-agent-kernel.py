@@ -82,7 +82,7 @@ KERNEL_INCLUDE = [
         for name in (
             "mod core session_control session_lifecycle session_config session_operation "
             "send_agent_impl send_agent_lifecycle send_agent_config agent_handle_impl "
-            "admin_cancel runtime_observation"
+            "admin_cancel runtime_observation session_holds"
         ).split()
     ],
     # The extension API (design D2).

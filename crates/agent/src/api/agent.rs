@@ -1299,10 +1299,7 @@ impl AgentBuilder {
             .expect("the root runtime installed the scheduler extension");
         handle.start_extensions().await?;
 
-        let roster = handle
-            .config
-            .roster()
-            .cloned()
+        let roster = querymt_agent_runtime::delegation::members::roster_of(&handle)
             .ok_or_else(|| anyhow!("the root agent was built without a roster"))?;
         let agent = Agent {
             inner: handle,

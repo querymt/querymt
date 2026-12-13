@@ -5013,9 +5013,11 @@ mod mcp_tool_tests {
                 MemberAgent::Local(delegate.clone()),
             ))
             .unwrap();
-        let mut planner_config = planner_agent.config.as_ref().clone();
-        planner_config.roster = Some(roster);
-        let planner = crate::agent::LocalAgentHandle::from_config(Arc::new(planner_config));
+        let planner_config = planner_agent.config.as_ref().clone();
+        let planner = crate::agent::LocalAgentHandle::from_config_with(
+            Arc::new(planner_config),
+            vec![crate::delegation::members::members_factory(roster)],
+        );
 
         let (exec, turn) = agent.turn_with_mcp(harness.tool_state.clone()).await;
 
@@ -5130,9 +5132,11 @@ mod mcp_tool_tests {
                 MemberAgent::Local(target.clone()),
             ))
             .unwrap();
-        let mut root_config = agent.config.as_ref().clone();
-        root_config.roster = Some(roster);
-        let root = crate::agent::LocalAgentHandle::from_config(Arc::new(root_config));
+        let root_config = agent.config.as_ref().clone();
+        let root = crate::agent::LocalAgentHandle::from_config_with(
+            Arc::new(root_config),
+            vec![crate::delegation::members::members_factory(roster)],
+        );
         ProtocolTargetFixture {
             agent,
             root,

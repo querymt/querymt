@@ -123,7 +123,7 @@ impl RemoteMeshExt for LocalAgentHandle {
     )]
     fn set_mesh(&self, mesh: crate::MeshHandle) {
         self.set_mesh_local(mesh.clone());
-        if let Some(roster) = self.config.roster() {
+        if let Some(roster) = querymt_agent_runtime::delegation::members::roster_of(self) {
             // Members built from now on join the mesh as they are built.
             roster
                 .context()
@@ -138,7 +138,7 @@ impl RemoteMeshExt for LocalAgentHandle {
 
     fn clear_mesh(&self) {
         self.clear_mesh_local();
-        if let Some(roster) = self.config.roster() {
+        if let Some(roster) = querymt_agent_runtime::delegation::members::roster_of(self) {
             roster.context().set_member_mesh(None);
         }
         for local in self.local_members() {

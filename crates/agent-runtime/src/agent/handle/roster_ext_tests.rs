@@ -259,7 +259,9 @@ async fn protocol_profile_cannot_read_config_vars() {
         .map(|llm| llm.provider("mock").model("mock-model"));
     let helper = crate::delegation::member::build_local_member(
         &spec,
-        root.config.roster().unwrap().context(),
+        crate::delegation::members::roster_of(&root)
+            .unwrap()
+            .context(),
     )
     .expect("protocol member builds");
     let system = new_session_system(&helper, None).await;
@@ -281,9 +283,7 @@ async fn client_added_agent_cannot_read_config_vars() {
     call(&root, "querymt/agents/add", json!({"agent": agent}))
         .await
         .expect("helper is added");
-    let helper = root
-        .config
-        .roster()
+    let helper = crate::delegation::members::roster_of(&root)
         .unwrap()
         .local_member("helper")
         .expect("member builds");

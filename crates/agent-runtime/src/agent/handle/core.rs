@@ -97,7 +97,6 @@ impl LocalAgentHandle {
         let extras = extensions.into_iter().map(|build| build(&env)).collect();
         let installed = Self::default_extensions(
             &handle.profiles,
-            &handle.registry,
             &handle.config,
             &handle.feature_state,
             extras,
@@ -165,7 +164,7 @@ impl LocalAgentHandle {
             feature_state,
             profiles,
             admin_cancels: Default::default(),
-            delegation_holds: Default::default(),
+            session_holds: Default::default(),
             extensions: std::sync::OnceLock::new(),
             shutdown_done: AtomicBool::new(false),
             slash_global_watch: ParkingMutex::new(None),
@@ -730,6 +729,47 @@ impl LocalAgentHandle {
             .iter()
             .flat_map(|provider| provider.built())
             .collect()
+    }
+
+    /// The local member `id`, built on first use: `None` for an unknown id,
+    /// a remote member and a member that cannot be built. The members'
+    /// `MemberRuntimes` providers answer it, in contribution order.
+    pub(crate) fn local_member(&self, id: &str) -> Option<Arc<LocalAgentHandle>> {
+        self.ports()
+            .member_runtimes()
+            .iter()
+            .find_map(|provider| provider.local(id))
+    }
+
+    /// The description of every member of this runtime's roster, built or
+    /// not, in the roster's order; empty for a runtime no provider lists
+    /// members for. Builds none.
+    pub(crate) fn member_infos(&self) -> Vec<querymt_agent_core::delegation::roster::AgentInfo> {
+        self.ports()
+            .member_runtimes()
+            .iter()
+            .flat_map(|provider| provider.infos())
+            .collect()
+    }
+
+    /// The `provider/model` member `id` is configured with, read without
+    /// building it.
+    pub(crate) fn configured_member_model_id(&self, id: &str) -> Option<String> {
+        self.ports()
+            .member_runtimes()
+            .iter()
+            .find_map(|provider| provider.configured_model_id(id))
+    }
+
+    /// The store of this runtime's delegate model overrides, when a provider
+    /// of the member-runtimes port keeps one.
+    pub(crate) fn delegate_model_overrides(
+        &self,
+    ) -> Option<querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore> {
+        self.ports()
+            .member_runtimes()
+            .iter()
+            .find_map(|provider| provider.model_overrides())
     }
 
     /// The delegation service of this runtime, if it is a root whose

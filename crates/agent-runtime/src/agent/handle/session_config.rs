@@ -107,11 +107,6 @@ impl LocalAgentHandle {
         self.config.get_session_limits()
     }
 
-    /// Builds delegation metadata for ACP AgentCapabilities._meta field
-    pub fn build_delegation_meta(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
-        self.config.build_delegation_meta()
-    }
-
     /// Refuse undo/redo for a read-only session (previous owner or archived
     /// workspace): its snapshots are context-only and must never touch a
     /// checkout it no longer owns.

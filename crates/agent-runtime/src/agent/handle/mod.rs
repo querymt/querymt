@@ -4,7 +4,6 @@
 pub(crate) mod admin_cancel;
 pub(crate) mod agent_handle_impl;
 pub(crate) mod core;
-pub(crate) mod delegation_hold;
 pub(crate) mod ext;
 pub(crate) mod ext_auth;
 pub(crate) mod ext_methods;
@@ -31,6 +30,7 @@ pub(crate) mod send_agent_impl;
 pub(crate) mod send_agent_lifecycle;
 pub(crate) mod session_config;
 pub(crate) mod session_control;
+pub mod session_holds;
 pub mod session_lifecycle;
 pub mod session_operation;
 #[cfg(test)]
@@ -119,10 +119,11 @@ pub struct LocalAgentHandle {
     /// handoff summary), reached by `session/cancel`.
     pub(crate) admin_cancels: admin_cancel::AdminCancels,
 
-    /// Delegate sessions hosted here whose delegation is still verifying,
-    /// summarizing or publishing in their checkout: reported busy, so no
-    /// worktree operation unloads them or takes their checkout.
-    pub(crate) delegation_holds: delegation_hold::DelegationHolds,
+    /// Sessions hosted here that an extension holds busy (a delegate whose
+    /// delegation is still verifying, summarizing or publishing in its
+    /// checkout): reported busy, so no worktree operation unloads them or
+    /// takes their checkout.
+    pub(crate) session_holds: session_holds::SessionHolds,
 
     /// The extensions installed on this runtime (design D2): ports, stage
     /// handlers, the method router and the lifecycle. Empty until

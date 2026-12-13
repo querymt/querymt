@@ -96,6 +96,8 @@ impl ServiceGate {
 pub(crate) struct ServiceParams {
     pub(crate) config: Arc<AgentConfig>,
     pub(crate) roster: Arc<AgentRoster>,
+    pub(crate) overrides:
+        querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore,
     pub(crate) settings: DelegationSettings,
     pub(crate) cwd: Option<PathBuf>,
     pub(crate) routing_table: Option<Arc<dyn RoutingTable>>,
@@ -154,7 +156,7 @@ impl Extension for DelegationExtension {
             &params.settings,
             params.cwd.clone(),
         )
-        .with_delegate_model_overrides(config.delegate_model_overrides.clone())
+        .with_delegate_model_overrides(params.overrides.clone())
         .with_summarizer(summarizer)
         .with_budget_pricing(config.budget_pricing())
         .with_budget_cap(config.budget_cap_usd());

@@ -117,10 +117,7 @@ impl LocalAgentHandle {
         let parsed: Option<ListRequest> = parse(&req, "agents/list params")?;
         let requested = parsed.and_then(|request| request.profile_id);
         let target = self.roster_target(requested.as_deref()).await?;
-        let snapshot = target
-            .handle(self)
-            .config
-            .roster()
+        let snapshot = crate::delegation::members::roster_of(target.handle(self))
             .map(|roster| roster.snapshot())
             .unwrap_or_default();
         let agents = snapshot

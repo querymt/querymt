@@ -70,10 +70,10 @@ struct DelegationProgress {
     /// waits on this lock to see its outcome.
     creation: Arc<tokio::sync::Mutex<()>>,
     /// The hold on the delegate's checkout (see
-    /// [`crate::agent::handle::delegation_hold`]), taken by the creating task
+    /// [`crate::agent::handle::session_holds`]), taken by the creating task
     /// the moment the session exists and ended by the terminal step
     /// ([`release_delegate_checkout`]).
-    hold: parking_lot::Mutex<Option<crate::agent::handle::delegation_hold::DelegationHold>>,
+    hold: parking_lot::Mutex<Option<crate::agent::handle::session_holds::SessionHold>>,
     /// What links the child to the delegation in the parent's journal, set
     /// when the delegation is registered (unset: nothing to announce).
     fork: OnceLock<ForkLink>,
@@ -3249,14 +3249,14 @@ async fn spawn_workspace_session(
 }
 
 /// Holds an isolated local delegate's session and checkout for the rest of the
-/// delegation (see [`crate::agent::handle::delegation_hold`]). `None` for a
+/// delegation (see [`crate::agent::handle::session_holds`]). `None` for a
 /// shared or remote delegate: nothing of theirs can be handed off.
 fn hold_delegate_checkout(
     target: &MemberAgent,
     orchestrator_service: Option<&Arc<crate::worktree::WorkspaceService>>,
     child_workspace: Option<&crate::worktree::WorkspaceBinding>,
     child_session_id: &str,
-) -> Option<crate::agent::handle::delegation_hold::DelegationHold> {
+) -> Option<crate::agent::handle::session_holds::SessionHold> {
     let binding = child_workspace?;
     let member = target.as_local()?;
     // The lease lives under the storage root of the service the delegate's
@@ -3279,7 +3279,7 @@ fn hold_delegate_checkout(
             })
             .ok()
         });
-    Some(member.delegation_holds.hold(child_session_id, lease))
+    Some(member.hold_session(child_session_id, lease))
 }
 
 /// Ends the hold of [`hold_delegate_checkout`] before the delegation reports
@@ -3287,7 +3287,7 @@ fn hold_delegate_checkout(
 /// soon as it learns that the delegation ended.
 fn release_delegate_checkout(target: &MemberAgent, child_session_id: &str) {
     if let Some(member) = target.as_local() {
-        member.delegation_holds.release(child_session_id);
+        member.release_session_hold(child_session_id);
     }
 }
 
@@ -4151,7 +4151,7 @@ mod tests {
             session,
             root: Arc::downgrade(&fixture.delegate),
         });
-        *progress.hold.lock() = Some(fixture.delegate.delegation_holds.hold(&child_id, None));
+        *progress.hold.lock() = Some(fixture.delegate.hold_session(&child_id, None));
         drop(creating);
 
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -4161,7 +4161,7 @@ mod tests {
                     .await
                     .expect("owner lifecycle")
                     .resolved;
-                if resolved && !fixture.delegate.delegation_holds.is_held(&child_id) {
+                if resolved && !fixture.delegate.session_holds.is_held(&child_id) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -4237,7 +4237,7 @@ mod tests {
             session,
             root: Arc::downgrade(&fixture.delegate),
         });
-        *progress.hold.lock() = Some(fixture.delegate.delegation_holds.hold(&child_id, None));
+        *progress.hold.lock() = Some(fixture.delegate.hold_session(&child_id, None));
         drop(creating);
 
         tokio::time::timeout(Duration::from_secs(10), finalizer)
@@ -4252,7 +4252,7 @@ mod tests {
                 .resolved,
             "the child made after the abort is resolved"
         );
-        assert!(!fixture.delegate.delegation_holds.is_held(&child_id));
+        assert!(!fixture.delegate.session_holds.is_held(&child_id));
     }
 
     #[tokio::test]

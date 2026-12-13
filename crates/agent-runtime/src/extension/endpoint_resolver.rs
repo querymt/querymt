@@ -5,7 +5,6 @@ use crate::acp::protocol::{ForkSessionRequest, ForkSessionResponse, ResumeSessio
 use crate::acp::protocol::{LoadSessionResponse, Meta};
 use crate::agent::LocalAgentHandle;
 use crate::agent::session_registry::SessionRegistry;
-use crate::delegation::roster::RemoteMember;
 use crate::error::AgentError;
 use crate::session::acp_listing::{AcpSessionListError, AcpSessionListPage, AcpSessionSource};
 use crate::session::domain_schedule::{Schedule, ScheduleTrigger};
@@ -17,6 +16,7 @@ use crate::session::store::{RemoteSessionBookmark, SessionStore};
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
+use querymt_agent_core::delegation::roster::RemoteMember;
 use querymt_agent_protocol_types::session::listing::{SessionGroup, SessionSummary};
 use std::collections::HashMap;
 use std::sync::Arc;

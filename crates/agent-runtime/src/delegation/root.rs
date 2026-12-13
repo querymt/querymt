@@ -25,6 +25,7 @@ use crate::session::provider::SessionProvider;
 use crate::session::store::SessionStore;
 use anyhow::Result;
 use querymt::plugin::host::PluginRegistry;
+use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -146,7 +147,7 @@ pub async fn build_root(
     let roster = build_roster(member_ctx, &mut parts, enabled)?;
     let delegation = parts;
 
-    builder = builder.with_roster(roster.clone());
+    let overrides = DelegateModelOverrideStore::default();
     let gate = Arc::new(ServiceGate::default());
     if enabled {
         let waiter = Arc::new(DelegationWaiter::new(
@@ -202,6 +203,20 @@ pub async fn build_root(
     let initial = Arc::try_unwrap(initial_config).unwrap_or_else(|arc| (*arc).clone());
     let config = Arc::new(initial.with_middleware(middleware_drivers));
     let mut extensions = delegation.extensions;
+    // The member-runtimes port and the members' `SessionHost`, for every root
+    // (a root with delegation disabled still has members to shut down). It
+    // is listed after the composition root's other extensions, so its host
+    // follows the profile host's as before.
+    let members_roster = roster.clone();
+    let members_overrides = overrides.clone();
+    extensions.push(Box::new(move |env| {
+        Arc::new(crate::delegation::members::DelegationMembers::of(
+            env,
+            members_roster,
+            members_overrides,
+        ))
+    }));
+    // (`members::members_factory` is the same factory for fixtures.)
     if enabled {
         // First among the composition root's extensions, so it stops after
         // the others (the scheduler) and before the in-place ones, as the
@@ -209,6 +224,7 @@ pub async fn build_root(
         let params = ServiceParams {
             config: config.clone(),
             roster: roster.clone(),
+            overrides: overrides.clone(),
             settings: delegation.settings.clone(),
             cwd: delegation.cwd.clone(),
             routing_table: routing.as_ref().map(|routing| routing.table.clone()),
