@@ -29,6 +29,8 @@ flag_management:
       paths: [crates/agent-delegation/]
     - name: agent-skills
       paths: [crates/agent-skills/]
+    - name: agent-providers
+      paths: [crates/agent-providers/]
     - name: agent-dotagents
       paths: [crates/agent-dotagents/]
     - name: agent-worktree
