@@ -78,6 +78,7 @@ DEFAULT_INDEXES = {
     "worktree": "crates/agent-worktree",
     "skills": "crates/agent-skills",
     "dotagents": "crates/agent-dotagents",
+    "providers": "crates/agent-providers",
     "delegation": "crates/agent-delegation",
     "testkit": "crates/agent-testkit",
     "agent": "crates/agent",
@@ -89,22 +90,6 @@ DEFAULT_INDEXES = {
 PACKAGE_RULES = [
     ("config", ["config/", "template.rs"]),
     ("testkit", ["test_utils/"]),
-    (
-        "providers",
-        [
-            "auth/",
-            "mcp_auth.rs",
-            "model_inventory.rs",
-            "model_registry.rs",
-            "agent/handle/ext_auth.rs",
-            "agent/handle/ext_models.rs",
-            "agent/handle/model_registry.rs",
-            "session/recipes.rs",
-            "session/recipes/",
-            "agent/recipe_downloads.rs",
-            "agent/handle/ext_recipes.rs",
-        ],
-    ),
     (
         "middleware",
         [
