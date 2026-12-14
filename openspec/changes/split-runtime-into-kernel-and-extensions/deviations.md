@@ -2,7 +2,7 @@
 
 ### Index of entries
 
-Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order. Highest id: DEV-200 (the highest sequential id is DEV-162; the next free id is DEV-163).
+Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order. Highest id: DEV-200 (the highest sequential id is DEV-167; the next free id is DEV-168).
 
 | DEV | Title | Status | File |
 |---|---|---|---|
@@ -169,6 +169,11 @@ Entries that are open or decided and not built stay in this file, with DEV-145 (
 | DEV-160 | delegation's tests that need the real middleware get a dev-dependency on `querymt-agent-middleware` (8.8 step (8); the user's answer U1) | decided, not built | deviations.md |
 | DEV-161 | eleven test-only kernel items outside the count for the middleware move (8.8 step (8); the user's answer U4) | decided, not built | deviations.md |
 | DEV-162 | archive of closed task notes and closed deviation entries (the user's answer, and the process of the archive commits) | decided, not built | deviations.md |
+| DEV-163 | one more test-only kernel item for the output-limit tests: `set_model_profile`; allowance 141 -> 142 (8.8 step (c)) | decided by standing rule | deviations.md |
+| DEV-164 | process notes of the 8.8 extraction round | open | deviations.md |
+| DEV-165 | the delegation fixtures take the table and the member installer (`MiddlewareParts`), not the table alone (8.8, DEV-160 point 3) | decided by standing rule | deviations.md |
+| DEV-166 | the kernel check's four driver-name strings and the mesh stand-in (8.8, DEV-161 point 1) | decided by standing rule | deviations.md |
+| DEV-167 | infrastructure and path decisions of the last 8.8 round | decided by standing rule | deviations.md |
 
 ## DEV-126: 7.12 is split: the port is wired, the recipe slot stays on `SessionProvider`
 - Ref: tasks.md 7.12, design D5 ("`provider` stays without its `recipes` slot") and D6 `ModelSelection`.
@@ -304,7 +309,8 @@ Output: `tasks: non-blank lines old 770, tasks.md 202, archive 659` (202 + 659 =
 - Ref: DEV-154 (the 18 fixture items of step (5)), DEV-140 point 2 (an entry before the build; here the item was found while compiling the moved tests, so the entry is written in the commit after the build, as DEV-155 did).
 - Found: the 3 output-limit tests of `transitions.rs` assign `exec.model.profile`, a `pub(crate)` field of `ResolvedModel`; the step-(0) list missed it. Built: `pub fn set_model_profile(env: &mut TurnEnv, profile: Arc<ModelProfile>)` in the gated fixture file `agent/execution/output_limit_fixtures_tests.rs` (an accessor; no field became `pub`). That is item 19 of the fixture modules and the only counted item of this round (the limit of ten test-only items outside 9.5 files is not near). Test-support count 141 -> 142; `scripts/agent-kernel-allowance.json` `test_support_items` 141 -> 142; the three tests call `set_model_profile(&mut exec, profile_with(..))` in place of the assignment (setup lines; no assertion or name changed).
 - Also in this round, decided by the user's U4 point 3 (visibility inside `test_utils`, listed here): `UndoTestFixture::create_session_with_pending_index` (not on the user's list of 11, needed by `dedup_check_tests.rs`) is `pub` now, together with the 11 of DEV-161 (all in `test_utils/hook_rig.rs` and `test_utils/helpers.rs`, a 9.5 destination).
-- Contradicts a requirement or design decision: no. Status: open
+- Ruling (8.8 coder, the next round): decided by standing rule. The item is an accessor, no port, seam or port member, no assertion or test-name change, no wire or error-text change, the allowance raise (141 -> 142) is the one counted item and is a measurement of it, D1 is followed, one test-only item outside 9.5 files (limit ten) and no new production `pub` item. The reviewer may overrule.
+- Contradicts a requirement or design decision: no. Status: decided by standing rule (8.8 coder; built in `a60144ff6`)
 
 ## DEV-164: process notes of the 8.8 extraction round
 - (1) Rename-only commit `e97d0679e` (renames only, `git show --stat -M100%`: 10 files, 0 insertions, 0 deletions). The commits after it are not green at every step: `8d5fe9406` (package, lib builds) leaves the kernel's test target and the crates that name the moved types unbuilt; `a60144ff6` (tests moved) leaves `agent-delegation`, `agent` and `agent-mesh` unbuilt (their callers are not yet changed; see the handoff in tasks.md 8.8).
@@ -312,3 +318,21 @@ Output: `tasks: non-blank lines old 770, tasks.md 202, archive 659` (202 + 659 =
 - (3) Package edits of paths (`crate::middleware::` -> `querymt_agent_runtime::middleware::`, `crate::test_utils::`, `crate::agent::`, `crate::tools::`, `super::`) were made with the edit tool, not with `sed`.
 - (4) The session hit the context-budget warning with step (8) unfinished; the list of what is not done is in tasks.md 8.8.
 - Contradicts a requirement or design decision: no. Status: open
+
+## DEV-165: the delegation fixtures take the table and the member installer (`MiddlewareParts`), not the table alone (8.8, DEV-160 point 3)
+- Ref: DEV-160 ("the two test-support fixtures ... take the table as a parameter"); `crates/agent-delegation/src/root_fixtures.rs`, `member.rs`.
+- Planned: `root_over*`/`unstarted_root_over_parts_with_stages` and `parent_for_tests`/`build_member_for_tests` take the table; `crates/agent` passes the real one.
+- Implemented: the table alone is not enough, because the member installer (`querymt_agent_middleware::member_factory(table)`) is the package's, and delegation's production and test-support code may not name it. The root fixtures take `MiddlewareParts { table, member_installer }` (a `pub` struct of `root_fixtures`, test-support), the member fixtures take the installer `ExtensionFactory`; every `root_over*` gets the parameter (last), `root_over_parts` carries `#[allow(clippy::too_many_arguments)]`. `real_middleware()` for delegation's own tests is in `root_middleware_tests.rs`, a test file, so that the SCIP production run sees no delegation -> middleware reference (it did when the function was in `root_fixtures.rs`: 2 references, then 0). `crates/agent/tests/it/root_mesh_tests.rs` `middleware_parts()` is the real one for the three mesh targets. Callers changed by setup lines only; no assertion changed.
+- Contradicts a requirement or design decision: no. Status: decided by standing rule (8.8 coder)
+
+## DEV-166: the kernel check's four driver-name strings and the mesh stand-in (8.8, DEV-161 point 1)
+- Ref: tasks.md 8.8 note, item (1) and (4) of the handoff; DEV-161.
+- Chosen between the two options of the handoff: the kernel pins of `middleware/assembly.rs` name the four built-in driver names through constants of `test_utils/stand_ins.rs` (`DEDUP_DRIVER`, `CONTEXT_DRIVER`, `RECOVERY_DRIVER`, `GUARD_DRIVER`, `pub`, `test_utils` is a 9.5 destination; the stub table uses them too). The check has no exemption for string literals. The test bodies keep their names (`CONTEXT_DRIVER` and the others are imported under the same names); the one literal in an assertion (`"DedupCheckMiddleware"`) is now `DEDUP_DRIVER`, the same value. Mesh: `FallbackSize::of(n)` in `test_utils/stand_ins.rs` (the 11th item of DEV-161: reports `fallback_context_tokens` and nothing else) in place of `with_context_management(ContextConfig::with_manual_limit(3).fallback_max_tokens(n))` in `provider_host_backend.rs`; the assertions of that test are unchanged (they are about the fallback the config reports and the reserved tokens, not about a compaction decision of the real middleware, so the test does not move).
+- Contradicts a requirement or design decision: no. Status: decided by standing rule (8.8 coder)
+
+## DEV-167: infrastructure and path decisions of the last 8.8 round
+- (1) `crates/agent/src/runtime_tests/handle/worktree_ops_ext.rs:2146-2147` and `prelude.rs:55` are unchanged: the merged `querymt_agent::middleware` (`pub mod middleware { pub use querymt_agent_middleware::*; pub use querymt_agent_runtime::middleware::*; }`, `lib.rs`) keeps `crate::middleware::{LimitsMiddleware, LimitsConfig, ContextConfig, MiddlewarePresets}` valid. `api/agent.rs`, `agent_tests.rs` and `hook_stages.rs` use `querymt_agent_middleware::{middleware_table, member_factory}`. The package declares no feature, so none is forwarded.
+- (2) `scripts/arch-boundary.py`: the `middleware` rule of `PACKAGE_RULES` is removed (its files left the runtime; the other extracted packages have no rule either) instead of gaining `builtin`; `DEFAULT_INDEXES` gets `middleware`. `scripts/ci-agent-affected.sh` (flag `F_MIDDLEWARE`, package `middleware`, a middleware change also marks `delegation` because of the dev edge, standalone check `-p querymt-agent-middleware`), `codecov.yml`, `.github/workflows/test-agent.yml` (path filter, `F_MIDDLEWARE`, coverage upload with the flag `agent-middleware`).
+- (3) The `log_target_tests` of the package use `env_logger` (a dev-dependency already in the workspace, as in `querymt-agent-delegation`; `cargo hakari verify` passes) and not `tracing-subscriber`; the tracing half of the hooks' test is not copied.
+- (4) Process: a `sed -i ''` line number was one line off in `roster_ext_tests.rs` (it replaced the `async fn` line of a test), found at once in the diff and fixed forward with the edit tool; a throwaway line for the production-reference proof in `delegate.rs` was removed with a `sed` range that took one line too many, restored with the edit tool (`git diff` of `delegate.rs` is empty). No `git checkout` or `restore`. One shell call ran `python3 /dev/stdin` with an empty heredoc (a no-op, no file written); it is noted because heredocs are on the user's forbidden list. The two throwaway failures of the D1 edge (a `[dependencies]` entry; a production reference) both failed the check and were removed before the commit.
+- Contradicts a requirement or design decision: no. Status: decided by standing rule (8.8 coder; (4) is for the reviewer)
