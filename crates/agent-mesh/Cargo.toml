@@ -58,6 +58,8 @@ querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 # `api`: the capabilities golden tests compare against the baseline of a build with it.
 querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+# The providers package is a test-only dev-dependency (DEV-135, design D1): seven tests build a runtime with the providers extensions. No production code of the mesh names it.
+querymt-agent-providers = { path = "../agent-providers", features = ["test-support", "oauth", "plugin-loaders"] }
 querymt-remote = { path = "../querymt-remote", features = ["test-support"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }

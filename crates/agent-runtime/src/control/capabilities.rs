@@ -44,32 +44,6 @@ mod tests {
         assert!(!parsed.features.session_mcp_replace);
     }
 
-    /// Covers model-recipe-sessions / Capabilities list the recipe methods.
-    #[tokio::test]
-    async fn capabilities_list_the_recipe_methods() {
-        let agent = crate::test_utils::TestAgent::new()
-            .await
-            .with_extensions(crate::agent::handle::ext_providers::extensions());
-        let capabilities = super::get_capabilities(&agent.handle);
-        for method in [
-            "preview",
-            "add",
-            "remove",
-            "get",
-            "trustProvider",
-            "download",
-            "cancelDownload",
-        ] {
-            let name = format!("querymt/recipes/{method}");
-            assert!(capabilities.methods.contains(&name), "{name}");
-        }
-        assert!(
-            capabilities
-                .notifications
-                .contains(&"querymt/recipes/downloadProgress".to_string())
-        );
-    }
-
     /// Covers session-tool-inventory / Inventory is advertised, through the
     /// extension method a client calls.
     #[tokio::test]

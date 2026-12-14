@@ -376,7 +376,7 @@ async fn test_from_config_does_not_trigger_background_model_refresh() {
 
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let (_, meta) = querymt_agent_runtime::model_inventory::ModelInventory::of(&f.handle)
+    let (_, meta) = querymt_agent_providers::model_inventory::ModelInventory::of(&f.handle)
         .unwrap()
         .get_snapshot()
         .await;

@@ -32,8 +32,8 @@ pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
-    auth, chat_session, config, elicitation, error, mcp_auth, middleware, model_inventory,
-    model_registry, profile_host, send_agent, template,
+    chat_session, config, elicitation, error, mcp_auth, middleware, profile_host, send_agent,
+    template,
 };
 /// The skills and the slash commands (`querymt-agent-skills`), at the path
 /// they had before the split.
@@ -45,6 +45,7 @@ pub mod control {
     pub use querymt_agent_mesh::control::{mesh, remote};
     pub use querymt_agent_runtime::control::*;
 }
+pub use querymt_agent_providers::{auth, model_inventory, model_registry};
 pub use querymt_agent_scheduler::scheduler;
 pub use querymt_agent_scheduler::{Schedules, SchedulesCell};
 
@@ -75,7 +76,7 @@ pub fn extensions() -> (
     let mut factories = vec![querymt_agent_worktree::WorktreeExtension::factory()];
     // Auth, models and recipes (design D14 contribution order: after the
     // worktree, before the mesh, which reads the local models port).
-    factories.extend(querymt_agent_runtime::agent::handle::ext_providers::extensions());
+    factories.extend(querymt_agent_providers::extensions());
     factories.extend(mesh_extensions());
     // What the skills give a member (its catalog), for every root with a roster.
     factories.push(querymt_agent_skills::extension::member_factory());

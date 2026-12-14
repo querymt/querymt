@@ -1422,7 +1422,7 @@ async fn websocket_connections_receive_global_extension_notifications() {
 async fn websocket_connections_receive_model_refresh_notifications() {
     let fixture = crate::test_utils::TestAgent::new()
         .await
-        .with_extensions(querymt_agent_runtime::agent::handle::ext_providers::extensions());
+        .with_extensions(querymt_agent_providers::extensions());
     fixture.handle.start_extensions().await.unwrap();
     let state = WsServerState::new(fixture.handle.clone());
     let (wire_tx, mut wire_rx) = mpsc::channel::<String>(4);
@@ -1441,7 +1441,7 @@ async fn websocket_connections_receive_model_refresh_notifications() {
         test_translator(),
     );
 
-    let refresh = querymt_agent_runtime::model_inventory::ModelInventory::of(&fixture.handle)
+    let refresh = querymt_agent_providers::model_inventory::ModelInventory::of(&fixture.handle)
         .unwrap()
         .trigger_refresh()
         .await;

@@ -733,29 +733,6 @@ mod tests {
         }
     }
 
-    /// The methods `ext_method_handler` matched and `get_capabilities` does
-    /// not list are registered (`router_lists_what_the_report_lists` covers
-    /// the listed ones), with a sample of the others.
-    #[tokio::test]
-    async fn every_served_method_is_registered() {
-        let agent = TestAgent::new()
-            .await
-            .with_extensions(super::ext_providers::extensions());
-        for name in [
-            "querymt/capabilities",
-            "querymt/updatePlugins",
-            "querymt/auth/account",
-            "querymt/recipes/trustProvider",
-            "querymt/session/undoStack",
-        ] {
-            // Registered, whether or not listed: the call reaches a handler
-            // (here a handler's own answer, never method-not-found).
-            if let Err(error) = call(&agent, name).await {
-                assert_ne!(i32::from(error.code), -32601, "{name}");
-            }
-        }
-    }
-
     /// Covers agent-extensions / Plugin update method is listed.
     #[tokio::test]
     async fn plugin_update_method_is_listed() {
@@ -768,75 +745,6 @@ mod tests {
             report.methods.iter().any(|m| m == "querymt/updatePlugins"),
             expected
         );
-    }
-
-    /// The invalid-params answer of every method whose state moved behind its
-    /// extension (task 3.2) is the one its handler gave before: invalid-params
-    /// with `{"error": <serde message>}`, except `querymt/modelInfo`, which
-    /// answers the serialization error, and `querymt/auth/status`, which
-    /// never rejected its parameters.
-    #[tokio::test]
-    async fn moved_methods_keep_their_invalid_params_answer() {
-        let agent = TestAgent::new()
-            .await
-            .with_extensions(super::ext_providers::extensions());
-        let send = |method: &'static str, params: &'static str| {
-            let agent = &agent;
-            async move {
-                agent
-                    .handle
-                    .ext_method(ExtRequest::new(
-                        method,
-                        Arc::from(RawValue::from_string(params.into()).unwrap()),
-                    ))
-                    .await
-            }
-        };
-
-        // A number is valid JSON and fits no parameter struct. The message
-        // names the struct, so each keeps the name it had in its handler.
-        for (method, name) in [
-            ("querymt/auth/start", "StartReq"),
-            ("querymt/auth/complete", "CompleteReq"),
-            ("querymt/auth/logout", "LogoutReq"),
-            ("querymt/auth/setApiToken", "SetApiTokenReq"),
-            ("querymt/auth/clearApiToken", "ClearApiTokenReq"),
-            ("querymt/auth/setMethod", "SetMethodReq"),
-            ("querymt/auth/account", "AccountReq"),
-            ("querymt/refreshModels", "RefreshReq"),
-            ("querymt/recipes/preview", "ReferenceParams"),
-            ("querymt/recipes/add", "AddParams"),
-            ("querymt/recipes/trustProvider", "TrustParams"),
-            ("querymt/recipes/get", "IdParams"),
-            ("querymt/recipes/remove", "IdParams"),
-            ("querymt/recipes/download", "IdParams"),
-            ("querymt/recipes/cancelDownload", "IdParams"),
-        ] {
-            let error = send(method, "5").await.expect_err(method);
-            assert_eq!(error.code, Error::invalid_params().code, "{method}");
-            let data = error.data.as_ref().expect(method);
-            assert_eq!(
-                data["error"],
-                format!("invalid type: integer `5`, expected struct {name} at line 1 column 1"),
-                "{method}"
-            );
-            assert_eq!(data.as_object().unwrap().len(), 1, "{method}: {data}");
-        }
-
-        let error = send("querymt/modelInfo", "5").await.expect_err("modelInfo");
-        let expected = Error::from(crate::error::AgentError::Serialization(
-            "invalid type: integer `5`, expected struct ModelInfoRequest at line 1 column 1".into(),
-        ));
-        assert_eq!(error.code, expected.code);
-        assert_eq!(error.message, expected.message);
-
-        // `status` reads its parameters leniently: any that do not fit mean
-        // "no filter".
-        for params in ["5", "[1]", r#"{"provider": 5}"#, "null", "{}"] {
-            send("querymt/auth/status", params)
-                .await
-                .unwrap_or_else(|error| panic!("status with {params}: {error:?}"));
-        }
     }
 
     /// Covers agent-extensions / Recovery method called outside a client

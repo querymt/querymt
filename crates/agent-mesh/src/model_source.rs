@@ -833,8 +833,8 @@ mod tests {
         let config = make_test_config().await;
         let first_source = Arc::new(MeshModelSource::default());
         let second_source = Arc::new(MeshModelSource::default());
-        let first = querymt_agent_runtime::model_inventory::ModelInventory::new(config.clone());
-        let second = querymt_agent_runtime::model_inventory::ModelInventory::new(config);
+        let first = querymt_agent_providers::model_inventory::ModelInventory::new(config.clone());
+        let second = querymt_agent_providers::model_inventory::ModelInventory::new(config);
         first.add_source(first_source.clone());
         second.add_source(second_source.clone());
         first_source.set_mesh(mesh.clone());

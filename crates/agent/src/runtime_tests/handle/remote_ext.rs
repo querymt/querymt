@@ -2985,7 +2985,7 @@ mod peer_delegate_models {
             .runtime_for_profile("cdr")
             .await
             .unwrap();
-        querymt_agent_runtime::model_inventory::ModelInventory::of(&runtime.handle())
+        querymt_agent_providers::model_inventory::ModelInventory::of(&runtime.handle())
             .expect("the profile runtime has the models extension")
             .add_source(std::sync::Arc::new(PeerModel));
 
@@ -3047,7 +3047,7 @@ mod peer_delegate_models {
             .await
             .unwrap();
         let inventory =
-            querymt_agent_runtime::model_inventory::ModelInventory::of(&runtime.handle())
+            querymt_agent_providers::model_inventory::ModelInventory::of(&runtime.handle())
                 .expect("the profile runtime has the models extension");
         assert!(
             inventory.get_all_models().await.is_empty(),

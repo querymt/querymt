@@ -48,7 +48,7 @@ async fn mesh_publication_triggers_local_only_model_refresh() {
     let mesh = get_test_mesh().await;
     handle.set_mesh(mesh.clone());
 
-    let refresh = querymt_agent_runtime::model_inventory::ModelInventory::of(&handle)
+    let refresh = querymt_agent_providers::model_inventory::ModelInventory::of(&handle)
         .unwrap()
         .ensure_local_refresh()
         .await;
@@ -61,7 +61,7 @@ async fn mesh_publication_triggers_local_only_model_refresh() {
         .await
         .expect("local refresh should complete");
 
-    let (_, meta) = querymt_agent_runtime::model_inventory::ModelInventory::of(&handle)
+    let (_, meta) = querymt_agent_providers::model_inventory::ModelInventory::of(&handle)
         .unwrap()
         .get_snapshot()
         .await;

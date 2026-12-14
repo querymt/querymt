@@ -191,11 +191,11 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_current_grantee_may_read_even_if_policy_changes_during_fetch() {
-        use querymt_agent_runtime::model_inventory::catalog_fixture::CatalogFixture;
+        use querymt_agent_providers::model_inventory::catalog_fixture::CatalogFixture;
         use querymt_remote::peer_access::GrantStore;
         let (config, _fixture, dir) = CatalogFixture::config().await;
         let agent = crate::extension::handle_with_mesh_and_models(config);
-        let inventory = querymt_agent_runtime::model_inventory::ModelInventory::of(&agent).unwrap();
+        let inventory = querymt_agent_providers::model_inventory::ModelInventory::of(&agent).unwrap();
         inventory.ensure_local_refresh().await.wait().await;
         let local = agent.local_models();
         let inventory = local.as_ref();

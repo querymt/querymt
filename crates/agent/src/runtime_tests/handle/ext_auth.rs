@@ -4,7 +4,7 @@ use super::*;
 async fn static_factory_is_accepted_before_auth_key_resolution() {
     let fixture = crate::test_utils::TestAgent::new()
         .await
-        .with_extensions(querymt_agent_runtime::agent::handle::ext_providers::extensions());
+        .with_extensions(querymt_agent_providers::extensions());
     let registry = fixture.config.provider.plugin_registry();
     assert!(
         !registry
@@ -253,7 +253,7 @@ async fn set_and_clear_api_token_roundtrip() {
 async fn static_auth_extensions_filter_status_and_validate_without_credentials() {
     let fixture = crate::test_utils::TestAgent::new()
         .await
-        .with_extensions(querymt_agent_runtime::agent::handle::ext_providers::extensions());
+        .with_extensions(querymt_agent_providers::extensions());
     let shared = SharedLlmProvider::new(MockLlmProvider::new(), vec![]);
     fixture
         .config
@@ -333,7 +333,7 @@ async fn account_method_rejects_malformed_params() {
 async fn account_method_answers_for_a_local_provider() {
     let fixture = crate::test_utils::TestAgent::new()
         .await
-        .with_extensions(querymt_agent_runtime::agent::handle::ext_providers::extensions());
+        .with_extensions(querymt_agent_providers::extensions());
     let shared = crate::test_utils::SharedLlmProvider::new(
         crate::test_utils::MockLlmProvider::new(),
         vec![],

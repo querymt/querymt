@@ -580,7 +580,7 @@ pub async fn revoke_invite(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::model_inventory::catalog_fixture::CatalogFixture;
+    use querymt_agent_providers::model_inventory::catalog_fixture::CatalogFixture;
     use querymt_remote::invite::{InviteError, InviteGrant, InviteStore, SignedInviteGrant};
     use querymt_remote::{
         LanDiscovery, LanMeshConfig, MeshAccessStore, MeshRuntimeConfig, MeshStateStore,

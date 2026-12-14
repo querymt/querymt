@@ -464,7 +464,7 @@ pub fn handle_with_mesh(
 pub(crate) fn handle_with_mesh_and_models(
     config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
 ) -> AgentRuntime {
-    let mut extensions = querymt_agent_runtime::agent::handle::ext_providers::extensions();
+    let mut extensions = querymt_agent_providers::extensions();
     extensions.extend(factories());
     AgentRuntime::from_config_with(config, extensions)
 }

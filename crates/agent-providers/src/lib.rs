@@ -16,6 +16,8 @@ pub mod model_inventory;
 pub mod model_registry;
 pub(crate) mod recipe_downloads;
 pub mod recipes;
+#[cfg(test)]
+mod served_tests;
 
 use crate::auth::service::OAuthService;
 use crate::ext_auth::Auth;

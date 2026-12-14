@@ -927,7 +927,7 @@ mod access {
             RemoteActor, RemoteMessage,
             messaging::{SwarmRequest, SwarmResponse},
         };
-        use querymt_agent_runtime::model_inventory::catalog_fixture::CatalogFixture;
+        use querymt_agent_providers::model_inventory::catalog_fixture::CatalogFixture;
         use querymt_agent_runtime::send_agent::SendAgent as _;
         use querymt_remote::{
             LanDiscovery, LanMeshConfig, MeshRuntimeConfig,
@@ -1017,7 +1017,7 @@ mod access {
                 .unwrap();
 
             let inventory =
-                querymt_agent_runtime::model_inventory::ModelInventory::of(&handle).unwrap();
+                querymt_agent_providers::model_inventory::ModelInventory::of(&handle).unwrap();
             tokio::time::timeout(deadline, inventory.ensure_local_refresh().await.wait())
                 .await
                 .expect("initial local catalog refresh");

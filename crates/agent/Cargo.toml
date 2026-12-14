@@ -18,7 +18,7 @@ api = ["querymt-agent-runtime/api"]
 # for embedders that want the agent without dynamic plugin loading.
 plugin-host-only = ["agent-mcp", "agent-tracing"]
 # Desktop/plugin-loading support. Mobile embedders should use plugin-host-only.
-plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-runtime/plugin-loaders"]
+plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-runtime/plugin-loaders", "querymt-agent-providers/plugin-loaders"]
 agent-mcp = ["querymt/mcp"]
 agent-tracing = ["querymt/tracing"]
 # The dashboard server without the UI: dashboard routes, the same-origin ACP guard,
@@ -33,7 +33,7 @@ dashboard-server = ["api", "plugin-loaders", "dep:flate2"]
 # (release artifact).
 dashboard = ["dashboard-server", "dep:wasm-bindgen-cli-support"]
 # Enables OAuth token support for authentication (reads tokens from system keyring)
-oauth = ["querymt-utils/oauth", "querymt-agent-runtime/oauth"]
+oauth = ["querymt-utils/oauth", "querymt-agent-runtime/oauth", "querymt-agent-providers/oauth"]
 
 zbus-secret-service = ["querymt-utils/zbus-secret-service"]
 systemd-credentials = ["querymt-utils/systemd-credentials"]
@@ -53,6 +53,7 @@ querymt-agent-index = { path = "../agent-index" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
 querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-providers = { path = "../agent-providers" }
 querymt-agent-hooks = { path = "../agent-hooks" }
 querymt-agent-worktree = { path = "../agent-worktree" }
 querymt-agent-delegation = { path = "../agent-delegation" }
@@ -128,6 +129,7 @@ flate2 = { version = "1", optional = true }
 
 [dev-dependencies]
 querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
+querymt-agent-providers = { path = "../agent-providers", features = ["test-support"] }
 querymt-agent-mesh = { path = "../agent-mesh", features = ["test-support"] }
 querymt-agent-delegation = { path = "../agent-delegation", features = ["test-support"] }
 querymt-agent-dotagents = { path = "../agent-dotagents", features = ["test-support"] }
