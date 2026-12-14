@@ -15224,6 +15224,7 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "dunce",
+ "env_logger",
  "log",
  "mockall",
  "querymt",

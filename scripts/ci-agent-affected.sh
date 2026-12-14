@@ -21,6 +21,7 @@
 #   F_HOOKS          crates/agent-hooks
 #   F_WORKTREE       crates/agent-worktree
 #   F_DELEGATION     crates/agent-delegation
+#   F_MIDDLEWARE     crates/agent-middleware
 #   F_SKILLS         crates/agent-skills
 #   F_DOTAGENTS      crates/agent-dotagents
 #   F_PROVIDERS      crates/agent-providers
@@ -36,12 +37,13 @@
 #   knowledge <- services, runtime, mesh, scheduler, agent
 #   sqlite    <- services (dev), runtime (dev), mesh (dev), scheduler (dev), agent
 #   services  <- runtime, mesh, scheduler, agent
-#   runtime   <- mesh, scheduler, hooks, worktree, delegation, skills, dotagents, providers, agent
+#   runtime   <- mesh, scheduler, hooks, worktree, delegation, skills, dotagents, providers, middleware, agent
 #   providers <- mesh (dev), agent
 #   mesh      <- agent
 #   scheduler <- agent
 #   hooks     <- agent
 #   worktree  <- agent
+#   middleware <- delegation (dev), agent
 #   delegation <- agent
 #   skills    <- dotagents, agent
 #   dotagents <- agent
@@ -53,7 +55,7 @@ set -euo pipefail
 AGENT_FEATURES="dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
 RUNTIME_FEATURES="oauth,plugin-loaders,api"
 
-PKGS="protocol core index knowledge sqlite services runtime providers mesh scheduler hooks worktree delegation skills dotagents agent"
+PKGS="protocol core index knowledge sqlite services runtime providers middleware mesh scheduler hooks worktree delegation skills dotagents agent"
 
 # flag NAME -> true when the F_NAME input is "true"
 flag() {
@@ -71,7 +73,7 @@ mark() {
 
 event="${EVENT_NAME:-pull_request}"
 anything=false
-for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES RUNTIME MESH SCHEDULER HOOKS WORKTREE DELEGATION SKILLS DOTAGENTS PROVIDERS AGENT AGENT_READ CORPUS DOCS; do
+for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES RUNTIME MESH SCHEDULER HOOKS WORKTREE DELEGATION MIDDLEWARE SKILLS DOTAGENTS PROVIDERS AGENT AGENT_READ CORPUS DOCS; do
   if flag "$n"; then anything=true; fi
 done
 everything=false
@@ -82,17 +84,18 @@ if [[ $everything == true ]]; then
   # shellcheck disable=SC2086
   mark $PKGS
 fi
-if flag INDEX; then mark index knowledge services runtime providers mesh scheduler hooks worktree skills dotagents agent; fi
-if flag KNOWLEDGE; then mark knowledge services runtime providers mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SQLITE; then mark sqlite services runtime providers mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SERVICES; then mark services runtime providers mesh scheduler hooks worktree skills dotagents agent; fi
-if flag RUNTIME; then mark runtime providers mesh scheduler hooks worktree skills dotagents agent; fi
+if flag INDEX; then mark index knowledge services runtime providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag KNOWLEDGE; then mark knowledge services runtime providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag SQLITE; then mark sqlite services runtime providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag SERVICES; then mark services runtime providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag RUNTIME; then mark runtime providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
 if flag PROVIDERS; then mark providers mesh agent; fi
 if flag MESH; then mark mesh agent; fi
 if flag SCHEDULER; then mark scheduler agent; fi
 if flag HOOKS; then mark hooks agent; fi
 if flag WORKTREE; then mark worktree agent; fi
 if flag DELEGATION; then mark delegation agent; fi
+if flag MIDDLEWARE; then mark middleware delegation agent; fi
 if flag SKILLS; then mark skills dotagents agent; fi
 if flag DOTAGENTS; then mark dotagents agent; fi
 if flag AGENT; then mark agent; fi
@@ -177,6 +180,7 @@ sa scheduler upper "-p querymt-agent-scheduler"
 sa hooks upper "-p querymt-agent-hooks"
 sa worktree upper "-p querymt-agent-worktree"
 sa delegation upper "-p querymt-agent-delegation" "-p querymt-agent-delegation --features test-support"
+sa middleware upper "-p querymt-agent-middleware"
 sa skills upper "-p querymt-agent-skills" "-p querymt-agent-skills --features test-support"
 sa dotagents upper "-p querymt-agent-dotagents" "-p querymt-agent-dotagents --features test-support"
 sa agent upper "-p querymt-agent --lib --no-default-features"

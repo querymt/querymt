@@ -27,6 +27,8 @@ flag_management:
       paths: [crates/agent-scheduler/]
     - name: agent-delegation
       paths: [crates/agent-delegation/]
+    - name: agent-middleware
+      paths: [crates/agent-middleware/]
     - name: agent-skills
       paths: [crates/agent-skills/]
     - name: agent-providers

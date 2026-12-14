@@ -14,16 +14,40 @@
 ### Changed
 
 - **BREAKING (Rust API, `querymt-agent-runtime`): the built-in middleware are
+  the package `querymt-agent-middleware` (task 8.8).** These types and
+  modules leave `querymt_agent_runtime::middleware`: `ContextConfig`,
+  `ContextMiddleware`, `LimitsConfig`, `LimitsMiddleware`, `AgentModeMiddleware`,
+  `MiddlewarePresets`, `OutputLimitConfig`, `OutputLimitRecoveryFactory`,
+  `OutputLimitRecoveryMiddleware`, `DedupCheckFactory`, `DedupCheckMiddleware`,
+  `DuplicateWarning`, `FunctionLocation`, `SimilarMatch`, `ParallelEditGuard`,
+  `ParallelEditGuardFactory`, `ParallelEditMode`, and the modules `builtin`,
+  `dedup_check` and `output_limit`; they are at the root of
+  `querymt_agent_middleware`. The trait, driver, state, factory and assembly
+  types stay in `querymt_agent_runtime::middleware`. The `querymt-agent`
+  crate keeps one `querymt_agent::middleware` path with both (and
+  `querymt_agent::prelude::{ContextConfig, LimitsConfig, MiddlewarePresets}`).
+  The helpers `AgentConfigBuilder::{with_limits, with_context_management,
+  with_agent_mode_middleware}` are on the trait
+  `querymt_agent_middleware::MiddlewareBuilderExt` (import it to call them).
+  The fixtures `querymt_agent_delegation::root_fixtures::root_over_with_extensions`
+  and `member::build_member_for_tests` (test-support) take the middleware table
+  and member installer as parameters.
+- **BREAKING (log targets): the built-in middleware log under
+  `querymt_agent_middleware`.** A bare `querymt_agent=debug` filter still
+  matches them; a filter written against `querymt_agent_runtime::middleware`
+  for a moved middleware no longer does.
+- **BREAKING (Rust API, `querymt-agent-runtime`): the built-in middleware are
   assembled from a table the composition root passes in (task 8.8).**
   `querymt_agent_runtime::middleware::MIDDLEWARE_REGISTRY` is removed.
   `MiddlewareRegistry` is now the table: `MiddlewareRegistry::empty()` has no
   named factory and no default driver, `register` adds a named factory and
   `register_default(entry_type, driver_name, condition, build)` a default
   driver; `build_from_entries` takes the table as a fourth parameter. The
-  table of the built-in middleware is `middleware::builtin::middleware_table()`;
-  `AgentBuilder::build` builds it once and gives it to the root
-  (`RootParts::middleware_table`) and to the members
-  (`middleware::builtin::member_factory`, listed with the other extensions).
+  table of the built-in middleware is
+  `querymt_agent_middleware::middleware_table()`; `AgentBuilder::build` builds
+  it once and gives it to the root (`RootParts::middleware_table`) and to the
+  members (`querymt_agent_middleware::member_factory`, listed with the other
+  extensions).
   A runtime built with an empty table adds no default driver and fails every
   `[[middleware]]` entry with `unknown middleware type: <name>`. The members'
   middleware installer is now listed by the composition root (it was the

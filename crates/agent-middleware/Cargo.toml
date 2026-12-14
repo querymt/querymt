@@ -36,4 +36,5 @@ querymt-agent-services = { path = "../agent-services", features = ["test-support
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 mockall.workspace = true
 tempfile = "3.0"
+env_logger = "0.11"
 toml.workspace = true

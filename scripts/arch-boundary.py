@@ -80,6 +80,7 @@ DEFAULT_INDEXES = {
     "dotagents": "crates/agent-dotagents",
     "providers": "crates/agent-providers",
     "delegation": "crates/agent-delegation",
+    "middleware": "crates/agent-middleware",
     "testkit": "crates/agent-testkit",
     "agent": "crates/agent",
 }
@@ -90,13 +91,6 @@ DEFAULT_INDEXES = {
 PACKAGE_RULES = [
     ("config", ["config/", "template.rs"]),
     ("testkit", ["test_utils/"]),
-    (
-        "middleware",
-        [
-            f"middleware/{n}.rs"
-            for n in "output_limit dedup_check parallel_edit_guard context modes limits presets".split()
-        ],
-    ),
     (
         "root",
         [
