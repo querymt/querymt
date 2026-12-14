@@ -9,27 +9,31 @@ use querymt::provider_config::{
 use querymt_agent_services::model_heuristics::{ModelDefaults, OutputCaps};
 use serde_json::Value;
 
-pub(crate) enum ProviderConfigMode<'a> {
-    Runtime {
-        model: &'a str,
-        params: Option<&'a Value>,
-        api_key_override: Option<&'a str>,
-        session_id: &'a str,
-    },
-    CatalogListing,
+test_support_pub! {
+    enum ProviderConfigMode<'a> {
+        Runtime {
+            model: &'a str,
+            params: Option<&'a Value>,
+            api_key_override: Option<&'a str>,
+            session_id: &'a str,
+        },
+        CatalogListing,
+    }
 }
 
-pub(crate) struct ResolvedProviderConfig {
-    #[cfg(feature = "oauth")]
-    pub builder_config: Value,
-    pub pruned_config_str: String,
-    pub generation_settings: crate::agent::utils::genai::GenerationSettings,
-    /// Initial output cap and escalation ceiling; `None` when no cap is known.
-    pub output_caps: Option<OutputCaps>,
-    /// Reasoning effort left in the final (pruned) config, when the provider takes one.
-    pub reasoning_effort: Option<querymt::chat::ReasoningEffort>,
-    pub pruned_keys: Vec<String>,
-    pub use_oauth_resolver: bool,
+test_support_pub! {
+    struct ResolvedProviderConfig {
+        #[cfg(feature = "oauth")]
+        pub builder_config: Value,
+        pub pruned_config_str: String,
+        pub generation_settings: crate::agent::utils::genai::GenerationSettings,
+        /// Initial output cap and escalation ceiling; `None` when no cap is known.
+        pub output_caps: Option<OutputCaps>,
+        /// Reasoning effort left in the final (pruned) config, when the provider takes one.
+        pub reasoning_effort: Option<querymt::chat::ReasoningEffort>,
+        pub pruned_keys: Vec<String>,
+        pub use_oauth_resolver: bool,
+    }
 }
 
 fn active_provider_matches(initial_config: &LLMParams, provider_name: &str) -> bool {
@@ -90,178 +94,180 @@ fn missing_credentials_error(provider_name: &str, env_var_name: Option<&str>) ->
     SessionError::ProviderError(LLMError::AuthError(msg))
 }
 
-pub(crate) async fn resolve_provider_config(
-    binding: &ProviderBinding,
-    initial_config: &LLMParams,
-    mode: ProviderConfigMode<'_>,
-) -> Result<ResolvedProviderConfig, SessionError> {
-    let mut builder = ProviderConfigBuilder::from_binding(binding);
-    let factory = &binding.factory;
-    let provider_name = binding.logical_name.as_str();
-    let mut use_oauth_resolver = false;
-    let mut output_caps = None;
+test_support_pub! {
+    async fn resolve_provider_config(
+        binding: &ProviderBinding,
+        initial_config: &LLMParams,
+        mode: ProviderConfigMode<'_>,
+    ) -> Result<ResolvedProviderConfig, SessionError> {
+        let mut builder = ProviderConfigBuilder::from_binding(binding);
+        let factory = &binding.factory;
+        let provider_name = binding.logical_name.as_str();
+        let mut use_oauth_resolver = false;
+        let mut output_caps = None;
 
-    match mode {
-        ProviderConfigMode::Runtime {
-            model,
-            params,
-            api_key_override,
-            session_id,
-        } => {
-            builder.set("model", model.into());
+        match mode {
+            ProviderConfigMode::Runtime {
+                model,
+                params,
+                api_key_override,
+                session_id,
+            } => {
+                builder.set("model", model.into());
 
-            if let Some(params_value) = params {
-                builder.merge_value(params_value, ConfigOverrideMode::Overwrite);
+                if let Some(params_value) = params {
+                    builder.merge_value(params_value, ConfigOverrideMode::Overwrite);
+                }
+
+                // Only parse the models.dev cache when it can change the caps.
+                let model_info = ModelDefaults::wants_model_info(provider_name, builder.value())
+                    .then(|| querymt_agent_services::model_info::get_model_info(provider_name, model))
+                    .flatten();
+                // The configured effort picks the starting output cap (`high` and
+                // `max` start higher), so it is read from the merged config before
+                // schema pruning can drop it.
+                let effort = builder
+                    .value()
+                    .get("reasoning_effort")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok());
+                let defaults =
+                    ModelDefaults::for_model(provider_name, factory.name(), model, model_info.as_ref())
+                        .with_reasoning_effort(effort);
+                // Resolve caps before applying defaults so an explicit `max_tokens`
+                // is recognised as its own ceiling.
+                output_caps = defaults.output_caps(builder.value());
+                defaults.apply_to(builder.value_mut(), session_id);
+
+                if let Some(http_factory) = factory.as_http() {
+                    let env_var_name = http_factory.api_key_name();
+                    let api_key = if let Some(key) = api_key_override {
+                        crate::session::provider::record_auth_source(
+                            crate::session::provider::AuthSource::Override,
+                        );
+                        Some(key.to_string())
+                    } else if let Some(key) = api_key_from_config(builder.value()) {
+                        crate::session::provider::record_auth_source(
+                            crate::session::provider::AuthSource::Config,
+                        );
+                        log::debug!(
+                            "Using inline API key from config for provider '{}'",
+                            provider_name
+                        );
+                        Some(key)
+                    } else {
+                        let preferred_method =
+                            crate::session::provider::preferred_auth_method(provider_name).await;
+                        log::debug!(
+                            "Resolving API key for provider '{}' (preferred: {:?}, env_var: {:?})",
+                            provider_name,
+                            preferred_method.as_ref().ok().and_then(Option::as_ref),
+                            env_var_name
+                        );
+                        crate::session::provider::resolve_api_key_with_preference(
+                            provider_name,
+                            env_var_name.as_deref(),
+                            preferred_method,
+                            &mut use_oauth_resolver,
+                        )
+                        .await?
+                    };
+
+                    if let Some(key) = api_key {
+                        builder.set("api_key", key.into());
+                    } else {
+                        return Err(missing_credentials_error(
+                            provider_name,
+                            env_var_name.as_deref(),
+                        ));
+                    }
+                }
             }
+            ProviderConfigMode::CatalogListing => {
+                apply_initial_overrides(&mut builder, initial_config, provider_name);
 
-            // Only parse the models.dev cache when it can change the caps.
-            let model_info = ModelDefaults::wants_model_info(provider_name, builder.value())
-                .then(|| querymt_agent_services::model_info::get_model_info(provider_name, model))
-                .flatten();
-            // The configured effort picks the starting output cap (`high` and
-            // `max` start higher), so it is read from the merged config before
-            // schema pruning can drop it.
-            let effort = builder
-                .value()
-                .get("reasoning_effort")
-                .and_then(|value| serde_json::from_value(value.clone()).ok());
-            let defaults =
-                ModelDefaults::for_model(provider_name, factory.name(), model, model_info.as_ref())
-                    .with_reasoning_effort(effort);
-            // Resolve caps before applying defaults so an explicit `max_tokens`
-            // is recognised as its own ceiling.
-            output_caps = defaults.output_caps(builder.value());
-            defaults.apply_to(builder.value_mut(), session_id);
-
-            if let Some(http_factory) = factory.as_http() {
-                let env_var_name = http_factory.api_key_name();
-                let api_key = if let Some(key) = api_key_override {
-                    crate::session::provider::record_auth_source(
-                        crate::session::provider::AuthSource::Override,
-                    );
-                    Some(key.to_string())
-                } else if let Some(key) = api_key_from_config(builder.value()) {
-                    crate::session::provider::record_auth_source(
-                        crate::session::provider::AuthSource::Config,
-                    );
-                    log::debug!(
-                        "Using inline API key from config for provider '{}'",
-                        provider_name
-                    );
-                    Some(key)
-                } else {
+                if let Some(http_factory) = factory.as_http()
+                    && api_key_from_config(builder.value()).is_none()
+                {
                     let preferred_method =
                         crate::session::provider::preferred_auth_method(provider_name).await;
-                    log::debug!(
-                        "Resolving API key for provider '{}' (preferred: {:?}, env_var: {:?})",
-                        provider_name,
-                        preferred_method.as_ref().ok().and_then(Option::as_ref),
-                        env_var_name
-                    );
-                    crate::session::provider::resolve_api_key_with_preference(
+                    let env_var_name = http_factory.api_key_name();
+                    let api_key = crate::session::provider::resolve_api_key_with_preference(
                         provider_name,
                         env_var_name.as_deref(),
                         preferred_method,
                         &mut use_oauth_resolver,
                     )
-                    .await?
-                };
+                    .await?;
 
-                if let Some(key) = api_key {
-                    builder.set("api_key", key.into());
-                } else {
-                    return Err(missing_credentials_error(
-                        provider_name,
-                        env_var_name.as_deref(),
-                    ));
+                    if let Some(key) = api_key {
+                        builder.set("api_key", key.into());
+                    } else {
+                        return Err(missing_credentials_error(
+                            provider_name,
+                            env_var_name.as_deref(),
+                        ));
+                    }
+                }
+
+                if factory.as_http().is_none()
+                    && builder
+                        .value()
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .is_none()
+                {
+                    return Err(SessionError::InvalidOperation(format!(
+                        "No configured model was found for provider '{}'",
+                        provider_name
+                    )));
                 }
             }
         }
-        ProviderConfigMode::CatalogListing => {
-            apply_initial_overrides(&mut builder, initial_config, provider_name);
 
-            if let Some(http_factory) = factory.as_http()
-                && api_key_from_config(builder.value()).is_none()
-            {
-                let preferred_method =
-                    crate::session::provider::preferred_auth_method(provider_name).await;
-                let env_var_name = http_factory.api_key_name();
-                let api_key = crate::session::provider::resolve_api_key_with_preference(
-                    provider_name,
-                    env_var_name.as_deref(),
-                    preferred_method,
-                    &mut use_oauth_resolver,
-                )
-                .await?;
+        let SharedResolvedProviderConfig {
+            #[cfg(feature = "oauth")]
+            full_config,
+            pruned_config,
+            pruned_config_str,
+            pruned_keys,
+            ..
+        } = builder.prune_for_factory(factory.as_ref())?;
 
-                if let Some(key) = api_key {
-                    builder.set("api_key", key.into());
-                } else {
-                    return Err(missing_credentials_error(
-                        provider_name,
-                        env_var_name.as_deref(),
-                    ));
-                }
-            }
-
-            if factory.as_http().is_none()
-                && builder
-                    .value()
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .is_none()
-            {
-                return Err(SessionError::InvalidOperation(format!(
-                    "No configured model was found for provider '{}'",
-                    provider_name
-                )));
-            }
-        }
-    }
-
-    let SharedResolvedProviderConfig {
-        #[cfg(feature = "oauth")]
-        full_config,
-        pruned_config,
-        pruned_config_str,
-        pruned_keys,
-        ..
-    } = builder.prune_for_factory(factory.as_ref())?;
-
-    // Trust implementation identity, not a logical alias or a custom factory's name.
-    // Derive only scalar metadata while the final pruned Value is already available.
-    let generation_settings = binding
-        .implementation_id
-        .as_deref()
-        .and_then(|id| id.strip_prefix("oci://ghcr.io/querymt/"))
-        .filter(|id| {
-            id.strip_prefix(factory.name()).is_some_and(|suffix| {
-                suffix.starts_with(':') || suffix.starts_with('@') || suffix.is_empty()
+        // Trust implementation identity, not a logical alias or a custom factory's name.
+        // Derive only scalar metadata while the final pruned Value is already available.
+        let generation_settings = binding
+            .implementation_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("oci://ghcr.io/querymt/"))
+            .filter(|id| {
+                id.strip_prefix(factory.name()).is_some_and(|suffix| {
+                    suffix.starts_with(':') || suffix.starts_with('@') || suffix.is_empty()
+                })
             })
-        })
-        .map(|_| {
-            crate::agent::utils::genai::GenerationSettings::from_config(
-                factory.name(),
-                &pruned_config,
-            )
-        })
-        .unwrap_or_default();
+            .map(|_| {
+                crate::agent::utils::genai::GenerationSettings::from_config(
+                    factory.name(),
+                    &pruned_config,
+                )
+            })
+            .unwrap_or_default();
 
-    let reasoning_effort = pruned_config
-        .get("reasoning_effort")
-        .and_then(|value| serde_json::from_value(value.clone()).ok());
+        let reasoning_effort = pruned_config
+            .get("reasoning_effort")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
 
-    Ok(ResolvedProviderConfig {
-        #[cfg(feature = "oauth")]
-        builder_config: full_config,
-        pruned_config_str,
-        generation_settings,
-        output_caps,
-        reasoning_effort,
-        pruned_keys,
-        use_oauth_resolver,
-    })
+        Ok(ResolvedProviderConfig {
+            #[cfg(feature = "oauth")]
+            builder_config: full_config,
+            pruned_config_str,
+            generation_settings,
+            output_caps,
+            reasoning_effort,
+            pruned_keys,
+            use_oauth_resolver,
+        })
+    }
 }
 
 #[cfg(test)]

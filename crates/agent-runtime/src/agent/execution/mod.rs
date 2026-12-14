@@ -59,16 +59,6 @@ mod after_call;
 mod wave_plan;
 pub(crate) use stage::{resolve_model, resolve_model_once, stopping};
 
-/// Turn, wait and tool-call internals: `pub(crate)` in production, `pub` under
-/// `test-support` for the turn tests of `querymt-agent-delegation` (DEV-108).
-macro_rules! test_support_pub {
-    ($($item:tt)*) => {
-        #[cfg(any(test, feature = "test-support"))]
-        pub $($item)*
-        #[cfg(not(any(test, feature = "test-support")))]
-        pub(crate) $($item)*
-    };
-}
 test_support_pub! { mod tool_calls; }
 test_support_pub! { mod turn; }
 test_support_pub! { mod wait; }

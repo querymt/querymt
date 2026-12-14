@@ -1243,6 +1243,8 @@ pub(crate) mod select_tests {
 
     pub(crate) struct Fx {
         pub config: Arc<KernelContext>,
+        /// The runtime that installed the recipes extension on `config`.
+        pub runtime: querymt_agent_runtime::agent::AgentRuntime,
         pub actor: ActorRef<SessionActor>,
         pub session_id: String,
         pub fixture: Fixture,
@@ -1277,14 +1279,11 @@ pub(crate) mod select_tests {
             let fixture = fixture();
             crate::ext_recipes::RecipeState::of(&config.provider)
                 .set(fixture.service.clone(), &config.provider.plugin_registry());
-            // The selection port the recipes extension provides in a runtime, and the slot the
-            // provider asks it through.
-            let recipes = Arc::new(crate::ext_recipes::Recipes::new(
-                &config.provider,
-            ));
-            config.provider.set_model_selection(recipes.clone());
-            querymt_agent_runtime::extension::scripted_commands_tests::ScriptedCommands::install_model_selection(
-                &config, recipes,
+            // The selection port the recipes extension provides in a runtime: the runtime
+            // installs it on `config` (the turn ports and the provider's slot).
+            let recipes_runtime = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
+                config.clone(),
+                vec![crate::recipes_factory(false)],
             );
             let session = storage
                 .session_store()
@@ -1299,6 +1298,7 @@ pub(crate) mod select_tests {
             ));
             Self {
                 config,
+                runtime: recipes_runtime,
                 actor,
                 session_id: session.public_id,
                 fixture,
@@ -1312,7 +1312,7 @@ pub(crate) mod select_tests {
             binding: &'a querymt_agent_core::session_control::SessionModelBinding,
         ) -> Option<&'a str> {
             querymt_agent_runtime::extension::reported_model_id(
-                self.config.turn_ports.load().model_selection(),
+                self.runtime.ports().model_selection(),
                 binding,
             )
         }
@@ -1474,15 +1474,13 @@ pub(crate) mod select_tests {
         // Selecting the delegate's model on its own runtime binds what the parent binds.
         let answer = |runtime: &querymt_agent_runtime::agent::AgentRuntime| {
             let port = runtime.ports().model_selection().cloned().expect("a port");
-            let request = ModelSelectionRequest {
-                provider: "llama_cpp".into(),
-                model: "recipe:r".into(),
-                provider_node_id: None,
-                shortcut_applies: false,
-                is_local_node: true,
-                is_profile_model: false,
-                plugin_registry: runtime.config.provider.plugin_registry(),
-            };
+            let request = ModelSelectionRequest::new(
+                "llama_cpp",
+                "recipe:r",
+                None,
+                true,
+                runtime.config.provider.plugin_registry(),
+            );
             async move { port.select(&request).await }
         };
         let (SelectionAnswer::Bind(parent_binding), SelectionAnswer::Bind(member_binding)) =
@@ -1843,7 +1841,7 @@ pub(crate) mod select_tests {
                 model_id: model_id.clone(),
             });
         }
-        let options = serde_json::to_value(&projection.options).unwrap();
+        let options = serde_json::to_value(projection.options()).unwrap();
         assert!(
             options
                 .to_string()

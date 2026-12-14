@@ -110,63 +110,65 @@ fn reported_window_announcement(
     })
 }
 
-/// Announce the window the run's provider reports, before the run's first
-/// model request. Every such run announces it: the size can differ between
-/// loads, and a repeat of the same size changes nothing downstream.
-pub(crate) async fn announce_reported_window(
-    config: &KernelContext,
-    session_id: &str,
-    session_handle: &crate::session::provider::SessionHandle,
-    profile: &crate::middleware::ModelProfile,
-) {
-    let Some(llm_config) = session_handle.llm_config() else {
-        return;
-    };
-    let node = session_handle.provider_node_id();
-    if profile.capabilities.context_window.is_none() {
-        return;
-    }
-    // The run is pinned to the binding it started with, but a model switch
-    // can commit (and announce the new model) while the model loads. Clients
-    // read `provider_changed` as the selection, so a superseded binding is
-    // not announced.
-    let state = match config
-        .provider
-        .history_store()
-        .get_session_control(session_id)
-        .await
-    {
-        Ok(Some(state))
-            if state.effective_model.llm_config_id != llm_config.id
-                || state.effective_model.provider_node_id.as_deref() != node =>
+test_support_pub! {
+    /// Announce the window the run's provider reports, before the run's first
+    /// model request. Every such run announces it: the size can differ between
+    /// loads, and a repeat of the same size changes nothing downstream.
+    async fn announce_reported_window(
+        config: &KernelContext,
+        session_id: &str,
+        session_handle: &crate::session::provider::SessionHandle,
+        profile: &crate::middleware::ModelProfile,
+    ) {
+        let Some(llm_config) = session_handle.llm_config() else {
+            return;
+        };
+        let node = session_handle.provider_node_id();
+        if profile.capabilities.context_window.is_none() {
+            return;
+        }
+        // The run is pinned to the binding it started with, but a model switch
+        // can commit (and announce the new model) while the model loads. Clients
+        // read `provider_changed` as the selection, so a superseded binding is
+        // not announced.
+        let state = match config
+            .provider
+            .history_store()
+            .get_session_control(session_id)
+            .await
         {
-            debug!(
-                "Session {session_id}: model switched while the run resolved its model; \
-                 not announcing its context window"
-            );
+            Ok(Some(state))
+                if state.effective_model.llm_config_id != llm_config.id
+                    || state.effective_model.provider_node_id.as_deref() != node =>
+            {
+                debug!(
+                    "Session {session_id}: model switched while the run resolved its model; \
+                     not announcing its context window"
+                );
+                return;
+            }
+            Ok(state) => state,
+            Err(error) => {
+                // Without the control state the binding cannot be confirmed as
+                // current. Every run announces its window, so the next run repairs
+                // a skipped announcement.
+                warn!(
+                    "Session {session_id}: could not read the session control state before \
+                     announcing the context window; not announcing it: {error}"
+                );
+                return;
+            }
+        };
+        // The binding is the run's own (checked above): a recipe keeps its reported id.
+        let ports = config.turn_ports.load();
+        let model_id = state.as_ref().and_then(|state| {
+            crate::extension::reported_model_id(ports.model_selection(), &state.effective_model)
+        });
+        let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
             return;
-        }
-        Ok(state) => state,
-        Err(error) => {
-            // Without the control state the binding cannot be confirmed as
-            // current. Every run announces its window, so the next run repairs
-            // a skipped announcement.
-            warn!(
-                "Session {session_id}: could not read the session control state before \
-                 announcing the context window; not announcing it: {error}"
-            );
-            return;
-        }
-    };
-    // The binding is the run's own (checked above): a recipe keeps its reported id.
-    let ports = config.turn_ports.load();
-    let model_id = state.as_ref().and_then(|state| {
-        crate::extension::reported_model_id(ports.model_selection(), &state.effective_model)
-    });
-    let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
-        return;
-    };
-    config.emit_event(session_id, event);
+        };
+        config.emit_event(session_id, event);
+    }
 }
 
 fn summarize_intent_candidate(input: &str) -> Option<String> {

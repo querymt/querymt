@@ -9,6 +9,38 @@
 //! crates (design D1); the SQLite implementation is a dev-dependency used by
 //! tests and by the `test-support` feature.
 
+/// An item that is `pub(crate)` in production and `pub` under `test-support`, for the
+/// tests of the packages that use the runtime (DEV-108, DEV-139). The first arms take the
+/// attributes of a struct, enum or function; the last takes a module or an import.
+macro_rules! test_support_pub {
+    ($(#[$m:meta])* struct $($item:tt)*) => {
+        test_support_pub!(@both $(#[$m])* [struct $($item)*]);
+    };
+    ($(#[$m:meta])* enum $($item:tt)*) => {
+        test_support_pub!(@both $(#[$m])* [enum $($item)*]);
+    };
+    ($(#[$m:meta])* fn $($item:tt)*) => {
+        test_support_pub!(@both $(#[$m])* [fn $($item)*]);
+    };
+    ($(#[$m:meta])* async fn $($item:tt)*) => {
+        test_support_pub!(@both $(#[$m])* [async fn $($item)*]);
+    };
+    (@both $(#[$m:meta])* [$($item:tt)*]) => {
+        $(#[$m])*
+        #[cfg(any(test, feature = "test-support"))]
+        pub $($item)*
+        $(#[$m])*
+        #[cfg(not(any(test, feature = "test-support")))]
+        pub(crate) $($item)*
+    };
+    ($($item:tt)*) => {
+        #[cfg(any(test, feature = "test-support"))]
+        pub $($item)*
+        #[cfg(not(any(test, feature = "test-support")))]
+        pub(crate) $($item)*
+    };
+}
+
 pub mod acp;
 pub mod agent;
 pub mod api;

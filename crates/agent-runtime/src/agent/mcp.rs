@@ -180,26 +180,29 @@ impl SharedOAuthServers {
     }
 }
 
-/// Connect-time context shared by every server of a session.
-///
-/// Carries the OAuth servers declared in the **agent configuration**, and
-/// those the agent's other profiles declare ([`SharedOAuthServers`]). OAuth
-/// is only ever applied to a session server that matches one of them, so a
-/// client-supplied server cannot borrow stored credentials for another URL or
-/// bring its own OAuth settings.
-#[derive(Clone)]
-pub(crate) struct McpConnectContext {
-    oauth_servers: Vec<ConfiguredOAuthServer>,
-    /// OAuth servers of the agent's other profiles that agree with each
-    /// other and that the configuration does not declare with OAuth itself.
-    shared_oauth_servers: Vec<ConfiguredOAuthServer>,
-    /// Where OAuth credentials are read from (the system keyring by default).
-    secret_backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,
-    /// Approval lists, checked against discovered tools to flag typos.
-    permissions: crate::config::Permissions,
-    /// Names of the servers the ACP client supplied. Their connection
-    /// failures are skipped and reported, and they have a time limit.
-    client_servers: std::collections::HashSet<String>,
+test_support_pub! {
+    /// Connect-time context shared by every server of a session.
+    ///
+    /// Carries the OAuth servers declared in the **agent configuration**, and
+    /// those the agent's other profiles declare ([`SharedOAuthServers`]). OAuth
+    /// is only ever applied to a session server that matches one of them, so a
+    /// client-supplied server cannot borrow stored credentials for another URL or
+    /// bring its own OAuth settings. Public under `test-support`, for the tests of
+    /// `querymt-agent-providers` (caller: `auth/service/mcp.rs`).
+    #[derive(Clone)]
+    struct McpConnectContext {
+        oauth_servers: Vec<ConfiguredOAuthServer>,
+        /// OAuth servers of the agent's other profiles that agree with each
+        /// other and that the configuration does not declare with OAuth itself.
+        shared_oauth_servers: Vec<ConfiguredOAuthServer>,
+        /// Where OAuth credentials are read from (the system keyring by default).
+        secret_backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,
+        /// Approval lists, checked against discovered tools to flag typos.
+        permissions: crate::config::Permissions,
+        /// Names of the servers the ACP client supplied. Their connection
+        /// failures are skipped and reported, and they have a time limit.
+        client_servers: std::collections::HashSet<String>,
+    }
 }
 
 impl Default for McpConnectContext {
@@ -265,15 +268,18 @@ impl McpConnectContext {
         self.secret_backend.clone()
     }
 
-    /// Collect the OAuth HTTP servers from the agent configuration.
-    pub(crate) fn from_config(servers: &[McpServerConfig]) -> Self {
-        let oauth_servers = servers
-            .iter()
-            .filter_map(ConfiguredOAuthServer::of)
-            .collect();
-        Self {
-            oauth_servers,
-            ..Self::default()
+    test_support_pub! {
+        /// Collect the OAuth HTTP servers from the agent configuration. Public under
+        /// `test-support` (caller: `querymt-agent-providers` tests).
+        fn from_config(servers: &[McpServerConfig]) -> Self {
+            let oauth_servers = servers
+                .iter()
+                .filter_map(ConfiguredOAuthServer::of)
+                .collect();
+            Self {
+                oauth_servers,
+                ..Self::default()
+            }
         }
     }
 

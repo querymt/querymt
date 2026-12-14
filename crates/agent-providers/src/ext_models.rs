@@ -438,7 +438,7 @@ mod tests {
     /// an empty catalog, so only the enumeration finds `fixture/listed`.
     #[tokio::test]
     async fn models_or_refresh_enumerates_the_local_models_when_the_inventory_is_empty() {
-        use crate::extension::LocalModels;
+        use querymt_agent_runtime::extension::LocalModels;
         use crate::model_inventory::{ModelInventory, catalog_fixture::CatalogFixture};
 
         let (empty, empty_catalog, _empty_dir) = CatalogFixture::config().await;

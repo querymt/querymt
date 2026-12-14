@@ -16,6 +16,14 @@ pub struct SessionConfigProjection {
 }
 
 impl SessionConfigProjection {
+    /// The options as last set (`test-support` only; caller: the tests of
+    /// `querymt-agent-providers`).
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn options(&self) -> &[SessionConfigOption] {
+        &self.options
+    }
+
     fn merge(&mut self, options: impl IntoIterator<Item = SessionConfigOption>) {
         for option in options {
             if let Some(current) = self
