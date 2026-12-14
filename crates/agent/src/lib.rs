@@ -73,6 +73,9 @@ pub fn extensions() -> (
     // `querymt/worktree/*` methods, `/worktree` as a prompt, and the
     // workspace service a member shares (design D14 contribution order).
     let mut factories = vec![querymt_agent_worktree::WorktreeExtension::factory()];
+    // Auth, models and recipes (design D14 contribution order: after the
+    // worktree, before the mesh, which reads the local models port).
+    factories.extend(querymt_agent_runtime::agent::handle::ext_providers::extensions());
     factories.extend(mesh_extensions());
     // What the skills give a member (its catalog), for every root with a roster.
     factories.push(querymt_agent_skills::extension::member_factory());

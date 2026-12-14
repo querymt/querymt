@@ -168,27 +168,9 @@ pub struct Recipes {
     /// slot holds this extension, so a strong reference would keep both alive after the
     /// runtime is dropped (with the provider's cached model).
     provider: std::sync::Weak<crate::session::provider::SessionProvider>,
-    /// Whether the runtime derives members, and so gives them its recipe service.
-    derives_members: std::sync::atomic::AtomicBool,
-}
-
-/// What a member gets of its parent's recipes: the parent's recipe service.
-struct RecipesMember {
-    parent: Arc<RecipeState>,
-}
-
-impl crate::extension::MemberInstaller for RecipesMember {
-    fn install_member(
-        &self,
-        _member: &crate::config::MemberBuildSpec,
-        builder: &mut crate::extension::MemberBuilder,
-    ) -> Result<(), InstallError> {
-        if let Some(service) = self.parent.service() {
-            let provider = Arc::clone(builder.config_mut().provider());
-            RecipeState::of(&provider).set(service, &provider.plugin_registry());
-        }
-        Ok(())
-    }
+    /// Whether the extension registers the installer that gives the members of
+    /// its runtime the providers package (a member derives none).
+    gives_members: bool,
 }
 
 impl Recipes {
@@ -209,15 +191,15 @@ impl Recipes {
             downloads: Arc::default(),
             state,
             provider: Arc::downgrade(provider),
-            derives_members: std::sync::atomic::AtomicBool::new(false),
+            gives_members: false,
         }
     }
 
-    /// Whether the runtime derives members; if so, the extension registers the installer that
-    /// gives a member the runtime's recipe service.
-    pub(crate) fn derive_members(&self, derives: bool) {
-        self.derives_members
-            .store(derives, std::sync::atomic::Ordering::Relaxed);
+    /// The extension of a runtime that derives members: it registers the installer that
+    /// gives a member the runtime's recipe service and the providers extensions.
+    pub(crate) fn giving_members(mut self) -> Self {
+        self.gives_members = true;
+        self
     }
 
     fn service(&self) -> Option<Arc<RecipeService>> {
@@ -337,6 +319,12 @@ recipe_method!(
     IdParams
 );
 
+/// The model inventory of the runtime: the models extension is installed with this one.
+fn inventory_of(h: &AgentRuntime) -> crate::model_inventory::ModelInventory {
+    crate::model_inventory::ModelInventory::of(h)
+        .expect("the models extension is installed with the recipes extension")
+}
+
 fn recipe_service(h: &AgentRuntime) -> Result<Arc<RecipeService>, Error> {
     recipe_service_of(&h.config.provider).ok_or_else(|| {
         rejected(
@@ -351,7 +339,7 @@ fn download_context(h: &AgentRuntime, service: Arc<RecipeService>) -> DownloadCo
         service,
         plugins: h.config.provider.plugin_registry(),
         notifier: h.client_notifier(),
-        inventory: h.model_inventory().clone(),
+        inventory: inventory_of(h),
     }
 }
 
@@ -490,7 +478,7 @@ async fn serve_add(ext: &Recipes, cx: CallCx<'_>, params: AddParams) -> Result<V
         }
     }
     service.reload();
-    h.model_inventory().invalidate_local().await;
+    inventory_of(h).invalidate_local().await;
     let (targets, problem) = recipe_targets(h, &service, &recipe);
     let mut out = json!({
         "id": recipe.id,
@@ -517,7 +505,7 @@ async fn serve_trust_provider(
         .await
     {
         TrustOutcome::Trusted(trust) => {
-            h.model_inventory().invalidate_local().await;
+            inventory_of(h).invalidate_local().await;
             reply_value(&json!({"artifact": params.artifact, "trust": trust.as_str()}))
         }
         TrustOutcome::NeedsConfirmation(confirmation) => Err(rejected(
@@ -579,7 +567,7 @@ async fn serve_remove(ext: &Recipes, cx: CallCx<'_>, params: IdParams) -> Result
         ));
     }
     service.reload();
-    h.model_inventory().invalidate_local().await;
+    inventory_of(h).invalidate_local().await;
     reply_value(&json!({"id": params.id}))
 }
 
@@ -639,13 +627,11 @@ impl Extension for Recipes {
             }
             provider.set_model_selection(self.clone());
         }
-        if self
-            .derives_members
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            b.ports().member_installer(Arc::new(RecipesMember {
-                parent: Arc::clone(&self.state),
-            }));
+        if self.gives_members {
+            b.ports()
+                .member_installer(Arc::new(super::ext_providers::ProvidersMember {
+                    parent: Arc::clone(&self.state),
+                }));
         }
         b.method::<RecipesPreview, _, _>(&self, serve_preview)
             .when(always);
@@ -688,7 +674,10 @@ mod tests {
     }
 
     async fn rig(with_provider: bool) -> Rig {
-        let agent = TestAgent::new().await;
+        let agent = TestAgent::new()
+            .await
+            .with_extensions(crate::agent::handle::ext_providers::extensions());
+        agent.handle.start_extensions().await.unwrap();
         if with_provider {
             agent
                 .config

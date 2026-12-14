@@ -10,6 +10,7 @@ pub mod ext_methods;
 pub(crate) mod ext_models;
 pub(crate) mod ext_plugins;
 pub(crate) mod ext_profiles;
+pub mod ext_providers;
 pub(crate) mod ext_recipes;
 pub mod ext_session_history;
 pub use ext_session_history::HistorySource;

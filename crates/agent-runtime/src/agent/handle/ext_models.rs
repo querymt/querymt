@@ -9,7 +9,10 @@ use super::ext_methods::always;
 use super::ext_recipes::recipe_service_of;
 use super::utils::reply_value;
 use super::*;
-use crate::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
+use crate::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionError, ExtensionId, InstallError, Method,
+    WeakAgentRuntime,
+};
 
 /// The models extension. Owns the model inventory: snapshot-based reads and
 /// background refresh.
@@ -23,26 +26,24 @@ impl Models {
     pub(crate) fn new(inventory: crate::model_inventory::ModelInventory) -> Self {
         Self { inventory }
     }
-
-    /// The model inventory.
-    pub fn inventory(&self) -> &crate::model_inventory::ModelInventory {
-        &self.inventory
-    }
 }
 
 /// The models extension's answer to the [`LocalModels`] port: the inventory
 /// and the account service of the node.
 pub struct LocalModelsPort {
+    config: Arc<crate::agent::agent_config::KernelContext>,
     inventory: crate::model_inventory::ModelInventory,
     accounts: crate::auth::service::OAuthService,
 }
 
 impl LocalModelsPort {
     pub fn new(
+        config: Arc<crate::agent::agent_config::KernelContext>,
         inventory: crate::model_inventory::ModelInventory,
         accounts: crate::auth::service::OAuthService,
     ) -> Self {
         Self {
+            config,
             inventory,
             accounts,
         }
@@ -53,6 +54,14 @@ impl LocalModelsPort {
 impl crate::extension::LocalModels for LocalModelsPort {
     fn local_snapshot_entries_blocking(&self) -> Vec<crate::model_registry::ModelEntry> {
         self.inventory.local_snapshot_entries_blocking()
+    }
+
+    async fn models_or_refresh(&self) -> Vec<crate::model_registry::ModelEntry> {
+        let models = self.inventory.models_or_refresh().await;
+        if models.is_empty() {
+            return crate::model_registry::enumerate_local_models(&self.config).await;
+        }
+        models
     }
 
     async fn ensure_local_refresh(&self) {
@@ -255,9 +264,101 @@ async fn serve_model_info(
     reply_value(&serde_json::json!({ "models": info_map }))
 }
 
+/// Announces every completed model catalog refresh to all clients as
+/// `querymt/models/changed`.
+///
+/// One announcer runs per runtime, whatever the transport: WebSocket
+/// connections forward the agent's extension broadcast, the stdio client
+/// gets it through the bridge (`notify_all_clients`). Updates that queued up
+/// while a notification was being sent are coalesced into one, and a lag is
+/// announced too, since the catalog changed in any case. Returns when the
+/// inventory or the runtime is dropped.
+async fn announce_model_catalog_updates(
+    mut updates: tokio::sync::broadcast::Receiver<u64>,
+    runtime: WeakAgentRuntime,
+) {
+    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+
+    let params = crate::control::notifications::ModelsChangedNotification {
+        reason: crate::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED.to_string(),
+    };
+    let announce = |runtime: WeakAgentRuntime| {
+        let params = &params;
+        async move {
+            let Some(runtime) = runtime.upgrade() else {
+                return false;
+            };
+            runtime
+                .notify_all_clients(
+                    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MODELS_CHANGED,
+                    params,
+                )
+                .await;
+            true
+        }
+    };
+    loop {
+        match updates.recv().await {
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => break,
+        }
+        // Clients re-read the whole catalog: one notification per burst.
+        loop {
+            match updates.try_recv() {
+                Ok(_) | Err(TryRecvError::Lagged(_)) => continue,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Closed) => {
+                    announce(runtime.clone()).await;
+                    return;
+                }
+            }
+        }
+        if !announce(runtime.clone()).await {
+            return;
+        }
+    }
+}
+
+/// What the models extension does when its runtime starts (a derived member,
+/// which is not started, does it once built): the inventory lists the models
+/// of the model sources after the local ones, in list order (design D2, D6:
+/// the list port is the one way a source is registered), and every client
+/// hears when the catalog was rebuilt (credential change, plugin update, mesh
+/// change).
+pub(super) fn start_models(
+    inventory: &crate::model_inventory::ModelInventory,
+    runtime: &Arc<AgentRuntime>,
+) {
+    for source in runtime.ports().model_sources() {
+        inventory.add_source(source.clone());
+    }
+    // A member built outside a Tokio runtime (some tests) has no announcer.
+    if let Ok(tokio) = tokio::runtime::Handle::try_current() {
+        tokio.spawn(announce_model_catalog_updates(
+            inventory.subscribe_updates(),
+            Arc::downgrade(runtime),
+        ));
+    }
+}
+
+#[async_trait::async_trait]
 impl Extension for Models {
     fn id(&self) -> ExtensionId {
         Self::ID
+    }
+
+    /// See [`start_models`]; it runs once per runtime.
+    async fn start(&self, runtime: &WeakAgentRuntime) -> Result<(), ExtensionError> {
+        let Some(runtime) = runtime.upgrade() else {
+            return Ok(());
+        };
+        if let Some(state) = runtime
+            .runtime_state()
+            .get::<super::ext_providers::ProvidersState>()
+        {
+            state.start_models(&runtime);
+        }
+        Ok(())
     }
 
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
@@ -270,5 +371,54 @@ impl Extension for Models {
         let _ = b.notification::<super::ext_methods::ModelsChanged>();
         b.report(|parts, _| parts.features.models = true);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::acp::client_bridge::{ClientBridgeMessage, ClientBridgeSender};
+    use crate::test_utils::TestAgent;
+    use tokio::sync::broadcast::error::TryRecvError;
+
+    /// A completed model catalog refresh reaches the stdio client (bridge)
+    /// and the WebSocket connections (broadcast) once each.
+    #[tokio::test]
+    async fn model_catalog_refresh_is_announced_to_every_transport_once() {
+        let fixture = TestAgent::new()
+            .await
+            .with_extensions(super::super::ext_providers::extensions());
+        fixture.handle.start_extensions().await.unwrap();
+        let mut broadcast = fixture.handle.subscribe_ext_notifications();
+        let (tx, mut bridge) = tokio::sync::mpsc::channel(8);
+        fixture.handle.set_bridge(ClientBridgeSender::new(tx)).await;
+
+        crate::model_inventory::ModelInventory::of(&fixture.handle)
+            .unwrap()
+            .refresh_snapshot(true)
+            .await;
+
+        let timeout = std::time::Duration::from_secs(5);
+        let global = tokio::time::timeout(timeout, broadcast.recv())
+            .await
+            .expect("broadcast announcement")
+            .expect("broadcast open");
+        assert_eq!(
+            global.method.as_ref(),
+            crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+        );
+        assert_eq!(global.params.get(), r#"{"reason":"refresh_completed"}"#);
+        match tokio::time::timeout(timeout, bridge.recv())
+            .await
+            .expect("bridge announcement")
+            .expect("bridge open")
+        {
+            ClientBridgeMessage::ExtNotification(notification) => assert_eq!(
+                notification.method.as_ref(),
+                crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+            ),
+            other => panic!("expected an extension notification, got {other:?}"),
+        }
+        assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));
+        assert!(bridge.try_recv().is_err(), "the bridge got it once");
     }
 }

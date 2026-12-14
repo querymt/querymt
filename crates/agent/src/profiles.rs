@@ -1146,7 +1146,10 @@ where
         let _read = self.mcp_read.lock().await;
         let mut out = self.catalog_mcp_declarations().await;
         for runtime in self.materialized_runtimes().await {
-            let source = crate::mcp_auth::profile_source(runtime.profile_id(), Some("running"));
+            let source = querymt_agent_runtime::auth::mcp_labels::profile_source(
+                runtime.profile_id(),
+                Some("running"),
+            );
             out.extend(
                 runtime
                     .agent()
@@ -1253,7 +1256,7 @@ where
         profile_id: &str,
         config: &Config,
     ) -> Vec<(String, crate::config::McpServerConfig)> {
-        let source = crate::mcp_auth::profile_source(profile_id, None);
+        let source = querymt_agent_runtime::auth::mcp_labels::profile_source(profile_id, None);
         let mut out: Vec<_> = config
             .mcp_servers()
             .map(|server| (source.clone(), server.clone()))
@@ -1264,7 +1267,10 @@ where
         }
         match crate::dotagents::resolve_for_builder(None, Some(options), None) {
             Ok(Some(manifest)) => {
-                let dotagents_source = crate::mcp_auth::profile_source(profile_id, Some(".agents"));
+                let dotagents_source = querymt_agent_runtime::auth::mcp_labels::profile_source(
+                    profile_id,
+                    Some(".agents"),
+                );
                 out.extend(
                     crate::dotagents::DotagentsMcpPlan::from_manifest(&manifest)
                         .servers

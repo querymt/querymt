@@ -75,6 +75,7 @@ KERNEL_INCLUDE = [
         for name in "middleware_driver driver factory state assembly error flow mod".split()
     ],
     "lib.rs",
+    "mcp_auth.rs",
     "elicitation.rs",
     "error.rs",
     "send_agent.rs",
@@ -120,12 +121,12 @@ DESTINATIONS = [
         (pattern, "querymt-agent-providers", "8.7")
         for pattern in (
             "auth/",
-            "mcp_auth.rs",
             "model_inventory.rs",
             "model_registry.rs",
             "agent/handle/ext_auth.rs",
             "agent/handle/ext_models.rs",
             "agent/handle/ext_recipes.rs",
+            "agent/handle/ext_providers.rs",
             "agent/recipe_downloads.rs",
             "session/recipes.rs",
             "session/recipes/",
@@ -148,6 +149,7 @@ DESTINATIONS = [
     # querymt-agent-testkit (task 9.5, deferred by deviations.md DEV-60); the
     # two capability fixtures are `test-support` code (DEV-125 point 4)
     ("test_utils/", "querymt-agent-testkit", "9.5"),
+    ("mcp_auth/test_support.rs", "querymt-agent-testkit", "9.5"),
     ("control/capabilities_fixtures.rs", "querymt-agent-testkit", "9.5"),
     ("control/capabilities_ownership.rs", "querymt-agent-testkit", "9.5"),
     # querymt-agent, the composition root (task 9.6)

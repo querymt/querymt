@@ -203,7 +203,7 @@ impl AgentRuntime {
         #[derive(serde::Deserialize)]
         struct QuerymtMeta {
             #[serde(rename = "modelEntry")]
-            model_entry: crate::model_registry::ModelEntry,
+            model_entry: querymt_agent_protocol_types::models::ModelEntry,
         }
 
         #[derive(serde::Deserialize)]

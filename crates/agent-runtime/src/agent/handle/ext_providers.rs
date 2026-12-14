@@ -1,0 +1,253 @@
+//! The composition of the providers package (task 8.7, deviations.md
+//! DEV-131 point 7): the auth, models and recipes extensions the composition
+//! root lists for a root runtime, and the installer that gives a derived member
+//! the same three.
+//!
+//! The two services the extensions share (the model inventory and the OAuth
+//! service) are built once per runtime, from the runtime's configuration, and
+//! kept in the runtime's state map, where [`ModelInventory::of`] finds the
+//! inventory of a runtime.
+
+use super::ext_auth::Auth;
+use super::ext_models::{LocalModelsPort, Models};
+use super::ext_recipes::{RecipeState, Recipes};
+use crate::auth::service::OAuthService;
+use crate::extension::{
+    ExtensionEnv, ExtensionFactory, InstallError, LocalModels, MemberBuilder, MemberInstaller,
+};
+use crate::model_inventory::ModelInventory;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// What the auth and models extensions of one runtime share.
+pub(crate) struct ProvidersState {
+    pub(crate) inventory: ModelInventory,
+    pub(crate) oauth: OAuthService,
+    /// Whether the models part started (see [`Self::start_models`]).
+    models_started: AtomicBool,
+}
+
+impl ProvidersState {
+    /// Gives the inventory the runtime's model sources and starts the
+    /// announcer of catalog changes, once: when the runtime starts its
+    /// extensions, or when a derived member (never started) is built.
+    pub(crate) fn start_models(&self, runtime: &Arc<crate::agent::AgentRuntime>) {
+        if !self.models_started.swap(true, Ordering::AcqRel) {
+            super::ext_models::start_models(&self.inventory, runtime);
+        }
+    }
+
+    /// The state of the runtime `env` belongs to, made on first use.
+    pub(crate) fn of(env: &ExtensionEnv) -> Arc<Self> {
+        // Read before `get_or_init`: its closure must not call back into the map.
+        #[cfg(feature = "oauth")]
+        let profiles = env.state.get::<crate::agent::handle::ProfileRuntimeSlot>();
+        env.state.get_or_init(|| {
+            let inventory = ModelInventory::new(env.config.clone());
+            let oauth = OAuthService::new(
+                env.config.clone(),
+                inventory.clone(),
+                Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+                Arc::new(tokio::sync::Mutex::new(None)),
+            );
+            // MCP logins also cover the servers of profiles installed later.
+            #[cfg(feature = "oauth")]
+            let oauth = match &profiles {
+                Some(profiles) => oauth.with_profile_slot((**profiles).clone()),
+                None => oauth,
+            };
+            Self {
+                inventory,
+                oauth,
+                models_started: AtomicBool::new(false),
+            }
+        })
+    }
+}
+
+impl ModelInventory {
+    /// The model inventory of `runtime`, when the models extension is
+    /// installed in it.
+    #[must_use]
+    pub fn of(runtime: &crate::agent::AgentRuntime) -> Option<ModelInventory> {
+        runtime
+            .runtime_state()
+            .get::<ProvidersState>()
+            .map(|state| state.inventory.clone())
+    }
+}
+
+fn auth_factory() -> ExtensionFactory {
+    Box::new(|env| Arc::new(Auth::new(ProvidersState::of(env).oauth.clone())))
+}
+
+fn models_factory() -> ExtensionFactory {
+    Box::new(|env| {
+        let state = ProvidersState::of(env);
+        // What the kernel's `AgentRuntime::local_models` hands the mesh.
+        env.state.get_or_init::<Arc<dyn LocalModels>>(|| {
+            Arc::new(LocalModelsPort::new(
+                env.config.clone(),
+                state.inventory.clone(),
+                state.oauth.clone(),
+            ))
+        });
+        Arc::new(Models::new(state.inventory.clone()))
+    })
+}
+
+fn recipes_factory(gives_members: bool) -> ExtensionFactory {
+    Box::new(move |env| {
+        let recipes = Recipes::new(&env.config.provider);
+        Arc::new(if gives_members {
+            recipes.giving_members()
+        } else {
+            recipes
+        })
+    })
+}
+
+/// The extensions of a root runtime, in the order the in-place composition
+/// listed them: auth, models, recipes. The recipes extension registers the
+/// installer that gives the members the root derives the same three.
+#[must_use]
+pub fn extensions() -> Vec<ExtensionFactory> {
+    vec![auth_factory(), models_factory(), recipes_factory(true)]
+}
+
+/// What a member gets of the providers package: the three extensions, and the
+/// parent's recipe service.
+pub(crate) struct ProvidersMember {
+    pub(crate) parent: Arc<RecipeState>,
+}
+
+impl MemberInstaller for ProvidersMember {
+    fn install_member(
+        &self,
+        _member: &crate::config::MemberBuildSpec,
+        builder: &mut MemberBuilder,
+    ) -> Result<(), InstallError> {
+        if let Some(service) = self.parent.service() {
+            let provider = Arc::clone(builder.config_mut().provider());
+            RecipeState::of(&provider).set(service, &provider.plugin_registry());
+        }
+        builder.extension(auth_factory());
+        builder.extension(models_factory());
+        builder.extension(recipes_factory(false));
+        // A member is not started: its inventory gets its sources (the
+        // mesh's) and its announcer once it is built, as the kernel gave
+        // them at construction before the cut.
+        builder.after_build(|member| {
+            if let Some(state) = member.runtime_state().get::<ProvidersState>() {
+                state.start_models(member);
+            }
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension::{
+        AgentRuntimeBuilder, Extension, ExtensionId, ModelSource, RefreshBudget, SourceRefresh,
+        SourcedModel,
+    };
+
+    /// A model source that lists one model.
+    struct OneModel;
+
+    #[async_trait::async_trait]
+    impl ModelSource for OneModel {
+        fn epoch(&self) -> u64 {
+            0
+        }
+        fn withdrawals(&self) -> u64 {
+            0
+        }
+        fn force_refresh(&self) {}
+        async fn refresh(&self, _: RefreshBudget) -> Option<SourceRefresh> {
+            Some(SourceRefresh::of(
+                0,
+                vec![SourcedModel::local("example", "model-1")],
+            ))
+        }
+    }
+
+    /// An extension that registers [`OneModel`] and, in the root, gives a
+    /// member the same (as the mesh does).
+    struct Sourced {
+        gives_members: bool,
+    }
+
+    struct SourcedMember;
+
+    impl MemberInstaller for SourcedMember {
+        fn install_member(
+            &self,
+            _member: &crate::config::MemberBuildSpec,
+            builder: &mut MemberBuilder,
+        ) -> Result<(), InstallError> {
+            builder.extension(Box::new(|_| {
+                Arc::new(Sourced {
+                    gives_members: false,
+                })
+            }));
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Extension for Sourced {
+        fn id(&self) -> ExtensionId {
+            ExtensionId::new("sourced")
+        }
+        fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+            b.ports().model_source(Arc::new(OneModel));
+            if self.gives_members {
+                b.ports().member_installer(Arc::new(SourcedMember));
+            }
+            Ok(())
+        }
+    }
+
+    /// A derived member is not started, and its inventory still lists the
+    /// models of its sources, as every runtime's did when the kernel gave
+    /// the inventory its sources at construction.
+    #[tokio::test]
+    async fn a_derived_member_lists_the_models_of_its_sources() {
+        use crate::agent::derive_member::{MemberBase, derive_member};
+
+        let mut extensions = extensions();
+        extensions.push(Box::new(|_| {
+            Arc::new(Sourced {
+                gives_members: true,
+            })
+        }));
+        let agent = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(extensions);
+        let base = MemberBase {
+            plugin_registry: agent.config.provider.plugin_registry(),
+            storage: Arc::new(
+                crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                    .await
+                    .unwrap(),
+            ),
+            event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
+            snapshot_policy: crate::agent::core::SnapshotPolicy::None,
+        };
+        let mut spec = crate::config::MemberBuildSpec::new("coder".try_into().unwrap());
+        spec.llm_config = Some(querymt::LLMParams::new().provider("mock").model("mock"));
+        let member = derive_member(&spec, &base, agent.handle.ports().member_installers()).unwrap();
+
+        let (_, models, _) = ModelInventory::of(&member)
+            .expect("the member has the models extension")
+            .refresh_snapshot(true)
+            .await;
+        assert!(
+            models.iter().any(|entry| entry.id == "example/model-1"),
+            "{models:?}"
+        );
+    }
+}

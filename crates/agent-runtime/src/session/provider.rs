@@ -743,7 +743,7 @@ impl SessionProvider {
                 .unwrap_or("")
                 .to_string();
 
-            let resolver = std::sync::Arc::new(crate::auth::OAuthKeyResolver::new(
+            let resolver = std::sync::Arc::new(super::oauth_key_resolver::OAuthKeyResolver::new(
                 provider_name,
                 &initial_key,
             ));
@@ -1637,7 +1637,7 @@ pub(crate) async fn resolve_api_key_with_preference(
             AuthMethod::OAuth => {
                 #[cfg(feature = "oauth")]
                 {
-                    use crate::auth::get_or_refresh_token;
+                    use querymt_utils::oauth::get_or_refresh_token;
                     match get_or_refresh_token(provider_name).await {
                         Ok(token) => {
                             log::debug!("Using OAuth token for provider: {}", provider_name);

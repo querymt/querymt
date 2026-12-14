@@ -1443,10 +1443,9 @@ pub(crate) mod select_tests {
             "r",
             "[config]\nn_ctx = 131072\nkv_cache_type_k = \"q8_0\"\n",
         );
-        let parent = crate::agent::AgentRuntime::from_config_with(
-            f.config.clone(),
-            vec![Box::new(|_| Arc::new(MembersMarker))],
-        );
+        let mut extensions = crate::agent::handle::ext_providers::extensions();
+        extensions.push(Box::new(|_| Arc::new(MembersMarker)));
+        let parent = crate::agent::AgentRuntime::from_config_with(f.config.clone(), extensions);
         let storage = Arc::new(
             crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
                 .await
@@ -1905,5 +1904,28 @@ mod cached_tests {
         let state = f.bound().await.effective_model;
         assert_eq!(state.model_id, format!("llama_cpp/{profile_model}"));
         assert_eq!(f.stored().await.custom.unwrap()["n_ctx"], json!(32_768));
+    }
+}
+
+/// The two selector assertions of the kernel's
+/// `model_id_with_build_type_round_trips` (`agent/session_actor.rs`), which moved with
+/// `parse_model_selector` (deviations.md DEV-131 point 6). The model ids are what
+/// `parse_transport_model_id` gives for `fubar/recipe:x@v` and
+/// `llama_cpp+probe-3f2a9c1e77b0/recipe:x`.
+#[cfg(test)]
+mod selector_tests {
+    #[test]
+    fn model_id_with_build_type_selects_the_recipe() {
+        let model = String::from("recipe:x@v");
+        assert_eq!(
+            querymt_recipes::document::parse_model_selector(&model),
+            Some(("x", Some("v")))
+        );
+
+        let model = String::from("recipe:x");
+        assert_eq!(
+            querymt_recipes::document::parse_model_selector(&model),
+            Some(("x", None))
+        );
     }
 }

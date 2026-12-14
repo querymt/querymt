@@ -456,3 +456,15 @@ pub fn handle_with_mesh(
 ) -> AgentRuntime {
     AgentRuntime::from_config_with(config, factories())
 }
+
+/// [`handle_with_mesh`] with the providers package's extensions before the
+/// mesh's, as the composition root lists them: for the tests that read the
+/// real model inventory (deviations.md DEV-131 point 7, tasks.md 11.4 point 4).
+#[cfg(test)]
+pub(crate) fn handle_with_mesh_and_models(
+    config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+) -> AgentRuntime {
+    let mut extensions = querymt_agent_runtime::agent::handle::ext_providers::extensions();
+    extensions.extend(factories());
+    AgentRuntime::from_config_with(config, extensions)
+}

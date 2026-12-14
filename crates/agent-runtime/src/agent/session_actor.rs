@@ -7431,19 +7431,11 @@ mod tests {
     fn model_id_with_build_type_round_trips() {
         let (provider, model) = parse_transport_model_id("fubar/recipe:x@v", "anthropic");
         assert_eq!((provider.as_str(), model.as_str()), ("fubar", "recipe:x@v"));
-        assert_eq!(
-            querymt_recipes::document::parse_model_selector(&model),
-            Some(("x", Some("v")))
-        );
 
         let id = "llama_cpp+probe-3f2a9c1e77b0/recipe:x";
         let (provider, model) = parse_transport_model_id(id, "anthropic");
         assert_eq!(provider, "llama_cpp+probe-3f2a9c1e77b0");
         assert_eq!(model, "recipe:x");
-        assert_eq!(
-            querymt_recipes::document::parse_model_selector(&model),
-            Some(("x", None))
-        );
         assert_eq!(format!("{provider}/{model}"), id);
     }
 

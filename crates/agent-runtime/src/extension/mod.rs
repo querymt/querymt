@@ -158,7 +158,7 @@ pub mod hook_stages;
 mod ids;
 mod installed;
 mod lifecycle;
-mod local_models;
+pub(crate) mod local_models;
 mod member_installer;
 mod member_runtimes;
 mod model_selection;

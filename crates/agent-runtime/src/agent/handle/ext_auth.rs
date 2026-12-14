@@ -24,11 +24,6 @@ impl Auth {
     pub(crate) fn new(oauth: crate::auth::service::OAuthService) -> Self {
         Self { oauth }
     }
-
-    /// The shared OAuth service.
-    pub fn oauth(&self) -> &crate::auth::service::OAuthService {
-        &self.oauth
-    }
 }
 
 /// Parameters read leniently: anything that does not fit is the default,

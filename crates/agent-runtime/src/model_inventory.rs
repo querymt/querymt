@@ -981,8 +981,11 @@ mod tests {
     #[tokio::test]
     async fn model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh() {
         use crate::send_agent::SendAgent;
-        let handle = crate::AgentRuntime::from_config(make_test_config().await);
-        let inventory = handle.model_inventory();
+        let handle = crate::AgentRuntime::from_config_with(
+            make_test_config().await,
+            crate::agent::handle::ext_providers::extensions(),
+        );
+        let inventory = ModelInventory::of(&handle).expect("the models extension");
         let source = Arc::new(WithdrawableSource::default());
         inventory.add_source(source.clone());
         inventory

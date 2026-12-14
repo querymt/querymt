@@ -344,8 +344,10 @@ pub async fn assert_every_listed_method_is_served(case: &Case) {
     let mut listed = case.handle.listed_extension_methods();
     // A floor against an empty router: 42 without the mesh feature since the
     // seven schedule methods left with the scheduler package (task 3.11) and
-    // the ten worktree methods with the worktree package (task 8.1).
-    assert!(listed.len() > 40, "{} methods listed", listed.len());
+    // the ten worktree methods with the worktree package (task 8.1); 24 since
+    // the auth, models and recipes methods left with the providers package
+    // (task 8.7).
+    assert!(listed.len() > 20, "{} methods listed", listed.len());
     // Leaving the mesh goes last: the other methods are asked while it is up.
     listed.sort_by_key(|name| *name == "querymt/mesh/leave");
     let empty = querymt_agent_core::type_map::TypeMap::new();

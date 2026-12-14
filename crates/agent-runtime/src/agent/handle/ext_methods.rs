@@ -19,29 +19,22 @@ use crate::extension::{
     InstalledExtensions, Method, NoForward, RawParams, RawReply, RuntimeState, SessionHost,
 };
 
-/// The state of the extensions that own some: the extension values, shared
-/// with the handle (see `AgentRuntime::feature_state`).
+/// The state of the extensions that own some (see
+/// `AgentRuntime::feature_state`).
 pub(crate) struct FeatureState {
-    pub(crate) auth: Arc<super::ext_auth::Auth>,
-    pub(crate) models: Arc<super::ext_models::Models>,
-    pub(crate) recipes: Arc<super::ext_recipes::Recipes>,
     /// What extensions that the composition root adds keep in the runtime
-    /// (the mesh's state, its shutdown hook).
+    /// (the mesh's state, its shutdown hook, the providers' services).
     pub(crate) state: Arc<RuntimeState>,
 }
 
 impl FeatureState {
-    pub(crate) fn new(
-        model_inventory: crate::model_inventory::ModelInventory,
-        oauth_service: crate::auth::service::OAuthService,
-        provider: &Arc<crate::session::provider::SessionProvider>,
-    ) -> Self {
-        Self {
-            auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
-            models: Arc::new(super::ext_models::Models::new(model_inventory)),
-            recipes: Arc::new(super::ext_recipes::Recipes::new(provider)),
-            state: Arc::default(),
-        }
+    /// The profile slot is put in the state, where the auth extension finds it
+    /// when it is built (MCP logins also cover the servers of profiles
+    /// installed later).
+    pub(crate) fn new(profiles: &ProfileRuntimeSlot) -> Self {
+        let state = Arc::<RuntimeState>::default();
+        state.get_or_init(|| profiles.clone());
+        Self { state }
     }
 }
 
@@ -671,7 +664,6 @@ impl Core {
     pub(crate) fn default_extensions(
         profiles: &ProfileRuntimeSlot,
         config: &Arc<crate::agent::agent_config::KernelContext>,
-        state: &FeatureState,
         extras: Vec<Arc<dyn Extension>>,
     ) -> InstalledExtensions {
         let mut builder = AgentRuntimeBuilder::new();
@@ -688,19 +680,15 @@ impl Core {
         // installation order, so the extensions are installed in that order.
         use crate::agent::member_installers as members;
         let derives = members::derives_members(&extras);
-        state.recipes.derive_members(derives);
         let mut installs: Vec<Arc<dyn Extension>> = vec![Arc::new(Core), Arc::new(Sessions)];
         installs.extend(members::middleware_installs(derives));
         installs.extend(members::knowledge_installs(derives, config));
         installs.extend([
-            state.auth.clone() as Arc<dyn Extension>,
-            state.models.clone(),
-            state.recipes.clone(),
             Arc::new(Profiles {
                 session_host: profile_host,
-            }),
+            }) as Arc<dyn Extension>,
             Arc::new(super::ext_plugins::Plugins),
-            Arc::new(crate::acp::extension::Acp) as Arc<dyn Extension>,
+            Arc::new(crate::acp::extension::Acp),
         ]);
         // What the composition root adds: the features that are not part of
         // the kernel (design D14).
@@ -754,7 +742,9 @@ mod tests {
     /// the listed ones), with a sample of the others.
     #[tokio::test]
     async fn every_served_method_is_registered() {
-        let agent = TestAgent::new().await;
+        let agent = TestAgent::new()
+            .await
+            .with_extensions(super::ext_providers::extensions());
         for name in [
             "querymt/capabilities",
             "querymt/updatePlugins",
@@ -791,7 +781,9 @@ mod tests {
     /// never rejected its parameters.
     #[tokio::test]
     async fn moved_methods_keep_their_invalid_params_answer() {
-        let agent = TestAgent::new().await;
+        let agent = TestAgent::new()
+            .await
+            .with_extensions(super::ext_providers::extensions());
         let send = |method: &'static str, params: &'static str| {
             let agent = &agent;
             async move {

@@ -360,6 +360,38 @@ async fn member_gets_what_its_parent_provides() {
     fixture.agent.shutdown().await;
 }
 
+/// The runtime `AgentBuilder::build` returns and the member derived from it
+/// each have the auth, models and recipes extensions (task 8.7, deviations.md
+/// DEV-131 point 7): the composition root lists them, whichever package
+/// provides them.
+#[tokio::test]
+async fn built_root_and_its_member_have_the_auth_models_and_recipes_extensions() {
+    let fixture = fixture().await;
+    let parent = fixture.agent.inner();
+    let member = fixture
+        .agent
+        .delegate("coder")
+        .expect("the delegate is built");
+    for (name, runtime) in [("root", &parent), ("member", &member)] {
+        let installed: Vec<String> = runtime
+            .extension_start_order()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        for id in ["auth", "models", "recipes"] {
+            assert_eq!(
+                installed
+                    .iter()
+                    .filter(|installed| *installed == id)
+                    .count(),
+                1,
+                "the {name} has the {id} extension exactly once: {installed:?}"
+            );
+        }
+    }
+    fixture.agent.shutdown().await;
+}
+
 /// The root `AgentBuilder::build` returns and the member derived from it each
 /// have a handler for `/worktree` (the worktree extension, from the
 /// composition root and from the parent's member installer), and each

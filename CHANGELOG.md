@@ -13,6 +13,10 @@
 
 ### Changed
 
+- **BREAKING (Rust API, `querymt-agent-runtime`): the auth, models and recipes
+  extensions leave the runtime (`querymt-agent-providers`).**
+  `querymt_agent_runtime::auth::OAuthKeyResolver` is removed from the public
+  API: the type is now crate-private; there is no replacement.
 - **BREAKING (Rust API, log targets): the worktree extension is the package
   `querymt-agent-worktree`.** `ext_methods::Worktree` and
   `Worktree::create_worktree_session` are

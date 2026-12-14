@@ -101,13 +101,13 @@ pub struct DeclaredServer {
 /// Label of servers declared by the agent configuration itself.
 const AGENT_CONFIG_SOURCE: &str = "agent configuration";
 
-/// Ids of the profiles among `sources` ([`mcp_auth::profile_source`]
+/// Ids of the profiles among `sources` ([`profile_source`](super::super::mcp_labels::profile_source)
 /// labels), each once, in order.
 fn declaring_profiles(sources: &[String]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for id in sources
         .iter()
-        .filter_map(|s| mcp_auth::profile_of_source(s))
+        .filter_map(|s| super::super::mcp_labels::profile_of_source(s))
     {
         if !ids.iter().any(|seen| seen == id) {
             ids.push(id.to_string());
@@ -458,7 +458,7 @@ impl OAuthService {
                     tracing::info!(provider_id = %id.provider, "MCP OAuth login completed");
                 }
                 Err(e) => {
-                    let error_type = mcp_auth::auth_error_type(&e);
+                    let error_type = super::super::mcp_labels::auth_error_type(&e);
                     telemetry::record(&span, "callback", Some(error_type));
                     tracing::error!(
                         provider_id = %id.provider,
@@ -558,7 +558,7 @@ impl OAuthService {
                 )
             }
             Err(e) => {
-                let error_type = mcp_auth::auth_error_type(&e);
+                let error_type = super::super::mcp_labels::auth_error_type(&e);
                 telemetry::record(&span, "callback", Some(error_type));
                 tracing::error!(
                     provider_id = %identity.provider,
@@ -603,7 +603,7 @@ impl OAuthService {
                     }
                 }
                 Err(e) => {
-                    let error_type = mcp_auth::auth_error_type(&e);
+                    let error_type = super::super::mcp_labels::auth_error_type(&e);
                     telemetry::record(&tracing::Span::current(), "logout", Some(error_type));
                     tracing::error!(provider_id = %provider, error_type, error = %e, "removing MCP credentials failed");
                     LogoutResult {

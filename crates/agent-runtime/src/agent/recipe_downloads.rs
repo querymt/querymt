@@ -473,7 +473,10 @@ mod tests {
     }
 
     async fn rig() -> Rig {
-        let agent = TestAgent::new().await;
+        let agent = TestAgent::new()
+            .await
+            .with_extensions(crate::agent::handle::ext_providers::extensions());
+        agent.handle.start_extensions().await.unwrap();
         let f = fixture();
         crate::agent::handle::ext_recipes::RecipeState::of(&agent.config.provider)
             .set(f.service.clone(), &agent.config.provider.plugin_registry());
@@ -481,7 +484,7 @@ mod tests {
             service: f.service.clone(),
             plugins: agent.config.provider.plugin_registry(),
             notifier: agent.handle.client_notifier(),
-            inventory: agent.handle.model_inventory().clone(),
+            inventory: ModelInventory::of(&agent.handle).expect("the models extension"),
         };
         let rx = agent.handle.subscribe_ext_notifications();
         Rig { agent, f, ctx, rx }

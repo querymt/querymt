@@ -95,12 +95,8 @@ impl AgentRuntime {
         };
         // In order: a factory sees what the ones before it set in the state.
         let extras = extensions.into_iter().map(|build| build(&env)).collect();
-        let installed = super::ext_methods::Core::default_extensions(
-            &handle.profiles,
-            &handle.config,
-            &handle.feature_state,
-            extras,
-        );
+        let installed =
+            super::ext_methods::Core::default_extensions(&handle.profiles, &handle.config, extras);
         handle
             .install_extensions(installed)
             .expect("a new runtime has no extensions");
@@ -119,39 +115,14 @@ impl AgentRuntime {
         let session_observers = registry_inner.observers();
         let registry = Arc::new(Mutex::new(registry_inner));
         let session_materializer = Arc::new(SessionMaterializer::new(config.clone()));
-        let model_inventory = crate::model_inventory::ModelInventory::new(config.clone());
         let (ext_notifications, _) = broadcast::channel(64);
         let bridge = Arc::new(StdMutex::new(None));
-        // Every client hears when the model catalog was rebuilt (credential
-        // change, plugin update, mesh change), whatever its transport.
-        // Handles built outside a runtime (some tests) have no announcer.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(
-                crate::control::notifications::announce_model_catalog_updates(
-                    model_inventory.subscribe_updates(),
-                    ClientNotifier {
-                        ext_notifications: ext_notifications.clone(),
-                        bridge: Arc::clone(&bridge),
-                    },
-                ),
-            );
-        }
         let profiles: ProfileRuntimeSlot = Arc::new(ArcSwap::from_pointee(None));
-        let oauth_service = crate::auth::service::OAuthService::new(
-            config.clone(),
-            model_inventory.clone(),
-            std::sync::Arc::new(Mutex::new(std::collections::HashMap::new())),
-            std::sync::Arc::new(Mutex::new(None)),
-        );
-        // MCP logins also cover the servers of profiles installed later.
-        #[cfg(feature = "oauth")]
-        let oauth_service = oauth_service.with_profile_slot(profiles.clone());
         let default_mode = *config
             .default_mode
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let feature_state =
-            super::ext_methods::FeatureState::new(model_inventory, oauth_service, &config.provider);
+        let feature_state = super::ext_methods::FeatureState::new(&profiles);
         Self {
             config,
             registry,
@@ -688,27 +659,16 @@ impl AgentRuntime {
         self.config.emit_event(session_id, kind);
     }
 
-    /// The model inventory: non-blocking snapshot reads and background
-    /// refresh. The canonical API for model listing and cache management.
-    /// Its state belongs to the `Models` extension.
-    pub fn model_inventory(&self) -> &crate::model_inventory::ModelInventory {
-        self.feature_state.models.inventory()
-    }
-
     /// The port through which an extension that serves this node's models
     /// (the mesh) reaches the inventory and the account service. Provided by
-    /// the `Models` extension.
+    /// the `Models` extension, which keeps it in the runtime's state.
+    /// A runtime without a models extension has no local models.
     pub fn local_models(&self) -> Arc<dyn crate::extension::LocalModels> {
-        Arc::new(super::ext_models::LocalModelsPort::new(
-            self.feature_state.models.inventory().clone(),
-            self.feature_state.auth.oauth().clone(),
-        ))
-    }
-
-    /// The shared OAuth service for all auth operations across UI and ACP
-    /// transports. Its state belongs to the `Auth` extension.
-    pub fn oauth_service(&self) -> &crate::auth::service::OAuthService {
-        self.feature_state.auth.oauth()
+        self.feature_state
+            .state
+            .get::<Arc<dyn crate::extension::LocalModels>>()
+            .map(|port| Arc::clone(&*port))
+            .unwrap_or_else(|| Arc::new(crate::extension::local_models::NoLocalModels::new()))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1347,46 +1307,6 @@ mod notify_all_clients_tests {
                 assert_eq!(notification.method.as_ref(), METHOD);
                 assert_eq!(notification.params.get(), r#"{"n":1}"#);
             }
-            other => panic!("expected an extension notification, got {other:?}"),
-        }
-        assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));
-        assert!(bridge.try_recv().is_err(), "the bridge got it once");
-    }
-
-    /// A completed model catalog refresh reaches the stdio client (bridge)
-    /// and the WebSocket connections (broadcast) once each.
-    #[tokio::test]
-    async fn model_catalog_refresh_is_announced_to_every_transport_once() {
-        let fixture = TestAgent::new().await;
-        let mut broadcast = fixture.handle.subscribe_ext_notifications();
-        let (tx, mut bridge) = tokio::sync::mpsc::channel(8);
-        fixture.handle.set_bridge(ClientBridgeSender::new(tx)).await;
-
-        fixture
-            .handle
-            .model_inventory()
-            .refresh_snapshot(true)
-            .await;
-
-        let timeout = std::time::Duration::from_secs(5);
-        let global = tokio::time::timeout(timeout, broadcast.recv())
-            .await
-            .expect("broadcast announcement")
-            .expect("broadcast open");
-        assert_eq!(
-            global.method.as_ref(),
-            crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
-        );
-        assert_eq!(global.params.get(), r#"{"reason":"refresh_completed"}"#);
-        match tokio::time::timeout(timeout, bridge.recv())
-            .await
-            .expect("bridge announcement")
-            .expect("bridge open")
-        {
-            ClientBridgeMessage::ExtNotification(notification) => assert_eq!(
-                notification.method.as_ref(),
-                crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
-            ),
             other => panic!("expected an extension notification, got {other:?}"),
         }
         assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));

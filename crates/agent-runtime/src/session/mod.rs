@@ -4,6 +4,8 @@ pub use querymt_agent_core::session::{
 };
 
 pub mod local_copy;
+#[cfg(feature = "oauth")]
+mod oauth_key_resolver;
 pub mod provider;
 pub mod provider_config;
 pub mod recipes;

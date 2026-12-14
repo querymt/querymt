@@ -362,10 +362,8 @@ agent/handle/core.rs: fn impl AgentRuntime::local_members
 agent/handle/core.rs: fn impl AgentRuntime::local_models
 agent/handle/core.rs: fn impl AgentRuntime::materialize_new_session
 agent/handle/core.rs: fn impl AgentRuntime::member_infos
-agent/handle/core.rs: fn impl AgentRuntime::model_inventory
 agent/handle/core.rs: fn impl AgentRuntime::new_session
 agent/handle/core.rs: fn impl AgentRuntime::notify_all_clients
-agent/handle/core.rs: fn impl AgentRuntime::oauth_service
 agent/handle/core.rs: fn impl AgentRuntime::pending_elicitations
 agent/handle/core.rs: fn impl AgentRuntime::profiles
 agent/handle/core.rs: fn impl AgentRuntime::registry_lock
@@ -400,6 +398,7 @@ agent/handle/mod.rs: field struct AgentRuntime::profiles
 agent/handle/mod.rs: field struct AgentRuntime::registry
 agent/handle/mod.rs: field struct AgentRuntime::session_materializer
 agent/handle/mod.rs: mod ext_methods
+agent/handle/mod.rs: mod ext_providers
 agent/handle/mod.rs: mod ext_session_history
 agent/handle/mod.rs: mod mcp_resume_tests
 agent/handle/mod.rs: mod runtime_observation
@@ -1393,6 +1392,7 @@ extension/installed.rs: struct InstalledExtensions
 extension/local_models.rs: fn trait LocalModels::ensure_local_refresh
 extension/local_models.rs: fn trait LocalModels::invalidate_remote
 extension/local_models.rs: fn trait LocalModels::local_snapshot_entries_blocking
+extension/local_models.rs: fn trait LocalModels::models_or_refresh
 extension/local_models.rs: fn trait LocalModels::provider_accounts
 extension/local_models.rs: fn trait LocalModels::subscribe_updates
 extension/local_models.rs: trait LocalModels
@@ -1863,6 +1863,28 @@ lib.rs: use mod worktree::querymt_agent_services::worktree::*
 lib.rs: use mod worktree::querymt_agent_services::worktree::test_support
 lib.rs: use mod worktree::querymt_agent_sqlite::repo_workspace
 lib.rs: use querymt_utils::secret_store::SecretStore
+mcp_auth.rs: const DEFAULT_MCP_OAUTH_REDIRECT_PORT
+mcp_auth.rs: const MCP_PROVIDER_PREFIX
+mcp_auth.rs: fn provider_id
+mcp_auth.rs: fn redirect_uri
+mcp_auth.rs: fn same_url
+mcp_auth.rs: fn store::credential_key
+mcp_auth.rs: fn store::excess_scopes
+mcp_auth.rs: fn store::impl SecretStoreCredentialStore::for_connection
+mcp_auth.rs: fn store::impl SecretStoreCredentialStore::new
+mcp_auth.rs: fn store::impl SecretStoreCredentialStore::restrict_scopes
+mcp_auth.rs: fn store::impl SecretStoreCredentialStore::stored_redirect_uri
+mcp_auth.rs: fn store::impl SecretStoreCredentialStore::with_auth_policy
+mcp_auth.rs: fn store::impl SecretStoreCredentialStore::with_backend
+mcp_auth.rs: fn store::oauth_http_client
+mcp_auth.rs: fn trait SecretBackend::delete
+mcp_auth.rs: fn trait SecretBackend::get
+mcp_auth.rs: fn trait SecretBackend::set
+mcp_auth.rs: mod test_support
+mcp_auth.rs: struct KeyringBackend
+mcp_auth.rs: struct store::SecretStoreCredentialStore
+mcp_auth.rs: trait SecretBackend
+mcp_auth.rs: use store::*
 middleware/assembly.rs: fn build_from_entries
 middleware/driver.rs: enum PreparedCallVerdict
 middleware/driver.rs: field struct PreparedBatch::calls

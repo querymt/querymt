@@ -20,52 +20,6 @@ pub fn provider_id(server: &str) -> String {
     format!("{MCP_PROVIDER_PREFIX}{server}")
 }
 
-/// Layers a profile's MCP servers come from besides its own file: its
-/// `.agents/` layer, and the runtime built from it.
-pub const PROFILE_SOURCE_LAYERS: [&str; 2] = [".agents", "running"];
-
-/// Label of MCP servers that profile `profile_id` declares, for the auth
-/// status and its errors: `profile <id>`, or `profile <id> (<layer>)` for one
-/// of [`PROFILE_SOURCE_LAYERS`]. [`profile_of_source`] reads it back.
-pub fn profile_source(profile_id: &str, layer: Option<&str>) -> String {
-    debug_assert!(layer.is_none_or(|layer| PROFILE_SOURCE_LAYERS.contains(&layer)));
-    match layer {
-        Some(layer) => format!("profile {profile_id} ({layer})"),
-        None => format!("profile {profile_id}"),
-    }
-}
-
-/// The profile id of a [`profile_source`] label; `None` for other sources
-/// (the agent configuration).
-pub fn profile_of_source(source: &str) -> Option<&str> {
-    let rest = source.strip_prefix("profile ")?;
-    Some(
-        PROFILE_SOURCE_LAYERS
-            .iter()
-            .find_map(|layer| rest.strip_suffix(&format!(" ({layer})")))
-            .unwrap_or(rest),
-    )
-}
-
-#[cfg(test)]
-mod source_tests {
-    use super::*;
-
-    #[test]
-    fn profile_source_reads_back() {
-        for layer in [None, Some(".agents"), Some("running")] {
-            let label = profile_source("work (old)", layer);
-            assert_eq!(profile_of_source(&label), Some("work (old)"), "{label}");
-        }
-        assert_eq!(profile_of_source("agent configuration"), None);
-    }
-}
-
-/// Server name of an `mcp:<server>` provider id.
-pub fn server_of_provider(provider: &str) -> Option<&str> {
-    provider.strip_prefix(MCP_PROVIDER_PREFIX)
-}
-
 /// Loopback redirect URI for an optional configured port.
 pub fn redirect_uri(port: Option<u16>) -> String {
     format!(
@@ -99,7 +53,7 @@ pub struct KeyringBackend;
 impl SecretBackend for KeyringBackend {
     async fn get(&self, key: &str) -> std::io::Result<Option<String>> {
         let key = key.to_owned();
-        crate::auth::SecretStore::new_async()
+        querymt_utils::secret_store::SecretStore::new_async()
             .await?
             .run(move |s| s.try_get(&key))
             .await
@@ -107,7 +61,7 @@ impl SecretBackend for KeyringBackend {
 
     async fn set(&self, key: &str, value: String) -> std::io::Result<()> {
         let key = key.to_owned();
-        crate::auth::SecretStore::new_async()
+        querymt_utils::secret_store::SecretStore::new_async()
             .await?
             .run(move |s| s.set(key, value))
             .await
@@ -115,7 +69,7 @@ impl SecretBackend for KeyringBackend {
 
     async fn delete(&self, key: &str) -> std::io::Result<()> {
         let key = key.to_owned();
-        crate::auth::SecretStore::new_async()
+        querymt_utils::secret_store::SecretStore::new_async()
             .await?
             .run(move |s| s.delete(&key))
             .await
@@ -124,6 +78,10 @@ impl SecretBackend for KeyringBackend {
 
 #[cfg(feature = "oauth")]
 pub use store::*;
+
+#[cfg(all(feature = "oauth", any(test, feature = "test-support")))]
+#[doc(hidden)]
+pub mod test_support;
 
 #[cfg(feature = "oauth")]
 mod store {
@@ -165,28 +123,6 @@ mod store {
                 .field("server_url", &self.server_url)
                 .field("allowed_scopes", &self.allowed_scopes)
                 .finish_non_exhaustive()
-        }
-    }
-
-    /// Low-cardinality class of an OAuth failure, for the `error.type` span
-    /// attribute and metric labels. Never contains server-provided text.
-    pub fn auth_error_type(error: &AuthError) -> &'static str {
-        let forbidden = |text: &str| text.contains("403");
-        match error {
-            AuthError::RegistrationFailed(m) if forbidden(m) => "registration_http_403",
-            AuthError::RegistrationFailed(_) => "registration",
-            AuthError::MetadataError(m) if forbidden(m) => "metadata_http_403",
-            AuthError::MetadataError(_)
-            | AuthError::NoAuthorizationSupport
-            | AuthError::PkceUnsupported
-            | AuthError::AuthorizationServerMismatch { .. } => "metadata",
-            AuthError::AuthorizationServerMissingIssuer { .. } => "missing_issuer",
-            AuthError::TokenExchangeFailed(_) | AuthError::OAuthError(_) => "token_exchange",
-            AuthError::CredentialStoreError(m) if m.contains("strict_scopes") => "scope_exceeded",
-            AuthError::CredentialStoreError(_) => "credential_store",
-            AuthError::HttpError(_) => "http",
-            AuthError::UrlError(_) => "url",
-            _ => "other",
         }
     }
 
@@ -474,42 +410,6 @@ mod store {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub mod test_support {
-        use super::*;
-        use parking_lot::Mutex;
-        use std::collections::HashMap;
-
-        /// In-memory [`SecretBackend`] for tests (never touches the keyring).
-        #[derive(Default)]
-        pub struct MemoryBackend(pub Mutex<HashMap<String, String>>);
-
-        #[async_trait::async_trait]
-        impl SecretBackend for MemoryBackend {
-            async fn get(&self, key: &str) -> std::io::Result<Option<String>> {
-                Ok(self.0.lock().get(key).cloned())
-            }
-            async fn set(&self, key: &str, value: String) -> std::io::Result<()> {
-                self.0.lock().insert(key.to_owned(), value);
-                Ok(())
-            }
-            async fn delete(&self, key: &str) -> std::io::Result<()> {
-                self.0.lock().remove(key);
-                Ok(())
-            }
-        }
-
-        pub fn creds(access: &str) -> StoredCredentials {
-            let token: rmcp::transport::auth::OAuthTokenResponse = serde_json::from_value(
-                serde_json::json!({"access_token": access, "token_type": "bearer",
-                                   "refresh_token": "refresh-secret"}),
-            )
-            .unwrap();
-            StoredCredentials::new("client-1".into(), Some(token), vec![], Some(0))
-        }
-    }
-
     #[cfg(test)]
     mod tests {
         use super::test_support::*;
@@ -701,8 +601,6 @@ mod tests {
     #[test]
     fn provider_ids_and_redirects() {
         assert_eq!(provider_id("linear"), "mcp:linear");
-        assert_eq!(server_of_provider("mcp:linear"), Some("linear"));
-        assert_eq!(server_of_provider("anthropic"), None);
         assert_eq!(redirect_uri(None), "http://127.0.0.1:47821/callback");
         assert_eq!(redirect_uri(Some(5000)), "http://127.0.0.1:5000/callback");
         assert!(same_url("https://a.test/x", "https://a.test:443/x"));

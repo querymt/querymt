@@ -1420,7 +1420,10 @@ async fn websocket_connections_receive_global_extension_notifications() {
 
 #[tokio::test]
 async fn websocket_connections_receive_model_refresh_notifications() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(querymt_agent_runtime::agent::handle::ext_providers::extensions());
+    fixture.handle.start_extensions().await.unwrap();
     let state = WsServerState::new(fixture.handle.clone());
     let (wire_tx, mut wire_rx) = mpsc::channel::<String>(4);
     let cancel = CancellationToken::new();
@@ -1438,7 +1441,10 @@ async fn websocket_connections_receive_model_refresh_notifications() {
         test_translator(),
     );
 
-    let refresh = fixture.handle.model_inventory().trigger_refresh().await;
+    let refresh = querymt_agent_runtime::model_inventory::ModelInventory::of(&fixture.handle)
+        .unwrap()
+        .trigger_refresh()
+        .await;
     refresh.wait().await;
     let wire = timeout(Duration::from_secs(2), wire_rx.recv())
         .await

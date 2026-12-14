@@ -439,11 +439,7 @@ impl Profiles {
                     })));
                 }
 
-                let mut models = profile_handle.model_inventory().models_or_refresh().await;
-                if models.is_empty() {
-                    models =
-                        crate::model_registry::enumerate_local_models(&profile_handle.config).await;
-                }
+                let models = profile_handle.local_models().models_or_refresh().await;
                 let model_exists = models
                     .iter()
                     .any(|entry| entry.id == model_id && entry.node_id == node_id);

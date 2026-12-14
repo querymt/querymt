@@ -648,7 +648,7 @@ mod tests {
         hosted: &[&str],
     ) -> (AgentRuntime, PathBuf) {
         let (config, _fixture, _config_dir) = CatalogFixture::config().await;
-        let agent = crate::extension::handle_with_mesh(config);
+        let agent = crate::extension::handle_with_mesh_and_models(config);
         let state_path = dir.join("identity.key.mesh_state.json");
         let store = MeshStateStore::shared(&state_path).unwrap();
         for id in joined {
@@ -708,7 +708,7 @@ mod tests {
     async fn mesh_off_agent() -> AgentRuntime {
         let (config, _fixture, dir) = CatalogFixture::config().await;
         std::mem::forget(dir);
-        crate::extension::handle_with_mesh(config)
+        crate::extension::handle_with_mesh_and_models(config)
     }
 
     #[tokio::test]

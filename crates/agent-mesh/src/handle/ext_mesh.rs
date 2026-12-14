@@ -974,7 +974,7 @@ mod access {
         #[tokio::test]
         async fn catalog_withdrawal_refreshes_acp_and_v1_peer_access() {
             let (config, fixture, dir) = CatalogFixture::config().await;
-            let handle = crate::extension::handle_with_mesh(config);
+            let handle = crate::extension::handle_with_mesh_and_models(config);
             let deadline = Duration::from_secs(5);
             let store = Arc::new(querymt_remote::MeshAccessStore::new(
                 querymt_remote::MeshStateStore::shared(&dir.path().join("mesh_state.json"))
@@ -1016,7 +1016,8 @@ mod access {
                 .await
                 .unwrap();
 
-            let inventory = handle.model_inventory();
+            let inventory =
+                querymt_agent_runtime::model_inventory::ModelInventory::of(&handle).unwrap();
             tokio::time::timeout(deadline, inventory.ensure_local_refresh().await.wait())
                 .await
                 .expect("initial local catalog refresh");
@@ -1090,7 +1091,7 @@ mod access {
         #[tokio::test]
         async fn lan_default_is_reported_and_an_explicit_grant_can_be_cleared() {
             let (config, _fixture, dir) = CatalogFixture::config().await;
-            let handle = crate::extension::handle_with_mesh(config);
+            let handle = crate::extension::handle_with_mesh_and_models(config);
             let deadline = Duration::from_secs(5);
             let store = Arc::new(querymt_remote::MeshAccessStore::new(
                 querymt_remote::MeshStateStore::shared(&dir.path().join("mesh_state.json"))
@@ -1216,7 +1217,7 @@ mod access {
             dir: &tempfile::TempDir,
         ) -> (AgentRuntime, querymt_remote::MeshRuntimeHandle) {
             let (config, _fixture, _) = CatalogFixture::config().await;
-            let handle = crate::extension::handle_with_mesh(config);
+            let handle = crate::extension::handle_with_mesh_and_models(config);
             let deadline = Duration::from_secs(5);
             let runtime = querymt_remote::bootstrap_mesh_runtime_with_policy(
                 &MeshRuntimeConfig {

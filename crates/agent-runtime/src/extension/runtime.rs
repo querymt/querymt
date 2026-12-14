@@ -23,7 +23,6 @@ impl AgentRuntime {
             let installed = crate::agent::handle::ext_methods::Core::default_extensions(
                 &self.profiles,
                 &self.config,
-                &self.feature_state,
                 Vec::new(),
             );
             installed.router.connect_clients(self.client_notifier());
@@ -71,7 +70,6 @@ impl AgentRuntime {
         let stages = installed.stages.clone();
         let turn_ports = installed.turn_ports.clone();
         let observers = installed.ports.session_observers().to_vec();
-        let sources = installed.ports.model_sources().to_vec();
         self.extensions
             .set(installed)
             .map_err(|_| InstallError::AlreadyInstalled)?;
@@ -79,12 +77,6 @@ impl AgentRuntime {
         self.config.stages.store(stages);
         self.config.turn_ports.store(turn_ports);
         self.session_observers.extend(&observers);
-        // The inventory lists the models of the sources after the local
-        // ones, in list order (design D2, D6): the list port is the one way
-        // a source is registered.
-        for source in sources {
-            self.model_inventory().add_source(source);
-        }
         Ok(())
     }
 

@@ -272,7 +272,9 @@ impl AuthFlowError {
             Self::UnknownMcpServer(_) => "unknown_server",
             Self::ConflictingMcpServer { .. } => "conflicting_server",
             #[cfg(feature = "oauth")]
-            Self::McpAuthorization { source, .. } => crate::mcp_auth::auth_error_type(source),
+            Self::McpAuthorization { source, .. } => {
+                crate::auth::mcp_labels::auth_error_type(source)
+            }
             Self::Provider(_) => "provider",
         }
     }
@@ -345,7 +347,7 @@ pub(crate) enum AuthTarget<'a> {
 impl<'a> AuthTarget<'a> {
     pub(crate) fn parse(raw: &'a str) -> Result<Self, AuthFlowError> {
         let raw = raw.trim();
-        if let Some(server) = crate::mcp_auth::server_of_provider(raw) {
+        if let Some(server) = crate::auth::mcp_labels::server_of_provider(raw) {
             return Ok(Self::Mcp(server));
         }
         if raw.is_empty() {

@@ -51,6 +51,19 @@ pub const EXTRACTED: &[Extracted] = &[
         conditional: false,
     },
     Extracted {
+        package: "querymt-agent-providers",
+        method_prefixes: &[
+            "querymt/auth/",
+            "querymt/models",
+            "querymt/refreshModels",
+            "querymt/modelInfo",
+            "querymt/recipes/",
+        ],
+        notification_prefixes: &["querymt/models/changed", "querymt/recipes/"],
+        flags: &["auth", "auth_account", "models"],
+        conditional: false,
+    },
+    Extracted {
         package: "querymt-agent-worktree",
         method_prefixes: &["querymt/worktree/"],
         notification_prefixes: &[],
@@ -122,8 +135,17 @@ mod tests {
     #[test]
     fn owned_and_kernel_parts_partition_a_report() {
         let report = serde_json::json!({
-            "methods": ["querymt/schedules/list", "querymt/models", "querymt/schedules/create"],
-            "notifications": ["querymt/schedules/changed", "querymt/models/changed"],
+            "methods": [
+                "querymt/schedules/list",
+                "querymt/models",
+                "querymt/session/steer",
+                "querymt/schedules/create"
+            ],
+            "notifications": [
+                "querymt/schedules/changed",
+                "querymt/models/changed",
+                "querymt/session/updated"
+            ],
             "features": {"schedules": true, "remote_schedules": false, "mesh": true},
         });
         let owned = EXTRACTED[0].owned(&report);
@@ -138,11 +160,26 @@ mod tests {
         assert_eq!(owned["features"]["schedules"], true);
         let mut kernel = report.clone();
         without_extracted(&mut kernel);
-        assert_eq!(kernel["methods"], serde_json::json!(["querymt/models"]));
+        assert_eq!(
+            kernel["methods"],
+            serde_json::json!(["querymt/session/steer"])
+        );
         assert_eq!(
             kernel["notifications"],
-            serde_json::json!(["querymt/models/changed"])
+            serde_json::json!(["querymt/session/updated"])
         );
+        let kernel_names: Vec<&Value> = kernel["methods"]
+            .as_array()
+            .into_iter()
+            .chain(kernel["notifications"].as_array())
+            .flatten()
+            .collect();
+        for name in ["querymt/models", "querymt/models/changed"] {
+            assert!(
+                !kernel_names.iter().any(|kept| kept.as_str() == Some(name)),
+                "{name} is the providers row's, not the kernel's"
+            );
+        }
         assert_eq!(kernel["features"]["schedules"], false);
         assert_eq!(kernel["features"]["mesh"], true);
     }
