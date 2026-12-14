@@ -202,6 +202,28 @@ impl SteeringInbox {
         state.pending.drain(..).collect()
     }
 
+    /// The run is about to complete: close the inbox if nothing is waiting,
+    /// atomically with any concurrent [`Self::push`]. If something is
+    /// waiting, take it and leave the inbox open: the run applies it and goes
+    /// on, and must keep accepting steering while it does. So every push is
+    /// either applied by this run or refused with `RunClosing`, never
+    /// accepted and then lost, and an inbox never reopens once closed (by
+    /// cancellation, or here).
+    pub async fn close_if_empty(&self) -> Vec<SteeringInput> {
+        let mut state = self.state.lock().await;
+        if state.pending.is_empty() {
+            state.accepting = false;
+            return Vec::new();
+        }
+        state.total_bytes = 0;
+        state.pending.drain(..).collect()
+    }
+
+    /// Whether a push would be accepted (unless the inbox is full).
+    pub async fn is_accepting(&self) -> bool {
+        self.state.lock().await.accepting
+    }
+
     pub async fn discard(&self) -> Vec<SteeringInput> {
         self.begin_closing_and_drain().await
     }
@@ -269,5 +291,54 @@ mod tests {
             inbox.push("c".into(), None, text("three")).await,
             Err(TurnControlError::RunClosing { .. })
         ));
+    }
+
+    /// Waiting steering keeps the inbox open (the run goes on to apply it);
+    /// an empty inbox closes, and a closed one stays closed.
+    #[tokio::test]
+    async fn close_if_empty_closes_only_an_empty_inbox() {
+        let inbox = SteeringInbox::new(TurnId::new());
+        inbox.push("a".into(), None, text("one")).await.unwrap();
+        let drained = inbox.close_if_empty().await;
+        assert_eq!(drained.len(), 1, "what was waiting is taken");
+        assert!(inbox.is_accepting().await, "and the inbox stays open");
+        assert_eq!(inbox.push("b".into(), None, text("two")).await.unwrap(), 1);
+        assert_eq!(inbox.close_if_empty().await.len(), 1);
+
+        assert!(inbox.close_if_empty().await.is_empty());
+        assert!(!inbox.is_accepting().await, "empty: closed");
+        assert!(matches!(
+            inbox.push("c".into(), None, text("three")).await,
+            Err(TurnControlError::RunClosing { .. })
+        ));
+
+        // Cancellation closed it: it is not reopened.
+        let cancelled = SteeringInbox::new(TurnId::new());
+        assert!(cancelled.discard().await.is_empty());
+        assert!(cancelled.close_if_empty().await.is_empty());
+        assert!(!cancelled.is_accepting().await);
+    }
+
+    /// A push racing the final close is either taken by it or refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_push_racing_the_final_close_is_never_lost() {
+        for round in 0..200 {
+            let inbox = Arc::new(SteeringInbox::new(TurnId::new()));
+            let pusher = {
+                let inbox = inbox.clone();
+                tokio::spawn(async move { inbox.push(format!("p{round}"), None, text("x")).await })
+            };
+            let mut taken = inbox.close_if_empty().await;
+            let pushed = pusher.await.unwrap();
+            // Whatever the close did not take, the run's next close does.
+            if inbox.is_accepting().await {
+                taken.extend(inbox.close_if_empty().await);
+            }
+            match pushed {
+                Ok(_) => assert_eq!(taken.len(), 1, "accepted and applied"),
+                Err(TurnControlError::RunClosing { .. }) => assert!(taken.is_empty()),
+                Err(other) => panic!("unexpected {other:?}"),
+            }
+        }
     }
 }

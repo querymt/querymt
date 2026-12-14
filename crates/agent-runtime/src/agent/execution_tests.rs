@@ -2585,6 +2585,148 @@ async fn a_run_ending_after_a_steer_waits_for_its_suspended_delegation() {
     );
 }
 
+/// Issue #1300: the run's end waits for a delegation a steer suspended. The
+/// run is still going, so a second steer sent during that wait is accepted
+/// (it was refused with `RunClosing`: the end of the run had closed the
+/// inbox before deciding to wait), ends the wait and reaches the model; the
+/// run then waits again and still gets the delegate's result.
+#[tokio::test]
+async fn a_steer_during_the_run_end_wait_is_accepted_and_applied() {
+    let (delegation_tx, delegation_rx) = oneshot::channel();
+    let mut harness = TestHarness::new(vec![], Some(delegation_tx)).await;
+    let inbox = Arc::new(crate::agent::turn_control::SteeringInbox::new(
+        querymt_agent_core::model::TurnId::new(),
+    ));
+    harness.env.steering = Some(inbox.clone());
+    let tool_call = mock_querymt_tool_call(
+        "call-1",
+        "delegate",
+        r#"{"target_agent_id":"agent","objective":"task"}"#,
+    );
+    let (answered_tx, mut answered_rx) = tokio::sync::mpsc::unbounded_channel();
+    let seen = Arc::new(StdMutex::new(Vec::<String>::new()));
+    let text_of = |messages: &[querymt::chat::ChatMessage]| {
+        messages
+            .iter()
+            .map(|message| message.text())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut seq = Sequence::new();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat()
+        .times(1)
+        .in_sequence(&mut seq)
+        .returning(move |_| Ok(MockChatResponse::with_tools("", vec![tool_call.clone()]).into()));
+    // The answers to the first and the second steer: each ends the run, which
+    // then waits for the delegation.
+    for answer in ["still running", "noted"] {
+        let answered = answered_tx.clone();
+        let recorded = seen.clone();
+        harness
+            .provider_mut()
+            .await
+            .expect_chat()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(move |messages| {
+                recorded.lock().unwrap().push(text_of(messages));
+                let _ = answered.send(());
+                Ok(MockChatResponse::text_only(answer).into())
+            });
+    }
+    let recorded = seen.clone();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat()
+        .times(1)
+        .in_sequence(&mut seq)
+        .returning(move |messages| {
+            recorded.lock().unwrap().push(text_of(messages));
+            Ok(MockChatResponse::text_only("done").into())
+        });
+    harness
+        .provider_mut()
+        .await
+        .expect_call_tool()
+        .returning(|_, _| {
+            Ok(vec![querymt::chat::ToolResultPart::Text {
+                text: "ok".to_string(),
+            }])
+        })
+        .times(1);
+    harness
+        .provider_mut()
+        .await
+        .expect_tools()
+        .return_const(None)
+        .times(0..);
+
+    let session_id = harness.session_id.clone();
+    let config = harness.config.clone();
+    let steer = |text: &'static str| {
+        vec![ContentBlock::Text(crate::acp::protocol::TextContent::new(
+            text,
+        ))]
+    };
+    let steering = tokio::spawn(async move {
+        let delegation_id = delegation_rx.await.expect("delegation id");
+        inbox
+            .push("steer-1".to_string(), None, steer("how is it going?"))
+            .await
+            .expect("the first steer is accepted");
+        // The model answered the first steer; the run's end now waits for
+        // the delegation.
+        answered_rx
+            .recv()
+            .await
+            .expect("the first steer is answered");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let second = inbox
+            .push("steer-2".to_string(), None, steer("also check the docs"))
+            .await;
+        if second.is_ok() {
+            answered_rx
+                .recv()
+                .await
+                .expect("the second steer is answered");
+        }
+        config.emit_event(
+            &session_id,
+            AgentEventKind::DelegationCompleted {
+                delegation_id,
+                result: Some("delegate-result".to_string()),
+            },
+        );
+        second
+    });
+
+    let outcome = tokio::time::timeout(Duration::from_secs(10), harness.run()).await;
+    let second = steering.await.expect("the steering task");
+    assert!(
+        second.is_ok(),
+        "a steer while the run waits is accepted: {second:?}"
+    );
+    assert_eq!(
+        outcome.expect("the run ends once the delegation reported"),
+        CycleOutcome::Completed
+    );
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen[1].contains("also check the docs"),
+        "the second steer reaches the model: {}",
+        seen[1]
+    );
+    assert!(
+        seen[2].contains("delegate-result"),
+        "the result reaches the model: {}",
+        seen[2]
+    );
+}
+
 /// An aliased spelling (`filePath`, `oldString`, ...) and the canonical spelling
 /// name the same file. Access is declared from the normalised arguments, so the
 /// dependent edits are serialized and applied in model order.
