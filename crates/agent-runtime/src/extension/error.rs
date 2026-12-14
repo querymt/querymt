@@ -40,6 +40,28 @@ pub enum InstallError {
         /// The extension that tried to fill it again.
         second: ExtensionId,
     },
+    /// Two extensions handle the same built-in command.
+    #[error(
+        "the built-in command `{builtin}` is handled by extension `{first}` and by extension `{second}`"
+    )]
+    DuplicateBuiltinCommand {
+        /// The command name, with its slash.
+        builtin: &'static str,
+        /// The extension that registered it first.
+        first: ExtensionId,
+        /// The extension that tried to register it again.
+        second: ExtensionId,
+    },
+    /// An extension registers a handler for a built-in that the kernel runs.
+    #[error(
+        "the built-in command `{builtin}` is run by the kernel; extension `{extension}` cannot handle it"
+    )]
+    KernelBuiltinCommand {
+        /// The command name, with its slash.
+        builtin: &'static str,
+        /// The extension that tried to handle it.
+        extension: ExtensionId,
+    },
     /// An extension requires a role that no composed extension fills.
     #[error("extension `{extension}` requires the {port} role, which no composed extension fills")]
     MissingPort {

@@ -6,33 +6,6 @@ use crate::acp::protocol::ExtRequest;
 use crate::send_agent::SendAgent;
 use std::sync::Arc;
 
-/// Covers agent-extensions / Worktree methods are listed.
-#[tokio::test]
-async fn worktree_methods_are_listed() {
-    let case = Case::new(State {
-        workspace: true,
-        profiles: false,
-    })
-    .await;
-    let methods = names(&case.report().await, "methods");
-    for method in WORKTREE_METHODS {
-        let name = format!("querymt/worktree/{method}");
-        assert!(methods.contains(&name), "{name}");
-    }
-}
-
-/// Covers agent-extensions / Runtime without worktree management.
-#[tokio::test]
-async fn runtime_without_worktree_management() {
-    let case = Case::new(State {
-        workspace: false,
-        profiles: false,
-    })
-    .await;
-    let methods = names(&case.report().await, "methods");
-    assert!(methods.iter().all(|m| !m.starts_with("querymt/worktree/")));
-}
-
 /// Covers agent-extensions / Profile methods with profiles or a mesh.
 #[tokio::test]
 async fn profile_methods_with_profiles_or_a_mesh() {

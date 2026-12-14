@@ -1,4 +1,77 @@
 use super::*;
+use querymt_agent_core::slash::builtin::{Builtin, BuiltinInvocation};
+
+/// Answers a prompt that names a built-in command with a handler, before the
+/// session is checked for writability and without an actor (design D6): the
+/// handler of the parsed built-in answers, and a built-in without one that
+/// the kernel does not run itself (`/worktree` without the worktree
+/// extension) gets the reply of a runtime without a workspace service.
+/// `Ok(None)` when the prompt is not a built-in or the kernel runs it
+/// (`/compact`).
+async fn answer_builtin_command(
+    runtime: &AgentRuntime,
+    req: &PromptRequest,
+) -> Result<Option<PromptResponse>, Error> {
+    let Some(invocation) = Builtin::parse(&req.prompt).map_err(crate::error::AgentError::from)?
+    else {
+        return Ok(None);
+    };
+    if let Some(handler) = runtime.ports().builtin_command(invocation.builtin) {
+        return handler.handle(runtime, invocation, req).await.map(Some);
+    }
+    if invocation.builtin == Builtin::Worktree {
+        return Ok(Some(
+            unhandled_worktree_reply(runtime, &invocation, req).await,
+        ));
+    }
+    Ok(None)
+}
+
+/// The reply to `/worktree` when no extension handles it: the same as for an
+/// agent without the workspace service, a successful turn carrying the
+/// `workspace_service_unavailable` error and the output on the session's
+/// stream.
+async fn unhandled_worktree_reply(
+    runtime: &AgentRuntime,
+    invocation: &BuiltinInvocation,
+    req: &PromptRequest,
+) -> PromptResponse {
+    use crate::worktree::WorktreeOpError;
+    let session_id = req.session_id.to_string();
+    let error = WorktreeOpError::ServiceUnavailable;
+    let record = invocation.record(querymt_agent_core::meta::client_prompt_id_from_meta(
+        req.meta.as_ref(),
+    ));
+    let tip = match runtime.hosting_config(&session_id).await {
+        Some(config) => {
+            let tip = config
+                .emit_ephemeral_event(
+                    &session_id,
+                    querymt_agent_core::events::AgentEventKind::WorktreeCommandOutput {
+                        code: Some(error.code().to_owned()),
+                        slash_command: Some(record),
+                        text: error.to_string(),
+                    },
+                )
+                .await;
+            // A session without an actor has nothing else to retire its stream.
+            if !runtime.session_has_actor(&session_id).await {
+                config.event_sink.retire_session_stream(&session_id).await;
+            }
+            tip
+        }
+        None => 0,
+    };
+    let mut meta = serde_json::Map::new();
+    meta.insert(
+        "querymt.worktree".into(),
+        serde_json::json!({ "error": error.error_data() }),
+    );
+    querymt_agent_core::meta::with_event_tip(
+        PromptResponse::new(crate::acp::protocol::StopReason::EndTurn).meta(meta),
+        tip,
+    )
+}
 
 /// SendAgent implementation for AgentRuntime
 ///
@@ -20,10 +93,10 @@ impl SendAgent for AgentRuntime {
 
     async fn prompt(&self, req: PromptRequest) -> Result<PromptResponse, Error> {
         let session_id = req.session_id.to_string();
-        // Native commands gate on the read-only reason themselves: an archived
-        // session may still inspect and remove its workspace.
-        let native = super::ext_methods::Worktree::handle_native_prompt(self, &req).await?;
-        if let Some(response) = native {
+        // Built-in commands with a handler gate on the read-only reason
+        // themselves: an archived session may still inspect and remove its
+        // workspace.
+        if let Some(response) = answer_builtin_command(self, &req).await? {
             return Ok(response);
         }
         self.session_materializer

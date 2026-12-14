@@ -1030,3 +1030,209 @@ async fn worktree_merge_runs_in_the_profile_runtime_hosting_the_worktree() {
 
     f.handle.shutdown().await;
 }
+
+/// A single agent built without the workspace service answers `/worktree`
+/// sent as a prompt with a reply that carries `workspace_service_unavailable`
+/// (a successful turn, not a protocol error), for a bare command and for a
+/// subcommand. Pinned before the built-in command handler seam replaces the
+/// call site: with no handler registered the kernel gives this same reply.
+#[tokio::test]
+async fn a_worktree_prompt_on_an_agent_without_the_workspace_service_replies_unavailable() {
+    let (builder, setup, _storage, _plugin_dir) =
+        slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
+    let handle = crate::local_handle_with_extensions(
+        Arc::new(builder.build()),
+        vec![querymt_agent_skills::extension::factory(setup)],
+    )
+    .0;
+    let cwd = tempfile::TempDir::new().expect("cwd");
+    let session = handle
+        .new_session(crate::acp::protocol::NewSessionRequest::new(
+            cwd.path().to_path_buf(),
+        ))
+        .await
+        .expect("session")
+        .session_id
+        .to_string();
+
+    // A bare command is a usage error: the words parse before the service is
+    // looked up.
+    let usage = native_command(&handle, &session, "/worktree")
+        .await
+        .expect("bare command answers");
+    assert_eq!(usage["error"]["code"], "invalid_options", "{usage}");
+
+    for command in ["/worktree list", "/worktree create"] {
+        let reply = native_command(&handle, &session, command)
+            .await
+            .unwrap_or_else(|err| panic!("{command} answers: {err:?}"));
+        assert_eq!(
+            reply["error"]["code"], "workspace_service_unavailable",
+            "{command}: {reply}"
+        );
+    }
+
+    handle.shutdown().await;
+}
+
+/// The worktree extension states at install that a runtime with a
+/// workspace service cannot resume a stored session from cold for a peer
+/// that does not act for the owner (task 7.6); it states no owner rules, so
+/// the other conditions of the kernel are unchanged. (Moved from the
+/// materializer's `worktree_binding_tests` with the extension.)
+#[tokio::test]
+async fn restricted_cold_resume_is_unsupported_while_worktrees_are_managed() {
+    let managed = slash_worktree_fixture(agent_level_registry()).await;
+    assert!(
+        !managed
+            .handle
+            .session_materializer
+            .supports_restricted_cold_resume()
+    );
+    assert!(!managed.handle.config.has_owner_rules());
+
+    let (builder, setup, _storage, _plugin_dir) =
+        slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
+    let plain = crate::local_handle_with_extensions(
+        Arc::new(builder.build()),
+        vec![querymt_agent_skills::extension::factory(setup)],
+    )
+    .0;
+    assert!(plain.session_materializer.supports_restricted_cold_resume());
+}
+
+/// With no handler registered for `/worktree` (a runtime composed without the
+/// worktree extension) every `/worktree` prompt is answered
+/// `workspace_service_unavailable` as a transient reply: a successful turn
+/// carrying the error, its output an ephemeral event on the session's stream,
+/// nothing journaled (no `WorktreeCommandCompleted`, not even for a durable
+/// subcommand), and a bare `/worktree` gets the same reply. The same holds
+/// for a runtime built with a workspace service (task 8.1, prompt seam
+/// requirement 4 as amended by deviations.md DEV-123; design D6).
+#[tokio::test]
+async fn a_worktree_prompt_with_no_handler_replies_unavailable() {
+    let (builder, _setup, storage, _plugin_dir) =
+        slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
+    let handle = AgentRuntime::from_config(Arc::new(builder.build()));
+    assert!(handle.config.workspace_service().is_none());
+    assert_unhandled_worktree_replies(&handle, &storage).await;
+    handle.shutdown().await;
+
+    let (builder, _setup, storage, _plugin_dir) =
+        slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
+    let storage_root = tempfile::TempDir::new().expect("storage root");
+    let service = Arc::new(crate::worktree::WorkspaceService::new(
+        Arc::new(crate::worktree::GixRepoOps::new()),
+        storage
+            .workspace_repository()
+            .expect("sqlite storage exposes a workspace repository"),
+        storage_root.path(),
+    ));
+    let handle =
+        AgentRuntime::from_config(Arc::new(builder.with_workspace_service(service).build()));
+    assert!(handle.config.workspace_service().is_some());
+    assert_unhandled_worktree_replies(&handle, &storage).await;
+    handle.shutdown().await;
+}
+
+/// The no-handler reply of [`a_worktree_prompt_with_no_handler_replies_unavailable`]
+/// on `handle`, for a bare command, a read-only and a durable subcommand.
+async fn assert_unhandled_worktree_replies(
+    handle: &AgentRuntime,
+    storage: &crate::session::sqlite_storage::SqliteStorage,
+) {
+    use crate::events::AgentEventKind;
+
+    assert!(
+        handle
+            .ports()
+            .builtin_command(querymt_agent_core::slash::builtin::Builtin::Worktree)
+            .is_none()
+    );
+    let repo = crate::worktree::test_support::init_repo();
+    let session = handle
+        .new_session(crate::acp::protocol::NewSessionRequest::new(
+            repo.path().to_path_buf(),
+        ))
+        .await
+        .expect("session")
+        .session_id
+        .to_string();
+
+    for command in [
+        "/worktree",
+        "/worktree list",
+        "/worktree create",
+        "/worktree publish",
+    ] {
+        let mut events = handle.config.subscribe_events();
+        let response = prompt(handle, &session, command)
+            .await
+            .unwrap_or_else(|err| panic!("{command} answers: {err:?}"));
+        let meta = response.meta.as_ref().expect("reply meta");
+        assert_eq!(
+            meta["querymt.worktree"]["error"]["code"], "workspace_service_unavailable",
+            "{command}: {meta:?}"
+        );
+        let tip = meta["querymt"]["eventTip"].as_i64().expect("event tip");
+        let mut output = None;
+        while let Ok(envelope) = events.try_recv() {
+            if let Some(event) = envelope.as_ephemeral()
+                && event.session_id == session
+                && let AgentEventKind::WorktreeCommandOutput { code, .. } = &event.kind
+            {
+                output = Some((event.session_seq, code.clone()));
+            }
+        }
+        assert_eq!(
+            output,
+            Some((tip, Some("workspace_service_unavailable".to_owned()))),
+            "{command}: the transient output is the reply's event tip"
+        );
+    }
+
+    let journaled = storage
+        .event_journal()
+        .load_session_stream(&session, None, None)
+        .await
+        .unwrap();
+    assert!(
+        !journaled
+            .into_iter()
+            .map(crate::events::AgentEvent::from)
+            .any(|event| matches!(
+                event.kind,
+                AgentEventKind::WorktreeCommandCompleted { .. }
+                    | AgentEventKind::WorktreeCommandOutput { .. }
+            )),
+        "no worktree reply is journaled"
+    );
+}
+
+/// A runtime built with a workspace service and without the worktree
+/// extension has no cold-resume predicate of the extension, so it allows
+/// restricted cold resume (it refused it before task 8.1); the kernel's own
+/// conditions are unchanged (deviations.md DEV-123, CHANGELOG).
+#[tokio::test]
+async fn restricted_cold_resume_is_allowed_with_a_workspace_service_and_no_worktree_extension() {
+    let (builder, _setup, storage, _plugin_dir) =
+        slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
+    let storage_root = tempfile::TempDir::new().expect("storage root");
+    let service = Arc::new(crate::worktree::WorkspaceService::new(
+        Arc::new(crate::worktree::GixRepoOps::new()),
+        storage
+            .workspace_repository()
+            .expect("sqlite storage exposes a workspace repository"),
+        storage_root.path(),
+    ));
+    let handle =
+        AgentRuntime::from_config(Arc::new(builder.with_workspace_service(service).build()));
+    assert!(handle.config.workspace_service().is_some());
+    assert!(!handle.config.has_owner_rules());
+    assert!(
+        handle
+            .session_materializer
+            .supports_restricted_cold_resume()
+    );
+    handle.shutdown().await;
+}

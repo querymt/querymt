@@ -821,7 +821,7 @@ impl AgentRuntime {
     /// # Errors
     ///
     /// Fails when preparation, binding or finalization fails.
-    pub(crate) async fn materialize_new_session(
+    pub async fn materialize_new_session(
         &self,
         host: &SessionHost<'_>,
         req: NewSessionRequest,

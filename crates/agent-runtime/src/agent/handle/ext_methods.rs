@@ -101,10 +101,6 @@ fn mesh_running(h: &AgentRuntime) -> bool {
         .is_some_and(|endpoints| endpoints.mesh_active())
 }
 
-pub(super) fn with_workspace_service(h: &AgentRuntime) -> bool {
-    h.config.workspace_service().is_some()
-}
-
 pub(super) fn with_session_lifecycle(h: &AgentRuntime) -> bool {
     h.supports_session_lifecycle_contract()
 }
@@ -393,146 +389,6 @@ impl Extension for Sessions {
             features.session_mcp_replace = true;
             features.steering = true;
         });
-        Ok(())
-    }
-}
-
-// ── worktree ──────────────────────────────────────────────────────────────
-
-/// The worktree extension, in place until task 8.1 moves it. It states
-/// at install that a runtime with a workspace service cannot resume a
-/// stored session from cold for a turn that does not act for the owner
-/// (task 7.6, design D6). It does not state owner rules: a workspace
-/// service does not refuse a restricted prompt turn.
-pub struct Worktree {
-    managed: bool,
-    /// What a member of this runtime gets of it (task 7.8): the shared
-    /// workspace service. Only a runtime with a roster derives members.
-    member_installer: Option<Arc<dyn crate::extension::MemberInstaller>>,
-}
-
-impl Worktree {
-    const ID: ExtensionId = ExtensionId::new("worktree");
-
-    pub(crate) fn of(
-        derives_members: bool,
-        config: &crate::agent::agent_config::AgentConfig,
-    ) -> Self {
-        Self {
-            managed: config.workspace_service().is_some(),
-            member_installer: crate::agent::member_installers::worktree_installer(
-                derives_members,
-                config,
-            ),
-        }
-    }
-}
-
-served!(
-    Worktree,
-    WorktreeCreate,
-    "querymt/worktree/create",
-    serve_worktree_create,
-    |h, req| Worktree::handle_ext_worktree_create(h, req)
-);
-served!(
-    Worktree,
-    WorktreeHandoff,
-    "querymt/worktree/handoff",
-    serve_worktree_handoff,
-    |h, req| Worktree::handle_ext_worktree_handoff(h, req)
-);
-served!(
-    Worktree,
-    WorktreeList,
-    "querymt/worktree/list",
-    serve_worktree_list,
-    |h, req| Worktree::handle_ext_worktree_list(h)
-);
-served!(
-    Worktree,
-    WorktreeStatus,
-    "querymt/worktree/status",
-    serve_worktree_status,
-    |h, req| Worktree::handle_ext_worktree_status(h, req)
-);
-served!(
-    Worktree,
-    WorktreeResult,
-    "querymt/worktree/result",
-    serve_worktree_result,
-    |h, req| Worktree::handle_ext_worktree_result(h, req)
-);
-served!(
-    Worktree,
-    WorktreePublish,
-    "querymt/worktree/publish",
-    serve_worktree_publish,
-    |h, req| Worktree::handle_ext_worktree_publish(h, req)
-);
-served!(
-    Worktree,
-    WorktreeMerge,
-    "querymt/worktree/merge",
-    serve_worktree_merge,
-    |h, req| Worktree::handle_ext_worktree_merge(h, req)
-);
-served!(
-    Worktree,
-    WorktreeRemove,
-    "querymt/worktree/remove",
-    serve_worktree_remove,
-    |h, req| Worktree::handle_ext_worktree_remove(h, req)
-);
-served!(
-    Worktree,
-    WorktreeRecover,
-    "querymt/worktree/recover",
-    serve_worktree_recover,
-    |h, req| Worktree::handle_ext_worktree_recover(h, req)
-);
-served!(
-    Worktree,
-    WorktreeArchive,
-    "querymt/worktree/archive",
-    serve_worktree_archive,
-    |h, req| Worktree::handle_ext_worktree_archive(h, req)
-);
-
-impl Extension for Worktree {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        if self.managed {
-            b.restricted_cold_resume(|| false);
-        }
-        if let Some(installer) = &self.member_installer {
-            b.ports().member_installer(installer.clone());
-        }
-        // The ten worktree methods are listed while the runtime manages
-        // worktrees (it has a workspace service).
-        b.method::<WorktreeCreate, _, _>(&self, serve_worktree_create)
-            .when(with_workspace_service);
-        b.method::<WorktreeHandoff, _, _>(&self, serve_worktree_handoff)
-            .when(with_workspace_service);
-        b.method::<WorktreeList, _, _>(&self, serve_worktree_list)
-            .when(with_workspace_service);
-        b.method::<WorktreeStatus, _, _>(&self, serve_worktree_status)
-            .when(with_workspace_service);
-        b.method::<WorktreeResult, _, _>(&self, serve_worktree_result)
-            .when(with_workspace_service);
-        b.method::<WorktreePublish, _, _>(&self, serve_worktree_publish)
-            .when(with_workspace_service);
-        b.method::<WorktreeMerge, _, _>(&self, serve_worktree_merge)
-            .when(with_workspace_service);
-        b.method::<WorktreeRemove, _, _>(&self, serve_worktree_remove)
-            .when(with_workspace_service);
-        b.method::<WorktreeRecover, _, _>(&self, serve_worktree_recover)
-            .when(with_workspace_service);
-        b.method::<WorktreeArchive, _, _>(&self, serve_worktree_archive)
-            .when(with_workspace_service);
         Ok(())
     }
 }
@@ -833,7 +689,6 @@ impl Core {
         let derives = members::derives_members(&extras);
         let mut installs: Vec<Arc<dyn Extension>> = vec![Arc::new(Core), Arc::new(Sessions)];
         installs.extend(members::middleware_installs(derives));
-        installs.push(Arc::new(Worktree::of(derives, config)));
         installs.extend(members::knowledge_installs(derives, config));
         installs.extend([
             state.auth.clone() as Arc<dyn Extension>,
@@ -900,14 +755,6 @@ mod tests {
         let agent = TestAgent::new().await;
         for name in [
             "querymt/capabilities",
-            "querymt/worktree/create",
-            "querymt/worktree/list",
-            "querymt/worktree/status",
-            "querymt/worktree/result",
-            "querymt/worktree/publish",
-            "querymt/worktree/remove",
-            "querymt/worktree/recover",
-            "querymt/worktree/archive",
             "querymt/updatePlugins",
             "querymt/auth/account",
             "querymt/recipes/trustProvider",

@@ -360,6 +360,77 @@ async fn member_gets_what_its_parent_provides() {
     fixture.agent.shutdown().await;
 }
 
+/// The root `AgentBuilder::build` returns and the member derived from it each
+/// have a handler for `/worktree` (the worktree extension, from the
+/// composition root and from the parent's member installer), and each
+/// refuses restricted cold resume when a workspace service is set. The root
+/// has no hooks and no MCP servers, so the refusal is the worktree
+/// extension's predicate (deviations.md DEV-123 point 4).
+#[tokio::test]
+async fn built_root_and_its_member_handle_worktree_and_refuse_restricted_cold_resume() {
+    use querymt_agent_core::slash::builtin::Builtin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let workspaces = tempfile::tempdir().unwrap();
+    let mut mock = MockLlmProvider::new();
+    mock.expect_chat()
+        .times(0..)
+        .returning(|_| Ok(MockChatResponse::text_only("done").into()));
+    mock.expect_tools().return_const(None).times(0..);
+    let plugins = tempfile::tempdir().unwrap();
+    let registry = mock_plugin_registry_in(
+        plugins.path(),
+        Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
+            mock,
+            vec![],
+        ))),
+    )
+    .unwrap();
+    let storage = Arc::new(
+        crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+            .await
+            .unwrap(),
+    );
+    let agent = Agent::builder()
+        .provider("mock", "mock-model")
+        .cwd(dir.path())
+        .tools(["delegate"])
+        .delegate("coder", |member| member.provider("mock", "mock-model"))
+        .workspace(crate::config::WorkspaceSettings {
+            storage_root: Some(workspaces.path().to_path_buf()),
+            ..crate::config::WorkspaceSettings::enabled()
+        })
+        .infra(AgentInfra {
+            plugin_registry: Arc::new(registry),
+            storage: Some(storage),
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        })
+        .build()
+        .await
+        .unwrap();
+    let root = agent.inner();
+    let member = agent.delegate("coder").expect("the delegate is built");
+    for (name, runtime) in [("root", &root), ("member", &member)] {
+        assert!(
+            runtime.config.workspace_service().is_some(),
+            "{name} has a workspace service"
+        );
+        assert!(!runtime.config.has_owner_rules(), "{name} has no hooks");
+        assert!(
+            runtime.ports().builtin_command(Builtin::Worktree).is_some(),
+            "{name} has a /worktree handler"
+        );
+        assert!(
+            !runtime
+                .session_materializer
+                .supports_restricted_cold_resume(),
+            "{name} refuses restricted cold resume"
+        );
+    }
+    agent.shutdown().await;
+}
+
 /// Covers agent-extensions / Delegate with its own skills, hooks and
 /// middleware (the middleware part): the middleware entries of a member's
 /// specification are installed on it, and only on it.

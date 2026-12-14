@@ -1,3 +1,4 @@
+use super::builtin_command::BuiltinCommandHandler;
 use super::command_catalog::CommandCatalog;
 use super::endpoint_resolver::EndpointResolver;
 use super::error::InstallError;
@@ -14,6 +15,7 @@ use super::session_host::SessionHost;
 use super::session_observer::SessionObserver;
 use super::session_placement::SessionPlacement;
 use super::session_tools::SessionTools;
+use querymt_agent_core::slash::builtin::Builtin;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -39,6 +41,7 @@ pub struct Ports {
     prompt_expansion: Option<Arc<dyn PromptExpansion>>,
     command_catalogs: Vec<Arc<dyn CommandCatalog>>,
     profile_host: Option<Arc<dyn ProfileHost>>,
+    builtin_commands: Vec<(Builtin, ExtensionId, Arc<dyn BuiltinCommandHandler>)>,
 }
 
 impl Ports {
@@ -129,6 +132,16 @@ impl Ports {
         self.profile_host.as_ref()
     }
 
+    /// The handler of the built-in command `builtin`, if an extension
+    /// registered one.
+    #[must_use]
+    pub fn builtin_command(&self, builtin: Builtin) -> Option<&Arc<dyn BuiltinCommandHandler>> {
+        self.builtin_commands
+            .iter()
+            .find(|(handled, _, _)| *handled == builtin)
+            .map(|(_, _, handler)| handler)
+    }
+
     /// The providers of the ports a turn asks, for the config's slot.
     pub(super) fn turn_ports(&self) -> super::turn_ports::TurnPorts {
         super::turn_ports::TurnPorts {
@@ -156,6 +169,7 @@ impl Ports {
             PortId::PromptExpansion => self.prompt_expansion.is_some(),
             PortId::CommandCatalog => !self.command_catalogs.is_empty(),
             PortId::ProfileHost => self.profile_host.is_some(),
+            PortId::BuiltinCommand => !self.builtin_commands.is_empty(),
         }
     }
 }
@@ -274,6 +288,43 @@ impl PortsMut<'_> {
     pub fn profile_host(&mut self, provider: Arc<dyn ProfileHost>) -> Result<(), InstallError> {
         self.claim_single(PortId::ProfileHost)?;
         self.ports.profile_host = Some(provider);
+        Ok(())
+    }
+
+    /// Provides the handler of the built-in command `builtin`.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicateBuiltinCommand`, naming both extensions, when another
+    /// extension already handles it; `KernelBuiltinCommand` for `Compact`,
+    /// which the kernel runs.
+    pub fn builtin_command(
+        &mut self,
+        builtin: Builtin,
+        handler: Arc<dyn BuiltinCommandHandler>,
+    ) -> Result<(), InstallError> {
+        if builtin == Builtin::Compact {
+            return Err(InstallError::KernelBuiltinCommand {
+                builtin: builtin.name(),
+                extension: self.current.clone(),
+            });
+        }
+        if let Some((_, first, _)) = self
+            .ports
+            .builtin_commands
+            .iter()
+            .find(|(handled, _, _)| *handled == builtin)
+        {
+            return Err(InstallError::DuplicateBuiltinCommand {
+                builtin: builtin.name(),
+                first: first.clone(),
+                second: self.current.clone(),
+            });
+        }
+        self.append(PortId::BuiltinCommand);
+        self.ports
+            .builtin_commands
+            .push((builtin, self.current.clone(), handler));
         Ok(())
     }
 

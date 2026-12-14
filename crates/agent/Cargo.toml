@@ -54,6 +54,7 @@ querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
 querymt-agent-runtime = { path = "../agent-runtime" }
 querymt-agent-hooks = { path = "../agent-hooks" }
+querymt-agent-worktree = { path = "../agent-worktree" }
 querymt-agent-delegation = { path = "../agent-delegation" }
 querymt-agent-dotagents = { path = "../agent-dotagents" }
 querymt-agent-skills = { path = "../agent-skills" }

@@ -342,9 +342,10 @@ pub fn fixture_params(method: &str) -> Option<&'static str> {
 /// Every method `case` lists is served by its registered handler.
 pub async fn assert_every_listed_method_is_served(case: &Case) {
     let mut listed = case.handle.listed_extension_methods();
-    // A floor against an empty router: 55 without the mesh feature since the
-    // seven schedule methods left with the scheduler package (task 3.11).
-    assert!(listed.len() > 50, "{} methods listed", listed.len());
+    // A floor against an empty router: 42 without the mesh feature since the
+    // seven schedule methods left with the scheduler package (task 3.11) and
+    // the ten worktree methods with the worktree package (task 8.1).
+    assert!(listed.len() > 40, "{} methods listed", listed.len());
     // Leaving the mesh goes last: the other methods are asked while it is up.
     listed.sort_by_key(|name| *name == "querymt/mesh/leave");
     let empty = querymt_agent_core::type_map::TypeMap::new();
@@ -378,13 +379,13 @@ pub async fn assert_every_listed_method_is_served(case: &Case) {
 ///
 /// Every field but the two lists is equal. The lists are compared as sets
 /// (the report lists in registration order since task 3.4) and differ only
-/// as the spec accepts: the eight worktree methods that were served and not
-/// listed (with a workspace service), `querymt/updatePlugins` (with the
-/// plugin loaders), and, in build "c", the `querymt/mesh/` notifications that
-/// a build without the mesh feature does not list (task 3.6).
+/// as the spec accepts: `querymt/updatePlugins` (with the plugin loaders),
+/// and, in build "c", the `querymt/mesh/` notifications that a build without
+/// the mesh feature does not list (task 3.6). The `querymt/worktree/`
+/// methods are the worktree package's row of the table below.
 ///
 /// The kernel's composition holds no extracted package: the items of each row
-/// of `capabilities_ownership::EXTRACTED` (today the scheduler) are taken out of
+/// of `capabilities_ownership::EXTRACTED` (the scheduler, delegation, worktree) are taken out of
 /// the baseline, and the full composition checks them against the same files in
 /// `crates/agent/tests/it/capabilities_golden.rs` (task 3.15).
 pub(crate) async fn assert_report_is_otherwise_unchanged(build: &str, state_name: &str) {
@@ -400,7 +401,7 @@ pub(crate) async fn assert_report_is_otherwise_unchanged(build: &str, state_name
 /// The same comparison for a case a composition built.
 pub async fn assert_case_report_is_otherwise_unchanged(
     case: &Case,
-    state: State,
+    _state: State,
     build: &str,
     state_name: &str,
 ) {
@@ -414,15 +415,9 @@ pub async fn assert_case_report_is_otherwise_unchanged(
     let label = format!("{build}-{state_name}");
     super::capabilities_ownership::without_extracted(&mut baseline);
 
+    // The worktree methods are the worktree package's: its composition test
+    // lists them (`crates/agent/tests/it/capabilities_golden.rs`).
     let mut accepted_methods: BTreeSet<String> = BTreeSet::new();
-    if state.workspace {
-        accepted_methods.extend(
-            WORKTREE_METHODS
-                .iter()
-                .filter(|m| !matches!(**m, "handoff" | "merge"))
-                .map(|m| format!("querymt/worktree/{m}")),
-        );
-    }
     if cfg!(feature = "plugin-loaders") {
         accepted_methods.insert("querymt/updatePlugins".to_owned());
     }

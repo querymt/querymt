@@ -69,7 +69,11 @@ pub fn extensions() -> (
     SchedulesCell,
 ) {
     let (scheduler, schedules) = querymt_agent_scheduler::factory();
-    let mut factories = mesh_extensions();
+    // The worktree extension is the first of the build's list: the ten
+    // `querymt/worktree/*` methods, `/worktree` as a prompt, and the
+    // workspace service a member shares (design D14 contribution order).
+    let mut factories = vec![querymt_agent_worktree::WorktreeExtension::factory()];
+    factories.extend(mesh_extensions());
     // What the skills give a member (its catalog), for every root with a roster.
     factories.push(querymt_agent_skills::extension::member_factory());
     factories.push(scheduler);

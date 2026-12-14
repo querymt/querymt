@@ -273,7 +273,7 @@ impl AgentRuntime {
     /// (its owner was unreachable when it was opened). Always `false` without
     /// an `EndpointResolver`. A session that is both local and bookmarked is a
     /// conflict, not a remote session.
-    pub(crate) async fn is_remote_session(&self, session_id: &str) -> bool {
+    pub async fn is_remote_session(&self, session_id: &str) -> bool {
         if self.ports().endpoint_resolver().is_none() {
             return false;
         }

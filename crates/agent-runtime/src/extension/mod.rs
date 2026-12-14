@@ -146,6 +146,7 @@
 #![warn(missing_docs, unreachable_pub)]
 
 mod builder;
+mod builtin_command;
 mod command_catalog;
 mod contract;
 mod delegation_peers;
@@ -191,6 +192,7 @@ mod turn_ports;
 mod turn_principal;
 
 pub use builder::AgentRuntimeBuilder;
+pub use builtin_command::BuiltinCommandHandler;
 pub use command_catalog::{CommandCatalog, append_builtins};
 pub use contract::{After, Extension, WeakAgentRuntime};
 pub use delegation_peers::{MeshAttach, PeerRouting, RoutingTable};

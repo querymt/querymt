@@ -331,6 +331,15 @@ agent/execution/wait.rs: fn transition_waiting_for_event
 agent/execution/wait.rs: struct OpenWait
 agent/execution/wave_plan.rs: field CallInfo::access
 agent/execution/wave_plan.rs: field CallInfo::class
+agent/file_proxy.rs: enum FileProxyError
+agent/file_proxy.rs: enum ReadRemoteFileResponse
+agent/file_proxy.rs: field struct GetFileIndexResponse::files
+agent/file_proxy.rs: field struct GetFileIndexResponse::generated_at
+agent/file_proxy.rs: field struct GetFileIndexResponse::workspace_root
+agent/file_proxy.rs: fn impl FileProxyError::from_transport_failure
+agent/file_proxy.rs: fn impl ReadRemoteFileResponse::from_blocks
+agent/file_proxy.rs: fn is_shareable_path
+agent/file_proxy.rs: struct GetFileIndexResponse
 agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::create_confined_delegation_session
 agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::create_delegation_session
 agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::create_handoff_delegation_session
@@ -351,6 +360,7 @@ agent/handle/core.rs: fn impl AgentRuntime::is_shutdown
 agent/handle/core.rs: fn impl AgentRuntime::load_session
 agent/handle/core.rs: fn impl AgentRuntime::local_members
 agent/handle/core.rs: fn impl AgentRuntime::local_models
+agent/handle/core.rs: fn impl AgentRuntime::materialize_new_session
 agent/handle/core.rs: fn impl AgentRuntime::member_infos
 agent/handle/core.rs: fn impl AgentRuntime::model_inventory
 agent/handle/core.rs: fn impl AgentRuntime::new_session
@@ -372,6 +382,14 @@ agent/handle/core.rs: fn impl AgentRuntime::subscribe_events
 agent/handle/core.rs: fn impl AgentRuntime::subscribe_ext_notifications
 agent/handle/core.rs: fn impl AgentRuntime::tool_registry
 agent/handle/core.rs: fn impl AgentRuntime::workspace_manager_actor
+agent/handle/ext_methods.rs: fn session_delivery_barrier
+agent/handle/ext_session_history.rs: field struct HistorySource::bookmark
+agent/handle/ext_session_history.rs: field struct HistorySource::journal
+agent/handle/ext_session_history.rs: fn history_changed
+agent/handle/ext_session_history.rs: fn impl HistorySource::epoch_of
+agent/handle/ext_session_history.rs: fn impl HistorySource::node
+agent/handle/ext_session_history.rs: fn internal
+agent/handle/ext_session_history.rs: struct HistorySource
 agent/handle/mod.rs: field struct AgentRuntime::bridge
 agent/handle/mod.rs: field struct AgentRuntime::client_state
 agent/handle/mod.rs: field struct AgentRuntime::config
@@ -393,6 +411,7 @@ agent/handle/mod.rs: struct AgentRuntime
 agent/handle/mod.rs: type ProfileRuntime
 agent/handle/mod.rs: type ProfileRuntimeSlot
 agent/handle/mod.rs: use ext_session_history::HistorySource
+agent/handle/mod.rs: use self::session_control::SessionHost
 agent/handle/runtime_observation.rs: field struct ProbePause::entered
 agent/handle/runtime_observation.rs: field struct ProbePause::release
 agent/handle/runtime_observation.rs: fn impl AgentRuntime::observe_session_runtimes
@@ -409,16 +428,22 @@ agent/handle/session_config.rs: fn impl AgentRuntime::session_reasoning_effort
 agent/handle/session_config.rs: fn impl AgentRuntime::set_llm_config
 agent/handle/session_config.rs: fn impl AgentRuntime::set_provider
 agent/handle/session_config.rs: fn impl AgentRuntime::undo
+agent/handle/session_control.rs: enum SessionHost
 agent/handle/session_control.rs: fn impl AgentRuntime::announce_ownership_transfer
+agent/handle/session_control.rs: fn impl AgentRuntime::creation_host
 agent/handle/session_control.rs: fn impl AgentRuntime::hold_session
+agent/handle/session_control.rs: fn impl AgentRuntime::hosting_config
 agent/handle/session_control.rs: fn impl AgentRuntime::local_session_ref
 agent/handle/session_control.rs: fn impl AgentRuntime::owned_session_ref
 agent/handle/session_control.rs: fn impl AgentRuntime::release_session_hold
+agent/handle/session_control.rs: fn impl AgentRuntime::session_has_actor
+agent/handle/session_control.rs: fn impl AgentRuntime::session_host
 agent/handle/session_control.rs: fn impl AgentRuntime::session_is_busy
 agent/handle/session_control.rs: fn impl AgentRuntime::stop_session
 agent/handle/session_control.rs: fn impl AgentRuntime::stop_session_in_runtime
 agent/handle/session_control.rs: fn impl AgentRuntime::terminate_for_delete
 agent/handle/session_control.rs: fn impl AgentRuntime::unload_session_if_idle
+agent/handle/session_control.rs: fn impl SessionHost<'_>::handle
 agent/handle/session_holds.rs: struct SessionHold
 agent/handle/session_lifecycle.rs: fn impl super::AgentRuntime::get_session_lifecycle_unloaded
 agent/handle/session_lifecycle.rs: fn impl super::AgentRuntime::patch_session_lifecycle_unloaded
@@ -430,11 +455,15 @@ agent/handle/session_operation.rs: enum SessionOperationError
 agent/handle/session_operation.rs: field struct ResolvedSession::connected
 agent/handle/session_operation.rs: field struct ResolvedSession::session_ref
 agent/handle/session_operation.rs: fn impl AgentRuntime::execute_session_operation
+agent/handle/session_operation.rs: fn impl AgentRuntime::is_remote_session
 agent/handle/session_operation.rs: fn impl AgentRuntime::session_ref_for_operation
 agent/handle/session_operation.rs: fn impl AgentRuntime::with_remote_attachment
 agent/handle/session_operation.rs: fn impl AgentRuntime::with_remote_attachment_until
 agent/handle/session_operation.rs: fn impl SessionOperationError::into_acp_error
 agent/handle/session_operation.rs: struct ResolvedSession
+agent/handle/utils.rs: fn ext_json_response
+agent/handle/utils.rs: fn format_error_chain
+agent/handle/utils.rs: fn format_prefixed_error_chain
 agent/load_telemetry.rs: fn impl LoadProbe::log_finished
 agent/load_telemetry.rs: fn impl LoadProbe::mesh_delta
 agent/load_telemetry.rs: fn impl LoadProbe::start
@@ -747,6 +776,7 @@ agent/session_materializer.rs: fn impl SessionMaterializer::prepare_load_session
 agent/session_materializer.rs: fn impl SessionMaterializer::prepare_new_session
 agent/session_materializer.rs: fn impl SessionMaterializer::prepare_peer_load_session
 agent/session_materializer.rs: fn impl SessionMaterializer::prepare_resume_session
+agent/session_materializer.rs: fn impl SessionMaterializer::read_only_reason
 agent/session_materializer.rs: fn impl SessionMaterializer::recover_pending_fork
 agent/session_materializer.rs: fn impl SessionMaterializer::supports_restricted_cold_resume
 agent/session_materializer.rs: fn resolve_fork_target
@@ -881,6 +911,7 @@ chat_session.rs: fn trait ChatSessionExt::on_tool_call
 chat_session.rs: fn trait ChatSessionExt::on_tool_complete
 chat_session.rs: trait ChatSession
 chat_session.rs: trait ChatSessionExt
+control/capabilities.rs: fn get_capabilities
 control/delegate_models.rs: const DELEGATE_ASSIGNMENT_CONFLICT_ACP_CODE
 control/delegate_models.rs: const DELEGATE_MODELS_VERSION
 control/delegate_models.rs: enum DelegateAssignmentSource
@@ -932,6 +963,14 @@ control/delegate_models.rs: struct OrphanedDelegateAssignment
 control/delegate_models.rs: struct RequiredNullable
 control/delegate_models.rs: struct SetDelegateModelRequest
 control/delegate_models.rs: struct SetDelegateModelResponse
+control/mod.rs: mod capabilities
+control/mod.rs: mod capabilities_fixtures
+control/mod.rs: mod capabilities_ownership
+control/mod.rs: mod delegate_models
+control/mod.rs: mod elicitation_recovery
+control/mod.rs: mod notifications
+control/mod.rs: mod tool_inventory
+control/mod.rs: use querymt_agent_services::control::delegation_notifications
 control/notifications.rs: const MCP_AUTH_REQUIRED_VERSION
 control/notifications.rs: const MODELS_CHANGED_REASON_REFRESH_COMPLETED
 control/notifications.rs: field struct McpAuthRequiredNotification::error
@@ -1090,6 +1129,8 @@ extension/builder.rs: fn impl AgentRuntimeBuilder::restricted_cold_resume
 extension/builder.rs: fn impl AgentRuntimeBuilder::shutdown_cap
 extension/builder.rs: fn impl AgentRuntimeBuilder::stop_deadline
 extension/builder.rs: struct AgentRuntimeBuilder
+extension/builtin_command.rs: fn trait BuiltinCommandHandler::handle
+extension/builtin_command.rs: trait BuiltinCommandHandler
 extension/command_catalog.rs: fn append_builtins
 extension/command_catalog.rs: fn trait CommandCatalog::advertised
 extension/command_catalog.rs: fn trait CommandCatalog::opened
@@ -1376,6 +1417,7 @@ extension/mod.rs: mod hook_stages
 extension/mod.rs: mod scripted_commands_tests
 extension/mod.rs: mod scripted_stage_tests
 extension/mod.rs: use builder::AgentRuntimeBuilder
+extension/mod.rs: use builtin_command::BuiltinCommandHandler
 extension/mod.rs: use command_catalog::{CommandCatalog, append_builtins}
 extension/mod.rs: use contract::{After, Extension, WeakAgentRuntime}
 extension/mod.rs: use delegation_peers::{MeshAttach, PeerRouting, RoutingTable}
@@ -1464,6 +1506,7 @@ extension/model_source.rs: struct SourceRefresh
 extension/model_source.rs: struct SourcedModel
 extension/model_source.rs: trait ModelSource
 extension/model_source.rs: trait RemoteModelEnumerator
+extension/ports.rs: fn impl Ports::builtin_command
 extension/ports.rs: fn impl Ports::command_catalogs
 extension/ports.rs: fn impl Ports::endpoint_resolver
 extension/ports.rs: fn impl Ports::member_installers
@@ -1479,6 +1522,7 @@ extension/ports.rs: fn impl Ports::session_hosts
 extension/ports.rs: fn impl Ports::session_observers
 extension/ports.rs: fn impl Ports::session_placement
 extension/ports.rs: fn impl Ports::session_tools
+extension/ports.rs: fn impl PortsMut<'_>::builtin_command
 extension/ports.rs: fn impl PortsMut<'_>::command_catalog
 extension/ports.rs: fn impl PortsMut<'_>::endpoint_resolver
 extension/ports.rs: fn impl PortsMut<'_>::member_installer
@@ -1789,6 +1833,39 @@ extension/turn_principal.rs: struct PrincipalReach
 extension/turn_principal.rs: trait InteractionCheck
 extension/turn_principal.rs: trait TurnPrincipal
 extension/turn_principal.rs: use querymt_agent_core::{OriginId, TurnPolicy}
+lib.rs: mod acp
+lib.rs: mod agent
+lib.rs: mod api
+lib.rs: mod auth
+lib.rs: mod chat_session
+lib.rs: mod config
+lib.rs: mod control
+lib.rs: mod elicitation
+lib.rs: mod error
+lib.rs: mod extension
+lib.rs: mod knowledge
+lib.rs: mod mcp_auth
+lib.rs: mod middleware
+lib.rs: mod mod tools::builtins
+lib.rs: mod model_inventory
+lib.rs: mod model_registry
+lib.rs: mod plugin_update
+lib.rs: mod profile_host
+lib.rs: mod send_agent
+lib.rs: mod session
+lib.rs: mod template
+lib.rs: mod test_utils
+lib.rs: mod tools
+lib.rs: mod worktree
+lib.rs: use agent::{AgentConfig, AgentRuntime, SessionActor, SessionRegistry}
+lib.rs: use error::AgentError
+lib.rs: use mod tools::mod builtins::crate::agent::builtin_tools::{all_builtin_tools, builtin_tool_names}
+lib.rs: use mod tools::mod builtins::querymt_agent_services::tools::builtins::*
+lib.rs: use mod tools::querymt_agent_services::tools::*
+lib.rs: use mod worktree::querymt_agent_services::worktree::*
+lib.rs: use mod worktree::querymt_agent_services::worktree::test_support
+lib.rs: use mod worktree::querymt_agent_sqlite::repo_workspace
+lib.rs: use querymt_utils::secret_store::SecretStore
 middleware/assembly.rs: fn build_from_entries
 middleware/driver.rs: enum PreparedCallVerdict
 middleware/driver.rs: field struct PreparedBatch::calls

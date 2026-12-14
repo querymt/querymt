@@ -48,26 +48,6 @@ impl MemberInstaller for MiddlewareMember {
     }
 }
 
-/// The runtime's workspace service, shared with the member.
-struct WorktreeMember {
-    service: Option<Arc<crate::worktree::WorkspaceService>>,
-}
-
-impl MemberInstaller for WorktreeMember {
-    fn install_member(
-        &self,
-        member: &MemberBuildSpec,
-        builder: &mut MemberBuilder,
-    ) -> Result<(), InstallError> {
-        if member.scope == RuntimeScope::Inherit
-            && let Some(service) = self.service.clone()
-        {
-            builder.configure(|config| config.with_workspace_service(service));
-        }
-        Ok(())
-    }
-}
-
 /// The runtime's repository knowledge, shared with the member, and the
 /// member's own delivery override.
 struct KnowledgeMember {
@@ -145,18 +125,6 @@ fn installs(
 pub(crate) fn middleware_installs(derives_members: bool) -> Option<Arc<dyn Extension>> {
     installs(derives_members, "member middleware", || {
         Arc::new(MiddlewareMember)
-    })
-}
-
-/// The worktree extension's installer: the runtime's workspace service.
-pub(crate) fn worktree_installer(
-    derives_members: bool,
-    config: &AgentConfig,
-) -> Option<Arc<dyn MemberInstaller>> {
-    derives_members.then(|| {
-        Arc::new(WorktreeMember {
-            service: config.workspace_service(),
-        }) as Arc<dyn MemberInstaller>
     })
 }
 

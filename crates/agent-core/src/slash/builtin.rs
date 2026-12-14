@@ -12,7 +12,7 @@ use crate::protocol::{
 use crate::slash::descriptor::{AcceptedSubmission, ArgumentsNeed, Subcommand, descriptor_meta};
 
 /// The operations `/worktree` advertises, in the order the palette lists
-/// them. A test in `querymt-agent-runtime`'s `agent::handle::ext_worktree_ops`
+/// them. A test in `querymt-agent-runtime`'s `querymt-agent-worktree`
 /// checks that the parser accepts every name here and that none is missing.
 pub const WORKTREE_SUBCOMMANDS: &[Subcommand] = &[
     Subcommand {

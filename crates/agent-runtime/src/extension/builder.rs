@@ -278,8 +278,24 @@ mod tests {
         }
     }
 
+    /// A handler that answers nothing: only its registration is tested.
+    struct Unused;
+
+    #[async_trait]
+    impl crate::extension::BuiltinCommandHandler for Unused {
+        async fn handle(
+            &self,
+            _: &crate::agent::AgentRuntime,
+            _: querymt_agent_core::slash::builtin::BuiltinInvocation,
+            _: &crate::acp::protocol::PromptRequest,
+        ) -> Result<crate::acp::protocol::PromptResponse, Error> {
+            Err(Error::internal_error())
+        }
+    }
+
     /// What a test extension does on install.
     enum Install {
+        Builtin(querymt_agent_core::slash::builtin::Builtin),
         Placement,
         Source(&'static str),
         Require(PortId),
@@ -295,6 +311,9 @@ mod tests {
 
         fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), Err_> {
             match &self.1 {
+                Install::Builtin(builtin) => {
+                    b.ports().builtin_command(*builtin, Arc::new(Unused))?
+                }
                 Install::Placement => b.ports().session_placement(Arc::new(Anywhere))?,
                 Install::Source(name) => b.ports().model_source(Arc::new(Source(name))),
                 Install::Require(port) => b.require(*port),
@@ -329,6 +348,52 @@ mod tests {
         // A builder that refused an extension does not build afterwards.
         let error = builder.build().err().expect("the build is refused too");
         assert!(error.to_string().contains("`sandbox`"), "{error}");
+    }
+
+    #[test]
+    fn two_features_handle_the_same_builtin_command() {
+        use querymt_agent_core::slash::builtin::Builtin;
+        let mut builder = AgentRuntimeBuilder::new();
+        builder
+            .extension(Arc::new(Named(
+                "worktree",
+                Install::Builtin(Builtin::Worktree),
+            )))
+            .expect("the first handler is accepted");
+
+        let error = builder
+            .extension(Arc::new(Named(
+                "sandbox",
+                Install::Builtin(Builtin::Worktree),
+            )))
+            .err()
+            .expect("the second handler is refused");
+
+        assert!(matches!(
+            error,
+            InstallError::DuplicateBuiltinCommand { .. }
+        ));
+        let message = error.to_string();
+        assert!(message.contains("/worktree"), "{message}");
+        assert!(
+            message.contains("`worktree`") && message.contains("`sandbox`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn compact_stays_kernel_code() {
+        use querymt_agent_core::slash::builtin::Builtin;
+        let mut builder = AgentRuntimeBuilder::new();
+        let error = builder
+            .extension(Arc::new(Named(
+                "worktree",
+                Install::Builtin(Builtin::Compact),
+            )))
+            .err()
+            .expect("a handler of /compact is refused");
+        assert!(matches!(error, InstallError::KernelBuiltinCommand { .. }));
+        assert!(error.to_string().contains("/compact"), "{error}");
     }
 
     #[test]

@@ -14927,6 +14927,7 @@ dependencies = [
  "querymt-agent-services",
  "querymt-agent-skills",
  "querymt-agent-sqlite",
+ "querymt-agent-worktree",
  "querymt-provider-common",
  "querymt-remote",
  "querymt-utils",
@@ -15471,6 +15472,22 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid 1.29.3",
+]
+
+[[package]]
+name = "querymt-agent-worktree"
+version = "0.6.0"
+dependencies = [
+ "async-trait",
+ "querymt-agent-core",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-workspace-hack",
+ "serde",
+ "serde_json",
+ "strum 0.28.0",
+ "tracing",
  "uuid 1.29.3",
 ]
 

@@ -14,7 +14,7 @@ pub(crate) mod ext_recipes;
 pub mod ext_session_history;
 pub use ext_session_history::HistorySource;
 pub(crate) mod ext_session_ops;
-pub(crate) mod ext_worktree_ops;
+pub(crate) mod handoff_steps;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
 pub mod mcp_resume_tests;
@@ -32,7 +32,7 @@ pub mod session_operation;
 mod session_operation_delegate_tests;
 pub mod utils;
 
-pub(crate) use self::session_control::SessionHost;
+pub use self::session_control::SessionHost;
 use crate::acp::client_bridge::ClientBridgeSender;
 use crate::acp::protocol::{
     AuthenticateRequest, AuthenticateResponse, CancelNotification, CloseSessionRequest,

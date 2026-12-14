@@ -16,6 +16,9 @@ Fails when
     querymt-agent-scheduler), or a feature package names such an item of
     another feature package that the allowance file does not list as an edge
     (--verbose prints every reference with file and line);
+  * a non-test `.rs` file of crates/agent-runtime/src is on neither the
+    kernel list nor DESTINATIONS (the package and task that move it), or a
+    DESTINATIONS entry matches no such file (deviations.md DEV-125);
   * until task 10.2 removes this count: a progress word (mesh, peer, ...)
     occurs more often outside comments in the kernel files than the allowance
     says.
@@ -31,6 +34,11 @@ Usage:
   scripts/check-agent-kernel.py --measure    print the measured values as JSON
   scripts/check-agent-kernel.py --write-api  regenerate the public-item list
   scripts/check-agent-kernel.py --verbose    also print every counted word
+  scripts/check-agent-kernel.py --measure-file REL[:START-END]
+                                             production lines and words of one file
+                                             of crates/agent-runtime/src (or of a
+                                             line range of its production part), as
+                                             the line budget and word count read them
   scripts/check-agent-kernel.py --root DIR   check a checkout other than this one
 
 Standard library only (Python 3.9+).
@@ -57,7 +65,7 @@ KERNEL_INCLUDE = [
             "agent_config_builder turn_control tools utils objective event_chunk mcp mcp_skills "
             "mcp_server_set mcp_server_change session_mcp session_tool_inventory "
             "load_telemetry protocol undo snapshots undo_tests undo_integration_tests mod "
-            "local_session local_endpoint derive_member"
+            "local_session local_endpoint derive_member file_proxy"
         ).split()
     ],
     "agent/builtin_tools/",
@@ -66,6 +74,7 @@ KERNEL_INCLUDE = [
         f"middleware/{name}.rs"
         for name in "middleware_driver driver factory state assembly error flow mod".split()
     ],
+    "lib.rs",
     "elicitation.rs",
     "error.rs",
     "send_agent.rs",
@@ -73,6 +82,8 @@ KERNEL_INCLUDE = [
     "acp/client_bridge.rs",
     "acp/cwd.rs",
     "acp/trace_context.rs",
+    "control/mod.rs",
+    "control/capabilities.rs",
     "control/tool_inventory.rs",
     "control/notifications.rs",
     "control/delegate_models.rs",
@@ -82,7 +93,8 @@ KERNEL_INCLUDE = [
         for name in (
             "mod core session_control session_lifecycle session_config session_operation "
             "send_agent_impl send_agent_lifecycle send_agent_config agent_handle_impl "
-            "admin_cancel runtime_observation session_holds"
+            "admin_cancel runtime_observation session_holds handoff_steps "
+            "ext utils ext_methods ext_session_ops ext_session_history"
         ).split()
     ],
     # The extension API (design D2).
@@ -94,6 +106,63 @@ KERNEL_EXCLUDE = [
     "agent/builtin_tools/use_remote_provider.rs",
     "session/recipes.rs",
     "session/recipes/",
+]
+
+# Where the runtime files that are not on the kernel list go (design D1 rows),
+# with the task that moves them (deviations.md DEV-125, user decision (c),
+# points 4 and 5). Patterns as for KERNEL_INCLUDE; a file on the kernel list is
+# never matched. The check fails on a non-test file of KERNEL_SRC that is on
+# neither list, and on an entry that matches no such file: remove an entry when
+# its task has moved the files.
+DESTINATIONS = [
+    # querymt-agent-providers (task 8.7)
+    *[
+        (pattern, "querymt-agent-providers", "8.7")
+        for pattern in (
+            "auth/",
+            "mcp_auth.rs",
+            "model_inventory.rs",
+            "model_registry.rs",
+            "agent/handle/ext_auth.rs",
+            "agent/handle/ext_models.rs",
+            "agent/handle/ext_recipes.rs",
+            "agent/recipe_downloads.rs",
+            "session/recipes.rs",
+            "session/recipes/",
+        )
+    ],
+    # querymt-agent-middleware (task 8.8)
+    *[
+        (f"middleware/{name}.rs", "querymt-agent-middleware", "8.8")
+        for name in "context dedup_check limits modes output_limit parallel_edit_guard presets".split()
+    ],
+    # `MiddlewareMember` with the middleware package, `KnowledgeMember` with
+    # `knowledge/` (deviations.md DEV-94 ruling)
+    ("agent/member_installers.rs", "querymt-agent-middleware, querymt-agent", "8.8, 9.6"),
+    # querymt-agent-acp (task 9.3; 9.2 prepares)
+    ("acp/", "querymt-agent-acp", "9.3"),
+    ("control/elicitation_recovery.rs", "querymt-agent-acp", "9.3"),
+    # querymt-agent-config (task 9.4)
+    ("config/", "querymt-agent-config", "9.4"),
+    ("template.rs", "querymt-agent-config", "9.4"),
+    # querymt-agent-testkit (task 9.5, deferred by deviations.md DEV-60); the
+    # two capability fixtures are `test-support` code (DEV-125 point 4)
+    ("test_utils/", "querymt-agent-testkit", "9.5"),
+    ("control/capabilities_fixtures.rs", "querymt-agent-testkit", "9.5"),
+    ("control/capabilities_ownership.rs", "querymt-agent-testkit", "9.5"),
+    # querymt-agent, the composition root (task 9.6)
+    *[
+        (pattern, "querymt-agent", "9.6")
+        for pattern in (
+            "api/",
+            "profile_host.rs",
+            "agent/handle/ext_plugins.rs",
+            "agent/handle/ext_profiles.rs",
+            "plugin_update.rs",
+            "knowledge/",
+            "agent/repository_delivery.rs",
+        )
+    ],
 ]
 
 # Feature packages of design D1. The kernel may depend on none of them.
@@ -128,6 +197,10 @@ MOVED_FILES = {
         r"\bcrate::hooks\b",
         r"\bhooks::(?:engine|extension|output_parser|runner|schema)\b",
         r"src/hooks/",
+    ],
+    "querymt-agent-worktree": [
+        r"\bext_worktree_ops\b",
+        r"agent/handle/ext_worktree_ops\.rs",
     ],
     "querymt-agent-delegation": [
         r"\bcrate::delegation\b",
@@ -248,18 +321,50 @@ TRAIT_MEMBER = re.compile(
 IMPL_HEAD = re.compile(r"^(?P<indent>\s*)(?:unsafe\s+)?impl\b(?P<rest>[^{;]*)")
 
 
+def matches(rel: str, patterns):
+    return any(rel.startswith(p) if p.endswith("/") else rel == p for p in patterns)
+
+
 def kernel_files(root: Path):
     src = root / KERNEL_SRC
-
-    def matches(rel: str, patterns):
-        return any(rel.startswith(p) if p.endswith("/") else rel == p for p in patterns)
-
     out = []
     for path in sorted(src.rglob("*.rs")):
         rel = path.relative_to(src).as_posix()
         if matches(rel, KERNEL_INCLUDE) and not matches(rel, KERNEL_EXCLUDE):
             out.append((rel, path))
     return out
+
+
+def destination_check(root: Path):
+    """Errors for the runtime files the line budget does not count (DESTINATIONS).
+
+    Every `.rs` file of KERNEL_SRC that is not a test file (`TEST_FILE`) is
+    either on the kernel list or matched by a DESTINATIONS entry; an entry
+    that matches no such file fails too, so the list shrinks as tasks finish."""
+    src = root / KERNEL_SRC
+    kernel = {rel for rel, _ in kernel_files(root)}
+    used = {pattern: 0 for pattern, _, _ in DESTINATIONS}
+    errors = []
+    for path in sorted(src.rglob("*.rs")):
+        rel = path.relative_to(src).as_posix()
+        if rel in kernel or TEST_FILE.search(rel):
+            continue
+        hits = [pattern for pattern, _, _ in DESTINATIONS if matches(rel, [pattern])]
+        for pattern in hits:
+            used[pattern] += 1
+        if not hits:
+            lines = len(production_lines(rel, path.read_text(encoding="utf-8")))
+            errors.append(
+                f"runtime file on neither the kernel list nor DESTINATIONS: {KERNEL_SRC}/{rel} "
+                f"({lines} production lines); put it on KERNEL_INCLUDE or name its package and task"
+            )
+    for pattern, package, task in DESTINATIONS:
+        if not used[pattern]:
+            errors.append(
+                f"DESTINATIONS entry matches no uncounted runtime file: {pattern} ({package}, task {task}); "
+                f"remove it"
+            )
+    return errors
 
 
 def production_lines(rel: str, text: str):
@@ -664,8 +769,20 @@ def main():
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--write-api", action="store_true")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--measure-file", metavar="REL[:START-END]")
     args = parser.parse_args()
     root = args.root.resolve()
+
+    if args.measure_file:
+        rel, _, span = args.measure_file.partition(":")
+        production = production_lines(rel, (root / KERNEL_SRC / rel).read_text(encoding="utf-8"))
+        start, end = (int(n) for n in span.split("-")) if span else (1, len(production))
+        if span and not 1 <= start <= end <= len(production):
+            parser.error(f"range {span} is outside the {len(production)} production lines of {rel}")
+        code = strip_comments(production)[start - 1 : end]
+        words = {word: sum(line.lower().count(word) for line in code) for word in WORDS}
+        print(json.dumps({"file": rel, "lines": f"{start}-{end}", "production_lines": len(code), "words": words}, indent=2))
+        return 0
 
     measured, api = measure(root, args.verbose)
     if args.measure:
@@ -691,6 +808,7 @@ def main():
         elif count > limit:
             errors.append(f"word `{word}`: {count} occurrences exceed the allowance {limit}")
     errors.extend(check_edges(root, allowance))
+    errors.extend(destination_check(root))
     mesh_refs = mesh_references(root)
     mesh_limit = allowance.get("references", {}).get("mesh")
     if mesh_limit is None:

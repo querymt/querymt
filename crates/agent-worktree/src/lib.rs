@@ -11,20 +11,40 @@
 //! creation (`_meta.querymt.sessionWorkspace`), so the new session receives
 //! its own workspace and the current session is never moved.
 
-use super::ext_methods::Worktree;
-use super::utils::ext_json_response;
-use super::*;
-use crate::acp::delivery::with_event_tip;
-use crate::acp::protocol::{ContentBlock, StopReason};
-use crate::agent::session_materializer::ReadOnlyReason;
-use crate::worktree::{
-    FollowUp, HandoffHost, HandoffOptions, HandoffSummary, IsolatedSessionSpawner, Issuer,
-    MergeOptions, OwnerHost, WorkspaceTarget, WorktreeCreateRequest, WorktreeError,
-    WorktreeOpError, WorktreeOps, WorktreeRecoverResponse,
+use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_core::meta::with_event_tip;
+use querymt_agent_core::protocol::{
+    Error, ExtRequest, ExtResponse, NewSessionRequest, PromptRequest, PromptResponse, StopReason,
 };
-use querymt_agent_core::events::{AgentEventKind, ArchiveMerge, ArchiveRemoval};
+use querymt_agent_runtime::agent::AgentRuntime;
+use querymt_agent_runtime::agent::handle::SessionHost;
+use querymt_agent_runtime::agent::handle::utils::ext_json_response;
+use querymt_agent_runtime::agent::session_materializer::ReadOnlyReason;
+use querymt_agent_runtime::config::{MemberBuildSpec, RuntimeScope};
+use querymt_agent_runtime::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError,
+    MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
+};
+use querymt_agent_services::worktree::{
+    FollowUp, HandoffHost, HandoffOptions, IsolatedSessionSpawner, Issuer, MergeOptions, OwnerHost,
+    WorkspaceTarget, WorktreeCreateRequest, WorktreeError, WorktreeOpError, WorktreeOps,
+    WorktreeRecoverResponse,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The runtime hosting `session_id`, with the error as a typed operation
+/// error.
+async fn op_host<'a>(
+    runtime: &'a AgentRuntime,
+    session_id: &str,
+) -> Result<SessionHost<'a>, WorktreeOpError> {
+    runtime
+        .session_host(session_id)
+        .await
+        .map_err(|err| WorktreeOpError::from_acp(&err))
+}
 
 const NATIVE_USAGE: &str = "usage: /worktree create [ref] [name] | create --include-local-changes [name], \
      handoff [name] [--summary], list, status [id], result [id], publish [id], \
@@ -357,14 +377,20 @@ impl NativeCommand {
     }
 }
 
-/// Native commands are parsed before prompt expansion and never sent to a model.
-pub(super) fn native_worktree_command(
-    prompt: &[ContentBlock],
-) -> Result<Option<querymt_agent_core::slash::builtin::BuiltinInvocation>, Error> {
-    use querymt_agent_core::slash::builtin::Builtin;
-    Ok(Builtin::parse(prompt)
-        .map_err(crate::error::AgentError::from)?
-        .filter(|invocation| invocation.builtin == Builtin::Worktree))
+/// The handler of `/worktree` as a prompt: the kernel parses the prompt and
+/// calls it before the session is checked for writability, without an actor.
+pub(crate) struct WorktreeCommands;
+
+#[async_trait::async_trait]
+impl querymt_agent_runtime::extension::BuiltinCommandHandler for WorktreeCommands {
+    async fn handle(
+        &self,
+        runtime: &AgentRuntime,
+        invocation: querymt_agent_core::slash::builtin::BuiltinInvocation,
+        request: &PromptRequest,
+    ) -> Result<PromptResponse, Error> {
+        WorktreeExtension::handle_native_prompt(runtime, invocation, request).await
+    }
 }
 
 /// Creates worktree sessions for [`WorktreeOps::create`] through the same
@@ -386,7 +412,7 @@ impl IsolatedSessionSpawner for WorktreeSpawner<'_> {
     ) -> Result<String, WorktreeOpError> {
         let meta = serde_json::Map::from_iter([(
             querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
-            serde_json::json!({ crate::worktree::SESSION_WORKSPACE_META_KEY: session_workspace }),
+            serde_json::json!({ querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY: session_workspace }),
         )]);
         let response = self
             .connection
@@ -449,7 +475,7 @@ struct HandoffRecoveryGuard {
     workspace_id: String,
     /// Exclusive activity lease, held until the transfer commits. `None` when
     /// the transfer had already committed.
-    lease: Option<crate::worktree::gate::CheckoutActivityLease>,
+    lease: Option<querymt_agent_services::worktree::gate::CheckoutActivityLease>,
 }
 
 impl HandoffRecoveryGuard {
@@ -462,389 +488,7 @@ impl HandoffRecoveryGuard {
     }
 }
 
-/// Session-layer steps shared by handoff, archive and removal.
-#[async_trait::async_trait]
-impl OwnerHost for AgentRuntime {
-    async fn is_local(&self, session_id: &str) -> Result<bool, WorktreeOpError> {
-        if self.is_remote_session(session_id).await {
-            return Ok(false);
-        }
-        Ok(self
-            .config
-            .storage
-            .session_store()
-            .get_session(session_id)
-            .await?
-            .is_some())
-    }
-
-    async fn quiesce_owner(&self, session_id: &str) -> Result<(), WorktreeOpError> {
-        let busy = self
-            .unload_session_if_idle(session_id)
-            .await
-            .map_err(|err| WorktreeOpError::from_acp(&err))?;
-        if busy {
-            return Err(WorktreeOpError::rejected(
-                "owner_active",
-                format!("session {session_id} has a running turn or queued input"),
-            ));
-        }
-        Ok(())
-    }
-
-    async fn ensure_idle(&self, session_id: &str) -> Result<(), WorktreeOpError> {
-        let busy = self
-            .session_is_busy(session_id)
-            .await
-            .map_err(|err| WorktreeOpError::from_acp(&err))?;
-        if busy {
-            return Err(WorktreeOpError::rejected(
-                "owner_active",
-                format!("session {session_id} has a running turn or queued input"),
-            ));
-        }
-        Ok(())
-    }
-
-    async fn session_cwd(&self, session_id: &str) -> Result<Option<PathBuf>, WorktreeOpError> {
-        Ok(self
-            .config
-            .storage
-            .session_store()
-            .get_session(session_id)
-            .await?
-            .and_then(|session| session.cwd))
-    }
-
-    async fn announce_archived(
-        &self,
-        owner: &str,
-        workspace_id: &str,
-        by_session_id: Option<&str>,
-        slash_command: Option<&querymt_agent_core::events::SlashCommandRecord>,
-        removal: Option<ArchiveRemoval>,
-        merged: Option<ArchiveMerge>,
-    ) -> Option<i64> {
-        let config = self.hosting_config(owner).await?;
-        let event = config
-            .emit_event_persisted(
-                owner,
-                AgentEventKind::WorktreeArchived {
-                    slash_command: slash_command.cloned(),
-                    workspace_id: workspace_id.to_string(),
-                    by_session_id: by_session_id.map(str::to_owned),
-                    removal,
-                    merged,
-                },
-            )
-            .await;
-        // The owner was unloaded by the quiesce step: no actor retires its stream.
-        config.event_sink.retire_session_stream(owner).await;
-        match event {
-            Ok(event) => Some(event.session_seq),
-            Err(err) => {
-                tracing::warn!(owner, error = %err, "failed to record archive announcement");
-                None
-            }
-        }
-    }
-}
-
-/// Session-layer steps of an ownership handoff (see [`HandoffHost`]).
-#[async_trait::async_trait]
-impl HandoffHost for AgentRuntime {
-    async fn summarize(&self, previous: &str) -> Result<HandoffSummary, WorktreeOpError> {
-        Worktree::summarize_in_runtime(Worktree::op_host(self, previous).await?.handle(), previous)
-            .await
-    }
-
-    async fn seed_summary(&self, successor: &str, summary: &str) -> Result<(), WorktreeOpError> {
-        Worktree::seed_summary_in_runtime(
-            Worktree::op_host(self, successor).await?.handle(),
-            successor,
-            summary,
-        )
-        .await
-    }
-
-    /// The successor is created by the runtime hosting the previous owner (so
-    /// it carries that runtime's execution config) and bound to the same
-    /// profile/runtime before it can be published; otherwise it could never
-    /// load once ownership moved.
-    async fn create_pending_successor(
-        &self,
-        previous: &str,
-        record: &crate::worktree::WorkspaceRecord,
-        name: Option<String>,
-    ) -> Result<String, WorktreeOpError> {
-        let host = Worktree::op_host(self, previous).await?;
-        let runtime = host.handle();
-        let successor =
-            Worktree::create_pending_successor_in_runtime(runtime, previous, record, name).await?;
-        if let Some(binding) = host.binding()
-            && let Some(profiles) = self.profiles()
-            && let Err(err) = profiles
-                .set_session_binding(&successor, binding.clone())
-                .await
-        {
-            Worktree::discard_successor_in_runtime(runtime, &successor).await;
-            return Err(WorktreeOpError::SessionStart(format!(
-                "failed to bind handoff successor to the owner's profile: {err}"
-            )));
-        }
-        Ok(successor)
-    }
-
-    async fn publish_successor(&self, successor: &str) -> Result<(), WorktreeOpError> {
-        Worktree::publish_successor_in_runtime(
-            Worktree::op_host(self, successor).await?.handle(),
-            successor,
-        )
-        .await
-    }
-
-    async fn announce_handoff(
-        &self,
-        previous: &str,
-        workspace_id: &str,
-        successor: &str,
-        summary_seeded: bool,
-        slash_command: Option<&querymt_agent_core::events::SlashCommandRecord>,
-    ) -> Option<i64> {
-        self.announce_ownership_transfer(
-            previous,
-            workspace_id,
-            successor,
-            summary_seeded,
-            slash_command,
-        )
-        .await
-    }
-
-    async fn discard_successor(&self, successor: &str) {
-        match self.session_host(successor).await {
-            Ok(host) => Worktree::discard_successor_in_runtime(host.handle(), successor).await,
-            Err(_) => Worktree::discard_successor_in_runtime(self, successor).await,
-        }
-    }
-}
-
-/// The summary of the latest compaction in `messages` (an effective
-/// history), when nothing but notices and tool records follows it: what a
-/// handoff can seed without summarizing again.
-fn current_compaction_summary(
-    messages: &[querymt_agent_core::model::AgentMessage],
-) -> Option<String> {
-    use querymt_agent_core::projection::{FollowKind, request_follows};
-    if request_follows(messages).answered != FollowKind::CompactionSummary {
-        return None;
-    }
-    messages.iter().rev().find_map(|message| {
-        message.parts.iter().find_map(|part| match part {
-            querymt_agent_core::model::MessagePart::Compaction { summary, .. } => {
-                Some(summary.clone())
-            }
-            _ => None,
-        })
-    })
-}
-
-impl Worktree {
-    /// [`Self::session_host`] with the error as a typed operation error.
-    async fn op_host<'a>(
-        runtime: &'a AgentRuntime,
-        session_id: &str,
-    ) -> Result<SessionHost<'a>, WorktreeOpError> {
-        runtime
-            .session_host(session_id)
-            .await
-            .map_err(|err| WorktreeOpError::from_acp(&err))
-    }
-
-    /// The previous owner's handoff summary, produced by the compaction
-    /// pipeline ([`summarize_history`]) with trigger `handoff`: both
-    /// compaction hooks run, a `pre_compaction` block is reported as
-    /// [`HandoffSummary::Blocked`], and the owner's active task is appended.
-    /// No compaction events are emitted and nothing is stored on the owner.
-    ///
-    /// When the owner's latest compaction summary is current (only notices
-    /// and tool records follow it), that summary is returned as it is: no
-    /// hook runs and no request is sent.
-    async fn summarize_in_runtime(
-        runtime: &AgentRuntime,
-        previous: &str,
-    ) -> Result<HandoffSummary, WorktreeOpError> {
-        use crate::agent::execution::{
-            SummaryContext, SummaryOutcome, TRIGGER_HANDOFF, summarize_history,
-        };
-        let failed = |message: String| WorktreeOpError::rejected("summary_failed", message);
-        let cancelled = || {
-            WorktreeOpError::rejected(
-                "summary_cancelled",
-                "the handoff summary was cancelled; ownership is unchanged",
-            )
-        };
-        // The owner's actor is already unloaded, so `session/cancel` finds no
-        // actor to stop: it reaches this step through the registration.
-        let cancel = runtime.admin_cancels.begin(previous);
-        let handle = runtime
-            .config
-            .provider
-            .with_session(previous)
-            .await
-            .map_err(|err| failed(err.to_string()))?;
-        let messages = handle
-            .get_effective_agent_history()
-            .await
-            .map_err(|err| failed(err.to_string()))?;
-        if messages.is_empty() {
-            return Ok(HandoffSummary::Empty);
-        }
-        if let Some(summary) = current_compaction_summary(&messages) {
-            // Honour a cancel accepted while the history was read.
-            let token = cancel.token().clone();
-            drop(cancel);
-            if token.is_cancelled() {
-                return Err(cancelled());
-            }
-            return Ok(HandoffSummary::Summary(summary));
-        }
-        // The task the previous owner was working on, from its stored state:
-        // its actor is unloaded, so there is no live run to read it from.
-        let active_task = runtime
-            .config
-            .provider
-            .history_store()
-            .get_current_task(previous)
-            .await
-            .map_err(|err| failed(err.to_string()))?;
-        // The handoff summary is a paid request outside any prompt: charge it
-        // to a maintenance cycle of the previous session.
-        let accounting = runtime
-            .config
-            .event_sink
-            .session_accounting(previous)
-            .await
-            .map_err(|err| failed(format!("accounting unavailable: {err}")))?;
-        let cycle =
-            querymt_agent_services::accounting::CycleAccounting::begin_maintenance(accounting);
-        // One id for both hooks: the handoff is not part of any run.
-        let turn_id = uuid::Uuid::now_v7().to_string();
-        // The owner's actor is unloaded, so the mode it ran in is not live
-        // state; hooks are told the agent's current default.
-        let default_mode = runtime
-            .config
-            .default_mode
-            .lock()
-            .map_or(crate::agent::core::AgentMode::Build, |mode| *mode);
-        let permission_mode = crate::extension::hook_stages::permission_mode_label(default_mode);
-        let session_cwd = handle.session().cwd.clone();
-        // The summary is sent where `[agent.execution.compaction]` says (the
-        // previous session's provider and model when it says nothing), like
-        // any other compaction. Building a provider can wait (a retry, a
-        // credential refresh, a mesh lookup) while the workspace is held
-        // exclusively, so the cancel reaches this step too, and the request
-        // itself (between retries, for a reply, between stream chunks).
-        let outcome = summarize_history(
-            &runtime.config,
-            SummaryContext {
-                session: &handle,
-                session_id: previous,
-                turn_id: &turn_id,
-                cwd: session_cwd.as_deref(),
-                permission_mode,
-                trigger: TRIGGER_HANDOFF,
-                instructions: None,
-                prompt_limit: None,
-                tool_changes: false,
-                cancel: cancel.token(),
-                cycle: &cycle,
-                active_task: active_task.as_ref(),
-                turn: None,
-                lifecycle: None,
-            },
-            &messages,
-        )
-        .await;
-        // The previous owner was unloaded by quiesce, so no actor retires the
-        // stream and accounting set up above. Release them now so no later
-        // failure leaks them; a successful announcement reopens the stream.
-        // The local holders must go first or the stream is not released.
-        drop(cycle);
-        runtime
-            .config
-            .event_sink
-            .retire_session_stream(previous)
-            .await;
-        // The step stays cancellable until here: deregister it, then honour
-        // any cancel it accepted, including one that arrived as the summary
-        // finished or while the stream was retired. The handoff has created
-        // nothing, so nothing is left behind.
-        let token = cancel.token().clone();
-        drop(cancel);
-        if token.is_cancelled() {
-            return Err(cancelled());
-        }
-        match outcome.map_err(|err| failed(err.to_string()))? {
-            SummaryOutcome::Summary(summarized) => {
-                Ok(HandoffSummary::Summary(summarized.result.summary))
-            }
-            SummaryOutcome::Blocked { message } => Ok(HandoffSummary::Blocked(message)),
-            // Nothing was sent: say so, instead of blaming the provider.
-            SummaryOutcome::PriceLimit { message } => {
-                let mut chars = message.chars();
-                let message = match chars.next() {
-                    Some(first) => first.to_lowercase().chain(chars).collect(),
-                    None => message,
-                };
-                Err(failed(format!("summary not requested: {message}")))
-            }
-        }
-    }
-
-    async fn seed_summary_in_runtime(
-        runtime: &AgentRuntime,
-        successor: &str,
-        summary: &str,
-    ) -> Result<(), WorktreeOpError> {
-        runtime
-            .session_materializer
-            .seed_handoff_summary(successor, summary)
-            .await
-            .map_err(|err| WorktreeOpError::rejected("summary_failed", err.to_string()))
-    }
-
-    async fn create_pending_successor_in_runtime(
-        runtime: &AgentRuntime,
-        previous: &str,
-        record: &crate::worktree::WorkspaceRecord,
-        name: Option<String>,
-    ) -> Result<String, WorktreeOpError> {
-        runtime
-            .session_materializer
-            .create_pending_handoff_successor(previous, record, name)
-            .await
-            .map_err(|err| WorktreeOpError::from_acp(&err))
-    }
-
-    async fn publish_successor_in_runtime(
-        runtime: &AgentRuntime,
-        successor: &str,
-    ) -> Result<(), WorktreeOpError> {
-        runtime
-            .session_materializer
-            .publish_handoff_successor(successor)
-            .await
-            .map_err(|err| WorktreeOpError::from_acp(&err))
-    }
-
-    async fn discard_successor_in_runtime(runtime: &AgentRuntime, successor: &str) {
-        runtime
-            .session_materializer
-            .discard_pending_handoff_successor(successor)
-            .await;
-    }
-
+impl WorktreeExtension {
     /// Preconditions for recovering a handoff successor whose previous owner
     /// still owns the workspace (crash before the transfer): the owner must
     /// be idle and unloaded, and the exclusive activity lease is held until
@@ -970,7 +614,7 @@ impl Worktree {
         target: Option<&WorkspaceTarget>,
     ) -> Result<WorktreeOps, WorktreeOpError> {
         let service = match target {
-            Some(WorkspaceTarget::Session(session_id)) => Self::op_host(runtime, session_id)
+            Some(WorkspaceTarget::Session(session_id)) => op_host(runtime, session_id)
                 .await?
                 .handle()
                 .config
@@ -989,8 +633,12 @@ impl Worktree {
     /// the loaded profile runtimes by profile id.
     async fn workspace_services(
         runtime: &AgentRuntime,
-    ) -> Vec<Arc<crate::worktree::WorkspaceService>> {
-        let mut runtimes = match runtime.profiles() {
+    ) -> Vec<Arc<querymt_agent_services::worktree::WorkspaceService>> {
+        let mut runtimes = match runtime
+            .ports()
+            .profile_host()
+            .filter(|host| host.configured())
+        {
             Some(profiles) => profiles.materialized_runtimes().await,
             None => Vec::new(),
         };
@@ -1012,11 +660,14 @@ impl Worktree {
     async fn workspace_service_for(
         runtime: &AgentRuntime,
         workspace_id: &str,
-    ) -> Result<Option<Arc<crate::worktree::WorkspaceService>>, WorktreeOpError> {
+    ) -> Result<Option<Arc<querymt_agent_services::worktree::WorkspaceService>>, WorktreeOpError>
+    {
         let record = match runtime.config.storage.workspace_repository() {
             Some(registry) => {
                 registry
-                    .get_workspace(&crate::worktree::WorkspaceId::from_raw(workspace_id))
+                    .get_workspace(&querymt_agent_services::worktree::WorkspaceId::from_raw(
+                        workspace_id,
+                    ))
                     .await?
             }
             None => None,
@@ -1038,36 +689,6 @@ impl Worktree {
         Ok(holding_checkout.or(services.first()).cloned())
     }
 
-    /// The runtime a new worktree session is created in: the one hosting
-    /// its source session, or the one `session/new` would pick.
-    async fn worktree_creation_host<'a>(
-        runtime: &'a AgentRuntime,
-        source_session_id: Option<&str>,
-    ) -> Result<SessionHost<'a>, WorktreeOpError> {
-        let Some(source) = source_session_id else {
-            return match runtime.profiles() {
-                Some(profiles) => {
-                    let runtime = profiles
-                        .active_runtime()
-                        .await
-                        .map_err(|err| WorktreeOpError::SessionStart(format!("{err:#}")))?;
-                    Ok(SessionHost::Profile {
-                        handle: runtime.handle(),
-                        binding: runtime.session_binding(),
-                    })
-                }
-                None => Ok(SessionHost::Connection(runtime)),
-            };
-        };
-        // Like load/resume: a session from before profiles gets a binding,
-        // so its child lands where the source will run.
-        runtime
-            .adopt_unbound_session_binding(source)
-            .await
-            .map_err(|err| WorktreeOpError::from_acp(&err))?;
-        Self::op_host(runtime, source).await
-    }
-
     /// Create a session with its own managed worktree, in the runtime that
     /// hosts its source session (its workspace service, execution config and
     /// profile binding), or where `session/new` would create it.
@@ -1079,9 +700,10 @@ impl Worktree {
     pub async fn create_worktree_session(
         runtime: &AgentRuntime,
         request: WorktreeCreateRequest,
-    ) -> Result<crate::worktree::WorktreeCreateResponse, WorktreeOpError> {
-        let host =
-            Self::worktree_creation_host(runtime, request.source_session_id.as_deref()).await?;
+    ) -> Result<querymt_agent_services::worktree::WorktreeCreateResponse, WorktreeOpError> {
+        let host = runtime
+            .creation_host(request.source_session_id.as_deref())
+            .await?;
         let service = host
             .handle()
             .config
@@ -1094,13 +716,11 @@ impl Worktree {
         WorktreeOps::new(service).create(&spawner, request).await
     }
 
-    pub(super) async fn handle_native_prompt(
+    async fn handle_native_prompt(
         runtime: &AgentRuntime,
+        invocation: querymt_agent_core::slash::builtin::BuiltinInvocation,
         req: &PromptRequest,
-    ) -> Result<Option<PromptResponse>, Error> {
-        let Some(invocation) = native_worktree_command(&req.prompt)? else {
-            return Ok(None);
-        };
+    ) -> Result<PromptResponse, Error> {
         let words: Vec<String> = invocation
             .args
             .split_whitespace()
@@ -1216,7 +836,7 @@ impl Worktree {
                     };
                     // A session without an actor has nothing else to retire
                     // its stream.
-                    if runtime.owned_session_ref(&session_id).await.is_none() {
+                    if !runtime.session_has_actor(&session_id).await {
                         config.event_sink.retire_session_stream(&session_id).await;
                     }
                     tip
@@ -1227,7 +847,7 @@ impl Worktree {
         let mut meta = serde_json::Map::new();
         meta.insert("querymt.worktree".into(), payload);
         let response = PromptResponse::new(StopReason::EndTurn).meta(meta);
-        Ok(Some(with_event_tip(response, tip)))
+        Ok(with_event_tip(response, tip))
     }
 
     /// Execute a parsed native command against the typed operations core.
@@ -1381,7 +1001,7 @@ impl Worktree {
     /// `querymt/worktree/create`: create a new isolated session with its own
     /// managed checkout. Returns the new session identity without moving the
     /// current session's workspace.
-    pub(super) async fn handle_ext_worktree_create(
+    pub(crate) async fn handle_ext_worktree_create(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1391,7 +1011,7 @@ impl Worktree {
 
     /// `querymt/worktree/handoff`: move ownership of a ready workspace to a
     /// new session in the same checkout. The owner must be local and idle.
-    pub(super) async fn handle_ext_worktree_handoff(
+    pub(crate) async fn handle_ext_worktree_handoff(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1409,14 +1029,14 @@ impl Worktree {
     }
 
     /// `querymt/worktree/list`: all managed workspaces, newest first.
-    pub(super) async fn handle_ext_worktree_list(
+    pub(crate) async fn handle_ext_worktree_list(
         runtime: &AgentRuntime,
     ) -> Result<ExtResponse, Error> {
         render(async { Self::worktree_ops(runtime, None).await?.list().await }.await)
     }
 
     /// `querymt/worktree/status`: durable record plus live Git state.
-    pub(super) async fn handle_ext_worktree_status(
+    pub(crate) async fn handle_ext_worktree_status(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1435,7 +1055,7 @@ impl Worktree {
 
     /// `querymt/worktree/result`: retained baseline-relative review of
     /// published results; absence never implies integration. Read-only.
-    pub(super) async fn handle_ext_worktree_result(
+    pub(crate) async fn handle_ext_worktree_result(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1454,7 +1074,7 @@ impl Worktree {
 
     /// `querymt/worktree/publish`: explicitly publish the current working
     /// state of a workspace as an immutable, reviewable result.
-    pub(super) async fn handle_ext_worktree_publish(
+    pub(crate) async fn handle_ext_worktree_publish(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1476,7 +1096,7 @@ impl Worktree {
     /// as one squashed commit. `{workspace_id | session_id, commit?,
     /// archive?, remove?}`; `archive` and `remove` together are
     /// `invalid_options`.
-    pub(super) async fn handle_ext_worktree_merge(
+    pub(crate) async fn handle_ext_worktree_merge(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1503,7 +1123,7 @@ impl Worktree {
 
     /// `querymt/worktree/remove`: conservative removal. Refuses active
     /// ownership or any content that would be lost; reports retained refs.
-    pub(super) async fn handle_ext_worktree_remove(
+    pub(crate) async fn handle_ext_worktree_remove(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1521,7 +1141,7 @@ impl Worktree {
     }
 
     /// Archive inactive execution while preserving the durable session binding.
-    pub(super) async fn handle_ext_worktree_archive(
+    pub(crate) async fn handle_ext_worktree_archive(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1541,7 +1161,7 @@ impl Worktree {
     /// Explicitly recover persisted allocation/removal intent, or release a
     /// pending fork-isolation startup barrier by session id; never starts an
     /// actor.
-    pub(super) async fn handle_ext_worktree_recover(
+    pub(crate) async fn handle_ext_worktree_recover(
         runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
@@ -1576,7 +1196,9 @@ impl Worktree {
                     .meta
                     .as_ref()
                     .and_then(|meta| meta.get("querymt"))
-                    .and_then(|querymt| querymt.get(crate::worktree::SESSION_WORKSPACE_META_KEY))
+                    .and_then(|querymt| {
+                        querymt.get(querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY)
+                    })
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
                 ext_json_response(&serde_json::json!({
@@ -1602,6 +1224,215 @@ impl Worktree {
                 .await,
             ),
         }
+    }
+}
+
+// ── worktree ──────────────────────────────────────────────────────────────
+
+/// A [`Method`] type and the function that serves it.
+macro_rules! served {
+    ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident| $call:expr) => {
+        pub(crate) struct $method;
+
+        impl Method for $method {
+            const NAME: &'static str = $name;
+            type Params = RawParams;
+            type Reply = RawReply;
+        }
+
+        async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
+            let $h = cx.runtime();
+            #[allow(unused_variables)]
+            let $req = params.into_request($name);
+            $call.await.map(RawReply::from)
+        }
+    };
+}
+
+/// Whether the runtime manages worktrees (it has a workspace service).
+fn with_workspace_service(h: &AgentRuntime) -> bool {
+    h.config.workspace_service().is_some()
+}
+
+/// The runtime's workspace service, shared with the member.
+struct WorktreeMember {
+    service: Option<Arc<querymt_agent_services::worktree::WorkspaceService>>,
+}
+
+impl MemberInstaller for WorktreeMember {
+    fn install_member(
+        &self,
+        member: &MemberBuildSpec,
+        builder: &mut MemberBuilder,
+    ) -> Result<(), InstallError> {
+        if member.scope == RuntimeScope::Inherit
+            && let Some(service) = self.service.clone()
+        {
+            builder.configure(|config| config.with_workspace_service(service));
+        }
+        // A member has the worktree extension of its own configuration (it
+        // handles `/worktree` as a prompt, lists the methods while it has the
+        // service), and derives no members of its own.
+        builder.extension(WorktreeExtension::member_factory());
+        Ok(())
+    }
+}
+
+/// The worktree extension. It states at install that a runtime with a
+/// workspace service cannot resume a stored session from cold for a turn
+/// that does not act for the owner (task 7.6, design D6). It does not state
+/// owner rules: a workspace service does not refuse a restricted prompt
+/// turn. It handles `/worktree` as a prompt, managed or not, and gives a
+/// member the shared workspace service.
+pub struct WorktreeExtension {
+    managed: bool,
+    /// What a member of this runtime gets of it; `None` for a member, which
+    /// derives no members.
+    member_installer: Option<Arc<dyn MemberInstaller>>,
+}
+
+impl WorktreeExtension {
+    const ID: ExtensionId = ExtensionId::new("worktree");
+
+    /// The extension of a runtime with this configuration.
+    #[must_use]
+    pub fn of(config: &querymt_agent_runtime::agent::agent_config::AgentConfig) -> Self {
+        Self {
+            managed: config.workspace_service().is_some(),
+            member_installer: Some(Arc::new(WorktreeMember {
+                service: config.workspace_service(),
+            })),
+        }
+    }
+
+    /// The extension of a member runtime, which gives nothing to members.
+    fn member_factory() -> ExtensionFactory {
+        Box::new(|env| {
+            Arc::new(Self {
+                managed: env.config.workspace_service().is_some(),
+                member_installer: None,
+            })
+        })
+    }
+
+    /// The factory the composition root lists.
+    pub fn factory() -> ExtensionFactory {
+        Box::new(|env| Arc::new(Self::of(&env.config)))
+    }
+}
+
+served!(
+    WorktreeExtension,
+    WorktreeCreate,
+    "querymt/worktree/create",
+    serve_worktree_create,
+    |h, req| WorktreeExtension::handle_ext_worktree_create(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreeHandoff,
+    "querymt/worktree/handoff",
+    serve_worktree_handoff,
+    |h, req| WorktreeExtension::handle_ext_worktree_handoff(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreeList,
+    "querymt/worktree/list",
+    serve_worktree_list,
+    |h, req| WorktreeExtension::handle_ext_worktree_list(h)
+);
+served!(
+    WorktreeExtension,
+    WorktreeStatus,
+    "querymt/worktree/status",
+    serve_worktree_status,
+    |h, req| WorktreeExtension::handle_ext_worktree_status(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreeResult,
+    "querymt/worktree/result",
+    serve_worktree_result,
+    |h, req| WorktreeExtension::handle_ext_worktree_result(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreePublish,
+    "querymt/worktree/publish",
+    serve_worktree_publish,
+    |h, req| WorktreeExtension::handle_ext_worktree_publish(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreeMerge,
+    "querymt/worktree/merge",
+    serve_worktree_merge,
+    |h, req| WorktreeExtension::handle_ext_worktree_merge(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreeRemove,
+    "querymt/worktree/remove",
+    serve_worktree_remove,
+    |h, req| WorktreeExtension::handle_ext_worktree_remove(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreeRecover,
+    "querymt/worktree/recover",
+    serve_worktree_recover,
+    |h, req| WorktreeExtension::handle_ext_worktree_recover(h, req)
+);
+served!(
+    WorktreeExtension,
+    WorktreeArchive,
+    "querymt/worktree/archive",
+    serve_worktree_archive,
+    |h, req| WorktreeExtension::handle_ext_worktree_archive(h, req)
+);
+
+impl Extension for WorktreeExtension {
+    fn id(&self) -> ExtensionId {
+        Self::ID
+    }
+
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        if self.managed {
+            b.restricted_cold_resume(|| false);
+        }
+        // `/worktree` as a prompt, managed or not: without a workspace
+        // service the handler answers with the unavailable reply itself.
+        b.ports().builtin_command(
+            querymt_agent_core::slash::builtin::Builtin::Worktree,
+            Arc::new(WorktreeCommands),
+        )?;
+        if let Some(installer) = &self.member_installer {
+            b.ports().member_installer(installer.clone());
+        }
+        // The ten worktree methods are listed while the runtime manages
+        // worktrees (it has a workspace service).
+        b.method::<WorktreeCreate, _, _>(&self, serve_worktree_create)
+            .when(with_workspace_service);
+        b.method::<WorktreeHandoff, _, _>(&self, serve_worktree_handoff)
+            .when(with_workspace_service);
+        b.method::<WorktreeList, _, _>(&self, serve_worktree_list)
+            .when(with_workspace_service);
+        b.method::<WorktreeStatus, _, _>(&self, serve_worktree_status)
+            .when(with_workspace_service);
+        b.method::<WorktreeResult, _, _>(&self, serve_worktree_result)
+            .when(with_workspace_service);
+        b.method::<WorktreePublish, _, _>(&self, serve_worktree_publish)
+            .when(with_workspace_service);
+        b.method::<WorktreeMerge, _, _>(&self, serve_worktree_merge)
+            .when(with_workspace_service);
+        b.method::<WorktreeRemove, _, _>(&self, serve_worktree_remove)
+            .when(with_workspace_service);
+        b.method::<WorktreeRecover, _, _>(&self, serve_worktree_recover)
+            .when(with_workspace_service);
+        b.method::<WorktreeArchive, _, _>(&self, serve_worktree_archive)
+            .when(with_workspace_service);
+        Ok(())
     }
 }
 
@@ -1804,5 +1635,23 @@ mod native_command_tests {
         ] {
             assert!(parse(invalid).is_err(), "{invalid:?} must be rejected");
         }
+    }
+}
+
+/// Log targets: the worktree code logs under the crate's own module path,
+/// which keeps the `querymt_agent` prefix that `querymt_agent=debug` filters
+/// match; the old `querymt_agent_runtime::agent::handle::ext_worktree_ops`
+/// path no longer does.
+#[cfg(test)]
+mod log_target_tests {
+    const WORKTREE_PATH: &str = module_path!();
+
+    #[test]
+    fn agent_log_targets_keep_querymt_agent_prefix() {
+        assert!(
+            WORKTREE_PATH.starts_with("querymt_agent"),
+            "{WORKTREE_PATH}"
+        );
+        assert_eq!(WORKTREE_PATH, "querymt_agent_worktree::log_target_tests");
     }
 }

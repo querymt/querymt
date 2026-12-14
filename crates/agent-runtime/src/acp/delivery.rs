@@ -21,6 +21,9 @@ use crate::acp::protocol::{Meta, PromptResponse};
 use crate::acp::snapshot_view::LoadSnapshotView;
 use crate::session::projection::EventJournal;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
+use querymt_agent_core::meta::EVENT_TIP_META_KEY;
+#[cfg(test)]
+use querymt_agent_core::meta::with_event_tip;
 use querymt_agent_services::event_fanout::{InflightText, LIVE_EVENT_CAPACITY};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -30,26 +33,6 @@ use tokio_util::sync::CancellationToken;
 
 /// Longest a prompt response waits for its session updates.
 pub(crate) const PROMPT_WAIT_LIMIT: Duration = Duration::from_secs(30);
-
-/// `_meta.querymt.eventTip` key: the last `session_seq` a prompt run produced.
-/// It travels in the prompt reply between nodes and is consumed (removed) by
-/// the transport before the response reaches the client.
-pub(crate) const EVENT_TIP_META_KEY: &str = "eventTip";
-
-/// Attach the run's event tip to a prompt reply. A tip of `0` (no events) is
-/// not attached.
-pub(crate) fn with_event_tip(mut response: PromptResponse, tip: i64) -> PromptResponse {
-    if tip > 0 {
-        let meta = response.meta.get_or_insert_with(Meta::new);
-        let namespace = meta
-            .entry(querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string())
-            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-        if let Some(namespace) = namespace.as_object_mut() {
-            namespace.insert(EVENT_TIP_META_KEY.to_string(), serde_json::json!(tip));
-        }
-    }
-    response
-}
 
 /// `_meta.querymt.messageId` key: the id of the user message a prompt inserted.
 /// Unlike the event tip it stays on the response the client receives.

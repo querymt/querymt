@@ -26,6 +26,11 @@ pub struct Extracted {
     pub notification_prefixes: &'static [&'static str],
     /// Keys of `features` the package sets.
     pub flags: &'static [&'static str],
+    /// The package lists its items only in some states of the runtime (the
+    /// worktree methods need a workspace service), so the golden test of the
+    /// plain composition does not compare them against every baseline state;
+    /// the package has a test of its own for each state.
+    pub conditional: bool,
 }
 
 /// One row per package that has left the kernel; task 3.11 added the scheduler.
@@ -36,12 +41,21 @@ pub const EXTRACTED: &[Extracted] = &[
         method_prefixes: &["querymt/schedules/"],
         notification_prefixes: &["querymt/schedules/"],
         flags: &["schedules", "remote_schedules"],
+        conditional: false,
     },
     Extracted {
         package: "querymt-agent-delegation",
         method_prefixes: &["querymt/agents/"],
         notification_prefixes: &["querymt/agents/", "querymt/session/delegationUpdate"],
         flags: &[],
+        conditional: false,
+    },
+    Extracted {
+        package: "querymt-agent-worktree",
+        method_prefixes: &["querymt/worktree/"],
+        notification_prefixes: &[],
+        flags: &[],
+        conditional: true,
     },
 ];
 

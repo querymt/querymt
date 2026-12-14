@@ -526,7 +526,7 @@ impl SessionMaterializer {
     ///
     /// A handed-off session wins over an archived workspace: the successor,
     /// not the archive, is the more useful pointer.
-    pub(crate) async fn read_only_reason(
+    pub async fn read_only_reason(
         &self,
         session_id: &str,
     ) -> Result<Option<ReadOnlyReason>, Error> {
@@ -2909,30 +2909,6 @@ mod worktree_binding_tests {
         assert_eq!(
             std::fs::read_to_string(fx.repo.path().join("README.md")).unwrap(),
             "dirty\n"
-        );
-    }
-
-    /// The worktree extension states at install that a runtime with a
-    /// workspace service cannot resume a stored session from cold for a
-    /// peer that does not act for the owner (task 7.6); it states no owner
-    /// rules, so the other conditions of the kernel are unchanged.
-    #[tokio::test]
-    async fn restricted_cold_resume_is_unsupported_while_worktrees_are_managed() {
-        let managed = worktree_fixture(true).await;
-        let handle = crate::agent::AgentRuntime::from_config(managed.materializer.config.clone());
-        assert!(
-            !handle
-                .session_materializer
-                .supports_restricted_cold_resume()
-        );
-        assert!(!handle.config.has_owner_rules());
-
-        let plain = worktree_fixture(false).await;
-        let handle = crate::agent::AgentRuntime::from_config(plain.materializer.config.clone());
-        assert!(
-            handle
-                .session_materializer
-                .supports_restricted_cold_resume()
         );
     }
 

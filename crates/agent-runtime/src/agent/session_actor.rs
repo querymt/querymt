@@ -849,8 +849,9 @@ impl SessionActor {
                             .resolved_tip()
                             .await
                             .max(current.resolved_tip().await);
-                        let result = run
-                            .map(|run| crate::acp::delivery::with_event_tip(run.into_reply(), tip));
+                        let result = run.map(|run| {
+                            querymt_agent_core::meta::with_event_tip(run.into_reply(), tip)
+                        });
                         let _ = reply.send(result);
                         let _ = actor_ref.tell(finished).await;
                     }

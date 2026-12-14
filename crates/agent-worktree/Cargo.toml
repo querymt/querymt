@@ -1,0 +1,29 @@
+[package]
+name = "querymt-agent-worktree"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Worktree extension of the querymt agent: the querymt/worktree/* methods and /worktree as a prompt"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_worktree"
+path = "src/lib.rs"
+
+[dependencies]
+querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-services = { path = "../agent-services" }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing = "0.1"
+strum.workspace = true
+uuid.workspace = true
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }

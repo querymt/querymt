@@ -13,6 +13,21 @@
 
 ### Changed
 
+- **BREAKING (Rust API, log targets): the worktree extension is the package
+  `querymt-agent-worktree`.** `ext_methods::Worktree` and
+  `Worktree::create_worktree_session` are
+  `querymt_agent_worktree::WorktreeExtension` (the composition root lists it:
+  `querymt_agent::extensions()`; a runtime built without it answers every
+  `/worktree` prompt with `workspace_service_unavailable` as a transient reply
+  and lists no `querymt/worktree/*` method, and a runtime built with a
+  workspace service but without it allows restricted cold resume, which was
+  refused before). `default_extensions` no longer lists it. Log targets of the worktree
+  commands are `querymt_agent_worktree`, not
+  `querymt_agent_runtime::agent::handle::ext_worktree_ops`. New kernel API:
+  the `BuiltinCommandHandler` port (`PortsMut::builtin_command`, one handler
+  per built-in, `/compact` stays in the kernel) and `AgentRuntime::{session_host,
+  creation_host, hosting_config, session_has_actor, materialize_new_session,
+  is_remote_session}` with `SessionHost`.
 - **BREAKING (Rust API): the closure of `AgentBuilder::middleware` takes a
   `&FactoryCx`, not the agent's handle.** `FactoryCx`
   (`querymt_agent::middleware::FactoryCx`) gives `event_sink()`,

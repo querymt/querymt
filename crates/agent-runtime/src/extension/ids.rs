@@ -64,6 +64,9 @@ pub enum PortId {
     CommandCatalog,
     /// What the profiles of a runtime answer (single).
     ProfileHost,
+    /// The handler of a built-in command, one per command (list of
+    /// single-per-command handlers).
+    BuiltinCommand,
 }
 
 impl PortId {
@@ -71,7 +74,7 @@ impl PortId {
     /// test). `all_port_ids_are_listed` fails when a port is added without
     /// being listed.
     #[cfg(any(test, feature = "test-support"))]
-    pub const ALL: [PortId; 14] = [
+    pub const ALL: [PortId; 15] = [
         Self::SessionPlacement,
         Self::ModelSelection,
         Self::SessionTools,
@@ -86,6 +89,7 @@ impl PortId {
         Self::PromptExpansion,
         Self::CommandCatalog,
         Self::ProfileHost,
+        Self::BuiltinCommand,
     ];
 
     /// The name used in errors.
@@ -106,6 +110,7 @@ impl PortId {
             Self::PromptExpansion => "prompt expansion",
             Self::CommandCatalog => "command catalog",
             Self::ProfileHost => "profile host",
+            Self::BuiltinCommand => "built-in command",
         }
     }
 }
@@ -140,6 +145,7 @@ mod tests {
                 PortId::PromptExpansion => 11,
                 PortId::CommandCatalog => 12,
                 PortId::ProfileHost => 13,
+                PortId::BuiltinCommand => 14,
             };
             assert_eq!(
                 position, index,

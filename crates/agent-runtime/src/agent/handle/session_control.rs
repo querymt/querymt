@@ -21,7 +21,7 @@ pub(crate) enum LocalSessionLookup {
 }
 
 /// The runtime a session lives in, resolved once per request.
-pub(crate) enum SessionHost<'a> {
+pub enum SessionHost<'a> {
     /// This handle: the session is unbound, or no profiles are attached.
     Connection(&'a AgentRuntime),
     /// The profile runtime (or one of its delegates) the session is bound to.
@@ -33,7 +33,7 @@ pub(crate) enum SessionHost<'a> {
 
 impl SessionHost<'_> {
     /// The handle that runs the session's session-layer work.
-    pub(crate) fn handle(&self) -> &AgentRuntime {
+    pub fn handle(&self) -> &AgentRuntime {
         match self {
             Self::Connection(handle) => handle,
             Self::Profile { handle, .. } => handle,
@@ -56,17 +56,52 @@ impl AgentRuntime {
     ///
     /// Fails when the session is bound to a profile that cannot be loaded or
     /// to a delegate the profile no longer has.
-    pub(crate) async fn session_host(&self, session_id: &str) -> Result<SessionHost<'_>, Error> {
+    pub async fn session_host(&self, session_id: &str) -> Result<SessionHost<'_>, Error> {
         Ok(match self.bound_session_handle(session_id).await? {
             Some((handle, binding)) => SessionHost::Profile { handle, binding },
             None => SessionHost::Connection(self),
         })
     }
 
+    /// The runtime a new session of a worktree command is created in: the
+    /// one hosting its source session, or the one `session/new` would pick.
+    /// A source session from before profiles gets a binding first, so its
+    /// child lands where the source will run.
+    ///
+    /// # Errors
+    ///
+    /// The profile runtime cannot be built, or the source cannot be bound.
+    pub async fn creation_host(
+        &self,
+        source_session_id: Option<&str>,
+    ) -> Result<SessionHost<'_>, crate::worktree::WorktreeOpError> {
+        use crate::worktree::WorktreeOpError;
+        let Some(source) = source_session_id else {
+            let Some(profiles) = self.profile_host() else {
+                return Ok(SessionHost::Connection(self));
+            };
+            let active = profiles.active_profile_id().await;
+            let runtime = profiles
+                .runtime_for_profile(&active)
+                .await
+                .map_err(|err| WorktreeOpError::SessionStart(format!("{err:#}")))?;
+            return Ok(SessionHost::Profile {
+                handle: runtime.handle(),
+                binding: runtime.session_binding(),
+            });
+        };
+        self.adopt_unbound_session_binding(source)
+            .await
+            .map_err(|err| WorktreeOpError::from_acp(&err))?;
+        self.session_host(source)
+            .await
+            .map_err(|err| WorktreeOpError::from_acp(&err))
+    }
+
     /// Config of the runtime hosting `session_id`. Each profile runtime owns
     /// its own event sink, so session events must go through this one.
     /// `None` (logged) when the runtime cannot be resolved.
-    pub(crate) async fn hosting_config(&self, session_id: &str) -> Option<Arc<AgentConfig>> {
+    pub async fn hosting_config(&self, session_id: &str) -> Option<Arc<AgentConfig>> {
         match self.session_host(session_id).await {
             Ok(host) => Some(host.handle().config.clone()),
             Err(err) => {
@@ -203,6 +238,13 @@ impl AgentRuntime {
     #[cfg(not(any(test, feature = "test-support")))]
     pub(crate) async fn owned_session_ref(&self, id: &str) -> Option<Arc<dyn SessionEndpoint>> {
         self.live_session_ref(id).await
+    }
+
+    /// Whether `session_id` has a live actor in this runtime or in a profile
+    /// runtime it hosts. A session without one (read-only, or unloaded) has
+    /// nothing to retire its event stream.
+    pub async fn session_has_actor(&self, session_id: &str) -> bool {
+        self.live_session_ref(session_id).await.is_some()
     }
 
     async fn live_session_ref(&self, session_id: &str) -> Option<Arc<dyn SessionEndpoint>> {
