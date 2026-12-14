@@ -31,7 +31,7 @@ pub(in super::super) enum PaletteTarget {
     SelectTheme,
     /// A row of the theme list.
     Theme(ThemeId),
-    /// "Show tools": the tools sheet of the open session.
+    /// "Show tools": the tools dialog of the open session.
     ShowTools(SessionKey),
     /// "Text and fonts…": Settings > Appearance, where the Text card is.
     TextSettings,
@@ -459,8 +459,8 @@ impl QmtApp {
                 return;
             }
             PaletteTarget::ShowTools(key) => {
-                // The sheet takes the focus and gives it back when it closes.
-                super::super::session_tools::open_tools_sheet(self.store.clone(), key, window, cx);
+                // The dialog takes the focus and gives it back when it closes.
+                super::super::session_tools::open_tools_dialog(self.store.clone(), key, window, cx);
                 return;
             }
             PaletteTarget::JoinMesh => {

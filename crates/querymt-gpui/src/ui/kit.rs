@@ -1037,6 +1037,12 @@ pub fn subtle(p: &Palette) -> (Hsla, Hsla) {
     }
 }
 
+/// How the app's dialogs come and go: a fade. gpui-kit's default slides
+/// down from the top of the window; the app does not slide dialogs or sheets
+/// in, so every `open_dialog` / `open_alert_dialog` sets this.
+pub const DIALOG_ENTRANCE: gpui_kit::component::dialog::DialogEntrance =
+    gpui_kit::component::dialog::DialogEntrance::Fade;
+
 /// Rounded card grouping [`card_row`]s, as the Settings lists do.
 pub fn card(p: &Palette) -> Div {
     v_flex()
@@ -1996,6 +2002,16 @@ pub fn short_num(n: u64) -> String {
         1000..1_000_000 => format!("{:.1}k", n as f64 / 1000.),
         _ => format!("{:.2}M", n as f64 / 1_000_000.),
     }
+}
+
+/// The Model Context Protocol mark: what stands for MCP servers in the app
+/// (the composer's servers button, the "MCP servers" dialog and menu item).
+pub fn mcp_icon(size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(crate::MCP_ICON_PATH)
+        .flex_none()
+        .size(px(size))
+        .text_color(color)
 }
 
 /// Provider logo, falling back to the generic bot icon.

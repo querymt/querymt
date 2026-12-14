@@ -172,6 +172,10 @@ gpui_kit::actions!(querymt, [Quit]);
 const BRAND_SVG: &[u8] = include_bytes!("../assets/brand/querymt-stencil.svg");
 const BRAND_DARK_SVG: &[u8] = include_bytes!("../assets/brand/querymt-stencil-dark.svg");
 const BRAND_SMALL_SVG: &[u8] = include_bytes!("../assets/brand/querymt-small.svg");
+/// The Model Context Protocol mark (Simple Icons, CC0), for MCP servers.
+const MCP_SVG: &[u8] = include_bytes!("../assets/icons/mcp.svg");
+/// Where [`AppAssets`] serves [`MCP_SVG`]; `ui::kit::mcp_icon` draws it.
+pub const MCP_ICON_PATH: &str = "app/mcp.svg";
 
 /// Provider logos (`providers/<id>.svg`), split from the desktop app's sprite.
 macro_rules! provider_icons {
@@ -228,6 +232,7 @@ impl<A: AssetSource> AssetSource for AppAssets<A> {
             "brand/querymt.svg" => return Ok(Some(Cow::Borrowed(BRAND_SVG))),
             "brand/querymt-dark.svg" => return Ok(Some(Cow::Borrowed(BRAND_DARK_SVG))),
             "brand/querymt-small.svg" => return Ok(Some(Cow::Borrowed(BRAND_SMALL_SVG))),
+            MCP_ICON_PATH => return Ok(Some(Cow::Borrowed(MCP_SVG))),
             _ => {}
         }
         if let Some(bytes) = ui::kit::boot_mark_asset(path) {
@@ -605,5 +610,20 @@ mod brand_asset_tests {
                 "{path}"
             );
         }
+    }
+
+    /// The MCP mark loads as an SVG (the composer's servers button, the
+    /// `+` menu item and the MCP dialog draw it). `AppAssets` serves it
+    /// before its inner source, so the web build has it too.
+    #[test]
+    fn mcp_mark_loads() {
+        let svg = super::AppAssets(gpui_kit::assets::AllAssets)
+            .load(super::MCP_ICON_PATH)
+            .unwrap()
+            .expect("served");
+        let text = std::str::from_utf8(&svg).expect("utf-8");
+        assert!(text.starts_with("<svg"));
+        assert!(text.contains("viewBox=\"0 0 24 24\""));
+        assert!(text.trim_end().ends_with("</svg>"));
     }
 }

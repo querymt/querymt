@@ -64,7 +64,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 
 | File | Purpose |
 |------|---------|
-| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run` (which kills every local agent on app quit); release Windows builds use the GUI subsystem (no console window). |
+| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`, and the MCP mark `assets/icons/mcp.svg` at `MCP_ICON_PATH`), shared `run` (which kills every local agent on app quit); release Windows builds use the GUI subsystem (no console window). |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape (with the local process's `Exit`); in test builds a thread-local `fake` connector that `connect` asks first. |
 | `../src/agent_lifetime.rs` | Keeps local agent processes from outliving the app: Windows job object, Linux parent-death signal, process groups and `kill_all` on Unix (native only; see [updates.md](updates.md)). |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: request lifetime, response routing, inbound requests/notifications, and excluding turn excerpts from wire logs. |
