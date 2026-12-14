@@ -119,11 +119,6 @@ KERNEL_EXCLUDE = [
 # neither list, and on an entry that matches no such file: remove an entry when
 # its task has moved the files.
 DESTINATIONS = [
-    # querymt-agent-middleware (task 8.8)
-    *[
-        (f"middleware/{name}.rs", "querymt-agent-middleware", "8.8")
-        for name in "builtin context dedup_check limits modes output_limit parallel_edit_guard presets".split()
-    ],
     # `KnowledgeMember` with `knowledge/` (deviations.md DEV-94 ruling)
     ("agent/member_installers.rs", "querymt-agent", "9.6"),
     # querymt-agent-acp (task 9.3; 9.2 prepares)
@@ -173,6 +168,12 @@ FEATURE_PACKAGES = [
 # package that exists in crates/ and has no entry fails the check.
 # Public types and distinctive functions of a package are read from its sources.
 MOVED_FILES = {
+    "querymt-agent-middleware": [
+        r"\bmiddleware::(?:builtin|context|dedup_check|limits|modes|output_limit|parallel_edit_guard|presets)\b",
+        r"\bmiddleware::context_warning_tests\b",
+        r"\bmiddleware::dedup_check_tests\b",
+        r"middleware/(?:builtin|context|dedup_check|limits|modes|output_limit|parallel_edit_guard|presets)\.rs",
+    ],
     "querymt-agent-scheduler": [
         r"\bcrate::scheduler\b",
         r"\bcontrol::schedules\b",

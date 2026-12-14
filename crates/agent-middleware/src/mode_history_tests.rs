@@ -471,7 +471,6 @@ fn compacting_run_setup(extra: Vec<Arc<dyn Middleware>>) -> Setup {
     Setup {
         stages: Some(custom_summary_hooks("what happened so far")),
         middleware,
-        ..Setup::default()
     }
 }
 

@@ -6,6 +6,9 @@
 //! The trait, the driver and the state stay in the kernel
 //! (`querymt_agent_runtime::middleware`); this package only implements them.
 
+// Test helpers take owned values for brevity, as the kernel's tests do.
+#![cfg_attr(test, allow(clippy::needless_pass_by_value))]
+
 mod builder_ext;
 mod builtin;
 mod context;

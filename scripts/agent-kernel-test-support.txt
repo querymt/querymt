@@ -98,6 +98,7 @@ gated test files | agent/execution/output_limit_fixtures_tests.rs: fn before_llm
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn call_llm
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn impl TimedFactory::options_seen
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn impl TimedFactory::set_support
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn set_model_profile
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn store_pending_notices
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn timed_fixture
 gated test files | agent/execution/output_limit_fixtures_tests.rs: struct TimedFactory

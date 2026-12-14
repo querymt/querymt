@@ -110,20 +110,17 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::tool_registry_mut
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::tool_registry_snapshot
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_agent_id
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_agent_mode
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_agent_mode_middleware
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_allowed_tools
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_auth_methods
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_client_state
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_compaction_enabled
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_management
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_window_override
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_denied_tools
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_event_fanout
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_policy
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_execution_timeout_secs
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_knowledge_store
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_limits
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_max_prompt_bytes
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_max_steps
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_mcp_servers
@@ -1975,25 +1972,15 @@ middleware/middleware_driver.rs: struct Stop
 middleware/middleware_driver.rs: struct TurnInfo
 middleware/middleware_driver.rs: trait Middleware
 middleware/middleware_driver.rs: trait TurnMiddleware
-middleware/mod.rs: mod builtin
-middleware/mod.rs: mod dedup_check
 middleware/mod.rs: mod driver
 middleware/mod.rs: mod error
 middleware/mod.rs: mod factory
-middleware/mod.rs: mod output_limit
 middleware/mod.rs: mod state
 middleware/mod.rs: use assembly::build_from_entries
-middleware/mod.rs: use context::{ContextConfig, ContextMiddleware}
-middleware/mod.rs: use dedup_check::{
 middleware/mod.rs: use driver::{
 middleware/mod.rs: use error::{MiddlewareError, Result}
 middleware/mod.rs: use factory::{FactoryCx, MiddlewareFactory, MiddlewareRegistry, enabled_flag}
-middleware/mod.rs: use limits::{LimitsConfig, LimitsMiddleware}
 middleware/mod.rs: use middleware_driver::{
-middleware/mod.rs: use modes::AgentModeMiddleware
-middleware/mod.rs: use output_limit::{
-middleware/mod.rs: use parallel_edit_guard::{ParallelEditGuard, ParallelEditGuardFactory, ParallelEditMode}
-middleware/mod.rs: use presets::MiddlewarePresets
 middleware/mod.rs: use querymt_agent_services::model_info::{CapabilityError, ModelInfoSource}
 middleware/mod.rs: use state::{
 middleware/state.rs: field struct AgentStats::budget_cost_usd
