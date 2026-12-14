@@ -195,7 +195,8 @@ mod tests {
         use querymt_remote::peer_access::GrantStore;
         let (config, _fixture, dir) = CatalogFixture::config().await;
         let agent = crate::extension::handle_with_mesh_and_models(config);
-        let inventory = querymt_agent_providers::model_inventory::ModelInventory::of(&agent).unwrap();
+        let inventory =
+            querymt_agent_providers::model_inventory::ModelInventory::of(&agent).unwrap();
         inventory.ensure_local_refresh().await.wait().await;
         let local = agent.local_models();
         let inventory = local.as_ref();

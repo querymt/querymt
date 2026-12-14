@@ -6,10 +6,10 @@
 //! results are cached; auth mutations clear the cache.
 
 use super::{OAuthService, auth_provider_names, validate_provider_configured};
-use querymt_agent_runtime::session::error::SessionError;
 use querymt::error::LLMError;
 use querymt::plugin::{AccountReport, ProviderAccount};
 pub use querymt_agent_protocol_types::models::{ProviderAccountState, ProviderAccountStatus};
+use querymt_agent_runtime::session::error::SessionError;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -285,13 +285,13 @@ impl OAuthService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::agent::agent_config::KernelContext;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     use crate::model_inventory::ModelInventory;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use http::{Request, Response};
     use querymt::plugin::host::PluginRegistry;
     use querymt::plugin::{HTTPLLMProviderFactory, LLMProviderFactory, UsageLimit};
+    use querymt_agent_runtime::agent::agent_config::KernelContext;
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

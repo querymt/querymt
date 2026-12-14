@@ -16,10 +16,10 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use typeshare::typeshare;
 
-use querymt_agent_runtime::extension::Notifier;
-use querymt_agent_runtime::error::AgentError;
 use crate::model_inventory::ModelInventory;
 use crate::recipes::{ActiveDownload, RecipeService, SelectError};
+use querymt_agent_runtime::error::AgentError;
+use querymt_agent_runtime::extension::Notifier;
 
 /// The notification a client gets while a recipe downloads.
 pub const DOWNLOAD_PROGRESS_METHOD: &str = "querymt/recipes/downloadProgress";
@@ -389,8 +389,8 @@ mod tests {
     use tokio::sync::{Notify, broadcast};
 
     use super::*;
-    use querymt_agent_runtime::acp::protocol::ExtNotification;
     use crate::recipes::test_support::*;
+    use querymt_agent_runtime::acp::protocol::ExtNotification;
     use querymt_agent_runtime::test_utils::TestAgent;
 
     /// Emits scripted `(bytes_done, bytes_total)` events, then waits for `gate` when there is
@@ -466,9 +466,7 @@ mod tests {
     }
 
     async fn rig() -> Rig {
-        let agent = TestAgent::new()
-            .await
-            .with_extensions(crate::extensions());
+        let agent = TestAgent::new().await.with_extensions(crate::extensions());
         agent.handle.start_extensions().await.unwrap();
         let f = fixture();
         crate::ext_recipes::RecipeState::of(&agent.config.provider)

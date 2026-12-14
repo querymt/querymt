@@ -23,9 +23,7 @@ async fn call(agent: &TestAgent, method: &str) -> Result<serde_json::Value, Erro
 /// the listed ones), with a sample of the others.
 #[tokio::test]
 async fn every_served_method_is_registered() {
-    let agent = TestAgent::new()
-        .await
-        .with_extensions(crate::extensions());
+    let agent = TestAgent::new().await.with_extensions(crate::extensions());
     for name in [
         "querymt/capabilities",
         "querymt/updatePlugins",
@@ -48,9 +46,7 @@ async fn every_served_method_is_registered() {
 /// never rejected its parameters.
 #[tokio::test]
 async fn moved_methods_keep_their_invalid_params_answer() {
-    let agent = TestAgent::new()
-        .await
-        .with_extensions(crate::extensions());
+    let agent = TestAgent::new().await.with_extensions(crate::extensions());
     let send = |method: &'static str, params: &'static str| {
         let agent = &agent;
         async move {
@@ -113,10 +109,9 @@ async fn moved_methods_keep_their_invalid_params_answer() {
 /// Covers model-recipe-sessions / Capabilities list the recipe methods.
 #[tokio::test]
 async fn capabilities_list_the_recipe_methods() {
-    let agent = TestAgent::new()
-        .await
-        .with_extensions(crate::extensions());
-    let capabilities = querymt_agent_runtime::control::capabilities::get_capabilities(&agent.handle);
+    let agent = TestAgent::new().await.with_extensions(crate::extensions());
+    let capabilities =
+        querymt_agent_runtime::control::capabilities::get_capabilities(&agent.handle);
     for method in [
         "preview",
         "add",
@@ -135,4 +130,3 @@ async fn capabilities_list_the_recipe_methods() {
             .contains(&"querymt/recipes/downloadProgress".to_string())
     );
 }
-

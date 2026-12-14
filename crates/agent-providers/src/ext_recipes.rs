@@ -13,16 +13,16 @@ use querymt_recipes::reference::{Reference, encode_link, resolve_remote};
 use querymt_recipes::store::{Source, StoreError};
 use serde_json::{Value, json};
 
+use crate::recipe_downloads::DownloadContext;
+use crate::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
 use crate::{always, reply_value};
 use querymt_agent_runtime::acp::protocol::Error;
 use querymt_agent_runtime::agent::AgentRuntime;
-use crate::recipe_downloads::DownloadContext;
 use querymt_agent_runtime::error::AgentError;
 use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method, ModelBinding,
     ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
 };
-use crate::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
 
 #[derive(serde::Deserialize)]
 pub(crate) struct ReferenceParams {
@@ -133,7 +133,9 @@ pub(crate) struct RecipeState {
 }
 
 impl RecipeState {
-    pub(crate) fn of(provider: &querymt_agent_runtime::session::provider::SessionProvider) -> Arc<Self> {
+    pub(crate) fn of(
+        provider: &querymt_agent_runtime::session::provider::SessionProvider,
+    ) -> Arc<Self> {
         provider.extension_state(|| Arc::new(Self::default()))
     }
 
@@ -141,7 +143,9 @@ impl RecipeState {
     pub(crate) fn progress(
         &self,
     ) -> Option<querymt_agent_runtime::extension::Notifier<DownloadProgress>> {
-        self.progress.load_full().map(|notifier| (*notifier).clone())
+        self.progress
+            .load_full()
+            .map(|notifier| (*notifier).clone())
     }
 
     /// The recipe service, when the agent has one.
@@ -190,7 +194,9 @@ impl Recipes {
     /// from the environment (saved recipes from `<config dir>/recipes`, the built-in catalog
     /// and the user's catalogs) unless the provider has one already; without a locatable
     /// config directory the agent has none.
-    pub(crate) fn new(provider: &Arc<querymt_agent_runtime::session::provider::SessionProvider>) -> Self {
+    pub(crate) fn new(
+        provider: &Arc<querymt_agent_runtime::session::provider::SessionProvider>,
+    ) -> Self {
         let state = RecipeState::of(provider);
         if state.service().is_none()
             && let Some(service) = RecipeService::from_environment()
@@ -641,10 +647,9 @@ impl Extension for Recipes {
             provider.set_model_selection(self.clone());
         }
         if self.gives_members {
-            b.ports()
-                .member_installer(Arc::new(crate::ProvidersMember {
-                    parent: Arc::clone(&self.state),
-                }));
+            b.ports().member_installer(Arc::new(crate::ProvidersMember {
+                parent: Arc::clone(&self.state),
+            }));
         }
         b.method::<RecipesPreview, _, _>(&self, serve_preview)
             .when(always);
@@ -669,11 +674,11 @@ mod tests {
     use querymt_recipes::reference::fake::FakeTransport;
     use tokio::sync::broadcast;
 
-    use querymt_agent_runtime::acp::protocol::{Error, ExtNotification, ExtRequest};
-    use querymt_agent_runtime::send_agent::SendAgent;
     use crate::recipes::RecipeService;
     use crate::recipes::select_tests::Recording;
     use crate::recipes::test_support::{self, REPO, document, llama};
+    use querymt_agent_runtime::acp::protocol::{Error, ExtNotification, ExtRequest};
+    use querymt_agent_runtime::send_agent::SendAgent;
     use querymt_agent_runtime::test_utils::TestAgent;
 
     const URL: &str = "https://example.com/qwen4.toml";
@@ -687,9 +692,7 @@ mod tests {
     }
 
     async fn rig(with_provider: bool) -> Rig {
-        let agent = TestAgent::new()
-            .await
-            .with_extensions(crate::extensions());
+        let agent = TestAgent::new().await.with_extensions(crate::extensions());
         agent.handle.start_extensions().await.unwrap();
         if with_provider {
             agent
@@ -1222,15 +1225,20 @@ mod tests {
     /// model it caches).
     #[tokio::test]
     async fn installed_extension_does_not_keep_its_provider_alive() {
-        let (registry, _dir) = querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
-        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-            .await
-            .unwrap();
-        let provider = Arc::new(querymt_agent_runtime::session::provider::SessionProvider::new(
-            Arc::new(registry),
-            querymt_agent_runtime::session::backend::StorageBackend::session_store(&storage),
-            querymt::LLMParams::new().provider("mock").model("mock"),
-        ));
+        let (registry, _dir) =
+            querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            ":memory:".into(),
+        )
+        .await
+        .unwrap();
+        let provider = Arc::new(
+            querymt_agent_runtime::session::provider::SessionProvider::new(
+                Arc::new(registry),
+                querymt_agent_runtime::session::backend::StorageBackend::session_store(&storage),
+                querymt::LLMParams::new().provider("mock").model("mock"),
+            ),
+        );
         let weak = Arc::downgrade(&provider);
         let mut builder = querymt_agent_runtime::extension::AgentRuntimeBuilder::new();
         builder

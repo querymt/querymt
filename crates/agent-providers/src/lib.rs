@@ -69,7 +69,9 @@ impl ProvidersState {
     pub(crate) fn of(env: &ExtensionEnv) -> Arc<Self> {
         // Read before `get_or_init`: its closure must not call back into the map.
         #[cfg(feature = "oauth")]
-        let profiles = env.state.get::<querymt_agent_runtime::agent::handle::ProfileRuntimeSlot>();
+        let profiles = env
+            .state
+            .get::<querymt_agent_runtime::agent::handle::ProfileRuntimeSlot>();
         env.state.get_or_init(|| {
             let inventory = ModelInventory::new(env.config.clone());
             let oauth = OAuthService::new(
@@ -258,14 +260,17 @@ mod tests {
         let base = MemberBase {
             plugin_registry: agent.config.provider.plugin_registry(),
             storage: Arc::new(
-                querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                    .await
-                    .unwrap(),
+                querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                    ":memory:".into(),
+                )
+                .await
+                .unwrap(),
             ),
             event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
             snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
         };
-        let mut spec = querymt_agent_runtime::config::MemberBuildSpec::new("coder".try_into().unwrap());
+        let mut spec =
+            querymt_agent_runtime::config::MemberBuildSpec::new("coder".try_into().unwrap());
         spec.llm_config = Some(querymt::LLMParams::new().provider("mock").model("mock"));
         let member = derive_member(&spec, &base, agent.handle.ports().member_installers()).unwrap();
 
@@ -355,7 +360,9 @@ mod log_target_tests {
     fn tracing_env_filters_match_providers_targets() {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_providers=debug"));
-        assert!(!tracing_enables!("querymt_agent_runtime::model_inventory=debug"));
+        assert!(!tracing_enables!(
+            "querymt_agent_runtime::model_inventory=debug"
+        ));
         assert!(!tracing_enables!("libp2p=debug"));
     }
 }

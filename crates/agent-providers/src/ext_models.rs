@@ -138,7 +138,9 @@ impl Method for ModelInfo {
     type Reply = serde_json::Value;
 
     fn invalid_params(error: serde_json::Error) -> Error {
-        Error::from(querymt_agent_runtime::error::AgentError::Serialization(error.to_string()))
+        Error::from(querymt_agent_runtime::error::AgentError::Serialization(
+            error.to_string(),
+        ))
     }
 }
 
@@ -290,7 +292,9 @@ async fn announce_model_catalog_updates(
     use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
     let params = querymt_agent_runtime::control::notifications::ModelsChangedNotification {
-        reason: querymt_agent_runtime::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED.to_string(),
+        reason:
+            querymt_agent_runtime::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED
+                .to_string(),
     };
     let announce = |runtime: WeakAgentRuntime| {
         let params = &params;
@@ -362,10 +366,7 @@ impl Extension for Models {
         let Some(runtime) = runtime.upgrade() else {
             return Ok(());
         };
-        if let Some(state) = runtime
-            .runtime_state()
-            .get::<crate::ProvidersState>()
-        {
+        if let Some(state) = runtime.runtime_state().get::<crate::ProvidersState>() {
             state.start_models(&runtime);
         }
         Ok(())
@@ -394,9 +395,7 @@ mod tests {
     /// and the WebSocket connections (broadcast) once each.
     #[tokio::test]
     async fn model_catalog_refresh_is_announced_to_every_transport_once() {
-        let fixture = TestAgent::new()
-            .await
-            .with_extensions(crate::extensions());
+        let fixture = TestAgent::new().await.with_extensions(crate::extensions());
         fixture.handle.start_extensions().await.unwrap();
         let mut broadcast = fixture.handle.subscribe_ext_notifications();
         let (tx, mut bridge) = tokio::sync::mpsc::channel(8);
@@ -438,8 +437,8 @@ mod tests {
     /// an empty catalog, so only the enumeration finds `fixture/listed`.
     #[tokio::test]
     async fn models_or_refresh_enumerates_the_local_models_when_the_inventory_is_empty() {
-        use querymt_agent_runtime::extension::LocalModels;
         use crate::model_inventory::{ModelInventory, catalog_fixture::CatalogFixture};
+        use querymt_agent_runtime::extension::LocalModels;
 
         let (empty, empty_catalog, _empty_dir) = CatalogFixture::config().await;
         empty_catalog.set_models(&[]);

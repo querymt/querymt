@@ -9,9 +9,11 @@
 
 use crate::{always, reply_value};
 use querymt_agent_runtime::acp::protocol::Error;
-use std::sync::Arc;
-use querymt_agent_runtime::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
+use querymt_agent_runtime::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method,
+};
 use serde::Deserialize;
+use std::sync::Arc;
 
 /// The auth extension. Owns the OAuth service.
 pub struct Auth {

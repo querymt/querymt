@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, broadcast, watch};
 
+use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
 use querymt_agent_runtime::agent::agent_config::KernelContext;
 pub use querymt_agent_runtime::extension::RemoteModelAvailability;
 use querymt_agent_runtime::extension::{ModelSource, RefreshBudget, SourcedModel};
-use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
 
 /// Metadata about the current snapshot
 #[derive(Debug, Clone)]
@@ -810,14 +810,14 @@ impl ModelInventory {
 #[allow(dead_code, unused_imports)]
 pub mod catalog_fixture {
     use super::*;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
     use querymt::{
         LLMParams, LLMProvider,
         error::LLMError,
         plugin::{Fut, LLMProviderFactory},
     };
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
     use tokio::sync::oneshot;
 
     type ListingGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
@@ -897,11 +897,11 @@ pub mod catalog_fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::future::join_all;
+    use querymt::LLMParams;
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
-    use futures_util::future::join_all;
-    use querymt::LLMParams;
 
     async fn make_test_config() -> Arc<KernelContext> {
         let (registry, _temp_dir) = empty_plugin_registry().unwrap();
@@ -950,7 +950,10 @@ mod tests {
             self.withdrawals.load(std::sync::atomic::Ordering::SeqCst)
         }
         fn force_refresh(&self) {}
-        async fn refresh(&self, _: RefreshBudget) -> Option<querymt_agent_runtime::extension::SourceRefresh> {
+        async fn refresh(
+            &self,
+            _: RefreshBudget,
+        ) -> Option<querymt_agent_runtime::extension::SourceRefresh> {
             Some(querymt_agent_runtime::extension::SourceRefresh::empty(0))
         }
     }

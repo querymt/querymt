@@ -4,8 +4,7 @@
 //! it in place of the skills extension. It holds no test (rule of 11.3).
 
 use super::{
-    CommandCatalog, Expansion, PromptExpansion, SessionToolsCx, SteerRejection,
-    TurnPorts,
+    CommandCatalog, Expansion, PromptExpansion, SessionToolsCx, SteerRejection, TurnPorts,
 };
 use crate::acp::protocol::AvailableCommand;
 use crate::agent::agent_config::KernelContext;

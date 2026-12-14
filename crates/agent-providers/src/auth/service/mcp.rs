@@ -624,12 +624,12 @@ impl OAuthService {
 #[allow(dead_code, unused_imports)]
 pub mod fixtures {
     use super::*;
-    pub use querymt_agent_runtime::mcp_auth::test_support::MemoryBackend;
     use axum::{
         Json, Router,
         extract::State,
         routing::{get, post},
     };
+    pub use querymt_agent_runtime::mcp_auth::test_support::MemoryBackend;
 
     #[derive(Default)]
     pub struct AuthServer {
@@ -1053,13 +1053,18 @@ mod tests {
         Arc<querymt_agent_runtime::agent::core::McpToolState>,
         HashMap<
             String,
-            rmcp::service::RunningService<rmcp::RoleClient, querymt_agent_runtime::elicitation::McpClientHandler>,
+            rmcp::service::RunningService<
+                rmcp::RoleClient,
+                querymt_agent_runtime::elicitation::McpClientHandler,
+            >,
         >,
     ) {
         use querymt_agent_runtime::session::backend::StorageBackend;
-        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-            .await
-            .unwrap();
+        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            ":memory:".into(),
+        )
+        .await
+        .unwrap();
         let sink = Arc::new(querymt_agent_services::event_sink::EventSink::new(
             storage.event_journal(),
             Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),

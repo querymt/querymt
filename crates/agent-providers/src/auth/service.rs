@@ -4,8 +4,8 @@
 //! provider status queries, and credential management used by ACP extension
 //! handlers.
 
-use querymt_agent_runtime::agent::agent_config::KernelContext;
 use crate::model_inventory::ModelInventory;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -135,7 +135,10 @@ impl OAuthService {
     #[cfg(feature = "oauth")]
     #[must_use]
     #[doc(hidden)]
-    pub fn with_profile_slot(mut self, profiles: querymt_agent_runtime::agent::handle::ProfileRuntimeSlot) -> Self {
+    pub fn with_profile_slot(
+        mut self,
+        profiles: querymt_agent_runtime::agent::handle::ProfileRuntimeSlot,
+    ) -> Self {
         self.profiles = profiles;
         self
     }
@@ -1670,7 +1673,8 @@ mod tests {
         );
         registry.register_static(Arc::new(NamedStaticFactory {
             name: name.clone(),
-            inner: querymt_agent_runtime::test_utils::TestProviderFactory::new(shared).with_api_key_name(&key),
+            inner: querymt_agent_runtime::test_utils::TestProviderFactory::new(shared)
+                .with_api_key_name(&key),
         }));
         assert!(registry.config.providers.is_empty(), "static-only fixture");
         let service = OAuthService::new(

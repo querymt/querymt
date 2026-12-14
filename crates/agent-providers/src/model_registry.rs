@@ -12,11 +12,11 @@ use moka::future::Cache;
 use std::collections::HashSet;
 use std::time::Duration;
 
-use querymt_agent_runtime::agent::agent_config::KernelContext;
 use crate::ext_recipes::recipe_service_of;
 pub use querymt_agent_protocol_types::models::{
     ModelEntry, RecipeDownloadState, RecipePin, RecipeSummary, RecipeVariantRef,
 };
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 
 /// TTL for local provider model listings (relatively stable).
 const LOCAL_TTL: Duration = Duration::from_secs(300); // 5 min
