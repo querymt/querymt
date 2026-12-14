@@ -761,13 +761,7 @@ async fn run(
                 eprintln!("Joined mesh: peer_id={}", mesh.peer_id());
                 register_mesh_actors(&runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
-                if let Some(manager) = runner.profiles() {
-                    manager
-                        .set_mesh(std::sync::Arc::new(
-                            querymt_agent::agent::remote::peer_routing::MeshMembers(mesh),
-                        ))
-                        .await;
-                }
+                runner.set_profiles_mesh(mesh).await;
                 mesh_runtime = Some(runtime);
             }
             Err(e) => {
@@ -940,13 +934,7 @@ async fn run(
 
                 register_mesh_actors(&runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
-                if let Some(manager) = runner.profiles() {
-                    manager
-                        .set_mesh(std::sync::Arc::new(
-                            querymt_agent::agent::remote::peer_routing::MeshMembers(mesh),
-                        ))
-                        .await;
-                }
+                runner.set_profiles_mesh(mesh).await;
                 mesh_runtime = Some(runtime);
             }
             Err(e) => {

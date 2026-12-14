@@ -351,9 +351,7 @@ impl Schedules {
         let schedule_repo = match &self.repository {
             Some(repo) => repo.clone(),
             None => {
-                log::debug!(
-                    "LocalAgentHandle: no schedule repository configured, skipping scheduler"
-                );
+                log::debug!("AgentRuntime: no schedule repository configured, skipping scheduler");
                 return false;
             }
         };
@@ -379,7 +377,7 @@ impl Schedules {
                     if !self.is_stopped() {
                         *slot = Some(scheduler);
                         drop(slot);
-                        log::info!("LocalAgentHandle: scheduler started");
+                        log::info!("AgentRuntime: scheduler started");
                         return true;
                     }
                 }
@@ -387,7 +385,7 @@ impl Schedules {
                 false
             }
             None => {
-                log::info!("LocalAgentHandle: scheduler not started (lease not acquired)");
+                log::info!("AgentRuntime: scheduler not started (lease not acquired)");
                 false
             }
         }

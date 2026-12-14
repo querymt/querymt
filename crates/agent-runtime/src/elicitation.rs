@@ -181,7 +181,7 @@ impl Drop for PendingElicitationCleanup {
 /// This allows UI/ACP responders to resolve delegate-originated elicitations
 /// while holding only a reference to the primary agent.
 pub async fn take_pending_elicitation_sender(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     elicitation_id: &str,
 ) -> Option<oneshot::Sender<ElicitationResponse>> {
     if let Some(sender) = take_from_pending_map(&agent.pending_elicitations(), elicitation_id).await
@@ -212,7 +212,7 @@ pub async fn take_pending_elicitation_sender(
 /// Profile-bound sessions execute in their profile runtime, so that runtime and
 /// its delegates must be searched before falling back to the outer agent.
 pub async fn take_pending_elicitation_sender_for_session(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     elicitation_id: &str,
 ) -> Option<oneshot::Sender<ElicitationResponse>> {
@@ -228,7 +228,7 @@ pub async fn take_pending_elicitation_sender_for_session(
 /// Session-aware variant for transports that own a profile manager separately
 /// from the root agent handle.
 pub async fn take_pending_elicitation_sender_for_session_with_profiles(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     profiles: Option<&crate::profile_host::ProfileRuntimeHandle>,
     session_id: &str,
     elicitation_id: &str,
@@ -386,7 +386,7 @@ pub enum ElicitationResolution {
 }
 
 fn push_agent_pending_maps(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     maps: &mut Vec<PendingElicitationMap>,
     seen: &mut HashSet<usize>,
 ) {
@@ -405,7 +405,7 @@ fn push_agent_pending_maps(
 type SharedRegistry = Arc<Mutex<crate::agent::SessionRegistry>>;
 
 fn push_agent_registries(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     registries: &mut Vec<SharedRegistry>,
     seen: &mut HashSet<usize>,
 ) {
@@ -421,7 +421,7 @@ fn push_agent_registries(
 
 /// Session registries of the agent, its materialized profile runtimes and its
 /// delegates: every place a session (local, or remote attached locally) lives.
-async fn all_registries(agent: &crate::agent::LocalAgentHandle) -> Vec<SharedRegistry> {
+async fn all_registries(agent: &crate::agent::AgentRuntime) -> Vec<SharedRegistry> {
     let mut registries = Vec::new();
     let mut seen = HashSet::new();
     if let Some(profiles) = agent.profiles().as_ref() {
@@ -435,7 +435,7 @@ async fn all_registries(agent: &crate::agent::LocalAgentHandle) -> Vec<SharedReg
 
 /// The `Arc<dyn SessionEndpoint>` that owns `session_id`, wherever the session runs.
 async fn find_session_ref(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
 ) -> Option<std::sync::Arc<dyn crate::extension::SessionEndpoint>> {
     for registry in all_registries(agent).await {
@@ -449,7 +449,7 @@ async fn find_session_ref(
 /// Every remote-hosted session ref known to this agent. Local sessions share
 /// the host maps, which are read directly where a whole-agent scan is needed.
 async fn remote_session_refs(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
 ) -> Vec<(
     String,
     std::sync::Arc<dyn crate::extension::SessionEndpoint>,
@@ -474,7 +474,7 @@ fn warn_interaction_call(what: &str, session_id: &str, error: &crate::error::Age
     log::warn!("Session interaction call failed: op={what} session_id={session_id} error={error}");
 }
 
-async fn all_pending_maps(agent: &crate::agent::LocalAgentHandle) -> Vec<PendingElicitationMap> {
+async fn all_pending_maps(agent: &crate::agent::AgentRuntime) -> Vec<PendingElicitationMap> {
     let mut maps = Vec::new();
     let mut seen = HashSet::new();
     if let Some(profiles) = agent.profiles().as_ref() {
@@ -630,7 +630,7 @@ pub(crate) fn resolve_matching(
 }
 
 pub async fn assign_pending_elicitation_authority(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     authority_verifier: &str,
 ) -> bool {
@@ -656,7 +656,7 @@ pub async fn assign_pending_elicitation_authority(
 }
 
 pub async fn pending_sessions_for_authority(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     authority_verifier: &str,
 ) -> Vec<String> {
     let mut session_ids = Vec::new();
@@ -696,7 +696,7 @@ pub async fn pending_sessions_for_authority(
 }
 
 pub async fn has_pending_elicitation_for_agent_session(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
 ) -> bool {
     if let Some(session_ref) = find_session_ref(agent, session_id).await {
@@ -726,7 +726,7 @@ pub async fn has_pending_elicitation_for_agent_session(
 /// permission request. Such a session needs no form-question support from the
 /// client, so recovery does not have to require it.
 pub async fn session_pending_is_permission_only(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
 ) -> bool {
     let pending = if let Some(session_ref) = find_session_ref(agent, session_id).await {
@@ -754,7 +754,7 @@ pub async fn session_pending_is_permission_only(
 }
 
 pub async fn undelivered_permission_ids_for_session(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     connection_id: &str,
 ) -> Vec<String> {
@@ -789,7 +789,7 @@ pub async fn undelivered_permission_ids_for_session(
 }
 
 pub async fn claim_pending_elicitation_deliveries(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     elicitation_id: Option<&str>,
     authority_verifier: &str,
@@ -826,7 +826,7 @@ pub async fn claim_pending_elicitation_deliveries(
 }
 
 pub async fn claim_live_elicitation_delivery(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     elicitation_id: &str,
     connection_id: &str,
@@ -860,7 +860,7 @@ pub async fn claim_live_elicitation_delivery(
 }
 
 pub async fn claimed_elicitation_deliveries(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     connection_id: &str,
 ) -> Vec<ClaimedElicitationDelivery> {
@@ -898,7 +898,7 @@ pub async fn claimed_elicitation_deliveries(
 /// is named, every local pending map and then every remote-hosted session is
 /// searched; a session without a registered actor falls back to the local maps.
 pub async fn resolve_elicitation_from_connection(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: Option<&str>,
     elicitation_id: &str,
     connection_id: &str,
@@ -916,7 +916,7 @@ pub async fn resolve_elicitation_from_connection(
 }
 
 async fn resolve_interaction_routed(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: Option<&str>,
     elicitation_id: &str,
     connection_id: &str,
@@ -1099,7 +1099,7 @@ fn validate_elicitation_response(
 }
 
 pub async fn resolve_claimed_elicitation(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     elicitation_id: &str,
     connection_id: &str,
@@ -1125,7 +1125,7 @@ pub async fn resolve_claimed_elicitation(
 /// meantime is never cancelled. The waiter is notified after the lock is
 /// released.
 pub async fn cancel_claimed_elicitation(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     elicitation_id: &str,
     connection_id: &str,

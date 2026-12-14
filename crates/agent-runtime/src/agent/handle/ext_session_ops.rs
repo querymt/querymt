@@ -1,3 +1,4 @@
+use super::ext_methods::Sessions;
 use super::utils::{ext_json_response, format_prefixed_error_chain};
 use super::*;
 use crate::error::AgentError;
@@ -106,13 +107,13 @@ struct UndoStackResponse {
     undo_stack: Vec<UndoStackFrameResponse>,
 }
 
-impl LocalAgentHandle {
+impl Sessions {
     pub(super) async fn handle_ext_session_get_lifecycle(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: GetSessionLifecycleRequest = parse_session_op_request(&req)?;
-        let lifecycle = self
+        let lifecycle = runtime
             .get_session_lifecycle_unloaded(&parsed.session_id)
             .await
             .map_err(|error| Error::internal_error().data(error.to_string()))?;
@@ -120,7 +121,7 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_set_lifecycle(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SetSessionLifecycleRequest = parse_session_op_request(&req)?;
@@ -131,7 +132,7 @@ impl LocalAgentHandle {
         patch
             .validate()
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;
-        let lifecycle = self
+        let lifecycle = runtime
             .patch_session_lifecycle_unloaded(&parsed.session_id, &patch)
             .await
             .map_err(|error| Error::internal_error().data(error.to_string()))?;
@@ -139,11 +140,11 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_set_pinned(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SetSessionPinnedRequest = parse_session_op_request(&req)?;
-        let store = self.config.provider.history_store();
+        let store = runtime.config.provider.history_store();
         if !store.supports_session_pins() {
             return Err(Error::method_not_found());
         }
@@ -158,7 +159,7 @@ impl LocalAgentHandle {
             })?;
         if changed {
             crate::control::notifications::emit_session_pins_changed_notification(
-                self,
+                runtime,
                 &parsed.session_id,
             )
             .await;
@@ -167,10 +168,10 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_set_title(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
-        let store = self.config.provider.history_store();
+        let store = runtime.config.provider.history_store();
         if !store.supports_session_naming() {
             return Err(Error::method_not_found());
         }
@@ -179,10 +180,10 @@ impl LocalAgentHandle {
             return Err(Error::new(-32602, "sessionId must not be blank"));
         }
         let title = title.as_deref().map(validate_session_title).transpose()?;
-        let owner = self.session_title_owner(&session_id).await?;
+        let owner = Sessions::session_title_owner(runtime, &session_id).await?;
         let committed = owner
             .as_deref()
-            .unwrap_or(self)
+            .unwrap_or(runtime)
             .commit_session_title(&session_id, title)
             .await
             .map_err(title_storage_error)?;
@@ -191,8 +192,11 @@ impl LocalAgentHandle {
         )
     }
 
-    async fn session_title_owner(&self, session_id: &str) -> Result<Option<Arc<Self>>, Error> {
-        let store = self.config.provider.history_store();
+    async fn session_title_owner(
+        runtime: &AgentRuntime,
+        session_id: &str,
+    ) -> Result<Option<Arc<AgentRuntime>>, Error> {
+        let store = runtime.config.provider.history_store();
         match resolve_session_location(store.as_ref(), session_id)
             .await
             .map_err(title_storage_error)?
@@ -218,7 +222,7 @@ impl LocalAgentHandle {
                 .data(serde_json::json!({"code": "title_location_conflict"})));
             }
         }
-        let owner = self.profile_session_op_handle(session_id).await?;
+        let owner = Sessions::profile_session_op_handle(runtime, session_id).await?;
         if owner.as_ref().is_some_and(|handle| {
             !handle
                 .config
@@ -232,12 +236,13 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_submit_input(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
         delivery: crate::agent::messages::InputDelivery,
     ) -> Result<ExtResponse, Error> {
         let parsed: SubmitInputRequest = parse_session_op_request(&req)?;
-        self.session_materializer
+        runtime
+            .session_materializer
             .ensure_writable(&parsed.session_id)
             .await?;
         // Early rejection; the session actor enforces the same rule for callers
@@ -255,7 +260,7 @@ impl LocalAgentHandle {
             delivery,
             prompt: parsed.prompt,
         };
-        let result = self
+        let result = runtime
             .execute_session_operation(&session_id, operation, |session_ref| {
                 Box::pin(session_ref.submit_input(message.clone()))
             })
@@ -265,13 +270,13 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_discard_queued_input(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: DiscardQueuedInputRequest = parse_session_op_request(&req)?;
         let session_id = parsed.session_id;
         let input_id = parsed.input_id;
-        let result = self
+        let result = runtime
             .execute_session_operation(
                 &session_id,
                 session_operation::SessionOperation::DiscardQueuedInput,
@@ -282,13 +287,12 @@ impl LocalAgentHandle {
         ext_json_response(&result)
     }
 
-    #[doc(hidden)]
-    pub async fn handle_ext_session_runtime_state(
-        &self,
+    pub(super) async fn handle_ext_session_runtime_state(
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SessionIdRequest = parse_session_op_request(&req)?;
-        let mut observations = self
+        let mut observations = runtime
             .observe_session_runtimes(std::slice::from_ref(&parsed.session_id))
             .await;
         let state = observations.remove(&parsed.session_id).unwrap_or_else(|| {
@@ -305,7 +309,7 @@ impl LocalAgentHandle {
     /// session that is not running here (or runs on another node) is
     /// `-32002`; nothing is loaded or started.
     pub(super) async fn handle_ext_session_tools(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         #[derive(Debug, serde::Deserialize)]
@@ -321,7 +325,7 @@ impl LocalAgentHandle {
                 "sessionId": parsed.session_id,
             }))
         };
-        let Some(session) = self.running_session_ref(&parsed.session_id).await else {
+        let Some(session) = runtime.running_session_ref(&parsed.session_id).await else {
             return Err(not_found(format!(
                 "session {} is not running",
                 parsed.session_id
@@ -336,14 +340,26 @@ impl LocalAgentHandle {
         ext_json_response(&inventory)
     }
 
-    #[doc(hidden)]
-    pub async fn session_delivery_barrier(
-        &self,
+    /// Cancels the administration step running for `session_id` without a
+    /// session actor (a handoff summary), on the runtime that hosts it.
+    /// Returns whether there was one.
+    pub(super) async fn cancel_admin_operation(runtime: &AgentRuntime, session_id: &str) -> bool {
+        match runtime.session_host(session_id).await {
+            Ok(host) => host.handle().admin_cancels.cancel(session_id),
+            Err(_) => runtime.admin_cancels.cancel(session_id),
+        }
+    }
+
+    /// Publishes a marker in the owner's sequence of `session_id` and observes it;
+    /// without a live actor the observation is `runtime` with tip 0 (called by the
+    /// prompt wait of `acp/shared.rs`).
+    pub(crate) async fn session_delivery_barrier(
+        runtime_of: &AgentRuntime,
         session_id: &str,
         runtime: crate::agent::messages::SessionRuntimeStatus,
     ) -> Result<crate::agent::messages::SessionDeliveryObservation, Error> {
         // Emit in the owning runtime's sequence space, without loading a runtime.
-        if let Some(actor) = self.owned_session_ref(session_id).await {
+        if let Some(actor) = runtime_of.owned_session_ref(session_id).await {
             return actor.session_delivery_barrier().await.map_err(Error::from);
         }
         // No live actor can publish a marker; keep the observation without
@@ -352,15 +368,17 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_undo(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: UndoSessionRequest = parse_session_op_request(&req)?;
-        self.session_materializer
+        runtime
+            .session_materializer
             .ensure_writable(&parsed.session_id)
             .await?;
-        let profile_handle = self.profile_session_op_handle(&parsed.session_id).await?;
-        let session_handle = profile_handle.as_deref().unwrap_or(self);
+        let profile_handle =
+            Sessions::profile_session_op_handle(runtime, &parsed.session_id).await?;
+        let session_handle = profile_handle.as_deref().unwrap_or(runtime);
         // An unknown session is a request error (`-32602 session_not_found`),
         // like every other session operation, and so is a session binding
         // that cannot be resolved; the owner's refusals stay in the response.
@@ -374,7 +392,7 @@ impl LocalAgentHandle {
             }
             Err(error) => Err(error.into_undo_error(&parsed.session_id)),
         };
-        let undo_stack = session_handle.load_ext_undo_stack(&parsed.session_id).await;
+        let undo_stack = Sessions::load_ext_undo_stack(session_handle, &parsed.session_id).await;
 
         match result {
             Ok(result) => ext_json_response(&UndoSessionResponse {
@@ -395,15 +413,17 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_redo(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SessionIdRequest = parse_session_op_request(&req)?;
-        self.session_materializer
+        runtime
+            .session_materializer
             .ensure_writable(&parsed.session_id)
             .await?;
-        let profile_handle = self.profile_session_op_handle(&parsed.session_id).await?;
-        let session_handle = profile_handle.as_deref().unwrap_or(self);
+        let profile_handle =
+            Sessions::profile_session_op_handle(runtime, &parsed.session_id).await?;
+        let session_handle = profile_handle.as_deref().unwrap_or(runtime);
         // Reported like undo: an unknown session or an unresolvable binding
         // is a request error.
         let result = match session_handle.redo_routed(&parsed.session_id).await {
@@ -413,7 +433,7 @@ impl LocalAgentHandle {
             }
             Err(error) => Err(error.into_undo_error(&parsed.session_id)),
         };
-        let undo_stack = session_handle.load_ext_undo_stack(&parsed.session_id).await;
+        let undo_stack = Sessions::load_ext_undo_stack(session_handle, &parsed.session_id).await;
 
         match result {
             Ok(_) => ext_json_response(&RedoSessionResponse {
@@ -430,22 +450,23 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_undo_stack(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SessionIdRequest = parse_session_op_request(&req)?;
-        let profile_handle = self.profile_session_op_handle(&parsed.session_id).await?;
-        let session_handle = profile_handle.as_deref().unwrap_or(self);
+        let profile_handle =
+            Sessions::profile_session_op_handle(runtime, &parsed.session_id).await?;
+        let session_handle = profile_handle.as_deref().unwrap_or(runtime);
         ext_json_response(&UndoStackResponse {
-            undo_stack: session_handle.load_ext_undo_stack(&parsed.session_id).await,
+            undo_stack: Sessions::load_ext_undo_stack(session_handle, &parsed.session_id).await,
         })
     }
 
     pub(super) async fn profile_session_op_handle(
-        &self,
+        runtime: &AgentRuntime,
         session_id: &str,
-    ) -> Result<Option<Arc<LocalAgentHandle>>, Error> {
-        let Some(profiles) = self.profiles() else {
+    ) -> Result<Option<Arc<AgentRuntime>>, Error> {
+        let Some(profiles) = runtime.profiles() else {
             return Ok(None);
         };
         let Some(binding) = profiles.session_binding(session_id).await else {
@@ -467,8 +488,12 @@ impl LocalAgentHandle {
         Ok(Some(runtime.handle()))
     }
 
-    async fn load_ext_undo_stack(&self, session_id: &str) -> Vec<UndoStackFrameResponse> {
-        self.config
+    async fn load_ext_undo_stack(
+        runtime: &AgentRuntime,
+        session_id: &str,
+    ) -> Vec<UndoStackFrameResponse> {
+        runtime
+            .config
             .provider
             .history_store()
             .list_revert_states(session_id)

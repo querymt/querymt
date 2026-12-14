@@ -1,6 +1,6 @@
 use crate::ext::Schedules;
 use agent_client_protocol::Error;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::extension::{NewRemoteSchedule, ScheduleAction};
 use querymt_agent_runtime::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
 use serde::{Deserialize, Serialize};
@@ -136,7 +136,7 @@ async fn emit_schedule_changed_notification(
 
 pub async fn create_schedule(
     ext: &Schedules,
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: CreateScheduleControlRequest,
 ) -> Result<ScheduleInfo, Error> {
     if let (Some(node_id), Some(endpoints)) =
@@ -238,7 +238,7 @@ pub async fn create_schedule(
 
 pub async fn get_schedule(
     ext: &Schedules,
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: GetScheduleControlRequest,
 ) -> Result<ScheduleInfo, Error> {
     if let (Some(node_id), Some(endpoints)) =
@@ -270,7 +270,7 @@ pub async fn get_schedule(
 
 pub async fn list_schedules(
     ext: &Schedules,
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: ListSchedulesControlRequest,
 ) -> Result<ScheduleListInfo, Error> {
     if let (Some(node_id), Some(endpoints)) =
@@ -304,7 +304,7 @@ pub async fn list_schedules(
 
 pub async fn schedule_action(
     ext: &Schedules,
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: ScheduleActionControlRequest,
     action: &str,
 ) -> Result<ScheduleActionResult, Error> {

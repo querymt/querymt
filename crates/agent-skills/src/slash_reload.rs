@@ -241,7 +241,7 @@ async fn watch_session(
 /// The folder must exist: it is not created, and one created later is read
 /// at the next start.
 pub(crate) async fn watch_global_commands<F>(
-    handle: Weak<querymt_agent_runtime::agent::handle::LocalAgentHandle>,
+    handle: Weak<querymt_agent_runtime::agent::handle::AgentRuntime>,
     registry: Arc<arc_swap::ArcSwap<SlashCommandRegistry>>,
     dir: PathBuf,
     rebuild: F,

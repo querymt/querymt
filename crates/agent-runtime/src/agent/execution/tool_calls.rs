@@ -4805,7 +4805,7 @@ mod mcp_tool_tests {
     /// Returns the tool result and the approval requests the call raised.
     async fn run_skill_call(
         config: &AgentConfig,
-        handle: &crate::agent::LocalAgentHandle,
+        handle: &crate::agent::AgentRuntime,
         exec: &TurnEnv,
         turn: &Turn,
         answer: Option<&str>,
@@ -4858,7 +4858,7 @@ mod mcp_tool_tests {
     struct SkillFixture {
         agent: TestAgent,
         config: AgentConfig,
-        handle: crate::agent::LocalAgentHandle,
+        handle: crate::agent::AgentRuntime,
         harness: McpHarness,
     }
 
@@ -4940,7 +4940,7 @@ mod mcp_tool_tests {
         let agent =
             TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![]))
                 .await;
-        let handle = crate::agent::LocalAgentHandle::from_config_with(
+        let handle = crate::agent::AgentRuntime::from_config_with(
             Arc::new(agent.config.as_ref().clone()),
             vec![Box::new(|_| Arc::new(AskingTools))],
         );

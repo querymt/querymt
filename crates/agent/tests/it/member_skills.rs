@@ -13,7 +13,7 @@ use querymt_agent_delegation::AgentInfo;
 use querymt_agent_delegation::member::{
     DelegateBuildParams, MemberBuildSpec, build_member_with_installers_for_tests,
 };
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
 use querymt_agent_runtime::config::{DotagentsSubAgentPlan, SkillsConfig};
 use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
@@ -67,7 +67,7 @@ async fn ctx_for(skills: Option<SkillsConfig>) -> (Parts, Option<SkillsConfig>, 
     ((params, storage, fanout), skills, dir)
 }
 
-fn build(parts: &Parts, spec: &MemberBuildSpec) -> Arc<LocalAgentHandle> {
+fn build(parts: &Parts, spec: &MemberBuildSpec) -> Arc<AgentRuntime> {
     build_member_with_installers_for_tests(
         spec,
         parts.0.clone(),
@@ -83,12 +83,12 @@ fn build(parts: &Parts, spec: &MemberBuildSpec) -> Arc<LocalAgentHandle> {
 fn handle_of(
     f: &(Parts, Option<SkillsConfig>, tempfile::TempDir),
     plan: &DotagentsSubAgentPlan,
-) -> Arc<LocalAgentHandle> {
+) -> Arc<AgentRuntime> {
     let spec = MemberBuildSpec::from_protocol_plan(plan, f.1.as_ref()).expect("lowers");
     build(&f.0, &spec)
 }
 
-fn catalog_of(h: &LocalAgentHandle) -> Option<Arc<querymt_agent_skills::SkillCatalog>> {
+fn catalog_of(h: &AgentRuntime) -> Option<Arc<querymt_agent_skills::SkillCatalog>> {
     h.runtime_state()
         .get::<querymt_agent_skills::extension::SkillsState>()
         .and_then(|state| state.catalog.clone())
@@ -145,8 +145,8 @@ async fn quorum_style_target_applies_the_registering_permissions() {
 /// `build_root` wires them. The target is in the root's roster.
 struct ProtocolTargetFixture {
     agent: TestAgent,
-    root: LocalAgentHandle,
-    target: Arc<LocalAgentHandle>,
+    root: AgentRuntime,
+    target: Arc<AgentRuntime>,
     harness: McpHarness,
     _dir: tempfile::TempDir,
 }
@@ -202,7 +202,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
         ))
         .unwrap();
     let root_config = agent.config.as_ref().clone();
-    let root = LocalAgentHandle::from_config_with(
+    let root = AgentRuntime::from_config_with(
         Arc::new(root_config),
         vec![querymt_agent_delegation::members::members_factory(roster)],
     );

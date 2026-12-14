@@ -142,25 +142,12 @@ ALLOWED = {
 }
 DEFAULT_ALLOWED = {"kernel", "config"}
 
-# Named exceptions (design D1, deviations.md DEV-59 (f), user decision f1 of
-# 2026-12-16; tasks 11.6, 7.9, 9.6). An exception covers the references of one
+# Named exceptions (design D1). An exception covers the references of one
 # source file into a set of definition files, pinned at a total that may only go
 # down: a total above the pin, or a reference from any other file, is a
-# violation. Task 7.9 removes the entry when it cuts the profile-host calls, and
-# 9.6 moves the profile handlers. No new profile-host call from the mesh before.
-# The pin is checked on production code; --include-tests does not check it.
-EXCEPTIONS = [
-    {
-        "name": "mesh node_manager -> profile host (7.9, 9.6)",
-        "edge": ("mesh", "root"),
-        "src": "crates/agent-mesh/src/node_manager.rs",
-        "dst": [
-            "crates/agent-runtime/src/profile_host.rs",
-            "crates/agent-runtime/src/agent/handle/ext_profiles.rs",
-        ],
-        "pinned": 25,
-    },
-]
+# violation. The list is empty: the mesh -> profile-host exception (deviations.md
+# DEV-59 (f), tasks 11.6 and 7.9) was removed when 7.9 cut those calls.
+EXCEPTIONS = []
 
 
 def load_kernel_lists():

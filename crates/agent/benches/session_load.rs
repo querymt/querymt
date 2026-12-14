@@ -5,7 +5,7 @@ use querymt_agent::acp::protocol::{LoadSessionRequest, SessionId};
 use querymt_agent::acp::{
     load_session_with_replay, shared::replay_agent_events_to_session_notifications,
 };
-use querymt_agent::agent::{AgentConfig, AgentConfigBuilder, LocalAgentHandle};
+use querymt_agent::agent::{AgentConfig, AgentConfigBuilder, AgentRuntime};
 use querymt_agent::events::{AgentEventKind, EventOrigin, ExecutionMetrics};
 use querymt_agent::session::domain::{
     Artifact, IntentSnapshot, ProgressEntry, ProgressKind, Task, TaskKind, TaskStatus,
@@ -57,7 +57,7 @@ struct Scenario {
     store: Arc<SqliteStorage>,
     view_store: Arc<dyn ViewStore>,
     config: Arc<AgentConfig>,
-    snapshot_handle: Arc<LocalAgentHandle>,
+    snapshot_handle: Arc<AgentRuntime>,
     session_id: String,
     payload_bytes: usize,
     _tmp_dir: TempDir,
@@ -465,7 +465,7 @@ fn scales_from_env() -> Vec<f64> {
     scales
 }
 
-async fn remove_loaded_actor(handle: &LocalAgentHandle, session_id: &str) {
+async fn remove_loaded_actor(handle: &AgentRuntime, session_id: &str) {
     let actor = {
         let mut registry = handle.registry.lock().await;
         registry.remove(session_id)

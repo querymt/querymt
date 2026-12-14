@@ -671,10 +671,10 @@ pub enum AgentError {
 
 ```rust
 // Stdio transport
-pub async fn serve_stdio(agent: Arc<LocalAgentHandle>) -> Result<()>;
+pub async fn serve_stdio(agent: Arc<AgentRuntime>) -> Result<()>;
 
 // WebSocket transport
-pub async fn serve_websocket(agent: Arc<LocalAgentHandle>, addr: &str) -> Result<()>;
+pub async fn serve_websocket(agent: Arc<AgentRuntime>, addr: &str) -> Result<()>;
 ```
 
 ### RPC Messages

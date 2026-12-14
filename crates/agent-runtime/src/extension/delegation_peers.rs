@@ -5,7 +5,7 @@
 //! in `RootParts`. Delegation reads the table at delegation time and offers
 //! the tools; it names no mesh type.
 
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::tools::Tool;
 use std::sync::Arc;
 
@@ -31,5 +31,5 @@ pub struct PeerRouting {
 /// mesh's `MemberInstaller` joins the ones built later).
 pub trait MeshAttach: Send + Sync + 'static {
     /// Makes `runtime` a participant of the mesh.
-    fn attach(&self, runtime: &LocalAgentHandle);
+    fn attach(&self, runtime: &AgentRuntime);
 }

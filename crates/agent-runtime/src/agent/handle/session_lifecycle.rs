@@ -40,7 +40,7 @@ fn ensure_lifecycle_support(store: &dyn SessionStore) -> SessionResult<()> {
     Ok(())
 }
 
-impl super::LocalAgentHandle {
+impl super::AgentRuntime {
     pub(crate) fn supports_session_lifecycle_contract(&self) -> bool {
         let session_store = self.config.provider.history_store();
         let Some(view_store) = self.config.storage.view_store() else {

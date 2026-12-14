@@ -29,14 +29,13 @@ use crate::acp::protocol::{
     SetSessionModelRequest, SetSessionModelResponse,
 };
 use async_trait::async_trait;
-use std::any::Any;
 
 /// A thread-safe agent interface that returns `Send` futures.
 ///
 /// This trait mirrors `agent_client_protocol::Agent` but enforces `Send` bounds
 /// on all async methods to enable true parallelism across multiple sessions.
 #[async_trait]
-pub trait SendAgent: Send + Sync + Any {
+pub trait SendAgent: Send + Sync {
     /// Initialize the agent protocol.
     ///
     /// This is the first step in the protocol lifecycle, where the client and agent
@@ -170,6 +169,9 @@ pub trait SendAgent: Send + Sync + Any {
         None
     }
 
-    /// Expose dynamic type for downcasting.
-    fn as_any(&self) -> &dyn Any;
+    /// The local runtime that implements this agent: `Some` for the one production
+    /// implementor, `None` for transport doubles (design D3). Not a downcast.
+    fn local(&self) -> Option<&crate::agent::AgentRuntime> {
+        None
+    }
 }

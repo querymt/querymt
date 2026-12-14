@@ -91,7 +91,7 @@ fn session_load_span(req: &LoadSessionRequest) -> tracing::Span {
 /// Journal events and stored prompt blocks of a local session that has no
 /// loaded actor. `None` when the session is not stored on this node.
 async fn actorless_replay_sources(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
 ) -> Result<
     Option<(
@@ -144,7 +144,7 @@ async fn actorless_replay_sources(
 
 #[doc(hidden)]
 pub async fn replay_loaded_session(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     capabilities: &crate::acp::shared::AcpSessionUpdateCapabilities,
 ) -> Result<(Vec<SessionNotification>, usize), acp::Error> {
@@ -156,7 +156,7 @@ pub async fn replay_loaded_session(
 /// [`replay_loaded_session`] that also reports the last event it replays.
 #[doc(hidden)]
 pub async fn replay_loaded_session_with_cut(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     session_id: &str,
     capabilities: &crate::acp::shared::AcpSessionUpdateCapabilities,
 ) -> Result<
@@ -279,7 +279,7 @@ pub async fn replay_loaded_session_with_cut(
 }
 
 async fn prepare_session_load(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     req: LoadSessionRequest,
     capabilities: &crate::acp::shared::AcpSessionUpdateCapabilities,
     preferences: &crate::acp::shared::AcpSessionLoadPreferences,
@@ -323,7 +323,7 @@ async fn prepare_session_load(
 
 /// Execute the same load and replay preparation used by the native ACP stdio route.
 pub async fn load_session_with_replay(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     req: LoadSessionRequest,
 ) -> Result<AcpSessionLoadOutcome, acp::Error> {
     let span = session_load_span(&req);
@@ -338,7 +338,7 @@ pub async fn load_session_with_replay(
 }
 
 async fn advertise_available_commands(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     bridge_sender: &ClientBridgeSender,
     session_id: &str,
 ) {
@@ -351,7 +351,7 @@ async fn advertise_available_commands(
 }
 
 async fn load_session_and_enqueue_replay(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     bridge_sender: &ClientBridgeSender,
     req: LoadSessionRequest,
     translator: &std::sync::Arc<std::sync::Mutex<crate::acp::shared::AcpLiveEventTranslator>>,
@@ -638,7 +638,7 @@ async fn run_bridge_task(
 /// error, a client-side `cancelled` outcome or a malformed answer leaves it
 /// pending so it can be delivered again (never a grant, never a rejection).
 async fn deliver_stdio_permission(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     bridge: ClientBridgeSender,
     session_id: String,
     permission_id: String,
@@ -725,7 +725,7 @@ pub(crate) async fn notify_state_update(
 
 /// Handle one live event: elicitations, permissions and session updates.
 async fn forward_stdio_event(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
@@ -1010,7 +1010,7 @@ async fn forward_stdio_event(
 /// Handle admitted events in order. The delivered position of each event
 /// advances once it was handled.
 async fn forward_stdio_admitted(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
@@ -1048,7 +1048,7 @@ async fn forward_stdio_admitted(
 /// in-flight text first, then the held events the load's answer does not
 /// contain, in order.
 async fn forward_stdio_released(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
@@ -1101,7 +1101,7 @@ async fn forward_stdio_released(
 fn spawn_event_bridge_forwarder(
     event_fanout: Arc<EventFanout>,
     bridge: ClientBridgeSender,
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     forwarded_elicitations: Arc<Mutex<HashSet<(String, String)>>>,
     translator: Arc<Mutex<AcpLiveEventTranslator>>,
     delivery: Arc<crate::acp::delivery::ConnectionDelivery>,
@@ -1300,7 +1300,7 @@ async fn forward_mesh_access_updates(
 ///
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Current operations are allowed to complete before exit.
-pub async fn serve_stdio(agent: Arc<crate::agent::LocalAgentHandle>) -> anyhow::Result<()> {
+pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Result<()> {
     log::info!("Starting ACP stdio server for QueryMTAgent");
 
     // 1. Create the channel for agent→client communication

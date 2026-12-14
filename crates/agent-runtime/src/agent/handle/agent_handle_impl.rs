@@ -1,10 +1,10 @@
 use super::*;
 
 // ══════════════════════════════════════════════════════════════════════════
-//  Delegation session creation for LocalAgentHandle
+//  Delegation session creation for AgentRuntime
 // ══════════════════════════════════════════════════════════════════════════
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     pub async fn create_delegation_session(
         &self,
         cwd: Option<String>,
@@ -30,7 +30,7 @@ impl LocalAgentHandle {
     }
 
     pub fn supports_confined_delegation(&self) -> bool {
-        self.profiles().is_none()
+        self.profile_host().is_none()
             && self.config.auth_methods.is_empty()
             && self.session_materializer.supports_restricted_cold_resume()
     }

@@ -1,8 +1,8 @@
 use super::*;
 
-impl LocalAgentHandle {
-    pub(super) async fn handle_ext_capabilities(&self) -> Result<ExtResponse, Error> {
-        super::utils::ext_json_response(&crate::control::capabilities::get_capabilities(self))
+impl super::ext_methods::Core {
+    pub(super) async fn handle_ext_capabilities(rt: &AgentRuntime) -> Result<ExtResponse, Error> {
+        super::utils::ext_json_response(&crate::control::capabilities::get_capabilities(rt))
     }
 
     /// Dispatch an extension method through the router of the runtime.
@@ -12,9 +12,9 @@ impl LocalAgentHandle {
     /// unoptimized build gave a single `match` over awaited handlers one
     /// stack slot per arm (673 KiB), which overflowed 2 MiB threads on the
     /// remote attach path.
-    pub fn handle_ext_method(&self, req: ExtRequest) -> ExtHandlerFuture<'_> {
+    pub(crate) fn handle_ext_method(rt: &AgentRuntime, req: ExtRequest) -> ExtHandlerFuture<'_> {
         Box::pin(async move {
-            let value = self
+            let value = rt
                 .call_extension_method(
                     req.method.as_ref(),
                     &req.params,
@@ -26,10 +26,7 @@ impl LocalAgentHandle {
     }
 
     /// The `acp.ext_notification` span is opened by the `SendAgent` entry point.
-    pub(super) async fn handle_ext_notification(
-        &self,
-        _notif: ExtNotification,
-    ) -> Result<(), Error> {
+    pub(super) async fn handle_ext_notification(_: ExtNotification) -> Result<(), Error> {
         // OK - extensions not yet implemented
         Ok(())
     }

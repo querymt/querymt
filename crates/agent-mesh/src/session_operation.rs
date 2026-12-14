@@ -9,7 +9,7 @@ use querymt_agent_runtime::agent::handle::session_operation::fixtures::{
 };
 
 async fn handle_with_real_storage() -> (
-    querymt_agent_runtime::LocalAgentHandle,
+    querymt_agent_runtime::AgentRuntime,
     std::sync::Arc<querymt_agent_runtime::session::sqlite_storage::SqliteStorage>,
     tempfile::TempDir,
 ) {

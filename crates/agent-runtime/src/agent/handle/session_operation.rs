@@ -259,7 +259,7 @@ impl SessionOperationError {
     }
 }
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     /// This node's mesh id, or `None` when the agent is not on a mesh (always
     /// the case without an `EndpointResolver`).
     pub(crate) fn local_mesh_node_id(&self) -> Option<String> {
@@ -610,8 +610,8 @@ pub mod fixtures {
         RemoteTransportFailure::new(kind, delivery, "test")
     }
 
-    pub async fn handle_with_real_storage()
-    -> (LocalAgentHandle, Arc<SqliteStorage>, tempfile::TempDir) {
+    pub async fn handle_with_real_storage() -> (AgentRuntime, Arc<SqliteStorage>, tempfile::TempDir)
+    {
         handle_with_real_storage_and(Vec::new()).await
     }
 
@@ -619,7 +619,7 @@ pub mod fixtures {
     /// `extensions` (the mesh's, in the mesh package's tests).
     pub async fn handle_with_real_storage_and(
         extensions: Vec<crate::extension::ExtensionFactory>,
-    ) -> (LocalAgentHandle, Arc<SqliteStorage>, tempfile::TempDir) {
+    ) -> (AgentRuntime, Arc<SqliteStorage>, tempfile::TempDir) {
         let provider = Arc::new(tokio::sync::Mutex::new(MockLlmProvider::new()));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -641,7 +641,7 @@ pub mod fixtures {
             .with_tool_policy(ToolPolicy::ProviderOnly)
             .build(),
         );
-        let handle = LocalAgentHandle::from_config_with(config, extensions);
+        let handle = AgentRuntime::from_config_with(config, extensions);
         (handle, storage, temp_dir)
     }
 
@@ -866,7 +866,7 @@ pub mod tests {
     /// A session stored on this agent that no actor serves: created in the
     /// store, never loaded.
     pub(in crate::agent::handle) async fn stored_session_that_is_not_loaded(
-        handle: &LocalAgentHandle,
+        handle: &AgentRuntime,
     ) -> String {
         handle
             .config
@@ -964,7 +964,7 @@ pub mod tests {
     async fn remote_bookmark_without_mesh_support_is_unsupported() {
         let (handle, storage, _temp) = handle_with_real_storage().await;
         // A runtime whose composition has no mesh: nothing resolves endpoints.
-        let handle = LocalAgentHandle::from_config_uninstalled(handle.config.clone());
+        let handle = AgentRuntime::from_config_uninstalled(handle.config.clone());
         handle
             .install_extensions(
                 crate::extension::AgentRuntimeBuilder::new()

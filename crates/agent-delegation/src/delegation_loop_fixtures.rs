@@ -13,17 +13,17 @@ use time::OffsetDateTime;
 /// An orchestrator over the roster of `config`, bound to a fresh root handle.
 /// The root is leaked: the orchestrator holds it weakly and tests end soon after.
 pub(crate) fn orchestrator_for(
-    parent: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    parent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
 ) -> DelegationOrchestrator {
     orchestrator_with(parent, &Default::default())
 }
 
 /// [`orchestrator_for`] with explicit delegation settings.
 pub(crate) fn orchestrator_with(
-    parent: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    parent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     settings: &querymt_agent_runtime::config::DelegationSettings,
 ) -> DelegationOrchestrator {
-    let root = Arc::new(querymt_agent_runtime::agent::LocalAgentHandle::from_config(
+    let root = Arc::new(querymt_agent_runtime::agent::AgentRuntime::from_config(
         parent.config.clone(),
     ));
     let orchestrator = DelegationOrchestrator::new(
@@ -38,9 +38,9 @@ pub(crate) fn orchestrator_with(
 
 /// The built local member `id` of `parent`'s roster.
 pub(crate) fn delegate_of(
-    parent: &querymt_agent_runtime::agent::LocalAgentHandle,
+    parent: &querymt_agent_runtime::agent::AgentRuntime,
     id: &str,
-) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
+) -> Arc<querymt_agent_runtime::agent::AgentRuntime> {
     crate::members::roster_of(parent)
         .expect("roster")
         .snapshot()

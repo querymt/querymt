@@ -49,7 +49,7 @@ struct DelegationChild {
     session: std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
     /// The root that owns the delegation. Weak: a running delegation must not
     /// keep an abandoned runtime alive.
-    root: std::sync::Weak<querymt_agent_runtime::agent::LocalAgentHandle>,
+    root: std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>,
 }
 
 /// What a delegation run has created so far, recorded as it goes: the
@@ -86,7 +86,7 @@ struct DelegationProgress {
 /// The fixed part of a delegation's `SessionForked` event.
 struct ForkLink {
     /// The root that owns the delegation. Weak, like [`DelegationChild::root`].
-    delegator: std::sync::Weak<querymt_agent_runtime::agent::LocalAgentHandle>,
+    delegator: std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>,
     parent_session_id: String,
     delegation_id: String,
     target_agent_id: String,
@@ -95,7 +95,7 @@ struct ForkLink {
 
 impl ForkLink {
     fn of(
-        delegator: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+        delegator: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
         parent_session_id: &str,
         delegation: &Delegation,
     ) -> Self {
@@ -356,7 +356,7 @@ impl Drop for SlotRelease {
 
 pub struct DelegationOrchestrator {
     /// The root that owns this service. Weak: the root owns the service.
-    root: std::sync::Weak<querymt_agent_runtime::agent::LocalAgentHandle>,
+    root: std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>,
     event_sink: Arc<EventSink>,
     store: Arc<dyn SessionStore>,
     roster: Arc<AgentRoster>,
@@ -388,7 +388,7 @@ impl DelegationOrchestrator {
     /// `settings` describe. Event sink, store and tool registry are those of
     /// the root's config.
     pub fn new(
-        root: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+        root: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
         roster: Arc<AgentRoster>,
         settings: &querymt_agent_runtime::config::DelegationSettings,
         cwd: Option<PathBuf>,
@@ -680,7 +680,7 @@ impl DelegationOrchestrator {
     /// Runs under the `delegation.claim` span.
     async fn claim_request(
         &self,
-        delegator: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+        delegator: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
         session_id: &str,
         delegation: &Delegation,
     ) -> bool {
@@ -1094,7 +1094,7 @@ impl Drop for WorkflowActivityInner {
 /// Context structure to group delegation handler parameters
 struct DelegationContext {
     activity: WorkflowActivity,
-    delegator: Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    delegator: Arc<querymt_agent_runtime::agent::AgentRuntime>,
     event_sink: Arc<EventSink>,
     store: Arc<dyn SessionStore>,
     tool_registry: Arc<ToolRegistry>,
@@ -1120,7 +1120,7 @@ struct DelegationContext {
 }
 
 struct DelegationFailureContext<'a> {
-    delegator: &'a Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    delegator: &'a Arc<querymt_agent_runtime::agent::AgentRuntime>,
     store: &'a Arc<dyn SessionStore>,
     /// Whether the failure is reported to the delegation failure stage.
     hooks: bool,
@@ -3011,7 +3011,7 @@ fn removed_workspace_note(binding: &querymt_agent_runtime::worktree::WorkspaceBi
 ///
 /// [`WorktreeOps::remove_if_unchanged`]: querymt_agent_runtime::worktree::WorktreeOps::remove_if_unchanged
 async fn remove_unchanged_workspace(
-    host: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    host: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     service: &Arc<querymt_agent_runtime::worktree::WorkspaceService>,
     binding: &querymt_agent_runtime::worktree::WorkspaceBinding,
     owner: Option<&str>,
@@ -3085,7 +3085,7 @@ async fn remove_unchanged_workspace(
 /// outlives the delegation run.
 struct WorkspaceSession {
     target: MemberAgent,
-    delegator: Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    delegator: Arc<querymt_agent_runtime::agent::AgentRuntime>,
     progress: Arc<DelegationProgress>,
     service: Option<Arc<querymt_agent_runtime::worktree::WorkspaceService>>,
     binding: querymt_agent_runtime::worktree::WorkspaceBinding,
@@ -3472,7 +3472,7 @@ async fn persist_delegate_runtime_binding(
 }
 
 async fn resolve_terminal_delegate_attempt(
-    root: &querymt_agent_runtime::agent::LocalAgentHandle,
+    root: &querymt_agent_runtime::agent::AgentRuntime,
     target: &MemberAgent,
     child_session_id: &str,
     delegation_id: &str,
@@ -3626,7 +3626,7 @@ async fn fail_delegation_unboxed(ctx: DelegationFailureContext<'_>, error_messag
 }
 
 fn emit_delegation_event(
-    delegator: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    delegator: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     session_id: &str,
     kind: AgentEventKind,
 ) {
@@ -3634,7 +3634,7 @@ fn emit_delegation_event(
 }
 
 fn emit_hook_notices(
-    delegator: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    delegator: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     session_id: &str,
     notices: Vec<HookNotice>,
 ) {
@@ -4086,7 +4086,7 @@ mod tests {
 
     /// A root handle and an empty roster over the same storage.
     async fn root_and_roster() -> (
-        Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+        Arc<querymt_agent_runtime::agent::AgentRuntime>,
         Arc<AgentRoster>,
         querymt_agent_runtime::test_utils::TestAgent,
         tempfile::TempDir,
@@ -4106,7 +4106,7 @@ mod tests {
 
     /// An orchestrator for `root` whose store and event sink are replaced.
     fn orchestrator_on(
-        root: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+        root: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
         roster: Arc<AgentRoster>,
         store: Arc<dyn SessionStore>,
         event_sink: Arc<EventSink>,
@@ -4116,7 +4116,7 @@ mod tests {
 
     /// [`orchestrator_on`] with explicit delegation settings.
     fn orchestrator_with(
-        root: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+        root: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
         roster: Arc<AgentRoster>,
         settings: &querymt_agent_runtime::config::DelegationSettings,
         store: Arc<dyn SessionStore>,
@@ -4132,7 +4132,7 @@ mod tests {
     async fn built_member(
         id: &str,
         store: Arc<dyn SessionStore>,
-    ) -> (Member, Arc<querymt_agent_runtime::agent::LocalAgentHandle>) {
+    ) -> (Member, Arc<querymt_agent_runtime::agent::AgentRuntime>) {
         let handle = build_delegate_handle(DelegateBehavior::AlwaysOk, store, None).await;
         (
             Member::built(

@@ -9,7 +9,7 @@
 //! the generator is run with nextest, which starts a process for each test.
 
 use crate::acp::protocol::ExtRequest;
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::profile_host::{
     ProfileMetadata, ProfileRuntimeHost, ProfileRuntimeView, SessionProfileBinding,
@@ -109,8 +109,6 @@ impl ProfileRuntimeHost for StubProfiles {
     async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
         Vec::new()
     }
-    fn set_mesh_handle(&self, _: Arc<dyn crate::extension::MeshAttach>) {}
-    async fn set_mesh(&self, _: Arc<dyn crate::extension::MeshAttach>) {}
     async fn forget_session_binding(&self, _: &str) -> Option<SessionProfileBinding> {
         None
     }
@@ -119,21 +117,21 @@ impl ProfileRuntimeHost for StubProfiles {
 
 /// A handle in `state`, with the fixtures it owns.
 pub struct Case {
-    pub handle: LocalAgentHandle,
+    pub handle: AgentRuntime,
     _dir: tempfile::TempDir,
     _workspace_root: Option<tempfile::TempDir>,
 }
 
 impl Case {
     pub async fn new(state: State) -> Self {
-        Self::new_with(state, LocalAgentHandle::from_config).await
+        Self::new_with(state, AgentRuntime::from_config).await
     }
 
     /// A case whose handle `make` builds from the configuration, as a
     /// composition with extensions does.
     pub async fn new_with(
         state: State,
-        make: impl FnOnce(Arc<crate::agent::AgentConfig>) -> LocalAgentHandle,
+        make: impl FnOnce(Arc<crate::agent::AgentConfig>) -> AgentRuntime,
     ) -> Self {
         let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
         let storage = Arc::new(

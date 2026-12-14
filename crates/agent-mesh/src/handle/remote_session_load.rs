@@ -22,7 +22,7 @@ pub trait RemoteSessionLoadExt {
     ) -> Result<serde_json::Value, agent_client_protocol::Error>;
 }
 
-impl RemoteSessionLoadExt for LocalAgentHandle {
+impl RemoteSessionLoadExt for AgentRuntime {
     async fn build_remote_attach_snapshot_with_budget(
         &self,
         session_id: &str,
@@ -232,7 +232,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     ) -> futures_util::future::BoxFuture<'a, Result<LoadSessionResponse, Error>>;
 }
 
-impl RemoteSessionLoadInternalExt for LocalAgentHandle {
+impl RemoteSessionLoadInternalExt for AgentRuntime {
     async fn resolve_handoff(
         &self,
         session_id: &str,
@@ -951,7 +951,7 @@ impl RemoteSessionLoadInternalExt for LocalAgentHandle {
     }
 }
 
-/// A remote session opened by [`LocalAgentHandle::open_remote_session`].
+/// A remote session opened by [`AgentRuntime::open_remote_session`].
 pub(crate) struct OpenedRemoteSession {
     /// The load snapshot (`querymt/sessionLoadSnapshot.v1`).
     pub(crate) snapshot: serde_json::Value,

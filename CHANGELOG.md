@@ -48,6 +48,39 @@
   implement `Serialize`/`Deserialize` and lose `ForSession`, the `pass` fields
   and `SubscribeEvents`/`UnsubscribeEvents`/`VerifyAttachment`;
   `SessionActorRef::subscribe_events` (by relay name) is removed.
+- **BREAKING (Rust API): `LocalAgentHandle` is renamed `AgentRuntime`.** The
+  type of `querymt_agent_runtime::agent::handle` (and its re-exports) keeps its
+  methods and behaviour; only the path changes. Entries of this changelog that
+  name `LocalAgentHandle` refer to the same type under its old name.
+- **BREAKING (Rust API): `SendAgent::as_any` is replaced by
+  `SendAgent::local`.** It answers `Option<&AgentRuntime>` (`None` by default);
+  callers that downcast `as_any()` to the handle call `local()` instead. The
+  trait no longer requires `Any`.
+- **BREAKING (Rust API): methods of `AgentRuntime` that belong to a feature are
+  removed or moved.** `AgentRuntime::invalidate_model_cache` is removed (it had
+  no caller; call `model_inventory().invalidate_all().await`).
+  `AgentRuntime::handle_ext_method` is no longer public: send the request
+  through `SendAgent::ext_method` (the same router call).
+  `AgentRuntime::history_epoch_of(session_id, source)` is
+  `HistorySource::epoch_of(&source, session_id)`.
+  `AgentRuntime::create_worktree_session(request)` is
+  `querymt_agent_runtime::agent::handle::ext_methods::Worktree::create_worktree_session(&runtime, request)`.
+  `AgentRuntime::owner_profiles`, `owner_delegate_models`,
+  `owner_set_delegate_model` and `handle_ext_session_runtime_state` are no
+  longer public (the router serves them: `querymt/session/runtimeState`,
+  `querymt/session/delegateModels`, `querymt/session/setDelegateModel`,
+  `querymt/profiles`), and `AgentRuntime::session_delivery_barrier` is no longer
+  public.
+- **BREAKING (Rust API): the profile host has no mesh setters.**
+  `ProfileRuntimeHost::set_mesh_handle` and `ProfileRuntimeHost::set_mesh` are
+  removed. `AgentServer::with_profiles` (a `ProfileRuntimeHandle`) no longer
+  passes the root's mesh to the profiles; `AgentServer::with_profile_manager`
+  (the concrete `ProfileRuntimeManager`) does, and `Agent::server` uses it. In
+  place of `profiles().set_mesh(..)`, call `Agent::set_profiles_mesh` or
+  `AgentRunner::set_profiles_mesh` (feature `remote`), which make built and
+  later profile runtimes join the mesh. The profile data types
+  (`ProfileMetadata`, `SessionProfileBinding`, `ProfileRuntimeView`, ...) keep
+  their `profile_host` paths.
 - **BREAKING (shutdown order and waiting): the scheduler stops before
   delegation, and shutdown waits for it.** `LocalAgentHandle::shutdown` stops
   the installed extensions first, in the reverse of their start order, and the
@@ -58,7 +91,25 @@
   delegation and its delegates and shutdown did not wait for it. A schedule
   request after shutdown (a peer's schedule change, for example) is refused as
   "scheduler unavailable" and no longer starts a new scheduler. The mesh still
-  stops after delegation.
+  stops after delegation, and now it is one of the extensions too: the mesh is
+  joined before delegation and the scheduler start (they reach peers through
+  its resolver and declare it) and left in its own `stop`, after both; the
+  start order is computed from what each extension declares, the stop order is
+  its reverse. Delegation and its members are stopped under the same limits:
+  the delegation extension's stop (no new claims, running delegations
+  cancelled together within one second, then aborted and recorded `Cancelled`,
+  then the members shut down) has the per-extension deadline (5 s by default)
+  and the cap on the whole shutdown (15 s); before, shutdown waited for it
+  without a limit. A stop that ends within its deadline keeps the order:
+  scheduler, delegation and its members, the mesh, then the runtime's own
+  shutdown. If it overruns, `shutdown` returns anyway: members may be shut down
+  before their delegations are cancelled; in a process that goes on (a profile
+  reload) the stop finishes in the background; at process exit it does not, and
+  delegations it had not reached stay `Running` in the session store, where
+  nothing settles them on the next start. A runtime whose extensions were never
+  started leaves its mesh no longer on `shutdown` (nothing was started to
+  stop); its built members are still shut down. The kernel's
+  `RuntimeState::on_shutdown` is removed.
 - **BREAKING (log targets): the mesh logs under `querymt_agent_mesh`.** The
   mesh moved to the package `querymt-agent-mesh`, so its log and tracing
   targets start with `querymt_agent_mesh::` (for example

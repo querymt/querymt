@@ -2,43 +2,21 @@
 //!
 //! The profile manager lives in the top crate because it builds `api::Agent`.
 //! Runtime code only needs the data types, the catalog trait and the
-//! [`ProfileRuntimeHost`] abstraction defined here.
+//! [`ProfileRuntimeHost`] abstraction defined here. The types that the
+//! `ProfileHost` port names (bindings, metadata, the runtime view) are kernel
+//! data in `extension/profile_binding.rs`; the catalog types are here.
 
-use crate::agent::LocalAgentHandle;
 use crate::config::Config;
+pub use crate::extension::profile_binding::{
+    ProfileConfigKind, ProfileMetadata, ProfileRuntimeView, ProfileSource,
+    ResolvedProfileProviderLock, ResolvedProviderLockEntry, SessionProfileBinding,
+};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-/// Existing config shape that a profile resolves to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProfileConfigKind {
-    Single,
-    Quorum,
-}
-
-/// Location of a profile config.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProfileSource {
-    Embedded { key: String },
-    EmbeddedToml { key: String },
-    LocalPath { path: PathBuf },
-}
-
-/// Metadata exposed by the profile catalog without requiring full config loading.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfileMetadata {
-    pub id: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub tags: Vec<String>,
-    pub source: ProfileSource,
-    pub config_kind: Option<ProfileConfigKind>,
-    pub fingerprint: Option<String>,
-}
 
 /// Optional top-level `[profile]` TOML metadata used only by local catalogs.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -78,75 +56,6 @@ pub struct ProfileDocument {
     pub config: Config,
 }
 
-/// Binding between a session id and the profile runtime that owns it.
-///
-/// This matters because resume/routing code must know which profile runtime and
-/// concrete agent own a session. Root sessions leave `agent_id` unset; delegated
-/// sessions name the sub-agent that must materialize them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionProfileBinding {
-    pub profile_id: String,
-    pub agent_id: Option<String>,
-    pub profile_fingerprint: Option<String>,
-    pub profile_source: Option<String>,
-    pub profile_config_kind: Option<String>,
-    pub provider_lock_digest: Option<String>,
-    pub provider_locks_json: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ResolvedProviderLockEntry {
-    pub logical_name: String,
-    pub factory: String,
-    pub artifact: String,
-    pub kind: String,
-    pub plugin_api: Option<u32>,
-    pub features: Vec<String>,
-    pub signer: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ResolvedProfileProviderLock {
-    pub digest: String,
-    pub providers: BTreeMap<String, ResolvedProviderLockEntry>,
-}
-
-impl ProfileMetadata {
-    pub fn session_binding(&self) -> SessionProfileBinding {
-        SessionProfileBinding {
-            profile_id: self.id.clone(),
-            agent_id: None,
-            profile_fingerprint: self.fingerprint.clone(),
-            profile_source: Some(self.source.storage_label()),
-            profile_config_kind: self
-                .config_kind
-                .map(|kind| kind.storage_label().to_string()),
-            provider_lock_digest: None,
-            provider_locks_json: None,
-        }
-    }
-}
-
-impl ProfileConfigKind {
-    pub fn storage_label(self) -> &'static str {
-        match self {
-            ProfileConfigKind::Single => "single",
-            ProfileConfigKind::Quorum => "quorum",
-        }
-    }
-}
-
-impl ProfileSource {
-    pub fn storage_label(&self) -> String {
-        match self {
-            ProfileSource::Embedded { key } | ProfileSource::EmbeddedToml { key } => {
-                format!("embedded:{key}")
-            }
-            ProfileSource::LocalPath { path } => format!("local:{}", path.display()),
-        }
-    }
-}
-
 #[async_trait]
 pub trait ProfileCatalog: Send + Sync {
     async fn list_profiles(&self) -> Result<Vec<ProfileMetadata>>;
@@ -175,47 +84,11 @@ where
     }
 }
 
-/// Runtime-side view of a materialized profile runtime.
-///
-/// Runtime code only reads the root agent handle and delegate handles of a
-/// profile runtime; the top crate keeps the full `ProfileRuntime` (which owns an
-/// `api::Agent`).
-#[derive(Clone)]
-pub struct ProfileRuntimeView {
-    pub metadata: ProfileMetadata,
-    pub handle: Arc<LocalAgentHandle>,
-    pub provider_lock: Option<ResolvedProfileProviderLock>,
-}
-
 impl ProfileRuntimeView {
-    pub fn profile_id(&self) -> &str {
-        &self.metadata.id
-    }
-
-    pub fn handle(&self) -> Arc<LocalAgentHandle> {
-        self.handle.clone()
-    }
-
     /// Local member by id, built on first use (`None` for unknown ids, remote
     /// members and members that cannot be built).
-    pub fn delegate(&self, id: &str) -> Option<Arc<LocalAgentHandle>> {
+    pub fn delegate(&self, id: &str) -> Option<Arc<crate::agent::AgentRuntime>> {
         self.handle.local_member(id)
-    }
-
-    pub fn session_binding(&self) -> SessionProfileBinding {
-        let mut binding = self.metadata.session_binding();
-        if let Some(lock) = &self.provider_lock {
-            binding.provider_lock_digest = Some(lock.digest.clone());
-            binding.provider_locks_json = serde_json::to_string(lock).ok();
-        }
-        binding
-    }
-
-    pub fn session_handle(&self, agent_id: Option<&str>) -> Option<Arc<LocalAgentHandle>> {
-        match agent_id {
-            Some(agent_id) => self.delegate(agent_id),
-            None => Some(self.handle.clone()),
-        }
     }
 }
 
@@ -248,10 +121,6 @@ pub trait ProfileRuntimeHost: Send + Sync {
     /// Ids and settings of the listed profiles that enable managed
     /// worktrees, read from the catalog without building runtimes.
     async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)>;
-    /// The mesh that profile runtimes built from now on join.
-    fn set_mesh_handle(&self, mesh: std::sync::Arc<dyn crate::extension::MeshAttach>);
-    /// The mesh that every profile runtime joins, built or not yet.
-    async fn set_mesh(&self, mesh: std::sync::Arc<dyn crate::extension::MeshAttach>);
     async fn forget_session_binding(&self, session_id: &str) -> Option<SessionProfileBinding>;
     async fn shutdown(&self);
 }

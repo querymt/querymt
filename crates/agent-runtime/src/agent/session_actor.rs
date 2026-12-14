@@ -4596,7 +4596,7 @@ pub mod fixtures {
         pub lease_dir: tempfile::TempDir,
         pub session_deleted: Arc<AtomicBool>,
         /// Keeps the runtime that installed the extensions on `config`.
-        pub _handle: Option<crate::agent::LocalAgentHandle>,
+        pub _handle: Option<crate::agent::AgentRuntime>,
     }
 
     impl ActorFixture {
@@ -4856,7 +4856,7 @@ pub mod fixtures {
             let config = Arc::new(builder.build());
             let handle = slash_commands.map(|commands| {
                 let handle =
-                    crate::agent::LocalAgentHandle::from_config_with(config.clone(), Vec::new());
+                    crate::agent::AgentRuntime::from_config_with(config.clone(), Vec::new());
                 commands.install_on(&config);
                 handle
             });
@@ -5778,7 +5778,7 @@ mod tests {
             panic!("expected Started");
         };
         let root = f.lease_root();
-        let observer = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let observer = crate::agent::AgentRuntime::from_config(f.config.clone());
         observer.registry.lock().await.insert(
             f._session_id.clone(),
             crate::agent::local_endpoint::test_endpoint(f.actor_ref.clone()),

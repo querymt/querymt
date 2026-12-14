@@ -4,7 +4,7 @@
 use super::member::{DelegateBuildParams, MemberBuildSpec};
 use super::root::{RootParts, build_root};
 use querymt::LLMParams;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::SnapshotPolicy;
 use querymt_agent_runtime::config::ToolSpec;
@@ -15,14 +15,14 @@ use querymt_agent_runtime::test_utils::{
 use std::sync::Arc;
 
 /// A root with one member `helper`, whose `tools` selection is `tools`.
-pub(crate) async fn root_with_member(tools: &[&str]) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+pub(crate) async fn root_with_member(tools: &[&str]) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     root_with_member_and_plans(tools, None).await
 }
 
 pub(crate) async fn root_with_member_and_plans(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     root_with_members(tools, protocol_plans, vec![]).await
 }
 
@@ -32,7 +32,7 @@ pub(crate) async fn root_with_members(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     let (root, dir, _storage) =
         root_with_members_and_storage(tools, protocol_plans, preregistered).await;
     (root, dir)
@@ -43,7 +43,7 @@ pub(crate) async fn root_with_members_and_storage(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over(
         MockLlmProvider::new(),
         tools,
@@ -62,7 +62,7 @@ pub(crate) async fn root_over(
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
         tools,
@@ -83,7 +83,7 @@ pub(crate) async fn root_over_with_vars(
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     template_vars: querymt_agent_runtime::template::TemplateVars,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
         tools,
@@ -106,7 +106,7 @@ pub(crate) async fn root_over_knowledge(
     knowledge: Option<
         Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
     >,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
         tools,
@@ -130,7 +130,7 @@ pub(crate) async fn root_over_parts(
     knowledge: Option<
         Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
     >,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with(
         mock,
         tools,
@@ -153,7 +153,7 @@ pub async fn root_over_with_extensions(
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with(
         mock,
         tools,
@@ -179,7 +179,7 @@ pub(crate) async fn root_over_parts_with(
         Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
     >,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with_stages(
         mock,
         tools,
@@ -209,7 +209,7 @@ pub(crate) async fn root_over_parts_with_stages(
     >,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     let built = unstarted_root_over_parts_with_stages(
         mock,
         tools,
@@ -242,7 +242,7 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
     >,
     mut extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     extensions.extend(stages.factories());
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         mock,

@@ -2,7 +2,7 @@ use querymt_agent_protocol_types::capabilities::CapabilitiesInfo;
 
 /// The report: what the router lists, and what the extensions say about
 /// themselves (design D4).
-pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
+pub fn get_capabilities(agent: &crate::AgentRuntime) -> CapabilitiesInfo {
     let parts = agent.extension_report();
     CapabilitiesInfo {
         querymt_control_version: 1,

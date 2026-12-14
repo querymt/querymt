@@ -8,7 +8,7 @@
 use std::sync::{Arc, Weak};
 
 use super::profiles::ProfileRuntimeHandle;
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
 use crate::dotagents::{
     DotagentsExecutionTarget, DotagentsExecutionTargetResolver, DotagentsStartupTrigger,
 };

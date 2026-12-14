@@ -82,7 +82,7 @@ pub fn extensions() -> (
 #[must_use]
 pub fn local_handle(
     config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
-) -> querymt_agent_runtime::LocalAgentHandle {
+) -> querymt_agent_runtime::AgentRuntime {
     local_handle_with_schedules(config).0
 }
 
@@ -91,7 +91,7 @@ pub fn local_handle(
 pub fn local_handle_with_schedules(
     config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
 ) -> (
-    querymt_agent_runtime::LocalAgentHandle,
+    querymt_agent_runtime::AgentRuntime,
     std::sync::Arc<Schedules>,
 ) {
     local_handle_with_extensions(config, Vec::new())
@@ -105,12 +105,12 @@ pub fn local_handle_with_extensions(
     config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
     first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
 ) -> (
-    querymt_agent_runtime::LocalAgentHandle,
+    querymt_agent_runtime::AgentRuntime,
     std::sync::Arc<Schedules>,
 ) {
     let (mut extensions, schedules) = extensions();
     extensions.splice(0..0, first);
-    let handle = querymt_agent_runtime::LocalAgentHandle::from_config_with(config, extensions);
+    let handle = querymt_agent_runtime::AgentRuntime::from_config_with(config, extensions);
     let schedules = schedules
         .get()
         .expect("the handle installed the scheduler extension");
@@ -202,4 +202,4 @@ mod runtime_tests;
 pub use error::AgentError;
 
 // Re-export main agent types for backward compatibility
-pub use agent::{AgentConfig, LocalAgentHandle, SessionActor, SessionRegistry};
+pub use agent::{AgentConfig, AgentRuntime, SessionActor, SessionRegistry};

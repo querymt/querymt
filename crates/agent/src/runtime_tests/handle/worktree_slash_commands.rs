@@ -12,7 +12,7 @@
 use super::*;
 
 struct SlashWorktreeFixture {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
     #[allow(dead_code)]
     service: std::sync::Arc<crate::worktree::WorkspaceService>,
     storage: std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
@@ -134,7 +134,7 @@ async fn slash_worktree_fixture(
 }
 
 pub(super) async fn prompt(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
 ) -> Result<crate::acp::protocol::PromptResponse, crate::acp::protocol::Error> {
@@ -206,7 +206,7 @@ pub(super) async fn stored_user_text_in(
 }
 
 async fn native_command(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
 ) -> Result<serde_json::Value, crate::acp::protocol::Error> {

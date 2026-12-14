@@ -119,7 +119,7 @@ pub trait RemoteSessionsExt {
     ) -> Result<(), agent_client_protocol::Error>;
 }
 
-impl RemoteSessionsExt for LocalAgentHandle {
+impl RemoteSessionsExt for AgentRuntime {
     async fn find_node_manager(
         &self,
         node_id: &str,
@@ -569,7 +569,7 @@ pub(crate) trait RemoteSessionsInternalExt {
     >;
 }
 
-impl RemoteSessionsInternalExt for LocalAgentHandle {
+impl RemoteSessionsInternalExt for AgentRuntime {
     fn resume_bookmarked_remote_session<'a>(
         &'a self,
         session_id: &'a str,
@@ -1120,11 +1120,11 @@ mod tests {
                     node_id: reported.map(str::to_owned),
                 },
             );
-            LocalAgentHandle::qualify_owner_model(&mut model, "B", Some("A"));
+            AgentRuntime::qualify_owner_model(&mut model, "B", Some("A"));
             assert_eq!(model.unwrap().node_id.as_deref(), expected);
         }
         let mut inherited = None;
-        LocalAgentHandle::qualify_owner_model(&mut inherited, "B", Some("A"));
+        AgentRuntime::qualify_owner_model(&mut inherited, "B", Some("A"));
         assert!(inherited.is_none());
     }
 
@@ -1142,9 +1142,8 @@ mod tests {
     /// asserted directly here.
     #[test]
     fn health_check_timeout_maps_to_typed_reply_timeout_failure() {
-        let error = LocalAgentHandle::remote_health_check_timeout_error(
-            std::time::Duration::from_millis(50),
-        );
+        let error =
+            AgentRuntime::remote_health_check_timeout_error(std::time::Duration::from_millis(50));
         let failure = error
             .transport_failure()
             .expect("health-check timeout must carry a typed transport failure");

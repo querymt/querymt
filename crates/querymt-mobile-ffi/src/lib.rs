@@ -237,7 +237,7 @@ struct MobileAcpSessionHooks {
 impl querymt_agent::acp::shared::AcpSessionHooks for MobileAcpSessionHooks {
     async fn on_session_loaded(
         &self,
-        agent: &querymt_agent::agent::LocalAgentHandle,
+        agent: &querymt_agent::agent::AgentRuntime,
         session_id: &str,
         response: &mut serde_json::Value,
     ) -> Result<(), AcpError> {
@@ -246,7 +246,7 @@ impl querymt_agent::acp::shared::AcpSessionHooks for MobileAcpSessionHooks {
 
     async fn on_remote_session_attached(
         &self,
-        agent: &querymt_agent::agent::LocalAgentHandle,
+        agent: &querymt_agent::agent::AgentRuntime,
         session_id: &str,
         response: &mut serde_json::Value,
     ) -> Result<(), AcpError> {
@@ -302,7 +302,7 @@ fn default_session_cwd() -> std::path::PathBuf {
 }
 
 async fn inject_session_load_snapshot(
-    agent: &querymt_agent::agent::LocalAgentHandle,
+    agent: &querymt_agent::agent::AgentRuntime,
     view_store: Arc<dyn ViewStore>,
     session_id: &str,
     response: &mut serde_json::Value,
@@ -345,7 +345,7 @@ async fn inject_session_load_snapshot(
 }
 
 async fn ensure_remote_attach_snapshot(
-    agent: &querymt_agent::agent::LocalAgentHandle,
+    agent: &querymt_agent::agent::AgentRuntime,
     view_store: Arc<dyn ViewStore>,
     session_id: &str,
     response: &mut serde_json::Value,

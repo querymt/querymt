@@ -2,7 +2,7 @@
 
 use super::callbacks::EventCallbacksState;
 use crate::acp::protocol::{ContentBlock, PromptRequest, TextContent};
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
 use crate::agent::handle::session_operation::SessionOperation;
 use crate::agent::utils::latest_assistant_message;
 use crate::chat_session::ChatSession;

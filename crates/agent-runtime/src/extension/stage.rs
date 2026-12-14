@@ -1,4 +1,4 @@
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::agent::local_session::LocalSession;
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
@@ -68,7 +68,7 @@ pub fn handler_cause(error: StageError) -> anyhow::Error {
 /// The table of handlers that the code of a turn raises through. Every
 /// [`AgentConfig`](crate::agent::agent_config::AgentConfig) has one, so the
 /// turn loop, which holds the config and no runtime handle, reaches the same
-/// handlers as `LocalAgentHandle::raise`. A clone of a config starts with the
+/// handlers as `AgentRuntime::raise`. A clone of a config starts with the
 /// table of the original; installing extensions on a runtime replaces the
 /// table of that runtime's config (the same table the runtime raises
 /// through). It is the field that becomes part of `KernelContext` (task 7.7).
@@ -138,7 +138,7 @@ impl<'a> StageCx<'a> {
     /// A context for a stage that belongs to no session, raised through the
     /// handlers of `runtime`.
     #[must_use]
-    pub fn new(runtime: &LocalAgentHandle) -> Self {
+    pub fn new(runtime: &AgentRuntime) -> Self {
         Self {
             table: runtime.extension_stages(),
             session: None,

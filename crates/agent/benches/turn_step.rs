@@ -26,7 +26,7 @@ use querymt::chat::{ChatMessage, ChatRole, Tool};
 use querymt_agent::acp::protocol::{
     ContentBlock, ImageContent, NewSessionRequest, PromptRequest, TextContent,
 };
-use querymt_agent::agent::{AgentConfigBuilder, LocalAgentHandle, ToolPolicy};
+use querymt_agent::agent::{AgentConfigBuilder, AgentRuntime, ToolPolicy};
 use querymt_agent::model::{AgentMessage, MessagePart};
 use querymt_agent::send_agent::SendAgent;
 use querymt_agent::session::SqliteStorage;
@@ -127,7 +127,7 @@ fn provider() -> SharedLlmProvider {
 }
 
 struct Bench {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
     store: Arc<dyn SessionStore>,
     cwd: tempfile::TempDir,
     _registry_dir: tempfile::TempDir,

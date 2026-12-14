@@ -4,7 +4,7 @@
 //! - [`TestStorage`] — raw storage only (fastest, no agent)
 //! - [`TestAgent`] — storage + AgentConfig + AgentHandle
 
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::session::backend::StorageBackend;

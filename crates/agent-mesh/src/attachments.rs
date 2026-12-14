@@ -67,6 +67,9 @@ pub(crate) struct RemoteState {
     /// them.
     pub(crate) local_actor_refs: tokio::sync::OnceCell<crate::LocalMeshActorRefs>,
     pub(crate) local_node_name: std::sync::Mutex<Option<String>>,
+    /// The runtime the local node manager answers for; set when the
+    /// runtime's extensions start.
+    pub(crate) owner_runtime: crate::node_manager::OwnerRuntime,
     /// The identity file the mesh is configured with (`None`: the default
     /// identity), known even while the mesh is off, so its saved state can be
     /// read from the file a start would use.
@@ -87,6 +90,7 @@ impl Default for RemoteState {
             mesh: std::sync::Mutex::new(None),
             local_actor_refs: tokio::sync::OnceCell::new(),
             local_node_name: std::sync::Mutex::new(None),
+            owner_runtime: Default::default(),
             identity_file: std::sync::Mutex::new(None),
         }
     }

@@ -60,7 +60,7 @@ pub use turn_control::{InputDelivery, SubmitInput, SubmitInputResult, TurnContro
 
 // Re-export kameo actor types
 pub use agent_config::AgentConfig;
-pub use handle::LocalAgentHandle;
+pub use handle::AgentRuntime;
 pub use session_actor::SessionActor;
 pub use session_control::{
     SessionControlState, SessionControlTransition, SessionModelBinding, SessionModelSelection,

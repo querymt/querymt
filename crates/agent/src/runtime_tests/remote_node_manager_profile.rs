@@ -38,7 +38,10 @@ async fn test_owner_profile_identity_is_listed_and_available_by_session_id() {
             event_fanout: None,
         },
     ));
-    let profile_slot = Arc::new(arc_swap::ArcSwap::from_pointee(None));
+    // The profiles are installed after the node manager created its first
+    // session, as the live slot of the runtime was.
+    let attached = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let host = Arc::new(ManagerHost(profiles.clone(), attached.clone()));
     let manager = RemoteNodeManager::new(
         config.clone(),
         registry,
@@ -46,13 +49,18 @@ async fn test_owner_profile_identity_is_listed_and_available_by_session_id() {
         None,
         None,
     )
-    .with_profiles_slot(profile_slot.clone());
+    .with_session_hosts(vec![
+        host.clone() as Arc<dyn querymt_agent_runtime::extension::SessionHost>
+    ])
+    .with_profile_host(Some(
+        host as Arc<dyn querymt_agent_runtime::extension::ProfileHost>,
+    ));
     let node = RemoteNodeManager::spawn(manager);
     let session = node
         .ask(CreateRemoteSession { cwd: None })
         .await
         .expect("create");
-    profile_slot.store(Arc::new(Some(profiles.clone())));
+    attached.store(true, std::sync::atomic::Ordering::SeqCst);
     profiles
         .set_session_binding(
             &session.session_id,
@@ -102,4 +110,78 @@ async fn test_owner_profile_identity_is_listed_and_available_by_session_id() {
         .expect("missing")
         .is_none()
     );
+}
+
+/// The runtime's profile host as the node manager sees it: a `SessionHost`
+/// that places sessions in the profiles of `ProfileRuntimeManager`.
+struct ManagerHost(
+    Arc<crate::profiles::ProfileRuntimeManager>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+
+#[async_trait::async_trait]
+impl querymt_agent_runtime::extension::SessionHost for ManagerHost {
+    async fn resolve(
+        &self,
+        _session_id: &str,
+    ) -> Result<Option<querymt_agent_runtime::extension::HostedSession>, crate::acp::protocol::Error>
+    {
+        Ok(None)
+    }
+
+    async fn resolve_loaded(
+        &self,
+        _session_id: &str,
+    ) -> Option<querymt_agent_runtime::extension::HostedSession> {
+        None
+    }
+
+    async fn session_binding(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::profile_host::SessionProfileBinding> {
+        self.0.session_binding(session_id).await
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt_agent_runtime::extension::ProfileHost for ManagerHost {
+    fn configured(&self) -> bool {
+        self.1.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn list_profiles(&self) -> anyhow::Result<Vec<crate::profile_host::ProfileMetadata>> {
+        self.0.list_profiles().await
+    }
+
+    async fn active_profile_id(&self) -> String {
+        self.0.active_profile_id().await
+    }
+
+    async fn runtime_for_profile(
+        &self,
+        profile_id: &str,
+    ) -> anyhow::Result<Arc<crate::profile_host::ProfileRuntimeView>> {
+        Ok(self.0.runtime_for_profile(profile_id).await?.view())
+    }
+
+    async fn set_session_binding(
+        &self,
+        session_id: &str,
+        binding: crate::profile_host::SessionProfileBinding,
+    ) -> anyhow::Result<()> {
+        self.0.set_session_binding(session_id, binding).await
+    }
+
+    async fn materialized_runtimes(&self) -> Vec<Arc<crate::profile_host::ProfileRuntimeView>> {
+        Vec::new()
+    }
+
+    async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
+        Vec::new()
+    }
+
+    async fn owner_profiles(&self) -> Result<serde_json::Value, crate::acp::protocol::Error> {
+        Err(crate::acp::protocol::Error::invalid_params())
+    }
 }

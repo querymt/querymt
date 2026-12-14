@@ -1,4 +1,4 @@
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::session::error::{SessionError, SessionResult};
 use crate::session::history_window::{
     LoadWindow, read_window, summarize_events, summarize_history,
@@ -68,7 +68,7 @@ fn merge_live_delegations(
 /// journal's, so an observation taken before the read could overwrite newer
 /// journal state (a delegation that ended meanwhile) with an older one.
 async fn observe_live_delegations(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     session_id: &str,
     updates: &mut Vec<crate::control::delegation_notifications::DelegationUpdateNotification>,
 ) -> crate::agent::messages::SessionRuntimeStatus {
@@ -126,7 +126,7 @@ pub fn merge_prompt_records(into: &mut Vec<UserPromptRecord>, more: Vec<UserProm
 }
 
 pub async fn load_session_snapshot(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     view_store: Arc<dyn ViewStore>,
     session_id: &str,
 ) -> SessionResult<SessionLoadSnapshot> {
@@ -137,7 +137,7 @@ pub async fn load_session_snapshot(
 /// untruncated snapshot; with one, only the most recent turns are returned
 /// together with a whole-session summary (see `history_window`).
 pub async fn load_session_snapshot_windowed(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     view_store: Arc<dyn ViewStore>,
     session_id: &str,
     window: Option<LoadWindow>,
@@ -154,7 +154,7 @@ pub async fn load_session_snapshot_windowed(
 /// [`load_session_snapshot_windowed`] for a caller that already read the
 /// session's remote bookmark (`None` for a local session).
 pub async fn load_session_snapshot_with_bookmark(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     view_store: Arc<dyn ViewStore>,
     session_id: &str,
     window: Option<LoadWindow>,
@@ -239,7 +239,7 @@ pub async fn load_session_snapshot_with_bookmark(
 }
 
 async fn windowed_snapshot(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     view_store: Arc<dyn ViewStore>,
     session_id: &str,
     window: LoadWindow,
@@ -334,7 +334,7 @@ async fn windowed_snapshot(
 /// cached remote history stays readable while the host is offline; an empty
 /// journal produces an empty disconnected view rather than an error.
 async fn journal_backed_audit_view(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     session_id: &str,
     node_id: &str,
 ) -> SessionResult<(AuditView, Vec<i64>)> {
@@ -429,7 +429,7 @@ mod tests {
             AgentConfigBuilder::from_provider(storage.clone(), provider, storage.event_journal())
                 .build(),
         );
-        let agent = crate::agent::LocalAgentHandle::from_config(config);
+        let agent = crate::agent::AgentRuntime::from_config(config);
 
         let error =
             load_session_snapshot(&agent, storage.view_store().unwrap(), &session.public_id)
@@ -444,7 +444,7 @@ mod tests {
         use querymt_agent_core::events::AgentEventKind;
 
         let f = fixture().await;
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let held_id = f
             .storage
             .create_session(None, None, None, None)
@@ -657,7 +657,7 @@ mod tests {
             AgentConfigBuilder::from_provider(storage.clone(), provider, storage.event_journal())
                 .build(),
         );
-        let agent = crate::agent::LocalAgentHandle::from_config(config);
+        let agent = crate::agent::AgentRuntime::from_config(config);
 
         // Bookmarked but unattached remote session: the audit projection is
         // missing (view store errors), so the snapshot is journal-backed, and
@@ -752,7 +752,7 @@ mod tests {
             AgentConfigBuilder::from_provider(storage.clone(), provider, storage.event_journal())
                 .build(),
         );
-        let agent = crate::agent::LocalAgentHandle::from_config(config);
+        let agent = crate::agent::AgentRuntime::from_config(config);
 
         let snapshot = load_session_snapshot(&agent, Arc::new(FailingAuditViewStore), &session_id)
             .await
@@ -936,7 +936,7 @@ mod tests {
         sid: &str,
         max_turns: usize,
     ) -> SessionLoadSnapshot {
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         super::load_session_snapshot_windowed(
             &agent,
             f.storage.view_store().unwrap(),
@@ -954,7 +954,7 @@ mod tests {
     async fn full_load_includes_every_prompt() {
         let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 30, None).await;
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
             .await
             .unwrap();
@@ -997,7 +997,7 @@ mod tests {
     async fn full_snapshot_carries_the_cursors_history_replay_announces() {
         let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 5, None).await;
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
             .await
             .unwrap();
@@ -1033,7 +1033,7 @@ mod tests {
     async fn snapshot_without_history_has_no_cursor_key() {
         let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 0, None).await;
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
             .await
             .unwrap();
@@ -1090,7 +1090,7 @@ mod tests {
         let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 3, None).await;
         seed_usage(&f, &sid).await;
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
             .await
             .unwrap();
@@ -1110,7 +1110,7 @@ mod tests {
         let f = crate::session::run_reconcile::fixtures::fixture().await;
         let sid = session_with_runs(&f, 3, None).await;
         seed_usage(&f, &sid).await;
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let plain = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
             .await
             .unwrap();
@@ -1293,7 +1293,7 @@ mod tests {
         assert_eq!(changed, 1);
         assert!(f.storage.get_history(&sid).await.is_err());
 
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
             .await
             .unwrap();

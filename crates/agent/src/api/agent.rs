@@ -10,7 +10,7 @@ use crate::acp::AcpTransport;
 use crate::acp::protocol::{ContentBlock, NewSessionRequest, PromptRequest, TextContent};
 use crate::acp::stdio::serve_stdio;
 use crate::acp::websocket::serve_websocket;
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::SnapshotPolicy;
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
@@ -1645,13 +1645,20 @@ impl Agent {
         let manager = profiles.manager();
         #[cfg(feature = "remote")]
         if let Some(mesh) = self.inner.mesh() {
-            manager.set_mesh_handle(Arc::new(crate::agent::remote::peer_routing::MeshMembers(
-                mesh,
-            )));
+            profiles.concrete_manager().set_mesh_handle(mesh);
         }
         self.inner.set_profiles(manager);
         self.profiles = Some(Arc::new(profiles));
         self
+    }
+
+    /// Makes every profile runtime, built or not yet, join `mesh` (what
+    /// `ProfileRuntimeHost::set_mesh` did before the profile host lost it).
+    #[cfg(feature = "remote")]
+    pub async fn set_profiles_mesh(&self, mesh: crate::agent::remote::MeshHandle) {
+        if let Some(profiles) = &self.profiles {
+            profiles.concrete_manager().set_mesh(mesh).await;
+        }
     }
 
     pub fn profiles(&self) -> Option<ProfileRuntimeHandle> {
@@ -1833,7 +1840,12 @@ impl Agent {
     #[cfg(feature = "api")]
     pub fn server(&self) -> AgentServer {
         let server = AgentServer::new(self.inner.clone(), self.storage.clone());
-        if let Some(profiles) = self.profiles() {
+        // The concrete manager, so the root's mesh still reaches the profile
+        // runtimes built from now on (as `with_profiles` did before the
+        // profile host lost its mesh setters).
+        if let Some(profiles) = &self.profiles {
+            server.with_profile_manager(profiles.concrete_manager())
+        } else if let Some(profiles) = self.profiles() {
             server.with_profiles(profiles)
         } else {
             server

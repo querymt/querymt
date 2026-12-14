@@ -13,7 +13,7 @@ use super::worktree_slash_commands::{
 use super::*;
 
 struct ProjectCommandsFixture {
-    handle: Arc<LocalAgentHandle>,
+    handle: Arc<AgentRuntime>,
     storage: std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
     _plugin_dir: tempfile::TempDir,
 }

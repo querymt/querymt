@@ -73,8 +73,6 @@ impl crate::profile_host::ProfileRuntimeHost for BoundToMissingDelegate {
     async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
         Vec::new()
     }
-    fn set_mesh_handle(&self, _: std::sync::Arc<dyn crate::extension::MeshAttach>) {}
-    async fn set_mesh(&self, _: std::sync::Arc<dyn crate::extension::MeshAttach>) {}
     async fn forget_session_binding(
         &self,
         _: &str,

@@ -1,5 +1,6 @@
+use super::profile_binding::SessionProfileBinding;
 use crate::acp::protocol::Error;
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use std::sync::Arc;
 #[non_exhaustive]
 pub struct HostedSession {
     /// The owning runtime: a profile's root or one of its delegates.
-    pub runtime: Arc<LocalAgentHandle>,
+    pub runtime: Arc<AgentRuntime>,
     /// The profile the session is bound to, if any (`profileId` in errors).
     pub profile_id: Option<String>,
     /// The agent that hosts the session, if any (`agentId` in errors).
@@ -18,7 +19,7 @@ pub struct HostedSession {
 impl HostedSession {
     /// A session hosted by `runtime`, with no profile or agent to report.
     #[must_use]
-    pub fn new(runtime: Arc<LocalAgentHandle>) -> Self {
+    pub fn new(runtime: Arc<AgentRuntime>) -> Self {
         Self {
             runtime,
             profile_id: None,
@@ -63,4 +64,10 @@ pub trait SessionHost: Send + Sync {
 
     /// Called when the session is deleted.
     async fn forget(&self, _session_id: &str) {}
+
+    /// The profile binding of `session_id`, if this host keeps one. Builds
+    /// nothing.
+    async fn session_binding(&self, _session_id: &str) -> Option<SessionProfileBinding> {
+        None
+    }
 }

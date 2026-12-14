@@ -1,4 +1,4 @@
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
 use querymt_agent_core::delegation::roster::AgentInfo;
 use std::sync::Arc;
@@ -15,11 +15,11 @@ use std::sync::Arc;
 pub trait MemberRuntimes: Send + Sync {
     /// The members that have been built, in ID order. A member that is only
     /// listed and not yet built is not in it.
-    fn built(&self) -> Vec<Arc<LocalAgentHandle>>;
+    fn built(&self) -> Vec<Arc<AgentRuntime>>;
 
     /// The local member `id`, built on first use: `None` for an unknown id,
     /// a remote member and a member that cannot be built.
-    fn local(&self, id: &str) -> Option<Arc<LocalAgentHandle>>;
+    fn local(&self, id: &str) -> Option<Arc<AgentRuntime>>;
 
     /// The description of every member of the roster, built or not, in the
     /// roster's order. Builds none.

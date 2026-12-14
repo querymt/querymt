@@ -81,7 +81,7 @@ async fn genai_delegation_concurrent_parent_prompts_reach_child_agents_without_p
             harness.orchestrator_handle =
                 Some(orchestrator.start_listening(config.event_sink.fanout()));
             let handle =
-                querymt_agent_runtime::agent::LocalAgentHandle::from_config(harness.config.clone());
+                querymt_agent_runtime::agent::AgentRuntime::from_config(harness.config.clone());
             let parent_id = harness.env.session_id.clone();
             handle
                 .load_session(LoadSessionRequest::new(
@@ -528,7 +528,7 @@ async fn genai_delegation_absent_remote_and_replayed_events_do_not_inherit_consu
 #[tokio::test]
 async fn delegate_session_inherits_parent_connection_bridge() {
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
-    let bridge_handle = querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+    let bridge_handle = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
         harness.config.clone(),
         vec![crate::members::members_factory(
             crate::members::roster_of(&harness.delegator).expect("roster"),
@@ -614,7 +614,7 @@ async fn delegate_session_inherits_parent_connection_bridge() {
 async fn delegate_setup_failure_removes_inherited_bridge_route() {
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
     let bridge_handle =
-        querymt_agent_runtime::agent::LocalAgentHandle::from_config(harness.config.clone());
+        querymt_agent_runtime::agent::AgentRuntime::from_config(harness.config.clone());
     let parent_actor = querymt_agent_runtime::agent::SessionActor::spawn(
         querymt_agent_runtime::agent::SessionActor::new(
             harness.config.clone(),
@@ -2276,7 +2276,7 @@ async fn client_cancels_a_running_child() {
     assert!(matches!(running.capabilities, MaybeUndefined::Value(_)));
 
     // The client cancels the child session, not the parent.
-    let client_handle = querymt_agent_runtime::agent::LocalAgentHandle::from_config(config.clone());
+    let client_handle = querymt_agent_runtime::agent::AgentRuntime::from_config(config.clone());
     client_handle
         .cancel(CancelNotification::new(child_session_id.clone()))
         .await

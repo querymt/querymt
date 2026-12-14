@@ -3,7 +3,7 @@ use crate::acp::protocol::{
     ListSessionsRequest as AcpListSessionsRequest, ListSessionsResponse as AcpListSessionsResponse,
     LoadSessionRequest, Meta, NewSessionRequest, SessionId, SessionInfo,
 };
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::agent::messages::SessionRuntimeStatus;
 use crate::extension::AcpRemoteQuery;
 pub use crate::session::lifecycle::{
@@ -235,7 +235,7 @@ pub struct AgentLoadedSession {
 }
 
 pub struct AgentSessions {
-    agent: Arc<LocalAgentHandle>,
+    agent: Arc<AgentRuntime>,
     view_store: Arc<dyn ViewStore>,
     session_store: Arc<dyn SessionStore>,
     default_cwd: Option<PathBuf>,
@@ -244,7 +244,7 @@ pub struct AgentSessions {
 impl AgentSessions {
     #[doc(hidden)]
     pub fn new(
-        agent: Arc<LocalAgentHandle>,
+        agent: Arc<AgentRuntime>,
         view_store: Arc<dyn ViewStore>,
         session_store: Arc<dyn SessionStore>,
         default_cwd: Option<PathBuf>,
@@ -634,7 +634,7 @@ impl AgentSessions {
 
     #[doc(hidden)]
     pub async fn list_for_acp_with_runtime(
-        agent: &LocalAgentHandle,
+        agent: &AgentRuntime,
         view_store: Arc<dyn ViewStore>,
         request: AcpListSessionsRequest,
     ) -> std::result::Result<AcpSessionListPage, AcpSessionListError> {
@@ -782,7 +782,7 @@ impl AgentSessions {
     }
 
     pub(crate) async fn hydrate_acp_session_meta(
-        agent: &LocalAgentHandle,
+        agent: &AgentRuntime,
         view_store: Arc<dyn ViewStore>,
         sessions: &mut [SessionInfo],
     ) -> Result<()> {

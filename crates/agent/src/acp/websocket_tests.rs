@@ -3388,7 +3388,7 @@ async fn slow_second_connection_does_not_delay_the_prompt_response() {
 /// event forwarders attached, and assert every assistant update precedes the
 /// response on the wire.
 pub(crate) async fn assert_prompt_updates_precede_response(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     session_id: &str,
 ) {
     assert_prompt_text_updates_precede_response(agent, session_id, "hello").await;
@@ -3397,7 +3397,7 @@ pub(crate) async fn assert_prompt_updates_precede_response(
 /// Same as [`assert_prompt_updates_precede_response`] for an arbitrary prompt
 /// text (for example a native `/worktree` command).
 pub(crate) async fn assert_prompt_text_updates_precede_response(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     session_id: &str,
     text: &str,
 ) {

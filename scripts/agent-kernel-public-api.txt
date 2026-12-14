@@ -331,56 +331,57 @@ agent/execution/wait.rs: fn transition_waiting_for_event
 agent/execution/wait.rs: struct OpenWait
 agent/execution/wave_plan.rs: field CallInfo::access
 agent/execution/wave_plan.rs: field CallInfo::class
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_confined_delegation_session
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_delegation_session
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_handoff_delegation_session
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::create_isolated_delegation_session
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::event_fanout
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::set_session_lifecycle
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::supports_confined_delegation
-agent/handle/agent_handle_impl.rs: fn impl LocalAgentHandle::supports_local_workspaces
-agent/handle/core.rs: fn impl LocalAgentHandle::broadcast_ext_notification
-agent/handle/core.rs: fn impl LocalAgentHandle::clear_session_bridge
-agent/handle/core.rs: fn impl LocalAgentHandle::configured_member_model_id
-agent/handle/core.rs: fn impl LocalAgentHandle::delegate_model_overrides
-agent/handle/core.rs: fn impl LocalAgentHandle::emit_event
-agent/handle/core.rs: fn impl LocalAgentHandle::from_config
-agent/handle/core.rs: fn impl LocalAgentHandle::from_config_uninstalled
-agent/handle/core.rs: fn impl LocalAgentHandle::from_config_with
-agent/handle/core.rs: fn impl LocalAgentHandle::is_shutdown
-agent/handle/core.rs: fn impl LocalAgentHandle::load_session
-agent/handle/core.rs: fn impl LocalAgentHandle::local_members
-agent/handle/core.rs: fn impl LocalAgentHandle::local_models
-agent/handle/core.rs: fn impl LocalAgentHandle::member_infos
-agent/handle/core.rs: fn impl LocalAgentHandle::model_inventory
-agent/handle/core.rs: fn impl LocalAgentHandle::new_session
-agent/handle/core.rs: fn impl LocalAgentHandle::notify_all_clients
-agent/handle/core.rs: fn impl LocalAgentHandle::oauth_service
-agent/handle/core.rs: fn impl LocalAgentHandle::pending_elicitations
-agent/handle/core.rs: fn impl LocalAgentHandle::profiles
-agent/handle/core.rs: fn impl LocalAgentHandle::registry_lock
-agent/handle/core.rs: fn impl LocalAgentHandle::reload_slash_commands
-agent/handle/core.rs: fn impl LocalAgentHandle::remote_config_options
-agent/handle/core.rs: fn impl LocalAgentHandle::runtime_state
-agent/handle/core.rs: fn impl LocalAgentHandle::session_profile_config_options
-agent/handle/core.rs: fn impl LocalAgentHandle::set_bridge
-agent/handle/core.rs: fn impl LocalAgentHandle::set_profiles
-agent/handle/core.rs: fn impl LocalAgentHandle::set_session_bridge
-agent/handle/core.rs: fn impl LocalAgentHandle::shutdown
-agent/handle/core.rs: fn impl LocalAgentHandle::slash_command_catalog
-agent/handle/core.rs: fn impl LocalAgentHandle::subscribe_events
-agent/handle/core.rs: fn impl LocalAgentHandle::subscribe_ext_notifications
-agent/handle/core.rs: fn impl LocalAgentHandle::tool_registry
-agent/handle/core.rs: fn impl LocalAgentHandle::workspace_manager_actor
-agent/handle/mod.rs: field struct LocalAgentHandle::bridge
-agent/handle/mod.rs: field struct LocalAgentHandle::client_state
-agent/handle/mod.rs: field struct LocalAgentHandle::config
-agent/handle/mod.rs: field struct LocalAgentHandle::default_mode
-agent/handle/mod.rs: field struct LocalAgentHandle::default_reasoning_effort
-agent/handle/mod.rs: field struct LocalAgentHandle::ext_notifications
-agent/handle/mod.rs: field struct LocalAgentHandle::profiles
-agent/handle/mod.rs: field struct LocalAgentHandle::registry
-agent/handle/mod.rs: field struct LocalAgentHandle::session_materializer
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::create_confined_delegation_session
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::create_delegation_session
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::create_handoff_delegation_session
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::create_isolated_delegation_session
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::event_fanout
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::set_session_lifecycle
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::supports_confined_delegation
+agent/handle/agent_handle_impl.rs: fn impl AgentRuntime::supports_local_workspaces
+agent/handle/core.rs: fn impl AgentRuntime::broadcast_ext_notification
+agent/handle/core.rs: fn impl AgentRuntime::clear_session_bridge
+agent/handle/core.rs: fn impl AgentRuntime::configured_member_model_id
+agent/handle/core.rs: fn impl AgentRuntime::delegate_model_overrides
+agent/handle/core.rs: fn impl AgentRuntime::emit_event
+agent/handle/core.rs: fn impl AgentRuntime::from_config
+agent/handle/core.rs: fn impl AgentRuntime::from_config_uninstalled
+agent/handle/core.rs: fn impl AgentRuntime::from_config_with
+agent/handle/core.rs: fn impl AgentRuntime::is_shutdown
+agent/handle/core.rs: fn impl AgentRuntime::load_session
+agent/handle/core.rs: fn impl AgentRuntime::local_members
+agent/handle/core.rs: fn impl AgentRuntime::local_models
+agent/handle/core.rs: fn impl AgentRuntime::member_infos
+agent/handle/core.rs: fn impl AgentRuntime::model_inventory
+agent/handle/core.rs: fn impl AgentRuntime::new_session
+agent/handle/core.rs: fn impl AgentRuntime::notify_all_clients
+agent/handle/core.rs: fn impl AgentRuntime::oauth_service
+agent/handle/core.rs: fn impl AgentRuntime::pending_elicitations
+agent/handle/core.rs: fn impl AgentRuntime::profiles
+agent/handle/core.rs: fn impl AgentRuntime::registry_lock
+agent/handle/core.rs: fn impl AgentRuntime::reload_slash_commands
+agent/handle/core.rs: fn impl AgentRuntime::remote_config_options
+agent/handle/core.rs: fn impl AgentRuntime::runtime_state
+agent/handle/core.rs: fn impl AgentRuntime::session_profile_config_options
+agent/handle/core.rs: fn impl AgentRuntime::set_bridge
+agent/handle/core.rs: fn impl AgentRuntime::set_profiles
+agent/handle/core.rs: fn impl AgentRuntime::set_session_bridge
+agent/handle/core.rs: fn impl AgentRuntime::shutdown
+agent/handle/core.rs: fn impl AgentRuntime::slash_command_catalog
+agent/handle/core.rs: fn impl AgentRuntime::subscribe_events
+agent/handle/core.rs: fn impl AgentRuntime::subscribe_ext_notifications
+agent/handle/core.rs: fn impl AgentRuntime::tool_registry
+agent/handle/core.rs: fn impl AgentRuntime::workspace_manager_actor
+agent/handle/mod.rs: field struct AgentRuntime::bridge
+agent/handle/mod.rs: field struct AgentRuntime::client_state
+agent/handle/mod.rs: field struct AgentRuntime::config
+agent/handle/mod.rs: field struct AgentRuntime::default_mode
+agent/handle/mod.rs: field struct AgentRuntime::default_reasoning_effort
+agent/handle/mod.rs: field struct AgentRuntime::ext_notifications
+agent/handle/mod.rs: field struct AgentRuntime::profiles
+agent/handle/mod.rs: field struct AgentRuntime::registry
+agent/handle/mod.rs: field struct AgentRuntime::session_materializer
+agent/handle/mod.rs: mod ext_methods
 agent/handle/mod.rs: mod ext_session_history
 agent/handle/mod.rs: mod mcp_resume_tests
 agent/handle/mod.rs: mod runtime_observation
@@ -388,39 +389,39 @@ agent/handle/mod.rs: mod session_holds
 agent/handle/mod.rs: mod session_lifecycle
 agent/handle/mod.rs: mod session_operation
 agent/handle/mod.rs: mod utils
-agent/handle/mod.rs: struct LocalAgentHandle
+agent/handle/mod.rs: struct AgentRuntime
 agent/handle/mod.rs: type ProfileRuntime
 agent/handle/mod.rs: type ProfileRuntimeSlot
 agent/handle/mod.rs: use ext_session_history::HistorySource
 agent/handle/runtime_observation.rs: field struct ProbePause::entered
 agent/handle/runtime_observation.rs: field struct ProbePause::release
-agent/handle/runtime_observation.rs: fn impl LocalAgentHandle::observe_session_runtimes
+agent/handle/runtime_observation.rs: fn impl AgentRuntime::observe_session_runtimes
 agent/handle/runtime_observation.rs: fn pause_next_probe
 agent/handle/runtime_observation.rs: struct ProbePause
-agent/handle/send_agent_config.rs: fn impl LocalAgentHandle::set_session_title
-agent/handle/send_agent_lifecycle.rs: fn impl LocalAgentHandle::clear_delegate_model_overrides
-agent/handle/session_config.rs: fn impl LocalAgentHandle::create_driver
-agent/handle/session_config.rs: fn impl LocalAgentHandle::get_llm_config
-agent/handle/session_config.rs: fn impl LocalAgentHandle::get_session_limits
-agent/handle/session_config.rs: fn impl LocalAgentHandle::get_session_llm_config
-agent/handle/session_config.rs: fn impl LocalAgentHandle::redo
-agent/handle/session_config.rs: fn impl LocalAgentHandle::session_reasoning_effort
-agent/handle/session_config.rs: fn impl LocalAgentHandle::set_llm_config
-agent/handle/session_config.rs: fn impl LocalAgentHandle::set_provider
-agent/handle/session_config.rs: fn impl LocalAgentHandle::undo
-agent/handle/session_control.rs: fn impl LocalAgentHandle::announce_ownership_transfer
-agent/handle/session_control.rs: fn impl LocalAgentHandle::hold_session
-agent/handle/session_control.rs: fn impl LocalAgentHandle::local_session_ref
-agent/handle/session_control.rs: fn impl LocalAgentHandle::owned_session_ref
-agent/handle/session_control.rs: fn impl LocalAgentHandle::release_session_hold
-agent/handle/session_control.rs: fn impl LocalAgentHandle::session_is_busy
-agent/handle/session_control.rs: fn impl LocalAgentHandle::stop_session
-agent/handle/session_control.rs: fn impl LocalAgentHandle::stop_session_in_runtime
-agent/handle/session_control.rs: fn impl LocalAgentHandle::terminate_for_delete
-agent/handle/session_control.rs: fn impl LocalAgentHandle::unload_session_if_idle
+agent/handle/send_agent_config.rs: fn impl AgentRuntime::set_session_title
+agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::clear_delegate_model_overrides
+agent/handle/session_config.rs: fn impl AgentRuntime::create_driver
+agent/handle/session_config.rs: fn impl AgentRuntime::get_llm_config
+agent/handle/session_config.rs: fn impl AgentRuntime::get_session_limits
+agent/handle/session_config.rs: fn impl AgentRuntime::get_session_llm_config
+agent/handle/session_config.rs: fn impl AgentRuntime::redo
+agent/handle/session_config.rs: fn impl AgentRuntime::session_reasoning_effort
+agent/handle/session_config.rs: fn impl AgentRuntime::set_llm_config
+agent/handle/session_config.rs: fn impl AgentRuntime::set_provider
+agent/handle/session_config.rs: fn impl AgentRuntime::undo
+agent/handle/session_control.rs: fn impl AgentRuntime::announce_ownership_transfer
+agent/handle/session_control.rs: fn impl AgentRuntime::hold_session
+agent/handle/session_control.rs: fn impl AgentRuntime::local_session_ref
+agent/handle/session_control.rs: fn impl AgentRuntime::owned_session_ref
+agent/handle/session_control.rs: fn impl AgentRuntime::release_session_hold
+agent/handle/session_control.rs: fn impl AgentRuntime::session_is_busy
+agent/handle/session_control.rs: fn impl AgentRuntime::stop_session
+agent/handle/session_control.rs: fn impl AgentRuntime::stop_session_in_runtime
+agent/handle/session_control.rs: fn impl AgentRuntime::terminate_for_delete
+agent/handle/session_control.rs: fn impl AgentRuntime::unload_session_if_idle
 agent/handle/session_holds.rs: struct SessionHold
-agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::get_session_lifecycle_unloaded
-agent/handle/session_lifecycle.rs: fn impl super::LocalAgentHandle::patch_session_lifecycle_unloaded
+agent/handle/session_lifecycle.rs: fn impl super::AgentRuntime::get_session_lifecycle_unloaded
+agent/handle/session_lifecycle.rs: fn impl super::AgentRuntime::patch_session_lifecycle_unloaded
 agent/handle/session_lifecycle.rs: fn patch_stored_session_lifecycle
 agent/handle/session_lifecycle.rs: fn read_stored_session_lifecycle
 agent/handle/session_operation.rs: enum ReplayRule
@@ -428,10 +429,10 @@ agent/handle/session_operation.rs: enum SessionOperation
 agent/handle/session_operation.rs: enum SessionOperationError
 agent/handle/session_operation.rs: field struct ResolvedSession::connected
 agent/handle/session_operation.rs: field struct ResolvedSession::session_ref
-agent/handle/session_operation.rs: fn impl LocalAgentHandle::execute_session_operation
-agent/handle/session_operation.rs: fn impl LocalAgentHandle::session_ref_for_operation
-agent/handle/session_operation.rs: fn impl LocalAgentHandle::with_remote_attachment
-agent/handle/session_operation.rs: fn impl LocalAgentHandle::with_remote_attachment_until
+agent/handle/session_operation.rs: fn impl AgentRuntime::execute_session_operation
+agent/handle/session_operation.rs: fn impl AgentRuntime::session_ref_for_operation
+agent/handle/session_operation.rs: fn impl AgentRuntime::with_remote_attachment
+agent/handle/session_operation.rs: fn impl AgentRuntime::with_remote_attachment_until
 agent/handle/session_operation.rs: fn impl SessionOperationError::into_acp_error
 agent/handle/session_operation.rs: struct ResolvedSession
 agent/load_telemetry.rs: fn impl LoadProbe::log_finished
@@ -666,7 +667,7 @@ agent/mod.rs: use agent_config::AgentConfig
 agent/mod.rs: use agent_config_builder::AgentConfigBuilder
 agent/mod.rs: use core::{ClientState, SessionRuntime, SnapshotPolicy, ToolConfig, ToolPolicy}
 agent/mod.rs: use execution::CycleOutcome
-agent/mod.rs: use handle::LocalAgentHandle
+agent/mod.rs: use handle::AgentRuntime
 agent/mod.rs: use querymt_agent_core::session_control
 agent/mod.rs: use session_actor::SessionActor
 agent/mod.rs: use session_control::{
@@ -1390,6 +1391,7 @@ extension/mod.rs: use member_runtimes::MemberRuntimes
 extension/mod.rs: use model_selection::{
 extension/mod.rs: use model_source::{
 extension/mod.rs: use ports::{Ports, PortsMut}
+extension/mod.rs: use profile_host::ProfileHost
 extension/mod.rs: use prompt_expansion::{Expansion, PromptExpansion, SteerRejection}
 extension/mod.rs: use provider_route::ProviderRoute
 extension/mod.rs: use querymt_agent_protocol_types::session::reference::SessionGlance
@@ -1468,6 +1470,7 @@ extension/ports.rs: fn impl Ports::member_installers
 extension/ports.rs: fn impl Ports::member_runtimes
 extension/ports.rs: fn impl Ports::model_selection
 extension/ports.rs: fn impl Ports::model_sources
+extension/ports.rs: fn impl Ports::profile_host
 extension/ports.rs: fn impl Ports::prompt_expansion
 extension/ports.rs: fn impl Ports::provider_route
 extension/ports.rs: fn impl Ports::provides
@@ -1482,6 +1485,7 @@ extension/ports.rs: fn impl PortsMut<'_>::member_installer
 extension/ports.rs: fn impl PortsMut<'_>::member_runtimes
 extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
+extension/ports.rs: fn impl PortsMut<'_>::profile_host
 extension/ports.rs: fn impl PortsMut<'_>::prompt_expansion
 extension/ports.rs: fn impl PortsMut<'_>::provider_route
 extension/ports.rs: fn impl PortsMut<'_>::schedule_control
@@ -1491,6 +1495,55 @@ extension/ports.rs: fn impl PortsMut<'_>::session_placement
 extension/ports.rs: fn impl PortsMut<'_>::session_tools
 extension/ports.rs: struct Ports
 extension/ports.rs: struct PortsMut
+extension/profile_binding.rs: enum ProfileConfigKind
+extension/profile_binding.rs: enum ProfileSource
+extension/profile_binding.rs: field struct ProfileMetadata::config_kind
+extension/profile_binding.rs: field struct ProfileMetadata::description
+extension/profile_binding.rs: field struct ProfileMetadata::fingerprint
+extension/profile_binding.rs: field struct ProfileMetadata::id
+extension/profile_binding.rs: field struct ProfileMetadata::name
+extension/profile_binding.rs: field struct ProfileMetadata::source
+extension/profile_binding.rs: field struct ProfileMetadata::tags
+extension/profile_binding.rs: field struct ProfileRuntimeView::handle
+extension/profile_binding.rs: field struct ProfileRuntimeView::metadata
+extension/profile_binding.rs: field struct ProfileRuntimeView::provider_lock
+extension/profile_binding.rs: field struct ResolvedProfileProviderLock::digest
+extension/profile_binding.rs: field struct ResolvedProfileProviderLock::providers
+extension/profile_binding.rs: field struct ResolvedProviderLockEntry::artifact
+extension/profile_binding.rs: field struct ResolvedProviderLockEntry::factory
+extension/profile_binding.rs: field struct ResolvedProviderLockEntry::features
+extension/profile_binding.rs: field struct ResolvedProviderLockEntry::kind
+extension/profile_binding.rs: field struct ResolvedProviderLockEntry::logical_name
+extension/profile_binding.rs: field struct ResolvedProviderLockEntry::plugin_api
+extension/profile_binding.rs: field struct ResolvedProviderLockEntry::signer
+extension/profile_binding.rs: field struct SessionProfileBinding::agent_id
+extension/profile_binding.rs: field struct SessionProfileBinding::profile_config_kind
+extension/profile_binding.rs: field struct SessionProfileBinding::profile_fingerprint
+extension/profile_binding.rs: field struct SessionProfileBinding::profile_id
+extension/profile_binding.rs: field struct SessionProfileBinding::profile_source
+extension/profile_binding.rs: field struct SessionProfileBinding::provider_lock_digest
+extension/profile_binding.rs: field struct SessionProfileBinding::provider_locks_json
+extension/profile_binding.rs: fn impl ProfileConfigKind::storage_label
+extension/profile_binding.rs: fn impl ProfileMetadata::session_binding
+extension/profile_binding.rs: fn impl ProfileRuntimeView::handle
+extension/profile_binding.rs: fn impl ProfileRuntimeView::profile_id
+extension/profile_binding.rs: fn impl ProfileRuntimeView::session_binding
+extension/profile_binding.rs: fn impl ProfileRuntimeView::session_handle
+extension/profile_binding.rs: fn impl ProfileSource::storage_label
+extension/profile_binding.rs: struct ProfileMetadata
+extension/profile_binding.rs: struct ProfileRuntimeView
+extension/profile_binding.rs: struct ResolvedProfileProviderLock
+extension/profile_binding.rs: struct ResolvedProviderLockEntry
+extension/profile_binding.rs: struct SessionProfileBinding
+extension/profile_host.rs: fn trait ProfileHost::active_profile_id
+extension/profile_host.rs: fn trait ProfileHost::configured
+extension/profile_host.rs: fn trait ProfileHost::list_profiles
+extension/profile_host.rs: fn trait ProfileHost::materialized_runtimes
+extension/profile_host.rs: fn trait ProfileHost::owner_profiles
+extension/profile_host.rs: fn trait ProfileHost::runtime_for_profile
+extension/profile_host.rs: fn trait ProfileHost::set_session_binding
+extension/profile_host.rs: fn trait ProfileHost::workspace_profiles
+extension/profile_host.rs: trait ProfileHost
 extension/prompt_expansion.rs: field struct Expansion::record
 extension/prompt_expansion.rs: field struct Expansion::text
 extension/prompt_expansion.rs: field struct SteerRejection::name
@@ -1537,6 +1590,7 @@ extension/router.rs: fn trait MethodHandler::call
 extension/router.rs: struct CallCx
 extension/router.rs: struct MethodRegistration
 extension/router.rs: struct MethodScope
+extension/router.rs: struct NoForward
 extension/router.rs: struct Notifier
 extension/router.rs: trait Method
 extension/router.rs: trait MethodHandler
@@ -1545,21 +1599,22 @@ extension/router.rs: type trait Method::Params
 extension/router.rs: type trait Method::Reply
 extension/router.rs: type trait MethodHandler::Future
 extension/router.rs: type trait Notification::Payload
-extension/runtime.rs: fn impl LocalAgentHandle::call_extension_method
-extension/runtime.rs: fn impl LocalAgentHandle::extension_handler_calls
-extension/runtime.rs: fn impl LocalAgentHandle::extension_method_scope
-extension/runtime.rs: fn impl LocalAgentHandle::extension_report
-extension/runtime.rs: fn impl LocalAgentHandle::extension_stages
-extension/runtime.rs: fn impl LocalAgentHandle::extension_turn_ports
-extension/runtime.rs: fn impl LocalAgentHandle::handles_stage
-extension/runtime.rs: fn impl LocalAgentHandle::install_extensions
-extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_methods
-extension/runtime.rs: fn impl LocalAgentHandle::listed_extension_notifications
-extension/runtime.rs: fn impl LocalAgentHandle::ports
-extension/runtime.rs: fn impl LocalAgentHandle::raise
-extension/runtime.rs: fn impl LocalAgentHandle::session_scoped_methods
-extension/runtime.rs: fn impl LocalAgentHandle::start_extensions
-extension/runtime.rs: fn impl LocalAgentHandle::stop_extensions
+extension/runtime.rs: fn impl AgentRuntime::call_extension_method
+extension/runtime.rs: fn impl AgentRuntime::extension_handler_calls
+extension/runtime.rs: fn impl AgentRuntime::extension_method_scope
+extension/runtime.rs: fn impl AgentRuntime::extension_report
+extension/runtime.rs: fn impl AgentRuntime::extension_stages
+extension/runtime.rs: fn impl AgentRuntime::extension_start_order
+extension/runtime.rs: fn impl AgentRuntime::extension_turn_ports
+extension/runtime.rs: fn impl AgentRuntime::handles_stage
+extension/runtime.rs: fn impl AgentRuntime::install_extensions
+extension/runtime.rs: fn impl AgentRuntime::listed_extension_methods
+extension/runtime.rs: fn impl AgentRuntime::listed_extension_notifications
+extension/runtime.rs: fn impl AgentRuntime::ports
+extension/runtime.rs: fn impl AgentRuntime::raise
+extension/runtime.rs: fn impl AgentRuntime::session_scoped_methods
+extension/runtime.rs: fn impl AgentRuntime::start_extensions
+extension/runtime.rs: fn impl AgentRuntime::stop_extensions
 extension/schedule_control.rs: enum ScheduleAction
 extension/schedule_control.rs: fn trait ScheduleControl::add
 extension/schedule_control.rs: fn trait ScheduleControl::apply
@@ -1624,6 +1679,7 @@ extension/session_host.rs: fn trait SessionHost::adopt
 extension/session_host.rs: fn trait SessionHost::forget
 extension/session_host.rs: fn trait SessionHost::resolve
 extension/session_host.rs: fn trait SessionHost::resolve_loaded
+extension/session_host.rs: fn trait SessionHost::session_binding
 extension/session_host.rs: struct HostedSession
 extension/session_host.rs: trait SessionHost
 extension/session_observer.rs: fn trait SessionObserver::session_registered
@@ -1699,7 +1755,6 @@ extension/stage.rs: trait Handles
 extension/state.rs: fn impl RuntimeState::endpoints
 extension/state.rs: fn impl RuntimeState::get
 extension/state.rs: fn impl RuntimeState::get_or_init
-extension/state.rs: fn impl RuntimeState::on_shutdown
 extension/state.rs: fn impl RuntimeState::set_endpoints
 extension/state.rs: struct RuntimeState
 extension/turn_ports.rs: fn impl TurnPorts::command_catalogs
@@ -1919,7 +1974,6 @@ middleware/state.rs: struct PreparedModelRequest
 middleware/state.rs: struct ToolCall
 middleware/state.rs: struct ToolFunction
 middleware/state.rs: struct ToolResult
-send_agent.rs: fn trait SendAgent::as_any
 send_agent.rs: fn trait SendAgent::authenticate
 send_agent.rs: fn trait SendAgent::available_slash_commands
 send_agent.rs: fn trait SendAgent::cancel
@@ -1932,6 +1986,7 @@ send_agent.rs: fn trait SendAgent::fork_session
 send_agent.rs: fn trait SendAgent::initialize
 send_agent.rs: fn trait SendAgent::list_sessions
 send_agent.rs: fn trait SendAgent::load_session
+send_agent.rs: fn trait SendAgent::local
 send_agent.rs: fn trait SendAgent::new_session
 send_agent.rs: fn trait SendAgent::prompt
 send_agent.rs: fn trait SendAgent::resume_session

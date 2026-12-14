@@ -9,7 +9,7 @@ use crate::roster_changes::{
     run_subagent_change_hooks,
 };
 use querymt_agent_runtime::acp::protocol::{Error, ExtRequest, ExtResponse};
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::handle::utils::{
     ext_json_response, format_error_chain, format_prefixed_error_chain,
 };
@@ -79,11 +79,11 @@ fn parse<T: serde::de::DeserializeOwned>(req: &ExtRequest, what: &str) -> Result
 
 /// The runtime a roster request addresses: the profile's, or the serving root.
 struct RosterTarget {
-    profile: Option<(Arc<LocalAgentHandle>, String)>,
+    profile: Option<(Arc<AgentRuntime>, String)>,
 }
 
 impl RosterTarget {
-    fn handle<'a>(&'a self, root: &'a LocalAgentHandle) -> &'a LocalAgentHandle {
+    fn handle<'a>(&'a self, root: &'a AgentRuntime) -> &'a AgentRuntime {
         self.profile
             .as_ref()
             .map_or(root, |(handle, _)| handle.as_ref())
@@ -97,7 +97,7 @@ impl RosterTarget {
 /// The handle whose roster a request addresses: a profile's runtime with
 /// `profileId`, otherwise `handle`.
 async fn roster_target(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     profile_id: Option<&str>,
 ) -> Result<RosterTarget, Error> {
     let Some(profile_id) = profile_id.map(str::trim) else {
@@ -124,7 +124,7 @@ async fn roster_target(
 }
 
 pub(crate) async fn handle_ext_agents_list(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     req: ExtRequest,
 ) -> Result<ExtResponse, Error> {
     let parsed: Option<ListRequest> = parse(&req, "agents/list params")?;
@@ -155,7 +155,7 @@ pub(crate) async fn handle_ext_agents_list(
 }
 
 pub(crate) async fn handle_ext_agents_add(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     req: ExtRequest,
 ) -> Result<ExtResponse, Error> {
     let parsed: AddRequest = parse(&req, "agents/add params")?;
@@ -169,7 +169,7 @@ pub(crate) async fn handle_ext_agents_add(
 }
 
 pub(crate) async fn handle_ext_agents_remove(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     req: ExtRequest,
 ) -> Result<ExtResponse, Error> {
     let parsed: RemoveRequest = parse(&req, "agents/remove params")?;

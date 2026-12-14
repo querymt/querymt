@@ -6,7 +6,7 @@ use std::sync::Arc;
 use querymt_agent_core::protocol::{Error, ExtRequest};
 use querymt_agent_delegation::root_fixtures::root_over_with_extensions;
 use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::send_agent::SendAgent as _;
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ fn raw(value: &Value) -> Arc<serde_json::value::RawValue> {
     Arc::from(serde_json::value::RawValue::from_string(value.to_string()).unwrap())
 }
 
-async fn call(root: &LocalAgentHandle, method: &str, params: Value) -> Result<Value, Error> {
+async fn call(root: &AgentRuntime, method: &str, params: Value) -> Result<Value, Error> {
     let response = root
         .ext_method(ExtRequest::new(method, raw(&params)))
         .await?;

@@ -33,7 +33,7 @@ pub(crate) trait ExtRemoteInternalExt {
     ) -> Result<ExtResponse, Error>;
 }
 
-impl ExtRemoteInternalExt for LocalAgentHandle {
+impl ExtRemoteInternalExt for AgentRuntime {
     async fn handle_ext_remote_sessions(&self, req: ExtRequest) -> Result<ExtResponse, Error> {
         let parsed: crate::control::remote::RemoteSessionsRequest =
             serde_json::from_str(req.params.get()).map_err(|e| {

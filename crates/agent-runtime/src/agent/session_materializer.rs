@@ -2919,8 +2919,7 @@ mod worktree_binding_tests {
     #[tokio::test]
     async fn restricted_cold_resume_is_unsupported_while_worktrees_are_managed() {
         let managed = worktree_fixture(true).await;
-        let handle =
-            crate::agent::LocalAgentHandle::from_config(managed.materializer.config.clone());
+        let handle = crate::agent::AgentRuntime::from_config(managed.materializer.config.clone());
         assert!(
             !handle
                 .session_materializer
@@ -2929,7 +2928,7 @@ mod worktree_binding_tests {
         assert!(!handle.config.has_owner_rules());
 
         let plain = worktree_fixture(false).await;
-        let handle = crate::agent::LocalAgentHandle::from_config(plain.materializer.config.clone());
+        let handle = crate::agent::AgentRuntime::from_config(plain.materializer.config.clone());
         assert!(
             handle
                 .session_materializer

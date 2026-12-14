@@ -6,8 +6,8 @@
 //! Until it is done the session must not be unloaded or its workspace handed
 //! off, archived or merged from a snapshot.
 //!
-//! A held session reports itself busy to [`LocalAgentHandle::session_is_busy`]
-//! and [`LocalAgentHandle::unload_session_if_idle`], so every worktree
+//! A held session reports itself busy to [`AgentRuntime::session_is_busy`]
+//! and [`AgentRuntime::unload_session_if_idle`], so every worktree
 //! operation refuses it with `owner_active` without unloading it. The hold
 //! also keeps a shared checkout activity lease, so an exclusive lease (taken by
 //! archive, removal and handoff, also from another process) is refused while
@@ -17,8 +17,8 @@
 //! delegate), not of the extension that takes it: a predicate would exist only
 //! where that extension is installed (deviations.md DEV-91, point 1).
 //!
-//! [`LocalAgentHandle::session_is_busy`]: super::LocalAgentHandle::session_is_busy
-//! [`LocalAgentHandle::unload_session_if_idle`]: super::LocalAgentHandle::unload_session_if_idle
+//! [`AgentRuntime::session_is_busy`]: super::AgentRuntime::session_is_busy
+//! [`AgentRuntime::unload_session_if_idle`]: super::AgentRuntime::unload_session_if_idle
 
 use crate::worktree::gate::CheckoutActivityLease;
 use parking_lot::Mutex;
@@ -34,9 +34,9 @@ pub(crate) struct SessionHolds {
 }
 
 /// A hold on one session. Dropping it releases the hold (and its lease)
-/// unless [`LocalAgentHandle::release_session_hold`] already did.
+/// unless [`AgentRuntime::release_session_hold`] already did.
 ///
-/// [`LocalAgentHandle::release_session_hold`]: super::LocalAgentHandle::release_session_hold
+/// [`AgentRuntime::release_session_hold`]: super::AgentRuntime::release_session_hold
 pub struct SessionHold {
     session_id: String,
     held: Held,

@@ -6,7 +6,7 @@
 
 use opentelemetry::Value;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config::AgentConfig;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::McpToolState;
@@ -50,7 +50,7 @@ async fn collect(
 /// Returns the tool result and the approval requests the call raised.
 async fn run_skill_call(
     config: &AgentConfig,
-    handle: &querymt_agent_runtime::agent::LocalAgentHandle,
+    handle: &querymt_agent_runtime::agent::AgentRuntime,
     exec: &TurnEnv,
     turn: &Turn,
     answer: Option<&str>,
@@ -118,7 +118,7 @@ async fn session_allow_does_not_reach_another_session() {
         false,
         std::path::PathBuf::from("."),
     ));
-    let handle = LocalAgentHandle::from_config_with(
+    let handle = AgentRuntime::from_config_with(
         Arc::new(agent.config.as_ref().clone()),
         vec![skills_factory(SkillsSetup::with_catalog(catalog))],
     );
@@ -233,7 +233,7 @@ async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span(
         .with_tool_registry(registry);
         let mut config = builder.build();
         let _handle = catalog.map(|catalog| {
-            let handle = LocalAgentHandle::from_config_with(
+            let handle = AgentRuntime::from_config_with(
                 Arc::new(config.clone()),
                 vec![skills_factory(SkillsSetup::with_catalog(catalog))],
             );

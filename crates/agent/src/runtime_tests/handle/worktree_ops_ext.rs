@@ -6,7 +6,7 @@
 use super::*;
 
 async fn native_command(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
 ) -> Result<serde_json::Value, crate::acp::protocol::Error> {
@@ -196,7 +196,7 @@ async fn managed_session_views_group_repository_without_losing_execution_paths()
 }
 
 struct WorktreeExtFixture {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
     service: std::sync::Arc<crate::worktree::WorkspaceService>,
     storage: std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
     repo: tempfile::TempDir,
@@ -3475,7 +3475,7 @@ async fn actorless_replay_is_refused_for_sessions_that_never_handed_off() {
 
 /// A native `/worktree` prompt, returning the whole prompt response.
 async fn native_prompt(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
 ) -> crate::acp::protocol::PromptResponse {
@@ -3512,7 +3512,7 @@ async fn journal_of(f: &WorktreeExtFixture, session_id: &str) -> Vec<crate::even
 
 /// Updates of a load-with-replay of `session_id`, as JSON.
 async fn replayed_updates(
-    handle: &Arc<LocalAgentHandle>,
+    handle: &Arc<AgentRuntime>,
     session_id: &str,
     cwd: &std::path::Path,
 ) -> Vec<serde_json::Value> {
@@ -4796,7 +4796,7 @@ async fn self_archiving_merge_reply() {
 /// Send a native prompt, optionally with a client prompt id, and return its
 /// response with every event published meanwhile as `(session, kind)`.
 async fn command_events(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
     client_prompt_id: Option<&str>,

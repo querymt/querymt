@@ -8,7 +8,7 @@ use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_delegation::roster::{
     AgentRoster, Member, MemberAgent, MemberOrigin, test_roster_on,
 };
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
 use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
 use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
@@ -39,7 +39,7 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
         false,
         std::path::PathBuf::from("."),
     ));
-    let delegate = Arc::new(LocalAgentHandle::from_config_with(
+    let delegate = Arc::new(AgentRuntime::from_config_with(
         Arc::new(agent.config.as_ref().clone()),
         vec![skills_factory(SkillsSetup::with_catalog(catalog))],
     ));
@@ -57,7 +57,7 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
         ))
         .unwrap();
     let planner_config = planner_agent.config.as_ref().clone();
-    let planner = LocalAgentHandle::from_config_with(
+    let planner = AgentRuntime::from_config_with(
         Arc::new(planner_config),
         vec![querymt_agent_delegation::members::members_factory(roster)],
     );

@@ -10,7 +10,7 @@ use querymt_agent_core::events::{AgentEventKind, EventEnvelope, SkillProblemInfo
 use querymt_agent_runtime::acp::protocol::{
     ContentBlock, NewSessionRequest, PromptRequest, TextContent,
 };
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::send_agent::SendAgent;
 use querymt_agent_runtime::test_utils::{
@@ -33,7 +33,7 @@ enum Catalog {
 
 /// A handle over a mock provider that answers every request with text.
 struct Run {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
     session: String,
     events: broadcast::Receiver<Arc<EventEnvelope>>,
     folder: tempfile::TempDir,
@@ -94,7 +94,7 @@ impl Run {
             })
             .unwrap_or_default();
         let events = config.subscribe_events();
-        let handle = LocalAgentHandle::from_config_with(config, extensions);
+        let handle = AgentRuntime::from_config_with(config, extensions);
         let session = handle
             .new_session(NewSessionRequest::new(folder.path().to_path_buf()))
             .await

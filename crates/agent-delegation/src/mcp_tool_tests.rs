@@ -35,8 +35,8 @@ async fn collect(
 /// as `build_root` wires them. The target is in the root's roster.
 struct ProtocolTargetFixture {
     agent: TestAgent,
-    root: querymt_agent_runtime::agent::LocalAgentHandle,
-    target: Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    root: querymt_agent_runtime::agent::AgentRuntime,
+    target: Arc<querymt_agent_runtime::agent::AgentRuntime>,
     _harness: McpHarness,
     _dir: tempfile::TempDir,
 }
@@ -97,7 +97,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
         ))
         .unwrap();
     let root_config = agent.config.as_ref().clone();
-    let root = querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+    let root = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
         Arc::new(root_config),
         vec![crate::members::members_factory(roster)],
     );

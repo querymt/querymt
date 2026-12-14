@@ -102,7 +102,7 @@ pub trait RemoteMeshExt {
     fn is_remote_node_temporarily_unreachable(&self, cache_key: &str) -> bool;
 }
 
-impl RemoteMeshExt for LocalAgentHandle {
+impl RemoteMeshExt for AgentRuntime {
     // ── Remote session management (requires `remote` feature) ─────────────────
 
     fn mesh(&self) -> Option<crate::MeshHandle> {
@@ -425,7 +425,7 @@ pub(crate) trait RemoteMeshInternalExt {
     fn ensure_remote_node_cache_invalidation_task(&self, mesh: &crate::MeshHandle);
 }
 
-impl RemoteMeshInternalExt for LocalAgentHandle {
+impl RemoteMeshInternalExt for AgentRuntime {
     fn remote_state(&self) -> Arc<crate::attachments::RemoteState> {
         Mesh::of(self).remote().clone()
     }
@@ -725,7 +725,7 @@ async fn publish_scope(
     }
 }
 
-/// The leave of [`LocalAgentHandle::leave_mesh_scope`]; the caller holds the
+/// The leave of [`AgentRuntime::leave_mesh_scope`]; the caller holds the
 /// mesh's gate.
 async fn leave_mesh(
     mesh: &crate::MeshHandle,
@@ -837,7 +837,7 @@ async fn forget_left_mesh_peers(
 }
 
 /// Mark attachments unverified as their owners' connections are lost (see
-/// [`LocalAgentHandle::ensure_attachment_watch_task`]). Ends when the channel
+/// [`AgentRuntime::ensure_attachment_watch_task`]). Ends when the channel
 /// closes, and then lets a later connect start the watch again.
 pub(super) async fn watch_attachments(
     mut rx: tokio::sync::broadcast::Receiver<crate::mesh::PeerEvent>,

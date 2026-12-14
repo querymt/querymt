@@ -5,7 +5,7 @@ use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 use querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors_with_name;
 use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
 use querymt_agent_mesh::{MeshRuntimeHandle, MeshScopeId, NodeId};
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
 use querymt_agent_runtime::test_utils::{
@@ -260,7 +260,7 @@ async fn peer_node_resolver_precedes_configured_address_fallback() {
 }
 
 /// A root runtime on `mesh` that delegations are opened from.
-async fn root_handle(mesh: &querymt_agent_mesh::MeshHandle) -> Arc<LocalAgentHandle> {
+async fn root_handle(mesh: &querymt_agent_mesh::MeshHandle) -> Arc<AgentRuntime> {
     let (plugins, _dir) =
         querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
     std::mem::forget(_dir);

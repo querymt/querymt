@@ -3628,7 +3628,7 @@ mod tests {
             config.execution_policy.rate_limit.default_wait_secs = 0;
             config.execution_policy.rate_limit.transport_wait_secs = 0;
             fixture.config = Arc::new(config);
-            fixture.handle = Arc::new(crate::agent::LocalAgentHandle::from_config(
+            fixture.handle = Arc::new(crate::agent::AgentRuntime::from_config(
                 fixture.config.clone(),
             ));
             (fixture, factory)

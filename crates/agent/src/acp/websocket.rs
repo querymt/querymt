@@ -59,7 +59,7 @@ use uuid::Uuid;
 /// State for standalone WebSocket ACP server
 #[derive(Clone)]
 pub(crate) struct WsServerState {
-    pub(crate) agent: Arc<crate::agent::LocalAgentHandle>,
+    pub(crate) agent: Arc<crate::agent::AgentRuntime>,
     pub(crate) pending_elicitations: PendingElicitationMap,
     pub(crate) event_source: Arc<EventFanout>,
     pub(crate) session_owners: SessionOwnerMap,
@@ -70,7 +70,7 @@ pub(crate) struct WsServerState {
 }
 
 impl WsServerState {
-    pub(crate) fn new(agent: Arc<crate::agent::LocalAgentHandle>) -> Self {
+    pub(crate) fn new(agent: Arc<crate::agent::AgentRuntime>) -> Self {
         Self {
             event_source: agent.config.event_sink.fanout().clone(),
             pending_elicitations: agent.pending_elicitations(),
@@ -110,7 +110,7 @@ pub struct EmbeddedAcpConnection {
 
 impl EmbeddedAcpServer {
     /// Create a server that shares session ownership across its connections.
-    pub fn new(agent: Arc<crate::agent::LocalAgentHandle>) -> Self {
+    pub fn new(agent: Arc<crate::agent::AgentRuntime>) -> Self {
         Self {
             state: WsServerState::new(agent),
         }
@@ -187,7 +187,7 @@ impl EmbeddedAcpConnection {
     /// For multiple connections sharing an agent, reuse [`EmbeddedAcpServer`]
     /// instead so session bridge fallback can find surviving connections.
     pub async fn open(
-        agent: Arc<crate::agent::LocalAgentHandle>,
+        agent: Arc<crate::agent::AgentRuntime>,
         session_hooks: Option<Arc<dyn crate::acp::shared::AcpSessionHooks>>,
     ) -> (Self, mpsc::Receiver<String>) {
         EmbeddedAcpServer::new(agent).open(session_hooks).await
@@ -691,7 +691,7 @@ pub(crate) const MAX_VALIDATION_REDELIVERIES: u32 = 5;
 /// `cancel_claimed_elicitation`), so a delivery re-claimed by another
 /// connection is never cancelled. Returns the terminal outcome to report.
 async fn cancel_unredeliverable_elicitation(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     recovery: &crate::control::elicitation_recovery::ElicitationRecoveryRegistry,
     session_id: &str,
     elicitation_id: &str,
@@ -725,7 +725,7 @@ async fn cancel_unredeliverable_elicitation(
 /// re-delivered to the next eligible client. Only an explicitly selected option
 /// resolves it.
 pub(crate) async fn deliver_claimed_websocket_permission(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     claim: crate::elicitation::ClaimedElicitationDelivery,
     connection: ConnectionEventState,
 ) -> Result<(), Error> {
@@ -850,7 +850,7 @@ pub(crate) async fn deliver_claimed_websocket_permission(
 /// `conn_id` does not already hold. Called when a connection attaches to a
 /// session so a request raised while no client was attached is not lost.
 pub(crate) async fn redeliver_pending_permissions(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     session_id: &str,
     connection: &ConnectionEventState,
 ) {
@@ -888,7 +888,7 @@ pub(crate) async fn redeliver_pending_permissions(
 /// `session/request_permission`; sending it through the question sender would
 /// fail to build a form and silently drop it, leaving the tool waiting.
 pub(crate) async fn deliver_attached_interactions(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     recovery: &crate::control::elicitation_recovery::ElicitationRecoveryRegistry,
     session_id: &str,
     connection: &ConnectionEventState,
@@ -921,7 +921,7 @@ pub(crate) async fn deliver_attached_interactions(
 }
 
 pub(crate) async fn deliver_claimed_websocket_elicitation(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     recovery: crate::control::elicitation_recovery::ElicitationRecoveryRegistry,
     claim: crate::elicitation::ClaimedElicitationDelivery,
     connection: ConnectionEventState,
@@ -1166,7 +1166,7 @@ pub(crate) async fn deliver_claimed_websocket_elicitation(
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Active connections are gracefully closed before exit.
 pub async fn serve_websocket(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     addr: &str,
 ) -> anyhow::Result<()> {
     log::info!("Starting standalone WebSocket ACP server on {}", addr);
@@ -1190,12 +1190,12 @@ pub async fn serve_websocket(
 }
 
 /// WebSocket upgrade handler mounted at the canonical ACP endpoint.
-pub(crate) fn router(agent: Arc<crate::agent::LocalAgentHandle>) -> Router {
+pub(crate) fn router(agent: Arc<crate::agent::AgentRuntime>) -> Router {
     Router::new().nest("/acp", websocket_router(WsServerState::new(agent)))
 }
 
 #[cfg(feature = "dashboard-server")]
-pub(crate) fn same_origin_router(agent: Arc<crate::agent::LocalAgentHandle>) -> Router {
+pub(crate) fn same_origin_router(agent: Arc<crate::agent::AgentRuntime>) -> Router {
     Router::new().nest(
         "/acp",
         websocket_router(WsServerState::new(agent))

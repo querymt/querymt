@@ -16,7 +16,7 @@ use crate::wait::DelegationWaiter;
 use anyhow::Result;
 use querymt::plugin::host::PluginRegistry;
 use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::ToolConfig;
 use querymt_agent_runtime::config::{
@@ -117,7 +117,7 @@ fn build_roster(
 pub async fn build_root(
     mut builder: AgentConfigBuilder,
     mut parts: RootParts,
-) -> Result<Arc<LocalAgentHandle>> {
+) -> Result<Arc<AgentRuntime>> {
     let enabled = delegation_enabled(parts.enabled, builder.tool_config());
     let configured: Vec<String> = parts.members.iter().map(|s| s.id.to_string()).collect();
     let storage = builder.storage().clone();
@@ -226,10 +226,7 @@ pub async fn build_root(
             }),
         );
     }
-    let handle = Arc::new(LocalAgentHandle::from_config_with(
-        config.clone(),
-        extensions,
-    ));
+    let handle = Arc::new(AgentRuntime::from_config_with(config.clone(), extensions));
     config.bind_owner_host(&handle);
 
     // The configured delegates are built now that the root's port exists, and

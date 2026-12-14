@@ -53,7 +53,7 @@ pub(crate) trait RemoteHistoryInternalExt {
     ) -> Result<(), Error>;
 }
 
-impl RemoteHistoryInternalExt for LocalAgentHandle {
+impl RemoteHistoryInternalExt for AgentRuntime {
     async fn remote_reference_glance(
         &self,
         id: &str,
@@ -159,7 +159,7 @@ impl RemoteHistoryInternalExt for LocalAgentHandle {
                     return Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied.into());
                 }
                 Ok(Err(error)) => {
-                    if self.history_epoch_of(session_id, source).await? != epoch {
+                    if source.epoch_of(session_id).await? != epoch {
                         return Err(history_changed(session_id));
                     }
                     return Err(transfer_failed(session_id, error.to_string()));

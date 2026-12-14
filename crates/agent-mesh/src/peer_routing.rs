@@ -11,7 +11,7 @@ use crate::routing::{
 use crate::{GetNodeInfo, MeshHandle, NodeInfo, PeerEvent, RemoteNodeManager};
 use kameo::actor::{ActorRef, Spawn};
 use querymt_agent_core::delegation::roster::AgentId;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::extension::{MeshAttach, PeerRouting, RoutingTable};
 use std::sync::Arc;
 
@@ -44,7 +44,7 @@ impl RoutingTable for SnapshotTable {
 pub struct MeshMembers(pub MeshHandle);
 
 impl MeshAttach for MeshMembers {
-    fn attach(&self, runtime: &LocalAgentHandle) {
+    fn attach(&self, runtime: &AgentRuntime) {
         runtime.set_mesh(self.0.clone());
     }
 }

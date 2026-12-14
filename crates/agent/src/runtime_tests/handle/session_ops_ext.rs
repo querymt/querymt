@@ -541,7 +541,7 @@ async fn run_lease_file_removed_on_delete_only_when_free() {
 
     for id in &ids {
         SendAgent::delete_session(
-            &f.handle,
+            &*f.handle,
             DeleteSessionRequest::new(SessionId::from(id.clone())),
         )
         .await
@@ -672,7 +672,7 @@ async fn querymt_session_set_pinned_notifies_only_when_state_changes() {
     let _ = ext_notifications.recv().await.expect("repin invalidation");
     let _ = bridge_rx.recv().await.expect("stdio repin notification");
     crate::send_agent::SendAgent::delete_session(
-        &f.handle,
+        &*f.handle,
         crate::acp::protocol::DeleteSessionRequest::new(crate::acp::protocol::SessionId::from(
             session_id,
         )),

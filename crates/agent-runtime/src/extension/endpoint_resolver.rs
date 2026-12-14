@@ -3,7 +3,7 @@ use super::schedule_control::ScheduleAction;
 use super::session_endpoint::SessionEndpoint;
 use crate::acp::protocol::{ForkSessionRequest, ForkSessionResponse, ResumeSessionResponse};
 use crate::acp::protocol::{LoadSessionResponse, Meta};
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::agent::session_registry::SessionRegistry;
 use crate::error::AgentError;
 use crate::session::acp_listing::{AcpSessionListError, AcpSessionListPage, AcpSessionSource};
@@ -98,7 +98,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// on another node and attached.
     async fn installed(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
     ) -> Option<InstalledEndpoint>;
 
@@ -110,7 +110,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The typed connect failure.
     async fn connect_for_operation(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         node_id: &str,
     ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError>;
@@ -125,7 +125,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The typed connect failure.
     async fn replace_failed(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         attachment_id: u64,
         node_id: Option<&str>,
@@ -141,7 +141,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// be connected.
     async fn reattach_from_bookmark(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         bookmark: &RemoteSessionBookmark,
     ) -> Result<Arc<dyn SessionEndpoint>, AgentError>;
 
@@ -156,7 +156,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// serve it.
     async fn load_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: RemoteSessionBookmark,
         window: Option<LoadWindow>,
@@ -169,7 +169,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// No mesh, no such node or the owner refuses.
     async fn create_remote_schedule(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: NewRemoteSchedule,
     ) -> Result<String, agent_client_protocol::Error>;
@@ -181,7 +181,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// No mesh, no such node or the owner refuses.
     async fn remote_schedules(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         session_id: Option<String>,
     ) -> Result<Vec<Schedule>, agent_client_protocol::Error>;
@@ -193,7 +193,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// No mesh, no such node or the owner refuses.
     async fn apply_remote_schedule(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         schedule_public_id: String,
         action: ScheduleAction,
@@ -211,7 +211,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// a lifecycle-filtered page.
     async fn list_remote_acp(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         query: AcpRemoteQuery,
         local: BoxFuture<'static, Result<AcpSessionListPage, AcpSessionListError>>,
     ) -> Result<AcpSessionListPage, AcpSessionListError>;
@@ -221,7 +221,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// in time.
     async fn remote_lifecycles(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         summaries: &[SessionSummary],
     ) -> HashMap<String, Option<SessionLifecycle>>;
 
@@ -229,13 +229,13 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// and bookmarks to `groups`.
     async fn merge_remote_bookmarks(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_store: &Arc<dyn SessionStore>,
         groups: &mut Vec<SessionGroup>,
     );
 
     /// Adds the sessions the connected nodes list now to `groups`.
-    async fn merge_remote_live(&self, runtime: &LocalAgentHandle, groups: &mut Vec<SessionGroup>);
+    async fn merge_remote_live(&self, runtime: &AgentRuntime, groups: &mut Vec<SessionGroup>);
 
     /// Reads the lifecycle of `session_id` from its owner `node_id`, without
     /// attaching an actor.
@@ -245,7 +245,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The owner cannot be reached or refuses.
     async fn remote_lifecycle(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         session_id: &str,
     ) -> Result<SessionLifecycle, SessionError>;
@@ -258,7 +258,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The owner cannot be reached or refuses.
     async fn patch_remote_lifecycle(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         session_id: &str,
         patch: SessionLifecyclePatch,
@@ -272,7 +272,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The owner cannot be reached or refuses the fork.
     async fn fork_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: ForkSessionRequest,
     ) -> Result<ForkSessionResponse, agent_client_protocol::Error>;
@@ -285,7 +285,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The owner cannot be reached.
     async fn resume_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: RemoteSessionBookmark,
     ) -> Result<ResumeSessionResponse, agent_client_protocol::Error>;
@@ -298,7 +298,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The owner cannot be reached or refuses.
     async fn stop_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
     ) -> Result<(), agent_client_protocol::Error>;
 
@@ -307,7 +307,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// session's materialization guard.
     async fn lock_for_delete(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
     ) -> Box<dyn DeleteHold>;
 
@@ -319,7 +319,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The peer cannot be resolved or refuses the session.
     async fn open_delegation_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         member: &RemoteMember,
         cwd: Option<String>,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), agent_client_protocol::Error>;
@@ -332,7 +332,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The member's node cannot be reached or refuses.
     async fn set_member_session_lifecycle(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         member: &RemoteMember,
         session_id: &str,
         patch: SessionLifecyclePatch,
@@ -355,7 +355,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The local store cannot be read.
     async fn remote_reference_glance(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         id: &str,
         owner_node_id: &str,
     ) -> Result<
@@ -376,7 +376,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     )]
     async fn read_remote_history_page(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: &RemoteSessionBookmark,
         source: &crate::agent::handle::ext_session_history::HistorySource,
@@ -398,7 +398,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The owner refuses, cannot be reached or the transfer times out.
     async fn ensure_remote_history_complete(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: &RemoteSessionBookmark,
     ) -> Result<(), agent_client_protocol::Error>;
@@ -411,7 +411,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The owner denies access.
     async fn remote_prompt_records(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         events: &[querymt_agent_core::events::AgentEvent],
         deadline: tokio::time::Instant,
@@ -426,7 +426,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The journal cannot be read.
     async fn remote_session_events(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         session_ref: &Arc<dyn SessionEndpoint>,
     ) -> Result<Option<Vec<querymt_agent_core::events::AgentEvent>>, AgentError>;
@@ -438,7 +438,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The node cannot be reached or refuses.
     async fn remote_profiles(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
     ) -> Result<serde_json::Value, agent_client_protocol::Error>;
 
@@ -450,7 +450,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The node cannot be reached or refuses.
     async fn remote_delegate_models(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: crate::control::delegate_models::DelegateModelsRequest,
     ) -> Result<
@@ -465,7 +465,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// The node cannot be reached or refuses.
     async fn remote_set_delegate_model(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: crate::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<

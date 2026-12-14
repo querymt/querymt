@@ -135,7 +135,7 @@ pub struct MemberContext {
     /// The runtime this roster belongs to, set once its handle is installed
     /// (`build_root`). A member is derived with what that runtime's
     /// `MemberInstaller` port lists.
-    parent: std::sync::OnceLock<std::sync::Weak<querymt_agent_runtime::agent::LocalAgentHandle>>,
+    parent: std::sync::OnceLock<std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>>,
 }
 
 impl MemberContext {
@@ -156,11 +156,11 @@ impl MemberContext {
 
     /// Binds the roster to the runtime whose port its members are derived
     /// with. The first binding stays.
-    pub(crate) fn bind_parent(&self, parent: &Arc<querymt_agent_runtime::agent::LocalAgentHandle>) {
+    pub(crate) fn bind_parent(&self, parent: &Arc<querymt_agent_runtime::agent::AgentRuntime>) {
         let _ = self.parent.set(Arc::downgrade(parent));
     }
 
-    fn parent(&self) -> Option<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
+    fn parent(&self) -> Option<Arc<querymt_agent_runtime::agent::AgentRuntime>> {
         self.parent.get().and_then(std::sync::Weak::upgrade)
     }
 
@@ -188,7 +188,7 @@ pub(crate) fn parent_for_tests(
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
-) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
+) -> Arc<querymt_agent_runtime::agent::AgentRuntime> {
     use super::roster::{AgentRoster, RosterSnapshot};
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     let plugin_registry = params.plugin_registry.clone();
@@ -216,7 +216,7 @@ pub(crate) fn parent_for_tests(
     let mut factories = vec![crate::members::members_factory(roster.clone())];
     factories.extend(extensions);
     let handle = Arc::new(
-        querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+        querymt_agent_runtime::agent::AgentRuntime::from_config_with(
             Arc::new(builder.build()),
             factories,
         ),
@@ -238,7 +238,7 @@ pub fn build_member_for_tests(
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
-) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
+) -> anyhow::Result<Arc<querymt_agent_runtime::agent::AgentRuntime>> {
     let parent = parent_for_tests(params, skills_root, storage, extensions);
     let roster = crate::members::roster_of(&parent).expect("the parent has a roster");
     build_local_member(spec, roster.context())
@@ -258,7 +258,7 @@ fn member_base(ctx: &MemberContext) -> querymt_agent_runtime::agent::derive_memb
 pub(crate) fn build_local_member(
     spec: &MemberBuildSpec,
     ctx: &MemberContext,
-) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
+) -> anyhow::Result<Arc<querymt_agent_runtime::agent::AgentRuntime>> {
     check_member_against(spec, ctx)?;
     let base = member_base(ctx);
     // The installers are the parent's port: what its extensions registered.
@@ -294,7 +294,7 @@ pub fn build_member_with_installers_for_tests(
     storage: Arc<dyn StorageBackend>,
     event_fanout: Arc<EventFanout>,
     installers: &[Arc<dyn querymt_agent_runtime::extension::MemberInstaller>],
-) -> anyhow::Result<Arc<querymt_agent_runtime::agent::LocalAgentHandle>> {
+) -> anyhow::Result<Arc<querymt_agent_runtime::agent::AgentRuntime>> {
     let ctx = MemberContext::new(params, DelegationSettings::default(), storage, event_fanout);
     check_member_against(spec, &ctx)?;
     querymt_agent_runtime::agent::derive_member::derive_member(spec, &member_base(&ctx), installers)

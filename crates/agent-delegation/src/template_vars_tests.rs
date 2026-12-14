@@ -5,7 +5,7 @@ use super::member::{
     build_local_member,
 };
 use querymt::LLMParams;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::config::{Config, ConfigSource, SingleAgentConfig, load_config};
 use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
@@ -17,10 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The rendered system prompt parts stored for a new session of `handle`.
-pub(crate) async fn new_session_system(
-    handle: &LocalAgentHandle,
-    cwd: Option<PathBuf>,
-) -> Vec<String> {
+pub(crate) async fn new_session_system(handle: &AgentRuntime, cwd: Option<PathBuf>) -> Vec<String> {
     let provider = &handle.config.provider;
     let session = provider
         .create_session(cwd, None, &Default::default())
@@ -64,7 +61,7 @@ async fn fixture() -> Fixture {
 impl Fixture {
     /// A root agent the way `Agent::from_config` wires it: the config's vars
     /// and the config folder.
-    fn root(&self, config: &SingleAgentConfig) -> Arc<LocalAgentHandle> {
+    fn root(&self, config: &SingleAgentConfig) -> Arc<AgentRuntime> {
         let mut llm = LLMParams::new().provider("mock").model("mock-model");
         for part in &config.agent.system {
             llm = llm.system(part.resolved().expect("resolved prompt"));
@@ -78,11 +75,11 @@ impl Fixture {
             .with_agent_id("root")
             .with_template_vars(vars)
             .build();
-        Arc::new(LocalAgentHandle::from_config(Arc::new(built)))
+        Arc::new(AgentRuntime::from_config(Arc::new(built)))
     }
 
     /// The configured delegate `id`, lowered and built as a roster does.
-    fn delegate(&self, config: &SingleAgentConfig, id: &str) -> Arc<LocalAgentHandle> {
+    fn delegate(&self, config: &SingleAgentConfig, id: &str) -> Arc<AgentRuntime> {
         let delegate = config
             .delegates
             .iter()

@@ -4,7 +4,7 @@ use tokio::sync::broadcast;
 
 /// What an extension that serves the models of this node (the mesh) asks of
 /// the local model inventory, provided by the models extension and reached
-/// through `LocalAgentHandle::local_models`.
+/// through `AgentRuntime::local_models`.
 ///
 /// This is the other direction of [`ModelSource`](super::ModelSource): a
 /// source lets the inventory ask the mesh for the models of the peers (it is

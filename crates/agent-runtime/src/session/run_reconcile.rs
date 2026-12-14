@@ -608,7 +608,7 @@ mod tests {
         let db = dir.path().join("sessions.db");
         let marker = dir.path().join("running.marker");
         let f = fixture_at(Some(db.clone())).await;
-        let agent = crate::agent::LocalAgentHandle::from_config(f.config.clone());
+        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
         let session = f
             .storage
             .create_session(None, None, None, None)

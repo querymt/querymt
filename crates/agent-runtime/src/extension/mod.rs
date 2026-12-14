@@ -32,7 +32,7 @@
 //!     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, Handles, InstallError, Method,
 //!     ModelSource, Phase, RefreshBudget, SourceRefresh, SourcedModel, StageCx,
 //! };
-//! use querymt_agent_runtime::LocalAgentHandle;
+//! use querymt_agent_runtime::AgentRuntime;
 //! use std::sync::Arc;
 //!
 //! // A method: its name, parameters and reply are written once.
@@ -112,7 +112,7 @@
 //! assert_eq!(installed.start_order(), [ExtensionId::new("example")]);
 //!
 //! // A runtime takes the composition once. Calls then go through it.
-//! async fn serve(runtime: &Arc<LocalAgentHandle>, installed: querymt_agent_runtime::extension::InstalledExtensions)
+//! async fn serve(runtime: &Arc<AgentRuntime>, installed: querymt_agent_runtime::extension::InstalledExtensions)
 //!     -> Result<(), Box<dyn std::error::Error>>
 //! {
 //!     runtime.install_extensions(installed)?;
@@ -163,6 +163,8 @@ mod member_runtimes;
 mod model_selection;
 mod model_source;
 mod ports;
+pub(crate) mod profile_binding;
+mod profile_host;
 mod prompt_expansion;
 mod provider_route;
 mod raw;
@@ -213,6 +215,7 @@ pub use model_source::{
     SourcedModel,
 };
 pub use ports::{Ports, PortsMut};
+pub use profile_host::ProfileHost;
 pub use prompt_expansion::{Expansion, PromptExpansion, SteerRejection};
 pub use provider_route::ProviderRoute;
 /// The glance of a session, which `EndpointResolver::remote_reference_glance` answers.
@@ -220,7 +223,8 @@ pub use querymt_agent_protocol_types::session::reference::SessionGlance;
 pub use raw::{RawParams, RawReply};
 pub use report::ReportParts;
 pub use router::{
-    CallCx, Method, MethodHandler, MethodRegistration, MethodScope, Notification, Notifier,
+    CallCx, Method, MethodHandler, MethodRegistration, MethodScope, NoForward, Notification,
+    Notifier,
 };
 pub use schedule_control::{ScheduleAction, ScheduleControl};
 pub use session_endpoint::{RemoteActorKey, SessionEndpoint};

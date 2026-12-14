@@ -192,8 +192,8 @@ async fn fixture_configured(
 
 /// Differences between two runtimes, as `kind:name`.
 fn differences(
-    parent: &crate::agent::LocalAgentHandle,
-    member: &crate::agent::LocalAgentHandle,
+    parent: &crate::agent::AgentRuntime,
+    member: &crate::agent::AgentRuntime,
 ) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for port in PortId::ALL {
@@ -231,7 +231,7 @@ fn differences(
     }
     // What the installers of the features write to a member's configuration
     // (until those fields move into the extensions, tasks 7.3, 7.4, 8.3).
-    let facts = |handle: &crate::agent::LocalAgentHandle| {
+    let facts = |handle: &crate::agent::AgentRuntime| {
         [
             (
                 "skills",
@@ -343,6 +343,20 @@ async fn member_gets_what_its_parent_provides() {
         stale.is_empty(),
         "accepted differences that are no longer differences: {stale:?}"
     );
+    // `ProfileHost` (task 7.9, design D2): the profiles extension installs on
+    // a member as it does on its parent, so the port is provided on both. A
+    // member has no profile manager of its own: its host is not configured
+    // and answers as a runtime without profiles (the root's host places and
+    // binds the member's sessions).
+    let member_profiles = member
+        .ports()
+        .profile_host()
+        .expect("a member provides the ProfileHost port");
+    assert!(!member_profiles.configured());
+    assert!(member_profiles.list_profiles().await.unwrap().is_empty());
+    assert!(member_profiles.active_profile_id().await.is_empty());
+    assert!(member_profiles.materialized_runtimes().await.is_empty());
+    assert!(parent.ports().profile_host().is_some());
     fixture.agent.shutdown().await;
 }
 
@@ -396,7 +410,7 @@ async fn delegate_gets_the_middleware_of_its_own_specification() {
 /// Answers the skill approval of `handle` with "Allow for this session"
 /// when it is asked.
 fn answer_skill_approval(
-    handle: Arc<crate::agent::LocalAgentHandle>,
+    handle: Arc<crate::agent::AgentRuntime>,
     mut stop: tokio::sync::oneshot::Receiver<()>,
 ) -> tokio::task::JoinHandle<usize> {
     let mut events = handle.subscribe_events();
@@ -429,7 +443,7 @@ fn answer_skill_approval(
 /// ask again.
 async fn skill_is_offered_and_its_grant_outlives_the_turn(
     fixture: &Fixture,
-    handle: Arc<crate::agent::LocalAgentHandle>,
+    handle: Arc<crate::agent::AgentRuntime>,
 ) {
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let answers = answer_skill_approval(handle.clone(), stopped);

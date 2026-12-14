@@ -28,5 +28,5 @@ impl ExtensionEnv {
 }
 
 /// Builds an extension once the runtime's [`ExtensionEnv`] exists. Given to
-/// `LocalAgentHandle::from_config_with`.
+/// `AgentRuntime::from_config_with`.
 pub type ExtensionFactory = Box<dyn FnOnce(&ExtensionEnv) -> Arc<dyn Extension> + Send>;

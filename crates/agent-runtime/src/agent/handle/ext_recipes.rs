@@ -169,7 +169,7 @@ recipe_method!(
     IdParams
 );
 
-fn recipe_service(h: &LocalAgentHandle) -> Result<Arc<RecipeService>, Error> {
+fn recipe_service(h: &AgentRuntime) -> Result<Arc<RecipeService>, Error> {
     h.config.provider.recipes().ok_or_else(|| {
         rejected(
             "recipes are not available on this agent",
@@ -178,7 +178,7 @@ fn recipe_service(h: &LocalAgentHandle) -> Result<Arc<RecipeService>, Error> {
     })
 }
 
-fn download_context(h: &LocalAgentHandle, service: Arc<RecipeService>) -> DownloadContext {
+fn download_context(h: &AgentRuntime, service: Arc<RecipeService>) -> DownloadContext {
     DownloadContext {
         service,
         plugins: h.config.provider.plugin_registry(),
@@ -215,7 +215,7 @@ async fn resolve_recipe_reference(
 
 /// The providers `recipe` runs on, as `targets`, and the `problem` when there are none.
 fn recipe_targets(
-    h: &LocalAgentHandle,
+    h: &AgentRuntime,
     service: &RecipeService,
     recipe: &Recipe,
 ) -> (Value, Option<String>) {
@@ -253,7 +253,7 @@ fn recipe_targets(
 
 /// What a preview and a get return about `recipe`.
 fn recipe_detail(
-    h: &LocalAgentHandle,
+    h: &AgentRuntime,
     service: &RecipeService,
     recipe: &Recipe,
     origin: &str,

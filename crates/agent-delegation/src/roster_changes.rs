@@ -9,7 +9,7 @@ use crate::roster::{
     AgentId, AgentRoster, Member, MemberAgent, MemberOrigin, RosterChange, RosterChangeKind,
     RosterError, RosterGeneration,
 };
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::config::{DelegateConfig, RemoteAgentConfig};
 use std::sync::Arc;
 
@@ -69,7 +69,7 @@ pub trait RosterHandle {
 }
 
 #[async_trait::async_trait]
-impl RosterHandle for LocalAgentHandle {
+impl RosterHandle for AgentRuntime {
     async fn add_roster_member(&self, spec: MemberSpec) -> Result<RosterGeneration, RosterError> {
         let change = apply_roster_add(self, spec)?;
         after_roster_change(self, &change, None).await;
@@ -126,7 +126,7 @@ fn build_runtime_member(
 /// for a profile's runtime, because the announcement must come from the
 /// handle that serves the client and carry the profile ID.
 pub(crate) fn apply_roster_add(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     spec: MemberSpec,
 ) -> Result<RosterChange, RosterError> {
     let roster = crate::members::roster_of(handle)
@@ -149,7 +149,7 @@ pub(crate) fn apply_roster_add(
 
 /// Removes the member without announcing it; see [`apply_roster_add`].
 pub(crate) fn apply_roster_remove(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     id: &str,
 ) -> Result<RosterChange, RosterError> {
     let roster = crate::members::roster_of(handle)
@@ -159,7 +159,7 @@ pub(crate) fn apply_roster_remove(
 }
 
 fn local_runtime_member(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     roster: &Arc<AgentRoster>,
     id: &AgentId,
     delegate: DelegateConfig,
@@ -192,7 +192,7 @@ fn local_runtime_member(
 /// A remote member is listed without contacting its peer; the node is
 /// resolved when a delegation needs it.
 fn remote_runtime_member(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     id: AgentId,
     remote: RemoteAgentConfig,
 ) -> Result<Member, RosterError> {
@@ -227,7 +227,7 @@ fn remote_runtime_member(
 /// `subagent_removed` hooks of the runtime that changed. Hooks only
 /// observe; a failure is logged and never undoes the change.
 pub(crate) async fn after_roster_change(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     change: &RosterChange,
     profile_id: Option<&str>,
 ) {
@@ -236,7 +236,7 @@ pub(crate) async fn after_roster_change(
 }
 
 pub(crate) async fn run_subagent_change_hooks(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     change: &RosterChange,
     profile_id: Option<&str>,
 ) {
@@ -288,7 +288,7 @@ pub(crate) async fn run_subagent_change_hooks(
 /// reaches transports that subscribe, and the bridge reaches the stdio
 /// connection, as for schedule changes.
 pub(crate) async fn announce_roster_change(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     change: &RosterChange,
     profile_id: Option<&str>,
 ) {

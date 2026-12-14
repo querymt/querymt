@@ -301,7 +301,7 @@ async fn capability_advertisement_follows_storage_support() {
     assert_eq!(err.code, ErrorCode::METHOD_NOT_FOUND);
 }
 
-async fn unsupported_session_store_handle() -> LocalAgentHandle {
+async fn unsupported_session_store_handle() -> AgentRuntime {
     let (plugin_registry, _temp_dir) = empty_plugin_registry().expect("plugin registry");
     let event_storage = Arc::new(
         crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())

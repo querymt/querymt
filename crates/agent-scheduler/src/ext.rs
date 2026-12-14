@@ -12,10 +12,10 @@ use crate::schedules::{
 };
 use agent_client_protocol::Error;
 use parking_lot::Mutex as ParkingMutex;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::extension::{
-    AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
-    ExtensionId, InstallError, Method, Notifier, WeakAgentRuntime,
+    After, AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
+    ExtensionId, InstallError, Method, Notifier, PortId, WeakAgentRuntime,
 };
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -95,7 +95,7 @@ impl Schedules {
     }
 }
 
-fn always(_: &LocalAgentHandle) -> bool {
+fn always(_: &AgentRuntime) -> bool {
     true
 }
 
@@ -120,14 +120,14 @@ pub struct SchedulesCell(Arc<std::sync::OnceLock<Arc<Schedules>>>);
 
 impl SchedulesCell {
     /// The typed extension value of the runtime, once its factory has run
-    /// (`LocalAgentHandle::from_config_with` runs it).
+    /// (`AgentRuntime::from_config_with` runs it).
     #[must_use]
     pub fn get(&self) -> Option<Arc<Schedules>> {
         self.0.get().cloned()
     }
 }
 
-/// The scheduler extension, for `LocalAgentHandle::from_config_with`, and
+/// The scheduler extension, for `AgentRuntime::from_config_with`, and
 /// the cell that holds the extension value once the factory has run. The
 /// composition root keeps the typed value from the cell (design D2): there
 /// is no lookup of an extension through the runtime.
@@ -303,6 +303,17 @@ async fn serve_delete(
 impl Extension for Schedules {
     fn id(&self) -> ExtensionId {
         Self::ID
+    }
+
+    /// Remote schedules go through the endpoint resolver, so the mesh starts
+    /// before the scheduler and stops after it. A scheduled turn can
+    /// delegate, so delegation starts before the scheduler and stops after
+    /// it (the scheduler stops first, design D2).
+    fn after(&self) -> Vec<After> {
+        vec![
+            After::Port(PortId::EndpointResolver),
+            After::Extension(ExtensionId::new("delegation")),
+        ]
     }
 
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {

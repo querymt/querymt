@@ -6,6 +6,7 @@ use super::member_installer::MemberInstaller;
 use super::member_runtimes::MemberRuntimes;
 use super::model_selection::ModelSelection;
 use super::model_source::ModelSource;
+use super::profile_host::ProfileHost;
 use super::prompt_expansion::PromptExpansion;
 use super::provider_route::ProviderRoute;
 use super::schedule_control::ScheduleControl;
@@ -37,6 +38,7 @@ pub struct Ports {
     schedule_control: Option<Arc<dyn ScheduleControl>>,
     prompt_expansion: Option<Arc<dyn PromptExpansion>>,
     command_catalogs: Vec<Arc<dyn CommandCatalog>>,
+    profile_host: Option<Arc<dyn ProfileHost>>,
 }
 
 impl Ports {
@@ -120,6 +122,13 @@ impl Ports {
         &self.command_catalogs
     }
 
+    /// The provider of what the profiles of a runtime answer, if there is
+    /// one.
+    #[must_use]
+    pub fn profile_host(&self) -> Option<&Arc<dyn ProfileHost>> {
+        self.profile_host.as_ref()
+    }
+
     /// The providers of the ports a turn asks, for the config's slot.
     pub(super) fn turn_ports(&self) -> super::turn_ports::TurnPorts {
         super::turn_ports::TurnPorts {
@@ -146,6 +155,7 @@ impl Ports {
             PortId::ScheduleControl => self.schedule_control.is_some(),
             PortId::PromptExpansion => self.prompt_expansion.is_some(),
             PortId::CommandCatalog => !self.command_catalogs.is_empty(),
+            PortId::ProfileHost => self.profile_host.is_some(),
         }
     }
 }
@@ -252,6 +262,18 @@ impl PortsMut<'_> {
     ) -> Result<(), InstallError> {
         self.claim_single(PortId::PromptExpansion)?;
         self.ports.prompt_expansion = Some(provider);
+        Ok(())
+    }
+
+    /// Provides what the profiles of a runtime answer.
+    ///
+    /// # Errors
+    ///
+    /// `DuplicatePort`, naming both extensions, when another extension
+    /// already provides it.
+    pub fn profile_host(&mut self, provider: Arc<dyn ProfileHost>) -> Result<(), InstallError> {
+        self.claim_single(PortId::ProfileHost)?;
+        self.ports.profile_host = Some(provider);
         Ok(())
     }
 

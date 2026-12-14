@@ -11,7 +11,7 @@ impl Plugins {
     pub(crate) const ID: ExtensionId = ExtensionId::new("plugins");
 }
 
-fn can_update_plugins(_: &LocalAgentHandle) -> bool {
+fn can_update_plugins(_: &AgentRuntime) -> bool {
     cfg!(feature = "plugin-loaders")
 }
 

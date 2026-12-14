@@ -29,7 +29,7 @@ struct DashboardAssets;
 struct DashboardAssets;
 
 pub struct AgentServer {
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     storage: Arc<dyn StorageBackend>,
     profiles: Option<ProfileRuntimeHandle>,
 }
@@ -42,10 +42,7 @@ pub enum ServerMode {
 }
 
 impl AgentServer {
-    pub fn new(
-        agent: Arc<crate::agent::LocalAgentHandle>,
-        storage: Arc<dyn StorageBackend>,
-    ) -> Self {
+    pub fn new(agent: Arc<crate::agent::AgentRuntime>, storage: Arc<dyn StorageBackend>) -> Self {
         Self {
             agent,
             storage,
@@ -53,13 +50,25 @@ impl AgentServer {
         }
     }
 
-    pub fn with_profiles(mut self, profiles: ProfileRuntimeHandle) -> Self {
+    /// Like [`with_profiles`](Self::with_profiles) for the concrete manager:
+    /// the profile runtimes built from now on join the mesh of the root, if it
+    /// has one. A profile host handed over as a trait object cannot be told
+    /// about a mesh (the host has no such method), so a caller with a mesh
+    /// hands the manager over here.
+    pub fn with_profile_manager(
+        self,
+        manager: Arc<
+            crate::profiles::ProfileRuntimeManager<Arc<dyn crate::profiles::ProfileCatalog>>,
+        >,
+    ) -> Self {
         #[cfg(feature = "remote")]
         if let Some(mesh) = self.agent.mesh() {
-            profiles.set_mesh_handle(Arc::new(crate::agent::remote::peer_routing::MeshMembers(
-                mesh,
-            )));
+            manager.set_mesh_handle(mesh);
         }
+        self.with_profiles(manager)
+    }
+
+    pub fn with_profiles(mut self, profiles: ProfileRuntimeHandle) -> Self {
         self.agent.set_profiles(profiles.clone());
         self.profiles = Some(profiles);
         self
@@ -755,7 +764,7 @@ mod dashboard_tests {
 #[cfg(all(test, feature = "remote"))]
 mod tests {
     use super::*;
-    use crate::api::{AgentInfra, ProfileRuntimeHandle};
+    use crate::api::AgentInfra;
     use crate::profiles::{LocalProfileCatalog, ProfileRuntimeManager};
     use crate::session::sqlite_storage::SqliteStorage;
     use crate::test_utils::empty_plugin_registry;
@@ -804,7 +813,7 @@ system = "inline"
             .include_embedded_default(false)
             .local_dir(dir.path())
             .build();
-        let profiles: ProfileRuntimeHandle = Arc::new(ProfileRuntimeManager::with_infra_boxed(
+        let profiles = Arc::new(ProfileRuntimeManager::with_infra_boxed(
             Arc::new(catalog),
             "alpha",
             AgentInfra {
@@ -815,7 +824,7 @@ system = "inline"
             },
         ));
 
-        let server = root.server().with_profiles(profiles);
+        let server = root.server().with_profile_manager(profiles);
         let profiles = server.profiles().expect("profiles attached");
         let runtime = profiles
             .runtime_for_profile("alpha")

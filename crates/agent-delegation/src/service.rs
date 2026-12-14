@@ -12,12 +12,12 @@ use super::roster::AgentRoster;
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use querymt::plugin::host::PluginRegistry;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config::AgentConfig;
 use querymt_agent_runtime::config::DelegationSettings;
 use querymt_agent_runtime::extension::{
-    AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, RoutingTable,
-    WeakAgentRuntime,
+    After, AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, PortId,
+    RoutingTable, WeakAgentRuntime,
 };
 use querymt_agent_runtime::session::store::SessionStore;
 use std::path::PathBuf;
@@ -129,12 +129,18 @@ impl Extension for DelegationExtension {
         ExtensionId::new("delegation")
     }
 
+    /// Delegation reaches peers through the endpoint resolver, so the mesh
+    /// starts before it and stops after it.
+    fn after(&self) -> Vec<After> {
+        vec![After::Port(PortId::EndpointResolver)]
+    }
+
     fn install(self: Arc<Self>, _builder: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         Ok(())
     }
 
     async fn start(&self, runtime: &WeakAgentRuntime) -> Result<(), ExtensionError> {
-        let handle: Arc<LocalAgentHandle> = runtime
+        let handle: Arc<AgentRuntime> = runtime
             .upgrade()
             .ok_or_else(|| ExtensionError::new("the runtime is gone"))?;
         let params = &self.params;
@@ -207,7 +213,7 @@ pub trait DelegationHandle {
     fn delegation_orchestrator(&self) -> Option<Arc<DelegationOrchestrator>>;
 }
 
-impl DelegationHandle for LocalAgentHandle {
+impl DelegationHandle for AgentRuntime {
     fn delegation_orchestrator(&self) -> Option<Arc<DelegationOrchestrator>> {
         self.runtime_state().get::<ServiceSlot>()?.orchestrator()
     }

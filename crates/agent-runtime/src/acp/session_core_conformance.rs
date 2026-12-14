@@ -113,7 +113,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
         .await
         .expect("the agent observes the live tail");
     }
-    let agent = crate::agent::LocalAgentHandle::from_config(fixture.config.clone());
+    let agent = crate::agent::AgentRuntime::from_config(fixture.config.clone());
     let view_store = fixture.storage.view_store().expect("a view store");
     let windowed = load_session_snapshot_windowed(
         &agent,

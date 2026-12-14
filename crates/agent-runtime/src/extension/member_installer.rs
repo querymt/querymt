@@ -1,6 +1,6 @@
 use super::env::ExtensionFactory;
 use super::error::InstallError;
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::config::MemberBuildSpec;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ pub trait MemberInstaller: Send + Sync {
 }
 
 /// A step done to a member once it is built.
-type AfterBuild = Box<dyn FnOnce(&Arc<LocalAgentHandle>) + Send>;
+type AfterBuild = Box<dyn FnOnce(&Arc<AgentRuntime>) + Send>;
 
 /// What a [`MemberBuilder`] collected.
 pub(crate) struct MemberParts {
@@ -77,7 +77,7 @@ impl MemberBuilder {
     }
 
     /// Runs `step` on the member once it is built.
-    pub fn after_build(&mut self, step: impl FnOnce(&Arc<LocalAgentHandle>) + Send + 'static) {
+    pub fn after_build(&mut self, step: impl FnOnce(&Arc<AgentRuntime>) + Send + 'static) {
         self.after_build.push(Box::new(step));
     }
 

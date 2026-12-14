@@ -16,11 +16,11 @@
 use super::*;
 use crate::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, HostedSession, InstallError,
-    InstalledExtensions, Method, RawParams, RawReply, RuntimeState, SessionHost,
+    InstalledExtensions, Method, NoForward, RawParams, RawReply, RuntimeState, SessionHost,
 };
 
 /// The state of the extensions that own some: the extension values, shared
-/// with the handle (see `LocalAgentHandle::feature_state`).
+/// with the handle (see `AgentRuntime::feature_state`).
 pub(crate) struct FeatureState {
     pub(crate) auth: Arc<super::ext_auth::Auth>,
     pub(crate) models: Arc<super::ext_models::Models>,
@@ -42,15 +42,27 @@ impl FeatureState {
             state: Arc::default(),
         }
     }
-
-    /// The runtime shut down: its extensions release what they hold.
-    pub(crate) fn runtime_shutdown(&self, handle: &LocalAgentHandle) {
-        self.state.run_shutdown(handle);
-    }
 }
 
 /// A [`Method`] type and the function that serves it.
 macro_rules! served {
+    ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident, $cx:ident| $call:expr) => {
+        pub(crate) struct $method;
+
+        impl Method for $method {
+            const NAME: &'static str = $name;
+            type Params = RawParams;
+            type Reply = RawReply;
+        }
+
+        async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
+            let $h = cx.runtime();
+            let $cx = cx;
+            #[allow(unused_variables)]
+            let $req = params.into_request($name);
+            $call.await.map(RawReply::from)
+        }
+    };
     ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident| $call:expr) => {
         pub(crate) struct $method;
 
@@ -69,39 +81,39 @@ macro_rules! served {
     };
 }
 
-pub(super) fn always(_: &LocalAgentHandle) -> bool {
+pub(super) fn always(_: &AgentRuntime) -> bool {
     true
 }
 
-pub(super) fn with_profiles(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_profiles(h: &AgentRuntime) -> bool {
     h.profiles().is_some()
 }
 
-pub(super) fn with_profiles_or_mesh(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_profiles_or_mesh(h: &AgentRuntime) -> bool {
     h.profiles().is_some() || mesh_running(h)
 }
 
 /// Whether a mesh is running: an `EndpointResolver` is present and active
 /// (design D4).
-fn mesh_running(h: &LocalAgentHandle) -> bool {
+fn mesh_running(h: &AgentRuntime) -> bool {
     h.ports()
         .endpoint_resolver()
         .is_some_and(|endpoints| endpoints.mesh_active())
 }
 
-pub(super) fn with_workspace_service(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_workspace_service(h: &AgentRuntime) -> bool {
     h.config.workspace_service().is_some()
 }
 
-pub(super) fn with_session_lifecycle(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_session_lifecycle(h: &AgentRuntime) -> bool {
     h.supports_session_lifecycle_contract()
 }
 
-pub(super) fn with_session_pins(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_session_pins(h: &AgentRuntime) -> bool {
     h.config.provider.history_store().supports_session_pins()
 }
 
-pub(super) fn with_session_naming(h: &LocalAgentHandle) -> bool {
+pub(super) fn with_session_naming(h: &AgentRuntime) -> bool {
     h.config.provider.history_store().supports_session_naming()
 }
 
@@ -167,7 +179,7 @@ served!(
     Capabilities,
     "querymt/capabilities",
     serve_capabilities,
-    |h, req| h.handle_ext_capabilities()
+    |h, req| Core::handle_ext_capabilities(h)
 );
 
 impl Extension for Core {
@@ -186,110 +198,134 @@ impl Extension for Core {
 
 extension_value!(Sessions, "sessions");
 
+/// The delivery barrier of the transport's prompt wait
+/// (`Sessions::session_delivery_barrier`), for the tests of `querymt-agent`
+/// that pin it; `test-support` only.
+///
+/// # Errors
+///
+/// Fails when the live owner of `session_id` cannot publish its marker.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn session_delivery_barrier(
+    runtime_of: &AgentRuntime,
+    session_id: &str,
+    runtime: crate::agent::messages::SessionRuntimeStatus,
+) -> Result<crate::agent::messages::SessionDeliveryObservation, Error> {
+    Sessions::session_delivery_barrier(runtime_of, session_id, runtime).await
+}
+
 served!(
     Sessions,
     SessionSteer,
     "querymt/session/steer",
     serve_session_steer,
-    |h, req| h.handle_ext_session_submit_input(req, crate::agent::messages::InputDelivery::Steer)
+    |h, req| Sessions::handle_ext_session_submit_input(
+        h,
+        req,
+        crate::agent::messages::InputDelivery::Steer
+    )
 );
 served!(
     Sessions,
     SessionQueue,
     "querymt/session/queue",
     serve_session_queue,
-    |h, req| h.handle_ext_session_submit_input(req, crate::agent::messages::InputDelivery::Queue)
+    |h, req| Sessions::handle_ext_session_submit_input(
+        h,
+        req,
+        crate::agent::messages::InputDelivery::Queue
+    )
 );
 served!(
     Sessions,
     SessionDiscardQueuedInput,
     "querymt/session/discardQueuedInput",
     serve_session_discard_queued_input,
-    |h, req| h.handle_ext_session_discard_queued_input(req)
+    |h, req| Sessions::handle_ext_session_discard_queued_input(h, req)
 );
 served!(
     Sessions,
     SessionRuntimeState,
     "querymt/session/runtimeState",
     serve_session_runtime_state,
-    |h, req| h.handle_ext_session_runtime_state(req)
+    |h, req| Sessions::handle_ext_session_runtime_state(h, req)
 );
 served!(
     Sessions,
     SessionTools,
     "querymt/session/tools",
     serve_session_tools,
-    |h, req| h.handle_ext_session_tools(req)
+    |h, req| Sessions::handle_ext_session_tools(h, req)
 );
 served!(
     Sessions,
     SessionHistory,
     "querymt/session/history",
     serve_session_history,
-    |h, req| h.handle_ext_session_history(req)
+    |h, req| Sessions::handle_ext_session_history(h, req)
 );
 served!(
     Sessions,
     SessionLookup,
     querymt_agent_protocol_types::session::reference::LOOKUP_METHOD,
     serve_session_lookup,
-    |h, req| h.handle_ext_session_lookup(req)
+    |h, req| Sessions::handle_ext_session_lookup(h, req)
 );
 served!(
     Sessions,
     SessionToolContent,
     "querymt/session/toolContent",
     serve_session_tool_content,
-    |h, req| h.handle_ext_session_tool_content(req)
+    |h, req| Sessions::handle_ext_session_tool_content(h, req)
 );
 served!(
     Sessions,
     SessionUndo,
     "querymt/session/undo",
     serve_session_undo,
-    |h, req| h.handle_ext_session_undo(req)
+    |h, req| Sessions::handle_ext_session_undo(h, req)
 );
 served!(
     Sessions,
     SessionRedo,
     "querymt/session/redo",
     serve_session_redo,
-    |h, req| h.handle_ext_session_redo(req)
+    |h, req| Sessions::handle_ext_session_redo(h, req)
 );
 served!(
     Sessions,
     SessionUndoStack,
     "querymt/session/undoStack",
     serve_session_undo_stack,
-    |h, req| h.handle_ext_session_undo_stack(req)
+    |h, req| Sessions::handle_ext_session_undo_stack(h, req)
 );
 served!(
     Sessions,
     SessionGetLifecycle,
     "querymt/session/getLifecycle",
     serve_session_get_lifecycle,
-    |h, req| h.handle_ext_session_get_lifecycle(req)
+    |h, req| Sessions::handle_ext_session_get_lifecycle(h, req)
 );
 served!(
     Sessions,
     SessionSetLifecycle,
     "querymt/session/setLifecycle",
     serve_session_set_lifecycle,
-    |h, req| h.handle_ext_session_set_lifecycle(req)
+    |h, req| Sessions::handle_ext_session_set_lifecycle(h, req)
 );
 served!(
     Sessions,
     SessionSetPinned,
     "querymt/session/setPinned",
     serve_session_set_pinned,
-    |h, req| h.handle_ext_session_set_pinned(req)
+    |h, req| Sessions::handle_ext_session_set_pinned(h, req)
 );
 served!(
     Sessions,
     SessionSetTitle,
     "querymt/session/setTitle",
     serve_session_set_title,
-    |h, req| h.handle_ext_session_set_title(req)
+    |h, req| Sessions::handle_ext_session_set_title(h, req)
 );
 
 impl Extension for Sessions {
@@ -368,7 +404,7 @@ impl Extension for Sessions {
 /// stored session from cold for a turn that does not act for the owner
 /// (task 7.6, design D6). It does not state owner rules: a workspace
 /// service does not refuse a restricted prompt turn.
-pub(crate) struct Worktree {
+pub struct Worktree {
     managed: bool,
     /// What a member of this runtime gets of it (task 7.8): the shared
     /// workspace service. Only a runtime with a roster derives members.
@@ -397,70 +433,70 @@ served!(
     WorktreeCreate,
     "querymt/worktree/create",
     serve_worktree_create,
-    |h, req| h.handle_ext_worktree_create(req)
+    |h, req| Worktree::handle_ext_worktree_create(h, req)
 );
 served!(
     Worktree,
     WorktreeHandoff,
     "querymt/worktree/handoff",
     serve_worktree_handoff,
-    |h, req| h.handle_ext_worktree_handoff(req)
+    |h, req| Worktree::handle_ext_worktree_handoff(h, req)
 );
 served!(
     Worktree,
     WorktreeList,
     "querymt/worktree/list",
     serve_worktree_list,
-    |h, req| h.handle_ext_worktree_list()
+    |h, req| Worktree::handle_ext_worktree_list(h)
 );
 served!(
     Worktree,
     WorktreeStatus,
     "querymt/worktree/status",
     serve_worktree_status,
-    |h, req| h.handle_ext_worktree_status(req)
+    |h, req| Worktree::handle_ext_worktree_status(h, req)
 );
 served!(
     Worktree,
     WorktreeResult,
     "querymt/worktree/result",
     serve_worktree_result,
-    |h, req| h.handle_ext_worktree_result(req)
+    |h, req| Worktree::handle_ext_worktree_result(h, req)
 );
 served!(
     Worktree,
     WorktreePublish,
     "querymt/worktree/publish",
     serve_worktree_publish,
-    |h, req| h.handle_ext_worktree_publish(req)
+    |h, req| Worktree::handle_ext_worktree_publish(h, req)
 );
 served!(
     Worktree,
     WorktreeMerge,
     "querymt/worktree/merge",
     serve_worktree_merge,
-    |h, req| h.handle_ext_worktree_merge(req)
+    |h, req| Worktree::handle_ext_worktree_merge(h, req)
 );
 served!(
     Worktree,
     WorktreeRemove,
     "querymt/worktree/remove",
     serve_worktree_remove,
-    |h, req| h.handle_ext_worktree_remove(req)
+    |h, req| Worktree::handle_ext_worktree_remove(h, req)
 );
 served!(
     Worktree,
     WorktreeRecover,
     "querymt/worktree/recover",
     serve_worktree_recover,
-    |h, req| h.handle_ext_worktree_recover(req)
+    |h, req| Worktree::handle_ext_worktree_recover(h, req)
 );
 served!(
     Worktree,
     WorktreeArchive,
     "querymt/worktree/archive",
     serve_worktree_archive,
-    |h, req| h.handle_ext_worktree_archive(req)
+    |h, req| Worktree::handle_ext_worktree_archive(h, req)
 );
 
 impl Extension for Worktree {
@@ -517,35 +553,43 @@ served!(
     ProfilesList,
     "querymt/profiles",
     serve_profiles,
-    |h, req| h.handle_ext_profiles(req)
+    |h, req| Profiles::handle_ext_profiles(h, req)
 );
 served!(
     Profiles,
     ProfileAgents,
     "querymt/profile/agents",
     serve_profile_agents,
-    |h, req| h.handle_ext_profile_agents(req)
+    |h, req| Profiles::handle_ext_profile_agents(h, req)
 );
 served!(
     Profiles,
     ProfileSetActive,
     "querymt/profile/setActive",
     serve_profile_set_active,
-    |h, req| h.handle_ext_set_active_profile(req)
+    |h, req| Profiles::handle_ext_set_active_profile(h, req)
 );
 served!(
     Profiles,
     SetDelegateModel,
     "querymt/session/setDelegateModel",
     serve_set_delegate_model,
-    |h, req| h.handle_ext_set_delegate_model(req)
+    |h, req, cx| Profiles::handle_ext_set_delegate_model(
+        h,
+        req,
+        cx.extras().get::<NoForward>().is_some()
+    )
 );
 served!(
     Profiles,
     DelegateModels,
     "querymt/session/delegateModels",
     serve_delegate_models,
-    |h, req| h.handle_ext_delegate_models(req)
+    |h, req, cx| Profiles::handle_ext_delegate_models(
+        h,
+        req,
+        cx.extras().get::<NoForward>().is_some()
+    )
 );
 
 impl Extension for Profiles {
@@ -561,7 +605,7 @@ impl Extension for Profiles {
         b.method::<ProfileSetActive, _, _>(&self, serve_profile_set_active)
             .when(with_profiles);
         // The two delegate-model handlers read the profile host of the
-        // connection's runtime (`owner_delegate_models(self.profiles(), …)`),
+        // connection's runtime (`Profiles::owner_delegate_models(runtime.profiles(), …)`),
         // which a profile's own runtime does not have.
         b.method::<SetDelegateModel, _, _>(&self, serve_set_delegate_model)
             .when(with_profiles_or_mesh)
@@ -573,6 +617,7 @@ impl Extension for Profiles {
         let _ = b.notification_when::<DelegateModelsChanged>(with_profiles_or_mesh);
         b.report(|parts, rt| parts.features.profiles = rt.profiles().is_some());
         b.ports().session_host(self.session_host.clone());
+        b.ports().profile_host(self.session_host.clone())?;
         Ok(())
     }
 }
@@ -581,7 +626,7 @@ impl Extension for Profiles {
 
 /// Resolves a session through the profile host: the runtime of the profile
 /// the session is bound to, or one of its delegates
-/// (`LocalAgentHandle::bound_session_handle`).
+/// (`AgentRuntime::bound_session_handle`).
 pub(crate) struct ProfileSessionHost {
     profiles: ProfileRuntimeSlot,
     history: Arc<crate::agent::agent_config::AgentConfig>,
@@ -630,7 +675,7 @@ impl SessionHost for ProfileSessionHost {
         // Observe only: an unbuilt runtime holds no live actor.
         for runtime in profiles.materialized_runtimes().await {
             let handle = runtime.handle();
-            let agent_id = |h: &LocalAgentHandle| h.config.provider.agent_id.clone();
+            let agent_id = |h: &AgentRuntime| h.config.provider.agent_id.clone();
             let delegates = handle.local_members();
             for candidate in std::iter::once(handle.clone()).chain(delegates) {
                 if candidate.registry.lock().await.get(session_id).is_some() {
@@ -684,9 +729,83 @@ impl SessionHost for ProfileSessionHost {
             profiles.forget_session_binding(session_id).await;
         }
     }
+
+    async fn session_binding(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::profile_host::SessionProfileBinding> {
+        self.host()?.session_binding(session_id).await
+    }
 }
 
-impl LocalAgentHandle {
+#[async_trait::async_trait]
+impl crate::extension::ProfileHost for ProfileSessionHost {
+    fn configured(&self) -> bool {
+        self.profiles.load().is_some()
+    }
+
+    async fn list_profiles(&self) -> anyhow::Result<Vec<crate::profile_host::ProfileMetadata>> {
+        match self.host() {
+            Some(profiles) => profiles.list_profiles().await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn active_profile_id(&self) -> String {
+        match self.host() {
+            Some(profiles) => profiles.active_profile_id().await,
+            None => String::new(),
+        }
+    }
+
+    async fn runtime_for_profile(
+        &self,
+        profile_id: &str,
+    ) -> anyhow::Result<Arc<crate::profile_host::ProfileRuntimeView>> {
+        self.require()?.runtime_for_profile(profile_id).await
+    }
+
+    async fn set_session_binding(
+        &self,
+        session_id: &str,
+        binding: crate::profile_host::SessionProfileBinding,
+    ) -> anyhow::Result<()> {
+        self.require()?
+            .set_session_binding(session_id, binding)
+            .await
+    }
+
+    async fn materialized_runtimes(&self) -> Vec<Arc<crate::profile_host::ProfileRuntimeView>> {
+        match self.host() {
+            Some(profiles) => profiles.materialized_runtimes().await,
+            None => Vec::new(),
+        }
+    }
+
+    async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
+        match self.host() {
+            Some(profiles) => profiles.workspace_profiles().await,
+            None => Vec::new(),
+        }
+    }
+
+    async fn owner_profiles(&self) -> Result<serde_json::Value, Error> {
+        Profiles::owner_profiles(self.host().as_ref()).await
+    }
+}
+
+impl ProfileSessionHost {
+    fn host(&self) -> Option<ProfileRuntime> {
+        self.profiles.load_full().as_ref().clone()
+    }
+
+    fn require(&self) -> anyhow::Result<ProfileRuntime> {
+        self.host()
+            .ok_or_else(|| anyhow::anyhow!("profiles are not configured"))
+    }
+}
+
+impl Core {
     /// The extensions of a runtime built from a configuration, composed in
     /// place (design D14): the methods of every feature and the `SessionHost`
     /// of the profile host. The built members' `SessionHost` and the

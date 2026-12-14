@@ -29,9 +29,9 @@ impl NodeInfoProbes {
         Self {
             mesh,
             semaphore: Arc::new(Semaphore::new(
-                LocalAgentHandle::remote_node_lookup_parallelism(),
+                AgentRuntime::remote_node_lookup_parallelism(),
             )),
-            timeout: LocalAgentHandle::remote_node_info_timeout(),
+            timeout: AgentRuntime::remote_node_info_timeout(),
             pending: futures_util::stream::FuturesUnordered::new(),
         }
     }
@@ -125,7 +125,7 @@ pub trait RemoteNodesExt {
     async fn list_remote_nodes(&self) -> Vec<crate::NodeInfo>;
 }
 
-impl RemoteNodesExt for LocalAgentHandle {
+impl RemoteNodesExt for AgentRuntime {
     async fn list_remote_nodes(&self) -> Vec<crate::NodeInfo> {
         use crate::RemoteNodeManager;
         use futures_util::StreamExt;

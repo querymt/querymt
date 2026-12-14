@@ -6,6 +6,19 @@ use querymt_agent_mesh::RemoteSessionsExt as _;
 #[cfg(feature = "remote")]
 use querymt_agent_mesh::SessionProviderMeshExt as _;
 
+/// The transport's delivery barrier for `session_id` (the production function
+/// of the prompt wait, reached under `test-support`).
+async fn delivery_barrier(
+    handle: &crate::agent::AgentRuntime,
+    session_id: &str,
+    runtime: crate::agent::messages::SessionRuntimeStatus,
+) -> Result<crate::agent::messages::SessionDeliveryObservation, crate::acp::protocol::Error> {
+    querymt_agent_runtime::agent::handle::ext_methods::session_delivery_barrier(
+        handle, session_id, runtime,
+    )
+    .await
+}
+
 #[tokio::test]
 async fn status_consistency_idle_actor_does_not_mask_external_lease() {
     let f = RealStorageHandleFixture::new().await;
@@ -47,7 +60,7 @@ async fn status_consistency_idle_actor_does_not_mask_external_lease() {
     );
     let response = f
         .handle
-        .handle_ext_session_runtime_state(ExtRequest::new(
+        .ext_method(ExtRequest::new(
             "querymt/session/runtimeState",
             Arc::from(
                 serde_json::value::to_raw_value(&serde_json::json!({"session_id": sid})).unwrap(),
@@ -81,7 +94,7 @@ async fn status_consistency_idle_actor_does_not_mask_external_lease() {
     .await
     .unwrap();
     assert_eq!(snapshot.runtime_status, state);
-    let sdk_session = crate::api::AgentSession::new(Arc::new(f.handle), sid);
+    let sdk_session = crate::api::AgentSession::new(f.handle, sid);
     assert_eq!(sdk_session.runtime_state().await.unwrap(), state);
     drop(lease);
 }
@@ -484,7 +497,7 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
         .expect("attach remote session");
 
     SendAgent::set_session_model(
-        &fixture.handle,
+        &*fixture.handle,
         crate::acp::protocol::SetSessionModelRequest::new(
             SessionId::from(session.public_id.clone()),
             crate::acp::protocol::ModelId::from("mock/local-only".to_string()),
@@ -989,7 +1002,7 @@ async fn deleting_a_profile_bound_session_discards_its_todo_list() {
         .await
         .unwrap();
     let owner = runtime.session_handle(None).unwrap();
-    let owner = owner.as_any().downcast_ref::<LocalAgentHandle>().unwrap();
+    let owner = owner.local().unwrap();
     assert!(!Arc::ptr_eq(
         &owner.config.todo_store,
         &f.handle.config.todo_store
@@ -1047,7 +1060,7 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
         f.handle.set_profiles(profiles.clone());
         let runtime = profiles.runtime_for_profile(profile_id).await.unwrap();
         let owner = runtime.session_handle(agent_id).unwrap();
-        let owner = owner.as_any().downcast_ref::<LocalAgentHandle>().unwrap();
+        let owner = owner.local().unwrap();
         let created = owner
             .new_session(NewSessionRequest::new(std::path::PathBuf::new()))
             .await
@@ -1083,7 +1096,7 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
             "direct bound-owner observation must use its own registered actor"
         );
         let own_response = owner
-            .handle_ext_session_runtime_state(ExtRequest::new(
+            .ext_method(ExtRequest::new(
                 "querymt/session/runtimeState",
                 Arc::from(
                     serde_json::value::to_raw_value(&serde_json::json!({"session_id": session_id}))
@@ -1144,7 +1157,7 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
             .await
             .unwrap();
         let resumed = SendAgent::resume_session(
-            &f.handle,
+            &*f.handle,
             crate::acp::protocol::ResumeSessionRequest::new(
                 session_id.clone(),
                 std::path::PathBuf::new(),
@@ -1217,14 +1230,14 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
                         std::path::PathBuf::new(),
                     )),
                     SendAgent::resume_session(
-                        &f.handle,
+                        &*f.handle,
                         crate::acp::protocol::ResumeSessionRequest::new(
                             session_id.clone(),
                             std::path::PathBuf::new(),
                         ),
                     ),
                     SendAgent::resume_session(
-                        &f.handle,
+                        &*f.handle,
                         crate::acp::protocol::ResumeSessionRequest::new(
                             session_id.clone(),
                             std::path::PathBuf::new(),
@@ -1299,7 +1312,7 @@ async fn register_profile_bound_delegate_session(
     runtime: &Arc<crate::profile_host::ProfileRuntimeView>,
     session_id: &str,
 ) -> (
-    Arc<LocalAgentHandle>,
+    Arc<AgentRuntime>,
     std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
 ) {
     let delegate_handle = runtime.delegate("coder").expect("coder delegate");
@@ -1384,8 +1397,7 @@ async fn test_clear_session_bridge_finds_profile_route_after_binding_is_forgotte
     let delegate_handle = runtime
         .delegate("coder")
         .expect("coder delegate")
-        .as_any()
-        .downcast_ref::<LocalAgentHandle>()
+        .local()
         .expect("local delegate")
         .config
         .clone();
@@ -1421,10 +1433,7 @@ async fn test_close_profile_bound_delegate_session_stops_delegate_actor() {
     .await
     .expect("close delegate session");
 
-    let delegate_handle = delegate_handle
-        .as_any()
-        .downcast_ref::<LocalAgentHandle>()
-        .expect("local delegate");
+    let delegate_handle = delegate_handle.local().expect("local delegate");
     assert!(
         delegate_handle
             .registry
@@ -1461,10 +1470,7 @@ async fn test_delete_profile_bound_delegate_session_releases_runtime() {
     .await
     .expect("delete delegate session");
 
-    let delegate_handle = delegate_handle
-        .as_any()
-        .downcast_ref::<LocalAgentHandle>()
-        .expect("local delegate");
+    let delegate_handle = delegate_handle.local().expect("local delegate");
     assert!(
         delegate_handle
             .registry
@@ -1589,14 +1595,13 @@ async fn loaded_profile_session_replays_through_the_top_level_handle() {
     .await
     .expect("profile-bound session replays after load");
 
-    let marker = f
-        .handle
-        .session_delivery_barrier(
-            &session_id,
-            crate::agent::messages::SessionRuntimeStatus::unavailable("stale snapshot"),
-        )
-        .await
-        .expect("profile-owned actor publishes the barrier");
+    let marker = delivery_barrier(
+        &f.handle,
+        &session_id,
+        crate::agent::messages::SessionRuntimeStatus::unavailable("stale snapshot"),
+    )
+    .await
+    .expect("profile-owned actor publishes the barrier");
     assert_eq!(
         marker.runtime.phase,
         crate::agent::messages::SessionRuntimePhase::Idle
@@ -1648,9 +1653,7 @@ async fn barrier_and_replay_do_not_materialize_an_unloaded_profile_runtime() {
     f.handle.set_profiles(profiles.clone());
 
     let idle = crate::agent::messages::SessionRuntimeStatus::Idle;
-    let marker = f
-        .handle
-        .session_delivery_barrier(&session_id, idle.clone())
+    let marker = delivery_barrier(&f.handle, &session_id, idle.clone())
         .await
         .unwrap();
     assert_eq!(marker.runtime, idle);

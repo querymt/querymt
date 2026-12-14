@@ -41,7 +41,7 @@ pub use crate::runner::{
 };
 
 // Core agent types
-pub use crate::agent::{LocalAgentHandle, SnapshotPolicy, ToolPolicy};
+pub use crate::agent::{AgentRuntime, SnapshotPolicy, ToolPolicy};
 
 // Events
 pub use crate::events::{AgentEvent, AgentEventKind};

@@ -1,8 +1,12 @@
+use super::ext_methods::Profiles;
 use super::utils::{ext_json_response, format_prefixed_error_chain};
 use super::*;
 
-impl LocalAgentHandle {
-    pub(super) async fn handle_ext_profiles(&self, req: ExtRequest) -> Result<ExtResponse, Error> {
+impl Profiles {
+    pub(super) async fn handle_ext_profiles(
+        runtime: &AgentRuntime,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
         #[derive(serde::Deserialize, Default)]
         struct Request {
             #[serde(alias = "nodeId")]
@@ -11,18 +15,18 @@ impl LocalAgentHandle {
         let parsed: Option<Request> = serde_json::from_str(req.params.get())
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;
         if let Some(node_id) = parsed.and_then(|request| request.node_id) {
-            return match self.ports().endpoint_resolver() {
+            return match runtime.ports().endpoint_resolver() {
                 Some(endpoints) => {
-                    ext_json_response(&endpoints.remote_profiles(self, &node_id).await?)
+                    ext_json_response(&endpoints.remote_profiles(runtime, &node_id).await?)
                 }
                 None => Err(Error::method_not_found()),
             };
         }
-        ext_json_response(&self.profiles_response().await?)
+        ext_json_response(&Self::profiles_response(runtime).await?)
     }
 
     pub(super) async fn handle_ext_set_active_profile(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         #[derive(serde::Deserialize)]
@@ -44,7 +48,7 @@ impl LocalAgentHandle {
             })));
         }
 
-        let profiles = self.profiles().ok_or_else(|| {
+        let profiles = runtime.profiles().ok_or_else(|| {
             Error::invalid_params().data(serde_json::json!({
                 "message": "profiles are not configured",
             }))
@@ -62,11 +66,11 @@ impl LocalAgentHandle {
                 }))
             })?;
 
-        ext_json_response(&self.profiles_response().await?)
+        ext_json_response(&Self::profiles_response(runtime).await?)
     }
 
     pub(super) async fn handle_ext_profile_agents(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         #[derive(serde::Deserialize)]
@@ -87,7 +91,7 @@ impl LocalAgentHandle {
             })));
         }
 
-        let profiles = self.profiles().ok_or_else(|| {
+        let profiles = runtime.profiles().ok_or_else(|| {
             Error::invalid_params().data(serde_json::json!({
                 "message": "profiles are not configured",
             }))
@@ -128,23 +132,27 @@ impl LocalAgentHandle {
 
     /// Read current assignments without loading a session actor or applying client preferences.
     pub(super) async fn handle_ext_delegate_models(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
+        peer: bool,
     ) -> Result<ExtResponse, Error> {
         use crate::control::delegate_models::DelegateModelsRequest;
 
         let parsed: DelegateModelsRequest = serde_json::from_str(req.params.get())
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;
-        if let Some(endpoints) = self.ports().endpoint_resolver()
-            && let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await?
+        // A peer's request (`NoForward`) is answered from this runtime's
+        // own binding and store and is never passed on.
+        if !peer
+            && let Some(endpoints) = runtime.ports().endpoint_resolver()
+            && let Some(node_id) = Self::delegate_session_owner(runtime, &parsed.session_id).await?
         {
             return ext_json_response(
                 &endpoints
-                    .remote_delegate_models(self, &node_id, parsed)
+                    .remote_delegate_models(runtime, &node_id, parsed)
                     .await?,
             );
         }
-        ext_json_response(&Self::owner_delegate_models(self.profiles().as_ref(), parsed).await?)
+        ext_json_response(&Self::owner_delegate_models(runtime.profiles().as_ref(), parsed).await?)
     }
 
     pub async fn owner_delegate_models(
@@ -273,7 +281,7 @@ impl LocalAgentHandle {
         })
     }
 
-    fn roster_has(handle: &LocalAgentHandle, agent_id: &str) -> bool {
+    fn roster_has(handle: &AgentRuntime, agent_id: &str) -> bool {
         handle
             .member_infos()
             .iter()
@@ -281,14 +289,15 @@ impl LocalAgentHandle {
     }
 
     // This is profile configuration, not a resolved Mesh route or historical execution identity.
-    fn configured_delegate_model_id(handle: &LocalAgentHandle, agent_id: &str) -> Option<String> {
+    fn configured_delegate_model_id(handle: &AgentRuntime, agent_id: &str) -> Option<String> {
         // Reads the configuration; listing a member never builds it.
         handle.configured_member_model_id(agent_id)
     }
 
     pub(super) async fn handle_ext_set_delegate_model(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
+        peer: bool,
     ) -> Result<ExtResponse, Error> {
         use crate::control::delegate_models::SetDelegateModelRequest;
 
@@ -298,18 +307,23 @@ impl LocalAgentHandle {
                     "message": format!("invalid setDelegateModel params: {e}"),
                 }))
             })?;
-        if let Some(endpoints) = self.ports().endpoint_resolver()
-            && let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await?
+        if !peer
+            && let Some(endpoints) = runtime.ports().endpoint_resolver()
+            && let Some(node_id) = Self::delegate_session_owner(runtime, &parsed.session_id).await?
         {
             return ext_json_response(
                 &endpoints
-                    .remote_set_delegate_model(self, &node_id, parsed)
+                    .remote_set_delegate_model(runtime, &node_id, parsed)
                     .await?,
             );
         }
         ext_json_response(
-            &Self::owner_set_delegate_model(self.profiles().as_ref(), self.mesh_node_id(), parsed)
-                .await?,
+            &Self::owner_set_delegate_model(
+                runtime.profiles().as_ref(),
+                Self::mesh_node_id(runtime),
+                parsed,
+            )
+            .await?,
         )
     }
 
@@ -538,8 +552,11 @@ impl LocalAgentHandle {
         })
     }
 
-    async fn delegate_session_owner(&self, session_id: &str) -> Result<Option<String>, Error> {
-        let store = self.config.provider.history_store();
+    async fn delegate_session_owner(
+        runtime: &AgentRuntime,
+        session_id: &str,
+    ) -> Result<Option<String>, Error> {
+        let store = runtime.config.provider.history_store();
         match crate::session::location::resolve_session_location(store.as_ref(), session_id.trim())
             .await
             .map_err(Error::into_internal_error)?
@@ -554,14 +571,15 @@ impl LocalAgentHandle {
         }
     }
 
-    fn mesh_node_id(&self) -> Option<String> {
-        self.ports()
+    fn mesh_node_id(runtime: &AgentRuntime) -> Option<String> {
+        runtime
+            .ports()
             .endpoint_resolver()
             .and_then(|endpoints| endpoints.local_node_id())
     }
 
-    async fn profiles_response(&self) -> Result<serde_json::Value, Error> {
-        Self::owner_profiles(self.profiles().as_ref()).await
+    async fn profiles_response(runtime: &AgentRuntime) -> Result<serde_json::Value, Error> {
+        Self::owner_profiles(runtime.profiles().as_ref()).await
     }
 
     pub async fn owner_profiles(

@@ -7,7 +7,7 @@
 //! permissions) are Unix only; the ones on the HTTP fixture run everywhere.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
-use super::LocalAgentHandle;
+use super::AgentRuntime;
 use crate::acp::protocol::{
     CloseSessionRequest, ContentBlock, EnvVariable, Error, HttpHeader, LoadSessionRequest,
     McpServer, McpServerHttp, McpServerStdio, NewSessionRequest, PromptRequest,
@@ -372,7 +372,7 @@ impl HttpFixture {
 // ── Rig ─────────────────────────────────────────────────────────────────
 
 pub struct Rig {
-    pub handle: Arc<LocalAgentHandle>,
+    pub handle: Arc<AgentRuntime>,
     pub config: Arc<AgentConfig>,
     provider: Provider,
     dir: tempfile::TempDir,
@@ -389,7 +389,7 @@ impl Rig {
     /// configuration (a composition with extensions).
     pub async fn new_with_handle(
         agent_servers: &[McpServer],
-        make: impl FnOnce(Arc<AgentConfig>) -> LocalAgentHandle,
+        make: impl FnOnce(Arc<AgentConfig>) -> AgentRuntime,
     ) -> Self {
         Self::build_with(agent_servers, |builder| builder, make).await
     }
@@ -399,13 +399,13 @@ impl Rig {
         agent_servers: &[McpServer],
         customize: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
     ) -> Self {
-        Self::build_with(agent_servers, customize, LocalAgentHandle::from_config).await
+        Self::build_with(agent_servers, customize, AgentRuntime::from_config).await
     }
 
     async fn build_with(
         agent_servers: &[McpServer],
         customize: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
-        make: impl FnOnce(Arc<AgentConfig>) -> LocalAgentHandle,
+        make: impl FnOnce(Arc<AgentConfig>) -> AgentRuntime,
     ) -> Self {
         let provider = Provider::default();
         let plugins = tempfile::tempdir().unwrap();
@@ -869,7 +869,7 @@ async fn no_hook_runs_for_a_server_change() {
             b.handler::<SessionStartRequest>(on_start);
             b.handler::<SessionEndRequest>(on_end);
         });
-        LocalAgentHandle::from_config_with(config, vec![hooks])
+        AgentRuntime::from_config_with(config, vec![hooks])
     };
     let rig = Rig::build_with(&[], |builder| builder, install).await;
     let session = rig.new_session(vec![]).await;
@@ -1345,7 +1345,7 @@ async fn reload_after_the_session_was_unloaded() {
 
 /// `querymt/session/tools` through the handle's extension entry point.
 pub async fn tools_request(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session: &str,
 ) -> Result<crate::control::tool_inventory::ToolInventoryResponse, Error> {
     let params = serde_json::json!({ "sessionId": session });
@@ -1460,8 +1460,6 @@ mod access {
         async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
             Vec::new()
         }
-        fn set_mesh_handle(&self, _: std::sync::Arc<dyn crate::extension::MeshAttach>) {}
-        async fn set_mesh(&self, _: std::sync::Arc<dyn crate::extension::MeshAttach>) {}
         async fn forget_session_binding(&self, _: &str) -> Option<SessionProfileBinding> {
             None
         }

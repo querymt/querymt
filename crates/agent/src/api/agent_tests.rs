@@ -1717,7 +1717,7 @@ async fn second_profile_has_its_own_scheduler_extension_and_shuts_down_alone() -
     let (alpha, beta) = (alpha.agent().handle(), beta.agent().handle());
     assert!(!Arc::ptr_eq(&alpha, &beta));
 
-    let control = |handle: &Arc<crate::agent::LocalAgentHandle>| {
+    let control = |handle: &Arc<crate::agent::AgentRuntime>| {
         handle
             .ports()
             .schedule_control()
@@ -3720,7 +3720,7 @@ struct AgentShape {
     has_snapshot_backend: bool,
 }
 
-fn agent_shape(handle: &crate::agent::LocalAgentHandle) -> AgentShape {
+fn agent_shape(handle: &crate::agent::AgentRuntime) -> AgentShape {
     let mut tools = handle.tool_registry().names();
     tools.sort();
     AgentShape {
@@ -3897,7 +3897,7 @@ async fn quorum_profiles_keep_their_runtime_shape() -> Result<()> {
                     .await?
             };
             let name = format!("{name} ({form})");
-            let local = |h: &Arc<crate::agent::LocalAgentHandle>| agent_shape(h);
+            let local = |h: &Arc<crate::agent::AgentRuntime>| agent_shape(h);
 
             assert_eq!(
                 agent_shape(&agent.handle()),
@@ -5004,7 +5004,7 @@ async fn parent_clock_keeps_three_shell_delegations_terminal_on_wire() {
 /// A pre-built local member for `AgentBuilder::preregistered`.
 fn local_member(
     info: crate::delegation::AgentInfo,
-    handle: Arc<crate::agent::LocalAgentHandle>,
+    handle: Arc<crate::agent::AgentRuntime>,
 ) -> crate::delegation::roster::Member {
     crate::delegation::roster::Member::built(
         info,
@@ -5030,11 +5030,11 @@ fn roster_ids(agent: &Agent) -> Vec<String> {
 
 mod lowering {
     use super::*;
-    use crate::agent::LocalAgentHandle;
+    use crate::agent::AgentRuntime;
     use crate::agent::core::{AgentMode, ToolPolicy};
     use crate::config::{McpServerConfig, QuorumConfig, ToolSpec};
 
-    fn local(handle: Arc<LocalAgentHandle>) -> Arc<LocalAgentHandle> {
+    fn local(handle: Arc<AgentRuntime>) -> Arc<AgentRuntime> {
         handle
     }
 
@@ -6592,7 +6592,7 @@ identity_file = "{identity}"
 /// agent has none (the extension is installed only when something is
 /// configured).
 fn slash_registry_of(
-    handle: &crate::agent::LocalAgentHandle,
+    handle: &crate::agent::AgentRuntime,
 ) -> Arc<arc_swap::ArcSwap<crate::slash_commands::SlashCommandRegistry>> {
     handle
         .runtime_state()
@@ -6607,7 +6607,7 @@ fn slash_registry_of(
 
 /// The skill catalog the skills extension holds, if the agent has one.
 fn skill_catalog_of(
-    handle: &crate::agent::LocalAgentHandle,
+    handle: &crate::agent::AgentRuntime,
 ) -> Option<Arc<crate::skills::SkillCatalog>> {
     handle
         .runtime_state()

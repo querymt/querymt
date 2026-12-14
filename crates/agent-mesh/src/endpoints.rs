@@ -26,7 +26,7 @@ use querymt_agent_core::protocol::{
     ForkSessionRequest, ForkSessionResponse, ResumeSessionResponse,
 };
 use querymt_agent_protocol_types::session::listing::{SessionGroup, SessionSummary};
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
 use querymt_agent_runtime::error::AgentError;
 use querymt_agent_runtime::extension::{
@@ -82,7 +82,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn installed(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
     ) -> Option<InstalledEndpoint> {
         let registry = runtime.registry.lock().await;
@@ -99,7 +99,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn connect_for_operation(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         node_id: &str,
     ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
@@ -122,7 +122,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn replace_failed(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         attachment_id: u64,
         node_id: Option<&str>,
@@ -143,7 +143,7 @@ impl EndpointResolver for MeshEndpoints {
     /// Attempt to re-attach a remote session through the shared coordinator.
     async fn reattach_from_bookmark(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         bookmark: &RemoteSessionBookmark,
     ) -> Result<Arc<dyn SessionEndpoint>, AgentError> {
         // A delegated remote session belongs to its parent's delegation; it is
@@ -169,7 +169,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn load_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: RemoteSessionBookmark,
         window: Option<LoadWindow>,
@@ -181,7 +181,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn create_remote_schedule(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: NewRemoteSchedule,
     ) -> Result<String, agent_client_protocol::Error> {
@@ -204,7 +204,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_schedules(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         session_id: Option<String>,
     ) -> Result<Vec<Schedule>, agent_client_protocol::Error> {
@@ -217,7 +217,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn apply_remote_schedule(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         schedule_public_id: String,
         action: ScheduleAction,
@@ -249,7 +249,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn list_remote_acp(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         query: AcpRemoteQuery,
         local: BoxFuture<'static, Result<AcpSessionListPage, AcpSessionListError>>,
     ) -> Result<AcpSessionListPage, AcpSessionListError> {
@@ -258,7 +258,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_lifecycles(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         summaries: &[SessionSummary],
     ) -> HashMap<String, Option<SessionLifecycle>> {
         session_listing::remote_lifecycles(runtime, summaries).await
@@ -266,20 +266,20 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn merge_remote_bookmarks(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_store: &Arc<dyn SessionStore>,
         groups: &mut Vec<SessionGroup>,
     ) {
         session_listing::merge_remote_bookmarks(runtime, session_store, groups).await;
     }
 
-    async fn merge_remote_live(&self, runtime: &LocalAgentHandle, groups: &mut Vec<SessionGroup>) {
+    async fn merge_remote_live(&self, runtime: &AgentRuntime, groups: &mut Vec<SessionGroup>) {
         session_listing::merge_remote_live(runtime, groups).await;
     }
 
     async fn remote_lifecycle(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         session_id: &str,
     ) -> Result<SessionLifecycle, SessionError> {
@@ -295,7 +295,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn patch_remote_lifecycle(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         session_id: &str,
         patch: SessionLifecyclePatch,
@@ -312,7 +312,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn fork_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: ForkSessionRequest,
     ) -> Result<ForkSessionResponse, agent_client_protocol::Error> {
@@ -321,7 +321,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn resume_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: RemoteSessionBookmark,
     ) -> Result<ResumeSessionResponse, agent_client_protocol::Error> {
@@ -332,7 +332,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn stop_remote_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
         let bookmark = runtime
@@ -370,7 +370,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn lock_for_delete(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
     ) -> Box<dyn DeleteHold> {
         Box::new(MeshDeleteHold {
@@ -382,7 +382,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn open_delegation_session(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         member: &RemoteMember,
         cwd: Option<String>,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), agent_client_protocol::Error> {
@@ -391,7 +391,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn set_member_session_lifecycle(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         member: &RemoteMember,
         session_id: &str,
         patch: SessionLifecyclePatch,
@@ -403,7 +403,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_profiles(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
     ) -> Result<serde_json::Value, agent_client_protocol::Error> {
         runtime.remote_profiles(node_id).await
@@ -411,7 +411,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_delegate_models(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
     ) -> Result<
@@ -423,7 +423,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_set_delegate_model(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         node_id: &str,
         request: querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<
@@ -435,7 +435,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_reference_glance(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         id: &str,
         owner_node_id: &str,
     ) -> Result<
@@ -447,7 +447,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn read_remote_history_page(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: &RemoteSessionBookmark,
         source: &querymt_agent_runtime::agent::handle::ext_session_history::HistorySource,
@@ -468,7 +468,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn ensure_remote_history_complete(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         bookmark: &RemoteSessionBookmark,
     ) -> Result<(), agent_client_protocol::Error> {
@@ -479,7 +479,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_prompt_records(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         events: &[querymt_agent_core::events::AgentEvent],
         deadline: tokio::time::Instant,
@@ -492,7 +492,7 @@ impl EndpointResolver for MeshEndpoints {
 
     async fn remote_session_events(
         &self,
-        runtime: &LocalAgentHandle,
+        runtime: &AgentRuntime,
         session_id: &str,
         session_ref: &Arc<dyn SessionEndpoint>,
     ) -> Result<Option<Vec<querymt_agent_core::events::AgentEvent>>, AgentError> {

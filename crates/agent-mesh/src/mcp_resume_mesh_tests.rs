@@ -37,8 +37,8 @@ async fn attached_remote_session() -> (Rig, Rig, String) {
             Some(mesh.clone()),
             owner.handle.ports().schedule_control().cloned(),
         )
-        .with_profiles_slot(owner.handle.profiles.clone())
         .with_session_hosts(owner.handle.ports().session_hosts())
+        .with_profile_host(owner.handle.ports().profile_host().cloned())
         .with_node_name("owner".to_string()),
     );
     crate::test_helpers::fixtures::route_node_manager(mesh, &manager);

@@ -1,6 +1,6 @@
 use super::*;
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     pub(super) async fn handle_initialize(
         &self,
         req: InitializeRequest,
@@ -70,7 +70,7 @@ impl LocalAgentHandle {
     /// the default baseline is this runtime's, else the active profile's,
     /// else the first enabling profile's.
     async fn workspace_capability(&self) -> Option<serde_json::Value> {
-        let Some(profiles) = self.profiles() else {
+        let Some(profiles) = self.profile_host() else {
             return self
                 .config
                 .workspace_service()
@@ -202,24 +202,21 @@ impl LocalAgentHandle {
         self.adopt_unbound_session_binding(&session_id).await?;
         let (session_ref, skipped) =
             if let Some((owner, binding)) = self.bound_session_handle(&session_id).await? {
-                let owner = owner
-                    .as_any()
-                    .downcast_ref::<LocalAgentHandle>()
-                    .ok_or_else(|| {
-                        Error::internal_error().data(serde_json::json!({
-                            "message": "bound session runtime is not local",
-                            "sessionId": session_id,
-                            "profileId": binding.profile_id,
-                            "agentId": binding.agent_id,
-                        }))
-                    })?;
+                let owner = owner.local().ok_or_else(|| {
+                    Error::internal_error().data(serde_json::json!({
+                        "message": "bound session runtime is not local",
+                        "sessionId": session_id,
+                        "profileId": binding.profile_id,
+                        "agentId": binding.agent_id,
+                    }))
+                })?;
                 let bridge = self.bridge.lock().ok().and_then(|guard| guard.clone());
                 if let Some(bridge) = bridge {
                     owner.set_bridge(bridge).await;
                 }
                 owner.resume_session_in_runtime(req).await?
             } else {
-                if self.profiles().is_some() {
+                if self.profile_host().is_some() {
                     return Err(Error::invalid_params().data(serde_json::json!({
                         "message": "Session has no profile binding",
                         "sessionId": session_id,
@@ -475,8 +472,8 @@ impl LocalAgentHandle {
         }
         self.discard_session_todos(session_id).await;
         self.clear_delegate_model_overrides(session_id).await;
-        if let Some(profiles) = self.profiles() {
-            profiles.forget_session_binding(session_id).await;
+        for host in self.ports().session_hosts() {
+            host.forget(session_id).await;
         }
         if removed.is_err() {
             return removed.map(|_| ());
@@ -513,10 +510,10 @@ impl LocalAgentHandle {
             overrides.clear_parent(session_id).await;
         }
 
-        let Some(profiles) = self.profiles() else {
+        let Some(profiles) = self.profile_host() else {
             return;
         };
-        if let Some(binding) = profiles.session_binding(session_id).await
+        if let Some(binding) = self.session_binding(session_id).await
             && let Ok(runtime) = profiles.runtime_for_profile(&binding.profile_id).await
             && let Some(overrides) = runtime.handle().delegate_model_overrides()
         {

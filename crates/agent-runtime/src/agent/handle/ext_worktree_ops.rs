@@ -11,6 +11,7 @@
 //! creation (`_meta.querymt.sessionWorkspace`), so the new session receives
 //! its own workspace and the current session is never moved.
 
+use super::ext_methods::Worktree;
 use super::utils::ext_json_response;
 use super::*;
 use crate::acp::delivery::with_event_tip;
@@ -371,7 +372,7 @@ pub(super) fn native_worktree_command(
 /// without a source, the runtime `session/new` would pick). The new session
 /// is bound to that runtime's profile before it can run.
 struct WorktreeSpawner<'a> {
-    connection: &'a LocalAgentHandle,
+    connection: &'a AgentRuntime,
     host: SessionHost<'a>,
 }
 
@@ -463,7 +464,7 @@ impl HandoffRecoveryGuard {
 
 /// Session-layer steps shared by handoff, archive and removal.
 #[async_trait::async_trait]
-impl OwnerHost for LocalAgentHandle {
+impl OwnerHost for AgentRuntime {
     async fn is_local(&self, session_id: &str) -> Result<bool, WorktreeOpError> {
         if self.is_remote_session(session_id).await {
             return Ok(false);
@@ -551,21 +552,19 @@ impl OwnerHost for LocalAgentHandle {
 
 /// Session-layer steps of an ownership handoff (see [`HandoffHost`]).
 #[async_trait::async_trait]
-impl HandoffHost for LocalAgentHandle {
+impl HandoffHost for AgentRuntime {
     async fn summarize(&self, previous: &str) -> Result<HandoffSummary, WorktreeOpError> {
-        self.op_host(previous)
-            .await?
-            .handle()
-            .summarize_in_runtime(previous)
+        Worktree::summarize_in_runtime(Worktree::op_host(self, previous).await?.handle(), previous)
             .await
     }
 
     async fn seed_summary(&self, successor: &str, summary: &str) -> Result<(), WorktreeOpError> {
-        self.op_host(successor)
-            .await?
-            .handle()
-            .seed_summary_in_runtime(successor, summary)
-            .await
+        Worktree::seed_summary_in_runtime(
+            Worktree::op_host(self, successor).await?.handle(),
+            successor,
+            summary,
+        )
+        .await
     }
 
     /// The successor is created by the runtime hosting the previous owner (so
@@ -578,18 +577,17 @@ impl HandoffHost for LocalAgentHandle {
         record: &crate::worktree::WorkspaceRecord,
         name: Option<String>,
     ) -> Result<String, WorktreeOpError> {
-        let host = self.op_host(previous).await?;
+        let host = Worktree::op_host(self, previous).await?;
         let runtime = host.handle();
-        let successor = runtime
-            .create_pending_successor_in_runtime(previous, record, name)
-            .await?;
+        let successor =
+            Worktree::create_pending_successor_in_runtime(runtime, previous, record, name).await?;
         if let Some(binding) = host.binding()
             && let Some(profiles) = self.profiles()
             && let Err(err) = profiles
                 .set_session_binding(&successor, binding.clone())
                 .await
         {
-            runtime.discard_successor_in_runtime(&successor).await;
+            Worktree::discard_successor_in_runtime(runtime, &successor).await;
             return Err(WorktreeOpError::SessionStart(format!(
                 "failed to bind handoff successor to the owner's profile: {err}"
             )));
@@ -598,11 +596,11 @@ impl HandoffHost for LocalAgentHandle {
     }
 
     async fn publish_successor(&self, successor: &str) -> Result<(), WorktreeOpError> {
-        self.op_host(successor)
-            .await?
-            .handle()
-            .publish_successor_in_runtime(successor)
-            .await
+        Worktree::publish_successor_in_runtime(
+            Worktree::op_host(self, successor).await?.handle(),
+            successor,
+        )
+        .await
     }
 
     async fn announce_handoff(
@@ -625,8 +623,8 @@ impl HandoffHost for LocalAgentHandle {
 
     async fn discard_successor(&self, successor: &str) {
         match self.session_host(successor).await {
-            Ok(host) => host.handle().discard_successor_in_runtime(successor).await,
-            Err(_) => self.discard_successor_in_runtime(successor).await,
+            Ok(host) => Worktree::discard_successor_in_runtime(host.handle(), successor).await,
+            Err(_) => Worktree::discard_successor_in_runtime(self, successor).await,
         }
     }
 }
@@ -651,10 +649,14 @@ fn current_compaction_summary(
     })
 }
 
-impl LocalAgentHandle {
+impl Worktree {
     /// [`Self::session_host`] with the error as a typed operation error.
-    async fn op_host(&self, session_id: &str) -> Result<SessionHost<'_>, WorktreeOpError> {
-        self.session_host(session_id)
+    async fn op_host<'a>(
+        runtime: &'a AgentRuntime,
+        session_id: &str,
+    ) -> Result<SessionHost<'a>, WorktreeOpError> {
+        runtime
+            .session_host(session_id)
             .await
             .map_err(|err| WorktreeOpError::from_acp(&err))
     }
@@ -669,7 +671,7 @@ impl LocalAgentHandle {
     /// and tool records follow it), that summary is returned as it is: no
     /// hook runs and no request is sent.
     async fn summarize_in_runtime(
-        &self,
+        runtime: &AgentRuntime,
         previous: &str,
     ) -> Result<HandoffSummary, WorktreeOpError> {
         use crate::agent::execution::{
@@ -684,8 +686,8 @@ impl LocalAgentHandle {
         };
         // The owner's actor is already unloaded, so `session/cancel` finds no
         // actor to stop: it reaches this step through the registration.
-        let cancel = self.admin_cancels.begin(previous);
-        let handle = self
+        let cancel = runtime.admin_cancels.begin(previous);
+        let handle = runtime
             .config
             .provider
             .with_session(previous)
@@ -709,7 +711,7 @@ impl LocalAgentHandle {
         }
         // The task the previous owner was working on, from its stored state:
         // its actor is unloaded, so there is no live run to read it from.
-        let active_task = self
+        let active_task = runtime
             .config
             .provider
             .history_store()
@@ -718,7 +720,7 @@ impl LocalAgentHandle {
             .map_err(|err| failed(err.to_string()))?;
         // The handoff summary is a paid request outside any prompt: charge it
         // to a maintenance cycle of the previous session.
-        let accounting = self
+        let accounting = runtime
             .config
             .event_sink
             .session_accounting(previous)
@@ -730,7 +732,7 @@ impl LocalAgentHandle {
         let turn_id = uuid::Uuid::now_v7().to_string();
         // The owner's actor is unloaded, so the mode it ran in is not live
         // state; hooks are told the agent's current default.
-        let default_mode = self
+        let default_mode = runtime
             .config
             .default_mode
             .lock()
@@ -744,7 +746,7 @@ impl LocalAgentHandle {
         // exclusively, so the cancel reaches this step too, and the request
         // itself (between retries, for a reply, between stream chunks).
         let outcome = summarize_history(
-            &self.config,
+            &runtime.config,
             SummaryContext {
                 session: &handle,
                 session_id: previous,
@@ -769,7 +771,11 @@ impl LocalAgentHandle {
         // failure leaks them; a successful announcement reopens the stream.
         // The local holders must go first or the stream is not released.
         drop(cycle);
-        self.config.event_sink.retire_session_stream(previous).await;
+        runtime
+            .config
+            .event_sink
+            .retire_session_stream(previous)
+            .await;
         // The step stays cancellable until here: deregister it, then honour
         // any cancel it accepted, including one that arrived as the summary
         // finished or while the stream was retired. The handoff has created
@@ -797,37 +803,44 @@ impl LocalAgentHandle {
     }
 
     async fn seed_summary_in_runtime(
-        &self,
+        runtime: &AgentRuntime,
         successor: &str,
         summary: &str,
     ) -> Result<(), WorktreeOpError> {
-        self.session_materializer
+        runtime
+            .session_materializer
             .seed_handoff_summary(successor, summary)
             .await
             .map_err(|err| WorktreeOpError::rejected("summary_failed", err.to_string()))
     }
 
     async fn create_pending_successor_in_runtime(
-        &self,
+        runtime: &AgentRuntime,
         previous: &str,
         record: &crate::worktree::WorkspaceRecord,
         name: Option<String>,
     ) -> Result<String, WorktreeOpError> {
-        self.session_materializer
+        runtime
+            .session_materializer
             .create_pending_handoff_successor(previous, record, name)
             .await
             .map_err(|err| WorktreeOpError::from_acp(&err))
     }
 
-    async fn publish_successor_in_runtime(&self, successor: &str) -> Result<(), WorktreeOpError> {
-        self.session_materializer
+    async fn publish_successor_in_runtime(
+        runtime: &AgentRuntime,
+        successor: &str,
+    ) -> Result<(), WorktreeOpError> {
+        runtime
+            .session_materializer
             .publish_handoff_successor(successor)
             .await
             .map_err(|err| WorktreeOpError::from_acp(&err))
     }
 
-    async fn discard_successor_in_runtime(&self, successor: &str) {
-        self.session_materializer
+    async fn discard_successor_in_runtime(runtime: &AgentRuntime, successor: &str) {
+        runtime
+            .session_materializer
             .discard_pending_handoff_successor(successor)
             .await;
     }
@@ -838,10 +851,10 @@ impl LocalAgentHandle {
     /// the transfer commits. `None` for non-handoff recovery or when the
     /// transfer already committed.
     async fn guard_handoff_recovery(
-        &self,
+        runtime: &AgentRuntime,
         successor: &str,
     ) -> Result<Option<HandoffRecoveryGuard>, WorktreeOpError> {
-        let Some(intent) = self
+        let Some(intent) = runtime
             .config
             .provider
             .history_store()
@@ -854,9 +867,11 @@ impl LocalAgentHandle {
             return Ok(None);
         };
         let previous = intent.source_session_id;
-        let ops = self
-            .worktree_ops(Some(&WorkspaceTarget::Workspace(workspace_id.clone())))
-            .await?;
+        let ops = Self::worktree_ops(
+            runtime,
+            Some(&WorkspaceTarget::Workspace(workspace_id.clone())),
+        )
+        .await?;
         let record = ops.lookup(&workspace_id).await?;
         let owner = record.ownership.owner_session_id.as_deref();
         if owner == Some(successor) {
@@ -871,7 +886,7 @@ impl LocalAgentHandle {
             // Let the service produce its stable refusal.
             return Ok(None);
         }
-        self.quiesce_owner(&previous).await?;
+        runtime.quiesce_owner(&previous).await?;
         let lease = ops.acquire_exclusive_activity(&record).await?;
         // The owner may have changed while it was being unloaded.
         let record = ops.lookup(&workspace_id).await?;
@@ -891,12 +906,12 @@ impl LocalAgentHandle {
     /// Record the handoff announcement on the previous owner's stream when
     /// recovery completed a transfer that never announced it. Best effort.
     async fn announce_recovered_handoff(
-        &self,
+        runtime: &AgentRuntime,
         previous: &str,
         successor: &str,
         workspace_id: &str,
     ) {
-        let Some(config) = self.hosting_config(previous).await else {
+        let Some(config) = runtime.hosting_config(previous).await else {
             return;
         };
         let already = match config
@@ -921,7 +936,7 @@ impl LocalAgentHandle {
         if already {
             return;
         }
-        let seeded = self
+        let seeded = runtime
             .config
             .provider
             .history_store()
@@ -930,18 +945,9 @@ impl LocalAgentHandle {
             .map(|history| !history.is_empty())
             .unwrap_or(false);
         // Recovery finishes a command from an earlier run: no record.
-        self.announce_handoff(previous, workspace_id, successor, seeded, None)
+        runtime
+            .announce_handoff(previous, workspace_id, successor, seeded, None)
             .await;
-    }
-
-    /// Cancels the administration step running for `session_id` without a
-    /// session actor (a handoff summary), on the runtime that hosts it.
-    /// Returns whether there was one.
-    pub(super) async fn cancel_admin_operation(&self, session_id: &str) -> bool {
-        match self.session_host(session_id).await {
-            Ok(host) => host.handle().admin_cancels.cancel(session_id),
-            Err(_) => self.admin_cancels.cancel(session_id),
-        }
     }
 
     /// Operations over the workspace service that administers `target`.
@@ -960,20 +966,19 @@ impl LocalAgentHandle {
     ///
     /// [`WorktreeOpError::ServiceUnavailable`] when no service applies.
     async fn worktree_ops(
-        &self,
+        runtime: &AgentRuntime,
         target: Option<&WorkspaceTarget>,
     ) -> Result<WorktreeOps, WorktreeOpError> {
         let service = match target {
-            Some(WorkspaceTarget::Session(session_id)) => self
-                .op_host(session_id)
+            Some(WorkspaceTarget::Session(session_id)) => Self::op_host(runtime, session_id)
                 .await?
                 .handle()
                 .config
                 .workspace_service(),
             Some(WorkspaceTarget::Workspace(workspace_id)) => {
-                self.workspace_service_for(workspace_id).await?
+                Self::workspace_service_for(runtime, workspace_id).await?
             }
-            None => self.workspace_services().await.into_iter().next(),
+            None => Self::workspace_services(runtime).await.into_iter().next(),
         };
         service
             .map(WorktreeOps::new)
@@ -982,13 +987,16 @@ impl LocalAgentHandle {
 
     /// Workspace services in a stable order: this handle's, then those of
     /// the loaded profile runtimes by profile id.
-    async fn workspace_services(&self) -> Vec<Arc<crate::worktree::WorkspaceService>> {
-        let mut runtimes = match self.profiles() {
+    async fn workspace_services(
+        runtime: &AgentRuntime,
+    ) -> Vec<Arc<crate::worktree::WorkspaceService>> {
+        let mut runtimes = match runtime.profiles() {
             Some(profiles) => profiles.materialized_runtimes().await,
             None => Vec::new(),
         };
         runtimes.sort_unstable_by(|a, b| a.profile_id().cmp(b.profile_id()));
-        self.config
+        runtime
+            .config
             .workspace_service()
             .into_iter()
             .chain(
@@ -1002,10 +1010,10 @@ impl LocalAgentHandle {
     /// The service administering workspace `workspace_id` (see
     /// [`Self::worktree_ops`]).
     async fn workspace_service_for(
-        &self,
+        runtime: &AgentRuntime,
         workspace_id: &str,
     ) -> Result<Option<Arc<crate::worktree::WorkspaceService>>, WorktreeOpError> {
-        let record = match self.config.storage.workspace_repository() {
+        let record = match runtime.config.storage.workspace_repository() {
             Some(registry) => {
                 registry
                     .get_workspace(&crate::worktree::WorkspaceId::from_raw(workspace_id))
@@ -1016,12 +1024,12 @@ impl LocalAgentHandle {
         if let Some(owner) = record
             .as_ref()
             .and_then(|record| record.ownership.owner_session_id.as_deref())
-            && let Ok(host) = self.session_host(owner).await
+            && let Ok(host) = runtime.session_host(owner).await
             && let Some(service) = host.handle().config.workspace_service()
         {
             return Ok(Some(service));
         }
-        let services = self.workspace_services().await;
+        let services = Self::workspace_services(runtime).await;
         let holding_checkout = record.as_ref().and_then(|record| {
             services
                 .iter()
@@ -1032,12 +1040,12 @@ impl LocalAgentHandle {
 
     /// The runtime a new worktree session is created in: the one hosting
     /// its source session, or the one `session/new` would pick.
-    async fn worktree_creation_host(
-        &self,
+    async fn worktree_creation_host<'a>(
+        runtime: &'a AgentRuntime,
         source_session_id: Option<&str>,
-    ) -> Result<SessionHost<'_>, WorktreeOpError> {
+    ) -> Result<SessionHost<'a>, WorktreeOpError> {
         let Some(source) = source_session_id else {
-            return match self.profiles() {
+            return match runtime.profiles() {
                 Some(profiles) => {
                     let runtime = profiles
                         .active_runtime()
@@ -1048,15 +1056,16 @@ impl LocalAgentHandle {
                         binding: runtime.session_binding(),
                     })
                 }
-                None => Ok(SessionHost::Connection(self)),
+                None => Ok(SessionHost::Connection(runtime)),
             };
         };
         // Like load/resume: a session from before profiles gets a binding,
         // so its child lands where the source will run.
-        self.adopt_unbound_session_binding(source)
+        runtime
+            .adopt_unbound_session_binding(source)
             .await
             .map_err(|err| WorktreeOpError::from_acp(&err))?;
-        self.op_host(source).await
+        Self::op_host(runtime, source).await
     }
 
     /// Create a session with its own managed worktree, in the runtime that
@@ -1068,26 +1077,25 @@ impl LocalAgentHandle {
     /// Fails with a stable [`WorktreeOpError::code`] when the hosting runtime
     /// has no workspace service, the options are invalid, or isolation fails.
     pub async fn create_worktree_session(
-        &self,
+        runtime: &AgentRuntime,
         request: WorktreeCreateRequest,
     ) -> Result<crate::worktree::WorktreeCreateResponse, WorktreeOpError> {
-        let host = self
-            .worktree_creation_host(request.source_session_id.as_deref())
-            .await?;
+        let host =
+            Self::worktree_creation_host(runtime, request.source_session_id.as_deref()).await?;
         let service = host
             .handle()
             .config
             .workspace_service()
             .ok_or(WorktreeOpError::ServiceUnavailable)?;
         let spawner = WorktreeSpawner {
-            connection: self,
+            connection: runtime,
             host,
         };
         WorktreeOps::new(service).create(&spawner, request).await
     }
 
-    pub(super) async fn handle_native_worktree_prompt(
-        &self,
+    pub(super) async fn handle_native_prompt(
+        runtime: &AgentRuntime,
         req: &PromptRequest,
     ) -> Result<Option<PromptResponse>, Error> {
         let Some(invocation) = native_worktree_command(&req.prompt)? else {
@@ -1104,7 +1112,7 @@ impl LocalAgentHandle {
         // from the session store rather than the actor registry. A session
         // that is not hosted here has no local stream to answer on, so this
         // refusal is an error response, with a stable code like every other.
-        if !OwnerHost::is_local(self, &session_id)
+        if !OwnerHost::is_local(runtime, &session_id)
             .await
             .map_err(op_error_to_acp)?
         {
@@ -1114,7 +1122,7 @@ impl LocalAgentHandle {
             )));
         }
         // A previous owner has no workspace left to administer.
-        let read_only = self
+        let read_only = runtime
             .session_materializer
             .read_only_reason(&session_id)
             .await?;
@@ -1146,7 +1154,7 @@ impl LocalAgentHandle {
                         None,
                     )
                 }
-                _ => self.run_native_command(&session_id, command, &record).await,
+                _ => Self::run_native_command(runtime, &session_id, command, &record).await,
             },
         };
 
@@ -1173,7 +1181,7 @@ impl LocalAgentHandle {
         // transient message.
         let tip = match announced_tip {
             Some(tip) => tip,
-            None => match self.hosting_config(&session_id).await {
+            None => match runtime.hosting_config(&session_id).await {
                 Some(config) => {
                     let transient = AgentEventKind::WorktreeCommandOutput {
                         code: code.clone(),
@@ -1208,7 +1216,7 @@ impl LocalAgentHandle {
                     };
                     // A session without an actor has nothing else to retire
                     // its stream.
-                    if self.owned_session_ref(&session_id).await.is_none() {
+                    if runtime.owned_session_ref(&session_id).await.is_none() {
                         config.event_sink.retire_session_stream(&session_id).await;
                     }
                     tip
@@ -1228,20 +1236,19 @@ impl LocalAgentHandle {
     /// on the issuing session's own stream, which then is the reply (also on
     /// a refusal that followed an archive).
     async fn run_native_command(
-        &self,
+        runtime: &AgentRuntime,
         session_id: &str,
         command: NativeCommand,
         record: &querymt_agent_core::events::SlashCommandRecord,
     ) -> (Result<serde_json::Value, WorktreeOpError>, Option<i64>) {
         let mut tip = None;
-        let result = self
-            .run_native_command_inner(session_id, command, record, &mut tip)
-            .await;
+        let result =
+            Self::run_native_command_inner(runtime, session_id, command, record, &mut tip).await;
         (result, tip)
     }
 
     async fn run_native_command_inner(
-        &self,
+        runtime: &AgentRuntime,
         session_id: &str,
         command: NativeCommand,
         record: &querymt_agent_core::events::SlashCommandRecord,
@@ -1264,25 +1271,27 @@ impl LocalAgentHandle {
                 base_ref,
                 name,
             } => {
-                let response = self
-                    .create_worktree_session(WorktreeCreateRequest {
+                let response = Self::create_worktree_session(
+                    runtime,
+                    WorktreeCreateRequest {
                         cwd: String::new(),
                         include_local_changes: include_local_changes.then_some(true),
                         base_ref,
                         name,
                         source_session_id: Some(session_id.to_string()),
-                    })
-                    .await?;
+                    },
+                )
+                .await?;
                 return to_value(&response);
             }
             other => other,
         };
         let own = WorkspaceTarget::Session(session_id.to_string());
-        let ops = self.worktree_ops(Some(&own)).await?;
+        let ops = Self::worktree_ops(runtime, Some(&own)).await?;
         // A mutation of another workspace runs under that workspace's service.
         let ops_for = async |target: &WorkspaceTarget| match target {
             WorkspaceTarget::Session(_) => Ok(ops.clone()),
-            WorkspaceTarget::Workspace(_) => self.worktree_ops(Some(target)).await,
+            WorkspaceTarget::Workspace(_) => Self::worktree_ops(runtime, Some(target)).await,
         };
         // A read without an explicit id targets the session's own workspace.
         let own_or = async |id: Option<String>| match id {
@@ -1298,7 +1307,7 @@ impl LocalAgentHandle {
             // durable announcement on the previous owner's stream.
             NativeCommand::Handoff(options) => {
                 let (response, announced) = ops
-                    .handoff_announced(self, &own, options, Some(record))
+                    .handoff_announced(runtime, &own, options, Some(record))
                     .await?;
                 *tip = announced;
                 return to_value(&response);
@@ -1321,7 +1330,7 @@ impl LocalAgentHandle {
                 let outcome = ops_for(&target)
                     .await?
                     .merge_announced(
-                        self,
+                        runtime,
                         &target,
                         MergeOptions { commit, follow_up },
                         Some(issuer),
@@ -1337,7 +1346,7 @@ impl LocalAgentHandle {
                 let target = native_target(id, session_id);
                 let outcome = ops_for(&target)
                     .await?
-                    .remove_announced(self, &target, archive, Some(issuer))
+                    .remove_announced(runtime, &target, archive, Some(issuer))
                     .await;
                 // The archived update states the removal outcome, refused or
                 // not, so on the issuer's own stream it is the reply.
@@ -1357,7 +1366,7 @@ impl LocalAgentHandle {
                 let target = native_target(id, session_id);
                 let outcome = ops_for(&target)
                     .await?
-                    .archive_announced(self, &target, Some(issuer))
+                    .archive_announced(runtime, &target, Some(issuer))
                     .await?;
                 *tip = outcome
                     .announcement
@@ -1373,26 +1382,26 @@ impl LocalAgentHandle {
     /// managed checkout. Returns the new session identity without moving the
     /// current session's workspace.
     pub(super) async fn handle_ext_worktree_create(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeCreateRequest = parse_workspace_op_request(&req)?;
-        render(self.create_worktree_session(parsed).await)
+        render(Self::create_worktree_session(runtime, parsed).await)
     }
 
     /// `querymt/worktree/handoff`: move ownership of a ready workspace to a
     /// new session in the same checkout. The owner must be local and idle.
     pub(super) async fn handle_ext_worktree_handoff(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeHandoffRequest = parse_workspace_op_request(&req)?;
         render(
             async {
                 let target = WorkspaceTarget::from_parts(parsed.workspace_id, parsed.session_id)?;
-                self.worktree_ops(Some(&target))
+                Self::worktree_ops(runtime, Some(&target))
                     .await?
-                    .handoff(self, &target, parsed.options)
+                    .handoff(runtime, &target, parsed.options)
                     .await
             }
             .await,
@@ -1400,20 +1409,22 @@ impl LocalAgentHandle {
     }
 
     /// `querymt/worktree/list`: all managed workspaces, newest first.
-    pub(super) async fn handle_ext_worktree_list(&self) -> Result<ExtResponse, Error> {
-        render(async { self.worktree_ops(None).await?.list().await }.await)
+    pub(super) async fn handle_ext_worktree_list(
+        runtime: &AgentRuntime,
+    ) -> Result<ExtResponse, Error> {
+        render(async { Self::worktree_ops(runtime, None).await?.list().await }.await)
     }
 
     /// `querymt/worktree/status`: durable record plus live Git state.
     pub(super) async fn handle_ext_worktree_status(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeIdRequest = parse_workspace_op_request(&req)?;
         render(
             async {
                 let target = WorkspaceTarget::Workspace(parsed.workspace_id);
-                self.worktree_ops(Some(&target))
+                Self::worktree_ops(runtime, Some(&target))
                     .await?
                     .status(target.id())
                     .await
@@ -1425,14 +1436,14 @@ impl LocalAgentHandle {
     /// `querymt/worktree/result`: retained baseline-relative review of
     /// published results; absence never implies integration. Read-only.
     pub(super) async fn handle_ext_worktree_result(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeIdRequest = parse_workspace_op_request(&req)?;
         render(
             async {
                 let target = WorkspaceTarget::Workspace(parsed.workspace_id);
-                self.worktree_ops(Some(&target))
+                Self::worktree_ops(runtime, Some(&target))
                     .await?
                     .result(target.id())
                     .await
@@ -1444,7 +1455,7 @@ impl LocalAgentHandle {
     /// `querymt/worktree/publish`: explicitly publish the current working
     /// state of a workspace as an immutable, reviewable result.
     pub(super) async fn handle_ext_worktree_publish(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreePublishRequest = parse_workspace_op_request(&req)?;
@@ -1452,7 +1463,7 @@ impl LocalAgentHandle {
             async {
                 // Default to the caller's own workspace when only a session is given.
                 let target = WorkspaceTarget::from_parts(parsed.workspace_id, parsed.session_id)?;
-                self.worktree_ops(Some(&target))
+                Self::worktree_ops(runtime, Some(&target))
                     .await?
                     .publish(&target)
                     .await
@@ -1466,7 +1477,7 @@ impl LocalAgentHandle {
     /// archive?, remove?}`; `archive` and `remove` together are
     /// `invalid_options`.
     pub(super) async fn handle_ext_worktree_merge(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeMergeRequest = parse_workspace_op_request(&req)?;
@@ -1474,10 +1485,10 @@ impl LocalAgentHandle {
             async {
                 let follow_up = parsed.follow_up()?;
                 let target = WorkspaceTarget::from_parts(parsed.workspace_id, parsed.session_id)?;
-                self.worktree_ops(Some(&target))
+                Self::worktree_ops(runtime, Some(&target))
                     .await?
                     .merge(
-                        self,
+                        runtime,
                         &target,
                         MergeOptions {
                             commit: parsed.commit,
@@ -1493,16 +1504,16 @@ impl LocalAgentHandle {
     /// `querymt/worktree/remove`: conservative removal. Refuses active
     /// ownership or any content that would be lost; reports retained refs.
     pub(super) async fn handle_ext_worktree_remove(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeTargetRequest = parse_workspace_op_request(&req)?;
         render(
             async {
                 let target = WorkspaceTarget::from_parts(parsed.workspace_id, parsed.session_id)?;
-                self.worktree_ops(Some(&target))
+                Self::worktree_ops(runtime, Some(&target))
                     .await?
-                    .remove(self, &target, parsed.archive)
+                    .remove(runtime, &target, parsed.archive)
                     .await
             }
             .await,
@@ -1511,16 +1522,16 @@ impl LocalAgentHandle {
 
     /// Archive inactive execution while preserving the durable session binding.
     pub(super) async fn handle_ext_worktree_archive(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeTargetRequest = parse_workspace_op_request(&req)?;
         render(
             async {
                 let target = WorkspaceTarget::from_parts(parsed.workspace_id, parsed.session_id)?;
-                self.worktree_ops(Some(&target))
+                Self::worktree_ops(runtime, Some(&target))
                     .await?
-                    .archive(self, &target)
+                    .archive(runtime, &target)
                     .await
             }
             .await,
@@ -1531,7 +1542,7 @@ impl LocalAgentHandle {
     /// pending fork-isolation startup barrier by session id; never starts an
     /// actor.
     pub(super) async fn handle_ext_worktree_recover(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: WorktreeRecoverRequest = parse_workspace_op_request(&req)?;
@@ -1544,17 +1555,17 @@ impl LocalAgentHandle {
                 // A handoff successor may still be waiting on the previous
                 // owner: quiesce it and hold the exclusive lease around the
                 // ownership transfer, exactly like a live handoff.
-                let guard = self
-                    .guard_handoff_recovery(&session_id)
+                let guard = Self::guard_handoff_recovery(runtime, &session_id)
                     .await
                     .map_err(op_error_to_acp)?;
-                let response = self
+                let response = runtime
                     .session_materializer
                     .recover_pending_fork(&session_id)
                     .await?;
                 if let Some(guard) = guard {
                     drop(guard.lease);
-                    self.announce_recovered_handoff(
+                    Self::announce_recovered_handoff(
+                        runtime,
                         &guard.previous,
                         &session_id,
                         &guard.workspace_id,
@@ -1578,11 +1589,11 @@ impl LocalAgentHandle {
                     // Rejects "both" and "neither" with the shared diagnostics.
                     match WorkspaceTarget::from_parts(workspace_id, session_id)? {
                         target @ WorkspaceTarget::Workspace(_) => {
-                            let recovered: WorktreeRecoverResponse = self
-                                .worktree_ops(Some(&target))
-                                .await?
-                                .recover(target.id())
-                                .await?;
+                            let recovered: WorktreeRecoverResponse =
+                                Self::worktree_ops(runtime, Some(&target))
+                                    .await?
+                                    .recover(target.id())
+                                    .await?;
                             Ok(recovered)
                         }
                         WorkspaceTarget::Session(_) => unreachable!("handled above"),

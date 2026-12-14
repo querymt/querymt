@@ -1,15 +1,12 @@
 //! The state that extensions keep in the runtime they are installed in.
 
 use super::endpoint_resolver::EndpointResolver;
-use crate::agent::LocalAgentHandle;
 use parking_lot::Mutex;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-type ShutdownHook = Box<dyn FnOnce(&LocalAgentHandle) + Send>;
-
-/// One value per type, the endpoints slot and the shutdown hooks of one
+/// One value per type and the endpoints slot of one
 /// runtime. An extension that owns state its own handlers and the runtime's
 /// other code reach (the mesh keeps its attachments here) keeps it in this
 /// map, keyed by the type, instead of in a field of the runtime. Shared by the
@@ -18,7 +15,6 @@ type ShutdownHook = Box<dyn FnOnce(&LocalAgentHandle) + Send>;
 pub struct RuntimeState {
     values: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     endpoints: OnceLock<Arc<dyn EndpointResolver>>,
-    shutdown: Mutex<Vec<ShutdownHook>>,
 }
 
 impl RuntimeState {
@@ -54,18 +50,5 @@ impl RuntimeState {
     #[must_use]
     pub fn endpoints(&self) -> Option<Arc<dyn EndpointResolver>> {
         self.endpoints.get().cloned()
-    }
-
-    /// Runs `hook` when the runtime shuts down, after its members and its
-    /// delegation service stopped. Hooks run in registration order.
-    pub fn on_shutdown(&self, hook: impl FnOnce(&LocalAgentHandle) + Send + 'static) {
-        self.shutdown.lock().push(Box::new(hook));
-    }
-
-    pub(crate) fn run_shutdown(&self, handle: &LocalAgentHandle) {
-        let hooks = std::mem::take(&mut *self.shutdown.lock());
-        for hook in hooks {
-            hook(handle);
-        }
     }
 }

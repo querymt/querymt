@@ -9,7 +9,7 @@ use crate::roster::AgentRoster;
 use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
 use querymt_agent_core::delegation::roster::AgentInfo;
 use querymt_agent_runtime::acp::protocol::Error;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
 use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, Extension, ExtensionEnv, ExtensionId, HostedSession, InstallError,
@@ -25,7 +25,7 @@ pub(crate) struct RosterSlot {
 }
 
 /// The roster of the runtime `handle`, when it is a root that has one.
-pub fn roster_of(handle: &LocalAgentHandle) -> Option<Arc<AgentRoster>> {
+pub fn roster_of(handle: &AgentRuntime) -> Option<Arc<AgentRoster>> {
     handle
         .runtime_state()
         .get::<RosterSlot>()
@@ -35,7 +35,7 @@ pub fn roster_of(handle: &LocalAgentHandle) -> Option<Arc<AgentRoster>> {
 /// The delegate model overrides of the runtime `handle`, through its
 /// member-runtimes port (tests outside this crate read them here).
 #[cfg(any(test, feature = "test-support"))]
-pub fn model_overrides_of(handle: &LocalAgentHandle) -> Option<DelegateModelOverrideStore> {
+pub fn model_overrides_of(handle: &AgentRuntime) -> Option<DelegateModelOverrideStore> {
     handle.delegate_model_overrides()
 }
 
@@ -78,11 +78,11 @@ impl RosterMembers {
 }
 
 impl MemberRuntimes for RosterMembers {
-    fn built(&self) -> Vec<Arc<LocalAgentHandle>> {
+    fn built(&self) -> Vec<Arc<AgentRuntime>> {
         self.roster.snapshot().built_local().cloned().collect()
     }
 
-    fn local(&self, id: &str) -> Option<Arc<LocalAgentHandle>> {
+    fn local(&self, id: &str) -> Option<Arc<AgentRuntime>> {
         self.roster.local_member(id)
     }
 
@@ -108,7 +108,7 @@ impl MemberRuntimes for RosterMembers {
 }
 
 /// Resolves a session that lives in a built local member of this runtime
-/// (`LocalAgentHandle::member_hosting_session`).
+/// (`AgentRuntime::member_hosting_session`).
 struct MemberSessionHost {
     registry: Arc<Mutex<SessionRegistry>>,
     members: Arc<RosterMembers>,
@@ -255,7 +255,7 @@ mod tests {
         factories: impl FnOnce(
             Arc<AgentRoster>,
         ) -> Vec<querymt_agent_runtime::extension::ExtensionFactory>,
-    ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+    ) -> (Arc<AgentRuntime>, tempfile::TempDir) {
         let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
         let registry = Arc::new(registry);
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
@@ -268,11 +268,11 @@ mod tests {
             .build(),
         );
         let roster = crate::roster::test_roster_on(registry, storage);
-        let handle = LocalAgentHandle::from_config_with(config, factories(roster));
+        let handle = AgentRuntime::from_config_with(config, factories(roster));
         (Arc::new(handle), dir)
     }
 
-    /// What `LocalAgentHandle::{member_infos, configured_member_model_id,
+    /// What `AgentRuntime::{member_infos, configured_member_model_id,
     /// delegate_model_overrides}` answer for a runtime no extension provides
     /// the port for: the replies of an empty roster and an empty store. The
     /// delegate-model handlers of `ext_profiles.rs` and

@@ -1,11 +1,11 @@
 use super::*;
 
-/// SendAgent implementation for LocalAgentHandle
+/// SendAgent implementation for AgentRuntime
 ///
 /// All methods delegate to either the kameo session registry or the shared config.
 /// This replaces the `impl SendAgent for QueryMTAgent` from protocol.rs.
 #[async_trait]
-impl SendAgent for LocalAgentHandle {
+impl SendAgent for AgentRuntime {
     async fn initialize(&self, req: InitializeRequest) -> Result<InitializeResponse, Error> {
         self.handle_initialize(req).await
     }
@@ -22,7 +22,8 @@ impl SendAgent for LocalAgentHandle {
         let session_id = req.session_id.to_string();
         // Native commands gate on the read-only reason themselves: an archived
         // session may still inspect and remove its workspace.
-        if let Some(response) = self.handle_native_worktree_prompt(&req).await? {
+        let native = super::ext_methods::Worktree::handle_native_prompt(self, &req).await?;
+        if let Some(response) = native {
             return Ok(response);
         }
         self.session_materializer
@@ -41,7 +42,7 @@ impl SendAgent for LocalAgentHandle {
         let session_id = notif.session_id.to_string();
         // A step that runs without the session's actor (a handoff summary)
         // has none to cancel: stop it here. A session never has both.
-        if self.cancel_admin_operation(&session_id).await {
+        if super::ext_methods::Sessions::cancel_admin_operation(self, &session_id).await {
             return Ok(());
         }
         // The child of a running delegation is cancelled through its
@@ -149,7 +150,7 @@ impl SendAgent for LocalAgentHandle {
     }
 
     async fn ext_method(&self, req: ExtRequest) -> Result<ExtResponse, Error> {
-        self.handle_ext_method(req).await
+        super::ext_methods::Core::handle_ext_method(self, req).await
     }
 
     fn ext_method_scope(
@@ -162,7 +163,7 @@ impl SendAgent for LocalAgentHandle {
 
     #[tracing::instrument(name = "acp.ext_notification", skip_all)]
     async fn ext_notification(&self, notif: ExtNotification) -> Result<(), Error> {
-        self.handle_ext_notification(notif).await
+        super::ext_methods::Core::handle_ext_notification(notif).await
     }
 
     async fn available_slash_commands(
@@ -172,7 +173,7 @@ impl SendAgent for LocalAgentHandle {
         Some(self.slash_command_catalog(session_id).await)
     }
 
-    fn as_any(&self) -> &dyn Any {
-        self
+    fn local(&self) -> Option<&AgentRuntime> {
+        Some(self)
     }
 }

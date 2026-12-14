@@ -15,7 +15,7 @@ use querymt_agent_core::protocol::{Meta, SessionId, SessionInfo};
 use querymt_agent_protocol_types::session::listing::{
     RemoteSessionConnectionState, SessionGroup, SessionSummary,
 };
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::extension::AcpRemoteQuery;
 use querymt_agent_runtime::session::acp_listing::{
     AcpSessionListError, AcpSessionListPage, AcpSessionSource, insert_acp_lifecycle_meta,
@@ -35,7 +35,7 @@ use time::format_description::well_known::Rfc3339;
 /// Answers an ACP `session/list` request: the nodes the request names are
 /// listed here, this node's own sessions come from `local`.
 pub(crate) async fn list_remote_acp(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     query: AcpRemoteQuery,
     local: BoxFuture<'static, Result<AcpSessionListPage, AcpSessionListError>>,
 ) -> Result<AcpSessionListPage, AcpSessionListError> {
@@ -107,7 +107,7 @@ pub(crate) async fn list_remote_acp(
 
 /// The lifecycle of each remote row of `summaries`, from its owner.
 pub(crate) async fn remote_lifecycles(
-    runtime: &LocalAgentHandle,
+    runtime: &AgentRuntime,
     summaries: &[SessionSummary],
 ) -> HashMap<String, Option<SessionLifecycle>> {
     load_remote_lifecycles_for_summaries(
@@ -264,7 +264,7 @@ where
 /// Fetch one bounded owner page, keeping its raw offset even when filters
 /// remove every entry. Further peers and pages are visited by continuation.
 async fn list_acp_remote_page(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     nodes: &[String],
     cwd: Option<&str>,
     scope: SessionScope,
@@ -588,7 +588,7 @@ fn push_group_session(groups: &mut Vec<SessionGroup>, group_cwd: String, summary
 /// The sessions of other nodes the runtime knows from attachments and
 /// bookmarks, added to `groups`.
 pub(crate) async fn merge_remote_bookmarks(
-    runtime: &LocalAgentHandle,
+    runtime: &AgentRuntime,
     session_store: &Arc<dyn SessionStore>,
     groups: &mut Vec<SessionGroup>,
 ) {
@@ -713,7 +713,7 @@ pub(crate) async fn merge_remote_bookmarks(
 }
 
 async fn list_remote_sessions_for_node(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     node_id: String,
 ) -> Option<Vec<crate::RemoteSessionSnapshot>> {
     let nm_ref = agent.find_node_manager(&node_id).await.ok()?;
@@ -725,7 +725,7 @@ async fn list_remote_sessions_for_node(
 }
 
 /// The sessions the connected nodes list now, added to `groups`.
-pub(crate) async fn merge_remote_live(runtime: &LocalAgentHandle, groups: &mut Vec<SessionGroup>) {
+pub(crate) async fn merge_remote_live(runtime: &AgentRuntime, groups: &mut Vec<SessionGroup>) {
     if runtime.mesh().is_none() {
         return;
     }

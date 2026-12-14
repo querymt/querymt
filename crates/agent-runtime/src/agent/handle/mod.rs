@@ -1,4 +1,4 @@
-//! `LocalAgentHandle`: the handle of a local agent, bundling shared config, the kameo session registry, and
+//! `AgentRuntime`: the handle of a local agent, bundling shared config, the kameo session registry, and
 //! connection-level mutable state.
 
 pub(crate) mod admin_cancel;
@@ -6,7 +6,7 @@ pub(crate) mod agent_handle_impl;
 pub(crate) mod core;
 pub(crate) mod ext;
 pub(crate) mod ext_auth;
-pub(crate) mod ext_methods;
+pub mod ext_methods;
 pub(crate) mod ext_models;
 pub(crate) mod ext_plugins;
 pub(crate) mod ext_profiles;
@@ -18,7 +18,6 @@ pub(crate) mod ext_worktree_ops;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
 pub mod mcp_resume_tests;
-pub(crate) mod model_registry;
 #[doc(hidden)]
 pub mod runtime_observation;
 pub(crate) mod send_agent_config;
@@ -65,7 +64,6 @@ use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_index::WorkspaceIndexManagerActor;
 use querymt_agent_services::event_fanout::EventFanout;
-use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, broadcast};
@@ -74,7 +72,7 @@ use tokio::sync::{Mutex, broadcast};
 ///
 /// Holds shared config, the kameo session registry, and connection-level
 /// mutable state. Not an actor — just a convenient bundle.
-pub struct LocalAgentHandle {
+pub struct AgentRuntime {
     pub config: Arc<AgentConfig>,
     pub registry: Arc<Mutex<SessionRegistry>>,
 

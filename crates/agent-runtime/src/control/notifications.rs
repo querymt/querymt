@@ -259,7 +259,7 @@ pub(crate) async fn announce_model_catalog_updates(
 }
 
 pub(crate) async fn emit_session_pins_changed_notification(
-    agent: &crate::LocalAgentHandle,
+    agent: &crate::AgentRuntime,
     session_id: &str,
 ) {
     agent

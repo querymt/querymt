@@ -10,7 +10,7 @@
 //! [`SessionOptions`] is a plain local session, whether or not the workspace
 //! service is enabled.
 
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::worktree::{
     BaselineMode, ExecutionMode, HandoffOptions, MergeOptions, WorkspaceTarget,
     WorktreeCreateRequest, WorktreeCreateResponse, WorktreeHandoffResponse, WorktreeListResponse,
@@ -171,14 +171,14 @@ pub(crate) fn disclosed_workspace(
 #[derive(Clone)]
 pub struct AgentWorktrees {
     ops: WorktreeOps,
-    handle: Arc<LocalAgentHandle>,
+    handle: Arc<AgentRuntime>,
     default_cwd: Option<PathBuf>,
 }
 
 impl AgentWorktrees {
     pub(super) fn new(
         ops: WorktreeOps,
-        handle: Arc<LocalAgentHandle>,
+        handle: Arc<AgentRuntime>,
         default_cwd: Option<PathBuf>,
     ) -> Self {
         Self {
@@ -215,7 +215,11 @@ impl AgentWorktrees {
         }
         // Same path as `querymt/worktree/create`: the session is created and
         // bound in the runtime hosting its source.
-        self.handle.create_worktree_session(request).await
+        querymt_agent_runtime::agent::handle::ext_methods::Worktree::create_worktree_session(
+            &self.handle,
+            request,
+        )
+        .await
     }
 
     /// Hand ownership of a ready workspace to a new session in the same

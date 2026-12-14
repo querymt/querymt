@@ -3,7 +3,7 @@
 use super::root_fixtures::*;
 use crate::DelegationHandle as _;
 use crate::RosterHandle as _;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::config::ToolRef;
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 use std::sync::Arc;
@@ -400,13 +400,13 @@ mod roster_changes {
         mock
     }
 
-    async fn plain_root() -> (Arc<LocalAgentHandle>, tempfile::TempDir, Seen) {
+    async fn plain_root() -> (Arc<AgentRuntime>, tempfile::TempDir, Seen) {
         let seen = Seen::default();
         let (root, dir, _) = root_over(scripted(&seen, None), &[], None, vec![], false).await;
         (root, dir, seen)
     }
 
-    async fn new_session(root: &LocalAgentHandle) -> String {
+    async fn new_session(root: &AgentRuntime) -> String {
         root.new_session(NewSessionRequest::new(std::env::temp_dir()))
             .await
             .expect("session")
@@ -414,7 +414,7 @@ mod roster_changes {
             .to_string()
     }
 
-    async fn run_turn(root: &LocalAgentHandle, session: &str) {
+    async fn run_turn(root: &AgentRuntime, session: &str) {
         let request = PromptRequest::new(
             session.to_string(),
             vec![ContentBlock::Text(TextContent::new("hello"))],
@@ -445,7 +445,7 @@ mod roster_changes {
 
     /// Records a delegation request from a new root session, as the `delegate`
     /// tool does, and returns its public ID.
-    async fn request_delegation(root: &LocalAgentHandle, target: &str) -> String {
+    async fn request_delegation(root: &AgentRuntime, target: &str) -> String {
         let parent = new_session(root).await;
         let store = root.config.provider.history_store();
         let parent_row = store.get_session(&parent).await.unwrap().unwrap();
@@ -488,7 +488,7 @@ mod roster_changes {
         public_id
     }
 
-    async fn status_of(root: &LocalAgentHandle, delegation_id: &str) -> DelegationStatus {
+    async fn status_of(root: &AgentRuntime, delegation_id: &str) -> DelegationStatus {
         root.config
             .provider
             .history_store()
@@ -499,7 +499,7 @@ mod roster_changes {
             .status
     }
 
-    async fn wait_terminal(root: &LocalAgentHandle, delegation_id: &str) -> DelegationStatus {
+    async fn wait_terminal(root: &AgentRuntime, delegation_id: &str) -> DelegationStatus {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             let status = status_of(root, delegation_id).await;
@@ -956,7 +956,7 @@ mod stage_table {
         }
     }
 
-    fn same_table(handle: &LocalAgentHandle) -> bool {
+    fn same_table(handle: &AgentRuntime) -> bool {
         // The stage table and the ports a turn asks (`SessionTools`,
         // `PromptExpansion`, `CommandCatalog`) are carried the same way
         // (task 7.4, deviations.md DEV-78 item 4, DEV-80 item 1).
@@ -999,7 +999,7 @@ mod stage_table {
         // root's config (a handle on the root's own `Arc` would replace the
         // root's table: the slot belongs to the config, not the handle).
         let config = Arc::new((*root.config).clone());
-        let lazy = LocalAgentHandle::from_config_uninstalled(config);
+        let lazy = AgentRuntime::from_config_uninstalled(config);
         let _ = lazy.ports();
         assert!(same_table(&lazy));
         assert!(same_table(&root));
@@ -1012,7 +1012,7 @@ mod stage_table {
     async fn a_refused_composition_leaves_the_table_of_the_config() {
         let (root, _dir, _storage) =
             root_over_with_extensions(vec![], quiet_mock(), &[], None, vec![], false).await;
-        let handle = LocalAgentHandle::from_config_uninstalled(Arc::new((*root.config).clone()));
+        let handle = AgentRuntime::from_config_uninstalled(Arc::new((*root.config).clone()));
         let mut ping = AgentRuntimeBuilder::new();
         ping.extension(Arc::new(PingExtension)).unwrap();
         handle.install_extensions(ping.build().unwrap()).unwrap();
@@ -1044,7 +1044,7 @@ mod stage_table {
         mock.expect_tools().return_const(None).times(0..);
         let (root, _dir, _storage) =
             root_over_with_extensions(vec![], mock, &[], None, vec![], false).await;
-        let bare = LocalAgentHandle::from_config_uninstalled(Arc::new((*root.config).clone()));
+        let bare = AgentRuntime::from_config_uninstalled(Arc::new((*root.config).clone()));
         bare.install_extensions(AgentRuntimeBuilder::new().build().unwrap())
             .unwrap();
         assert!(
@@ -1226,7 +1226,7 @@ mod service_lifecycle {
         }
     }
 
-    async fn unstarted_root_with_helper() -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+    async fn unstarted_root_with_helper() -> (Arc<AgentRuntime>, tempfile::TempDir) {
         let mut mock = MockLlmProvider::new();
         mock.expect_tools().return_const(None).times(0..);
         let (root, dir, _storage) = unstarted_root_over_parts_with_stages(

@@ -16,7 +16,7 @@ mod tests {
     };
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::ToolPolicy;
-    use crate::agent::handle::LocalAgentHandle;
+    use crate::agent::handle::AgentRuntime;
     use crate::agent::session_materializer::{PreparedSessionResult, SessionMaterializer};
     use crate::agent::session_registry::SessionRegistry;
     use crate::send_agent::SendAgent;
@@ -427,7 +427,7 @@ mod tests {
         let session_id = prepared.session_id.clone();
         drop(prepared);
 
-        let handle = Arc::new(LocalAgentHandle::from_config(config));
+        let handle = Arc::new(AgentRuntime::from_config(config));
         let mut tasks = Vec::new();
         for _ in 0..5 {
             let handle = handle.clone();

@@ -3,7 +3,7 @@
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
 use crate::AgentInfo;
 use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::config::DotagentsSubAgentPlan;
 use querymt_agent_runtime::config::SkillsConfig;
 use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
@@ -53,7 +53,7 @@ async fn ctx_for(
 fn handle_of(
     f: &(MemberContext, Option<SkillsConfig>, tempfile::TempDir),
     plan: &DotagentsSubAgentPlan,
-) -> Arc<LocalAgentHandle> {
+) -> Arc<AgentRuntime> {
     let spec = MemberBuildSpec::from_protocol_plan(plan, f.1.as_ref()).expect("lowers");
     build_local_member(&spec, &f.0).expect("target is created")
 }
@@ -253,7 +253,7 @@ mod repository_knowledge {
     pub(super) async fn build(
         spec: &MemberBuildSpec,
         registry: Option<Arc<RepositoryKnowledgeRegistry>>,
-    ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+    ) -> (Arc<AgentRuntime>, tempfile::TempDir) {
         let (plugins, dir) =
             querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
@@ -284,7 +284,7 @@ mod repository_knowledge {
     const HEAD: &str =
         "[[delegates]]\nid = \"explorer\"\nprovider = \"mock\"\nmodel = \"mock-model\"\n";
 
-    fn allowed(handle: &LocalAgentHandle, name: &str) -> bool {
+    fn allowed(handle: &AgentRuntime, name: &str) -> bool {
         handle.config.tool_registry.find(name).is_some()
             && handle.config.tool_config.allows(ToolRef::builtin(name))
     }

@@ -12,7 +12,7 @@ pub(crate) use invite::admit_via_invite_on_runtime;
 
 use crate::MeshRuntimeHandle;
 use querymt_agent_runtime::{
-    agent::LocalAgentHandle,
+    agent::AgentRuntime,
     config::{LanMeshTomlConfig, MeshTomlConfig, MeshTransportConfig},
 };
 use std::sync::Arc;
@@ -29,7 +29,7 @@ pub enum MeshSpec {
 #[derive(Clone)]
 pub struct AgentMesh {
     runtime: MeshRuntimeHandle,
-    agent: Arc<LocalAgentHandle>,
+    agent: Arc<AgentRuntime>,
 }
 
 #[derive(Clone, Debug)]
@@ -92,7 +92,7 @@ impl MeshSpec {
 
 impl AgentMesh {
     #[doc(hidden)]
-    pub fn new(runtime: MeshRuntimeHandle, agent: Arc<LocalAgentHandle>) -> Self {
+    pub fn new(runtime: MeshRuntimeHandle, agent: Arc<AgentRuntime>) -> Self {
         Self { runtime, agent }
     }
 

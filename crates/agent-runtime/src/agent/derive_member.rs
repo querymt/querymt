@@ -1,6 +1,6 @@
 //! Deriving a member runtime from its parent (design D3).
 
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::SnapshotPolicy;
 use crate::config::{MemberBuildSpec, RuntimeScope};
@@ -38,7 +38,7 @@ pub fn derive_member(
     spec: &MemberBuildSpec,
     base: &MemberBase,
     installers: &[Arc<dyn MemberInstaller>],
-) -> anyhow::Result<Arc<LocalAgentHandle>> {
+) -> anyhow::Result<Arc<AgentRuntime>> {
     let tools = &spec.tools;
     let mut b = AgentConfigBuilder::new(
         base.plugin_registry.clone(),
@@ -85,7 +85,7 @@ pub fn derive_member(
     }
     let parts = member.finish();
 
-    let handle = Arc::new(LocalAgentHandle::from_config_with(
+    let handle = Arc::new(AgentRuntime::from_config_with(
         Arc::new(parts.config.build()),
         parts.extensions,
     ));

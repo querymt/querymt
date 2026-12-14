@@ -15,14 +15,14 @@ use querymt_agent::session::sqlite_storage::SqliteStorage;
 use querymt_agent_delegation::members::roster_of;
 use querymt_agent_delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_mesh::test_helpers::fixtures::get_test_mesh;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 use std::sync::Arc;
 
 /// A root composed with the mesh's extensions, as the composition root
 /// composes it: the configured member `helper` is built, the protocol member
 /// `writer` is built on first use.
-async fn root() -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+async fn root() -> (Arc<AgentRuntime>, tempfile::TempDir) {
     let (root, dir, _storage) = root_over_with_extensions(
         querymt_agent_mesh::extension::factories(),
         MockLlmProvider::new(),
@@ -35,7 +35,7 @@ async fn root() -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
     (root, dir)
 }
 
-fn member(root: &LocalAgentHandle, id: &str) -> Arc<LocalAgentHandle> {
+fn member(root: &AgentRuntime, id: &str) -> Arc<AgentRuntime> {
     roster_of(root)
         .expect("a root with delegation has a roster")
         .local_member(id)

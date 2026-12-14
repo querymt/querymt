@@ -4,14 +4,14 @@
 use std::sync::Arc;
 
 use querymt_agent_delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 
 async fn root_with_members(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_dotagents::DotagentsSubAgentPlans>,
     preregistered: Vec<querymt_agent_delegation::roster::Member>,
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     let (root, dir, _storage) =
         root_with_members_and_storage(tools, protocol_plans, preregistered).await;
     (root, dir)
@@ -22,7 +22,7 @@ async fn root_with_members_and_storage(
     protocol_plans: Option<querymt_agent_dotagents::DotagentsSubAgentPlans>,
     preregistered: Vec<querymt_agent_delegation::roster::Member>,
 ) -> (
-    Arc<LocalAgentHandle>,
+    Arc<AgentRuntime>,
     tempfile::TempDir,
     Arc<querymt_agent_runtime::session::sqlite_storage::SqliteStorage>,
 ) {
@@ -76,7 +76,7 @@ fn gpu_config(peer_id: libp2p::PeerId) -> (Vec<RemoteAgentConfig>, Vec<MeshPeerC
 async fn root_with_remote(
     remotes: &[RemoteAgentConfig],
     peers: &[MeshPeerConfig],
-) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     let members = remote_members_from_config(remotes, peers).expect("remote members");
     let (root, dir) = root_with_members(&[], None, members).await;
     root.set_mesh(get_test_mesh().await.clone());
@@ -84,7 +84,7 @@ async fn root_with_remote(
 }
 
 async fn open_session(
-    root: &LocalAgentHandle,
+    root: &AgentRuntime,
     id: &str,
 ) -> Result<
     (
@@ -198,7 +198,7 @@ async fn members_from_every_source_are_listed_together() {
 /// A delegated session on a remote member: the peer hosts the session,
 /// the root is attached to it, and a client owns the parent session only.
 struct RemoteDelegation {
-    root: Arc<LocalAgentHandle>,
+    root: Arc<AgentRuntime>,
     peer: NodeManagerFixture,
     parent: String,
     child: String,

@@ -3,7 +3,7 @@ use crate::handle::remote_nodes::RemoteNodesExt as _;
 use crate::handle::remote_sessions::RemoteSessionsExt as _;
 use crate::handle::remote_sessions::RemoteSessionsInternalExt as _;
 use agent_client_protocol::Error;
-use querymt_agent_runtime::LocalAgentHandle;
+use querymt_agent_runtime::AgentRuntime;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
@@ -179,7 +179,7 @@ fn remote_snapshot_to_info(
     }
 }
 
-pub async fn list_remote_nodes(agent: &LocalAgentHandle) -> Vec<RemoteNodeInfo> {
+pub async fn list_remote_nodes(agent: &AgentRuntime) -> Vec<RemoteNodeInfo> {
     {
         return agent
             .list_remote_nodes()
@@ -204,7 +204,7 @@ pub async fn list_remote_nodes(agent: &LocalAgentHandle) -> Vec<RemoteNodeInfo> 
 }
 
 pub async fn list_remote_sessions(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: RemoteSessionsRequest,
 ) -> Result<RemoteSessionListInfo, Error> {
     {
@@ -226,7 +226,7 @@ pub async fn list_remote_sessions(
 }
 
 pub async fn create_remote_session(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: CreateRemoteSessionRequest,
 ) -> Result<RemoteSessionAttachInfo, Error> {
     {
@@ -269,7 +269,7 @@ pub async fn create_remote_session(
 }
 
 pub async fn attach_remote_session(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: AttachRemoteSessionRequest,
 ) -> Result<RemoteSessionAttachInfo, Error> {
     {
@@ -291,7 +291,7 @@ pub async fn attach_remote_session(
 }
 
 pub async fn dismiss_remote_session(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: DismissRemoteSessionRequest,
 ) -> Result<RemoteSessionDismissInfo, Error> {
     {

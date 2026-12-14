@@ -277,8 +277,7 @@ async fn remote_delegate_child_reuses_session_listing_attach_and_bookmarked_load
     profiles.set_active_profile("alpha").await.unwrap();
     child_ref.set_mode(AgentMode::Review).await.unwrap();
     delegate
-        .as_any()
-        .downcast_ref::<LocalAgentHandle>()
+        .local()
         .unwrap()
         .config
         .event_sink
@@ -450,7 +449,7 @@ async fn remote_delegate_controls_reach_owner_and_preserve_revision_errors() {
         "B-local model persists owner-local, not A-local"
     );
     async fn get_error(
-        handle: &LocalAgentHandle,
+        handle: &AgentRuntime,
         request: serde_json::Value,
     ) -> agent_client_protocol::Error {
         handle
@@ -500,6 +499,15 @@ async fn remote_delegate_controls_reach_owner_and_preserve_revision_errors() {
     );
 }
 
+/// The runtime a node manager answers for, as the mesh extension sets it when
+/// the runtime's extensions start.
+#[cfg(feature = "remote")]
+fn owner_runtime(handle: &Arc<AgentRuntime>) -> querymt_agent_mesh::node_manager::OwnerRuntime {
+    let runtime = querymt_agent_mesh::node_manager::OwnerRuntime::default();
+    runtime.set(Arc::downgrade(handle));
+    runtime
+}
+
 #[cfg(feature = "remote")]
 async fn register_remote_node(
     mesh: &crate::agent::remote::mesh::MeshHandle,
@@ -519,8 +527,9 @@ async fn register_remote_node(
         Some(mesh.clone()),
         remote.handle.ports().schedule_control().cloned(),
     )
-    .with_profiles_slot(remote.handle.profiles.clone())
     .with_session_hosts(remote.handle.ports().session_hosts())
+    .with_profile_host(remote.handle.ports().profile_host().cloned())
+    .with_runtime(owner_runtime(&remote.handle))
     .with_node_name(node_name.to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
     crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &node_manager_ref);
@@ -833,7 +842,7 @@ async fn lifecycle_query_remote_owner_scopes_relationships_and_live_metadata() {
         .await
         .expect("bookmark owner fork");
     let sessions = crate::api::AgentSessions::new(
-        Arc::new(local.handle),
+        local.handle,
         local.storage.view_store().expect("view store"),
         local_store,
         None,
@@ -1024,7 +1033,7 @@ async fn lifecycle_location_conflicts_reject_get_patch_and_acp_hydration() {
     assert!(owner_after_patch.archived);
 
     let lifecycle_list = crate::api::AgentSessions::new(
-        Arc::new(local.handle),
+        local.handle,
         local.storage.view_store().expect("view store"),
         local_store,
         None,
@@ -1148,7 +1157,7 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
             .await
             .unwrap(),
     );
-    (remote.handle, remote.schedules) = crate::local_handle_with_schedules(Arc::new(
+    let (rebuilt, rebuilt_schedules) = crate::local_handle_with_schedules(Arc::new(
         AgentConfigBuilder::new(
             remote.handle.config.provider.plugin_registry(),
             remote.storage.clone(),
@@ -1156,6 +1165,8 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
         )
         .build(),
     ));
+    remote.handle = Arc::new(rebuilt);
+    remote.schedules = rebuilt_schedules;
     let (node_id, node_manager) = register_remote_node(mesh, &remote, "owner").await;
     let profile_dir = tempfile::tempdir().unwrap();
     write_profile(
@@ -1296,7 +1307,7 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
         installed_attachment_id(&f.handle, &created.session_id, "remote attachment").await;
 
     let resumed = SendAgent::resume_session(
-        &f.handle,
+        &*f.handle,
         crate::acp::protocol::ResumeSessionRequest::new(
             created.session_id.clone(),
             std::path::PathBuf::new(),
@@ -1447,7 +1458,7 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
             .await
             .unwrap(),
     );
-    (restarted.handle, restarted.schedules) = crate::local_handle_with_schedules(Arc::new(
+    let (rebuilt, rebuilt_schedules) = crate::local_handle_with_schedules(Arc::new(
         AgentConfigBuilder::new(
             plugins.clone(),
             restarted.storage.clone(),
@@ -1455,6 +1466,8 @@ async fn test_remote_profile_from_owner_reaches_list_attach_and_bookmarked_load(
         )
         .build(),
     ));
+    restarted.handle = Arc::new(rebuilt);
+    restarted.schedules = rebuilt_schedules;
     let restarted_profiles = Arc::new(ProfileRuntimeManager::with_infra_boxed(
         catalog,
         "beta",
@@ -2649,7 +2662,7 @@ async fn session_fork_of_a_remote_hosted_source_is_forked_by_the_owner() {
 }
 
 /// The generation of the attachment the mesh installed for `session_id`.
-async fn installed_attachment_id(handle: &LocalAgentHandle, session_id: &str, what: &str) -> u64 {
+async fn installed_attachment_id(handle: &AgentRuntime, session_id: &str, what: &str) -> u64 {
     handle
         .ports()
         .endpoint_resolver()
@@ -2658,4 +2671,368 @@ async fn installed_attachment_id(handle: &LocalAgentHandle, session_id: &str, wh
         .await
         .expect(what)
         .attachment_id
+}
+
+// ── what the owner answers a peer's delegate-model requests (task 7.9) ─────
+
+#[cfg(feature = "remote")]
+mod peer_delegate_models {
+    use super::*;
+    use crate::agent::remote::node_manager::{
+        CreateRemoteSessionWithProfile, GetRemoteDelegateModels, SetRemoteDelegateModel,
+    };
+    use crate::control::delegate_models::{
+        DelegateAssignmentsInfo, DelegateModelsRequest, OptionalNullable, RequiredNullable,
+        SetDelegateModelRequest, SetDelegateModelResponse,
+    };
+
+    type Node = kameo::actor::ActorRef<RemoteNodeManager>;
+
+    fn show(error: &agent_client_protocol::Error) -> serde_json::Value {
+        serde_json::to_value(error).expect("an ACP error serializes")
+    }
+
+    async fn read(
+        node: &Node,
+        session_id: &str,
+    ) -> Result<DelegateAssignmentsInfo, agent_client_protocol::Error> {
+        node.ask(GetRemoteDelegateModels(DelegateModelsRequest {
+            session_id: session_id.to_string(),
+        }))
+        .await
+        .map_err(|error| match error {
+            kameo::error::SendError::HandlerError(error) => error,
+            other => panic!("the node manager did not answer: {other:?}"),
+        })
+    }
+
+    async fn write(
+        node: &Node,
+        session_id: &str,
+        agent_id: &str,
+        model_id: Option<&str>,
+        node_id: Option<&str>,
+    ) -> Result<SetDelegateModelResponse, agent_client_protocol::Error> {
+        node.ask(SetRemoteDelegateModel(SetDelegateModelRequest {
+            session_id: session_id.to_string(),
+            agent_id: agent_id.to_string(),
+            model_id: RequiredNullable(model_id.map(str::to_string)),
+            node_id: node_id.map(str::to_string),
+            reasoning_effort: OptionalNullable::Missing,
+            expected_revision: None,
+        }))
+        .await
+        .map_err(|error| match error {
+            kameo::error::SendError::HandlerError(error) => error,
+            other => panic!("the node manager did not answer: {other:?}"),
+        })
+    }
+
+    /// An owner with the profiles `alpha` (active) and `cdr` (two delegates,
+    /// `coder` and `reviewer`), in a mesh, and its node manager.
+    async fn owner() -> (RealStorageHandleFixture, tempfile::TempDir, String, Node) {
+        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
+        let (fixture, dir) = owner_profiles_fixture("alpha").await;
+        let (node_id, node) = register_remote_node(mesh, &fixture, "owner").await;
+        (fixture, dir, node_id, node)
+    }
+
+    async fn session_of(node: &Node, profile_id: &str) -> String {
+        node.ask(CreateRemoteSessionWithProfile {
+            cwd: None,
+            profile_id: profile_id.to_string(),
+        })
+        .await
+        .expect("create the owner session")
+        .session_id
+    }
+
+    fn invalid(data: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({ "code": -32602, "message": "Invalid params", "data": data })
+    }
+
+    async fn bind(owner: &RealStorageHandleFixture, session_id: &str, agent_id: Option<&str>) {
+        let profiles = owner.handle.profiles().unwrap();
+        let mut binding = profiles
+            .runtime_for_profile("cdr")
+            .await
+            .unwrap()
+            .session_binding();
+        binding.agent_id = agent_id.map(str::to_string);
+        profiles
+            .set_session_binding(session_id, binding)
+            .await
+            .unwrap();
+    }
+
+    async fn bookmark(owner: &RealStorageHandleFixture, session_id: &str, node_id: &str) {
+        owner
+            .storage
+            .session_store()
+            .save_remote_session_bookmark(
+                &querymt_agent_core::session::store::RemoteSessionBookmark {
+                    session_id: session_id.to_string(),
+                    node_id: node_id.to_string(),
+                    peer_label: "elsewhere".to_string(),
+                    cwd: None,
+                    created_at: 1,
+                    title: None,
+                    fork_origin: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    /// One success each: the read answer, the write answer, and the owner's
+    /// own node id in a write (it names this node, so the model is local).
+    #[tokio::test]
+    async fn the_owner_answers_a_peers_read_and_write() {
+        let (_owner, _dir, node_id, node) = owner().await;
+        let session = session_of(&node, "cdr").await;
+
+        let info = read(&node, &session).await.expect("read");
+        assert_eq!(
+            serde_json::to_value(&info).unwrap(),
+            serde_json::json!({
+                "version": 1,
+                "reasoning_effort_supported": true,
+                "session_id": session,
+                "profile_id": "cdr",
+                "revision": 0,
+                "durable": true,
+                "editable": true,
+                "assignments": [
+                    {
+                        "agent_id": "coder", "name": "coder", "description": "Writes code",
+                        "model": null, "source": "profile_default",
+                        "configured_default_model_id": "mock/mock-model",
+                        "reasoning_effort": null
+                    },
+                    {
+                        "agent_id": "reviewer", "name": "reviewer", "description": "Reviews changes",
+                        "model": null, "source": "profile_default",
+                        "configured_default_model_id": "mock/mock-model",
+                        "reasoning_effort": null
+                    }
+                ],
+                "orphaned_overrides": []
+            })
+        );
+
+        // The owner's own node id is no remote node: the override is local.
+        let set = write(
+            &node,
+            &session,
+            "coder",
+            Some("mock/mock-model"),
+            Some(&node_id),
+        )
+        .await
+        .expect("write");
+        assert_eq!(
+            serde_json::to_value(&set).unwrap(),
+            serde_json::json!({
+                "version": 1,
+                "reasoning_effort_supported": true,
+                "session_id": session,
+                "agent_id": "coder",
+                "model": { "model_id": "mock/mock-model" },
+                "reasoning_effort": null,
+                "revision": 1,
+                "durable": true
+            })
+        );
+        let after = read(&node, &session).await.expect("read again");
+        let after = serde_json::to_value(&after).unwrap();
+        assert_eq!(after["revision"], 1);
+        assert_eq!(after["assignments"][0]["source"], "override");
+        assert_eq!(
+            after["assignments"][0]["model"],
+            serde_json::json!({ "model_id": "mock/mock-model" })
+        );
+    }
+
+    /// Each refusal of an owner that has profiles, with its exact answer.
+    #[tokio::test]
+    async fn the_owner_refuses_a_peers_requests_with_these_answers() {
+        let (owner, _dir, _node_id, node) = owner().await;
+        let session = session_of(&node, "cdr").await;
+
+        // Not bound to a profile.
+        assert_eq!(
+            show(&read(&node, "ghost").await.unwrap_err()),
+            invalid(serde_json::json!(
+                "session is not bound to an available profile"
+            ))
+        );
+        assert_eq!(
+            show(
+                &write(&node, "ghost", "coder", Some("x/y"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!({
+                "message": "session is not bound to a profile", "sessionId": "ghost"
+            }))
+        );
+        // Empty ids.
+        assert_eq!(
+            show(&read(&node, " ").await.unwrap_err()),
+            invalid(serde_json::json!("session_id must be nonempty"))
+        );
+        assert_eq!(
+            show(
+                &write(&node, " ", "coder", Some("x/y"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!({
+                "message": "session_id and agent_id must be non-empty strings"
+            }))
+        );
+        // Bound, but the owner has no such session.
+        bind(&owner, "bound-ghost", None).await;
+        assert_eq!(
+            show(&read(&node, "bound-ghost").await.unwrap_err()),
+            invalid(serde_json::json!("unknown session"))
+        );
+        assert_eq!(
+            show(
+                &write(&node, "bound-ghost", "coder", Some("x/y"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!("unknown session for bound profile"))
+        );
+        // An agent the profile does not have, a node it does not know, and a
+        // node with no model.
+        assert_eq!(
+            show(
+                &write(&node, &session, "nope", Some("x/y"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!({
+                "message": "unknown delegate agent", "sessionId": session,
+                "agentId": "nope", "profileId": "cdr"
+            }))
+        );
+        assert_eq!(
+            show(
+                &write(
+                    &node,
+                    &session,
+                    "coder",
+                    Some("mock/mock-model"),
+                    Some("other")
+                )
+                .await
+                .unwrap_err()
+            ),
+            invalid(serde_json::json!({
+                "message": "unknown model or provider node",
+                "modelId": "mock/mock-model", "nodeId": "other"
+            }))
+        );
+        assert_eq!(
+            show(
+                &write(&node, &session, "coder", None, Some("other"))
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!({
+                "message": "node_id cannot be set when model_id is null"
+            }))
+        );
+    }
+
+    /// The session of a delegate is read-only here: a read lists no agent, a
+    /// write is refused.
+    #[tokio::test]
+    async fn the_owner_answers_for_the_session_of_a_delegate() {
+        let (owner, _dir, _node_id, node) = owner().await;
+        let session = session_of(&node, "cdr").await;
+        bind(&owner, &session, Some("coder")).await;
+
+        let info = serde_json::to_value(read(&node, &session).await.expect("read")).unwrap();
+        assert_eq!(info["editable"], false);
+        assert_eq!(info["assignments"], serde_json::json!([]));
+        assert_eq!(
+            show(
+                &write(&node, &session, "coder", Some("mock/mock-model"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!(
+                "Configure delegate models on their parent session"
+            ))
+        );
+    }
+
+    /// An owner without a profile manager.
+    #[tokio::test]
+    async fn an_owner_without_profiles_refuses_with_these_answers() {
+        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
+        let owner = RealStorageHandleFixture::new().await;
+        let (_node_id, node) = register_remote_node(mesh, &owner, "plain-owner").await;
+        assert_eq!(
+            show(&read(&node, "any").await.unwrap_err()),
+            serde_json::json!({ "code": -32602, "message": "Invalid params" })
+        );
+        assert_eq!(
+            show(
+                &write(&node, "any", "coder", Some("x/y"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!({ "message": "profiles are not configured" }))
+        );
+        // Empty ids get the same answers: without profiles the ids are not
+        // read.
+        assert_eq!(
+            show(&read(&node, "").await.unwrap_err()),
+            serde_json::json!({ "code": -32602, "message": "Invalid params" })
+        );
+        assert_eq!(
+            show(&write(&node, "", "", Some("x/y"), None).await.unwrap_err()),
+            invalid(serde_json::json!({ "message": "profiles are not configured" }))
+        );
+    }
+
+    /// The owner answers a peer from its own binding and store. It does not
+    /// forward the request, and a bookmark of the session (alone, or next to
+    /// the owner's row) changes nothing: no call to the other node and no
+    /// "session location conflict".
+    #[tokio::test]
+    async fn a_bookmark_of_the_session_changes_no_answer() {
+        let (owner, _dir, _node_id, node) = owner().await;
+        let session = session_of(&node, "cdr").await;
+        let before = serde_json::to_value(read(&node, &session).await.expect("read")).unwrap();
+
+        // A bookmark and the owner's row: the location is a conflict.
+        bookmark(&owner, &session, "12D3KooWsomeoneelse").await;
+        let with_row = serde_json::to_value(read(&node, &session).await.expect("read")).unwrap();
+        assert_eq!(with_row, before);
+        let set = write(&node, &session, "coder", Some("mock/mock-model"), None)
+            .await
+            .expect("write next to a bookmark");
+        assert_eq!(set.agent_id, "coder");
+
+        // A bookmark and no row: the session is remote for this node.
+        bind(&owner, "bookmarked-only", None).await;
+        bookmark(&owner, "bookmarked-only", "12D3KooWsomeoneelse").await;
+        assert_eq!(
+            show(&read(&node, "bookmarked-only").await.unwrap_err()),
+            invalid(serde_json::json!("unknown session"))
+        );
+        assert_eq!(
+            show(
+                &write(&node, "bookmarked-only", "coder", Some("x/y"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!("unknown session for bound profile"))
+        );
+    }
 }

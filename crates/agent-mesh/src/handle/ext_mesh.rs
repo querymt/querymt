@@ -15,7 +15,7 @@ pub(crate) trait ExtMeshInternalExt {
     async fn handle_ext_mesh_revoke_invite(&self, req: ExtRequest) -> Result<ExtResponse, Error>;
 }
 
-impl ExtMeshInternalExt for LocalAgentHandle {
+impl ExtMeshInternalExt for AgentRuntime {
     async fn handle_ext_mesh_status(&self) -> Result<ExtResponse, Error> {
         ext_json_response(&crate::control::mesh::status(self).await)
     }
@@ -474,7 +474,7 @@ mod access {
         router: &querymt_remote::mesh_ingress::InboundRouter,
         store: Arc<dyn querymt_remote::peer_access::quota::QuotaStore>,
         actor: &kameo::actor::ActorRef<crate::RemoteNodeManager>,
-        handle: &LocalAgentHandle,
+        handle: &AgentRuntime,
         mesh: &querymt_remote::MeshHandle,
     ) {
         use crate::node_manager::{GetPeerSharing, PeerAccessInvalidated};
@@ -587,7 +587,7 @@ mod access {
     }
 
     async fn incoming(
-        agent: &LocalAgentHandle,
+        agent: &AgentRuntime,
         mesh: &querymt_remote::MeshHandle,
         peer: &NodeId,
     ) -> MeshPeerIncomingAccess {
@@ -597,7 +597,7 @@ mod access {
     /// The incoming report once `probe` answers whether the peer speaks the
     /// sharing protocol (`MeshHandle::sharing_protocol`).
     async fn incoming_after_probe(
-        agent: &LocalAgentHandle,
+        agent: &AgentRuntime,
         mesh: &querymt_remote::MeshHandle,
         peer: &NodeId,
         probe: impl std::future::Future<
@@ -610,7 +610,7 @@ mod access {
         use querymt_agent_runtime::error::AgentError;
         use querymt_remote::request_timeout::{SharingAskError, ask};
 
-        let timeout = LocalAgentHandle::remote_node_info_timeout();
+        let timeout = AgentRuntime::remote_node_info_timeout();
         let report = async {
             // A peer without the sharing protocol runs an incompatible build;
             // any other probe failure means it cannot be reached.
@@ -754,7 +754,7 @@ mod access {
     }
 
     pub(super) async fn dispatch(
-        agent: &LocalAgentHandle,
+        agent: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         if req.method.as_ref() == "querymt/mesh/providerAccountUsage" {
@@ -928,6 +928,7 @@ mod access {
             messaging::{SwarmRequest, SwarmResponse},
         };
         use querymt_agent_runtime::model_inventory::catalog_fixture::CatalogFixture;
+        use querymt_agent_runtime::send_agent::SendAgent as _;
         use querymt_remote::{
             LanDiscovery, LanMeshConfig, MeshRuntimeConfig,
             mesh_ingress::{InboundRouter, MeshIngress},
@@ -935,13 +936,13 @@ mod access {
         };
         use std::time::Duration;
 
-        async fn acp_access(handle: &LocalAgentHandle, peer: &NodeId) -> serde_json::Value {
+        async fn acp_access(handle: &AgentRuntime, peer: &NodeId) -> serde_json::Value {
             let params = json!({"version": 1, "peer_id": peer.to_string()});
             let request = ExtRequest::new(
                 "querymt/mesh/getPeerAccess",
                 serde_json::value::to_raw_value(&params).unwrap().into(),
             );
-            let response = handle.handle_ext_method(request).await.unwrap();
+            let response = handle.ext_method(request).await.unwrap();
             serde_json::from_str(response.0.get()).unwrap()
         }
 
@@ -1170,7 +1171,7 @@ mod access {
                 );
                 let handle = &handle;
                 async move {
-                    let response = handle.handle_ext_method(request).await.unwrap();
+                    let response = handle.ext_method(request).await.unwrap();
                     serde_json::from_str::<serde_json::Value>(response.0.get()).unwrap()
                 }
             };
@@ -1213,7 +1214,7 @@ mod access {
         /// A local agent on a runtime with an in-memory policy.
         async fn local_node(
             dir: &tempfile::TempDir,
-        ) -> (LocalAgentHandle, querymt_remote::MeshRuntimeHandle) {
+        ) -> (AgentRuntime, querymt_remote::MeshRuntimeHandle) {
             let (config, _fixture, _) = CatalogFixture::config().await;
             let handle = crate::extension::handle_with_mesh(config);
             let deadline = Duration::from_secs(5);

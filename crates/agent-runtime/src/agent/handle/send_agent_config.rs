@@ -45,7 +45,7 @@ impl TryFrom<&crate::acp::protocol::SetSessionConfigOptionRequest> for ConfigOpt
         match config_id {
             "model" => Ok(Self::Control(ControlChange::Model {
                 model_id: value.to_string(),
-                requested_node: LocalAgentHandle::requested_model_node(req.meta.as_ref())?,
+                requested_node: AgentRuntime::requested_model_node(req.meta.as_ref())?,
             })),
             "mode" => value
                 .parse::<AgentMode>()
@@ -113,7 +113,7 @@ impl ControlChange {
     }
 }
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     /// Persists a session title and emits `session_info_update` metadata only
     /// after persistence succeeds. `None` explicitly clears the title. Returns
     /// the persisted RFC 3339 last-activity timestamp.
@@ -299,7 +299,7 @@ impl LocalAgentHandle {
         session_id: &str,
         profile_id: &str,
     ) -> Result<crate::acp::protocol::SetSessionConfigOptionResponse, Error> {
-        let profiles = self.profiles().ok_or_else(|| {
+        let profiles = self.profile_host().ok_or_else(|| {
             Error::invalid_params().data(serde_json::json!({
                 "message": "profiles are not configured",
             }))
@@ -319,7 +319,7 @@ impl LocalAgentHandle {
             })));
         }
 
-        let Some(binding) = profiles.session_binding(session_id).await else {
+        let Some(binding) = self.session_binding(session_id).await else {
             return Err(Error::invalid_params().data(serde_json::json!({
                 "message": "cannot change profile for an existing unbound session",
                 "sessionId": session_id,

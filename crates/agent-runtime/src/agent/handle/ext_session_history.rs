@@ -5,6 +5,7 @@
 //! remote session the attaching agent first transfers any part of the needed
 //! range that is not local yet, so each event still crosses the mesh once.
 
+use super::ext_methods::Sessions;
 use super::utils::ext_json_response;
 use super::*;
 use crate::session::history_window::{
@@ -82,6 +83,20 @@ impl HistorySource {
             .as_ref()
             .map(|bookmark| bookmark.node_id.as_str())
     }
+
+    /// The epoch of the history this source reads (the owner's, or the
+    /// bookmarked peer's).
+    pub async fn epoch_of(&self, session_id: &str) -> Result<u64, Error> {
+        match self.node() {
+            Some(node) => self
+                .journal
+                .remote_history_epoch(session_id, node)
+                .await
+                .map(|epoch| epoch.unwrap_or(0)),
+            None => self.journal.history_epoch(session_id).await,
+        }
+        .map_err(|error| internal(session_id, error))
+    }
 }
 
 fn coded_error(code: i32, name: &str, session_id: &str, message: &str) -> Error {
@@ -126,11 +141,14 @@ fn parse_request<T: serde::de::DeserializeOwned>(req: &ExtRequest) -> Result<T, 
         .map_err(|e| Error::invalid_params().data(serde_json::json!({ "error": e.to_string() })))
 }
 
-impl LocalAgentHandle {
+impl Sessions {
     /// Where a session's journal lives: remote sessions through their
     /// bookmark, local ones through the handle that owns them.
-    async fn history_source(&self, session_id: &str) -> Result<HistorySource, Error> {
-        let bookmark = self
+    async fn history_source(
+        runtime: &AgentRuntime,
+        session_id: &str,
+    ) -> Result<HistorySource, Error> {
+        let bookmark = runtime
             .config
             .provider
             .history_store()
@@ -139,12 +157,12 @@ impl LocalAgentHandle {
             .map_err(|error| internal(session_id, error))?;
         if bookmark.is_some() {
             return Ok(HistorySource {
-                journal: self.config.event_sink.journal().clone(),
+                journal: runtime.config.event_sink.journal().clone(),
                 bookmark,
             });
         }
-        let profile_handle = self.profile_session_op_handle(session_id).await?;
-        let handle: &LocalAgentHandle = profile_handle.as_deref().unwrap_or(self);
+        let profile_handle = Sessions::profile_session_op_handle(runtime, session_id).await?;
+        let handle: &AgentRuntime = profile_handle.as_deref().unwrap_or(runtime);
         let exists = handle
             .config
             .provider
@@ -162,24 +180,8 @@ impl LocalAgentHandle {
         })
     }
 
-    pub async fn history_epoch_of(
-        &self,
-        session_id: &str,
-        source: &HistorySource,
-    ) -> Result<u64, Error> {
-        match source.node() {
-            Some(node) => source
-                .journal
-                .remote_history_epoch(session_id, node)
-                .await
-                .map(|epoch| epoch.unwrap_or(0)),
-            None => source.journal.history_epoch(session_id).await,
-        }
-        .map_err(|error| internal(session_id, error))
-    }
-
     pub(super) async fn handle_ext_session_lookup(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         use querymt_agent_core::session::location::SessionReference;
@@ -205,7 +207,7 @@ impl LocalAgentHandle {
                 ids.push(canonical);
             }
         }
-        let mut references = self
+        let mut references = runtime
             .config
             .provider
             .history_store()
@@ -242,7 +244,9 @@ impl LocalAgentHandle {
             let result = match metadata {
                 Ok(metadata) => {
                     let (last_turn, glance_status) = if request.include_last_turn {
-                        let glance = self.lookup_glance(&session_id, &metadata.location).await?;
+                        let glance =
+                            Sessions::lookup_glance(runtime, &session_id, &metadata.location)
+                                .await?;
                         match glance {
                             Some(glance) => (Some(glance.last_turn), Some(Box::new(glance.status))),
                             None => (Some(None), None),
@@ -264,7 +268,7 @@ impl LocalAgentHandle {
     }
 
     async fn lookup_glance(
-        &self,
+        runtime: &AgentRuntime,
         id: &str,
         location: &querymt_agent_protocol_types::session::reference::ReferenceLocation,
     ) -> Result<Option<querymt_agent_protocol_types::session::reference::SessionGlance>, Error>
@@ -273,17 +277,17 @@ impl LocalAgentHandle {
         match location {
             ReferenceLocation::Local => Ok(Some(
                 querymt_agent_services::session::turns::session_glance(
-                    self.config.provider.history_store().as_ref(),
-                    self.config.storage.view_store().as_deref(),
-                    &**self.config.event_sink.journal(),
+                    runtime.config.provider.history_store().as_ref(),
+                    runtime.config.storage.view_store().as_deref(),
+                    &**runtime.config.event_sink.journal(),
                     id,
                 )
                 .await,
             )),
-            ReferenceLocation::Remote { owner } => match self.ports().endpoint_resolver() {
+            ReferenceLocation::Remote { owner } => match runtime.ports().endpoint_resolver() {
                 Some(endpoints) => {
                     endpoints
-                        .remote_reference_glance(self, id, &owner.node_id)
+                        .remote_reference_glance(runtime, id, &owner.node_id)
                         .await
                 }
                 None => Ok(None),
@@ -292,7 +296,7 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_history(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SessionHistoryRequest = parse_request(&req)?;
@@ -303,19 +307,19 @@ impl LocalAgentHandle {
                 "sessionId": session_id,
             })));
         };
-        let source = self.history_source(session_id).await?;
-        let epoch = self.history_epoch_of(session_id, &source).await?;
+        let source = Sessions::history_source(runtime, session_id).await?;
+        let epoch = source.epoch_of(session_id).await?;
         if epoch != token_epoch {
             return Err(history_changed(session_id));
         }
         let window = parsed.load_window.unwrap_or_default().clamped();
 
         let (read, remote_deadline) = match source.bookmark.as_ref() {
-            Some(bookmark) if self.ports().endpoint_resolver().is_some() => {
-                let endpoints = self.ports().endpoint_resolver().expect("checked above");
+            Some(bookmark) if runtime.ports().endpoint_resolver().is_some() => {
+                let endpoints = runtime.ports().endpoint_resolver().expect("checked above");
                 endpoints
                     .read_remote_history_page(
-                        self, session_id, bookmark, &source, position, epoch, &window,
+                        runtime, session_id, bookmark, &source, position, epoch, &window,
                     )
                     .await?
             }
@@ -334,14 +338,14 @@ impl LocalAgentHandle {
             ),
         };
         // A rewrite while the range was being transferred invalidates it.
-        if self.history_epoch_of(session_id, &source).await? != token_epoch {
+        if source.epoch_of(session_id).await? != token_epoch {
             return Err(history_changed(session_id));
         }
-        let user_prompts = match (remote_deadline, self.ports().endpoint_resolver()) {
+        let user_prompts = match (remote_deadline, runtime.ports().endpoint_resolver()) {
             (Some(deadline), Some(endpoints)) if tokio::time::Instant::now() < deadline => Some(
                 endpoints
                     .remote_prompt_records(
-                        self,
+                        runtime,
                         session_id,
                         &read.events,
                         deadline
@@ -364,17 +368,18 @@ impl LocalAgentHandle {
     }
 
     pub(super) async fn handle_ext_session_tool_content(
-        &self,
+        runtime: &AgentRuntime,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SessionToolContentRequest = parse_request(&req)?;
         let session_id = parsed.session_id.as_str();
-        let source = self.history_source(session_id).await?;
-        if let (Some(bookmark), Some(endpoints)) =
-            (source.bookmark.as_ref(), self.ports().endpoint_resolver())
-        {
+        let source = Sessions::history_source(runtime, session_id).await?;
+        if let (Some(bookmark), Some(endpoints)) = (
+            source.bookmark.as_ref(),
+            runtime.ports().endpoint_resolver(),
+        ) {
             endpoints
-                .ensure_remote_history_complete(self, session_id, bookmark)
+                .ensure_remote_history_complete(runtime, session_id, bookmark)
                 .await?;
         }
         let content = find_tool_content(

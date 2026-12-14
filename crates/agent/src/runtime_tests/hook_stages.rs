@@ -688,7 +688,7 @@ fn refusing_hooks(dir: &Path) -> querymt_agent_runtime::extension::ExtensionFact
 /// The prompt of a new session of `handle` is refused with the hook's reason
 /// and the model is not asked.
 async fn assert_prompt_is_blocked(
-    handle: &crate::agent::LocalAgentHandle,
+    handle: &crate::agent::AgentRuntime,
     dir: &Path,
     requests: &Requests,
 ) {
@@ -876,7 +876,7 @@ async fn a_blocking_hook_blocks_a_handle_composed_with_the_mesh_extensions() {
     let config = plain_config(registry).await;
     let mut extensions = vec![refusing_hooks(dir.path())];
     extensions.extend(querymt_agent_mesh::extension::factories());
-    let handle = crate::agent::LocalAgentHandle::from_config_with(config, extensions);
+    let handle = crate::agent::AgentRuntime::from_config_with(config, extensions);
 
     assert_prompt_is_blocked(&handle, dir.path(), &requests).await;
 }

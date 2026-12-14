@@ -90,7 +90,7 @@ pub use remote_impl::{
     CreateRemoteSessionResponse, CreateRemoteSessionWithProfile, DeleteRemoteSchedule,
     ForkRemoteSession, ForkRemoteSessionResponse, GetNodeInfo, GetRemoteDelegateModels,
     GetRemoteSessionLifecycle, GetRemoteSessionProfile, ListRemoteProfiles, ListRemoteSchedules,
-    ListRemoteSchedulesResponse, ListRemoteSessions, ListRemoteSessionsWithLifecycle,
+    ListRemoteSchedulesResponse, ListRemoteSessions, ListRemoteSessionsWithLifecycle, OwnerRuntime,
     PauseRemoteSchedule, RemoteNodeManager, RemoteNodeManagerState, RemoteSessionProfile,
     ResumeRemoteSchedule, ResumeRemoteSession, SessionHandoff, SetRemoteDelegateModel,
     SetRemoteSessionLifecycle, StopRemoteSessionRuntime, TriggerRemoteSchedule,
@@ -588,9 +588,13 @@ mod remote_impl {
     pub struct RemoteNodeManagerState {
         /// Configuration and provider access.
         pub config: Arc<AgentConfig>,
-        pub(crate) profiles: querymt_agent_runtime::agent::handle::ProfileRuntimeSlot,
         /// The runtime's `SessionHost` list: says which runtime owns a session.
         pub(crate) session_hosts: Arc<[Arc<dyn querymt_agent_runtime::extension::SessionHost>]>,
+        /// The runtime's `ProfileHost` port (what its profiles answer), if it has one.
+        pub(crate) profile_host: Option<Arc<dyn querymt_agent_runtime::extension::ProfileHost>>,
+        /// The runtime this node manager answers for, which serves the
+        /// delegate-model requests of peers through its method table.
+        pub(crate) runtime: OwnerRuntime,
         /// Local session registry — we manage sessions via this.
         pub registry: Arc<Mutex<SessionRegistry>>,
         /// Session materializer for heavy async work (DB, MCP, actor spawn).
@@ -647,8 +651,9 @@ mod remote_impl {
         ) -> Self {
             let shared_state = RemoteNodeManagerState {
                 config,
-                profiles: Arc::new(arc_swap::ArcSwap::from_pointee(None)),
                 session_hosts: Arc::from(Vec::new()),
+                profile_host: None,
+                runtime: OwnerRuntime::default(),
                 registry,
                 session_materializer,
                 session_meta: Arc::new(Mutex::new(HashMap::new())),
@@ -663,16 +668,6 @@ mod remote_impl {
             }
         }
 
-        /// Share the live profile slot so profiles installed after mesh startup are visible.
-        #[doc(hidden)]
-        pub fn with_profiles_slot(
-            mut self,
-            profiles: querymt_agent_runtime::agent::handle::ProfileRuntimeSlot,
-        ) -> Self {
-            self.shared_state.profiles = profiles;
-            self
-        }
-
         /// Resolve the runtime that owns a session through the runtime's
         /// `SessionHost` list (`handle.ports().session_hosts()`).
         #[must_use]
@@ -681,6 +676,26 @@ mod remote_impl {
             hosts: impl Into<Arc<[Arc<dyn querymt_agent_runtime::extension::SessionHost>]>>,
         ) -> Self {
             self.shared_state.session_hosts = hosts.into();
+            self
+        }
+
+        /// The runtime this node manager answers for, shared with the mesh
+        /// extension that sets it when the runtime's extensions start.
+        #[must_use]
+        pub fn with_runtime(mut self, runtime: OwnerRuntime) -> Self {
+            self.shared_state.runtime = runtime;
+            self
+        }
+
+        /// What the runtime's profiles answer: the port
+        /// (`handle.ports().profile_host()`), read per call, so a runtime
+        /// without a profile manager answers as one without profiles.
+        #[must_use]
+        pub fn with_profile_host(
+            mut self,
+            host: Option<Arc<dyn querymt_agent_runtime::extension::ProfileHost>>,
+        ) -> Self {
+            self.shared_state.profile_host = host;
             self
         }
 
@@ -865,11 +880,80 @@ mod remote_impl {
         ));
     }
 
+    /// The runtime a node manager answers for: set when the runtime's
+    /// extensions start (`Mesh::start`), read when a peer asks. Weak, so the
+    /// node manager does not keep the runtime alive.
+    #[derive(Clone, Default)]
+    pub struct OwnerRuntime(
+        pub(crate)  Arc<
+            std::sync::Mutex<Option<std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>>>,
+        >,
+    );
+
+    impl OwnerRuntime {
+        /// Sets the runtime.
+        pub fn set(&self, runtime: std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>) {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime);
+        }
+
+        /// Forgets the runtime.
+        pub fn clear(&self) {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+
+        fn get(&self) -> Option<Arc<querymt_agent_runtime::agent::AgentRuntime>> {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+        }
+
+        /// Asks the runtime's method table `method` as a peer's request: the
+        /// runtime answers from its own state and passes nothing on. `absent`
+        /// is the answer when the runtime has no profiles (`configured` is
+        /// false: the answer before the route, whatever the ids) or no runtime
+        /// is set (or it is gone).
+        async fn ask<Q: Serialize, A: serde::de::DeserializeOwned>(
+            &self,
+            configured: bool,
+            method: &str,
+            request: &Q,
+            absent: agent_client_protocol::Error,
+        ) -> Result<A, agent_client_protocol::Error> {
+            let Some(runtime) = self.get().filter(|_| configured) else {
+                return Err(absent);
+            };
+            let params = serde_json::value::to_raw_value(request).map_err(|error| {
+                agent_client_protocol::Error::internal_error().data(error.to_string())
+            })?;
+            let mut extras = querymt_agent_core::type_map::TypeMap::new();
+            extras.insert(querymt_agent_runtime::extension::NoForward);
+            let value = runtime
+                .call_extension_method(method, &params, &extras)
+                .await?;
+            serde_json::from_value(value).map_err(|error| {
+                agent_client_protocol::Error::internal_error().data(error.to_string())
+            })
+        }
+    }
+
     impl RemoteNodeManagerState {
+        /// The runtime's `ProfileHost` port while a profile manager is set
+        /// (`None` without profiles). The port is the one way the node
+        /// manager asks about profiles: no profile host is named here.
+        pub(crate) fn profile_host(
+            &self,
+        ) -> Option<Arc<dyn querymt_agent_runtime::extension::ProfileHost>> {
+            self.profile_host
+                .as_ref()
+                .filter(|host| host.configured())
+                .cloned()
+        }
+
         /// Resolve display metadata only when the owner's live catalog contains the binding.
         async fn session_profile(&self, session_id: &str) -> Option<RemoteSessionProfile> {
-            let loaded = self.profiles.load_full();
-            let profiles = loaded.as_ref().as_ref()?;
+            let profiles = self.profile_host()?;
             let binding = self
                 .config
                 .provider
@@ -1367,14 +1451,17 @@ mod remote_impl {
             }
 
             // Explicit profile IDs belong to this owner; never fall back on failure.
-            let profiles = self.profiles.load_full();
-            let owner_runtime = match profiles.as_ref().as_ref() {
+            let profiles = self.profile_host();
+            let owner_runtime = match profiles.as_ref() {
                 Some(profiles) => Some(match profile_id.as_deref() {
                     Some(id) if id.trim().is_empty() => {
                         return Err(AgentError::Internal("profile_id must be nonempty".into()));
                     }
                     Some(id) => profiles.runtime_for_profile(id).await?,
-                    None => profiles.active_runtime().await?,
+                    None => {
+                        let active = profiles.active_profile_id().await;
+                        profiles.runtime_for_profile(&active).await?
+                    }
                 }),
                 None if profile_id.is_some() => {
                     return Err(AgentError::Internal(
@@ -1422,8 +1509,10 @@ mod remote_impl {
 
             let session = session_context.session();
             let session_id = session.public_id.clone();
-            if let (Some(profiles), Some(runtime)) = (profiles.as_ref().as_ref(), &owner_runtime)
-                && let Err(error) = profiles.bind_session_to_runtime(&session_id, runtime).await
+            if let (Some(profiles), Some(runtime)) = (profiles.as_ref(), &owner_runtime)
+                && let Err(error) = profiles
+                    .set_session_binding(&session_id, runtime.session_binding())
+                    .await
             {
                 config
                     .provider
@@ -1562,15 +1651,27 @@ mod remote_impl {
                     Some(peer) => peer.grant().await? != querymt_remote::peer_access::PeerGrant::Full,
                     None => false,
                 };
-                let profiles = shared_state.profiles.load_full();
-                let source_binding = match profiles.as_ref().as_ref() {
-                    Some(profiles) => profiles.session_binding(&msg.source_session_id).await,
+                let profiles = shared_state.profile_host();
+                let source_binding = match profiles.as_ref() {
+                    Some(_) => {
+                        let mut found = None;
+                        for host in shared_state.session_hosts.iter() {
+                            found = host.session_binding(&msg.source_session_id).await;
+                            if found.is_some() {
+                                break;
+                            }
+                        }
+                        found
+                    }
                     None => None,
                 };
-                let owner_runtime = match profiles.as_ref().as_ref() {
+                let owner_runtime = match profiles.as_ref() {
                     Some(profiles) => Some(match &source_binding {
                         Some(binding) => profiles.runtime_for_profile(&binding.profile_id).await?,
-                        None => profiles.active_runtime().await?,
+                        None => {
+                            let active = profiles.active_profile_id().await;
+                            profiles.runtime_for_profile(&active).await?
+                        }
                     }),
                     None => None,
                 };
@@ -1675,7 +1776,7 @@ mod remote_impl {
                 };
 
                 if let (Some(profiles), Some(runtime)) =
-                    (profiles.as_ref().as_ref(), &owner_runtime)
+                    (profiles.as_ref(), &owner_runtime)
                 {
                     let mut binding = runtime.session_binding();
                     binding.agent_id = source_binding
@@ -1743,8 +1844,10 @@ mod remote_impl {
                                 "failed to remove fork after a failed handoff"
                             );
                         }
-                        if let Some(profiles) = profiles.as_ref().as_ref() {
-                            profiles.forget_session_binding(&forked_session_id).await;
+                        if profiles.is_some() {
+                            for host in shared_state.session_hosts.iter() {
+                                host.forget(&forked_session_id).await;
+                            }
                         }
                         return Err(error);
                     }
@@ -1837,10 +1940,15 @@ mod remote_impl {
             _: ListRemoteProfiles,
             ctx: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            let profiles = self.shared_state.profiles.load_full();
+            let profiles = self.shared_state.profile_host();
             ctx.spawn(async move {
-                querymt_agent_runtime::LocalAgentHandle::owner_profiles(profiles.as_ref().as_ref())
-                    .await
+                match profiles {
+                    Some(host) => host.owner_profiles().await,
+                    None => Ok(serde_json::json!({
+                        "profiles": [],
+                        "active_profile_id": serde_json::Value::Null,
+                    })),
+                }
             })
         }
     }
@@ -1857,13 +1965,19 @@ mod remote_impl {
             msg: GetRemoteDelegateModels,
             ctx: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            let profiles = self.shared_state.profiles.load_full();
+            // Answered by the owner runtime's method table, from its own
+            // binding and store; nothing is passed on to another node.
+            let runtime = self.shared_state.runtime.clone();
+            let configured = self.shared_state.profile_host().is_some();
             ctx.spawn(async move {
-                querymt_agent_runtime::LocalAgentHandle::owner_delegate_models(
-                    profiles.as_ref().as_ref(),
-                    msg.0,
-                )
-                .await
+                runtime
+                    .ask(
+                        configured,
+                        "querymt/session/delegateModels",
+                        &msg.0,
+                        agent_client_protocol::Error::invalid_params(),
+                    )
+                    .await
             })
         }
     }
@@ -1880,19 +1994,18 @@ mod remote_impl {
             msg: SetRemoteDelegateModel,
             ctx: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            let profiles = self.shared_state.profiles.load_full();
-            let node_id = self
-                .shared_state
-                .mesh
-                .as_ref()
-                .map(|mesh| mesh.peer_id().to_string());
+            let runtime = self.shared_state.runtime.clone();
+            let configured = self.shared_state.profile_host().is_some();
             ctx.spawn(async move {
-                querymt_agent_runtime::LocalAgentHandle::owner_set_delegate_model(
-                    profiles.as_ref().as_ref(),
-                    node_id,
-                    msg.0,
-                )
-                .await
+                runtime
+                    .ask(
+                        configured,
+                        "querymt/session/setDelegateModel",
+                        &msg.0,
+                        agent_client_protocol::Error::invalid_params()
+                            .data(serde_json::json!({ "message": "profiles are not configured" })),
+                    )
+                    .await
             })
         }
     }
@@ -2000,8 +2113,8 @@ mod remote_impl {
                 }
 
                 let mut infos = Vec::with_capacity(page_len);
-                let loaded_profiles = shared_state.profiles.load_full();
-                let profiles = loaded_profiles.as_ref().as_ref();
+                let loaded_profiles = shared_state.profile_host();
+                let profiles = loaded_profiles.as_ref();
                 let profile_names: std::collections::HashMap<_, _> = if let Some(profiles) = profiles {
                     profiles.list_profiles().await.unwrap_or_default().into_iter()
                         .map(|profile| (profile.id, profile.name)).collect()

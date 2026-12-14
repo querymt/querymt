@@ -289,7 +289,7 @@ pub(crate) trait RemoteConnectInternalExt {
     async fn lock_remote_connect(&self, session_id: &str) -> RemoteConnectGate;
 }
 
-impl RemoteConnectInternalExt for LocalAgentHandle {
+impl RemoteConnectInternalExt for AgentRuntime {
     async fn lock_remote_connect(&self, session_id: &str) -> RemoteConnectGate {
         RemoteConnectGate::acquire(&self.remote_state().connect_gates, session_id).await
     }
@@ -315,7 +315,7 @@ impl Drop for RemoteConnectGate {
 /// cooldown bookkeeping and, last, the release of the session's gate.
 ///
 /// The attempt owns it until the attachment is committed. The commit then
-/// runs in a detached task (see [`LocalAgentHandle::commit_remote_attachment`])
+/// runs in a detached task (see [`AgentRuntime::commit_remote_attachment`])
 /// and takes the scope along, so a caller that is cancelled meanwhile neither
 /// frees the gate for a racing connect before the install is done nor loses
 /// the outcome.
@@ -599,7 +599,7 @@ pub(crate) trait RemoteConnectCoordinatorInternalExt {
     fn remote_connect_health_timeout() -> Duration;
 }
 
-impl RemoteConnectCoordinatorInternalExt for LocalAgentHandle {
+impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
     async fn ensure_remote_session_connected(
         &self,
         session_id: &str,
@@ -1864,14 +1864,14 @@ mod tests {
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     use querymt_agent_runtime::agent::core::{SessionRuntime, ToolPolicy};
     use querymt_agent_runtime::agent::session_actor::SessionActor;
+    use querymt_agent_runtime::send_agent::SendAgent as _;
     use querymt_agent_runtime::session::backend::StorageBackend;
     use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use querymt_agent_runtime::test_utils::{
         MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
     };
 
-    async fn handle_with_real_storage() -> (LocalAgentHandle, Arc<SqliteStorage>, tempfile::TempDir)
-    {
+    async fn handle_with_real_storage() -> (AgentRuntime, Arc<SqliteStorage>, tempfile::TempDir) {
         let provider = Arc::new(tokio::sync::Mutex::new(MockLlmProvider::new()));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -2558,7 +2558,7 @@ mod tests {
         )
         .await;
         assert!(matches!(
-            LocalAgentHandle::lookup_remote_session_actor(&mesh, session_id, "another-peer").await,
+            AgentRuntime::lookup_remote_session_actor(&mesh, session_id, "another-peer").await,
             Ok(None)
         ));
         let attached = handle
@@ -2704,7 +2704,7 @@ mod tests {
 
     /// A verified candidate for a fresh actor of `session_id` on the test mesh.
     async fn verified_candidate(
-        handle: &LocalAgentHandle,
+        handle: &AgentRuntime,
         mesh: &crate::MeshHandle,
         session_id: &str,
     ) -> VerifiedRemoteAttachment {
@@ -2845,9 +2845,7 @@ mod tests {
             std::thread::Builder::new()
                 .name("small-stack-attach".into())
                 .stack_size(STACK_BYTES)
-                .spawn_scoped(scope, || {
-                    runtime.block_on(handle.handle_ext_method(request))
-                })
+                .spawn_scoped(scope, || runtime.block_on(handle.ext_method(request)))
                 .expect("spawn small-stack thread")
                 .join()
         });
@@ -3198,8 +3196,8 @@ mod tests {
     /// depend on a node-manager name (see `session_load_after_the_owner_restarted`).
     struct RestartingOwner {
         mesh: crate::MeshHandle,
-        owner: LocalAgentHandle,
-        viewer: Arc<LocalAgentHandle>,
+        owner: AgentRuntime,
+        viewer: Arc<AgentRuntime>,
         session_id: String,
         published: String,
         actor: kameo::actor::ActorRef<SessionActor>,
@@ -4183,7 +4181,7 @@ mod tests {
         );
         let response = fixture
             .viewer
-            .handle_ext_method(request)
+            .ext_method(request)
             .await
             .unwrap_or_else(|error| panic!("attachSession failed: {error:?}"));
         serde_json::from_str(response.0.get()).expect("attachSession answers JSON")
@@ -4378,7 +4376,7 @@ mod tests {
     /// Loads `session_id` on `owner` as a node does (materialize, register,
     /// finalize). A node in a mesh serves it through a gateway.
     async fn load_on_owner(
-        owner: &LocalAgentHandle,
+        owner: &AgentRuntime,
         session_id: &str,
     ) -> kameo::actor::ActorRef<SessionActor> {
         use querymt_agent_runtime::agent::session_materializer::PreparedSessionResult;
@@ -4420,7 +4418,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Ok(Some((found, _))) =
-                    LocalAgentHandle::lookup_remote_session_actor(mesh, session_id, node_id).await
+                    AgentRuntime::lookup_remote_session_actor(mesh, session_id, node_id).await
                     && found.id() == gateway
                 {
                     break;

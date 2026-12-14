@@ -5,6 +5,7 @@
 //!
 //! All functionality is feature-gated behind `#[cfg(feature = "remote")]`.
 
+use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::scope::{
     scoped_node_manager, scoped_node_manager_for_peer, scoped_provider_catalog,
     scoped_provider_host,
@@ -71,10 +72,10 @@ pub async fn register_local_mesh_actor_scope(
 /// Spawn and register the local mesh-facing actors for an already-built agent.
 ///
 /// This is the post-build step needed when the caller already has a live
-/// `LocalAgentHandle` with mesh attached and wants to advertise local session and
+/// `AgentRuntime` with mesh attached and wants to advertise local session and
 /// provider services to peers.
 pub async fn spawn_and_register_local_mesh_actors(
-    handle: &querymt_agent_runtime::agent::LocalAgentHandle,
+    handle: &querymt_agent_runtime::agent::AgentRuntime,
     mesh: &crate::MeshHandle,
 ) -> LocalMeshActorRefs {
     spawn_and_register_local_mesh_actors_with_name(handle, mesh, None).await
@@ -83,7 +84,7 @@ pub async fn spawn_and_register_local_mesh_actors(
 /// Like [`spawn_and_register_local_mesh_actors`] but overrides the node name
 /// advertised to mesh peers (useful on mobile where OS hostname is "unknown").
 pub async fn spawn_and_register_local_mesh_actors_with_name(
-    handle: &querymt_agent_runtime::agent::LocalAgentHandle,
+    handle: &querymt_agent_runtime::agent::AgentRuntime,
     mesh: &crate::MeshHandle,
     node_name: Option<String>,
 ) -> LocalMeshActorRefs {
@@ -98,7 +99,7 @@ pub async fn spawn_and_register_local_mesh_actors_with_name(
 /// Spawn the local mesh-facing actors without publishing them in any scope:
 /// the agent publishes each scope under that mesh's gate.
 pub(crate) async fn spawn_local_mesh_actors_with_name(
-    handle: &querymt_agent_runtime::agent::LocalAgentHandle,
+    handle: &querymt_agent_runtime::agent::AgentRuntime,
     mesh: &crate::MeshHandle,
     node_name: Option<String>,
 ) -> LocalMeshActorRefs {
@@ -113,8 +114,9 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
         Some(mesh.clone()),
         handle.ports().schedule_control().cloned(),
     )
-    .with_profiles_slot(handle.profiles.clone())
-    .with_session_hosts(handle.ports().session_hosts());
+    .with_session_hosts(handle.ports().session_hosts())
+    .with_profile_host(handle.ports().profile_host().cloned())
+    .with_runtime(handle.remote_state().owner_runtime.clone());
     let node_manager = match node_name.clone() {
         Some(name) => node_manager.with_node_name(name),
         None => node_manager,

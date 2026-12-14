@@ -981,7 +981,7 @@ mod tests {
     #[tokio::test]
     async fn model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh() {
         use crate::send_agent::SendAgent;
-        let handle = crate::LocalAgentHandle::from_config(make_test_config().await);
+        let handle = crate::AgentRuntime::from_config(make_test_config().await);
         let inventory = handle.model_inventory();
         let source = Arc::new(WithdrawableSource::default());
         inventory.add_source(source.clone());
@@ -1257,7 +1257,7 @@ mod tests {
             "Should start with no update time"
         );
 
-        // Clone the inventory (as LocalAgentHandle does)
+        // Clone the inventory (as AgentRuntime does)
         let cloned = original.clone();
 
         // Directly mutate the cloned's refresh state to simulate a completed refresh

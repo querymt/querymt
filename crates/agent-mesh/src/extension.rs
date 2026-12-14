@@ -10,13 +10,14 @@ use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::mesh_provider::SessionProviderMeshInternalExt as _;
 use crate::session_exports::ExportedSessions;
 use querymt_agent_core::protocol::Error;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::config::MemberBuildSpec;
 use querymt_agent_runtime::extension::{
-    AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionFactory, ExtensionId,
-    InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
+    ExtensionId, InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
+    WeakAgentRuntime,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A [`Method`] type and the function that serves it.
 macro_rules! served {
@@ -50,12 +51,12 @@ macro_rules! announced {
     };
 }
 
-fn always(_: &LocalAgentHandle) -> bool {
+fn always(_: &AgentRuntime) -> bool {
     true
 }
 
 /// Listed while the runtime has a mesh access store.
-fn access(h: &LocalAgentHandle) -> bool {
+fn access(h: &AgentRuntime) -> bool {
     h.has_mesh_access_store()
 }
 
@@ -151,6 +152,8 @@ pub struct Mesh {
     /// Whether the runtime derives members, which the mesh composes with its
     /// extensions and joins to the mesh.
     installs_members: bool,
+    /// The runtime this mesh was started in, which `stop` leaves the mesh of.
+    runtime: Mutex<Option<WeakAgentRuntime>>,
 }
 
 impl Mesh {
@@ -168,12 +171,13 @@ impl Mesh {
             route: config.provider.provider_route(),
             models: Arc::default(),
             installs_members,
+            runtime: Mutex::new(None),
         }
     }
 
     /// The mesh of a runtime: the one its factory made, or a new one for a
     /// runtime whose composition does not list the factory.
-    pub(crate) fn of(handle: &LocalAgentHandle) -> Arc<Self> {
+    pub(crate) fn of(handle: &AgentRuntime) -> Arc<Self> {
         handle
             .runtime_state()
             .get_or_init(|| Self::new(&handle.config, false))
@@ -181,7 +185,7 @@ impl Mesh {
 
     /// What the factory does for the runtime of `env`: the resolver for the
     /// extensions after it, the task that marks attachments unverified after
-    /// a lost connection, and the release on shutdown. The model source is
+    /// a lost connection. The mesh is left in `stop`. The model source is
     /// registered by `install` through the list port.
     fn from_env(env: &ExtensionEnv, installs_members: bool) -> Arc<Self> {
         let mesh = env
@@ -189,7 +193,6 @@ impl Mesh {
             .get_or_init(|| Self::new(&env.config, installs_members));
         env.state.set_endpoints(mesh.endpoints.clone());
         mesh.remote.spawn_disconnect_task(env.registry.clone());
-        env.state.on_shutdown(|handle| handle.clear_mesh());
         mesh
     }
 
@@ -282,6 +285,7 @@ access_methods!(
     MeshResetPeerQuota, serve_mesh_reset_peer_quota => "querymt/mesh/resetPeerQuota",
 );
 
+#[async_trait::async_trait]
 impl Extension for Mesh {
     fn id(&self) -> ExtensionId {
         Self::ID
@@ -355,6 +359,32 @@ impl Extension for Mesh {
         });
         Ok(())
     }
+
+    /// Keeps the runtime, so that `stop` can leave the mesh of it.
+    async fn start(&self, runtime: &WeakAgentRuntime) -> Result<(), ExtensionError> {
+        *self.runtime.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime.clone());
+        // The node manager answers a peer's delegate-model requests through
+        // this runtime's method table.
+        self.remote.owner_runtime.set(runtime.clone());
+        Ok(())
+    }
+
+    /// Leaves the mesh: the runtime and its members drop their mesh handle.
+    /// The mesh stops after the extensions that reach peers through it
+    /// (delegation, the scheduler), which declare its resolver in `after`.
+    async fn stop(&self) -> Result<(), ExtensionError> {
+        self.remote.owner_runtime.clear();
+        let runtime = self
+            .runtime
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .and_then(|runtime| runtime.upgrade());
+        if let Some(runtime) = runtime {
+            runtime.clear_mesh();
+        }
+        Ok(())
+    }
 }
 
 // ── remote sessions ───────────────────────────────────────────────────────
@@ -423,6 +453,6 @@ impl Extension for RemoteSessions {
 #[must_use]
 pub fn handle_with_mesh(
     config: Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
-) -> LocalAgentHandle {
-    LocalAgentHandle::from_config_with(config, factories())
+) -> AgentRuntime {
+    AgentRuntime::from_config_with(config, factories())
 }

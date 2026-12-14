@@ -10,7 +10,7 @@ use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::StopType;
 use querymt_agent_core::model::AgentMessage;
-use querymt_agent_runtime::agent::LocalAgentHandle as AgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime as AgentHandle;
 use querymt_agent_runtime::agent::agent_config::AgentConfig;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::ToolPolicy;
@@ -294,7 +294,7 @@ pub struct WorkspaceFixture {
 pub struct TestHarness {
     pub config: Arc<AgentConfig>,
     /// The root handle the orchestrator is weakly bound to.
-    pub delegator: Arc<querymt_agent_runtime::agent::LocalAgentHandle>,
+    pub delegator: Arc<querymt_agent_runtime::agent::AgentRuntime>,
     pub(crate) env: TurnEnv,
     pub(crate) turn: Turn,
     pub provider: Arc<Mutex<MockLlmProvider>>,
@@ -556,7 +556,7 @@ impl TestHarness {
             .await
             .expect("load context");
 
-        // Create delegate agents as real LocalAgentHandles.
+        // Create delegate agents as real AgentRuntimes.
         // All delegates share the same in-memory SQLite store so parent_session_id
         // resolves correctly when creating delegation sessions.
         let roster = crate::roster::test_roster_on(registry.clone(), shared_storage.clone());
@@ -616,7 +616,7 @@ impl TestHarness {
             overrides.clone(),
         ));
         let delegator = Arc::new(
-            querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+            querymt_agent_runtime::agent::AgentRuntime::from_config_with(
                 config.clone(),
                 extensions,
             ),
@@ -856,7 +856,7 @@ pub async fn build_delegate_handle(
     behavior: DelegateBehavior,
     shared_store: Arc<dyn SessionStore>,
     reasoning_effort: Option<ReasoningEffort>,
-) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
+) -> Arc<querymt_agent_runtime::agent::AgentRuntime> {
     build_delegate_handle_in(behavior, shared_store, reasoning_effort, None, None).await
 }
 
@@ -870,7 +870,7 @@ pub async fn build_delegate_handle_in(
     attachments: Option<
         Arc<dyn querymt_agent_runtime::agent::session_mcp::SessionMcpAttachmentSource>,
     >,
-) -> Arc<querymt_agent_runtime::agent::LocalAgentHandle> {
+) -> Arc<querymt_agent_runtime::agent::AgentRuntime> {
     let delegate_provider = Arc::new(Mutex::new(MockLlmProvider::new()));
     {
         let mut mock = delegate_provider.lock().await;
@@ -1120,7 +1120,7 @@ pub async fn build_delegate_handle_in(
     std::mem::forget(delegate_temp_dir);
 
     Arc::new(
-        querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+        querymt_agent_runtime::agent::AgentRuntime::from_config_with(
             delegate_config,
             session_start_stages
                 .map(|stages| stages.factories())
@@ -1159,7 +1159,7 @@ impl DelegateTestFixture {
             LLMParams::new().provider("mock").model("mock-model"),
         );
         let delegate_config = Arc::new(delegate_builder.build());
-        let delegate = Arc::new(querymt_agent_runtime::agent::LocalAgentHandle::from_config(
+        let delegate = Arc::new(querymt_agent_runtime::agent::AgentRuntime::from_config(
             delegate_config,
         ));
 
@@ -1191,7 +1191,7 @@ impl DelegateTestFixture {
             LLMParams::new().provider("mock").model("mock-model"),
         );
         let planner = Arc::new(
-            querymt_agent_runtime::agent::LocalAgentHandle::from_config_with(
+            querymt_agent_runtime::agent::AgentRuntime::from_config_with(
                 builder.build().into(),
                 vec![crate::members::members_factory(roster)],
             ),

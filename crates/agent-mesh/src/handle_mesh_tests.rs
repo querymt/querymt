@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::test_utils::UndoTestFixture;
 
 mod confined_delegation {
     use super::*;
-    use querymt_agent_runtime::agent::LocalAgentHandle;
+    use querymt_agent_runtime::agent::AgentRuntime;
 
     use crate::peer_turn::PeerTurn;
     use querymt_agent_runtime::agent::session_actor::TurnAuthority;
@@ -45,7 +45,7 @@ mod confined_delegation {
             .create_session(None, None, None, None)
             .await
             .unwrap();
-        let handle = LocalAgentHandle::from_config(config);
+        let handle = AgentRuntime::from_config(config);
         let db = rusqlite::Connection::open(path).unwrap();
         db.execute_batch("CREATE TRIGGER fail_child_setup BEFORE INSERT ON event_journal BEGIN SELECT RAISE(ABORT, 'fixture journal failure'); END;").unwrap();
         let result = handle
@@ -279,7 +279,7 @@ mod restricted_turns_and_owner_hooks {
                 .create_session(None, None, None, None)
                 .await
                 .unwrap();
-            let handle = LocalAgentHandle::from_config_with(
+            let handle = AgentRuntime::from_config_with(
                 Arc::new(config),
                 stages.map(Stages::factories).unwrap_or_default(),
             );

@@ -1,6 +1,6 @@
 use super::*;
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     #[doc(hidden)]
     pub async fn session_reasoning_effort(
         &self,

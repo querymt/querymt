@@ -2,7 +2,7 @@ use super::builder::AgentRuntimeBuilder;
 use super::ids::ExtensionId;
 use super::report::ReportParts;
 use crate::acp::protocol::Error;
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::agent::handle::core::ClientNotifier;
 use futures_util::future::BoxFuture;
 use querymt_agent_core::type_map::TypeMap;
@@ -45,17 +45,24 @@ pub trait Notification: 'static {
     type Payload: Serialize;
 }
 
+/// Put in the extras of a call that answers a peer's request (the mesh's
+/// node manager): the runtime answers from its own state and passes nothing
+/// on to another node. Read by the two model-assignment methods, whose answer for a
+/// client may be the owner's (task 7.9; calling package `querymt-agent-mesh`).
+#[derive(Debug, Clone, Copy)]
+pub struct NoForward;
+
 /// What a method handler is given besides its parameters: the runtime the
 /// call is served by and the state the caller (a transport) attached to this
 /// call.
 #[derive(Clone, Copy)]
 pub struct CallCx<'a> {
-    runtime: &'a LocalAgentHandle,
+    runtime: &'a AgentRuntime,
     extras: &'a TypeMap,
 }
 
 impl<'a> CallCx<'a> {
-    pub(super) fn new(runtime: &'a LocalAgentHandle, extras: &'a TypeMap) -> Self {
+    pub(super) fn new(runtime: &'a AgentRuntime, extras: &'a TypeMap) -> Self {
         Self { runtime, extras }
     }
 
@@ -63,7 +70,7 @@ impl<'a> CallCx<'a> {
     /// For a session-scoped call it need not own the session; the handler
     /// finds the owner through the `SessionHost` list port.
     #[must_use]
-    pub fn runtime(&self) -> &'a LocalAgentHandle {
+    pub fn runtime(&self) -> &'a AgentRuntime {
         self.runtime
     }
 
@@ -103,7 +110,7 @@ where
     }
 }
 
-type Availability = Arc<dyn Fn(&LocalAgentHandle) -> bool + Send + Sync>;
+type Availability = Arc<dyn Fn(&AgentRuntime) -> bool + Send + Sync>;
 type SessionOf = Box<dyn Fn(&(dyn Any + Send)) -> Option<String> + Send + Sync>;
 
 /// A registered handler with its parameter type erased.
@@ -182,7 +189,7 @@ impl<M: Method> MethodRegistration<'_, M> {
     /// call to it is served either way, with the method's own answer.
     pub fn when(
         mut self,
-        available: impl Fn(&LocalAgentHandle) -> bool + Send + Sync + 'static,
+        available: impl Fn(&AgentRuntime) -> bool + Send + Sync + 'static,
     ) -> Self {
         if let Some(entry) = self.entry.as_deref_mut() {
             entry.when = Some(Arc::new(available));
@@ -264,14 +271,14 @@ pub(super) struct Router {
     pub(super) reached: std::sync::Mutex<HashMap<String, usize>>,
 }
 
-type ReportContribution = Box<dyn Fn(&mut ReportParts, &LocalAgentHandle) + Send + Sync>;
+type ReportContribution = Box<dyn Fn(&mut ReportParts, &AgentRuntime) + Send + Sync>;
 
 impl Router {
     pub(super) fn connect_clients(&self, clients: ClientNotifier) {
         let _ = self.clients.set(clients);
     }
 
-    pub(super) fn listed_methods(&self, runtime: &LocalAgentHandle) -> Vec<&'static str> {
+    pub(super) fn listed_methods(&self, runtime: &AgentRuntime) -> Vec<&'static str> {
         self.method_order
             .iter()
             .copied()
@@ -294,7 +301,7 @@ impl Router {
             .collect()
     }
 
-    pub(super) fn listed_notifications(&self, runtime: &LocalAgentHandle) -> Vec<&'static str> {
+    pub(super) fn listed_notifications(&self, runtime: &AgentRuntime) -> Vec<&'static str> {
         self.notification_order
             .iter()
             .copied()
@@ -307,7 +314,7 @@ impl Router {
     }
 
     /// The parts of the report the extensions fill, in contribution order.
-    pub(super) fn report_parts(&self, runtime: &LocalAgentHandle) -> ReportParts {
+    pub(super) fn report_parts(&self, runtime: &AgentRuntime) -> ReportParts {
         let mut parts = ReportParts::kernel();
         for contribution in &self.reports {
             contribution(&mut parts, runtime);
@@ -380,7 +387,7 @@ impl AgentRuntimeBuilder {
     /// `InstallError::DuplicateNotification`, naming both extensions.
     pub fn notification_when<N: Notification>(
         &mut self,
-        available: impl Fn(&LocalAgentHandle) -> bool + Send + Sync + 'static,
+        available: impl Fn(&AgentRuntime) -> bool + Send + Sync + 'static,
     ) -> Notifier<N> {
         let notifier = self.notification::<N>();
         // A duplicate was reported by `notification`; its predicate must not
@@ -398,7 +405,7 @@ impl AgentRuntimeBuilder {
     /// part of it: the report lists what the router lists.
     pub fn report(
         &mut self,
-        contribute: impl Fn(&mut ReportParts, &LocalAgentHandle) + Send + Sync + 'static,
+        contribute: impl Fn(&mut ReportParts, &AgentRuntime) + Send + Sync + 'static,
     ) {
         self.router.reports.push(Box::new(contribute));
     }
@@ -432,7 +439,7 @@ impl AgentRuntimeBuilder {
 /// call is served here too (design D4): its handler finds the runtime that
 /// owns the session through the `SessionHost` list port.
 pub(super) async fn dispatch(
-    runtime: &LocalAgentHandle,
+    runtime: &AgentRuntime,
     name: &str,
     params: &RawValue,
     extras: &TypeMap,
@@ -766,7 +773,7 @@ mod tests {
     /// Claims the session `owned` for the runtime `owner`.
     struct Claims {
         owned: &'static str,
-        owner: Arc<crate::agent::LocalAgentHandle>,
+        owner: Arc<crate::agent::AgentRuntime>,
     }
 
     #[async_trait]

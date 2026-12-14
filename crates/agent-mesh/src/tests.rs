@@ -1617,7 +1617,7 @@ mod node_manager_tests {
     /// A runtime of its own on a guarded mesh that grants this node itself Full
     /// access: its sessions are served through gateways, as in production.
     async fn owner_runtime_on_guarded_mesh() -> (
-        Arc<querymt_agent_runtime::agent::handle::LocalAgentHandle>,
+        Arc<querymt_agent_runtime::agent::handle::AgentRuntime>,
         crate::MeshHandle,
         libp2p::PeerId,
         tempfile::TempDir,
@@ -1827,7 +1827,7 @@ mod node_manager_tests {
     /// Loads a session on `handle` and serves it, as a session loaded on a node
     /// that is in a mesh is. Returns the session's actor and its gateway's id.
     async fn loaded_and_served(
-        handle: &querymt_agent_runtime::agent::handle::LocalAgentHandle,
+        handle: &querymt_agent_runtime::agent::handle::AgentRuntime,
     ) -> (
         String,
         kameo::actor::ActorRef<SessionActor>,
@@ -2119,7 +2119,7 @@ mod node_manager_tests {
     /// holder's requests reach the owner's ingress as the sharing protocol
     /// delivers them, so the owner's grant decides them.
     struct ReusedAttachment {
-        viewer: querymt_agent_runtime::agent::handle::LocalAgentHandle,
+        viewer: querymt_agent_runtime::agent::handle::AgentRuntime,
         owner: Arc<AgentConfig>,
         session: kameo::actor::ActorRef<SessionActor>,
         id: String,

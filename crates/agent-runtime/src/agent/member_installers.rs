@@ -8,7 +8,7 @@
 //! running the port of its parent. The port lists the installers in the order
 //! the parts were applied before they were installers: skills, middleware,
 //! worktree, repository knowledge delivery (the order the extensions are
-//! installed in, `LocalAgentHandle::default_extensions`).
+//! installed in, `Core::default_extensions`).
 
 use crate::agent::agent_config::AgentConfig;
 use crate::config::{MemberBuildSpec, RuntimeScope};

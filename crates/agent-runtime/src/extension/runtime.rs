@@ -8,19 +8,19 @@ use super::router::{self, MethodScope, Router};
 use super::stage::{StageCx, StageTable};
 use super::turn_ports::TurnPorts;
 use crate::acp::protocol::Error;
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use querymt_agent_core::stage::{Stage, StageError};
 use querymt_agent_core::type_map::TypeMap;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use std::sync::Arc;
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     fn installed(&self) -> &InstalledExtensions {
         // A runtime nobody installed extensions on has the in-place
         // composition (design D14), installed on first use.
         self.extensions.get_or_init(|| {
-            let installed = Self::default_extensions(
+            let installed = crate::agent::handle::ext_methods::Core::default_extensions(
                 &self.profiles,
                 &self.config,
                 &self.feature_state,
@@ -101,6 +101,19 @@ impl LocalAgentHandle {
             Some(installed) => installed.start(&Arc::downgrade(self)).await,
             None => Ok(()),
         }
+    }
+
+    /// The ids of the installed extensions in the order they start (they stop
+    /// in the reverse); empty for a runtime with no installed extensions.
+    /// `pub` only under `test-support`, for `querymt-agent`'s
+    /// `lifecycle_order_of_the_default_composition`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn extension_start_order(&self) -> Vec<super::ExtensionId> {
+        self.extensions
+            .get()
+            .map(|installed| installed.start_order())
+            .unwrap_or_default()
     }
 
     /// Stops the started extensions in reverse start order. `shutdown` does

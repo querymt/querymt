@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// What a successful [`AgentRuntimeBuilder::build`](super::AgentRuntimeBuilder::build)
 /// produces: the contributions of every extension, checked, and the lifecycle
 /// that starts and stops them. A runtime takes it once with
-/// `LocalAgentHandle::install_extensions`.
+/// `AgentRuntime::install_extensions`.
 pub struct InstalledExtensions {
     pub(super) ports: Ports,
     pub(super) stages: Arc<StageTable>,

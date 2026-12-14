@@ -1,5 +1,5 @@
 //! The mesh's methods on the runtime handle: extension traits of
-//! `LocalAgentHandle` (design D2, task 6.3).
+//! `AgentRuntime` (design D2, task 6.3).
 
 pub mod ext_mesh;
 pub mod ext_remote;
@@ -16,7 +16,7 @@ use querymt_agent_core::protocol::{
     Error, ExtNotification, ExtRequest, ExtResponse, LoadSessionResponse, ResumeSessionResponse,
     SessionConfigOption,
 };
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 pub(crate) use querymt_agent_runtime::agent::handle::utils;
 use querymt_agent_runtime::extension::SessionEndpoint;
 use std::sync::Arc;

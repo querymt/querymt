@@ -3,13 +3,13 @@
 use crate::root_fixtures::root_over;
 use crate::roster::AgentId;
 use querymt_agent_runtime::acp::protocol::{Error, ExtRequest};
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::send_agent::SendAgent as _;
 use querymt_agent_runtime::test_utils::MockLlmProvider;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-async fn plain_root() -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+async fn plain_root() -> (Arc<AgentRuntime>, tempfile::TempDir) {
     let (root, dir, _) = root_over(MockLlmProvider::new(), &[], None, vec![], false).await;
     (root, dir)
 }
@@ -18,7 +18,7 @@ fn raw(value: &Value) -> Arc<serde_json::value::RawValue> {
     Arc::from(serde_json::value::RawValue::from_string(value.to_string()).unwrap())
 }
 
-async fn call(root: &LocalAgentHandle, method: &str, params: Value) -> Result<Value, Error> {
+async fn call(root: &AgentRuntime, method: &str, params: Value) -> Result<Value, Error> {
     let response = root
         .ext_method(ExtRequest::new(method, raw(&params)))
         .await?;
@@ -37,7 +37,7 @@ fn message(error: &Error) -> String {
         .unwrap_or_default()
 }
 
-async fn ids(root: &LocalAgentHandle) -> (u64, Vec<String>) {
+async fn ids(root: &AgentRuntime) -> (u64, Vec<String>) {
     let list = call(root, "querymt/agents/list", json!({})).await.unwrap();
     let agents = list["agents"]
         .as_array()

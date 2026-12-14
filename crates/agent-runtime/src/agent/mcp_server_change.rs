@@ -8,7 +8,7 @@
 //! update, and the replaced and dropped connections are closed afterwards.
 //!
 //! The caller holds the session's single-flight lock and its execution
-//! permit for the whole change (see `LocalAgentHandle::resume_session_in_runtime`),
+//! permit for the whole change (see `AgentRuntime::resume_session_in_runtime`),
 //! so nothing else connects or commits servers of the session meanwhile.
 
 use crate::acp::protocol::{Error, McpServer};

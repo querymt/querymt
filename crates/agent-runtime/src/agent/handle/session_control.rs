@@ -23,17 +23,17 @@ pub(crate) enum LocalSessionLookup {
 /// The runtime a session lives in, resolved once per request.
 pub(crate) enum SessionHost<'a> {
     /// This handle: the session is unbound, or no profiles are attached.
-    Connection(&'a LocalAgentHandle),
+    Connection(&'a AgentRuntime),
     /// The profile runtime (or one of its delegates) the session is bound to.
     Profile {
-        handle: Arc<LocalAgentHandle>,
+        handle: Arc<AgentRuntime>,
         binding: crate::profile_host::SessionProfileBinding,
     },
 }
 
 impl SessionHost<'_> {
     /// The handle that runs the session's session-layer work.
-    pub(crate) fn handle(&self) -> &LocalAgentHandle {
+    pub(crate) fn handle(&self) -> &AgentRuntime {
         match self {
             Self::Connection(handle) => handle,
             Self::Profile { handle, .. } => handle,
@@ -49,7 +49,7 @@ impl SessionHost<'_> {
     }
 }
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     /// The runtime hosting `session_id` (see [`SessionHost`]).
     ///
     /// # Errors
@@ -116,6 +116,26 @@ impl LocalAgentHandle {
         }
     }
 
+    /// What the profiles of this runtime answer (design D3); `None` for a
+    /// runtime without a profile manager.
+    pub(crate) fn profile_host(&self) -> Option<&Arc<dyn crate::extension::ProfileHost>> {
+        self.ports().profile_host().filter(|host| host.configured())
+    }
+
+    /// The profile binding of `session_id`, from the first session host that
+    /// keeps one. Builds nothing.
+    pub(crate) async fn session_binding(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::profile_host::SessionProfileBinding> {
+        for host in self.ports().session_hosts() {
+            if let Some(binding) = host.session_binding(session_id).await {
+                return Some(binding);
+            }
+        }
+        None
+    }
+
     /// In profile mode, give a locally stored session that has no usable profile
     /// binding one (see `ProfileRuntimeManager::adopt_unbound_session`), so history
     /// created before profiles existed, or by a config-file run, stays openable.
@@ -124,35 +144,9 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
     ) -> Result<(), Error> {
-        let Some(profiles) = self.profiles() else {
-            return Ok(());
-        };
-        if profiles.session_binding(session_id).await.is_some() {
-            return Ok(());
+        for host in self.ports().session_hosts() {
+            host.adopt(session_id).await?;
         }
-        let exists = self
-            .config
-            .provider
-            .history_store()
-            .get_session(session_id)
-            .await
-            .map_err(|err| Error::internal_error().data(err.to_string()))?
-            .is_some();
-        if !exists {
-            return Ok(());
-        }
-        profiles
-            .adopt_unbound_session(session_id)
-            .await
-            .map_err(|err| {
-                Error::internal_error().data(serde_json::json!({
-                    "message": format_prefixed_error_chain(
-                        "Failed to bind session to a profile",
-                        &err,
-                    ),
-                    "sessionId": session_id,
-                }))
-            })?;
         Ok(())
     }
 
@@ -161,15 +155,15 @@ impl LocalAgentHandle {
         session_id: &str,
     ) -> Result<
         Option<(
-            Arc<LocalAgentHandle>,
+            Arc<AgentRuntime>,
             crate::profile_host::SessionProfileBinding,
         )>,
         Error,
     > {
-        let Some(profiles) = self.profiles() else {
+        let Some(profiles) = self.profile_host() else {
             return Ok(None);
         };
-        let Some(binding) = profiles.session_binding(session_id).await else {
+        let Some(binding) = self.session_binding(session_id).await else {
             return Ok(None);
         };
         let runtime = profiles
@@ -337,10 +331,8 @@ impl LocalAgentHandle {
                 None
             }
         };
-        let bound_handle = bound
-            .as_ref()
-            .and_then(|(handle, _)| handle.as_any().downcast_ref::<LocalAgentHandle>());
-        let runtime: &LocalAgentHandle = bound_handle.unwrap_or(self);
+        let bound_handle = bound.as_ref().and_then(|(handle, _)| handle.local());
+        let runtime: &AgentRuntime = bound_handle.unwrap_or(self);
 
         let guard = runtime.session_materializer.lock_session(session_id).await;
         if let Err(error) = Box::pin(runtime.terminate_session_in_runtime(session_id)).await {
@@ -357,7 +349,7 @@ impl LocalAgentHandle {
         self.config.todo_store.remove(session_id);
         match self.bound_session_handle(session_id).await {
             Ok(Some((handle, _))) => {
-                if let Some(local) = handle.as_any().downcast_ref::<LocalAgentHandle>() {
+                if let Some(local) = handle.local() {
                     local.config.todo_store.remove(session_id);
                 }
             }
@@ -396,7 +388,7 @@ impl LocalAgentHandle {
     #[doc(hidden)]
     pub async fn unload_session_if_idle(&self, session_id: &str) -> Result<bool, Error> {
         if let Some((session_handle, _)) = self.bound_session_handle(session_id).await?
-            && let Some(local) = session_handle.as_any().downcast_ref::<LocalAgentHandle>()
+            && let Some(local) = session_handle.local()
         {
             return Box::pin(local.unload_idle_in_runtime(session_id)).await;
         }
@@ -412,7 +404,7 @@ impl LocalAgentHandle {
     /// so the root's own registry reports it as not loaded. Observe only; a
     /// member is never built. The members' `SessionHost` answers, and
     /// declines a session this handle holds itself.
-    async fn member_hosting_session(&self, session_id: &str) -> Option<Arc<LocalAgentHandle>> {
+    async fn member_hosting_session(&self, session_id: &str) -> Option<Arc<AgentRuntime>> {
         Some(self.loaded_host(session_id, false).await?.runtime)
     }
 
@@ -422,7 +414,7 @@ impl LocalAgentHandle {
     /// (status timeout) is treated as busy.
     pub async fn session_is_busy(&self, session_id: &str) -> Result<bool, Error> {
         if let Some((session_handle, _)) = self.bound_session_handle(session_id).await?
-            && let Some(local) = session_handle.as_any().downcast_ref::<LocalAgentHandle>()
+            && let Some(local) = session_handle.local()
         {
             return Box::pin(local.session_is_busy_in_runtime(session_id)).await;
         }

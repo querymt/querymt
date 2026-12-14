@@ -1625,7 +1625,7 @@ async fn test_legacy_local_fork_undo_still_restores_inherited_history() -> Resul
 
 #[tokio::test]
 async fn test_undo_without_snapshot_backend_reports_unavailable_backend() -> Result<()> {
-    use crate::agent::LocalAgentHandle;
+    use crate::agent::AgentRuntime;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::{McpToolState, SessionRuntime};
     use crate::agent::session_actor::SessionActor;
@@ -1664,7 +1664,7 @@ async fn test_undo_without_snapshot_backend_reports_unavailable_backend() -> Res
     let llm = LLMParams::new().provider("mock").model("mock");
     let config =
         Arc::new(AgentConfigBuilder::new(Arc::new(registry), fixture.storage.clone(), llm).build());
-    let handle = LocalAgentHandle::from_config(config);
+    let handle = AgentRuntime::from_config(config);
 
     let runtime = SessionRuntime::new(
         Some(fixture.worktree.path().to_path_buf()),

@@ -106,7 +106,7 @@ impl Stages {
         Self(Some(Box::new(register)))
     }
 
-    /// The factories to give `LocalAgentHandle::from_config_with` so that a
+    /// The factories to give `AgentRuntime::from_config_with` so that a
     /// runtime installed over the config carries them (installing replaces
     /// the table that `apply` sets).
     pub fn factories(self) -> Vec<super::ExtensionFactory> {
@@ -123,13 +123,13 @@ impl Stages {
 
 /// An extension that registers what `register` registers, for a test that
 /// builds a runtime and installs its handlers through
-/// `LocalAgentHandle::from_config_with`.
+/// `AgentRuntime::from_config_with`.
 pub struct ScriptedExtension {
     register: Mutex<Option<Register>>,
 }
 
 impl ScriptedExtension {
-    /// The factory `LocalAgentHandle::from_config_with` takes.
+    /// The factory `AgentRuntime::from_config_with` takes.
     pub fn factory(
         register: impl FnOnce(&mut AgentRuntimeBuilder) + Send + 'static,
     ) -> super::ExtensionFactory {

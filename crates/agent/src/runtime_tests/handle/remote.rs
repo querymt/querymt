@@ -96,13 +96,10 @@ async fn test_remote_node_cache_expires_stale_entries() {
 #[cfg(feature = "remote")]
 #[test]
 fn test_remote_node_lookup_config_defaults() {
-    assert_eq!(
-        LocalAgentHandle::remote_node_info_timeout().as_millis(),
-        3000
-    );
-    assert_eq!(LocalAgentHandle::remote_node_lookup_parallelism(), 8);
-    assert_eq!(LocalAgentHandle::remote_node_cache_ttl().as_millis(), 10000);
-    assert_eq!(LocalAgentHandle::stale_lan_probe_ttl().as_millis(), 1500);
+    assert_eq!(AgentRuntime::remote_node_info_timeout().as_millis(), 3000);
+    assert_eq!(AgentRuntime::remote_node_lookup_parallelism(), 8);
+    assert_eq!(AgentRuntime::remote_node_cache_ttl().as_millis(), 10000);
+    assert_eq!(AgentRuntime::stale_lan_probe_ttl().as_millis(), 1500);
 }
 
 #[cfg(feature = "remote")]
@@ -113,9 +110,9 @@ fn test_should_skip_stale_dht_record_keeps_lan_but_skips_iroh() {
         mesh_id: "mesh-a".to_string(),
     };
 
-    assert!(!LocalAgentHandle::should_skip_stale_dht_record(&lan, false));
-    assert!(LocalAgentHandle::should_skip_stale_dht_record(&iroh, false));
-    assert!(!LocalAgentHandle::should_skip_stale_dht_record(&iroh, true));
+    assert!(!AgentRuntime::should_skip_stale_dht_record(&lan, false));
+    assert!(AgentRuntime::should_skip_stale_dht_record(&iroh, false));
+    assert!(!AgentRuntime::should_skip_stale_dht_record(&iroh, true));
 }
 
 #[cfg(feature = "remote")]

@@ -101,7 +101,7 @@ impl ProfileRuntime {
     pub fn session_handle(
         &self,
         agent_id: Option<&str>,
-    ) -> Option<Arc<crate::agent::LocalAgentHandle>> {
+    ) -> Option<Arc<crate::agent::AgentRuntime>> {
         match agent_id {
             Some(agent_id) => self.agent.delegate(agent_id),
             None => Some(self.agent.handle()),
@@ -1357,6 +1357,7 @@ where
         )));
     }
 
+    #[cfg(feature = "remote")]
     fn set_mesh_attach(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
         *self.mesh.lock().expect("profile mesh mutex poisoned") = Some(mesh);
     }
@@ -1376,6 +1377,7 @@ where
         .await;
     }
 
+    #[cfg(feature = "remote")]
     async fn set_mesh_attached(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
         self.set_mesh_attach(mesh.clone());
         for runtime in self.runtimes.lock().await.values() {
@@ -1488,14 +1490,6 @@ where
 
     async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
         ProfileRuntimeManager::workspace_profiles(self).await
-    }
-
-    fn set_mesh_handle(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
-        self.set_mesh_attach(mesh);
-    }
-
-    async fn set_mesh(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
-        self.set_mesh_attached(mesh).await;
     }
 
     async fn forget_session_binding(&self, session_id: &str) -> Option<SessionProfileBinding> {

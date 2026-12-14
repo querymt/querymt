@@ -38,7 +38,7 @@ pub(super) fn with_skipped_list(
 
 /// Agent-wide notification fan-out: the WebSocket connections through the
 /// broadcast, the stdio client through the bridge (see
-/// [`LocalAgentHandle::notify_all_clients`]). The two reach different
+/// [`AgentRuntime::notify_all_clients`]). The two reach different
 /// clients, so nothing arrives twice.
 #[derive(Clone)]
 pub(crate) struct ClientNotifier {
@@ -69,10 +69,10 @@ impl ClientNotifier {
     }
 }
 
-impl LocalAgentHandle {
-    /// Construct a `LocalAgentHandle` from a shared `AgentConfig`.
+impl AgentRuntime {
+    /// Construct a `AgentRuntime` from a shared `AgentConfig`.
     ///
-    /// This is the canonical way to create a `LocalAgentHandle` after building
+    /// This is the canonical way to create a `AgentRuntime` after building
     /// an `AgentConfig` via `AgentConfigBuilder::build()`.
     pub fn from_config(config: Arc<AgentConfig>) -> Self {
         Self::from_config_with(config, Vec::new())
@@ -95,7 +95,7 @@ impl LocalAgentHandle {
         };
         // In order: a factory sees what the ones before it set in the state.
         let extras = extensions.into_iter().map(|build| build(&env)).collect();
-        let installed = Self::default_extensions(
+        let installed = super::ext_methods::Core::default_extensions(
             &handle.profiles,
             &handle.config,
             &handle.feature_state,
@@ -434,14 +434,14 @@ impl LocalAgentHandle {
             ));
         };
 
-        let Some(profiles) = self.profiles() else {
+        let Some(profiles) = self.profile_host() else {
             return Ok(crate::agent::session_registry::config_options(
                 mode,
                 reasoning_effort,
             ));
         };
 
-        let Some(binding) = profiles.session_binding(session_id).await else {
+        let Some(binding) = self.session_binding(session_id).await else {
             return Ok(crate::agent::session_registry::config_options(
                 mode,
                 reasoning_effort,
@@ -633,7 +633,7 @@ impl LocalAgentHandle {
     ) -> bool {
         let mut removed =
             Self::remove_session_bridge_routes_from_handle(self, session_id, connection_id);
-        if let Some(profiles) = self.profiles() {
+        if let Some(profiles) = self.profile_host() {
             for runtime in profiles.materialized_runtimes().await {
                 removed |= Self::remove_session_bridge_routes_from_handle(
                     &runtime.handle(),
@@ -646,7 +646,7 @@ impl LocalAgentHandle {
     }
 
     fn remove_session_bridge_routes_from_handle(
-        handle: &LocalAgentHandle,
+        handle: &AgentRuntime,
         session_id: &str,
         connection_id: &Arc<str>,
     ) -> bool {
@@ -713,7 +713,7 @@ impl LocalAgentHandle {
 
     /// The local members that have been built, in ID order: what the
     /// runtime's member-runtimes providers list.
-    pub fn local_members(&self) -> Vec<Arc<LocalAgentHandle>> {
+    pub fn local_members(&self) -> Vec<Arc<AgentRuntime>> {
         self.ports()
             .member_runtimes()
             .iter()
@@ -724,7 +724,7 @@ impl LocalAgentHandle {
     /// The local member `id`, built on first use: `None` for an unknown id,
     /// a remote member and a member that cannot be built. The members'
     /// `MemberRuntimes` providers answer it, in contribution order.
-    pub(crate) fn local_member(&self, id: &str) -> Option<Arc<LocalAgentHandle>> {
+    pub(crate) fn local_member(&self, id: &str) -> Option<Arc<AgentRuntime>> {
         self.ports()
             .member_runtimes()
             .iter()
@@ -779,7 +779,7 @@ impl LocalAgentHandle {
         &self,
         req: NewSessionRequest,
     ) -> std::result::Result<NewSessionResponse, Error> {
-        // Auth check stays on LocalAgentHandle (connection-level concern)
+        // Auth check stays on AgentRuntime (connection-level concern)
         if let Ok(state) = self.client_state.lock()
             && let Some(state) = state.as_ref()
         {
@@ -790,7 +790,7 @@ impl LocalAgentHandle {
             }
         }
 
-        let Some(profiles) = self.profiles() else {
+        let Some(profiles) = self.profile_host() else {
             return self
                 .materialize_new_session(&SessionHost::Connection(self), req)
                 .await;
@@ -840,7 +840,7 @@ impl LocalAgentHandle {
             .await?;
         let session_id = prepared.session_id.clone();
         if let Some(binding) = host.binding()
-            && let Some(profiles) = self.profiles()
+            && let Some(profiles) = self.profile_host()
             && let Err(error) = profiles
                 .set_session_binding(&session_id, binding.clone())
                 .await
@@ -966,7 +966,7 @@ impl LocalAgentHandle {
             let bound = self.bound_session_handle(&session_id).await?;
             let meta_handle = bound
                 .as_ref()
-                .and_then(|(handle, _)| handle.as_any().downcast_ref::<LocalAgentHandle>())
+                .and_then(|(handle, _)| handle.local())
                 .unwrap_or(self);
             let mut meta = meta_handle
                 .session_load_snapshot_meta(&session_id, load_window)
@@ -981,9 +981,9 @@ impl LocalAgentHandle {
             return Ok(LoadSessionResponse::new().meta(meta));
         }
 
-        if let Some(profiles) = self.profiles() {
+        if let Some(profiles) = self.profile_host() {
             self.adopt_unbound_session_binding(&session_id).await?;
-            let binding = profiles.session_binding(&session_id).await.ok_or_else(|| {
+            let binding = self.session_binding(&session_id).await.ok_or_else(|| {
                 Error::invalid_params().data(serde_json::json!({
                     "message": "Session has no profile binding",
                     "sessionId": session_id,
@@ -1245,9 +1245,10 @@ impl LocalAgentHandle {
         if self.shutdown_done.swap(true, Ordering::SeqCst) {
             return;
         }
-        log::info!("LocalAgentHandle: Requesting shutdown");
+        log::info!("AgentRuntime: Requesting shutdown");
 
-        // Installed extensions stop first, in the reverse of their start order.
+        // Installed extensions stop first, in the reverse of their start order
+        // (the scheduler, then delegation and its members, then the mesh).
         self.stop_extensions().await;
 
         // The delegation extension stopped the service and its members if
@@ -1261,11 +1262,9 @@ impl LocalAgentHandle {
         )
         .await;
 
-        self.feature_state.runtime_shutdown(self);
-
         self.config.shutdown().await;
 
-        log::info!("LocalAgentHandle: Shutdown requested");
+        log::info!("AgentRuntime: Shutdown requested");
     }
 }
 

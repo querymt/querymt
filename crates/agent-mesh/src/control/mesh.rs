@@ -1,7 +1,7 @@
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use agent_client_protocol::Error;
-use querymt_agent_runtime::LocalAgentHandle;
+use querymt_agent_runtime::AgentRuntime;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
@@ -253,7 +253,7 @@ fn map_invite_record(record: &crate::invite::InviteRecord) -> MeshInviteInfo {
 }
 
 #[allow(unused_variables)] // `agent` is read with some feature sets only
-pub async fn status(agent: &LocalAgentHandle) -> MeshStatusInfo {
+pub async fn status(agent: &AgentRuntime) -> MeshStatusInfo {
     {
         if let Some(mesh) = agent.mesh() {
             let transport = if mesh.is_iroh_transport_internal() {
@@ -332,10 +332,7 @@ pub async fn status(agent: &LocalAgentHandle) -> MeshStatusInfo {
     }
 }
 
-pub async fn join(
-    agent: &LocalAgentHandle,
-    request: MeshJoinRequest,
-) -> Result<MeshJoinInfo, Error> {
+pub async fn join(agent: &AgentRuntime, request: MeshJoinRequest) -> Result<MeshJoinInfo, Error> {
     {
         let invite =
             crate::invite::SignedInviteGrant::decode(request.invite.trim()).map_err(|e| {
@@ -387,7 +384,7 @@ pub async fn join(
 /// Read what an invite says without acting on it: no dial, no use consumed, no
 /// membership change, and no running mesh needed.
 pub async fn inspect_invite(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: InspectMeshInviteRequest,
 ) -> Result<MeshInviteInspectInfo, Error> {
     {
@@ -431,10 +428,7 @@ pub async fn inspect_invite(
 
 /// Stop this agent's membership in a joined mesh, then tell every client
 /// (`querymt/mesh/left`, the counterpart of `querymt/mesh/joined`).
-pub async fn leave(
-    agent: &LocalAgentHandle,
-    request: LeaveMeshRequest,
-) -> Result<MeshLeftInfo, Error> {
+pub async fn leave(agent: &AgentRuntime, request: LeaveMeshRequest) -> Result<MeshLeftInfo, Error> {
     {
         let outcome = agent
             .leave_mesh_scope(&request.mesh_id, request.forget_peers)
@@ -466,14 +460,14 @@ pub async fn leave(
     }
 }
 
-pub async fn list_nodes(agent: &LocalAgentHandle) -> MeshNodesInfo {
+pub async fn list_nodes(agent: &AgentRuntime) -> MeshNodesInfo {
     MeshNodesInfo {
         nodes: crate::control::remote::list_remote_nodes(agent).await,
     }
 }
 
 pub async fn create_invite(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: CreateMeshInviteRequest,
 ) -> Result<MeshInviteCreatedInfo, Error> {
     {
@@ -526,7 +520,7 @@ pub async fn create_invite(
     }
 }
 
-pub async fn list_invites(agent: &LocalAgentHandle) -> Result<MeshInviteListInfo, Error> {
+pub async fn list_invites(agent: &AgentRuntime) -> Result<MeshInviteListInfo, Error> {
     {
         let Some(mesh) = agent.mesh() else {
             return Ok(MeshInviteListInfo {
@@ -548,7 +542,7 @@ pub async fn list_invites(agent: &LocalAgentHandle) -> Result<MeshInviteListInfo
 }
 
 pub async fn revoke_invite(
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     request: RevokeMeshInviteRequest,
 ) -> Result<MeshInviteRevokedInfo, Error> {
     {
@@ -652,7 +646,7 @@ mod tests {
         dir: &Path,
         joined: &[&str],
         hosted: &[&str],
-    ) -> (LocalAgentHandle, PathBuf) {
+    ) -> (AgentRuntime, PathBuf) {
         let (config, _fixture, _config_dir) = CatalogFixture::config().await;
         let agent = crate::extension::handle_with_mesh(config);
         let state_path = dir.join("identity.key.mesh_state.json");
@@ -696,10 +690,7 @@ mod tests {
         (agent, state_path)
     }
 
-    async fn inspect(
-        agent: &LocalAgentHandle,
-        invite: &SignedInviteGrant,
-    ) -> MeshInviteInspectInfo {
+    async fn inspect(agent: &AgentRuntime, invite: &SignedInviteGrant) -> MeshInviteInspectInfo {
         inspect_invite(
             agent,
             InspectMeshInviteRequest {
@@ -714,7 +705,7 @@ mod tests {
         error.data.clone().unwrap()["reason"].clone()
     }
 
-    async fn mesh_off_agent() -> LocalAgentHandle {
+    async fn mesh_off_agent() -> AgentRuntime {
         let (config, _fixture, dir) = CatalogFixture::config().await;
         std::mem::forget(dir);
         crate::extension::handle_with_mesh(config)

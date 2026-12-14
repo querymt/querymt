@@ -2127,7 +2127,7 @@ fn event_kind_name(kind: &AgentEventKind) -> String {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use querymt_agent_runtime::agent::LocalAgentHandle;
+    use querymt_agent_runtime::agent::AgentRuntime;
     use querymt_agent_runtime::error::AgentError;
     use querymt_agent_runtime::extension::{
         ConnectedRemoteSession, InstalledEndpoint, NewRemoteSchedule, RemoteSessionConnectError,
@@ -2155,7 +2155,7 @@ mod unit_tests {
 
         async fn installed(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
         ) -> Option<InstalledEndpoint> {
             None
@@ -2163,7 +2163,7 @@ mod unit_tests {
 
         async fn connect_for_operation(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             node_id: &str,
         ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
@@ -2174,7 +2174,7 @@ mod unit_tests {
 
         async fn replace_failed(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             _attachment_id: u64,
             node_id: Option<&str>,
@@ -2188,7 +2188,7 @@ mod unit_tests {
 
         async fn reattach_from_bookmark(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _bookmark: &RemoteSessionBookmark,
         ) -> Result<Arc<dyn SessionEndpoint>, AgentError> {
             Err(AgentError::Internal("no mesh".to_string()))
@@ -2196,7 +2196,7 @@ mod unit_tests {
 
         async fn load_remote_session(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             _bookmark: RemoteSessionBookmark,
             _window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
@@ -2207,7 +2207,7 @@ mod unit_tests {
 
         async fn create_remote_schedule(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _request: NewRemoteSchedule,
         ) -> Result<String, agent_client_protocol::Error> {
@@ -2216,7 +2216,7 @@ mod unit_tests {
 
         async fn remote_schedules(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _session_id: Option<String>,
         ) -> Result<Vec<Schedule>, agent_client_protocol::Error> {
@@ -2225,7 +2225,7 @@ mod unit_tests {
 
         async fn apply_remote_schedule(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _schedule_public_id: String,
             _action: ScheduleAction,
@@ -2235,7 +2235,7 @@ mod unit_tests {
 
         async fn list_remote_acp(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _query: querymt_agent_runtime::extension::AcpRemoteQuery,
             local: futures_util::future::BoxFuture<
                 'static,
@@ -2253,7 +2253,7 @@ mod unit_tests {
 
         async fn remote_lifecycles(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _summaries: &[querymt_agent_protocol_types::session::listing::SessionSummary],
         ) -> std::collections::HashMap<
             String,
@@ -2264,7 +2264,7 @@ mod unit_tests {
 
         async fn merge_remote_bookmarks(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_store: &Arc<dyn querymt_agent_runtime::session::store::SessionStore>,
             _groups: &mut Vec<querymt_agent_protocol_types::session::listing::SessionGroup>,
         ) {
@@ -2272,14 +2272,14 @@ mod unit_tests {
 
         async fn merge_remote_live(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _groups: &mut Vec<querymt_agent_protocol_types::session::listing::SessionGroup>,
         ) {
         }
 
         async fn remote_lifecycle(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _session_id: &str,
         ) -> Result<
@@ -2295,7 +2295,7 @@ mod unit_tests {
 
         async fn patch_remote_lifecycle(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _session_id: &str,
             _patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
@@ -2312,7 +2312,7 @@ mod unit_tests {
 
         async fn fork_remote_session(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _request: querymt_agent_core::protocol::ForkSessionRequest,
         ) -> Result<querymt_agent_core::protocol::ForkSessionResponse, agent_client_protocol::Error>
@@ -2322,7 +2322,7 @@ mod unit_tests {
 
         async fn resume_remote_session(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             _bookmark: RemoteSessionBookmark,
         ) -> Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>
@@ -2332,7 +2332,7 @@ mod unit_tests {
 
         async fn stop_remote_session(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
         ) -> Result<(), agent_client_protocol::Error> {
             Ok(())
@@ -2340,7 +2340,7 @@ mod unit_tests {
 
         async fn lock_for_delete(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
         ) -> Box<dyn querymt_agent_runtime::extension::DeleteHold> {
             Box::new(NoHold)
@@ -2348,7 +2348,7 @@ mod unit_tests {
 
         async fn open_delegation_session(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _member: &querymt_agent_core::delegation::roster::RemoteMember,
             _cwd: Option<String>,
         ) -> Result<(String, Arc<dyn SessionEndpoint>), agent_client_protocol::Error> {
@@ -2357,7 +2357,7 @@ mod unit_tests {
 
         async fn set_member_session_lifecycle(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _member: &querymt_agent_core::delegation::roster::RemoteMember,
             _session_id: &str,
             _patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
@@ -2374,7 +2374,7 @@ mod unit_tests {
 
         async fn remote_profiles(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
         ) -> Result<serde_json::Value, agent_client_protocol::Error> {
             Err(agent_client_protocol::Error::method_not_found())
@@ -2382,7 +2382,7 @@ mod unit_tests {
 
         async fn remote_delegate_models(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
         ) -> Result<
@@ -2394,7 +2394,7 @@ mod unit_tests {
 
         async fn remote_set_delegate_model(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _node_id: &str,
             _request: querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
         ) -> Result<
@@ -2406,7 +2406,7 @@ mod unit_tests {
 
         async fn remote_reference_glance(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _id: &str,
             _owner_node_id: &str,
         ) -> Result<
@@ -2418,7 +2418,7 @@ mod unit_tests {
 
         async fn read_remote_history_page(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             _bookmark: &RemoteSessionBookmark,
             _source: &querymt_agent_runtime::agent::handle::HistorySource,
@@ -2437,7 +2437,7 @@ mod unit_tests {
 
         async fn ensure_remote_history_complete(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             _bookmark: &RemoteSessionBookmark,
         ) -> Result<(), agent_client_protocol::Error> {
@@ -2446,7 +2446,7 @@ mod unit_tests {
 
         async fn remote_prompt_records(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             _events: &[querymt_agent_core::events::AgentEvent],
             _deadline: tokio::time::Instant,
@@ -2457,7 +2457,7 @@ mod unit_tests {
 
         async fn remote_session_events(
             &self,
-            _runtime: &LocalAgentHandle,
+            _runtime: &AgentRuntime,
             _session_id: &str,
             _session_ref: &Arc<dyn SessionEndpoint>,
         ) -> Result<Option<Vec<querymt_agent_core::events::AgentEvent>>, AgentError> {

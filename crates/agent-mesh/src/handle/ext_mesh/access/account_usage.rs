@@ -102,7 +102,7 @@ fn same_account_binding(defaults: &querymt::LLMParams, provider: &str) -> bool {
 pub(super) fn register(
     router: &InboundRouter,
     actor: &kameo::actor::ActorRef<RemoteNodeManager>,
-    agent: &LocalAgentHandle,
+    agent: &AgentRuntime,
     store: Arc<dyn QuotaStore>,
 ) {
     let config = agent.config.clone();
@@ -136,7 +136,7 @@ pub(super) fn register(
     );
 }
 
-pub(super) async fn read(agent: &LocalAgentHandle, req: ExtRequest) -> Result<ExtResponse, Error> {
+pub(super) async fn read(agent: &AgentRuntime, req: ExtRequest) -> Result<ExtResponse, Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Params {

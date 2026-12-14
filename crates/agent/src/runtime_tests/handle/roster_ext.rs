@@ -8,7 +8,7 @@ fn local(id: &str) -> Value {
 }
 
 async fn call(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     method: &str,
     params: Value,
 ) -> Result<Value, agent_client_protocol::Error> {
@@ -21,7 +21,7 @@ async fn call(
     Ok(serde_json::from_str(response.0.get()).expect("valid JSON"))
 }
 
-async fn list(handle: &LocalAgentHandle, profile: &str) -> (u64, Vec<String>) {
+async fn list(handle: &AgentRuntime, profile: &str) -> (u64, Vec<String>) {
     let list = call(handle, "querymt/agents/list", json!({"profileId": profile}))
         .await
         .expect("list");

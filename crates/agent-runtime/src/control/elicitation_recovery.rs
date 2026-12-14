@@ -62,11 +62,7 @@ impl ElicitationRecoveryRegistry {
         );
     }
 
-    pub async fn remove_connection(
-        &self,
-        connection_id: &str,
-        agent: &crate::agent::LocalAgentHandle,
-    ) {
+    pub async fn remove_connection(&self, connection_id: &str, agent: &crate::agent::AgentRuntime) {
         let session_ids = {
             let mut state = self.inner.lock().await;
             state.connections.remove(connection_id);
@@ -98,7 +94,7 @@ impl ElicitationRecoveryRegistry {
         owners: &crate::acp::shared::SessionOwnerMap,
         connection_id: &str,
         session_id: &str,
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
     ) {
         let session_lock = self.session_lock(session_id).await;
         let _guard = session_lock.lock().await;
@@ -143,7 +139,7 @@ impl ElicitationRecoveryRegistry {
         &self,
         connection_id: &str,
         session_id: &str,
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
     ) -> Option<String> {
         // Registration and waiter binding form one lifecycle operation. Keep
         // other sessions and connection teardown independent of actor awaits.
@@ -234,7 +230,7 @@ impl ElicitationRecoveryRegistry {
         connection_id: &str,
         session_id: &str,
         elicitation_id: &str,
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
     ) -> Option<crate::elicitation::ClaimedElicitationDelivery> {
         let session_lock = self.session_lock(session_id).await;
         let _guard = session_lock.lock().await;
@@ -281,7 +277,7 @@ impl ElicitationRecoveryRegistry {
         &self,
         connection_id: &str,
         request: &ListPendingElicitationSessionsRequest,
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
     ) -> Result<ListPendingElicitationSessionsResponse, Error> {
         let supports_forms = self
             .verify_connection(connection_id, request.version)
@@ -343,7 +339,7 @@ impl ElicitationRecoveryRegistry {
         &self,
         connection_id: &str,
         request: &AttachPendingElicitationSessionRequest,
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
     ) -> Result<AttachPendingElicitationSessionResponse, Error> {
         let session_lock = self.session_lock(&request.session_id).await;
         let _guard = session_lock.lock().await;
@@ -413,7 +409,7 @@ impl ElicitationRecoveryRegistry {
     pub async fn retire_session_if_idle(
         &self,
         session_id: &str,
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
     ) {
         let session_lock = self.session_lock(session_id).await;
         let _guard = session_lock.lock().await;

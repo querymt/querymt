@@ -115,7 +115,7 @@ async fn probe_workers_serialize_canonical_roots_before_trying_the_lease() {
     assert!(second.unwrap());
 }
 
-impl LocalAgentHandle {
+impl AgentRuntime {
     #[doc(hidden)]
     pub async fn observe_session_runtimes(
         &self,
@@ -139,7 +139,7 @@ impl LocalAgentHandle {
                 );
             }
             let mut profiles = ProfileActors::new();
-            if let Some(manager) = self.profiles() {
+            if let Some(manager) = self.profile_host() {
                 for runtime in manager.materialized_runtimes().await {
                     let mut ids = vec![None];
                     if let Some(local) = runtime.session_handle(None) {
@@ -224,7 +224,7 @@ impl LocalAgentHandle {
                         .or_else(|| {
                             // A directly used profile/delegate owns its registry without a manager.
                             // Server-root lookups must still honor the persisted profile route.
-                            if self.profiles().is_none() {
+                            if self.profile_host().is_none() {
                                 owned.get(session_id).filter(|actor| !actor.is_remote())
                             } else {
                                 None

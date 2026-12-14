@@ -1,7 +1,7 @@
 use super::builder::AgentRuntimeBuilder;
 use super::error::{ExtensionError, InstallError};
 use super::ids::{ExtensionId, PortId};
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use async_trait::async_trait;
 use std::sync::{Arc, Weak};
 
@@ -9,8 +9,8 @@ use std::sync::{Arc, Weak};
 /// reference kept by an extension would be a reference cycle.
 ///
 /// Until the handle is renamed `AgentRuntime`, it refers to
-/// [`LocalAgentHandle`].
-pub type WeakAgentRuntime = Weak<LocalAgentHandle>;
+/// [`AgentRuntime`].
+pub type WeakAgentRuntime = Weak<AgentRuntime>;
 
 /// What an extension needs to be running before it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]

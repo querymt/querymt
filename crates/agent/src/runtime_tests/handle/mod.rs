@@ -60,14 +60,14 @@ use kameo::actor::Spawn;
 // ── Shared fixture ───────────────────────────────────────────────────────
 
 struct HandleFixture {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
     /// The scheduler extension the handle was composed with.
     schedules: Arc<crate::Schedules>,
     _temp_dir: tempfile::TempDir,
 }
 
 struct RealStorageHandleFixture {
-    handle: LocalAgentHandle,
+    handle: Arc<AgentRuntime>,
     schedules: Arc<crate::Schedules>,
     storage: Arc<crate::session::sqlite_storage::SqliteStorage>,
     _temp_dir: tempfile::TempDir,
@@ -99,7 +99,7 @@ fn handle_with_roster(
     config: Arc<AgentConfig>,
     registry: Arc<querymt::plugin::host::PluginRegistry>,
     storage: Arc<dyn StorageBackend>,
-) -> (LocalAgentHandle, Arc<crate::Schedules>) {
+) -> (AgentRuntime, Arc<crate::Schedules>) {
     let roster = querymt_agent_delegation::roster::test_roster_on(registry, storage);
     let first =
         vec![querymt_agent_delegation::members::members_factory_without_root_roster(roster)];
@@ -278,7 +278,7 @@ fn raw_params(value: &str) -> Arc<serde_json::value::RawValue> {
 }
 
 async fn ext_method_json(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     method: &str,
     params: serde_json::Value,
 ) -> serde_json::Value {
@@ -518,7 +518,7 @@ impl RealStorageHandleFixture {
         let config = Arc::new(builder.build());
         let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
         Self {
-            handle,
+            handle: Arc::new(handle),
             schedules,
             storage,
             _temp_dir: temp_dir,
@@ -758,6 +758,7 @@ mod schedule_notifications;
 mod scheduler;
 mod session_ops_ext;
 mod session_project_commands;
+mod shutdown_order;
 mod stdio_ext;
 mod worktree_ops_ext;
 mod worktree_slash_commands;

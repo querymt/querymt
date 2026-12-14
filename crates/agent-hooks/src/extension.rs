@@ -36,7 +36,7 @@ impl HooksExtension {
 }
 
 /// The hooks extension for `hooks`, as the composition root lists it
-/// (`LocalAgentHandle::from_config_with`).
+/// (`AgentRuntime::from_config_with`).
 pub fn factory(hooks: Hooks) -> querymt_agent_runtime::extension::ExtensionFactory {
     Box::new(move |_env| Arc::new(HooksExtension::new(hooks)))
 }

@@ -16,7 +16,7 @@ use crate::acp::protocol::{
     UsageUpdate,
 };
 use crate::acp::snapshot_view::LoadSnapshotView;
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
 use crate::control::delegation_notifications::DelegationUpdateNotification;
 use crate::send_agent::SendAgent;
 use crate::session::config_projection::SessionConfigProjection;
@@ -398,7 +398,7 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
 
     // The response is queued: the held live events follow it.
     if let Some((hold, cut)) = load_release {
-        match agent.as_any().downcast_ref::<AgentHandle>() {
+        match agent.local() {
             Some(local) => hold.release_with(cut, local.config.event_sink.fanout()),
             None => hold.release(cut.unwrap_or_default(), None),
         }
@@ -519,7 +519,7 @@ async fn attach_rpc_session_locked<S: SendAgent>(
 
     let ownership_inserted =
         subscribe_connection(session_owners, session_id.to_string(), conn_id).await;
-    let Some(local_agent) = agent.as_any().downcast_ref::<AgentHandle>() else {
+    let Some(local_agent) = agent.local() else {
         if bridge_required {
             session_owners
                 .set_interaction_owner(session_id, conn_id)
@@ -4133,7 +4133,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                                     };
 
                                     if let Some(query_agent) =
-                                        agent.as_any().downcast_ref::<AgentHandle>()
+                                        agent.local()
                                     {
                                         match crate::elicitation::resolve_elicitation_from_connection(
                                             query_agent,
@@ -4202,7 +4202,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                 ) =>
                 {
                     let name = normalize_querymt_ext_method(m);
-                    let Some(local_agent) = agent.as_any().downcast_ref::<AgentHandle>() else {
+                    let Some(local_agent) = agent.local() else {
                         // A transport double, answered in the old order: a
                         // connection without a registry is denied, then the
                         // parameters are read, then there is no local agent.
@@ -4341,7 +4341,7 @@ fn rpc_session_load<'a, S: SendAgent>(
                 let mut cut = snapshot.as_ref().map(|snapshot| snapshot.cut);
                 if let Some(translator) = context.translator.as_ref() {
                     let recovered = seed_translator_from_load(
-                        agent.as_any().downcast_ref::<AgentHandle>(),
+                        agent.local(),
                         &session_id,
                         &r,
                         snapshot.as_ref(),
@@ -4369,7 +4369,7 @@ fn rpc_session_load<'a, S: SendAgent>(
                         .and_then(serde_json::Value::as_object_mut),
                     capabilities,
                 );
-                let local_agent = agent.as_any().downcast_ref::<AgentHandle>();
+                let local_agent = agent.local();
                 if let (Some(hooks), Some(local_agent)) =
                     (context.session_hooks.as_ref(), local_agent)
                     && let Err(error) = hooks
@@ -4550,10 +4550,8 @@ fn rpc_querymt_ext_method<'a, S: SendAgent>(
                         && value.get("attached").and_then(serde_json::Value::as_bool)
                             == Some(false));
                     if attached
-                        && let (Some(hooks), Some(local_agent)) = (
-                            context.session_hooks.as_ref(),
-                            agent.as_any().downcast_ref::<AgentHandle>(),
-                        )
+                        && let (Some(hooks), Some(local_agent)) =
+                            (context.session_hooks.as_ref(), agent.local())
                         && let Err(error) = hooks
                             .on_remote_session_attached(local_agent, &session_id, &mut value)
                             .await
@@ -4568,14 +4566,14 @@ fn rpc_querymt_ext_method<'a, S: SendAgent>(
                         && params["wait_for_updates"] == true
                         && value["phase"] == "idle"
                         && let Some(delivery) = context.delivery.as_ref()
-                        && let Some(local) = agent.as_any().downcast_ref::<AgentHandle>()
+                        && let Some(local) = agent.local()
                     {
                         use crate::acp::delivery::{PROMPT_WAIT_LIMIT, WaitOutcome};
                         let runtime = serde_json::from_value(value.clone())
                             .map_err(Error::into_internal_error)?;
                         let synced = tokio::time::timeout(PROMPT_WAIT_LIMIT, async {
                             let marker =
-                                local.session_delivery_barrier(&session_id, runtime).await?;
+                                crate::agent::handle::ext_methods::Sessions::session_delivery_barrier(local, &session_id, runtime).await?;
                             if marker.tip > 0
                                 && marker.runtime.phase
                                     == crate::agent::messages::SessionRuntimePhase::Idle
@@ -6214,10 +6212,8 @@ mod tests {
         ) -> Result<(), Error> {
             unreachable!()
         }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self.local_handle
-                .as_deref()
-                .map_or(self as &dyn std::any::Any, |handle| handle)
+        fn local(&self) -> Option<&AgentHandle> {
+            self.local_handle.as_deref()
         }
     }
 
@@ -6891,9 +6887,6 @@ mod tests {
             ) -> Result<(), Error> {
                 unreachable!()
             }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
         }
 
         let output = handle_rpc_message_with_context(
@@ -6950,7 +6943,7 @@ mod tests {
     }
 
     async fn dispatch_session_rpc(
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
         method: &str,
         params: serde_json::Value,
     ) -> RpcDispatchOutput {
@@ -6980,7 +6973,7 @@ mod tests {
     }
 
     async fn dispatch_session_load_with_capabilities(
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
         session_id: &str,
         capabilities: AcpSessionUpdateCapabilities,
     ) -> RpcDispatchOutput {
@@ -6994,7 +6987,7 @@ mod tests {
     }
 
     async fn dispatch_session_load_with_preferences(
-        agent: &crate::agent::LocalAgentHandle,
+        agent: &crate::agent::AgentRuntime,
         session_id: &str,
         capabilities: AcpSessionUpdateCapabilities,
         preferences: AcpSessionLoadPreferences,
@@ -7649,9 +7642,6 @@ mod tests {
                     ),
                 ))
             }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
         }
 
         let output = handle_rpc_message_with_context(
@@ -7862,9 +7852,6 @@ mod tests {
             ) -> Result<(), Error> {
                 unreachable!()
             }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
         }
 
         let output = handle_rpc_message_with_context(
@@ -7982,9 +7969,6 @@ mod tests {
                 _: crate::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
-            }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
             }
         }
 
@@ -8108,9 +8092,6 @@ mod tests {
             ) -> Result<(), Error> {
                 unreachable!()
             }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
         }
 
         let output = handle_rpc_message(
@@ -8233,9 +8214,6 @@ mod tests {
                 _: crate::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
-            }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
             }
         }
 

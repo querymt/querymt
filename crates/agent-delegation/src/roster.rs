@@ -10,7 +10,7 @@ use arc_swap::ArcSwap;
 use once_cell::sync::OnceCell;
 use querymt::LLMParams;
 use querymt_agent_runtime::acp::protocol::Error as AcpError;
-use querymt_agent_runtime::agent::LocalAgentHandle;
+use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::extension::SessionEndpoint;
 // The plain data lives in `querymt-agent-core` (design D1); the runtime's own
 // paths and the facade keep resolving. The mesh and the scheduler import from
@@ -41,13 +41,13 @@ impl RosterGeneration {
 /// A built member agent. There are exactly two kinds.
 #[derive(Clone)]
 pub enum MemberAgent {
-    Local(Arc<LocalAgentHandle>),
+    Local(Arc<AgentRuntime>),
     Remote(RemoteMember),
 }
 
 impl MemberAgent {
     /// The local handle, when the member runs in this process.
-    pub fn as_local(&self) -> Option<&Arc<LocalAgentHandle>> {
+    pub fn as_local(&self) -> Option<&Arc<AgentRuntime>> {
         match self {
             Self::Local(handle) => Some(handle),
             Self::Remote(_) => None,
@@ -73,7 +73,7 @@ impl MemberAgent {
     /// delegation: a remote member's session is attached through it.
     pub async fn create_delegation_session(
         &self,
-        root: &LocalAgentHandle,
+        root: &AgentRuntime,
         cwd: Option<String>,
         parent_session_id: String,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
@@ -131,7 +131,7 @@ impl MemberAgent {
     /// Sets persisted lifecycle state without loading the session actor.
     pub async fn set_session_lifecycle(
         &self,
-        root: &LocalAgentHandle,
+        root: &AgentRuntime,
         session_id: &str,
         patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
     ) -> querymt_agent_runtime::session::error::SessionResult<
@@ -341,7 +341,7 @@ impl RosterSnapshot {
     }
 
     /// Local members that already exist, in ID order. Never builds one.
-    pub fn built_local(&self) -> impl Iterator<Item = &Arc<LocalAgentHandle>> {
+    pub fn built_local(&self) -> impl Iterator<Item = &Arc<AgentRuntime>> {
         self.members
             .values()
             .filter_map(|member| member.agent()?.as_local())
@@ -453,7 +453,7 @@ impl AgentRoster {
 
     /// The local agent of member `id`, built on first use. `None` for an
     /// unknown ID, a remote member or a member that cannot be built.
-    pub fn local_member(&self, id: &str) -> Option<Arc<LocalAgentHandle>> {
+    pub fn local_member(&self, id: &str) -> Option<Arc<AgentRuntime>> {
         let member = self.snapshot().get(id).cloned()?;
         self.resolve(&member).ok()?.as_local().cloned()
     }

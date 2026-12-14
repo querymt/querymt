@@ -149,7 +149,7 @@ pub async fn test_ledger() -> querymt_agent_services::accounting::DispatchLedger
     }
 }
 
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::SnapshotPolicy;
 use crate::extension::scripted_stage_tests::Stages;
