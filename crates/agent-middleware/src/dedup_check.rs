@@ -31,9 +31,9 @@
 //! ```
 
 #[cfg(test)]
-use crate::middleware::ToolResult;
-use crate::middleware::factory::MiddlewareFactory;
-use crate::middleware::{EndVerdict, HookCx, Middleware, Result, TurnInfo, TurnMiddleware};
+use querymt_agent_runtime::middleware::ToolResult;
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
+use querymt_agent_runtime::middleware::{EndVerdict, HookCx, Middleware, Result, TurnInfo, TurnMiddleware};
 use anyhow::Result as AnyhowResult;
 use async_trait::async_trait;
 pub use querymt_agent_core::dedup::{DuplicateWarning, FunctionLocation, SimilarMatch};
@@ -753,10 +753,10 @@ impl MiddlewareFactory for DedupCheckFactory {
     fn create(
         &self,
         config: &Value,
-        cx: &crate::middleware::factory::FactoryCx<'_>,
+        cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
     ) -> AnyhowResult<Option<Arc<dyn Middleware>>> {
         // Check if explicitly disabled
-        if !crate::middleware::enabled_flag(config)? {
+        if !querymt_agent_runtime::middleware::enabled_flag(config)? {
             return Ok(None);
         }
 
@@ -971,10 +971,10 @@ mod tests {
     #[test]
     fn factory_rejects_a_non_boolean_enabled() {
         let err =
-            crate::middleware::enabled_flag(&serde_json::json!({"enabled": "false"})).unwrap_err();
+            querymt_agent_runtime::middleware::enabled_flag(&serde_json::json!({"enabled": "false"})).unwrap_err();
         assert!(err.to_string().contains("enabled"), "{err}");
-        assert!(crate::middleware::enabled_flag(&serde_json::json!({})).unwrap());
-        assert!(!crate::middleware::enabled_flag(&serde_json::json!({"enabled": false})).unwrap());
+        assert!(querymt_agent_runtime::middleware::enabled_flag(&serde_json::json!({})).unwrap());
+        assert!(!querymt_agent_runtime::middleware::enabled_flag(&serde_json::json!({"enabled": false})).unwrap());
     }
 
     #[test]

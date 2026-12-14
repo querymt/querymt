@@ -15215,6 +15215,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-middleware"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "dunce",
+ "log",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-agent-sqlite",
+ "querymt-workspace-hack",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
 name = "querymt-agent-protocol-types"
 version = "0.6.0"
 dependencies = [

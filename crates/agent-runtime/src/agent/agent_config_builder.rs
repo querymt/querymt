@@ -12,10 +12,7 @@ use crate::config::{
     CompactionConfig, McpServerConfig, Permissions, PruningConfig, RateLimitConfig,
     RuntimeExecutionPolicy, ToolOutputConfig, ToolSpec,
 };
-use crate::middleware::{
-    AgentModeMiddleware, ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware,
-    Middleware,
-};
+use crate::middleware::Middleware;
 use crate::session::backend::StorageBackend;
 use crate::session::compaction::SessionCompaction;
 use crate::session::projection::EventJournal;
@@ -330,20 +327,6 @@ impl AgentConfigBuilder {
 
     // ── Middleware ─────────────────────────────────────────────────────────
 
-    /// Adds limits middleware.
-    pub fn with_limits(mut self, config: LimitsConfig) -> Self {
-        self.middleware_drivers
-            .push(Arc::new(LimitsMiddleware::new(config)));
-        self
-    }
-
-    /// Adds context management middleware.
-    pub fn with_context_management(mut self, config: ContextConfig) -> Self {
-        self.middleware_drivers
-            .push(Arc::new(ContextMiddleware::new(config)));
-        self
-    }
-
     /// Adds a single middleware.
     pub fn with_middleware<M: Middleware + 'static>(mut self, middleware: M) -> Self {
         self.middleware_drivers.push(Arc::new(middleware));
@@ -353,13 +336,6 @@ impl AgentConfigBuilder {
     /// Adds multiple middlewares.
     pub fn with_middlewares(mut self, middlewares: Vec<Arc<dyn Middleware>>) -> Self {
         self.middleware_drivers.extend(middlewares);
-        self
-    }
-
-    /// Adds agent mode middleware with a custom plan-mode reminder.
-    pub fn with_agent_mode_middleware<T: Into<String>>(mut self, reminder: T) -> Self {
-        self.middleware_drivers
-            .push(Arc::new(AgentModeMiddleware::new(reminder.into())));
         self
     }
 

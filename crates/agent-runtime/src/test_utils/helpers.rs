@@ -344,7 +344,7 @@ impl UndoTestFixture {
 
     /// Like [`Self::with_provider`], with `middleware` installed on the agent,
     /// in the given order.
-    pub(crate) async fn with_provider_and_middleware(
+    pub async fn with_provider_and_middleware(
         provider: crate::test_utils::SharedLlmProvider,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
     ) -> Result<Self> {
@@ -354,7 +354,7 @@ impl UndoTestFixture {
     }
 
     /// Index the worktree as it is now.
-    pub(crate) async fn build_workspace_index(
+    pub async fn build_workspace_index(
         &self,
     ) -> Result<querymt_agent_index::WorkspaceHandle> {
         use querymt_agent_index::{FileIndexConfig, FunctionIndexConfig, WorkspaceIndexActor};
@@ -368,7 +368,7 @@ impl UndoTestFixture {
 
     /// Index the worktree as it is now and give the index to every session
     /// created afterwards, as a materialized session gets its own.
-    pub(crate) async fn index_workspace(&mut self) -> Result<()> {
+    pub async fn index_workspace(&mut self) -> Result<()> {
         self.workspace = Some(self.build_workspace_index().await?);
         Ok(())
     }
@@ -376,7 +376,7 @@ impl UndoTestFixture {
     /// Create a session in the worktree whose runtime has no workspace index
     /// yet. Setting the returned cell later makes the index ready, as the
     /// background build of a materialized session does.
-    pub(crate) async fn create_session_with_pending_index(
+    pub async fn create_session_with_pending_index(
         &self,
     ) -> Result<(
         String,

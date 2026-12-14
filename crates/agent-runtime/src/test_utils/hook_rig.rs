@@ -131,14 +131,15 @@ impl HookRig {
         Ok(after_step(folded))
     }
 
-    pub(crate) async fn step_start(&mut self, stack: &mut TurnStack) -> Result<Step> {
+    /// Runs the stack's step-start hooks over the rig's run state.
+    pub async fn step_start(&mut self, stack: &mut TurnStack) -> Result<Step> {
         let cancel = self.cancel.clone();
         let folded = stack.step_start(&mut self.cx(), &cancel).await?;
         Ok(after_step(folded))
     }
 
     /// A retry leads to `BeforeLlmCall` with the reply's usage counted.
-    pub(crate) async fn after_llm(
+    pub async fn after_llm(
         &mut self,
         stack: &mut TurnStack,
         response: Box<LlmResponse>,
@@ -169,7 +170,7 @@ impl HookRig {
 
     /// A recovery leads to `BeforeLlmCall`; a pass leaves the stop as it was
     /// (the stack drops what the middleware queued while they were consulted).
-    pub(crate) async fn stopped(
+    pub async fn stopped(
         &mut self,
         stack: &mut TurnStack,
         stop_type: StopType,
@@ -188,11 +189,12 @@ impl HookRig {
 
 /// The hooks of a stack over a real run (`env` and `turn`), for tests that
 /// drive the loop's steps and want the middleware to act on the run's state.
-pub(crate) mod in_run {
+pub mod in_run {
     use super::*;
     use crate::agent::execution::turn::{Turn, TurnEnv};
 
-    pub(crate) async fn step_start(
+    /// Runs the stack's step-start hooks over the run's state.
+    pub async fn step_start(
         stack: &mut TurnStack,
         env: &TurnEnv,
         turn: &mut Turn,
@@ -205,7 +207,7 @@ pub(crate) mod in_run {
 
     /// `state` is `AfterReply`; a retry leads to `BeforeLlmCall` with the reply's
     /// usage counted.
-    pub(crate) async fn after_llm(
+    pub async fn after_llm(
         stack: &mut TurnStack,
         env: &TurnEnv,
         turn: &mut Turn,
@@ -230,7 +232,7 @@ pub(crate) mod in_run {
 
     /// `state` is `Stopping`; a recovery leads to `BeforeLlmCall`, a pass leaves
     /// the stop as it was.
-    pub(crate) async fn stopped(
+    pub async fn stopped(
         stack: &mut TurnStack,
         env: &TurnEnv,
         turn: &mut Turn,

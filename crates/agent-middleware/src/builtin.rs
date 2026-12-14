@@ -7,15 +7,19 @@
 
 use std::sync::Arc;
 
-use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::config::{MemberBuildSpec, MiddlewareEntry, RuntimeExecutionPolicy, RuntimeScope};
-use crate::extension::{
+use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_runtime::config::{
+    MemberBuildSpec, MiddlewareEntry, RuntimeExecutionPolicy, RuntimeScope,
+};
+use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, Extension, ExtensionFactory, ExtensionId, InstallError, MemberBuilder,
     MemberInstaller,
 };
-use crate::middleware::{
-    ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware, MiddlewareRegistry,
-    OutputLimitRecoveryMiddleware, ParallelEditGuard, ParallelEditMode, build_from_entries,
+use querymt_agent_runtime::middleware::{MiddlewareRegistry, build_from_entries};
+
+use crate::{
+    ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware, OutputLimitRecoveryMiddleware,
+    ParallelEditGuard, ParallelEditMode,
 };
 
 /// The table of the built-in middleware: the seven named factories, the
@@ -25,15 +29,15 @@ use crate::middleware::{
 #[must_use]
 pub fn middleware_table() -> MiddlewareRegistry {
     let mut table = MiddlewareRegistry::empty();
-    table.register(Arc::new(super::dedup_check::DedupCheckFactory));
+    table.register(Arc::new(crate::dedup_check::DedupCheckFactory));
     table.register(Arc::new(
-        super::parallel_edit_guard::ParallelEditGuardFactory,
+        crate::parallel_edit_guard::ParallelEditGuardFactory,
     ));
-    table.register(Arc::new(super::limits::LimitsFactory));
-    table.register(Arc::new(super::context::ContextFactory));
-    table.register(Arc::new(super::modes::AgentModeFactory));
-    table.register(Arc::new(super::modes::PlanModeCompatFactory));
-    table.register(Arc::new(super::output_limit::OutputLimitRecoveryFactory));
+    table.register(Arc::new(crate::limits::LimitsFactory));
+    table.register(Arc::new(crate::context::ContextFactory));
+    table.register(Arc::new(crate::modes::AgentModeFactory));
+    table.register(Arc::new(crate::modes::PlanModeCompatFactory));
+    table.register(Arc::new(crate::output_limit::OutputLimitRecoveryFactory));
 
     // The step limit of `max_steps`, first in the chain (task 8.8).
     table.register_step_limit(|steps| {
@@ -116,12 +120,6 @@ impl Extension for MemberMiddleware {
         }));
         Ok(())
     }
-}
-
-/// The installer of the members' middleware, assembling from `table`.
-#[must_use]
-pub fn member_installer(table: Arc<MiddlewareRegistry>) -> Arc<dyn MemberInstaller> {
-    Arc::new(MiddlewareMember { table })
 }
 
 /// The factory of the extension that registers the members' middleware

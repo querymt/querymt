@@ -24,8 +24,8 @@
 //! instruction = "..."                  # `{cap}` expands to the cap that was hit
 //! ```
 
-use crate::middleware::factory::MiddlewareFactory;
-use crate::middleware::{
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
+use querymt_agent_runtime::middleware::{
     HookCx, LlmResponse, Middleware, ModelProfile, ReplyVerdict, Result, StepVerdict, Stop,
     StopVerdict, TurnInfo, TurnMiddleware,
 };
@@ -182,7 +182,7 @@ impl Middleware for OutputLimitRecoveryMiddleware {
         })
     }
 
-    fn bind_agent(&self, _registry: &Arc<crate::tools::ToolRegistry>, events: &Arc<EventSink>) {
+    fn bind_agent(&self, _registry: &Arc<querymt_agent_runtime::tools::ToolRegistry>, events: &Arc<EventSink>) {
         self.events.store(Some(Arc::clone(events)));
     }
 }
@@ -351,7 +351,7 @@ impl MiddlewareFactory for OutputLimitRecoveryFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _cx: &crate::middleware::factory::FactoryCx<'_>,
+        _cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: OutputLimitConfig = serde_json::from_value(config.clone())?;
         if !cfg.enabled {
@@ -364,10 +364,10 @@ impl MiddlewareFactory for OutputLimitRecoveryFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::execution::{Stage, Step};
-    use crate::middleware::Stop;
-    use crate::middleware::TurnStack;
-    use crate::test_utils::HookRig;
+    use querymt_agent_runtime::agent::execution::{Stage, Step};
+    use querymt_agent_runtime::middleware::Stop;
+    use querymt_agent_runtime::middleware::TurnStack;
+    use querymt_agent_runtime::test_utils::HookRig;
     use serde_json::json;
 
     /// One run of the middleware: its per-run state and a rig to call its hooks.
@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn registry_has_output_limit_recovery() {
         assert!(
-            crate::middleware::builtin::middleware_table()
+            crate::builtin::middleware_table()
                 .type_names()
                 .contains(&"output_limit_recovery")
         );
@@ -927,9 +927,9 @@ mod tests {
     async fn bound_middleware() -> (
         Run,
         tokio::sync::broadcast::Receiver<std::sync::Arc<querymt_agent_core::events::EventEnvelope>>,
-        crate::test_utils::TestAgent,
+        querymt_agent_runtime::test_utils::TestAgent,
     ) {
-        let agent = crate::test_utils::TestAgent::new().await;
+        let agent = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let rx = agent.config.event_sink.fanout().subscribe();
         let mw = OutputLimitRecoveryMiddleware::default();
         mw.bind_agent(&agent.config.tool_registry, &agent.config.event_sink);

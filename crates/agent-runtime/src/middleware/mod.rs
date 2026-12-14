@@ -1,21 +1,11 @@
 // New state machine architecture
 mod assembly;
-pub mod builtin;
 pub mod driver;
 pub mod error;
 pub mod factory;
 mod middleware_driver;
 pub(crate) use middleware_driver::HookInputs;
 pub mod state;
-
-// Keep existing exports during transition
-mod context;
-pub mod dedup_check;
-mod limits;
-mod modes;
-pub mod output_limit;
-mod parallel_edit_guard;
-mod presets;
 
 #[doc(hidden)]
 pub use assembly::build_from_entries;
@@ -38,24 +28,8 @@ pub use state::{
 // Re-export model info types for convenience
 pub use querymt_agent_services::model_info::{CapabilityError, ModelInfoSource};
 
-// Re-export middleware implementations (will be converted to new system)
-pub use context::{ContextConfig, ContextMiddleware};
-pub use dedup_check::{
-    DedupCheckFactory, DedupCheckMiddleware, DuplicateWarning, FunctionLocation, SimilarMatch,
-};
 pub use factory::{FactoryCx, MiddlewareFactory, MiddlewareRegistry, enabled_flag};
-pub use limits::{LimitsConfig, LimitsMiddleware};
-pub use modes::AgentModeMiddleware;
-pub use output_limit::{
-    OutputLimitConfig, OutputLimitRecoveryFactory, OutputLimitRecoveryMiddleware,
-};
-pub use parallel_edit_guard::{ParallelEditGuard, ParallelEditGuardFactory, ParallelEditMode};
-pub use presets::MiddlewarePresets;
 
-#[cfg(test)]
-mod context_warning_tests;
-#[cfg(test)]
-mod dedup_check_tests;
 #[cfg(test)]
 mod driver_tests;
 #[cfg(test)]

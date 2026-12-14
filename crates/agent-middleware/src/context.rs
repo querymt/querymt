@@ -2,10 +2,10 @@ use async_trait::async_trait;
 use log::{debug, warn};
 use std::sync::Arc;
 
-use super::{
+use querymt_agent_runtime::middleware::{
     HookCx, Middleware, ModelProfile, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware,
 };
-use crate::middleware::factory::MiddlewareFactory;
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
 use querymt_agent_core::events::StopType;
 use querymt_agent_core::model::NoticeSource;
 use querymt_agent_services::model_info::ModelInfoSource;
@@ -238,7 +238,7 @@ impl MiddlewareFactory for ContextFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        cx: &crate::middleware::factory::FactoryCx<'_>,
+        cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: ContextFactoryConfig = serde_json::from_value(config.clone())?;
 
@@ -276,10 +276,10 @@ impl MiddlewareFactory for ContextFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::execution::{Stage, Step};
-    use crate::middleware::Stop;
-    use crate::middleware::{PendingNotice, TurnStack};
-    use crate::test_utils::HookRig;
+    use querymt_agent_runtime::agent::execution::{Stage, Step};
+    use querymt_agent_runtime::middleware::Stop;
+    use querymt_agent_runtime::middleware::{PendingNotice, TurnStack};
+    use querymt_agent_runtime::test_utils::HookRig;
 
     // ========================================================================
     // Fixtures for ContextMiddleware Tests

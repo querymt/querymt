@@ -1,14 +1,14 @@
 //! The context-usage warning through the real run loop (spec
 //! `agent-middleware`, "Context-usage warning is stored once per run").
 
-use crate::middleware::{
-    ContextConfig, ContextMiddleware, HookCx, Middleware, Result, StepVerdict, TurnInfo,
-    TurnMiddleware,
+use crate::{ContextConfig, ContextMiddleware};
+use querymt_agent_runtime::middleware::{
+    HookCx, Middleware, Result, StepVerdict, TurnInfo, TurnMiddleware,
 };
-use crate::test_utils::{
+use querymt_agent_runtime::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, UndoTestFixture, mock_querymt_tool_call,
 };
-use crate::tools::{Tool, builtins::WriteFileTool};
+use querymt_agent_runtime::tools::{Tool, builtins::WriteFileTool};
 use async_trait::async_trait;
 use querymt::Usage;
 use querymt::chat::ChatMessage;

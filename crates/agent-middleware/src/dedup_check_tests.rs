@@ -2,14 +2,14 @@
 //! session actor, tool calls change real files, and the review reads a real
 //! workspace index (spec `duplicate-code-review`).
 
-use crate::middleware::{
-    DedupCheckMiddleware, EndVerdict, HookCx, LlmResponse, Middleware, ReplyVerdict, Result,
-    TurnInfo, TurnMiddleware,
+use crate::DedupCheckMiddleware;
+use querymt_agent_runtime::middleware::{
+    EndVerdict, HookCx, LlmResponse, Middleware, ReplyVerdict, Result, TurnInfo, TurnMiddleware,
 };
-use crate::test_utils::{
+use querymt_agent_runtime::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, UndoTestFixture, mock_querymt_tool_call,
 };
-use crate::tools::{Tool, builtins::WriteFileTool};
+use querymt_agent_runtime::tools::{Tool, builtins::WriteFileTool};
 use async_trait::async_trait;
 use querymt::chat::ChatMessage;
 use querymt_agent_core::model::{MessagePart, NoticeSource};
@@ -465,7 +465,7 @@ enum Who {
     B,
 }
 
-type Runtime = Arc<crate::agent::core::SessionRuntime>;
+type Runtime = Arc<querymt_agent_runtime::agent::core::SessionRuntime>;
 
 impl Interleave {
     /// Which session a run belongs to. A reply's context names its session;

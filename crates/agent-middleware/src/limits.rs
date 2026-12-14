@@ -1,6 +1,6 @@
-use crate::agent::utils::u32_from_usize;
-use crate::middleware::factory::MiddlewareFactory;
-use crate::middleware::{HookCx, Middleware, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware};
+use querymt_agent_runtime::agent::utils::u32_from_usize;
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
+use querymt_agent_runtime::middleware::{HookCx, Middleware, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware};
 use async_trait::async_trait;
 use log::debug;
 use querymt::providers::ModelPricing;
@@ -219,9 +219,9 @@ impl TurnMiddleware for LimitsTurn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::execution::{Stage, Step};
-    use crate::middleware::Stop;
-    use crate::test_utils::HookRig;
+    use querymt_agent_runtime::agent::execution::{Stage, Step};
+    use querymt_agent_runtime::middleware::Stop;
+    use querymt_agent_runtime::test_utils::HookRig;
 
     #[test]
     fn try_new_rejects_invalid_manual_rates() {
@@ -241,24 +241,24 @@ mod tests {
             ),
         );
         let driver: Arc<dyn Middleware> = Arc::new(LimitsMiddleware::try_new(config).unwrap());
-        let pricing = crate::middleware::CompositeDriver::new(vec![driver])
+        let pricing = querymt_agent_runtime::middleware::CompositeDriver::new(vec![driver])
             .budget_pricing()
             .expect("budget pricing");
         assert_eq!(pricing.cache_write_1h, Some(6.0));
 
         let none: Arc<dyn Middleware> = Arc::new(LimitsMiddleware::new(LimitsConfig::default()));
         assert!(
-            crate::middleware::CompositeDriver::new(vec![none])
+            querymt_agent_runtime::middleware::CompositeDriver::new(vec![none])
                 .budget_pricing()
                 .is_none()
         );
     }
 
-    async fn factory_agent_config() -> (crate::agent::agent_config::KernelContext, tempfile::TempDir)
+    async fn factory_agent_config() -> (querymt_agent_runtime::agent::agent_config::KernelContext, tempfile::TempDir)
     {
-        use crate::agent::agent_config_builder::AgentConfigBuilder;
-        use crate::session::sqlite_storage::SqliteStorage;
-        use crate::test_utils::helpers::empty_plugin_registry;
+        use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+        use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+        use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
         let (registry, temp_dir) = empty_plugin_registry().unwrap();
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let llm = querymt::LLMParams::new().provider("mock").model("mock");
@@ -281,7 +281,7 @@ mod tests {
                     "cache_write_cost_per_million": 3.75,
                     "cache_write_1h_cost_per_million": 6.0,
                 }),
-                &crate::middleware::factory::FactoryCx::of(&agent_config),
+                &querymt_agent_runtime::middleware::factory::FactoryCx::of(&agent_config),
             )
             .unwrap()
             .expect("enabled middleware");
@@ -301,7 +301,7 @@ mod tests {
     /// The `limits` example in `docs/docs/agent/middleware.md` must parse.
     #[tokio::test]
     async fn documented_price_limit_example_parses() {
-        let docs = include_str!("../../../../docs/docs/agent/middleware.md");
+        let docs = include_str!("../../../docs/docs/agent/middleware.md");
         let start = docs
             .find("#### Price limits")
             .expect("price limits section");
@@ -319,7 +319,7 @@ mod tests {
         let driver = LimitsFactory
             .create(
                 &json,
-                &crate::middleware::factory::FactoryCx::of(&agent_config),
+                &querymt_agent_runtime::middleware::factory::FactoryCx::of(&agent_config),
             )
             .unwrap()
             .expect("enabled middleware");
@@ -337,7 +337,7 @@ mod tests {
         let driver = LimitsFactory
             .create(
                 &serde_json::json!({"max_steps": 5}),
-                &crate::middleware::factory::FactoryCx::of(&agent_config),
+                &querymt_agent_runtime::middleware::factory::FactoryCx::of(&agent_config),
             )
             .unwrap()
             .expect("enabled middleware");
@@ -350,7 +350,7 @@ mod tests {
         let result = LimitsFactory
             .create(
                 &serde_json::json!({"enabled": false}),
-                &crate::middleware::factory::FactoryCx::of(&agent_config),
+                &querymt_agent_runtime::middleware::factory::FactoryCx::of(&agent_config),
             )
             .unwrap();
         assert!(result.is_none());
@@ -361,7 +361,7 @@ mod tests {
         let (agent_config, _td) = factory_agent_config().await;
         let result = LimitsFactory.create(
             &serde_json::json!({"cache_write_cost_per_million": -2.0}),
-            &crate::middleware::factory::FactoryCx::of(&agent_config),
+            &querymt_agent_runtime::middleware::factory::FactoryCx::of(&agent_config),
         );
         let error = result.err().expect("negative rate must be rejected");
         assert!(error.to_string().contains("cache_write_cost_per_million"));
@@ -476,7 +476,7 @@ impl MiddlewareFactory for LimitsFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _cx: &crate::middleware::factory::FactoryCx<'_>,
+        _cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: LimitsFactoryConfig = serde_json::from_value(config.clone())?;
 

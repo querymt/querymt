@@ -1,7 +1,7 @@
-use crate::middleware::{
-    ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware, Middleware,
-    OutputLimitRecoveryMiddleware,
+use crate::{
+    ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware, OutputLimitRecoveryMiddleware,
 };
+use querymt_agent_runtime::middleware::Middleware;
 use querymt_agent_services::model_info::ModelInfoSource;
 use std::sync::Arc;
 
@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn preset_middleware_begins_a_run() {
         let drivers = MiddlewarePresets::defaults();
-        let info = crate::middleware::TurnInfo::new("s", crate::agent::core::AgentMode::Build);
+        let info = querymt_agent_runtime::middleware::TurnInfo::new("s", querymt_agent_runtime::agent::core::AgentMode::Build);
         for d in &drivers {
             // A run's state is built from the middleware, never shared.
             let _turn = d.begin_turn(&info);
@@ -167,7 +167,7 @@ mod tests {
     fn preset_get_limits_returns_some() {
         // defaults() includes LimitsMiddleware which has max_steps=100
         let drivers = MiddlewarePresets::defaults();
-        use crate::middleware::CompositeDriver;
+        use querymt_agent_runtime::middleware::CompositeDriver;
         let composite = CompositeDriver::new(drivers);
         let limits = composite.limits();
         // Should return Some since LimitsMiddleware provides limits
@@ -184,7 +184,7 @@ mod tests {
     fn performance_preset_get_limits_no_steps() {
         // performance() has no max_steps or max_turns set
         let drivers = MiddlewarePresets::performance();
-        use crate::middleware::CompositeDriver;
+        use querymt_agent_runtime::middleware::CompositeDriver;
         let composite = CompositeDriver::new(drivers);
         let limits = composite.limits();
         if let Some(limits) = limits {
