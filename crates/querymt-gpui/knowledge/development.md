@@ -27,7 +27,8 @@ repository root does not build it (it needs GPUI's system libraries on Linux). A
 
 ## Commands (from the repository root)
 
-The native binary uses Clap for `--quick`, `--agent` and `--page`. `--help` and
+The native binary uses Clap for `--quick`, `--agent` and `--page`, plus a positional
+`LINK` (`qmt://mesh/join/…`) the OS passes when a link is opened. `--help` and
 `--version` exit without starting the GUI; `--version` includes the source revision.
 
 ```bash
@@ -308,6 +309,7 @@ process = "qmtcode --acp"          # the agent is the bundled local qmtcode with
 hostname = "studio.local"
 peer_id = "12D3KooW..."
 relays = ["https://relay.query.mt/"]
+transport = "iroh"                 # mesh transport, on [world.mesh] and each node (default "iroh")
 restart_delay = 2.0                # seconds the restart shows "Turning mesh on..." (default 1.5)
 nodes = [{ id = "...", label = "thor", active_sessions = 2, capabilities = ["sessions"] }]
 ```
@@ -413,7 +415,8 @@ visual effect), edge light, window shadow, global hotkey, tray or dragging.
 The app ships with the main QueryMT release and nightly (`.github/workflows/build.yml`) as
 `QueryMT-Desktop-<version>-<platform>` bundles plus `querymt-desktop-web-<version>.tar.gz`.
 The version is the workspace version; CI passes the exact release or nightly version as
-`QMT_VERSION`, which the app reports instead of `CARGO_PKG_VERSION` (`util::app_version`).
+`QMT_VERSION`, which `build.rs` exposes as `QMT_BUILD_VERSION` (the `util::APP_VERSION` the
+app reports instead of `CARGO_PKG_VERSION`).
 Native release builds use the `release-gpui` profile (size-optimized, fat LTO, abort on
 panic) and are packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the
 bundled `qmtcode` beside the app. The release and nightly workflows write and sign the
