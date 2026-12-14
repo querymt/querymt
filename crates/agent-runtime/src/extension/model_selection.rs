@@ -24,40 +24,13 @@ pub struct ModelSelectionRequest {
     pub plugin_registry: Arc<PluginRegistry>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl ModelSelectionRequest {
-    /// A request for the tests of the packages that implement the port (`test-support`
-    /// only: the runtime builds its requests itself).
-    #[must_use]
-    pub fn new(
-        provider: impl Into<String>,
-        model: impl Into<String>,
-        provider_node_id: Option<String>,
-        is_local_node: bool,
-        plugin_registry: Arc<PluginRegistry>,
-    ) -> Self {
-        Self {
-            provider: provider.into(),
-            model: model.into(),
-            provider_node_id,
-            shortcut_applies: false,
-            is_local_node,
-            is_profile_model: false,
-            plugin_registry,
-        }
-    }
-}
-
-test_support_pub! {
-    /// The id a session reports for `binding` when the port owns its model.
-    fn reported_model_id<'a>(
-        selection: Option<&Arc<dyn ModelSelection>>,
-        binding: &'a querymt_agent_core::session_control::SessionModelBinding,
-    ) -> Option<&'a str> {
-        let (provider, model) = binding.model_id.split_once('/')?;
-        (provider == binding.provider && selection?.owns(model))
-            .then_some(binding.model_id.as_str())
-    }
+/// The id a session reports for `binding` when the port owns its model.
+pub(crate) fn reported_model_id<'a>(
+    selection: Option<&Arc<dyn ModelSelection>>,
+    binding: &'a querymt_agent_core::session_control::SessionModelBinding,
+) -> Option<&'a str> {
+    let (provider, model) = binding.model_id.split_once('/')?;
+    (provider == binding.provider && selection?.owns(model)).then_some(binding.model_id.as_str())
 }
 
 /// The parameters a selection binds the session to.
@@ -134,5 +107,34 @@ pub trait ModelSelection: Send + Sync {
     /// provider no longer resolves, and keeps the mesh fallback away from it.
     fn pinned_artifact_of(&self, _provider: &str) -> Option<String> {
         None
+    }
+}
+
+/// What the tests of the packages that implement the port need (`pub` under `test-support`
+/// only): the request is `#[non_exhaustive]`.
+#[cfg(any(test, feature = "test-support"))]
+mod test_access {
+    use super::*;
+
+    impl ModelSelectionRequest {
+        /// A request for the tests of the packages that implement the port.
+        #[must_use]
+        pub fn new(
+            provider: impl Into<String>,
+            model: impl Into<String>,
+            provider_node_id: Option<String>,
+            is_local_node: bool,
+            plugin_registry: Arc<PluginRegistry>,
+        ) -> Self {
+            Self {
+                provider: provider.into(),
+                model: model.into(),
+                provider_node_id,
+                shortcut_applies: false,
+                is_local_node,
+                is_profile_model: false,
+                plugin_registry,
+            }
+        }
     }
 }

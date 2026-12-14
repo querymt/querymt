@@ -16,14 +16,6 @@ pub struct SessionConfigProjection {
 }
 
 impl SessionConfigProjection {
-    /// The options as last set (`test-support` only; caller: the tests of
-    /// `querymt-agent-providers`).
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn options(&self) -> &[SessionConfigOption] {
-        &self.options
-    }
-
     fn merge(&mut self, options: impl IntoIterator<Item = SessionConfigOption>) {
         for option in options {
             if let Some(current) = self
@@ -132,5 +124,20 @@ mod tests {
         assert!(
             ids.contains(&"mode") && ids.contains(&"reasoning_effort") && ids.contains(&"model")
         );
+    }
+}
+
+/// Test-support accessor (`pub` under `test-support` only): the options stay a
+/// `pub(crate)` field.
+#[cfg(any(test, feature = "test-support"))]
+mod test_access {
+    use super::*;
+
+    impl SessionConfigProjection {
+        /// The options as last set.
+        #[must_use]
+        pub fn options(&self) -> &[SessionConfigOption] {
+            &self.options
+        }
     }
 }

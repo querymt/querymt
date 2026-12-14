@@ -320,71 +320,69 @@ pub(crate) async fn connect_server(
     Ok(ServerConnection::Skipped(skipped))
 }
 
-test_support_pub! {
-    /// Builds MCP state by connecting to configured servers.
-    ///
-    /// Fixes the session server order on `tool_state` (the order of `servers`),
-    /// then connects each server with [`connect_server`] and publishes it. Each
-    /// [`McpClientHandler`][crate::elicitation::McpClientHandler] created here
-    /// holds a clone of `tool_state` so it can refresh the maps live when the server
-    /// sends a `tools/list_changed` notification.
-    ///
-    /// `connect_ctx` carries the agent-config OAuth servers (OAuth is applied to a
-    /// session server only when it matches one of them) and the names of the
-    /// client-supplied servers, which are skipped instead of failing the session.
-    ///
-    /// Returns the `RunningService` map (must be kept alive to maintain connections).
-    #[allow(clippy::too_many_arguments)]
-    async fn build_mcp_state(
-        servers: &[McpServer],
-        connect_ctx: &McpConnectContext,
-        pending_elicitations: crate::elicitation::PendingElicitationMap,
-        event_sink: Arc<querymt_agent_services::event_sink::EventSink>,
-        session_id: String,
-        client_impl: &Implementation,
-        tool_state: Arc<McpToolState>,
-        cwd: Option<&std::path::Path>,
-    ) -> Result<HashMap<String, McpConnection>, Error> {
-        let mut clients = HashMap::new();
-        let order: Vec<String> = servers
-            .iter()
-            .map(|server| crate::agent::mcp::get_mcp_server_name(server).to_string())
-            .collect();
-        tool_state.set_server_order(&order);
+/// Builds MCP state by connecting to configured servers.
+///
+/// Fixes the session server order on `tool_state` (the order of `servers`),
+/// then connects each server with [`connect_server`] and publishes it. Each
+/// [`McpClientHandler`][crate::elicitation::McpClientHandler] created here
+/// holds a clone of `tool_state` so it can refresh the maps live when the server
+/// sends a `tools/list_changed` notification.
+///
+/// `connect_ctx` carries the agent-config OAuth servers (OAuth is applied to a
+/// session server only when it matches one of them) and the names of the
+/// client-supplied servers, which are skipped instead of failing the session.
+///
+/// Returns the `RunningService` map (must be kept alive to maintain connections).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn build_mcp_state(
+    servers: &[McpServer],
+    connect_ctx: &McpConnectContext,
+    pending_elicitations: crate::elicitation::PendingElicitationMap,
+    event_sink: Arc<querymt_agent_services::event_sink::EventSink>,
+    session_id: String,
+    client_impl: &Implementation,
+    tool_state: Arc<McpToolState>,
+    cwd: Option<&std::path::Path>,
+) -> Result<HashMap<String, McpConnection>, Error> {
+    let mut clients = HashMap::new();
+    let order: Vec<String> = servers
+        .iter()
+        .map(|server| crate::agent::mcp::get_mcp_server_name(server).to_string())
+        .collect();
+    tool_state.set_server_order(&order);
 
-        for server in servers {
-            match connect_server(
-                server,
-                connect_ctx,
-                pending_elicitations.clone(),
-                event_sink.clone(),
-                session_id.clone(),
-                client_impl,
-                tool_state.clone(),
-                cwd,
-            )
-            .await?
-            {
-                // Skipped servers are also recorded on the state: events emitted
-                // while the session is being created can precede the client's
-                // subscription, so the session responses disclose them too.
-                ServerConnection::Skipped(skipped) => tool_state.set_skipped_server(skipped),
-                ServerConnection::Connected(connected) => {
-                    if let Some((name, running)) = connected.publish(&tool_state).await {
-                        clients.insert(name, running);
-                    }
+    for server in servers {
+        match connect_server(
+            server,
+            connect_ctx,
+            pending_elicitations.clone(),
+            event_sink.clone(),
+            session_id.clone(),
+            client_impl,
+            tool_state.clone(),
+            cwd,
+        )
+        .await?
+        {
+            // Skipped servers are also recorded on the state: events emitted
+            // while the session is being created can precede the client's
+            // subscription, so the session responses disclose them too.
+            ServerConnection::Skipped(skipped) => tool_state.set_skipped_server(skipped),
+            ServerConnection::Connected(connected) => {
+                if let Some((name, running)) = connected.publish(&tool_state).await {
+                    clients.insert(name, running);
                 }
             }
         }
-
-        crate::agent::mcp::warn_unmatched_permissions(
-            connect_ctx.permissions(),
-            &tool_state.load(),
-            None,
-        );
-
-        Ok(clients)
     }
+
+    crate::agent::mcp::warn_unmatched_permissions(
+        connect_ctx.permissions(),
+        &tool_state.load(),
+        None,
+    );
+
+    Ok(clients)
 }
 
 /// [`merge_connected_mcp_peers`] for the tests of `querymt-agent-skills`
@@ -2159,4 +2157,33 @@ done"#,
         );
         assert!(seen.contains(&("x-test".into(), "v1".into())), "{seen:?}");
     }
+}
+
+/// [`build_mcp_state`] for the tests of `querymt-agent-providers`, which connect the OAuth
+/// servers of `config_servers` with `backend` as the credential store; the context type
+/// stays crate-private.
+#[cfg(all(any(test, feature = "test-support"), feature = "oauth"))]
+#[allow(clippy::too_many_arguments)]
+pub async fn build_mcp_state_for_tests(
+    servers: &[McpServer],
+    config_servers: &[crate::config::McpServerConfig],
+    backend: Arc<dyn crate::mcp_auth::SecretBackend>,
+    event_sink: Arc<querymt_agent_services::event_sink::EventSink>,
+    session_id: String,
+    client_impl: &Implementation,
+    tool_state: Arc<McpToolState>,
+    cwd: Option<&std::path::Path>,
+) -> Result<HashMap<String, McpConnection>, Error> {
+    let ctx = McpConnectContext::from_config(config_servers).with_secret_backend(backend);
+    build_mcp_state(
+        servers,
+        &ctx,
+        Default::default(),
+        event_sink,
+        session_id,
+        client_impl,
+        tool_state,
+        cwd,
+    )
+    .await
 }

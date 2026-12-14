@@ -98,3 +98,13 @@ impl CommandCatalog for ScriptedCommands {
             .collect()
     }
 }
+
+/// [`super::reported_model_id`] for the tests of the packages that implement the
+/// `ModelSelection` port (DEV-139: `pub` under `test-support` only).
+#[must_use]
+pub fn reported_model_id_for_tests<'a>(
+    selection: Option<&Arc<dyn super::ModelSelection>>,
+    binding: &'a querymt_agent_core::session_control::SessionModelBinding,
+) -> Option<&'a str> {
+    super::reported_model_id(selection, binding)
+}

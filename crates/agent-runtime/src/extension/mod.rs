@@ -209,7 +209,7 @@ pub use installed::InstalledExtensions;
 pub use local_models::LocalModels;
 pub use member_installer::{MemberBuilder, MemberInstaller};
 pub use member_runtimes::MemberRuntimes;
-test_support_pub! { use model_selection::reported_model_id; }
+pub(crate) use model_selection::reported_model_id;
 pub use model_selection::{
     ModelBinding, ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
 };

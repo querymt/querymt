@@ -1064,8 +1064,6 @@ mod tests {
             storage.event_journal(),
             Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
         ));
-        let ctx = querymt_agent_runtime::agent::mcp::McpConnectContext::from_config(&svc.config.mcp_servers)
-            .with_secret_backend(backend.clone());
         // Only the OAuth server: the other configured one is unreachable.
         let servers: Vec<_> = svc
             .config
@@ -1077,10 +1075,10 @@ mod tests {
         let tool_state = querymt_agent_runtime::agent::core::McpToolState::empty();
         let clients = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            querymt_agent_runtime::agent::protocol::build_mcp_state(
+            querymt_agent_runtime::agent::protocol::build_mcp_state_for_tests(
                 &servers,
-                &ctx,
-                Default::default(),
+                &svc.config.mcp_servers,
+                backend.clone(),
                 sink,
                 session_id.into(),
                 &querymt_agent_runtime::agent::mcp::agent_implementation(),

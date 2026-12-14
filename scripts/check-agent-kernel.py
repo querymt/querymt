@@ -105,8 +105,6 @@ KERNEL_EXCLUDE = [
     "agent/builtin_tools/delegate.rs",
     "agent/builtin_tools/route_delegation_to_peer.rs",
     "agent/builtin_tools/use_remote_provider.rs",
-    "session/recipes.rs",
-    "session/recipes/",
 ]
 
 # Where the runtime files that are not on the kernel list go (design D1 rows),
@@ -116,22 +114,6 @@ KERNEL_EXCLUDE = [
 # neither list, and on an entry that matches no such file: remove an entry when
 # its task has moved the files.
 DESTINATIONS = [
-    # querymt-agent-providers (task 8.7)
-    *[
-        (pattern, "querymt-agent-providers", "8.7")
-        for pattern in (
-            "auth/",
-            "model_inventory.rs",
-            "model_registry.rs",
-            "agent/handle/ext_auth.rs",
-            "agent/handle/ext_models.rs",
-            "agent/handle/ext_recipes.rs",
-            "agent/handle/ext_providers.rs",
-            "agent/recipe_downloads.rs",
-            "session/recipes.rs",
-            "session/recipes/",
-        )
-    ],
     # querymt-agent-middleware (task 8.8)
     *[
         (f"middleware/{name}.rs", "querymt-agent-middleware", "8.8")
@@ -228,6 +210,18 @@ MOVED_FILES = {
         r"\bcrate::dotagents\b",
         r"\bquerymt_agent_runtime::dotagents\b",
         r"src/dotagents/",
+    ],
+    "querymt-agent-providers": [
+        r"\bcrate::auth\b",
+        r"\bquerymt_agent_runtime::auth\b",
+        r"\b(?:crate|querymt_agent_runtime)::(?:model_inventory|model_registry)\b",
+        r"\bhandle::ext_(?:providers|auth|models|recipes)\b",
+        r"\bsession::recipes\b",
+        r"\bagent::recipe_downloads\b",
+        r"agent/handle/ext_(?:providers|auth|models|recipes)\.rs",
+        r"agent/recipe_downloads\.rs",
+        r"session/recipes(?:/|\.rs)",
+        r"\b(?:model_inventory|model_registry)\.rs",
     ],
     "querymt-agent-mesh": [
         r"\bagent::remote\b",
@@ -546,9 +540,10 @@ def measure(root: Path, verbose: bool = False):
     return {"files": len(files), "production_lines": total, "words": words}, sorted(api)
 
 
-def dependencies(manifest: Path):
+def dependencies(manifest: Path, include_dev: bool = True):
     """Names of the `[dependencies]`, `[build-dependencies]` and `[dev-dependencies]`
-    of a Cargo.toml (the target-specific tables included). A renamed dependency
+    of a Cargo.toml (the target-specific tables included; without the
+    dev-dependencies when `include_dev` is false). A renamed dependency
     (`alias = { package = "..." }`) is listed under both names."""
     names, table = [], None
     package_key = re.compile(r"""\bpackage\s*=\s*["']([^"']+)["']""")
@@ -558,10 +553,14 @@ def dependencies(manifest: Path):
         if header:
             table = header.group(1).strip()
             sub = re.search(r"(?:^|\.)(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+)$", table)
-            if sub:
+            if sub and (include_dev or not re.search(r"(?:^|\.)dev-dependencies\.", table)):
                 names.append(sub.group(1))
             continue
         if table is None:
+            continue
+        if not include_dev and re.search(r"(^|\.)dev-dependencies$", table):
+            continue
+        if not include_dev and re.search(r"(?:^|\.)dev-dependencies\.[A-Za-z0-9_-]+$", table):
             continue
         if re.search(r"(^|\.)(dev-|build-)?dependencies$", table):
             key = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*=", line)
@@ -595,12 +594,20 @@ def check_edges(root: Path, allowance):
                 if dep in FEATURE_PACKAGES:
                     errors.append(f"the kernel package {name} depends on the feature package {dep}")
         elif name in FEATURE_PACKAGES:
+            # A test-only edge (DEV-135) is allowed as a dev-dependency only: a
+            # `[dependencies]` or `[build-dependencies]` entry for the pair still fails.
+            production = dependencies(manifest, include_dev=False)
+            test_only = allowance.get("test_only_edges", {}).get(name, [])
             for dep in deps:
-                if dep in FEATURE_PACKAGES and dep not in allowed.get(name, []):
-                    errors.append(
-                        f"{name} depends on the feature package {dep}, which "
-                        f"scripts/agent-kernel-allowance.json does not list"
-                    )
+                if dep not in FEATURE_PACKAGES or dep in allowed.get(name, []):
+                    continue
+                if dep in test_only and dep not in production:
+                    continue
+                errors.append(
+                    f"{name} depends on the feature package {dep}, which "
+                    f"scripts/agent-kernel-allowance.json does not list"
+                    + (" as an edge (it lists a test-only edge, which a dev-dependency only may use)" if dep in test_only else "")
+                )
     return errors
 
 
@@ -703,6 +710,33 @@ def scan_lines(lines, patterns, types, fns, crate_ident):
                 yield number, f"the public function `{hit.group(0).lstrip('.: ')}`", line
 
 
+def strip_cfg_test_items(lines):
+    """The lines without the items a `#[cfg(test)]` attribute of their own gates (the
+    line numbers are kept): a test-only edge's package may name the other package there."""
+    out, i = [], 0
+    while i < len(lines):
+        if not CFG_TEST.match(lines[i]):
+            out.append(lines[i])
+            i += 1
+            continue
+        depth, j, opened = 0, i + 1, False
+        while j < len(lines):
+            depth += lines[j].count("{") - lines[j].count("}")
+            opened = opened or "{" in lines[j]
+            j += 1
+            if (opened and depth <= 0) or (not opened and lines[j - 1].rstrip().endswith(";")):
+                break
+        out.extend([""] * (j - i))
+        i = j
+    return out
+
+
+def production_code_lines(rel: str, path: Path):
+    """The comment-free production lines of a file, without `#[cfg(test)]` items."""
+    lines = production_lines(rel, path.read_text(encoding="utf-8"))
+    return strip_cfg_test_items(strip_comments_outside_strings(lines))
+
+
 def reference_scan(root: Path, allowance):
     """Design D15: names of a package that has left the kernel, in kernel files
     and in other feature packages. Returns (errors, every reference found)."""
@@ -734,8 +768,11 @@ def reference_scan(root: Path, allowance):
                 continue
             other_dir = dirs[other]
             other_fns = fns - IGNORED_FNS_IN.get((name, other), set())
+            # A test-only edge (DEV-135): the production code of `other` is still scanned.
+            test_only = name in allowance.get("test_only_edges", {}).get(other, [])
             for rel, path in source_files(other_dir / "src"):
-                for number, what, text in scan_lines(code_lines(path), patterns, types, other_fns, crate_ident):
+                lines = production_code_lines(rel, path) if test_only else code_lines(path)
+                for number, what, text in scan_lines(lines, patterns, types, other_fns, crate_ident):
                     where = f"{other_dir.relative_to(root).as_posix()}/src/{rel}:{number}"
                     found.append(f"{where}: names {what}: {text.strip()}")
                     errors.append(f"{other} ({where}) names {what} of {name}, which design D1 does not allow")

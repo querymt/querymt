@@ -398,7 +398,6 @@ agent/handle/mod.rs: field struct AgentRuntime::profiles
 agent/handle/mod.rs: field struct AgentRuntime::registry
 agent/handle/mod.rs: field struct AgentRuntime::session_materializer
 agent/handle/mod.rs: mod ext_methods
-agent/handle/mod.rs: mod ext_providers
 agent/handle/mod.rs: mod ext_session_history
 agent/handle/mod.rs: mod mcp_resume_tests
 agent/handle/mod.rs: mod runtime_observation
@@ -1833,7 +1832,6 @@ extension/turn_principal.rs: use querymt_agent_core::{OriginId, TurnPolicy}
 lib.rs: mod acp
 lib.rs: mod agent
 lib.rs: mod api
-lib.rs: mod auth
 lib.rs: mod chat_session
 lib.rs: mod config
 lib.rs: mod control
@@ -1844,8 +1842,6 @@ lib.rs: mod knowledge
 lib.rs: mod mcp_auth
 lib.rs: mod middleware
 lib.rs: mod mod tools::builtins
-lib.rs: mod model_inventory
-lib.rs: mod model_registry
 lib.rs: mod plugin_update
 lib.rs: mod profile_host
 lib.rs: mod send_agent
@@ -2144,7 +2140,6 @@ session/mod.rs: mod load_snapshot
 session/mod.rs: mod local_copy
 session/mod.rs: mod provider
 session/mod.rs: mod provider_config
-session/mod.rs: mod recipes
 session/mod.rs: mod run_reconcile
 session/mod.rs: use backend::StorageBackend
 session/mod.rs: use compaction::{
@@ -2215,6 +2210,7 @@ session/provider.rs: fn impl SessionProvider::build_local_provider_snapshot
 session/provider.rs: fn impl SessionProvider::build_provider
 session/provider.rs: fn impl SessionProvider::build_provider_for_session
 session/provider.rs: fn impl SessionProvider::cache_ttl_secs
+session/provider.rs: fn impl SessionProvider::catalog_listing_config
 session/provider.rs: fn impl SessionProvider::clear_provider_cache
 session/provider.rs: fn impl SessionProvider::create_peer_session
 session/provider.rs: fn impl SessionProvider::create_session
@@ -2230,6 +2226,7 @@ session/provider.rs: fn impl SessionProvider::initial_params
 session/provider.rs: fn impl SessionProvider::is_profile_model
 session/provider.rs: fn impl SessionProvider::new
 session/provider.rs: fn impl SessionProvider::plugin_registry
+session/provider.rs: fn impl SessionProvider::provider_resolver
 session/provider.rs: fn impl SessionProvider::provider_route
 session/provider.rs: fn impl SessionProvider::selection_params
 session/provider.rs: fn impl SessionProvider::set_cache_ttl_secs

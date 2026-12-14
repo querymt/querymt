@@ -5,7 +5,7 @@ use crate::session::provider_config::{ProviderConfigMode, resolve_provider_confi
 use crate::session::store::{LLMConfig, Session, SessionExecutionConfig, SessionStore};
 use arc_swap::ArcSwap;
 use querymt::LLMParams;
-use querymt::plugin::host::{PluginRegistry, ProviderResolver};
+use querymt::plugin::host::{PluginRegistry, ProviderBinding, ProviderResolver};
 use querymt::providers::{BillingClass, ModelPricing};
 use querymt::{
     LLMProvider,
@@ -246,28 +246,16 @@ impl SessionProvider {
         self
     }
 
-    /// The resolver that turns a provider name into its binding (caller:
-    /// `querymt-agent-providers`, the model catalog and the account queries).
+    /// The provider-name resolver (caller: `querymt-agent-providers`).
     pub fn provider_resolver(&self) -> Arc<dyn ProviderResolver> {
         self.provider_resolver.clone()
     }
 
-    /// The pruned config of `binding` for listing its catalog models or
-    /// querying its account (caller: `querymt-agent-providers`).
-    ///
-    /// # Errors
-    /// Credentials missing or not refreshable, or the config not resolvable.
-    pub async fn catalog_listing_config(
-        &self,
-        binding: &querymt::plugin::host::ProviderBinding,
-    ) -> SessionResult<String> {
-        resolve_provider_config(
-            binding,
-            self.initial_config(),
-            ProviderConfigMode::CatalogListing,
-        )
-        .await
-        .map(|resolved| resolved.pruned_config_str)
+    /// The pruned config for listing the catalog of `binding` (caller: `querymt-agent-providers`).
+    pub async fn catalog_listing_config(&self, binding: &ProviderBinding) -> SessionResult<String> {
+        let mode = ProviderConfigMode::CatalogListing;
+        let resolved = resolve_provider_config(binding, self.initial_config(), mode).await?;
+        Ok(resolved.pruned_config_str)
     }
 
     /// Set the agent identifier used for `{{ agent_id }}` in system prompt

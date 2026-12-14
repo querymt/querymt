@@ -1311,7 +1311,7 @@ pub(crate) mod select_tests {
             &self,
             binding: &'a querymt_agent_core::session_control::SessionModelBinding,
         ) -> Option<&'a str> {
-            querymt_agent_runtime::extension::reported_model_id(
+            querymt_agent_runtime::extension::scripted_commands_tests::reported_model_id_for_tests(
                 self.runtime.ports().model_selection(),
                 binding,
             )
@@ -1520,21 +1520,18 @@ pub(crate) mod select_tests {
             static_config: json!({"n_threads": 8, "n_ctx": 8192}),
             implementation_id: None,
         };
-        let resolved = querymt_agent_runtime::session::provider_config::resolve_provider_config(
+        let pruned = querymt_agent_runtime::session::provider_config::runtime_config_for_tests(
             &binding,
             f.config.provider.initial_config(),
-            querymt_agent_runtime::session::provider_config::ProviderConfigMode::Runtime {
-                model: &format!("hf:{REPO}:m.gguf"),
-                params: Some(&params),
-                api_key_override: None,
-                session_id: &f.session_id,
-            },
+            &format!("hf:{REPO}:m.gguf"),
+            Some(&params),
+            &f.session_id,
         )
         .await
         .unwrap();
         // What the factory is given: the static `n_threads`, and the recipe's `n_ctx` over the
         // static one.
-        let merged: Value = serde_json::from_str(&resolved.pruned_config_str).unwrap();
+        let merged: Value = serde_json::from_str(&pruned).unwrap();
         assert_eq!(merged["n_threads"], json!(8));
         assert_eq!(merged["n_ctx"], json!(131072));
     }
@@ -1724,7 +1721,7 @@ pub(crate) mod select_tests {
             .await
             .unwrap();
         let binding = f.bound().await.effective_model;
-        let option = querymt_agent_runtime::agent::session_registry::model_config_option(
+        let option = querymt_agent_runtime::agent::session_registry::model_config_option_for_tests(
             &binding.provider,
             &binding.model,
             None,
@@ -1763,7 +1760,7 @@ pub(crate) mod select_tests {
             panic!("not a provider change");
         };
         assert_eq!(model_id.as_deref(), Some("llama_cpp/recipe:r"));
-        let option = querymt_agent_runtime::agent::session_registry::model_config_option(
+        let option = querymt_agent_runtime::agent::session_registry::model_config_option_for_tests(
             &stored.provider,
             &stored.model,
             None,
@@ -1795,7 +1792,7 @@ pub(crate) mod select_tests {
                 .with_context_window(std::num::NonZeroU64::new(131_072).unwrap()),
             ..Default::default()
         };
-        querymt_agent_runtime::agent::session_actor::announce_reported_window(
+        querymt_agent_runtime::agent::session_actor::announce_reported_window_for_tests(
             &f.config,
             &f.session_id,
             &pinned,
