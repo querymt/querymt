@@ -3024,6 +3024,10 @@ mod peer_delegate_models {
     /// DEV-133 point 2: with an empty inventory the check enumerates the
     /// local models (`models_or_refresh`): a local model that is not the
     /// delegate's configured one is accepted, an unlisted one is refused.
+    /// Here the inventory's waited refresh and the port's enumerate fallback
+    /// list the same models, so this fails only when both are broken; the
+    /// fallback alone is pinned by the runtime's `ext_models::tests::
+    /// models_or_refresh_enumerates_the_local_models_when_the_inventory_is_empty`.
     #[tokio::test]
     async fn the_delegate_model_check_enumerates_local_models_when_the_inventory_is_empty() {
         let (owner, dir, _node_id, node) = owner().await;

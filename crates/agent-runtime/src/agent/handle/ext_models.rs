@@ -421,4 +421,44 @@ mod tests {
         assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));
         assert!(bridge.try_recv().is_err(), "the bridge got it once");
     }
+
+    /// DEV-133 point 2: when the inventory has no models even after its
+    /// waited refresh, `models_or_refresh` enumerates the local models of the
+    /// port's configuration. The inventory here lists over a provider with
+    /// an empty catalog, so only the enumeration finds `fixture/listed`.
+    #[tokio::test]
+    async fn models_or_refresh_enumerates_the_local_models_when_the_inventory_is_empty() {
+        use crate::extension::LocalModels;
+        use crate::model_inventory::{ModelInventory, catalog_fixture::CatalogFixture};
+
+        let (empty, empty_catalog, _empty_dir) = CatalogFixture::config().await;
+        empty_catalog.set_models(&[]);
+        let (config, catalog, _dir) = CatalogFixture::config().await;
+        catalog.set_models(&["listed"]);
+        let inventory = ModelInventory::new(empty);
+        let port = super::LocalModelsPort::new(
+            config.clone(),
+            inventory.clone(),
+            crate::auth::service::OAuthService::new(
+                config,
+                inventory.clone(),
+                Default::default(),
+                Default::default(),
+            ),
+        );
+
+        let models = port.models_or_refresh().await;
+
+        assert!(
+            inventory.get_all_models().await.is_empty(),
+            "the inventory lists nothing"
+        );
+        assert_eq!(
+            models
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["fixture/listed"]
+        );
+    }
 }
