@@ -321,6 +321,12 @@ uv run --with pyyaml python scripts/recipes/unsloth.py \
 qmt recipes pack recipes/ -o recipes/catalog.json --name querymt
 ```
 
+**The Swift and GSQ-RCO recipes.** `recipes/ukisai/` and `recipes/ista-daslab/` are written by hand for Qwen4-35B-A3B quants that run on `llama_cpp`: UkisAI's [Swift-Qwen4-35B-A3B](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF) (a reasoning-efficient fine-tune) and ISTA-DASLab's [GSQ-RCO quants of the base model](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF). There is one recipe for each memory tier: 16 GB (IQ2_S, Q2_K_XL), 24 GB (IQ3_XXS, IQ3_S, IQ4_XS), 32 GB (Q4_K_XL, Q5_K_XL), 48 GB (Q6_K_XL on a 48 GB Mac or 40 GB GPU, Q8_K_XL on a 48 GB GPU) and two 24 GB GPUs (Q6_K_XL). Each has a "No thinking" variant and an "MTP speculative decoding, depth 3" variant. The model is trained and benchmarked at reasoning effort `xhigh`, so pick max effort in the client.
+
+- The quants of Qwen4 need an n-gram embedding table as their second file. The recipes name the repository's Q8_0 table in `model.shards`, so it is downloaded once and serves every recipe of a repository, and only the first part of a split quant is fetched. The table is read from disk a row at a time and needs no GPU memory.
+- Swift changes only the attention layers: its experts, embeddings, MTP layer and n-gram table are byte-identical to base Qwen4, and the GSQ-RCO files use ISTA's per-tensor assignment. ISTA's quality figures for its quants are therefore a close guide to the Swift ones; UkisAI published none for them.
+- Recipes that state `[[measured]]` results were run on an RTX 3090 or an Apple M4 Pro with 48 GB; they pin `n_ctx` where that was measured to fit. The other tiers let `fit` choose the context (with `fit_min_ctx` as a floor) and carry a caveat that the fit is estimated. MTP is a variant, not the default: on the M4 Pro it decoded at 0.68 times the speed of plain decoding.
+
 **Adding a hand-written recipe.** Write the recipe (`qmt recipes init` prints a first version), save it as `recipes/<id>.toml`, check it with `qmt recipes show recipes/<id>.toml`, rebuild the catalog with the `qmt recipes pack` command above and commit both files.
 
 ```sh

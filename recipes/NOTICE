@@ -22,4 +22,9 @@ named in recipes/unsloth/REPORT.md, each pinned to the commit named there. Each 
 model card. The generator is scripts/recipes/unsloth.py; what was generated and what was left out is
 recipes/unsloth/REPORT.md.
 
-Recipes outside recipes/club-3090/ and recipes/unsloth/ are QueryMT's own.
+The recipes under recipes/ukisai/ and recipes/ista-daslab/ are written by hand for the Hugging Face
+repositories ukisai/Swift-Qwen4-35B-A3B-GGUF and ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF (both Apache-2.0,
+derived from Qwen/Qwen4-35B-A3B). Each names its repository in `source` and pins a commit in
+`model.revision`; the sampler values come from the model cards, the memory figures from measurements.
+
+Other recipes outside recipes/club-3090/ and recipes/unsloth/ are QueryMT's own.
