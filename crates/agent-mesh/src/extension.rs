@@ -461,10 +461,20 @@ pub fn handle_with_mesh(
 /// mesh's, as the composition root lists them: for the tests that read the
 /// real model inventory (deviations.md DEV-131 point 7, tasks.md 11.4 point 4).
 #[cfg(test)]
-pub(crate) fn handle_with_mesh_and_models(
-    config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
-) -> AgentRuntime {
-    let mut extensions = querymt_agent_providers::extensions();
-    extensions.extend(factories());
-    AgentRuntime::from_config_with(config, extensions)
+pub(crate) use with_models_tests::handle_with_mesh_and_models;
+
+/// The one place of the mesh's `src` that names the providers package outside a test module
+/// (the test-only edge of DEV-135); a module named `*_tests`, which the reference tools read
+/// as test code.
+#[cfg(test)]
+mod with_models_tests {
+    use super::*;
+
+    pub(crate) fn handle_with_mesh_and_models(
+        config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+    ) -> AgentRuntime {
+        let mut extensions = querymt_agent_providers::extensions();
+        extensions.extend(factories());
+        AgentRuntime::from_config_with(config, extensions)
+    }
 }
