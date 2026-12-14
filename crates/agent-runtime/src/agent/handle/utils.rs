@@ -30,6 +30,7 @@ pub fn ext_json_response<T: serde::Serialize>(
 
 /// The reply value of a typed method: the same serialization (and error) as
 /// [`ext_json_response`], without the text round trip.
+#[cfg_attr(not(feature = "plugin-loaders"), allow(dead_code))]
 pub(super) fn reply_value<T: serde::Serialize>(
     value: &T,
 ) -> Result<serde_json::Value, agent_client_protocol::Error> {
