@@ -279,7 +279,7 @@ impl McpConnectContext {
 
     /// The context of a session of `config`: its own OAuth servers, then
     /// those of the agent's other profiles.
-    pub(crate) fn for_agent(config: &crate::agent::agent_config::AgentConfig) -> Self {
+    pub(crate) fn for_agent(config: &crate::agent::agent_config::KernelContext) -> Self {
         Self::from_config(&config.mcp_servers)
             .with_shared_oauth_servers(&config.shared_oauth_servers.load())
     }
@@ -287,7 +287,7 @@ impl McpConnectContext {
     /// The context for connecting the servers of a session of `config` whose
     /// client-supplied servers are `client`.
     pub(crate) fn for_session(
-        config: &crate::agent::agent_config::AgentConfig,
+        config: &crate::agent::agent_config::KernelContext,
         client: &[McpServer],
     ) -> Self {
         Self::for_agent(config)

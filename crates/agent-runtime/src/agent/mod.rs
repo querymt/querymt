@@ -7,7 +7,7 @@
 //! ## Kameo Actor Architecture
 //!
 //! The agent uses a one-actor-per-session design:
-//! - `AgentConfig`: Shared configuration (not an actor)
+//! - `KernelContext`: Shared configuration (not an actor)
 //! - `SessionActor`: One per session, owns all session state
 //! - `SessionRegistry`: Manages session actors (server layer)
 //! - Messages: Type-safe message structs for actor communication
@@ -59,7 +59,7 @@ pub use snapshots::SnapshotState;
 pub use turn_control::{InputDelivery, SubmitInput, SubmitInputResult, TurnControlError};
 
 // Re-export kameo actor types
-pub use agent_config::AgentConfig;
+pub use agent_config::KernelContext;
 pub use handle::AgentRuntime;
 pub use session_actor::SessionActor;
 pub use session_control::{

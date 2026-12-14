@@ -22,7 +22,7 @@ use crate::acp::protocol::{
     Error, ForkSessionRequest, ForkSessionResponse, LoadSessionRequest, McpServer,
     NewSessionRequest, ResumeSessionRequest,
 };
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::SessionRuntime;
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_mcp::{
@@ -138,7 +138,7 @@ struct ForkWorkspacePlan {
 /// - Preventing leaked actors when concurrent loads race
 /// - Ensuring idempotent load/resume behavior
 pub struct SessionMaterializer {
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     /// Per-session locks preventing concurrent materialization of the same session ID.
     /// Different session IDs proceed independently.
     inflight: Arc<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
@@ -165,7 +165,7 @@ impl ResolvedSessionMcpInputs {
 }
 
 impl SessionMaterializer {
-    pub fn new(config: Arc<AgentConfig>) -> Self {
+    pub fn new(config: Arc<KernelContext>) -> Self {
         Self {
             config,
             inflight: Arc::new(StdMutex::new(HashMap::new())),

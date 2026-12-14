@@ -57,7 +57,7 @@ retrieval. Each cited record is labeled by its evidence against current sources:
 text). A failure to evaluate evidence reads as `unverified`.
 
 Delivery is decided per agent. The registry, index and limits are shared by a runtime, but each
-`AgentConfig` carries its effective delivery settings (`repository_delivery()`): the profile's
+`KernelContext` carries its effective delivery settings (`repository_delivery()`): the profile's
 `[agent.repository_knowledge.delivery]`, with a delegate's
 `RepositoryKnowledgeDeliveryOverride` (`settings.rs`, from
 `[delegates.repository_knowledge.delivery]`) applied by `apply`. Orientation, index context,

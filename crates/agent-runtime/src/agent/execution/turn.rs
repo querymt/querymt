@@ -12,7 +12,7 @@
 //! counter cannot overflow.
 
 use crate::acp::client_bridge::ClientBridgeSender;
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, SessionRuntime, ToolConfig, TurnSnapshot};
 use crate::agent::execution::OpenWait;
 use crate::agent::objective::RunObjective;
@@ -152,7 +152,7 @@ impl TurnEnv {
     /// The run's tool lookup: the tools the `SessionTools` providers bind
     /// for the session, over the agent's tool registry.
     pub fn build_tool_set(
-        config: &AgentConfig,
+        config: &KernelContext,
         runtime: &SessionRuntime,
         session_id: &str,
         tool_config: &ToolConfig,

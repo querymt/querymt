@@ -722,7 +722,7 @@ async fn assert_prompt_is_blocked(
 
 async fn plain_config(
     registry: Arc<querymt::plugin::host::PluginRegistry>,
-) -> Arc<crate::agent::agent_config::AgentConfig> {
+) -> Arc<crate::agent::agent_config::KernelContext> {
     let storage = Arc::new(
         crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await

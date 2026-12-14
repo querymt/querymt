@@ -841,7 +841,7 @@ mod roster_changes {
         assert!(scout.config.repository_delivery().unwrap().orientation);
         assert!(!root.config.repository_delivery().unwrap().orientation);
 
-        let orient = |config: Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>| {
+        let orient = |config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>| {
             let cwd = repo.path().to_path_buf();
             async move {
                 let store = config.storage.session_store();
@@ -903,7 +903,7 @@ mod roster_changes {
 }
 
 /// The table a runtime raises through is the one in its config, which is the
-/// one the turn raises through (task 7.1: `AgentConfig::stages`).
+/// one the turn raises through (task 7.1: `KernelContext::stages`).
 mod stage_table {
     use super::*;
     use async_trait::async_trait;

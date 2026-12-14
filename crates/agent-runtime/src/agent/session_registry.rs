@@ -13,7 +13,7 @@ use crate::acp::protocol::{
     SessionConfigOptionCategory, SessionConfigSelectOption, SessionInfo, SessionMode,
     SessionModeState,
 };
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, SessionRuntime};
 use crate::agent::local_session::LocalSession;
 use crate::agent::session_actor::SessionActor;
@@ -222,7 +222,7 @@ impl SessionObservers {
 }
 
 pub struct SessionRegistry {
-    pub config: Arc<AgentConfig>,
+    pub config: Arc<KernelContext>,
     sessions: HashMap<String, Arc<dyn SessionEndpoint>>,
     local_actor_refs: HashMap<String, ActorRef<SessionActor>>,
     /// One `LocalSession` per live local session (design D3, DEV-6): the
@@ -234,7 +234,7 @@ pub struct SessionRegistry {
 }
 
 impl SessionRegistry {
-    pub fn new(config: Arc<AgentConfig>) -> Self {
+    pub fn new(config: Arc<KernelContext>) -> Self {
         Self {
             config,
             sessions: HashMap::new(),

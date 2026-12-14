@@ -292,7 +292,7 @@ impl OAuthService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::agent_config::AgentConfig;
+    use crate::agent::agent_config::KernelContext;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::model_inventory::ModelInventory;
     use crate::session::sqlite_storage::SqliteStorage;
@@ -496,7 +496,7 @@ mod tests {
             registry.register_static(Arc::new(local));
         }
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
-        let config: Arc<AgentConfig> = Arc::new(
+        let config: Arc<KernelContext> = Arc::new(
             AgentConfigBuilder::new(
                 Arc::new(registry),
                 storage,

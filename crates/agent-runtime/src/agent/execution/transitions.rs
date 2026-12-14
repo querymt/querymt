@@ -8,7 +8,7 @@
 
 use super::tool_calls::{Disposition, PreparedCall};
 use super::wave_plan::{CallInfo, plan_waves, serialized_call_count};
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::TurnError;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::agent::execution::{CycleOutcome, Stage, Step};
@@ -75,7 +75,7 @@ pub(super) enum ContextTrigger {
 /// after tool collection, so each can announce what it knows about them (the
 /// skills extension's problem notice, deviations.md DEV-78).
 fn offer_to_session_tools(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     tools: &[querymt::chat::Tool],
     collect_span: &tracing::Span,
@@ -111,7 +111,7 @@ fn offer_to_session_tools(
     )
 )]
 pub(super) async fn transition_before_llm_call(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     trigger: ContextTrigger,
@@ -421,7 +421,10 @@ fn ensure_user_turn(messages: &mut Vec<ChatMessage>) -> bool {
 /// Hash of the system prompt the session's provider is configured with: the
 /// turn-pinned session config when it carries one, else the agent's initial
 /// config.
-fn system_prompt_hash(config: &AgentConfig, env: &TurnEnv) -> querymt_agent_core::hash::RapidHash {
+fn system_prompt_hash(
+    config: &KernelContext,
+    env: &TurnEnv,
+) -> querymt_agent_core::hash::RapidHash {
     let pinned = env
         .llm_config()
         .and_then(|llm| llm.params.as_ref())
@@ -503,7 +506,7 @@ fn accounting_failure(error: querymt_agent_services::accounting::AccountingError
 /// are separate attempts. Failing to open accounting is an execution error:
 /// no paid request may be sent without a ledger.
 fn main_attempt_operation(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
 ) -> querymt_agent_services::accounting::AttemptOperation {
     let cycle = &env.cycle_accounting;
@@ -588,7 +591,7 @@ by the output token limit; split the write into smaller calls."
 /// the skipped results still have to be stored to keep the
 /// tool_use/tool_result history invariant.
 async fn store_results_then_stop_on_length(
-    config: &AgentConfig,
+    config: &KernelContext,
     results: &[ToolResult],
     env: &TurnEnv,
     turn: &mut Turn,
@@ -934,7 +937,7 @@ fn gate_function_calls_for_execution(
     )
 )]
 pub(super) async fn transition_call_llm(
-    config: &AgentConfig,
+    config: &KernelContext,
     request: &PreparedModelRequest,
     env: &TurnEnv,
     turn: &mut Turn,
@@ -1803,7 +1806,7 @@ pub(super) async fn transition_call_llm(
     fields(session_id = %env.session_id, has_tool_calls = response.has_tool_calls())
 )]
 pub(super) async fn transition_after_llm(
-    config: &AgentConfig,
+    config: &KernelContext,
     response: &LlmResponse,
     env: &TurnEnv,
     turn: &mut Turn,
@@ -2115,7 +2118,7 @@ pub(super) async fn transition_after_llm(
     )
 )]
 pub(super) async fn transition_processing_tool_calls(
-    config: &AgentConfig,
+    config: &KernelContext,
     stack: &mut TurnStack,
     remaining_calls: &[MiddlewareToolCall],
     results: &[ToolResult],
@@ -2398,7 +2401,7 @@ struct SegmentPlan {
 /// no result here and receive the ordered cancellation result later. Their
 /// pre-tool hooks do not run.
 async fn prepare_segment(
-    config: &AgentConfig,
+    config: &KernelContext,
     stack: &mut TurnStack,
     turn: &mut Turn,
     calls: &[MiddlewareToolCall],
@@ -2548,7 +2551,7 @@ fn synthetic_error_result(call: &MiddlewareToolCall, text: &str) -> ToolResult {
 /// `tool_use` → `tool_result` history invariant always holds. The prepared
 /// call is consumed: arguments are never re-parsed and hooks never re-run.
 async fn run_prepared_tool_call(
-    config: &AgentConfig,
+    config: &KernelContext,
     call: &MiddlewareToolCall,
     prepared: PreparedCall,
     env: &TurnEnv,
@@ -2642,7 +2645,7 @@ async fn apply_clarification_answer(
 /// for this request, so the trigger can be read from it.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) async fn transition_before_llm_call_in_test(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
 ) -> Result<Step, TurnError> {
@@ -2653,7 +2656,7 @@ pub(super) async fn transition_before_llm_call_in_test(
 /// [`transition_call_llm`] over the model the fixture's environment holds.
 #[cfg(test)]
 pub(super) async fn call_llm_in_test(
-    config: &AgentConfig,
+    config: &KernelContext,
     request: &PreparedModelRequest,
     env: &TurnEnv,
     turn: &mut Turn,
@@ -4222,7 +4225,7 @@ mod tests {
         }
 
         async fn prepared_in(
-            config: &AgentConfig,
+            config: &KernelContext,
             exec: &TurnEnv,
             turn: &mut Turn,
             messages: Vec<ChatMessage>,
@@ -4241,7 +4244,7 @@ mod tests {
 
         /// A config whose only context handler adds `additional_context`, naming
         /// whether the objective text reached the handler's request.
-        fn config_with_context_hook(config: &AgentConfig) -> AgentConfig {
+        fn config_with_context_hook(config: &KernelContext) -> KernelContext {
             use crate::extension::hook_stages::{ContextHookRequest, ContextHookResult};
             use crate::extension::scripted_stage_tests::{
                 Scripted, state_owner_rules_and_workspace_changes,
@@ -5424,7 +5427,7 @@ mod tests {
         /// request preparation, the call, and after-llm middleware. Asserts the
         /// prepared request answers every tool call.
         async fn model_step(
-            config: &Arc<AgentConfig>,
+            config: &Arc<KernelContext>,
             exec: &TurnEnv,
             turn: &mut Turn,
             middleware: &mut crate::middleware::TurnStack,

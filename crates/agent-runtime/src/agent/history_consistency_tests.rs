@@ -371,7 +371,7 @@ struct Setup {
     middleware: Vec<Arc<dyn Middleware>>,
     mcp: Option<Arc<McpToolState>>,
     /// Test seam: the context window the loop checks each prepared request
-    /// against (`AgentConfig::context_window_override`). `None`: the model
+    /// against (`KernelContext::context_window_override`). `None`: the model
     /// catalog's, which has no entry for the mock model, so no request is
     /// ever over it.
     context_window: Option<u32>,
@@ -1225,7 +1225,7 @@ async fn stop_hook_continuation_survives_a_compaction_before_notices_are_stored(
 ///
 /// The first reply is long and the Stop hook asks for one more step with a
 /// reason. The reason is stored, and the request that would follow is over
-/// the context window (the `AgentConfig::context_window_override` seam), so
+/// the context window (the `KernelContext::context_window_override` seam), so
 /// the loop compacts instead of sending it. The reason is stored again after
 /// the summary, verbatim, and the request that goes out carries it.
 #[tokio::test]

@@ -75,7 +75,7 @@ mod provider_host_tests {
 
     #[tokio::test]
     async fn test_provider_host_actor_forwards_params_to_build() {
-        // When the AgentConfig carries custom params (e.g. `model = "hf:..."`)
+        // When the KernelContext carries custom params (e.g. `model = "hf:..."`)
         // the ProviderHostActor must forward them.  Because `llama_cpp` is not
         // registered in the test plugin registry the call still fails, but the
         // error must be an "unknown provider" failure — not the old

@@ -47,7 +47,7 @@ mod session_actor_ref_remote_tests {
     ) -> (
         std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
-        std::sync::Arc<crate::agent::agent_config::AgentConfig>,
+        std::sync::Arc<crate::agent::agent_config::KernelContext>,
         String,
     ) {
         let f = AgentConfigFixture::new().await;
@@ -74,12 +74,12 @@ mod session_actor_ref_remote_tests {
     /// return a remote ref to it.
     async fn remote_session_ref_for_config(
         label: &str,
-        config: std::sync::Arc<crate::agent::agent_config::AgentConfig>,
+        config: std::sync::Arc<crate::agent::agent_config::KernelContext>,
         model: &str,
     ) -> (
         std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
-        std::sync::Arc<crate::agent::agent_config::AgentConfig>,
+        std::sync::Arc<crate::agent::agent_config::KernelContext>,
         String,
     ) {
         let mesh = get_test_mesh().await;

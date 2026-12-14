@@ -17,7 +17,10 @@ use super::utils::reply_value;
 use super::*;
 use crate::agent::recipe_downloads::DownloadContext;
 use crate::error::AgentError;
-use crate::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
+use crate::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method, ModelBinding,
+    ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
+};
 use crate::session::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
 
 #[derive(serde::Deserialize)]
@@ -121,15 +124,91 @@ fn recipe_json(recipe: &Recipe) -> Value {
 /// agent).
 pub struct Recipes {
     downloads: Arc<crate::agent::recipe_downloads::RecipeDownloads>,
+    /// The provider whose recipe slot the selection reads (until the slot
+    /// moves into this extension, task 7.12).
+    provider: Arc<crate::session::provider::SessionProvider>,
 }
 
 impl Recipes {
     pub(crate) const ID: ExtensionId = ExtensionId::new("recipes");
 
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(provider: Arc<crate::session::provider::SessionProvider>) -> Self {
         Self {
             downloads: Arc::default(),
+            provider,
         }
+    }
+
+    /// Binds recipe `id` (and `variant`) on `request.provider`: the session runs the recipe's
+    /// model files with its effective options and reports the recipe as its model. Refuses,
+    /// leaving the model unchanged, when the recipe is unknown, not downloaded or on another
+    /// node.
+    async fn bind_recipe(
+        &self,
+        request: &ModelSelectionRequest,
+        id: &str,
+        variant: Option<&str>,
+    ) -> SelectionAnswer {
+        let reject = |error: SelectError| {
+            SelectionAnswer::Reject(SelectionRejection::new(error.into_agent_error()))
+        };
+        if !request.is_local_node {
+            return reject(SelectError::LocalOnly);
+        }
+        let Some(recipes) = self.provider.recipes() else {
+            return reject(SelectError::Unknown(id.to_string()));
+        };
+        // The provider named in the id runs the recipe, supports it and, for a pinned build, is
+        // trusted; a pinned build is fetched and loaded here (never an untrusted one).
+        let fact = match recipes
+            .provider_for_selection(&request.plugin_registry, &request.provider, id)
+            .await
+        {
+            Ok(fact) => fact,
+            Err(error) => return reject(error),
+        };
+        match recipes.resolve(&fact, id, variant) {
+            Ok(resolved) => SelectionAnswer::Bind(ModelBinding::new(
+                resolved.model_id.clone(),
+                resolved.params(&request.provider),
+            )),
+            Err(error) => reject(error),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ModelSelection for Recipes {
+    async fn select(&self, request: &ModelSelectionRequest) -> SelectionAnswer {
+        // A recipe is resolved on every selection, whatever the current binding is.
+        if let Some((id, variant)) = querymt_recipes::document::parse_model_selector(&request.model)
+        {
+            return self.bind_recipe(request, id, variant).await;
+        }
+        // A cached file that a ready recipe covers runs with that recipe, unless the
+        // current-binding shortcut applies or it is the agent's own configured model.
+        if !request.shortcut_applies
+            && request.is_local_node
+            && !request.is_profile_model
+            && let Some(recipes) = self.provider.recipes()
+            && let Some((repo, path)) = crate::session::recipes::split_hf_model(&request.model)
+            && let Some(factory) = request.plugin_registry.get(&request.provider).await
+            && let fact = crate::session::recipes::ProviderFact::from_factory(
+                &request.provider,
+                factory.as_ref(),
+                false,
+            )
+            && let Some(recipe_model_id) = recipes.default_recipe_for(&fact, repo, path)
+            && let Some((_, selector)) = recipe_model_id.split_once('/')
+            && let Some((id, variant)) = querymt_recipes::document::parse_model_selector(selector)
+        {
+            return self.bind_recipe(request, id, variant).await;
+        }
+        SelectionAnswer::NotMine
+    }
+
+    fn owns(&self, model: &str) -> bool {
+        model.starts_with(querymt_recipes::document::MODEL_PREFIX)
     }
 }
 
@@ -460,6 +539,7 @@ impl Extension for Recipes {
         // The download sends its progress through its own `ClientNotifier`;
         // the registration is what lists the notification.
         let _ = b.notification::<DownloadProgress>();
+        b.ports().model_selection(self.clone())?;
         b.method::<RecipesPreview, _, _>(&self, serve_preview)
             .when(always);
         b.method::<RecipesAdd, _, _>(&self, serve_add).when(always);

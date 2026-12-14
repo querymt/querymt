@@ -160,7 +160,7 @@ impl Mesh {
     const ID: ExtensionId = ExtensionId::new("mesh");
 
     fn new(
-        config: &querymt_agent_runtime::agent::agent_config::AgentConfig,
+        config: &querymt_agent_runtime::agent::agent_config::KernelContext,
         installs_members: bool,
     ) -> Self {
         let mesh = config.provider.mesh_state().mesh.clone();
@@ -452,7 +452,7 @@ impl Extension for RemoteSessions {
 /// a composition root that lists only the mesh builds.
 #[must_use]
 pub fn handle_with_mesh(
-    config: Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+    config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
 ) -> AgentRuntime {
     AgentRuntime::from_config_with(config, factories())
 }

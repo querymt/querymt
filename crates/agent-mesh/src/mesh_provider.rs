@@ -62,7 +62,7 @@ pub trait SessionProviderMeshExt {
     /// Inject or replace the mesh handle after construction.
     ///
     /// Called by `AgentHandle::set_mesh` so that sessions created by a
-    /// `RemoteNodeManager` (which holds `Arc<AgentConfig>` with this provider)
+    /// `RemoteNodeManager` (which holds `Arc<KernelContext>` with this provider)
     /// can route LLM calls through the mesh even though the mesh was bootstrapped
     /// after the config was built.
     fn set_mesh(&self, mesh: Option<MeshHandle>);

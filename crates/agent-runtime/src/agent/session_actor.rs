@@ -4,8 +4,8 @@
 //! `Cancel`, `SetMode`, and other messages between turns.
 
 use crate::acp::client_bridge::ClientBridgeSender;
-use crate::acp::protocol::{ExtResponse, PromptResponse, StopReason};
-use crate::agent::agent_config::AgentConfig;
+use crate::acp::protocol::{PromptResponse, StopReason};
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, SessionRuntime, ToolConfig, TurnSnapshot};
 use crate::agent::execution::turn::{ExecutionOrigin, PreTurnSnapshot, Turn, TurnEnv};
 use crate::agent::execution::{CycleOutcome, TurnError};
@@ -75,7 +75,7 @@ enum ControlTransitionIntent {
 
 const ATTACHMENTS_PLACEHOLDER: &str = "(attachments included)";
 
-fn emit_hook_notices(config: &AgentConfig, session_id: &str, notices: Vec<HookNotice>) {
+fn emit_hook_notices(config: &KernelContext, session_id: &str, notices: Vec<HookNotice>) {
     for notice in notices {
         config.emit_event(
             session_id,
@@ -114,7 +114,7 @@ fn reported_window_announcement(
 /// model request. Every such run announces it: the size can differ between
 /// loads, and a repeat of the same size changes nothing downstream.
 pub(crate) async fn announce_reported_window(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     session_handle: &crate::session::provider::SessionHandle,
     profile: &crate::middleware::ModelProfile,
@@ -159,9 +159,10 @@ pub(crate) async fn announce_reported_window(
         }
     };
     // The binding is the run's own (checked above): a recipe keeps its reported id.
-    let model_id = state
-        .as_ref()
-        .and_then(|state| crate::session::recipes::reported_model_id(&state.effective_model));
+    let ports = config.turn_ports.load();
+    let model_id = state.as_ref().and_then(|state| {
+        crate::extension::reported_model_id(ports.model_selection(), &state.effective_model)
+    });
     let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
         return;
     };
@@ -186,7 +187,7 @@ fn summarize_intent_candidate(input: &str) -> Option<String> {
 }
 
 async fn maybe_update_session_intent(
-    _config: &AgentConfig,
+    _config: &KernelContext,
     _session_id: &str,
     turn: &mut Turn,
     user_text: &str,
@@ -229,7 +230,7 @@ async fn maybe_update_session_intent(
 /// Per-session actor. Each session gets its own actor with isolated state.
 pub struct SessionActor {
     // ── Shared config (read at turn start) ───────────────────────
-    pub config: Arc<AgentConfig>,
+    pub config: Arc<KernelContext>,
 
     // ── Session identity ─────────────────────────────────────────
     pub(crate) session_id: String,
@@ -523,7 +524,11 @@ struct QueuedPrompt {
 
 impl SessionActor {
     /// Create a new SessionActor. Call `kameo::actor::spawn()` to start it.
-    pub fn new(config: Arc<AgentConfig>, session_id: String, runtime: Arc<SessionRuntime>) -> Self {
+    pub fn new(
+        config: Arc<KernelContext>,
+        session_id: String,
+        runtime: Arc<SessionRuntime>,
+    ) -> Self {
         // A live session with this id exists again (a same-id session after
         // a permanent delete): its events go through a fresh stream.
         config.event_sink.reopen_session(&session_id);
@@ -1353,8 +1358,11 @@ impl SessionActor {
                     config_id: binding.llm_config_id,
                     context_limit,
                     provider_node_id: binding.provider_node_id.clone(),
-                    model_id: crate::session::recipes::reported_model_id(binding)
-                        .map(str::to_string),
+                    model_id: crate::extension::reported_model_id(
+                        self.config.turn_ports.load().model_selection(),
+                        binding,
+                    )
+                    .map(str::to_string),
                 },
             );
         }
@@ -1479,45 +1487,50 @@ impl SessionActor {
         previous: SessionControlState,
         selection: &crate::agent::session_control::SessionModelSelection,
     ) -> Result<SessionControlTransition, AgentError> {
+        use crate::extension::{ModelSelectionRequest, SelectionAnswer};
         let (provider, model) =
             parse_transport_model_id(&selection.model_id, &previous.effective_model.provider);
-        // A recipe is resolved on every selection, so picking a changed recipe applies its
-        // current content; it never takes the current-binding shortcut below.
-        if let Some((id, variant)) = querymt_recipes::document::parse_model_selector(&model) {
-            return self
-                .apply_recipe_selection(previous, selection, &provider, id, variant)
-                .await;
-        }
-        if self.is_current_binding(
+        let shortcut_applies = self.is_current_binding(
             &previous.effective_model,
             &provider,
             &model,
             selection.provider_node_id.as_deref(),
-        ) {
+        );
+        // Asked once, before the current-binding shortcut (a recipe is resolved every time).
+        let port = self.config.turn_ports.load().model_selection().cloned();
+        if let Some(port) = port {
+            let request = ModelSelectionRequest {
+                is_profile_model: self.config.provider.is_profile_model(&provider, &model),
+                is_local_node: self.is_local_node(selection.provider_node_id.as_deref()),
+                plugin_registry: self.config.provider.plugin_registry(),
+                provider_node_id: selection.provider_node_id.clone(),
+                shortcut_applies,
+                provider: provider.clone(),
+                model: model.clone(),
+            };
+            match port.select(&request).await {
+                SelectionAnswer::NotMine => {}
+                SelectionAnswer::Reject(rejection) => return Err(rejection.error),
+                SelectionAnswer::Bind(binding) => {
+                    let mut params = binding.params;
+                    params.system = self.get_session_system_prompt().await;
+                    params.reasoning_effort = previous.reasoning_effort;
+                    return self
+                        .apply_model_binding(
+                            previous,
+                            binding.model_id,
+                            selection.provider_node_id.clone(),
+                            params,
+                        )
+                        .await;
+                }
+            }
+        }
+        if shortcut_applies {
             return Ok(SessionControlTransition {
                 current: previous.clone(),
                 previous,
             });
-        }
-        // A cached file that a ready recipe covers runs with that recipe, unless it is the
-        // agent's own configured model.
-        if self.is_local_node(selection.provider_node_id.as_deref())
-            && !self.config.provider.is_profile_model(&provider, &model)
-            && let Some(recipes) = self.config.provider.recipes()
-            && let Some((repo, path)) = crate::session::recipes::split_hf_model(&model)
-            && let Some(factory) = self.config.provider.plugin_registry().get(&provider).await
-            && let fact = crate::session::recipes::ProviderFact::from_factory(
-                &provider,
-                factory.as_ref(),
-                false,
-            )
-            && let Some(recipe_model_id) = recipes.default_recipe_for(&fact, repo, path)
-            && let Some((_, selector)) = recipe_model_id.split_once('/')
-            && let Some((id, variant)) = querymt_recipes::document::parse_model_selector(selector)
-        {
-            return self
-                .apply_recipe_selection(previous, selection, &provider, id, variant)
-                .await;
         }
         let mut params = self.config.provider.selection_params(&provider, &model);
         params.system = self.get_session_system_prompt().await;
@@ -1525,48 +1538,6 @@ impl SessionActor {
         self.apply_model_binding(
             previous,
             selection.model_id.clone(),
-            selection.provider_node_id.clone(),
-            params,
-        )
-        .await
-    }
-
-    /// Select recipe `id` (and `variant`) on `provider`: the session runs the recipe's model
-    /// files with its effective options, and reports the recipe as its model. Fails, leaving
-    /// the model unchanged, when the recipe is unknown, not downloaded or on another node.
-    async fn apply_recipe_selection(
-        &mut self,
-        previous: SessionControlState,
-        selection: &crate::agent::session_control::SessionModelSelection,
-        provider: &str,
-        id: &str,
-        variant: Option<&str>,
-    ) -> Result<SessionControlTransition, AgentError> {
-        use crate::session::recipes::SelectError;
-        if !self.is_local_node(selection.provider_node_id.as_deref()) {
-            return Err(SelectError::LocalOnly.into_agent_error());
-        }
-        let recipes = self
-            .config
-            .provider
-            .recipes()
-            .ok_or_else(|| SelectError::Unknown(id.to_string()).into_agent_error())?;
-        // The provider named in the id runs the recipe, supports it and, for a pinned build, is
-        // trusted; a pinned build is fetched and loaded here (never an untrusted one).
-        let registry = self.config.provider.plugin_registry();
-        let fact = recipes
-            .provider_for_selection(&registry, provider, id)
-            .await
-            .map_err(SelectError::into_agent_error)?;
-        let resolved = recipes
-            .resolve(&fact, id, variant)
-            .map_err(SelectError::into_agent_error)?;
-        let mut params = resolved.params(provider);
-        params.system = self.get_session_system_prompt().await;
-        params.reasoning_effort = previous.reasoning_effort;
-        self.apply_model_binding(
-            previous,
-            resolved.model_id,
             selection.provider_node_id.clone(),
             params,
         )
@@ -1975,32 +1946,6 @@ impl Message<Redo> for SessionActor {
             },
             None => fut.await,
         }
-    }
-}
-
-impl Message<ExtMethod> for SessionActor {
-    type Reply = Result<ExtResponse, AgentError>;
-
-    async fn handle(
-        &mut self,
-        _msg: ExtMethod,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let raw_value = serde_json::value::RawValue::from_string("null".to_string())
-            .map_err(|e| AgentError::Serialization(e.to_string()))?;
-        Ok(ExtResponse::new(std::sync::Arc::from(raw_value)))
-    }
-}
-
-impl Message<ExtNotification> for SessionActor {
-    type Reply = Result<(), AgentError>;
-
-    async fn handle(
-        &mut self,
-        _msg: ExtNotification,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(())
     }
 }
 
@@ -3160,7 +3105,7 @@ struct DetachedPromptExecution {
     req: crate::acp::protocol::PromptRequest,
     session_id: String,
     runtime: Arc<SessionRuntime>,
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     cancel_token: CancellationToken,
     mode: AgentMode,
     tool_config: ToolConfig,
@@ -3396,7 +3341,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 async fn execute_prompt_guarded(
     exec: DetachedPromptExecution,
     authority: &TurnAuthority,
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     run_id: querymt_agent_core::model::TurnId,
 ) -> Result<PromptRun, AgentError> {
@@ -4586,7 +4531,7 @@ pub mod fixtures {
     }
 
     pub struct ActorFixture {
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         pub actor_ref: kameo::actor::ActorRef<SessionActor>,
         pub execution_permit: Arc<tokio::sync::Semaphore>,
         pub _session_id: String,
@@ -4941,7 +4886,7 @@ pub mod fixtures {
 
     /// Session actor over real storage, so config deduplication is exercised.
     pub struct SelectionFixture {
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         pub actor_ref: kameo::actor::ActorRef<SessionActor>,
         pub session_id: String,
         pub captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
@@ -6997,37 +6942,6 @@ mod tests {
                 .expect("late"),
             ElicitationResolution::NotFound
         );
-    }
-
-    #[tokio::test]
-    async fn test_ext_method_returns_null() {
-        let f = ActorFixture::new().await;
-        let null_params = std::sync::Arc::from(
-            serde_json::value::RawValue::from_string("null".to_string()).unwrap(),
-        );
-        let result = f
-            .actor_ref
-            .ask(ExtMethod {
-                req: crate::acp::protocol::ExtRequest::new("custom_method", null_params),
-            })
-            .await
-            .expect("ask ExtMethod");
-        // The default implementation returns a null JSON value
-        assert_eq!(result.0.get(), "null");
-    }
-
-    #[tokio::test]
-    async fn test_ext_notification_succeeds() {
-        let f = ActorFixture::new().await;
-        let null_params = std::sync::Arc::from(
-            serde_json::value::RawValue::from_string("null".to_string()).unwrap(),
-        );
-        f.actor_ref
-            .ask(ExtNotification {
-                notif: crate::acp::protocol::ExtNotification::new("my_notification", null_params),
-            })
-            .await
-            .expect("ask ExtNotification");
     }
 
     #[tokio::test]

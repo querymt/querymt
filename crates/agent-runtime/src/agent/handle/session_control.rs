@@ -101,7 +101,7 @@ impl AgentRuntime {
     /// Config of the runtime hosting `session_id`. Each profile runtime owns
     /// its own event sink, so session events must go through this one.
     /// `None` (logged) when the runtime cannot be resolved.
-    pub async fn hosting_config(&self, session_id: &str) -> Option<Arc<AgentConfig>> {
+    pub async fn hosting_config(&self, session_id: &str) -> Option<Arc<KernelContext>> {
         match self.session_host(session_id).await {
             Ok(host) => Some(host.handle().config.clone()),
             Err(err) => {
@@ -384,7 +384,7 @@ impl AgentRuntime {
     }
 
     /// Drop the session's todo list. A profile-bound session runs with its
-    /// runtime's own `AgentConfig`, so its list lives in that runtime's store
+    /// runtime's own `KernelContext`, so its list lives in that runtime's store
     /// rather than this handle's; clear both. Call before the profile binding
     /// is forgotten.
     pub(crate) async fn discard_session_todos(&self, session_id: &str) {

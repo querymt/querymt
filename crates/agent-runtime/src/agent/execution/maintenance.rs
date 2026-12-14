@@ -3,7 +3,7 @@
 //! This module handles pruning and AI compaction of conversation history to manage
 //! context window size.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::Stage;
 use crate::agent::execution::TurnError;
 use crate::agent::execution::turn::{Turn, TurnEnv};
@@ -22,7 +22,7 @@ use std::sync::Arc;
 /// error, so every reported compaction start is matched by exactly one
 /// terminal outcome.
 async fn emit_compaction_failure(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     compaction_id: &str,
     error: &anyhow::Error,
@@ -31,7 +31,7 @@ async fn emit_compaction_failure(
 }
 
 async fn emit_compaction_ended_unsuccessfully(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     compaction_id: &str,
     error: &anyhow::Error,
@@ -50,7 +50,7 @@ async fn emit_compaction_ended_unsuccessfully(
 }
 
 // Await persistence and publication to preserve compaction lifecycle ordering.
-async fn emit_compaction_event(config: &AgentConfig, session_id: &str, kind: AgentEventKind) {
+async fn emit_compaction_event(config: &KernelContext, session_id: &str, kind: AgentEventKind) {
     if let Err(error) = config.emit_event_persisted(session_id, kind).await {
         warn!("failed to emit compaction event for session {session_id}: {error}");
     }
@@ -62,7 +62,7 @@ async fn emit_compaction_event(config: &AgentConfig, session_id: &str, kind: Age
 /// billing basis are those the request is sent to (`target`), which
 /// `[agent.execution.compaction]` may have moved off the session's.
 fn compaction_ledger(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     cycle: &querymt_agent_services::accounting::CycleAccounting,
     target: &CompactionModel,
@@ -93,7 +93,10 @@ fn compaction_ledger(
 ///
 /// This marks low-value tool results as compacted based on the pruning configuration.
 /// Pruning is a lightweight operation that can run after every turn.
-pub(super) async fn run_pruning(config: &AgentConfig, env: &TurnEnv) -> Result<(), anyhow::Error> {
+pub(super) async fn run_pruning(
+    config: &KernelContext,
+    env: &TurnEnv,
+) -> Result<(), anyhow::Error> {
     let session_id = &env.session_id;
     let messages = env
         .session_handle
@@ -212,7 +215,7 @@ fn unsent_notices(history: &[AgentMessage]) -> Vec<(NoticeSource, String)> {
 /// turn for every provider. Manual `/compact` goes through
 /// [`compact_history`] and queues nothing.
 pub(super) async fn run_ai_compaction(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
 ) -> Result<Stage, TurnError> {
@@ -336,7 +339,7 @@ pub(crate) enum SummaryOutcome {
 /// Ends a started compaction with its terminal event; a summary without a
 /// lifecycle announced nothing, so it ends nothing.
 async fn end_started(
-    config: &AgentConfig,
+    config: &KernelContext,
     events: bool,
     session_id: &str,
     compaction_id: &str,
@@ -356,7 +359,7 @@ async fn end_started(
 /// handoff (which seeds the successor), so a policy or hook that applies to
 /// one applies to the other.
 pub(crate) async fn summarize_history(
-    config: &AgentConfig,
+    config: &KernelContext,
     cx: SummaryContext<'_>,
     messages: &[AgentMessage],
 ) -> Result<SummaryOutcome, anyhow::Error> {
@@ -665,7 +668,7 @@ pub(crate) async fn summarize_history(
 /// against the initiating cycle. `instructions` are optional user focus
 /// instructions added to the summary prompt.
 pub(crate) async fn compact_history(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     trigger: &str,
@@ -689,7 +692,7 @@ pub(crate) async fn compact_history(
 /// this compaction; it rides on `CompactionStart`. A compaction the agent
 /// starts on its own passes `None`.
 pub(crate) async fn compact_history_with(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     trigger: &str,
@@ -849,7 +852,7 @@ mod tests {
     /// Compacts the history the store holds: the run's history is loaded
     /// first, as a run does when it starts.
     async fn compact_stored(
-        config: &AgentConfig,
+        config: &KernelContext,
         env: &TurnEnv,
         turn: &mut Turn,
     ) -> Result<Stage, TurnError> {
@@ -902,7 +905,7 @@ mod tests {
     async fn fixture(
         hooks: Stages,
         output: Option<ChatOutput>,
-    ) -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
+    ) -> (KernelContext, TurnEnv, Turn, tempfile::TempDir) {
         let mut mock = MockLlmProvider::new();
         if let Some(output) = output {
             // The configured single retry may call the provider at most twice.
@@ -918,7 +921,7 @@ mod tests {
     async fn fixture_with_mock(
         hooks: Stages,
         mock: MockLlmProvider,
-    ) -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
+    ) -> (KernelContext, TurnEnv, Turn, tempfile::TempDir) {
         let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
             mock,
             vec![],
@@ -931,7 +934,7 @@ mod tests {
         hooks: Stages,
         registry: querymt::plugin::host::PluginRegistry,
         tempdir: tempfile::TempDir,
-    ) -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
+    ) -> (KernelContext, TurnEnv, Turn, tempfile::TempDir) {
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let mut config = AgentConfigBuilder::new(
             Arc::new(registry),
@@ -994,7 +997,7 @@ mod tests {
     }
 
     async fn assert_compaction_journal_matches(
-        config: &AgentConfig,
+        config: &KernelContext,
         session_id: &str,
         live_events: &[DurableEvent],
     ) {
@@ -1547,7 +1550,7 @@ mod tests {
     }
 
     async fn compaction_start_figure(
-        config: &AgentConfig,
+        config: &KernelContext,
         env: &TurnEnv,
         turn: &mut Turn,
     ) -> usize {
@@ -2022,7 +2025,7 @@ mod tests {
         async fn fixture_with_policy(
             edit: impl FnOnce(&mut crate::config::CompactionConfig),
         ) -> (
-            AgentConfig,
+            KernelContext,
             TurnEnv,
             Turn,
             tempfile::TempDir,
@@ -2035,7 +2038,7 @@ mod tests {
             hooks: Stages,
             edit: impl FnOnce(&mut crate::config::CompactionConfig),
         ) -> (
-            AgentConfig,
+            KernelContext,
             TurnEnv,
             Turn,
             tempfile::TempDir,
@@ -2076,7 +2079,7 @@ mod tests {
         }
 
         /// Model and provider of every attempt of the session's journal.
-        async fn attempts(config: &AgentConfig, session_id: &str) -> Vec<(String, String)> {
+        async fn attempts(config: &KernelContext, session_id: &str) -> Vec<(String, String)> {
             config
                 .event_sink
                 .journal()
@@ -2718,7 +2721,7 @@ mod tests {
         }
     }
 
-    async fn knowledge_fixture(repo: &Repo) -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
+    async fn knowledge_fixture(repo: &Repo) -> (KernelContext, TurnEnv, Turn, tempfile::TempDir) {
         let (mut config, mut env, turn, tempdir) = fixture(
             custom_summary_hooks("Valid continuation summary", None),
             None,

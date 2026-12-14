@@ -10,7 +10,7 @@
 //! attaches the authority of the authenticated peer. Only reply and payload
 //! types derive `Serialize + Deserialize`.
 
-use crate::acp::protocol::{ExtNotification as AcpExtNotification, ExtRequest, PromptRequest};
+use crate::acp::protocol::PromptRequest;
 use crate::agent::core::AgentMode;
 use crate::agent::session_actor::TurnAuthority;
 use crate::agent::session_control::{
@@ -271,20 +271,6 @@ pub struct Undo {
 
 /// Redo: restore to pre-undo state.
 pub struct Redo;
-
-// ══════════════════════════════════════════════════════════════════════════
-//  Extensions
-// ══════════════════════════════════════════════════════════════════════════
-
-/// Handle extension method calls.
-pub struct ExtMethod {
-    pub req: ExtRequest,
-}
-
-/// Handle extension notifications.
-pub struct ExtNotification {
-    pub notif: AcpExtNotification,
-}
 
 // ══════════════════════════════════════════════════════════════════════════
 //  Lifecycle (local-only, NOT serializable)

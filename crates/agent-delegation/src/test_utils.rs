@@ -11,7 +11,7 @@ use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::StopType;
 use querymt_agent_core::model::AgentMessage;
 use querymt_agent_runtime::agent::AgentRuntime as AgentHandle;
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::ToolPolicy;
 use querymt_agent_runtime::agent::execution::CycleOutcome;
@@ -127,7 +127,7 @@ pub enum DelegateBehavior {
     /// [`Self::ContextThresholdCompactionRefusesPrefill`] reached the other
     /// way: no middleware fires, the delegate's prepared request is over its
     /// context window (`DELEGATE_CONTEXT_WINDOW_TOKENS`, through the
-    /// `AgentConfig::context_window_override` test seam) because its objective
+    /// `KernelContext::context_window_override` test seam) because its objective
     /// is long, so `transition_before_llm_call` asks for the compaction. The
     /// compacted request is far smaller than the window.
     RequestOverTheWindowRefusesPrefill,
@@ -292,7 +292,7 @@ pub struct WorkspaceFixture {
 }
 
 pub struct TestHarness {
-    pub config: Arc<AgentConfig>,
+    pub config: Arc<KernelContext>,
     /// The root handle the orchestrator is weakly bound to.
     pub delegator: Arc<querymt_agent_runtime::agent::AgentRuntime>,
     pub(crate) env: TurnEnv,

@@ -131,7 +131,7 @@ impl Case {
     /// composition with extensions does.
     pub async fn new_with(
         state: State,
-        make: impl FnOnce(Arc<crate::agent::AgentConfig>) -> AgentRuntime,
+        make: impl FnOnce(Arc<crate::agent::KernelContext>) -> AgentRuntime,
     ) -> Self {
         let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
         let storage = Arc::new(

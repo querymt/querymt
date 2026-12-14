@@ -507,8 +507,7 @@ let agent = Agent::builder()
 For config-based middleware creation, implement the `MiddlewareFactory` trait:
 
 ```rust
-use querymt_agent::middleware::{Middleware, MiddlewareFactory};
-use querymt_agent::agent::agent_config::AgentConfig;
+use querymt_agent::middleware::{FactoryCx, Middleware, MiddlewareFactory};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -523,7 +522,7 @@ impl MiddlewareFactory for MyMiddlewareFactory {
     fn create(
         &self,
         config: &Value,
-        _agent_config: &AgentConfig,
+        _cx: &FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let config: MyMiddlewareConfig = serde_json::from_value(config.clone())?;
         Ok(Some(Arc::new(MyMiddleware { config })))

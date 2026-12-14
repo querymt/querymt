@@ -238,7 +238,7 @@ impl MiddlewareFactory for ContextFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        agent_config: &crate::agent::agent_config::AgentConfig,
+        cx: &crate::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: ContextFactoryConfig = serde_json::from_value(config.clone())?;
 
@@ -255,7 +255,7 @@ impl MiddlewareFactory for ContextFactory {
         }
 
         // Read auto_compact from agent config's execution policy
-        let auto_compact = agent_config.execution_policy.compaction.auto;
+        let auto_compact = cx.execution_policy().compaction.auto;
 
         let context_config = ContextConfig {
             warn_at_percent: cfg.warn_at_percent,

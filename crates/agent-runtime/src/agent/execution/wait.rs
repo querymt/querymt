@@ -7,7 +7,7 @@
 //! matches, recovers and tells the model is the waiter's (the delegation
 //! waiter is `delegation/wait.rs`).
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::TurnError;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::agent::execution::{CycleOutcome, Stage, Step};
@@ -78,7 +78,7 @@ async fn wait_for_pending_steering(env: &TurnEnv) {
 /// (a stalled delegate is cancelled by the delegation orchestrator) arrives
 /// here as the set's report.
 pub async fn transition_waiting_for_event(
-    config: &AgentConfig,
+    config: &KernelContext,
     tickets: Vec<WaitTicket>,
     env: &TurnEnv,
     turn: &mut Turn,
@@ -181,7 +181,7 @@ enum WaitEnd {
 /// one bounded budget, shared by all sets; a read that is slower goes on in
 /// the next pass.
 pub async fn reconcile_waits(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
 ) -> Result<(), anyhow::Error> {
@@ -219,7 +219,7 @@ pub const RECONCILE_BUDGET: std::time::Duration = std::time::Duration::from_mill
 
 /// Store a wait completion message as a user message of the run.
 async fn inject_wait_message(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     history: &mut super::turn::History,
     content: String,

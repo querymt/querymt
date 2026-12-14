@@ -3,7 +3,7 @@ use crate::mesh_provider::ProviderSnapshotMeshInternalExt as _;
 use async_trait::async_trait;
 use querymt::LLMProvider;
 use querymt::chat::ChatCall;
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::session::provider::ProviderRequest;
 #[cfg(any(test, feature = "test-support"))]
 use querymt_remote::ProviderHostActor;
@@ -38,7 +38,7 @@ fn host_error(
 }
 
 struct AgentConfigProviderBackend {
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
 }
 
 #[async_trait]
@@ -110,7 +110,7 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
 }
 
 pub fn provider_backend_from_config(
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
 ) -> Arc<dyn RemoteProviderBackend<Error = RemoteProviderHostError>> {
     Arc::new(AgentConfigProviderBackend { config })
 }
@@ -130,7 +130,7 @@ pub(crate) fn hosted_provider(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn provider_host_from_config(config: Arc<AgentConfig>) -> ProviderHostActor {
+pub fn provider_host_from_config(config: Arc<KernelContext>) -> ProviderHostActor {
     ProviderHostActor::new(provider_backend_from_config(config))
 }
 

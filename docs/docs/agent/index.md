@@ -20,7 +20,7 @@ graph TD
         SA1[Session Actor] & SA2[Session Actor] & SA3[Session Actor]
         SA1 & SA2 & SA3 --> AC
 
-        AC["AgentConfig<br/>(Shared State)"]
+        AC["KernelContext<br/>(Shared State)"]
 
         AC --> MW & TR & PS
 
@@ -32,7 +32,7 @@ graph TD
 
 ### Core Components
 
-#### 1. AgentConfig
+#### 1. KernelContext
 The central configuration structure containing:
 - **Provider**: LLM provider configuration (Anthropic, OpenAI, etc.)
 - **Tool Registry**: Available tools (built-in, MCP, provider-specific)

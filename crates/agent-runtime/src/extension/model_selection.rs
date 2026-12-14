@@ -24,6 +24,15 @@ pub struct ModelSelectionRequest {
     pub plugin_registry: Arc<PluginRegistry>,
 }
 
+/// The id a session reports for `binding` when the port owns its model.
+pub(crate) fn reported_model_id<'a>(
+    selection: Option<&Arc<dyn ModelSelection>>,
+    binding: &'a querymt_agent_core::session_control::SessionModelBinding,
+) -> Option<&'a str> {
+    let (provider, model) = binding.model_id.split_once('/')?;
+    (provider == binding.provider && selection?.owns(model)).then_some(binding.model_id.as_str())
+}
+
 /// The parameters a selection binds the session to.
 #[derive(Debug, Clone)]
 #[non_exhaustive]

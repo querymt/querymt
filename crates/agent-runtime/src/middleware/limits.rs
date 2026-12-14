@@ -254,7 +254,7 @@ mod tests {
         );
     }
 
-    async fn factory_agent_config() -> (crate::agent::agent_config::AgentConfig, tempfile::TempDir)
+    async fn factory_agent_config() -> (crate::agent::agent_config::KernelContext, tempfile::TempDir)
     {
         use crate::agent::agent_config_builder::AgentConfigBuilder;
         use crate::session::sqlite_storage::SqliteStorage;
@@ -281,7 +281,7 @@ mod tests {
                     "cache_write_cost_per_million": 3.75,
                     "cache_write_1h_cost_per_million": 6.0,
                 }),
-                &agent_config,
+                &crate::middleware::factory::FactoryCx::of(&agent_config),
             )
             .unwrap()
             .expect("enabled middleware");
@@ -317,7 +317,10 @@ mod tests {
 
         let (agent_config, _td) = factory_agent_config().await;
         let driver = LimitsFactory
-            .create(&json, &agent_config)
+            .create(
+                &json,
+                &crate::middleware::factory::FactoryCx::of(&agent_config),
+            )
             .unwrap()
             .expect("enabled middleware");
         let p = driver.budget_pricing().expect("budget pricing");
@@ -332,7 +335,10 @@ mod tests {
     async fn factory_without_manual_rates_has_no_budget_pricing() {
         let (agent_config, _td) = factory_agent_config().await;
         let driver = LimitsFactory
-            .create(&serde_json::json!({"max_steps": 5}), &agent_config)
+            .create(
+                &serde_json::json!({"max_steps": 5}),
+                &crate::middleware::factory::FactoryCx::of(&agent_config),
+            )
             .unwrap()
             .expect("enabled middleware");
         assert!(driver.budget_pricing().is_none());
@@ -342,7 +348,10 @@ mod tests {
     async fn factory_disabled_returns_none() {
         let (agent_config, _td) = factory_agent_config().await;
         let result = LimitsFactory
-            .create(&serde_json::json!({"enabled": false}), &agent_config)
+            .create(
+                &serde_json::json!({"enabled": false}),
+                &crate::middleware::factory::FactoryCx::of(&agent_config),
+            )
             .unwrap();
         assert!(result.is_none());
     }
@@ -352,7 +361,7 @@ mod tests {
         let (agent_config, _td) = factory_agent_config().await;
         let result = LimitsFactory.create(
             &serde_json::json!({"cache_write_cost_per_million": -2.0}),
-            &agent_config,
+            &crate::middleware::factory::FactoryCx::of(&agent_config),
         );
         let error = result.err().expect("negative rate must be rejected");
         assert!(error.to_string().contains("cache_write_cost_per_million"));
@@ -467,7 +476,7 @@ impl MiddlewareFactory for LimitsFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _agent_config: &crate::agent::agent_config::AgentConfig,
+        _cx: &crate::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: LimitsFactoryConfig = serde_json::from_value(config.clone())?;
 

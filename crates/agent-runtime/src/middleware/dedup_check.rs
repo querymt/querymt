@@ -753,14 +753,14 @@ impl MiddlewareFactory for DedupCheckFactory {
     fn create(
         &self,
         config: &Value,
-        agent_config: &crate::agent::agent_config::AgentConfig,
+        cx: &crate::middleware::factory::FactoryCx<'_>,
     ) -> AnyhowResult<Option<Arc<dyn Middleware>>> {
         // Check if explicitly disabled
         if !crate::middleware::enabled_flag(config)? {
             return Ok(None);
         }
 
-        let mut mw = DedupCheckMiddleware::new().with_event_sink(agent_config.event_sink.clone());
+        let mut mw = DedupCheckMiddleware::new().with_event_sink(cx.event_sink());
 
         if let Some(v) = config.get("threshold").and_then(|v| v.as_f64()) {
             mw = mw.threshold(v);

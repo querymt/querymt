@@ -24,7 +24,6 @@
 //! instruction = "..."                  # `{cap}` expands to the cap that was hit
 //! ```
 
-use crate::agent::agent_config::AgentConfig;
 use crate::middleware::factory::MiddlewareFactory;
 use crate::middleware::{
     HookCx, LlmResponse, Middleware, ModelProfile, ReplyVerdict, Result, StepVerdict, Stop,
@@ -352,7 +351,7 @@ impl MiddlewareFactory for OutputLimitRecoveryFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _agent_config: &AgentConfig,
+        _cx: &crate::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: OutputLimitConfig = serde_json::from_value(config.clone())?;
         if !cfg.enabled {

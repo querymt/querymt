@@ -15,7 +15,7 @@ use tokio::sync::{Mutex, oneshot};
 
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_runtime::acp::protocol::ContentBlock;
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::agent::core::ToolPolicy;
 use querymt_agent_runtime::agent::execution::CycleOutcome;
 use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
@@ -31,12 +31,12 @@ use querymt_agent_runtime::test_utils::{
 // Mock implementations moved to querymt_agent_runtime::test_utils::mocks
 
 struct TestHarness {
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     session_id: String,
     env: TurnEnv,
     turn: Turn,
     /// The config `env`'s tool set and accounting were built from.
-    env_config: Arc<AgentConfig>,
+    env_config: Arc<KernelContext>,
     provider: Arc<Mutex<MockLlmProvider>>,
     _temp_dir: TempDir,
 }

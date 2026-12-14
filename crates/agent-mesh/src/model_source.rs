@@ -444,12 +444,12 @@ mod tests {
     use super::*;
     use futures_util::future::join_all;
     use querymt::LLMParams;
-    use querymt_agent_runtime::agent::agent_config::AgentConfig;
+    use querymt_agent_runtime::agent::agent_config::KernelContext;
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
 
-    async fn make_test_config() -> Arc<AgentConfig> {
+    async fn make_test_config() -> Arc<KernelContext> {
         let (registry, _temp_dir) = empty_plugin_registry().unwrap();
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let llm = LLMParams::new().provider("mock").model("mock-model");

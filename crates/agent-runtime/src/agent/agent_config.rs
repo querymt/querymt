@@ -1,6 +1,6 @@
 //! Shared agent configuration and infrastructure.
 //!
-//! `AgentConfig` is constructed once at build time and wrapped in `Arc`.
+//! `KernelContext` is constructed once at build time and wrapped in `Arc`.
 //! It holds all shared/immutable state that session actors need. It is NOT
 //! an actor — it has no lifecycle or message processing needs.
 
@@ -59,7 +59,7 @@ impl OfferedBindings {
 }
 
 /// The tools a session offers (by name) and the ones it leaves out, see
-/// [`AgentConfig::tool_inventory`].
+/// [`KernelContext::tool_inventory`].
 #[derive(Debug, Clone)]
 pub struct ToolInventory {
     pub offered: Vec<OfferedTool>,
@@ -72,7 +72,7 @@ pub struct SessionBridgeRoute {
     pub bridge: ClientBridgeSender,
 }
 
-impl AgentConfig {
+impl KernelContext {
     pub fn fallback_context_tokens(&self) -> Option<usize> {
         self.middleware_drivers
             .iter()
@@ -103,7 +103,7 @@ impl AgentConfig {
 /// For rare agent-wide config changes (e.g., updating tool policy across all sessions),
 /// the server layer broadcasts messages to all active session actors.
 #[derive(Clone)]
-pub struct AgentConfig {
+pub struct KernelContext {
     // ── Infrastructure (Arc, thread-safe) ────────────────────────
     pub provider: Arc<SessionProvider>,
     pub storage: Arc<dyn StorageBackend>,
@@ -227,7 +227,7 @@ pub(crate) enum StoredShapeCheck {
     Off,
 }
 
-impl AgentConfig {
+impl KernelContext {
     /// Whether layer (b) of the request-shape check runs. (Kept here, not in
     /// `execution/mod.rs`, so no `cfg(test)` line hides its dispatch sites
     /// from `dispatch_coverage_tests`.)
@@ -450,7 +450,7 @@ impl AgentConfig {
             let bound = self.owner_host.get().map(|weak| weak.as_ptr().cast::<()>());
             if bound != Some(Arc::as_ptr(handle).cast::<()>()) {
                 log::warn!("owner host already bound to another handle; keeping the first binding");
-                debug_assert!(false, "AgentConfig::owner_host bound to two handles");
+                debug_assert!(false, "KernelContext::owner_host bound to two handles");
             }
         }
     }
@@ -554,7 +554,7 @@ impl AgentConfig {
     ///
     /// `tool_config_override` is the per-session tool configuration captured at the
     /// start of a turn (from `SessionActor.tool_config`). When `Some`, it takes
-    /// precedence over the global `AgentConfig.tool_config`, allowing runtime
+    /// precedence over the global `KernelContext.tool_config`, allowing runtime
     /// mutations via `SetAllowedTools` / `SetDeniedTools` / `SetToolPolicy` to
     /// take effect. When `None`, falls back to the global config.
     ///
@@ -724,7 +724,7 @@ mod tests {
     use querymt::LLMParams;
     use std::sync::Arc;
 
-    async fn make_config() -> (Arc<AgentConfig>, tempfile::TempDir) {
+    async fn make_config() -> (Arc<KernelContext>, tempfile::TempDir) {
         let (registry, temp_dir) = empty_plugin_registry().unwrap();
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let llm = LLMParams::new().provider("mock").model("mock-model");
@@ -747,7 +747,7 @@ mod tests {
     /// The tool list `config` offers for one request, with `provider_tools`
     /// declared by the provider.
     fn offered_tools(
-        config: &AgentConfig,
+        config: &KernelContext,
         runtime: &crate::agent::core::SessionRuntime,
         provider_tools: Vec<querymt::chat::Tool>,
     ) -> Vec<querymt::chat::Tool> {
@@ -1096,7 +1096,7 @@ mod tests {
         }
 
         fn inventory(
-            config: &AgentConfig,
+            config: &KernelContext,
             runtime: &crate::agent::core::SessionRuntime,
             tool_config: Option<&crate::agent::core::ToolConfig>,
         ) -> ToolInventory {
@@ -1257,7 +1257,7 @@ mod tests {
         }
 
         fn inventory_of(
-            config: &AgentConfig,
+            config: &KernelContext,
             runtime: &crate::agent::core::SessionRuntime,
             tool_config: &crate::agent::core::ToolConfig,
         ) -> ToolInventory {

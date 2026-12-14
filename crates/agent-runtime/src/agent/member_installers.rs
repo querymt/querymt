@@ -10,7 +10,7 @@
 //! worktree, repository knowledge delivery (the order the extensions are
 //! installed in, `Core::default_extensions`).
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::config::{MemberBuildSpec, RuntimeScope};
 use crate::extension::{
     AgentRuntimeBuilder, Extension, ExtensionId, InstallError, MemberBuilder, MemberInstaller,
@@ -132,7 +132,7 @@ pub(crate) fn middleware_installs(derives_members: bool) -> Option<Arc<dyn Exten
 /// registry and retrieval marker.
 pub(crate) fn knowledge_installs(
     derives_members: bool,
-    config: &AgentConfig,
+    config: &KernelContext,
 ) -> Option<Arc<dyn Extension>> {
     installs(derives_members, "member knowledge delivery", || {
         Arc::new(KnowledgeMember {

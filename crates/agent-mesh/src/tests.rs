@@ -10,7 +10,7 @@ use kameo::actor::Spawn;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventOrigin};
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::agent::core::{AgentMode, SessionRuntime};
 use querymt_agent_runtime::agent::session_actor::SessionActor;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
@@ -28,7 +28,7 @@ use crate::test_helpers::fixtures::test_agent_config;
 
 /// Persist and spawn a `SessionActor` with default runtime.
 async fn spawn_test_session_with_id(
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     session_id: &str,
 ) -> (Arc<dyn SessionEndpoint>, String) {
     let (actor, id) = spawn_test_actor_with_id(config, session_id).await;
@@ -40,7 +40,7 @@ async fn spawn_test_session_with_id(
 
 /// Persist and spawn a `SessionActor` with default runtime.
 async fn spawn_test_actor_with_id(
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     session_id: &str,
 ) -> (kameo::actor::ActorRef<SessionActor>, String) {
     let store = config.provider.history_store();
@@ -69,7 +69,7 @@ async fn spawn_test_actor_with_id(
 }
 
 async fn spawn_test_session(
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     session_id: &str,
 ) -> Arc<dyn SessionEndpoint> {
     spawn_test_session_with_id(config, session_id).await.0
@@ -1023,7 +1023,7 @@ mod node_manager_tests {
 
     /// Spawn a `RemoteNodeManager` actor without mesh and return its `ActorRef`.
     async fn spawn_test_node_manager_no_mesh()
-    -> (ActorRef<RemoteNodeManager>, Arc<AgentConfig>, TempDir) {
+    -> (ActorRef<RemoteNodeManager>, Arc<KernelContext>, TempDir) {
         let (config, td) = test_agent_config().await;
         let registry = Arc::new(Mutex::new(SessionRegistry::new(config.clone())));
         let nm = RemoteNodeManager::new(
@@ -1041,7 +1041,7 @@ mod node_manager_tests {
 
     /// Spawn a `RemoteNodeManager` actor with mesh enabled and return its `ActorRef`.
     async fn spawn_test_node_manager_with_mesh()
-    -> (ActorRef<RemoteNodeManager>, Arc<AgentConfig>, TempDir) {
+    -> (ActorRef<RemoteNodeManager>, Arc<KernelContext>, TempDir) {
         let mesh = get_test_mesh().await;
         let (config, td) = test_agent_config().await;
         let mut registry = SessionRegistry::new(config.clone());
@@ -2120,7 +2120,7 @@ mod node_manager_tests {
     /// delivers them, so the owner's grant decides them.
     struct ReusedAttachment {
         viewer: querymt_agent_runtime::agent::handle::AgentRuntime,
-        owner: Arc<AgentConfig>,
+        owner: Arc<KernelContext>,
         session: kameo::actor::ActorRef<SessionActor>,
         id: String,
         connected: crate::handle::remote_connect::ConnectedRemoteSession,
@@ -2357,8 +2357,8 @@ mod node_manager_tests {
         /// An owner node with a served session and a peer (this process) that
         /// holds a relay for it.
         struct Owner {
-            config: Arc<AgentConfig>,
-            viewer: Arc<AgentConfig>,
+            config: Arc<KernelContext>,
+            viewer: Arc<KernelContext>,
             mesh: querymt_remote::MeshHandle,
             peer: libp2p::PeerId,
             session: ActorRef<SessionActor>,
@@ -4265,7 +4265,7 @@ mod node_manager_tests {
     /// nothing else leaves the host.
     struct ThirdNode {
         mesh: querymt_remote::MeshHandle,
-        config: Arc<AgentConfig>,
+        config: Arc<KernelContext>,
         sid: String,
         key: querymt_remote::peer_access::PeerGrantKey,
         issuer: libp2p::identity::Keypair,

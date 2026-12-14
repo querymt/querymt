@@ -14,7 +14,7 @@ use super::{
     run_stop_hook, transitions, wait, warn_incomplete_budget,
 };
 use crate::acp::protocol::StopReason;
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::TurnError;
 use crate::agent::turn_control::RunPhase;
 use crate::agent::utils::u32_from_usize;
@@ -85,7 +85,7 @@ pub(crate) fn after_step(folded: Folded<StepVerdict>) -> Step {
 /// the run. The model the run talks to is not here: it is resolved before the run's
 /// environment exists and lives in [`TurnEnv::model`].
 pub(crate) struct Run<'a> {
-    config: &'a AgentConfig,
+    config: &'a KernelContext,
     stack: TurnStack,
 }
 
@@ -100,7 +100,7 @@ pub(crate) struct Run<'a> {
 /// of the turn's whole state (large in unoptimized builds, where it would add
 /// to every caller's stack frame).
 pub fn run_turn<'a>(
-    config: &'a AgentConfig,
+    config: &'a KernelContext,
     env: &'a TurnEnv,
     turn: &'a mut Turn,
     session_mode: crate::agent::core::AgentMode,
@@ -120,7 +120,7 @@ pub fn run_turn<'a>(
     )
 )]
 async fn run_turn_unboxed(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     session_mode: crate::agent::core::AgentMode,
@@ -160,7 +160,7 @@ async fn run_turn_unboxed(
 /// provider was being built; any other failure is a provider-initialization
 /// error.
 pub(crate) async fn resolve_model(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_handle: &SessionHandle,
     cancel: &CancellationToken,
 ) -> Result<Option<ResolvedModel>, TurnError> {

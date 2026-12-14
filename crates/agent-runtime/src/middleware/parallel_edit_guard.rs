@@ -334,7 +334,7 @@ impl MiddlewareFactory for ParallelEditGuardFactory {
     fn create(
         &self,
         config: &Value,
-        agent_config: &crate::agent::agent_config::AgentConfig,
+        cx: &crate::middleware::factory::FactoryCx<'_>,
     ) -> AnyhowResult<Option<Arc<dyn Middleware>>> {
         if !crate::middleware::enabled_flag(config)? {
             return Ok(None);
@@ -353,7 +353,7 @@ impl MiddlewareFactory for ParallelEditGuardFactory {
         };
 
         Ok(Some(Arc::new(ParallelEditGuard::new(
-            agent_config.tool_registry.clone(),
+            cx.tool_registry(),
             mode,
         ))))
     }
@@ -816,7 +816,10 @@ mod tests {
 
     async fn run_factory(config: Value) -> AnyhowResult<Option<Arc<dyn Middleware>>> {
         let agent = crate::test_utils::TestAgent::new().await;
-        ParallelEditGuardFactory.create(&config, &agent.config)
+        ParallelEditGuardFactory.create(
+            &config,
+            &crate::middleware::factory::FactoryCx::of(&agent.config),
+        )
     }
 
     /// Whether the driver rejects the second same-file edit (deny) or not (warn).

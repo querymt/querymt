@@ -148,6 +148,7 @@ impl Ports {
             session_tools: self.session_tools.clone(),
             prompt_expansion: self.prompt_expansion.clone(),
             command_catalogs: self.command_catalogs.clone(),
+            model_selection: self.model_selection.clone(),
         }
     }
 

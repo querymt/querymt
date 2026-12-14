@@ -745,7 +745,7 @@ impl Default for ExecutionPolicy {
     }
 }
 
-/// Runtime execution policy — the configs that survive to `AgentConfig`
+/// Runtime execution policy — the configs that survive to `KernelContext`
 /// (excludes `SnapshotBackendConfig` which is consumed at build time).
 #[derive(Debug, Clone)]
 pub struct RuntimeExecutionPolicy {

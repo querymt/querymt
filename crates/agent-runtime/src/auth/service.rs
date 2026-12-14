@@ -4,7 +4,7 @@
 //! provider status queries, and credential management used by ACP extension
 //! handlers.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::model_inventory::ModelInventory;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -68,12 +68,12 @@ struct FlowIdentity {
 
 /// Shared auth service dependencies. Cheaply cloneable (all fields are `Arc`-backed).
 ///
-/// Groups the shared dependencies (`AgentConfig`, `ModelInventory`,
+/// Groups the shared dependencies (`KernelContext`, `ModelInventory`,
 /// `OAuthFlowMap`, `CallbackListenerSlot`) that every auth operation needs,
 /// providing a single entry point for OAuth flows and API-token mutations.
 #[derive(Clone)]
 pub struct OAuthService {
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     model_inventory: ModelInventory,
     /// Pending provider flows; only the OAuth paths read it.
     #[cfg(feature = "oauth")]
@@ -104,7 +104,7 @@ pub use account::{ProviderAccountState, ProviderAccountStatus};
 impl OAuthService {
     /// Construct a new `OAuthService` from the shared dependencies.
     pub fn new(
-        config: Arc<AgentConfig>,
+        config: Arc<KernelContext>,
         model_inventory: ModelInventory,
         flows: OAuthFlowMap,
         listener_slot: CallbackListenerSlot,
@@ -1170,7 +1170,7 @@ fn auth_provider_names(registry: &querymt::plugin::host::PluginRegistry) -> Vec<
     names
 }
 
-fn validate_provider_configured(config: &AgentConfig, provider: &str) -> Result<(), String> {
+fn validate_provider_configured(config: &KernelContext, provider: &str) -> Result<(), String> {
     let registry = config.provider.plugin_registry();
     let is_known = registry
         .config
@@ -1190,7 +1190,7 @@ fn validate_provider_configured(config: &AgentConfig, provider: &str) -> Result<
 
 /// Resolve the secret-store key name for a provider's API token via the plugin
 /// factory's `api_key_name()`. Returns `None` for unknown or OAuth-only providers.
-async fn resolve_api_key_name(config: &AgentConfig, provider: &str) -> Option<String> {
+async fn resolve_api_key_name(config: &KernelContext, provider: &str) -> Option<String> {
     let registry = config.provider.plugin_registry();
     let factory = registry.get(provider).await;
     factory

@@ -34,11 +34,12 @@ impl FeatureState {
     pub(crate) fn new(
         model_inventory: crate::model_inventory::ModelInventory,
         oauth_service: crate::auth::service::OAuthService,
+        provider: Arc<crate::session::provider::SessionProvider>,
     ) -> Self {
         Self {
             auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
             models: Arc::new(super::ext_models::Models::new(model_inventory)),
-            recipes: Arc::new(super::ext_recipes::Recipes::new()),
+            recipes: Arc::new(super::ext_recipes::Recipes::new(provider)),
             state: Arc::default(),
         }
     }
@@ -485,7 +486,7 @@ impl Extension for Profiles {
 /// (`AgentRuntime::bound_session_handle`).
 pub(crate) struct ProfileSessionHost {
     profiles: ProfileRuntimeSlot,
-    history: Arc<crate::agent::agent_config::AgentConfig>,
+    history: Arc<crate::agent::agent_config::KernelContext>,
 }
 
 #[async_trait::async_trait]
@@ -669,7 +670,7 @@ impl Core {
     /// composition root (`delegation::members`).
     pub(crate) fn default_extensions(
         profiles: &ProfileRuntimeSlot,
-        config: &Arc<crate::agent::agent_config::AgentConfig>,
+        config: &Arc<crate::agent::agent_config::KernelContext>,
         state: &FeatureState,
         extras: Vec<Arc<dyn Extension>>,
     ) -> InstalledExtensions {

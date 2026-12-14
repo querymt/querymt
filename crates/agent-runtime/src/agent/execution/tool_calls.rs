@@ -3,7 +3,7 @@
 //! This module handles the complete lifecycle of tool calls: execution, permission
 //! checking, snapshotting, and storing results back into conversation history.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::SnapshotPolicy;
 use crate::agent::execution::Stage;
 use crate::agent::execution::TurnError;
@@ -40,7 +40,7 @@ use uuid::Uuid;
 /// [`PreparedCall`], so preparation and execution are reported on one span
 /// per call. Its duration therefore includes any time the prepared call waits
 /// for earlier conflicting calls to finish.
-fn open_tool_span(config: &AgentConfig, call: &MiddlewareToolCall, env: &TurnEnv) -> Span {
+fn open_tool_span(config: &KernelContext, call: &MiddlewareToolCall, env: &TurnEnv) -> Span {
     let span = info_span!(
         "agent.tool.execute",
         otel.name = %format!("execute_tool {}", call.function.name),
@@ -69,7 +69,7 @@ fn open_tool_span(config: &AgentConfig, call: &MiddlewareToolCall, env: &TurnEnv
 /// composes the two for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub async fn execute_tool_call(
-    config: &AgentConfig,
+    config: &KernelContext,
     call: &MiddlewareToolCall,
     env: &TurnEnv,
     turn: &Turn,
@@ -179,7 +179,7 @@ fn rejection_result(
 /// [`Disposition::Rejected`] carrying the call's single error result; the tool is
 /// not invoked for them.
 pub(super) async fn prepare_tool_call(
-    config: &AgentConfig,
+    config: &KernelContext,
     call: &MiddlewareToolCall,
     env: &TurnEnv,
 ) -> Result<PreparedCall, anyhow::Error> {
@@ -215,7 +215,7 @@ pub(super) fn record_rejected_outcome(call: &MiddlewareToolCall, repaired: bool)
 }
 
 async fn prepare_tool_call_inner(
-    config: &AgentConfig,
+    config: &KernelContext,
     call: &MiddlewareToolCall,
     env: &TurnEnv,
 ) -> Result<PreparedCall, anyhow::Error> {
@@ -444,7 +444,7 @@ async fn prepare_tool_call_inner(
 /// record progress, check permissions, invoke the tool, run post-tool hooks,
 /// truncate output, emit the end event, and build the result.
 pub(super) async fn execute_prepared_tool_call(
-    config: &AgentConfig,
+    config: &KernelContext,
     call: &MiddlewareToolCall,
     prepared: PreparedCall,
     env: &TurnEnv,
@@ -468,7 +468,7 @@ pub(super) async fn execute_prepared_tool_call(
 /// tool) or an infrastructure error returned early. Every `ToolCallStart` then
 /// has exactly one end event.
 struct ToolCallEndGuard<'a> {
-    config: &'a AgentConfig,
+    config: &'a KernelContext,
     env: &'a TurnEnv,
     call: &'a MiddlewareToolCall,
     /// Cleared right before the call emits its own end event.
@@ -498,7 +498,7 @@ impl Drop for ToolCallEndGuard<'_> {
 }
 
 async fn execute_prepared_inner(
-    config: &AgentConfig,
+    config: &KernelContext,
     call: &MiddlewareToolCall,
     prepared: PreparedCall,
     env: &TurnEnv,
@@ -820,7 +820,7 @@ async fn validate_tool_arguments(
 }
 
 async fn truncate_model_tool_output(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     call_id: &str,
     target: &ToolTarget,
@@ -938,7 +938,7 @@ impl ToolTarget {
     }
 
     /// The tool a call to `name` runs: the one that claims the name in
-    /// [`AgentConfig::tool_inventory`], so the tool that runs is the one that
+    /// [`KernelContext::tool_inventory`], so the tool that runs is the one that
     /// was offered. Sources are tried in its order (built-in, MCP servers in
     /// session order, provider), and a source the tool policy excludes
     /// claims no name. `None` when no included source provides `name`.
@@ -1163,7 +1163,7 @@ impl ToolOutcome {
 /// A denied or blocked call yields an error outcome and never reaches its
 /// tool; no snapshot is taken for it.
 async fn dispatch(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &Turn,
     call: &MiddlewareToolCall,
@@ -1216,7 +1216,7 @@ async fn dispatch(
 }
 
 /// Capture the pre-call state of the workspace, per the snapshot policy.
-fn begin_snapshot(config: &AgentConfig, env: &TurnEnv, call: &MiddlewareToolCall) -> SnapshotState {
+fn begin_snapshot(config: &KernelContext, env: &TurnEnv, call: &MiddlewareToolCall) -> SnapshotState {
     info_span!(
         "agent.tool.snapshot.prepare",
         session_id = %env.session_id,
@@ -1328,7 +1328,7 @@ async fn dispatch_confined_read(exec: &TurnEnv, args: &serde_json::Value) -> Too
 }
 
 async fn run_tool(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &Turn,
     call: &MiddlewareToolCall,
@@ -1385,7 +1385,7 @@ async fn run_tool(
 }
 
 async fn run_mcp_tool(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     call: &MiddlewareToolCall,
     args: &serde_json::Value,
@@ -1587,7 +1587,7 @@ impl ElicitationRelay {
 /// Build the context handed to a built-in tool, wiring its elicitation channel
 /// to the pending-interaction registry for this call.
 fn tool_context_for_call(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &Turn,
     call: &MiddlewareToolCall,
@@ -1707,7 +1707,7 @@ async fn sleep_or_pending(timeout: Option<Duration>) {
     )
 )]
 pub(super) async fn request_approval(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &Turn,
     call_id: &str,
@@ -1722,7 +1722,7 @@ pub(super) async fn request_approval(
 }
 
 async fn decide_approval(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &Turn,
     call_id: &str,
@@ -1796,7 +1796,7 @@ async fn decide_approval(
 
 /// Register a permission interaction, announce it, and wait for the outcome.
 async fn prompt_user(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &Turn,
     call_id: &str,
@@ -1969,7 +1969,7 @@ impl Drop for PendingPermissionGuard {
     )
 )]
 pub(super) async fn record_tool_side_effects(
-    config: &AgentConfig,
+    config: &KernelContext,
     result: &mut ToolResult,
     env: &TurnEnv,
     turn: &mut Turn,
@@ -2042,7 +2042,7 @@ fn order_results_by_call_position(
     fields(session_id = %env.session_id, result_count = results.len())
 )]
 pub(super) async fn store_all_tool_results(
-    config: &AgentConfig,
+    config: &KernelContext,
     results: &[ToolResult],
     env: &TurnEnv,
     turn: &mut Turn,
@@ -2794,7 +2794,7 @@ mod permission_interaction_tests {
     }
 
     async fn approve(
-        config: &AgentConfig,
+        config: &KernelContext,
         exec: &TurnEnv,
         turn: &Turn,
         call_id: &str,
@@ -2816,7 +2816,7 @@ mod permission_interaction_tests {
 
     /// Wait until a permission interaction for `tool_call_id` is pending and
     /// return its (unique) interaction ID.
-    async fn wait_pending(config: &AgentConfig, tool_call_id: &str) -> String {
+    async fn wait_pending(config: &KernelContext, tool_call_id: &str) -> String {
         for _ in 0..200 {
             if let Some((id, entry)) = config
                 .pending_elicitations
@@ -2834,7 +2834,7 @@ mod permission_interaction_tests {
         panic!("permission interaction for tool call {tool_call_id} never became pending");
     }
 
-    async fn answer(config: &AgentConfig, session_id: &str, id: &str, option: &str) {
+    async fn answer(config: &KernelContext, session_id: &str, id: &str, option: &str) {
         let resolution = crate::elicitation::resolve_in_map(
             &config.pending_elicitations,
             Some(session_id),
@@ -2852,7 +2852,7 @@ mod permission_interaction_tests {
     }
 
     /// Option IDs of the pending request `id`, in presentation order.
-    async fn option_ids(config: &AgentConfig, id: &str) -> Vec<String> {
+    async fn option_ids(config: &KernelContext, id: &str) -> Vec<String> {
         let pending = config.pending_elicitations.lock().await;
         let InteractionKind::Permission { request } = &pending[id].kind else {
             panic!("expected a permission interaction");
@@ -2866,7 +2866,7 @@ mod permission_interaction_tests {
 
     /// Prompt for `call_id`, answer it with `option` and return the outcome.
     async fn prompt_and_answer(
-        config: &AgentConfig,
+        config: &KernelContext,
         exec: &TurnEnv,
         turn: &Turn,
         call_id: &str,
@@ -2883,7 +2883,7 @@ mod permission_interaction_tests {
         approval
     }
 
-    async fn pending_is_empty(config: &AgentConfig) -> bool {
+    async fn pending_is_empty(config: &KernelContext) -> bool {
         for _ in 0..200 {
             if config.pending_elicitations.lock().await.is_empty() {
                 return true;
@@ -2894,7 +2894,7 @@ mod permission_interaction_tests {
     }
 
     async fn assert_prompts(
-        config: &AgentConfig,
+        config: &KernelContext,
         exec: &TurnEnv,
         turn: &Turn,
         call_id: &str,
@@ -3476,7 +3476,7 @@ pub mod harness {
             })
         }
 
-        pub fn config(&self, stages: Stages) -> crate::agent::agent_config::AgentConfig {
+        pub fn config(&self, stages: Stages) -> crate::agent::agent_config::KernelContext {
             let mut registry = ToolRegistry::new();
             registry.add(Arc::new(Recorder {
                 invocations: self.invocations.clone(),
@@ -3529,21 +3529,21 @@ pub mod harness {
 
     /// One turn of the fixture's agent, driven through the tool dispatch.
     pub struct Harness {
-        pub config: AgentConfig,
+        pub config: KernelContext,
         exec: TurnEnv,
         turn: Turn,
     }
 
     impl Fixture {
         /// A harness over a turn of the fixture's session.
-        pub async fn harness(&self, config: AgentConfig) -> Harness {
+        pub async fn harness(&self, config: KernelContext) -> Harness {
             let (exec, turn) = self.agent.turn().await;
             let exec = exec.tools_from(&config);
             Harness { config, exec, turn }
         }
 
         /// A harness whose session runs in `dir`.
-        pub async fn harness_in(&self, config: AgentConfig, dir: std::path::PathBuf) -> Harness {
+        pub async fn harness_in(&self, config: KernelContext, dir: std::path::PathBuf) -> Harness {
             let (exec, turn) = self.agent.turn_in(dir).await;
             let exec = exec.tools_from(&config);
             Harness { config, exec, turn }
@@ -3630,7 +3630,7 @@ mod prepared_call_tests {
 
     async fn run(
         fixture: &Fixture,
-        config: &crate::agent::agent_config::AgentConfig,
+        config: &crate::agent::agent_config::KernelContext,
         args: Value,
     ) -> ToolResult {
         let (exec, turn) = fixture.agent.turn().await;
@@ -3763,7 +3763,7 @@ mod prepared_call_tests {
 
     /// Config whose only tool is `rec_edit` (read-only or not), with a
     /// metadata snapshot policy enabled.
-    fn snapshot_config(fx: &Fixture, read_only: bool) -> crate::agent::agent_config::AgentConfig {
+    fn snapshot_config(fx: &Fixture, read_only: bool) -> crate::agent::agent_config::KernelContext {
         let mut registry = ToolRegistry::new();
         registry.add(Arc::new(Recorder {
             invocations: fx.invocations.clone(),
@@ -3816,7 +3816,7 @@ mod prepared_call_tests {
         fx: &Fixture,
         approval: ApprovalNeed,
         stages: Stages,
-    ) -> crate::agent::agent_config::AgentConfig {
+    ) -> crate::agent::agent_config::KernelContext {
         let mut registry = ToolRegistry::new();
         registry.add(Arc::new(Recorder {
             invocations: fx.invocations.clone(),
@@ -3864,7 +3864,7 @@ mod prepared_call_tests {
 
     /// Runs `rec_edit` once in `exec` under `config`.
     async fn run_in(
-        config: &crate::agent::agent_config::AgentConfig,
+        config: &crate::agent::agent_config::KernelContext,
         exec: &TurnEnv,
         turn: &Turn,
         id: &str,
@@ -4091,7 +4091,7 @@ mod prepared_call_tests {
     /// Run a raw call (possibly provider-marked) through prepare + execute.
     async fn run_raw(
         fx: &Fixture,
-        config: &crate::agent::agent_config::AgentConfig,
+        config: &crate::agent::agent_config::KernelContext,
         raw: &str,
         invalid_input: bool,
     ) -> ToolResult {
@@ -4609,7 +4609,7 @@ mod prepared_call_tests {
     async fn replay_config(
         fx: &Fixture,
         log: &Arc<Mutex<Vec<(String, Value)>>>,
-    ) -> crate::agent::agent_config::AgentConfig {
+    ) -> crate::agent::agent_config::KernelContext {
         let mut registry = ToolRegistry::new();
         for tool in crate::agent::builtin_tools::all_builtin_tools() {
             registry.add(Arc::new(Replay {
@@ -4804,7 +4804,7 @@ mod mcp_tool_tests {
     /// set, wait for the approval request and answer it with that label.
     /// Returns the tool result and the approval requests the call raised.
     async fn run_skill_call(
-        config: &AgentConfig,
+        config: &KernelContext,
         handle: &crate::agent::AgentRuntime,
         exec: &TurnEnv,
         turn: &Turn,
@@ -4857,7 +4857,7 @@ mod mcp_tool_tests {
 
     struct SkillFixture {
         agent: TestAgent,
-        config: AgentConfig,
+        config: KernelContext,
         handle: crate::agent::AgentRuntime,
         harness: McpHarness,
     }
@@ -4972,7 +4972,7 @@ mod mcp_tool_tests {
     /// `(kind tag, elicitation id, resolved outcome, resolved selection)`.
     /// Waits until `resolved` `ElicitationResolved` events are present.
     async fn journaled_questions(
-        config: &AgentConfig,
+        config: &KernelContext,
         session_id: &str,
         resolved: usize,
     ) -> Vec<(

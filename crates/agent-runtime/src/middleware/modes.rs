@@ -182,7 +182,7 @@ impl MiddlewareFactory for AgentModeFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _agent_config: &crate::agent::agent_config::AgentConfig,
+        _cx: &crate::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: AgentModeFactoryConfig = serde_json::from_value(config.clone())?;
 
@@ -226,7 +226,7 @@ impl MiddlewareFactory for PlanModeCompatFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _agent_config: &crate::agent::agent_config::AgentConfig,
+        _cx: &crate::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         // Parse the old plan_mode config format
         #[derive(Debug, Deserialize)]
@@ -245,7 +245,7 @@ impl MiddlewareFactory for PlanModeCompatFactory {
 
         let cfg: LegacyConfig = serde_json::from_value(config.clone())?;
 
-        // Note: initial mode is now set via AgentConfig.default_mode / session actor.
+        // Note: initial mode is now set via KernelContext.default_mode / session actor.
         // The legacy `enabled` flag maps to the default mode being Plan vs Build,
         // but we no longer set a global AtomicU8 here.
         let _ = cfg.enabled; // Acknowledged but handled at agent build level

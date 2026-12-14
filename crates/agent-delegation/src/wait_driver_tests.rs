@@ -3,7 +3,7 @@
 //! module of `agent/execution/wait.rs` (task 8.3).
 
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
 use querymt_agent_runtime::agent::execution::wait::*;
 use querymt_agent_runtime::agent::execution::{CycleOutcome, Stage, Step};
@@ -17,7 +17,7 @@ type Receiver = tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events:
 /// The delegation waiter over the config's journal and a receiver the
 /// test subscribed before the wait began (the receiver of the first set).
 fn waiter(
-    config: &AgentConfig,
+    config: &KernelContext,
     rx: Receiver,
     policy: querymt_agent_runtime::config::DelegationWaitPolicy,
 ) -> Arc<dyn Waiter> {
@@ -58,7 +58,7 @@ fn stalled(id: &str) -> AgentEventKind {
     }
 }
 
-async fn fixture() -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
+async fn fixture() -> (KernelContext, TurnEnv, Turn, tempfile::TempDir) {
     let (plugins, dir) = querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
     let storage = Arc::new(
         SqliteStorage::connect(dir.path().join("wait.db"))
@@ -97,7 +97,7 @@ async fn fixture() -> (AgentConfig, TurnEnv, Turn, tempfile::TempDir) {
     (config, exec, turn, dir)
 }
 
-async fn last_message_text(config: &AgentConfig, session_id: &str) -> String {
+async fn last_message_text(config: &KernelContext, session_id: &str) -> String {
     let history = config
         .provider
         .history_store()
@@ -529,7 +529,7 @@ async fn delayed_durable_recovery_preserves_cancellation_and_cancelled_outcome()
     }
 }
 
-fn gated_sink(config: &mut AgentConfig, block_after: usize) -> Arc<TerminalReadGate> {
+fn gated_sink(config: &mut KernelContext, block_after: usize) -> Arc<TerminalReadGate> {
     let gate = Arc::new(TerminalReadGate::new(
         config.event_sink.journal().clone(),
         block_after,
@@ -1315,7 +1315,7 @@ async fn pending_steer(exec: &mut TurnEnv) {
     exec.steering = Some(inbox);
 }
 
-async fn completed(config: &AgentConfig, session_id: &str, id: &str) {
+async fn completed(config: &KernelContext, session_id: &str, id: &str) {
     config
         .emit_event_persisted(
             session_id,
@@ -1330,7 +1330,7 @@ async fn completed(config: &AgentConfig, session_id: &str, id: &str) {
 
 /// Steers the wait for `parked` and leaves the run without steering.
 async fn park_by_steer(
-    config: &AgentConfig,
+    config: &KernelContext,
     exec: &mut TurnEnv,
     turn: &mut Turn,
     waiter: &Arc<dyn Waiter>,

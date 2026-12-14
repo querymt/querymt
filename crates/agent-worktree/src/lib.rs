@@ -1296,7 +1296,7 @@ impl WorktreeExtension {
 
     /// The extension of a runtime with this configuration.
     #[must_use]
-    pub fn of(config: &querymt_agent_runtime::agent::agent_config::AgentConfig) -> Self {
+    pub fn of(config: &querymt_agent_runtime::agent::agent_config::KernelContext) -> Self {
         Self {
             managed: config.workspace_service().is_some(),
             member_installer: Some(Arc::new(WorktreeMember {

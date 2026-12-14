@@ -70,11 +70,11 @@ impl ClientNotifier {
 }
 
 impl AgentRuntime {
-    /// Construct a `AgentRuntime` from a shared `AgentConfig`.
+    /// Construct a `AgentRuntime` from a shared `KernelContext`.
     ///
     /// This is the canonical way to create a `AgentRuntime` after building
-    /// an `AgentConfig` via `AgentConfigBuilder::build()`.
-    pub fn from_config(config: Arc<AgentConfig>) -> Self {
+    /// an `KernelContext` via `AgentConfigBuilder::build()`.
+    pub fn from_config(config: Arc<KernelContext>) -> Self {
         Self::from_config_with(config, Vec::new())
     }
 
@@ -82,7 +82,7 @@ impl AgentRuntime {
     /// composition root lists, built from the runtime's environment and
     /// installed after the built-in ones (design D14).
     pub fn from_config_with(
-        config: Arc<AgentConfig>,
+        config: Arc<KernelContext>,
         extensions: Vec<crate::extension::ExtensionFactory>,
     ) -> Self {
         let handle = Self::new_in_place(config);
@@ -110,11 +110,11 @@ impl AgentRuntime {
     /// A runtime with no extensions yet, for the tests that install a
     /// composition of their own with `install_extensions`.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn from_config_uninstalled(config: Arc<AgentConfig>) -> Self {
+    pub fn from_config_uninstalled(config: Arc<KernelContext>) -> Self {
         Self::new_in_place(config)
     }
 
-    fn new_in_place(config: Arc<AgentConfig>) -> Self {
+    fn new_in_place(config: Arc<KernelContext>) -> Self {
         let registry_inner = SessionRegistry::new(config.clone());
         let session_observers = registry_inner.observers();
         let registry = Arc::new(Mutex::new(registry_inner));
@@ -150,7 +150,11 @@ impl AgentRuntime {
             .default_mode
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let feature_state = super::ext_methods::FeatureState::new(model_inventory, oauth_service);
+        let feature_state = super::ext_methods::FeatureState::new(
+            model_inventory,
+            oauth_service,
+            Arc::clone(&config.provider),
+        );
         Self {
             config,
             registry,
@@ -395,7 +399,7 @@ impl AgentRuntime {
     ) -> Result<Vec<SessionConfigOption>, Error> {
         // Remote profiles belong to the owner, not this viewing node.
         if is_remote {
-            return Ok(Self::remote_config_options(state));
+            return Ok(self.remote_config_options(state));
         }
         let mut options = self
             .session_profile_config_options(
@@ -404,11 +408,12 @@ impl AgentRuntime {
                 state.reasoning_effort,
             )
             .await?;
-        options.push(Self::model_option_of(state));
+        options.push(self.model_option_of(state));
         Ok(options)
     }
 
     fn model_option_of(
+        &self,
         state: &crate::agent::session_control::SessionControlState,
     ) -> SessionConfigOption {
         let binding = &state.effective_model;
@@ -416,7 +421,10 @@ impl AgentRuntime {
             &binding.provider,
             &binding.model,
             binding.provider_node_id.as_deref(),
-            crate::session::recipes::reported_model_id(binding),
+            crate::extension::reported_model_id(
+                self.config.turn_ports.load().model_selection(),
+                binding,
+            ),
         )
     }
 
@@ -466,13 +474,14 @@ impl AgentRuntime {
 
     /// Configuration options of an owner's session control state.
     pub fn remote_config_options(
+        &self,
         state: &crate::agent::session_control::SessionControlState,
     ) -> Vec<SessionConfigOption> {
         let mut options = crate::agent::session_registry::config_options(
             state.active_mode,
             state.reasoning_effort,
         );
-        options.push(Self::model_option_of(state));
+        options.push(self.model_option_of(state));
         options
     }
 
@@ -658,7 +667,7 @@ impl AgentRuntime {
     }
 
     fn remove_session_bridge(
-        config: &AgentConfig,
+        config: &KernelContext,
         session_id: &str,
         connection_id: &Arc<str>,
     ) -> bool {
@@ -1071,7 +1080,10 @@ impl AgentRuntime {
                 &model.provider,
                 &model.model,
                 model.provider_node_id.as_deref(),
-                crate::session::recipes::reported_model_id(&model),
+                crate::extension::reported_model_id(
+                    self.config.turn_ports.load().model_selection(),
+                    &model,
+                ),
             ));
             let mut response = LoadSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(current_mode))

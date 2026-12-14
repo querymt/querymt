@@ -2,7 +2,7 @@
 //! `skill` tool and the notice about skills that could not be loaded),
 //! `PromptExpansion` and `CommandCatalog` (design D6, deviations.md DEV-78,
 //! DEV-80), and the owner of the catalog, the slash registry and the global
-//! command watch that `AgentConfig` held before task 7.4.
+//! command watch that `KernelContext` held before task 7.4.
 
 use super::{SkillCatalog, SkillTool};
 use crate::slash_commands::{SlashCommandRegistry, try_expand, try_parse_invocation};

@@ -606,7 +606,7 @@ impl RemoteSessionsInternalExt for AgentRuntime {
                 .modes(querymt_agent_runtime::agent::session_registry::mode_state(
                     mode,
                 ))
-                .config_options(Self::remote_config_options(&state)))
+                .config_options(self.remote_config_options(&state)))
         })
     }
 

@@ -2,7 +2,7 @@
 //! `PromptExpansion` and `CommandCatalog`, take (design D6, deviations.md
 //! DEV-78 (A), DEV-80).
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{McpToolState, SessionRuntime, ToolConfig};
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::type_map::TypeMap;
@@ -43,7 +43,7 @@ pub struct SessionToolsCx<'a> {
     mcp_tools: Option<&'a Arc<McpToolState>>,
     tool_config: Option<&'a ToolConfig>,
     state: &'a SessionExt,
-    config: &'a AgentConfig,
+    config: &'a KernelContext,
     collect_span: Option<&'a tracing::Span>,
 }
 
@@ -51,7 +51,7 @@ impl<'a> SessionToolsCx<'a> {
     /// The context of a session that has a runtime and a turn's tool
     /// selection.
     pub(crate) fn of_runtime(
-        config: &'a AgentConfig,
+        config: &'a KernelContext,
         runtime: &'a SessionRuntime,
         session_id: &'a str,
         tool_config: Option<&'a ToolConfig>,
@@ -70,7 +70,7 @@ impl<'a> SessionToolsCx<'a> {
     /// The context of a session that has no live runtime (an idle session's
     /// catalog): its working directory and a map the caller owns.
     pub(crate) fn detached(
-        config: &'a AgentConfig,
+        config: &'a KernelContext,
         session_id: &'a str,
         cwd: Option<&'a Path>,
         state: &'a SessionExt,

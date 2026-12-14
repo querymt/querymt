@@ -121,7 +121,7 @@ mod remote_impl {
     use futures_util::FutureExt;
     use kameo::Actor;
     use kameo::message::{Context, Message};
-    use querymt_agent_runtime::agent::agent_config::AgentConfig;
+    use querymt_agent_runtime::agent::agent_config::KernelContext;
     use querymt_agent_runtime::agent::session_actor::{SessionActor, TurnAuthority};
     use querymt_agent_runtime::agent::session_registry::SessionRegistry;
     use querymt_agent_runtime::error::AgentError;
@@ -587,7 +587,7 @@ mod remote_impl {
     #[derive(Clone)]
     pub struct RemoteNodeManagerState {
         /// Configuration and provider access.
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         /// The runtime's `SessionHost` list: says which runtime owns a session.
         pub(crate) session_hosts: Arc<[Arc<dyn querymt_agent_runtime::extension::SessionHost>]>,
         /// The runtime's `ProfileHost` port (what its profiles answer), if it has one.
@@ -641,7 +641,7 @@ mod remote_impl {
     impl RemoteNodeManager {
         /// Create a new `RemoteNodeManager`.
         pub fn new(
-            config: Arc<AgentConfig>,
+            config: Arc<KernelContext>,
             registry: Arc<Mutex<SessionRegistry>>,
             session_materializer: Arc<
                 querymt_agent_runtime::agent::session_materializer::SessionMaterializer,

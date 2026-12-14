@@ -230,17 +230,6 @@ fn origin_of(source: &Source) -> String {
     }
 }
 
-/// The model id a session reports for `binding` when it is a recipe
-/// (`<provider>/recipe:<id>[@<variant>]`); `None` for every other model, which is reported as
-/// `<provider>/<model>`.
-pub fn reported_model_id(
-    binding: &querymt_agent_core::session_control::SessionModelBinding,
-) -> Option<&str> {
-    let (provider, model) = binding.model_id.split_once('/')?;
-    (provider == binding.provider && model.starts_with(querymt_recipes::document::MODEL_PREFIX))
-        .then_some(binding.model_id.as_str())
-}
-
 /// `(repo, path)` of a canonical `hf:<repo>:<path>` model name.
 pub fn split_hf_model(model: &str) -> Option<(&str, &str)> {
     model.strip_prefix("hf:")?.split_once(':')
@@ -872,7 +861,7 @@ pub(crate) mod test_support {
     /// An agent configuration over a registry with the given `(name, type, schema)` providers,
     /// and a recipe fixture, for listing models.
     pub struct Listing {
-        pub config: Arc<crate::agent::agent_config::AgentConfig>,
+        pub config: Arc<crate::agent::agent_config::KernelContext>,
         pub registry: Arc<querymt::plugin::host::PluginRegistry>,
         pub f: Fixture,
     }
@@ -1212,7 +1201,7 @@ pub(crate) mod select_tests {
 
     use super::test_support::*;
     use super::*;
-    use crate::agent::agent_config::AgentConfig;
+    use crate::agent::agent_config::KernelContext;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::{McpToolState, SessionRuntime};
     use crate::agent::messages::{GetSessionControl, SetSessionModel};
@@ -1252,7 +1241,7 @@ pub(crate) mod select_tests {
     }
 
     pub(crate) struct Fx {
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         pub actor: ActorRef<SessionActor>,
         pub session_id: String,
         pub fixture: Fixture,
@@ -1286,6 +1275,13 @@ pub(crate) mod select_tests {
             );
             let fixture = fixture();
             config.provider.set_recipes(fixture.service.clone());
+            // The selection port the recipes extension provides in a runtime.
+            crate::extension::scripted_commands_tests::ScriptedCommands::install_model_selection(
+                &config,
+                Arc::new(crate::agent::handle::ext_recipes::Recipes::new(Arc::clone(
+                    &config.provider,
+                ))),
+            );
             let session = storage
                 .session_store()
                 .create_session(None, None, None, None)
@@ -1304,6 +1300,17 @@ pub(crate) mod select_tests {
                 fixture,
                 captured,
             }
+        }
+
+        /// The model id the session reports for `binding`, asked of the port.
+        pub(crate) fn reported<'a>(
+            &self,
+            binding: &'a querymt_agent_core::session_control::SessionModelBinding,
+        ) -> Option<&'a str> {
+            crate::extension::reported_model_id(
+                self.config.turn_ports.load().model_selection(),
+                binding,
+            )
         }
 
         pub(crate) async fn select(
@@ -1628,7 +1635,7 @@ pub(crate) mod select_tests {
             &binding.provider,
             &binding.model,
             None,
-            reported_model_id(&binding),
+            f.reported(&binding),
         );
         let json = serde_json::to_value(&option).unwrap();
         assert_eq!(json["currentValue"], "llama_cpp/recipe:qwen38-27b-iq4xs");
@@ -1652,7 +1659,7 @@ pub(crate) mod select_tests {
             config_id: stored.llm_config_id,
             context_limit: None,
             provider_node_id: None,
-            model_id: reported_model_id(&stored).map(str::to_string),
+            model_id: f.reported(&stored).map(str::to_string),
         };
         let mut projection = crate::session::config_projection::SessionConfigProjection::default();
         projection.observe(&event);
@@ -1667,7 +1674,7 @@ pub(crate) mod select_tests {
             &stored.provider,
             &stored.model,
             None,
-            reported_model_id(&stored),
+            f.reported(&stored),
         );
         assert_eq!(
             serde_json::to_value(&option).unwrap()["currentValue"],

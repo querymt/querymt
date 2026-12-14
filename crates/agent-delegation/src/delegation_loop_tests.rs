@@ -892,7 +892,7 @@ mod watchdog {
 
     /// The `reason` of the durable `delegation_cancelled` event, if the event exists.
     async fn cancelled_reason_in(
-        config: &querymt_agent_runtime::agent::agent_config::AgentConfig,
+        config: &querymt_agent_runtime::agent::agent_config::KernelContext,
         session_id: &str,
         delegation_id: &str,
     ) -> Option<Option<String>> {
@@ -2979,7 +2979,7 @@ async fn request_after_a_provider_that_refuses_prefill() {
 /// (trigger B, the prepared request is over the context window).
 ///
 /// No middleware asks for the compaction: the delegate's objective is longer
-/// than its context window (the `AgentConfig::context_window_override` test
+/// than its context window (the `KernelContext::context_window_override` test
 /// seam), so `transition_before_llm_call` stops with `ContextThreshold`
 /// before the first request goes out.
 #[tokio::test]

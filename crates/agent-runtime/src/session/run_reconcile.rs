@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::session::run_lease::RunLeaseRoot;
 use querymt_agent_core::events::{AgentEventKind, DurableEvent, EventOrigin, RunOutcome};
 
@@ -25,7 +25,7 @@ const MAX_RUNS_PER_RECONCILE: usize = 64;
 /// and never propagated, so a load, cancel or stop is never blocked by it.
 ///
 /// Returns the run ids that were closed, most recent first.
-pub async fn reconcile_orphaned_run(config: &AgentConfig, session_id: &str) -> Vec<String> {
+pub async fn reconcile_orphaned_run(config: &KernelContext, session_id: &str) -> Vec<String> {
     let Some(root) = config.storage.run_lease_root() else {
         return Vec::new();
     };
@@ -35,7 +35,7 @@ pub async fn reconcile_orphaned_run(config: &AgentConfig, session_id: &str) -> V
 }
 
 async fn reconcile_with_root(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     root: RunLeaseRoot,
 ) -> Option<Vec<String>> {
@@ -130,7 +130,7 @@ async fn reconcile_with_root(
 
 /// Journal an interrupted `tool_call_end` for every call started inside an
 /// unfinished run that has no end event. Best-effort, like the caller.
-async fn close_open_tool_calls(config: &AgentConfig, session_id: &str) {
+async fn close_open_tool_calls(config: &KernelContext, session_id: &str) {
     let events = match config
         .event_sink
         .journal()
@@ -212,7 +212,7 @@ pub mod fixtures {
     use std::sync::Arc;
 
     pub(crate) struct Fixture {
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         pub storage: Arc<SqliteStorage>,
         pub lease_root: RunLeaseRoot,
         pub _dirs: (tempfile::TempDir, tempfile::TempDir),

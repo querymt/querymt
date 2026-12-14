@@ -37,7 +37,7 @@ mod tests {
     async fn create_test_setup() -> (
         Arc<SessionMaterializer>,
         Arc<Mutex<SessionRegistry>>,
-        Arc<crate::agent::agent_config::AgentConfig>,
+        Arc<crate::agent::agent_config::KernelContext>,
         tempfile::TempDir,
     ) {
         let provider = Arc::new(Mutex::new(MockLlmProvider::new()));

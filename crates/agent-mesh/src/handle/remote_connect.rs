@@ -2676,7 +2676,7 @@ mod tests {
     /// request sent before then finds no route and fails as "actor not
     /// running".
     async fn spawn_on_mesh(
-        config: &Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+        config: &Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
         mesh: &crate::MeshHandle,
         session_id: &str,
     ) -> kameo::actor::ActorRef<SessionActor> {

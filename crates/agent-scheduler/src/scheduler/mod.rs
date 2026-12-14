@@ -23,7 +23,7 @@ use kameo_actors::scheduler::{Scheduler as TimerScheduler, SetTimeout};
 use log::{debug, info, warn};
 use messages::*;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::agent::messages::ScheduledPrompt;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
 use querymt_agent_runtime::extension::{EndpointResolver, ScheduleAction, TurnPrincipal};
@@ -309,7 +309,7 @@ pub struct SchedulerActor {
     schedule_store: Arc<dyn ScheduleRepository>,
     session_store: Arc<dyn SessionStore>,
     session_registry: Arc<Mutex<SessionRegistry>>,
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     scheduler_config: SchedulerConfig,
 
     // Leadership / ownership
@@ -693,7 +693,7 @@ impl SchedulerActor {
         schedule_store: Arc<dyn ScheduleRepository>,
         session_store: Arc<dyn SessionStore>,
         session_registry: Arc<Mutex<SessionRegistry>>,
-        config: Arc<AgentConfig>,
+        config: Arc<KernelContext>,
         scheduler_config: SchedulerConfig,
         endpoints: Option<Arc<dyn EndpointResolver>>,
     ) -> Self {
@@ -729,7 +729,7 @@ impl SchedulerActor {
         schedule_store: Arc<dyn ScheduleRepository>,
         session_store: Arc<dyn SessionStore>,
         session_registry: Arc<Mutex<SessionRegistry>>,
-        config: Arc<AgentConfig>,
+        config: Arc<KernelContext>,
         scheduler_config: SchedulerConfig,
         endpoints: Option<Arc<dyn EndpointResolver>>,
     ) -> Option<SchedulerHandle> {
@@ -832,7 +832,7 @@ impl SchedulerActor {
     /// need is passed in explicitly (captured before the actor was spawned).
     fn start_background_loops(
         actor_ref: &ActorRef<Self>,
-        agent_config: &Arc<AgentConfig>,
+        agent_config: &Arc<KernelContext>,
         schedule_store: &Arc<dyn ScheduleRepository>,
         scheduler_config: &SchedulerConfig,
         owner_id: &str,
@@ -908,11 +908,11 @@ impl SchedulerActor {
 
     /// Start the event fanout subscription background task.
     ///
-    /// Subscribes to the `AgentConfig` event broadcast and forwards each
+    /// Subscribes to the `KernelContext` event broadcast and forwards each
     /// envelope as a `ProcessEvent` message to the actor.
     fn start_event_subscription_loop(
         actor_ref: &ActorRef<Self>,
-        agent_config: &Arc<AgentConfig>,
+        agent_config: &Arc<KernelContext>,
         shutdown_token: &CancellationToken,
     ) {
         let mut event_rx = agent_config.subscribe_events();
@@ -2487,7 +2487,7 @@ mod unit_tests {
         async fn finish(self: Box<Self>) {}
     }
 
-    fn test_endpoints(_config: &Arc<AgentConfig>) -> Option<Arc<dyn EndpointResolver>> {
+    fn test_endpoints(_config: &Arc<KernelContext>) -> Option<Arc<dyn EndpointResolver>> {
         Some(Arc::new(NoMesh))
     }
 

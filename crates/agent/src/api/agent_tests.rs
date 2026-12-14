@@ -1743,7 +1743,7 @@ async fn second_profile_has_its_own_scheduler_extension_and_shuts_down_alone() -
 }
 
 // ---------------------------------------------------------------------------
-// 6.1 Protocol overlays applied before final single-agent AgentConfig
+// 6.1 Protocol overlays applied before final single-agent KernelContext
 // ---------------------------------------------------------------------------
 
 /// Write a `.agents` tree with a `system-prompt.md` and return the temp dir.
@@ -5468,7 +5468,7 @@ model = "gpt-4"
             .build()
             .await
             .expect("builds");
-        let mode = |config: &crate::agent::AgentConfig| *config.default_mode.lock().unwrap();
+        let mode = |config: &crate::agent::KernelContext| *config.default_mode.lock().unwrap();
         assert_eq!(mode(&agent.handle().config), AgentMode::Plan);
         assert_eq!(
             mode(&local(agent.delegate("coder").unwrap()).config),
@@ -5731,7 +5731,7 @@ model = "gpt-4"
                 .await
                 .expect("builds");
         let service =
-            |config: &crate::agent::AgentConfig| config.workspace_service().expect("service");
+            |config: &crate::agent::KernelContext| config.workspace_service().expect("service");
         let root_service = service(&agent.handle().config);
         let coder = service(&local(agent.delegate("coder").unwrap()).config);
         let reviewer = service(&local(agent.delegate("reviewer").unwrap()).config);
@@ -5765,7 +5765,7 @@ model = "gpt-4"
                     .repository_knowledge(crate::config::RepositoryKnowledgeSettings::enabled());
             }
             let agent = builder.build().await.expect("builds");
-            let registry_of = |config: &crate::agent::AgentConfig| config.repository_knowledge();
+            let registry_of = |config: &crate::agent::KernelContext| config.repository_knowledge();
             let root_registry = registry_of(&agent.handle().config);
             let coder = registry_of(&local(agent.delegate("coder").unwrap()).config);
             let reviewer = registry_of(&local(agent.delegate("reviewer").unwrap()).config);
@@ -5873,7 +5873,7 @@ model = "gpt-4"
                 "protocol instructions".to_string(),
             ]
         };
-        let system = |config: &crate::agent::AgentConfig| {
+        let system = |config: &crate::agent::KernelContext| {
             config
                 .provider
                 .initial_config()

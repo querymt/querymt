@@ -20,75 +20,75 @@ acp/cwd.rs: fn no_cwd_path
 acp/trace_context.rs: fn extract_acp_trace_context
 acp/trace_context.rs: fn extract_acp_trace_context_from_meta
 acp/trace_context.rs: fn inject_current_acp_trace_context
-agent/agent_config.rs: field struct AgentConfig::auth_methods
-agent/agent_config.rs: field struct AgentConfig::compaction
-agent/agent_config.rs: field struct AgentConfig::default_mode
-agent/agent_config.rs: field struct AgentConfig::default_reasoning_effort
-agent/agent_config.rs: field struct AgentConfig::event_sink
-agent/agent_config.rs: field struct AgentConfig::execution_policy
-agent/agent_config.rs: field struct AgentConfig::execution_timeout_secs
-agent/agent_config.rs: field struct AgentConfig::knowledge_store
-agent/agent_config.rs: field struct AgentConfig::max_prompt_bytes
-agent/agent_config.rs: field struct AgentConfig::max_steps
-agent/agent_config.rs: field struct AgentConfig::mcp_servers
-agent/agent_config.rs: field struct AgentConfig::middleware_drivers
-agent/agent_config.rs: field struct AgentConfig::pending_elicitations
-agent/agent_config.rs: field struct AgentConfig::permissions
-agent/agent_config.rs: field struct AgentConfig::project_root
-agent/agent_config.rs: field struct AgentConfig::provider
-agent/agent_config.rs: field struct AgentConfig::repository_delivery
-agent/agent_config.rs: field struct AgentConfig::repository_knowledge
-agent/agent_config.rs: field struct AgentConfig::session_bridges
-agent/agent_config.rs: field struct AgentConfig::session_mcp_attachment_source
-agent/agent_config.rs: field struct AgentConfig::shared_oauth_servers
-agent/agent_config.rs: field struct AgentConfig::snapshot_backend
-agent/agent_config.rs: field struct AgentConfig::snapshot_gc_config
-agent/agent_config.rs: field struct AgentConfig::snapshot_policy
-agent/agent_config.rs: field struct AgentConfig::stages
-agent/agent_config.rs: field struct AgentConfig::storage
-agent/agent_config.rs: field struct AgentConfig::todo_store
-agent/agent_config.rs: field struct AgentConfig::tool_config
-agent/agent_config.rs: field struct AgentConfig::tool_registry
-agent/agent_config.rs: field struct AgentConfig::turn_ports
-agent/agent_config.rs: field struct AgentConfig::workspace_manager_actor
-agent/agent_config.rs: field struct AgentConfig::workspace_service
+agent/agent_config.rs: field struct KernelContext::auth_methods
+agent/agent_config.rs: field struct KernelContext::compaction
+agent/agent_config.rs: field struct KernelContext::default_mode
+agent/agent_config.rs: field struct KernelContext::default_reasoning_effort
+agent/agent_config.rs: field struct KernelContext::event_sink
+agent/agent_config.rs: field struct KernelContext::execution_policy
+agent/agent_config.rs: field struct KernelContext::execution_timeout_secs
+agent/agent_config.rs: field struct KernelContext::knowledge_store
+agent/agent_config.rs: field struct KernelContext::max_prompt_bytes
+agent/agent_config.rs: field struct KernelContext::max_steps
+agent/agent_config.rs: field struct KernelContext::mcp_servers
+agent/agent_config.rs: field struct KernelContext::middleware_drivers
+agent/agent_config.rs: field struct KernelContext::pending_elicitations
+agent/agent_config.rs: field struct KernelContext::permissions
+agent/agent_config.rs: field struct KernelContext::project_root
+agent/agent_config.rs: field struct KernelContext::provider
+agent/agent_config.rs: field struct KernelContext::repository_delivery
+agent/agent_config.rs: field struct KernelContext::repository_knowledge
+agent/agent_config.rs: field struct KernelContext::session_bridges
+agent/agent_config.rs: field struct KernelContext::session_mcp_attachment_source
+agent/agent_config.rs: field struct KernelContext::shared_oauth_servers
+agent/agent_config.rs: field struct KernelContext::snapshot_backend
+agent/agent_config.rs: field struct KernelContext::snapshot_gc_config
+agent/agent_config.rs: field struct KernelContext::snapshot_policy
+agent/agent_config.rs: field struct KernelContext::stages
+agent/agent_config.rs: field struct KernelContext::storage
+agent/agent_config.rs: field struct KernelContext::todo_store
+agent/agent_config.rs: field struct KernelContext::tool_config
+agent/agent_config.rs: field struct KernelContext::tool_registry
+agent/agent_config.rs: field struct KernelContext::turn_ports
+agent/agent_config.rs: field struct KernelContext::workspace_manager_actor
+agent/agent_config.rs: field struct KernelContext::workspace_service
 agent/agent_config.rs: field struct OfferedTool::source
 agent/agent_config.rs: field struct OfferedTool::tool
 agent/agent_config.rs: field struct SessionBridgeRoute::bridge
 agent/agent_config.rs: field struct ToolInventory::left_out
 agent/agent_config.rs: field struct ToolInventory::offered
-agent/agent_config.rs: fn impl AgentConfig::bind_owner_host
-agent/agent_config.rs: fn impl AgentConfig::budget_cap_usd
-agent/agent_config.rs: fn impl AgentConfig::budget_pricing
-agent/agent_config.rs: fn impl AgentConfig::collect_tools
-agent/agent_config.rs: fn impl AgentConfig::create_driver
-agent/agent_config.rs: fn impl AgentConfig::emit_ephemeral_event
-agent/agent_config.rs: fn impl AgentConfig::emit_event
-agent/agent_config.rs: fn impl AgentConfig::emit_event_persisted
-agent/agent_config.rs: fn impl AgentConfig::emit_event_persisted_announced
-agent/agent_config.rs: fn impl AgentConfig::execution_config_snapshot
-agent/agent_config.rs: fn impl AgentConfig::fallback_context_tokens
-agent/agent_config.rs: fn impl AgentConfig::get_llm_config
-agent/agent_config.rs: fn impl AgentConfig::get_session
-agent/agent_config.rs: fn impl AgentConfig::get_session_limits
-agent/agent_config.rs: fn impl AgentConfig::invalidate_provider_cache
-agent/agent_config.rs: fn impl AgentConfig::is_tool_allowed
-agent/agent_config.rs: fn impl AgentConfig::knowledge_store
-agent/agent_config.rs: fn impl AgentConfig::pending_elicitations
-agent/agent_config.rs: fn impl AgentConfig::prepare_snapshot
-agent/agent_config.rs: fn impl AgentConfig::provider
-agent/agent_config.rs: fn impl AgentConfig::remove_run_lease_file
-agent/agent_config.rs: fn impl AgentConfig::repository_delivery
-agent/agent_config.rs: fn impl AgentConfig::repository_knowledge
-agent/agent_config.rs: fn impl AgentConfig::shutdown
-agent/agent_config.rs: fn impl AgentConfig::subscribe_events
-agent/agent_config.rs: fn impl AgentConfig::tool_config_snapshot
-agent/agent_config.rs: fn impl AgentConfig::tool_inventory
-agent/agent_config.rs: fn impl AgentConfig::tool_registry_arc
-agent/agent_config.rs: fn impl AgentConfig::with_middleware
-agent/agent_config.rs: fn impl AgentConfig::workspace_manager_actor
-agent/agent_config.rs: fn impl AgentConfig::workspace_service
-agent/agent_config.rs: struct AgentConfig
+agent/agent_config.rs: fn impl KernelContext::bind_owner_host
+agent/agent_config.rs: fn impl KernelContext::budget_cap_usd
+agent/agent_config.rs: fn impl KernelContext::budget_pricing
+agent/agent_config.rs: fn impl KernelContext::collect_tools
+agent/agent_config.rs: fn impl KernelContext::create_driver
+agent/agent_config.rs: fn impl KernelContext::emit_ephemeral_event
+agent/agent_config.rs: fn impl KernelContext::emit_event
+agent/agent_config.rs: fn impl KernelContext::emit_event_persisted
+agent/agent_config.rs: fn impl KernelContext::emit_event_persisted_announced
+agent/agent_config.rs: fn impl KernelContext::execution_config_snapshot
+agent/agent_config.rs: fn impl KernelContext::fallback_context_tokens
+agent/agent_config.rs: fn impl KernelContext::get_llm_config
+agent/agent_config.rs: fn impl KernelContext::get_session
+agent/agent_config.rs: fn impl KernelContext::get_session_limits
+agent/agent_config.rs: fn impl KernelContext::invalidate_provider_cache
+agent/agent_config.rs: fn impl KernelContext::is_tool_allowed
+agent/agent_config.rs: fn impl KernelContext::knowledge_store
+agent/agent_config.rs: fn impl KernelContext::pending_elicitations
+agent/agent_config.rs: fn impl KernelContext::prepare_snapshot
+agent/agent_config.rs: fn impl KernelContext::provider
+agent/agent_config.rs: fn impl KernelContext::remove_run_lease_file
+agent/agent_config.rs: fn impl KernelContext::repository_delivery
+agent/agent_config.rs: fn impl KernelContext::repository_knowledge
+agent/agent_config.rs: fn impl KernelContext::shutdown
+agent/agent_config.rs: fn impl KernelContext::subscribe_events
+agent/agent_config.rs: fn impl KernelContext::tool_config_snapshot
+agent/agent_config.rs: fn impl KernelContext::tool_inventory
+agent/agent_config.rs: fn impl KernelContext::tool_registry_arc
+agent/agent_config.rs: fn impl KernelContext::with_middleware
+agent/agent_config.rs: fn impl KernelContext::workspace_manager_actor
+agent/agent_config.rs: fn impl KernelContext::workspace_service
+agent/agent_config.rs: struct KernelContext
 agent/agent_config.rs: struct OfferedTool
 agent/agent_config.rs: struct SessionBridgeRoute
 agent/agent_config.rs: struct ToolInventory
@@ -563,8 +563,6 @@ agent/messages.rs: field struct EventStreamChunk::history_epoch
 agent/messages.rs: field struct EventStreamChunk::latest_source_seq
 agent/messages.rs: field struct EventStreamPage::events
 agent/messages.rs: field struct EventStreamPage::latest_source_seq
-agent/messages.rs: field struct ExtMethod::req
-agent/messages.rs: field struct ExtNotification::notif
 agent/messages.rs: field struct GetEventStreamChunk::after_source_seq
 agent/messages.rs: field struct GetEventStreamChunk::before_source_seq
 agent/messages.rs: field struct GetEventStreamChunk::max_bytes
@@ -617,8 +615,6 @@ agent/messages.rs: struct ClearDeniedTools
 agent/messages.rs: struct DiscardQueuedInput
 agent/messages.rs: struct EventStreamChunk
 agent/messages.rs: struct EventStreamPage
-agent/messages.rs: struct ExtMethod
-agent/messages.rs: struct ExtNotification
 agent/messages.rs: struct GetEventStream
 agent/messages.rs: struct GetEventStreamChunk
 agent/messages.rs: struct GetEventStreamSince
@@ -692,7 +688,7 @@ agent/mod.rs: mod tools
 agent/mod.rs: mod turn_control
 agent/mod.rs: mod undo
 agent/mod.rs: mod utils
-agent/mod.rs: use agent_config::AgentConfig
+agent/mod.rs: use agent_config::KernelContext
 agent/mod.rs: use agent_config_builder::AgentConfigBuilder
 agent/mod.rs: use core::{ClientState, SessionRuntime, SnapshotPolicy, ToolConfig, ToolPolicy}
 agent/mod.rs: use execution::CycleOutcome
@@ -1786,10 +1782,10 @@ extension/stage.rs: fn impl  StageCx<'a>::session
 extension/stage.rs: fn impl  StageCx<'a>::with_session
 extension/stage.rs: fn impl StageSlot::load
 extension/stage.rs: fn impl StageTable::handles
-extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::handles
-extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::has_owner_rules
-extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::may_modify_workspace_in_tool_segment
-extension/stage.rs: fn impl crate::agent::agent_config::AgentConfig::raise
+extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::handles
+extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::has_owner_rules
+extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::may_modify_workspace_in_tool_segment
+extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::raise
 extension/stage.rs: fn trait Handles::handle
 extension/stage.rs: fn trait Handles::phase
 extension/stage.rs: struct StageCx
@@ -1857,7 +1853,7 @@ lib.rs: mod template
 lib.rs: mod test_utils
 lib.rs: mod tools
 lib.rs: mod worktree
-lib.rs: use agent::{AgentConfig, AgentRuntime, SessionActor, SessionRegistry}
+lib.rs: use agent::{AgentRuntime, KernelContext, SessionActor, SessionRegistry}
 lib.rs: use error::AgentError
 lib.rs: use mod tools::mod builtins::crate::agent::builtin_tools::{all_builtin_tools, builtin_tool_names}
 lib.rs: use mod tools::mod builtins::querymt_agent_services::tools::builtins::*

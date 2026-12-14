@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use querymt::plugin::host::PluginRegistry;
 use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::config::DelegationSettings;
 use querymt_agent_runtime::extension::{
     After, AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, PortId,
@@ -94,7 +94,7 @@ impl ServiceGate {
 
 /// What the service is built from when it starts.
 pub(crate) struct ServiceParams {
-    pub(crate) config: Arc<AgentConfig>,
+    pub(crate) config: Arc<KernelContext>,
     pub(crate) roster: Arc<AgentRoster>,
     pub(crate) overrides:
         querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore,

@@ -85,7 +85,7 @@ pub fn extensions() -> (
 /// `start_extensions`.
 #[must_use]
 pub fn local_handle(
-    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
 ) -> querymt_agent_runtime::AgentRuntime {
     local_handle_with_schedules(config).0
 }
@@ -93,7 +93,7 @@ pub fn local_handle(
 /// Like [`local_handle`], with the scheduler extension of the runtime.
 #[must_use]
 pub fn local_handle_with_schedules(
-    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
 ) -> (
     querymt_agent_runtime::AgentRuntime,
     std::sync::Arc<Schedules>,
@@ -106,7 +106,7 @@ pub fn local_handle_with_schedules(
 /// an agent that runs hooks, which the builder lists the same way.
 #[must_use]
 pub fn local_handle_with_extensions(
-    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
     first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
 ) -> (
     querymt_agent_runtime::AgentRuntime,
@@ -206,4 +206,4 @@ mod runtime_tests;
 pub use error::AgentError;
 
 // Re-export main agent types for backward compatibility
-pub use agent::{AgentConfig, AgentRuntime, SessionActor, SessionRegistry};
+pub use agent::{AgentRuntime, KernelContext, SessionActor, SessionRegistry};

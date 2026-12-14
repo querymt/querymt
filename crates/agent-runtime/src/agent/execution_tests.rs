@@ -17,7 +17,7 @@ use time::OffsetDateTime;
 use tokio::sync::{Mutex, oneshot};
 
 use crate::acp::protocol::{ContentBlock, ImageContent, StopReason};
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::ToolPolicy;
 use crate::agent::execution::CycleOutcome;
 use crate::agent::execution::turn::{Turn, TurnEnv};
@@ -45,11 +45,11 @@ use querymt_agent_core::events::AgentEventKind;
 // Mock implementations moved to crate::test_utils::mocks
 
 struct TestHarness {
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     env: TurnEnv,
     turn: Turn,
     /// The config `env`'s tool set and accounting were built from.
-    env_config: Arc<AgentConfig>,
+    env_config: Arc<KernelContext>,
     provider: Arc<Mutex<MockLlmProvider>>,
     stored_messages: Arc<StdMutex<Vec<querymt_agent_core::model::AgentMessage>>>,
     history_writes: Arc<AtomicUsize>,
@@ -3887,7 +3887,7 @@ mod repository_delivery {
         harness: &TestHarness,
         over: RepositoryKnowledgeDeliveryOverride,
         allow: Option<&[&str]>,
-    ) -> Arc<AgentConfig> {
+    ) -> Arc<KernelContext> {
         let mut registry = ToolRegistry::new();
         registry.extend(vec![
             Arc::new(crate::tools::builtins::IndexTool::new()) as Arc<dyn AgentTool>
@@ -3913,7 +3913,7 @@ mod repository_delivery {
     }
 
     async fn orient(
-        config: &AgentConfig,
+        config: &KernelContext,
         harness: &mut TestHarness,
         prompt: &str,
     ) -> Vec<querymt_agent_core::HookContextContribution> {

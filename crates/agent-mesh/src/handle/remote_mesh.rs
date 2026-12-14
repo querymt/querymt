@@ -19,7 +19,7 @@ pub trait RemoteMeshExt {
     /// Activate the mesh by storing the `MeshHandle` returned by remote mesh bootstrap.
     ///
     /// Also propagates into `config.provider` so that sessions created by a
-    /// `RemoteNodeManager` (which holds `Arc<AgentConfig>` with this provider)
+    /// `RemoteNodeManager` (which holds `Arc<KernelContext>` with this provider)
     /// can route LLM calls through the mesh even though the mesh was bootstrapped
     /// after the config was built.
     #[allow(

@@ -7,7 +7,7 @@
 use opentelemetry::Value;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
 use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::McpToolState;
 use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
@@ -49,7 +49,7 @@ async fn collect(
 /// set, wait for the approval request and answer it with that label.
 /// Returns the tool result and the approval requests the call raised.
 async fn run_skill_call(
-    config: &AgentConfig,
+    config: &KernelContext,
     handle: &querymt_agent_runtime::agent::AgentRuntime,
     exec: &TurnEnv,
     turn: &Turn,

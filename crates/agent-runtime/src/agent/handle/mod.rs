@@ -43,7 +43,7 @@ use crate::acp::protocol::{
     ResumeSessionRequest, ResumeSessionResponse, SessionConfigOption, SetSessionModelRequest,
     SetSessionModelResponse,
 };
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, ClientState};
 use crate::agent::session_materializer::{
     PreallocatedWorkspace, PreparedSessionResult, SessionMaterializer,
@@ -73,7 +73,7 @@ use tokio::sync::{Mutex, broadcast};
 /// Holds shared config, the kameo session registry, and connection-level
 /// mutable state. Not an actor — just a convenient bundle.
 pub struct AgentRuntime {
-    pub config: Arc<AgentConfig>,
+    pub config: Arc<KernelContext>,
     pub registry: Arc<Mutex<SessionRegistry>>,
 
     /// Session materializer for heavy async work (DB, MCP, actor spawn).
@@ -98,9 +98,9 @@ pub struct AgentRuntime {
     pub(crate) session_observers: crate::agent::session_registry::SessionObservers,
 
     /// The state of the features that serve extension methods: the model
-    /// inventory (`Models`), the recipe download (`Recipes`), the OAuth
-    /// service (`Auth`) and the scheduler slot (`Schedules`). The extension
-    /// values own it and are installed from here; the handle keeps the
+    /// inventory (`Models`), the recipe download (`Recipes`) and the OAuth
+    /// service (`Auth`); the scheduler keeps its own (the scheduler package).
+    /// The extension values own it and are installed from here; the handle keeps the
     /// `Arc`s only so that code that has not moved behind a port yet (the
     /// mesh, the node manager) can reach it (tasks 3.2, 3.10, 5.3).
     pub(crate) feature_state: ext_methods::FeatureState,

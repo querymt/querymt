@@ -12,7 +12,7 @@ querymt_agent
 │   ├── AgentSession # Per-session interface
 │   ── callbacks    # Callback types
 ── agent            # Agent core types
-│   ├── AgentConfig  # Shared configuration
+│   ├── KernelContext  # Shared configuration
 │   ├── SessionActor # Session runtime
 │   ── handle       # AgentHandle trait
 ── acp              # Agent Client Protocol
@@ -580,10 +580,10 @@ impl ToolRegistry {
 
 ## Configuration Types
 
-### AgentConfig
+### KernelContext
 
 ```rust
-pub struct AgentConfig {
+pub struct KernelContext {
     pub provider: Arc<SessionProvider>,
     pub event_sink: Arc<EventSink>,
     pub agent_registry: Arc<dyn AgentRegistry>,

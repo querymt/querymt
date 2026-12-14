@@ -1,7 +1,7 @@
 use super::contract::Extension;
 use super::endpoint_resolver::EndpointResolver;
 use super::state::RuntimeState;
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::session_registry::SessionRegistry;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 /// lists its extensions.
 pub struct ExtensionEnv {
     /// The configuration of the runtime.
-    pub config: Arc<AgentConfig>,
+    pub config: Arc<KernelContext>,
     /// The sessions of the runtime.
     pub registry: Arc<Mutex<SessionRegistry>>,
     /// The state extensions keep in the runtime (see [`RuntimeState`]).

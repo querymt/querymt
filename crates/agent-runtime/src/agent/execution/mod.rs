@@ -104,7 +104,7 @@ pub enum CycleOutcome {
 /// support never receive. Storage failures are not reported here: they are
 /// execution errors raised by the recorder.
 fn warn_incomplete_budget(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     totals: &querymt_agent_services::accounting::ScopeTotals,
@@ -133,7 +133,7 @@ fn warn_incomplete_budget(
 /// Tell the user that a Stop hook asked to continue but the per-turn cap was
 /// reached, so the turn ends even though the hook wanted more work.
 fn emit_stop_hook_cap_notice(
-    config: &crate::agent::agent_config::AgentConfig,
+    config: &crate::agent::agent_config::KernelContext,
     env: &TurnEnv,
     kind: turn::StopHookKind,
     max: u32,
@@ -160,7 +160,7 @@ fn emit_stop_hook_cap_notice(
 /// Run the configured Stop hooks for the end of this turn and publish their
 /// notices. `stop_reason` tells hooks why the turn is ending.
 async fn run_stop_hook(
-    config: &crate::agent::agent_config::AgentConfig,
+    config: &crate::agent::agent_config::KernelContext,
     env: &TurnEnv,
     kind: turn::StopHookKind,
 ) -> Result<crate::extension::hook_stages::StopResult, TurnError> {
@@ -275,7 +275,7 @@ pub(crate) async fn drain_steering(
 /// Store `preceding` and then one user message per drained input, in that
 /// order, and apply what the inputs say to the run (events, intent, objective).
 pub(crate) async fn commit_steering(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     drained: DrainedSteering,
@@ -399,7 +399,7 @@ pub(crate) async fn commit_steering(
 /// Drain the steering inbox and store what was drained after the history so
 /// far. Returns whether anything was applied.
 pub(crate) async fn apply_pending_steering(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     boundary: SteeringBoundary,
@@ -472,7 +472,7 @@ pub(crate) async fn store_pending_notices(env: &TurnEnv, turn: &mut Turn) -> Res
 /// The context-hook trigger is read before the notices are stored, so a
 /// notice after a tool batch keeps the `after_tool_batch` trigger.
 pub(crate) async fn prepare_model_request(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
 ) -> Result<Step, TurnError> {
@@ -504,7 +504,7 @@ fn leaves_request_on_assistant(kind: FollowKind) -> bool {
 /// follows. Always an internal bug: user code is rejected earlier, with a
 /// control notice.
 pub(crate) fn report_request_shape_repair(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     layer: &str,
     follows: RequestFollows,
@@ -538,7 +538,7 @@ pub(crate) fn report_request_shape_repair(
 /// [`request_follows`]`.last`, not the role of the last stored message, because
 /// a tool baseline stored after a summary has role User and is never sent.
 async fn complete_stored_history(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
 ) -> Result<(), TurnError> {
@@ -563,7 +563,7 @@ async fn complete_stored_history(
     Ok(())
 }
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 
 /// Layer (b) of the request-shape check: which classification of what a
 /// stored history follows is repaired.
@@ -685,7 +685,7 @@ mod tests {
             reducer.session().clone()
         }
 
-        async fn agent(cap: Option<f64>) -> (TestAgent, crate::agent::agent_config::AgentConfig) {
+        async fn agent(cap: Option<f64>) -> (TestAgent, crate::agent::agent_config::KernelContext) {
             let fixture = TestAgent::with_mock_provider(SharedLlmProvider::new(
                 MockLlmProvider::new(),
                 vec![],

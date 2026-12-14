@@ -12,7 +12,7 @@ use moka::future::Cache;
 use std::collections::HashSet;
 use std::time::Duration;
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
 pub use querymt_agent_protocol_types::models::{
     ModelEntry, RecipeDownloadState, RecipePin, RecipeSummary, RecipeVariantRef,
@@ -70,7 +70,7 @@ impl ModelRegistry {
     }
 
     /// Local-only list from configured providers on this node.
-    pub async fn get_local_models(&self, config: &AgentConfig) -> Vec<ModelEntry> {
+    pub async fn get_local_models(&self, config: &KernelContext) -> Vec<ModelEntry> {
         let config = config.clone();
         self.local_cache
             .try_get_with((), async {
@@ -85,7 +85,7 @@ impl ModelRegistry {
     /// `mesh` is `None` in local-only mode or when there is no mesh.
     pub async fn get_all_models(
         &self,
-        config: &AgentConfig,
+        config: &KernelContext,
         mesh: Option<&dyn RemoteModelEnumerator>,
     ) -> Vec<ModelEntry> {
         let local = self.get_local_models(config).await;
@@ -118,7 +118,7 @@ impl ModelRegistry {
     /// Refresh local + remote caches and return fresh aggregated list.
     pub async fn refresh_all(
         &self,
-        config: &AgentConfig,
+        config: &KernelContext,
         mesh: Option<&dyn RemoteModelEnumerator>,
     ) -> Vec<ModelEntry> {
         self.invalidate_all().await;
@@ -138,12 +138,12 @@ pub(crate) struct LocalCatalog {
 }
 
 /// Shared local enumerator used by UI, ACP, and RemoteNodeManager.
-pub(crate) async fn enumerate_local_models(config: &AgentConfig) -> Vec<ModelEntry> {
+pub(crate) async fn enumerate_local_models(config: &KernelContext) -> Vec<ModelEntry> {
     enumerate_local_catalog(config).await.models
 }
 
 /// [`enumerate_local_models`] with the per-provider listing errors.
-pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalog {
+pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCatalog {
     let registry = config.provider.plugin_registry();
     registry.load_all_plugins().await;
 
@@ -234,7 +234,7 @@ pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalo
 /// Mark the cached files a ready recipe covers and add the recipe entries, under every provider
 /// that runs them (design D14). Saved recipes, the trusted pins and catalog copies are read
 /// again, and the trusted pinned builds are registered as providers.
-async fn add_recipes(config: &AgentConfig, models: &mut Vec<ModelEntry>) {
+async fn add_recipes(config: &KernelContext, models: &mut Vec<ModelEntry>) {
     let Some(recipes) = config.provider.recipes() else {
         return;
     };
@@ -262,7 +262,7 @@ async fn add_recipes(config: &AgentConfig, models: &mut Vec<ModelEntry>) {
 /// credentials is skipped (`Ok` with no models); `Err` is a listing that was
 /// attempted and failed, e.g. a rejected token.
 async fn fetch_catalog_models(
-    config: &AgentConfig,
+    config: &KernelContext,
     provider_name: &str,
 ) -> Result<Vec<ModelEntry>, String> {
     let resolver = config.provider.provider_resolver();
@@ -392,7 +392,7 @@ fn fetch_cached_gguf_models(
         .collect()
 }
 
-async fn fetch_custom_models(config: &AgentConfig, provider: &str) -> Vec<ModelEntry> {
+async fn fetch_custom_models(config: &KernelContext, provider: &str) -> Vec<ModelEntry> {
     let store = config.provider.history_store();
     let Ok(custom_models) = store.list_custom_models(provider).await else {
         return Vec::new();

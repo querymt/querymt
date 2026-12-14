@@ -9,7 +9,7 @@ use crate::acp::protocol::{
     ResumeSessionRequest, ResumeSessionResponse, SessionConfigOption, SetSessionModelRequest,
     SetSessionModelResponse,
 };
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, ClientState};
 use crate::agent::handle::*;
 use crate::agent::session_materializer::{PreparedSessionResult, SessionMaterializer};
@@ -96,7 +96,7 @@ impl StorageBackend for TestStorageBackend {
 /// members extension (`querymt/agents/*`) listed in front, the way the
 /// builder lists it: `local_handle*` alone does not serve the roster methods.
 fn handle_with_roster(
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     registry: Arc<querymt::plugin::host::PluginRegistry>,
     storage: Arc<dyn StorageBackend>,
 ) -> (AgentRuntime, Arc<crate::Schedules>) {

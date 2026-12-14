@@ -51,7 +51,7 @@ pub(crate) fn delegate_of(
 
 /// What a composition's check sees while the verifier is live.
 pub struct VerifyingScenario<'a> {
-    pub config: &'a Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+    pub config: &'a Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
     pub parent_id: &'a str,
     pub delegation: &'a Delegation,
     pub activity: &'a [querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification],

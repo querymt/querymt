@@ -45,7 +45,7 @@ fields are described in the agent-config note; user documentation is
   inheriting member that selects one while the runtime has no repository registry
   (`RosterError::RepositoryKnowledgeDisabled`), and the config loader does the same at load
   time. `MemberBuildSpec::repository_delivery` (from `[delegates.repository_knowledge.delivery]`)
-  reaches the member's `AgentConfig::repository_delivery()` through `inherit_runtime`. All
+  reaches the member's `KernelContext::repository_delivery()` through `inherit_runtime`. All
   members share the runtime's one registry; protocol (`.agents`) targets get none.
 - Template variables per member (`member.rs`): `MemberBuildSpec::template_vars` holds a
   configured delegate's merged `vars` (built in `from_delegate_config`) and reaches the member's
@@ -149,7 +149,7 @@ In order:
   as a baseline-relative review artifact. A capture error is disclosed in the summary but
   never fails the delegation or removes the workspace. The summary says nothing was merged;
   integration is a separate `accept_delegation_result` step (which then retires the worktree
-  per `after_accept`, through the root handle bound as `AgentConfig::owner_host`, because
+  per `after_accept`, through the root handle bound as `KernelContext::owner_host`, because
   the completed delegate's idle actor stays loaded and must be unloaded first). Status
   moves `Running` to
   `Complete` and `DelegationCompleted { result }` is emitted with the summary.

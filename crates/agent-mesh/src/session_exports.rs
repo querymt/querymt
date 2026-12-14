@@ -166,7 +166,7 @@ mod tests {
     use querymt_agent_runtime::agent::session_registry::register_prepared_session;
 
     fn spawn_actor(
-        config: &std::sync::Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+        config: &std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
     ) -> ActorRef<SessionActor> {
         let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
             None,

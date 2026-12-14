@@ -144,7 +144,7 @@ mod restricted_turns_and_owner_hooks {
     use crate::peer_turn::PeerTurn;
     use kameo::actor::Spawn;
     use querymt_agent_core::protocol::PromptRequest;
-    use querymt_agent_runtime::agent::agent_config::AgentConfig;
+    use querymt_agent_runtime::agent::agent_config::KernelContext;
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     use querymt_agent_runtime::agent::core::{McpToolState, SessionRuntime};
     use querymt_agent_runtime::agent::messages::Prompt;
@@ -203,7 +203,7 @@ mod restricted_turns_and_owner_hooks {
         Stages::new(state_owner_rules_and_workspace_changes)
     }
 
-    async fn config() -> (AgentConfig, tempfile::TempDir) {
+    async fn config() -> (KernelContext, tempfile::TempDir) {
         let (plugins, dir) = querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
         let storage = Arc::new(
             querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(

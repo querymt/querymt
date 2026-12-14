@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, broadcast, watch};
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 pub use crate::extension::RemoteModelAvailability;
 use crate::extension::{ModelSource, RefreshBudget, SourcedModel};
 use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
@@ -185,7 +185,7 @@ struct ModelInventoryInner {
     /// Mutable refresh state (protected by mutex)
     refresh_state: Mutex<RefreshState>,
     /// Agent configuration
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     /// The model sources other than this node's own providers (the mesh's
     /// peers), in contribution order. Each one owns what it knows of its
     /// nodes; the inventory keeps only the published snapshot.
@@ -250,12 +250,12 @@ impl Clone for ModelInventory {
 
 impl ModelInventory {
     /// Create a new ModelInventory with default configuration
-    pub fn new(config: Arc<AgentConfig>) -> Self {
+    pub fn new(config: Arc<KernelContext>) -> Self {
         Self::with_config(config, ModelInventoryConfig::default())
     }
 
     /// Create a new ModelInventory with custom configuration
-    pub fn with_config(config: Arc<AgentConfig>, inv_config: ModelInventoryConfig) -> Self {
+    pub fn with_config(config: Arc<KernelContext>, inv_config: ModelInventoryConfig) -> Self {
         let (update_version_tx, _rx) = broadcast::channel(16);
         Self {
             inner: Arc::new(ModelInventoryInner {
@@ -829,7 +829,7 @@ pub mod catalog_fixture {
     }
 
     impl CatalogFixture {
-        pub async fn config() -> (Arc<AgentConfig>, Arc<Self>, tempfile::TempDir) {
+        pub async fn config() -> (Arc<KernelContext>, Arc<Self>, tempfile::TempDir) {
             let (plugins, dir) = empty_plugin_registry().unwrap();
             let fixture = Arc::new(Self {
                 models: parking_lot::Mutex::new(vec!["old-model".into()]),
@@ -903,7 +903,7 @@ mod tests {
     use futures_util::future::join_all;
     use querymt::LLMParams;
 
-    async fn make_test_config() -> Arc<AgentConfig> {
+    async fn make_test_config() -> Arc<KernelContext> {
         let (registry, _temp_dir) = empty_plugin_registry().unwrap();
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let llm = LLMParams::new().provider("mock").model("mock-model");

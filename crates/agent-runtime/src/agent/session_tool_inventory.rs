@@ -1,7 +1,7 @@
 //! The answer of `querymt/session/tools` (design D6): the session's
 //! [`ToolInventory`] plus one row per MCP server.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{SessionRuntime, ToolConfig};
 use crate::agent::mcp::get_mcp_server_name;
 use crate::control::tool_inventory::{
@@ -13,9 +13,9 @@ use crate::control::tool_inventory::{
 ///
 /// `provider` is the session's model provider (it declares provider tools);
 /// `None` when it cannot be built. The turn offers tools through the same
-/// [`AgentConfig::tool_inventory`], with the same `tool_config` and tool set.
+/// [`KernelContext::tool_inventory`], with the same `tool_config` and tool set.
 pub(crate) fn session_tool_inventory(
-    config: &AgentConfig,
+    config: &KernelContext,
     runtime: &SessionRuntime,
     tool_config: &ToolConfig,
     session_id: &str,

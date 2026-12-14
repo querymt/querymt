@@ -114,7 +114,7 @@ impl Stages {
     }
 
     /// Puts them on `config`.
-    pub fn apply(self, config: &mut crate::agent::agent_config::AgentConfig) {
+    pub fn apply(self, config: &mut crate::agent::agent_config::KernelContext) {
         if let Some(register) = self.0 {
             config.set_stages(register);
         }
@@ -161,7 +161,7 @@ impl super::Extension for ScriptedExtension {
     }
 }
 
-impl crate::agent::agent_config::AgentConfig {
+impl crate::agent::agent_config::KernelContext {
     /// Replaces the stage table of this (cloned) test config with the one
     /// `register` builds.
     pub fn set_stages(&mut self, register: impl FnOnce(&mut AgentRuntimeBuilder)) {

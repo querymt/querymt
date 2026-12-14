@@ -1,4 +1,4 @@
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::extension::LocalModels;
 use querymt_remote::{
     ProviderCatalogBackend, ProviderCatalogEntry, ProviderCatalogNodeInfo, ProviderCatalogSnapshot,
@@ -6,7 +6,7 @@ use querymt_remote::{
 use std::sync::Arc;
 
 pub struct AgentProviderCatalogBackend {
-    _config: Arc<AgentConfig>,
+    _config: Arc<KernelContext>,
     model_inventory: Arc<dyn LocalModels>,
     node_id: String,
     node_label: Option<String>,
@@ -14,7 +14,7 @@ pub struct AgentProviderCatalogBackend {
 
 impl AgentProviderCatalogBackend {
     pub fn new(
-        config: Arc<AgentConfig>,
+        config: Arc<KernelContext>,
         model_inventory: Arc<dyn LocalModels>,
         node_id: String,
         node_label: Option<String>,

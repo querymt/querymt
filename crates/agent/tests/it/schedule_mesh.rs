@@ -19,7 +19,7 @@ use querymt_agent_mesh::node_manager::{
     PauseRemoteSchedule, RemoteNodeManager, ResumeRemoteSchedule, ResumeRemoteSession, TestPeer,
 };
 use querymt_agent_mesh::test_helpers::fixtures::{self, get_test_mesh, test_agent_config};
-use querymt_agent_runtime::agent::agent_config::AgentConfig;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use querymt_agent_runtime::agent::core::SessionRuntime;
 use querymt_agent_runtime::agent::session_actor::SessionActor;
 use querymt_agent_runtime::agent::session_registry::SessionRegistry;
@@ -113,7 +113,7 @@ async fn bootstrap_guarded_lan(dir: &TempDir) -> querymt_remote::MeshHandle {
 
 /// Spawn a `RemoteNodeManager` actor with mesh enabled and return its `ActorRef`.
 async fn spawn_test_node_manager_with_mesh()
--> (ActorRef<RemoteNodeManager>, Arc<AgentConfig>, TempDir) {
+-> (ActorRef<RemoteNodeManager>, Arc<KernelContext>, TempDir) {
     let mesh = get_test_mesh().await;
     let (config, td) = test_agent_config().await;
     let mut registry = SessionRegistry::new(config.clone());

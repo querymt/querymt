@@ -878,7 +878,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
             )
             .await
             .map_err(SessionOperationError::into_acp_error)?;
-        Ok(Self::remote_config_options(&state))
+        Ok(self.remote_config_options(&state))
     }
 
     fn load_bookmarked_remote_session<'a>(

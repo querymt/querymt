@@ -13,7 +13,7 @@ use crate::acp::protocol::{
     McpServer, McpServerHttp, McpServerStdio, NewSessionRequest, PromptRequest,
     ResumeSessionRequest, ResumeSessionResponse, TextContent,
 };
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::core::SessionRuntime;
 use crate::config::McpServerConfig;
@@ -373,7 +373,7 @@ impl HttpFixture {
 
 pub struct Rig {
     pub handle: Arc<AgentRuntime>,
-    pub config: Arc<AgentConfig>,
+    pub config: Arc<KernelContext>,
     provider: Provider,
     dir: tempfile::TempDir,
     _plugins: tempfile::TempDir,
@@ -389,7 +389,7 @@ impl Rig {
     /// configuration (a composition with extensions).
     pub async fn new_with_handle(
         agent_servers: &[McpServer],
-        make: impl FnOnce(Arc<AgentConfig>) -> AgentRuntime,
+        make: impl FnOnce(Arc<KernelContext>) -> AgentRuntime,
     ) -> Self {
         Self::build_with(agent_servers, |builder| builder, make).await
     }
@@ -405,7 +405,7 @@ impl Rig {
     async fn build_with(
         agent_servers: &[McpServer],
         customize: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
-        make: impl FnOnce(Arc<AgentConfig>) -> AgentRuntime,
+        make: impl FnOnce(Arc<KernelContext>) -> AgentRuntime,
     ) -> Self {
         let provider = Provider::default();
         let plugins = tempfile::tempdir().unwrap();

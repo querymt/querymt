@@ -1,11 +1,11 @@
-//! Builder for `AgentConfig`.
+//! Builder for `KernelContext`.
 //!
 //! `AgentConfigBuilder` is the direct replacement for the `QueryMTAgent` +
-//! `AgentBuilderExt` pattern. It constructs an `AgentConfig` without going
+//! `AgentBuilderExt` pattern. It constructs an `KernelContext` without going
 //! through the old fat-struct intermediate.
 
 use crate::acp::protocol::AuthMethod;
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, ClientState, SnapshotPolicy, ToolConfig, ToolPolicy};
 use crate::agent::session_mcp::{NoopSessionMcpAttachmentSource, SessionMcpAttachmentSource};
 use crate::config::{
@@ -30,11 +30,11 @@ use querymt_agent_services::event_sink::EventSink;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::Mutex;
 
-/// Builder that constructs an [`AgentConfig`] directly.
+/// Builder that constructs an [`KernelContext`] directly.
 ///
 /// Replaces the old `QueryMTAgent` + `AgentBuilderExt` pattern: instead of
 /// building a fat intermediate struct that then copies ~25 fields into
-/// `AgentConfig`, callers use this builder and call `build()` to get the
+/// `KernelContext`, callers use this builder and call `build()` to get the
 /// config directly.
 pub struct AgentConfigBuilder {
     storage: Arc<dyn StorageBackend>,
@@ -198,15 +198,15 @@ impl AgentConfigBuilder {
 
     /// Test seam: check prepared requests against `window` tokens instead of
     /// the model catalog's context window (see
-    /// `AgentConfig::context_window_override`).
+    /// `KernelContext::context_window_override`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_context_window_override(mut self, window: u32) -> Self {
         self.context_window_override = Some(window);
         self
     }
 
-    /// Build the final [`AgentConfig`].
-    pub fn build(self) -> AgentConfig {
+    /// Build the final [`KernelContext`].
+    pub fn build(self) -> KernelContext {
         let event_sink = Arc::new(EventSink::new(
             self.event_journal.clone(),
             self.event_fanout.clone(),
@@ -220,7 +220,7 @@ impl AgentConfigBuilder {
             self.repository_delivery_override
                 .apply(&registry.settings().delivery)
         });
-        let mut config = AgentConfig {
+        let mut config = KernelContext {
             provider: self.provider,
             storage: self.storage,
             event_sink,
@@ -380,7 +380,7 @@ impl AgentConfigBuilder {
 
     /// Sets the client state.
     pub fn with_client_state(self, _state: ClientState) -> Self {
-        // ClientState lives on AgentHandle (connection level), not AgentConfig.
+        // ClientState lives on AgentHandle (connection level), not KernelContext.
         // Accept the call for API compatibility but do nothing here.
         self
     }
@@ -775,7 +775,7 @@ mod tests {
         use crate::tools::builtins::REPOSITORY_TOOL_NAMES;
 
         let names_of =
-            |config: &crate::agent::agent_config::AgentConfig| config.tool_registry.names();
+            |config: &crate::agent::agent_config::KernelContext| config.tool_registry.names();
 
         let (builder, _td) = make_builder().await;
         let default_names = names_of(&builder.build());
@@ -949,7 +949,7 @@ mod tests {
         assert_eq!(config.permissions, perms);
     }
 
-    // ── build() produces valid AgentConfig ──────────────────────────────────
+    // ── build() produces valid KernelContext ──────────────────────────────────
 
     #[tokio::test]
     async fn build_produces_valid_config_with_defaults() {

@@ -66,7 +66,7 @@ pub fn handler_cause(error: StageError) -> anyhow::Error {
 }
 
 /// The table of handlers that the code of a turn raises through. Every
-/// [`AgentConfig`](crate::agent::agent_config::AgentConfig) has one, so the
+/// [`KernelContext`](crate::agent::agent_config::KernelContext) has one, so the
 /// turn loop, which holds the config and no runtime handle, reaches the same
 /// handlers as `AgentRuntime::raise`. A clone of a config starts with the
 /// table of the original; installing extensions on a runtime replaces the
@@ -89,7 +89,7 @@ impl StageSlot {
     }
 }
 
-impl crate::agent::agent_config::AgentConfig {
+impl crate::agent::agent_config::KernelContext {
     /// Raises stage `S` through the handlers of this config: what the code
     /// of a turn calls where it used to call the hook engine.
     ///
@@ -146,7 +146,7 @@ impl<'a> StageCx<'a> {
     }
 
     /// A context over the handlers of `config`, for the code of a turn.
-    pub(crate) fn of_config(config: &crate::agent::agent_config::AgentConfig) -> Self {
+    pub(crate) fn of_config(config: &crate::agent::agent_config::KernelContext) -> Self {
         Self {
             table: config.stages.load(),
             session: None,

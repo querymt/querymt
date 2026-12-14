@@ -2,7 +2,7 @@
 //!
 //! Three composable tiers:
 //! - [`TestStorage`] — raw storage only (fastest, no agent)
-//! - [`TestAgent`] — storage + AgentConfig + AgentHandle
+//! - [`TestAgent`] — storage + KernelContext + AgentHandle
 
 use crate::agent::AgentRuntime as AgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
@@ -15,12 +15,12 @@ pub use querymt_agent_sqlite::test_support::TestStorage;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-// ── Tier 2 ── storage + AgentConfig + AgentHandle ────────────────────────────
+// ── Tier 2 ── storage + KernelContext + AgentHandle ────────────────────────────
 
-/// Storage + AgentConfig + AgentHandle for integration tests.
+/// Storage + KernelContext + AgentHandle for integration tests.
 pub struct TestAgent {
     pub storage: Arc<SqliteStorage>,
-    pub config: Arc<crate::agent::agent_config::AgentConfig>,
+    pub config: Arc<crate::agent::agent_config::KernelContext>,
     pub handle: Arc<AgentHandle>,
     pub _tempdir: TempDir,
     /// Whether runs get the inert model instead of resolving one; set by
@@ -239,7 +239,7 @@ impl TestAgent {
 /// the resolution error. Tests that need no provider use
 /// [`inert_turn_parts`].
 pub async fn turn_parts(
-    config: &crate::agent::agent_config::AgentConfig,
+    config: &crate::agent::agent_config::KernelContext,
     session_handle: crate::session::provider::SessionHandle,
     runtime: Arc<crate::agent::core::SessionRuntime>,
     state: crate::session::runtime::RuntimeContext,
@@ -256,7 +256,7 @@ pub async fn turn_parts(
 /// answers no request (mockall panics on an unexpected call), whatever the
 /// session's provider is.
 pub async fn inert_turn_parts(
-    config: &crate::agent::agent_config::AgentConfig,
+    config: &crate::agent::agent_config::KernelContext,
     session_handle: crate::session::provider::SessionHandle,
     runtime: Arc<crate::agent::core::SessionRuntime>,
     state: crate::session::runtime::RuntimeContext,
@@ -270,7 +270,7 @@ pub async fn inert_turn_parts(
 }
 
 async fn turn_parts_with(
-    config: &crate::agent::agent_config::AgentConfig,
+    config: &crate::agent::agent_config::KernelContext,
     session_handle: crate::session::provider::SessionHandle,
     runtime: Arc<crate::agent::core::SessionRuntime>,
     state: crate::session::runtime::RuntimeContext,
@@ -311,7 +311,7 @@ async fn turn_parts_with(
 impl TurnEnv {
     /// This env with its tool set built from `config`, for tests that run a
     /// step under a config other than the one the fixture was created with.
-    pub fn tools_from(mut self, config: &crate::agent::agent_config::AgentConfig) -> Self {
+    pub fn tools_from(mut self, config: &crate::agent::agent_config::KernelContext) -> Self {
         self.tool_set =
             Self::build_tool_set(config, &self.runtime, &self.session_id, &self.tool_config);
         self

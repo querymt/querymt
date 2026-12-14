@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::config::MiddlewareEntry;
 use crate::middleware::{
     ContextConfig, ContextMiddleware, MIDDLEWARE_REGISTRY, Middleware,
@@ -47,13 +47,14 @@ fn has_driver(drivers: &[Arc<dyn Middleware>], name: &str) -> bool {
 pub fn build_from_entries(
     entries: &[MiddlewareEntry],
     existing: &[Arc<dyn Middleware>],
-    config: &AgentConfig,
+    config: &KernelContext,
 ) -> Result<Vec<Arc<dyn Middleware>>> {
     let mut built = Vec::with_capacity(entries.len() + 3);
+    let cx = super::factory::FactoryCx::of(config);
 
     for entry in entries {
         let driver = MIDDLEWARE_REGISTRY
-            .create(&entry.middleware_type, &entry.config, config)
+            .create(&entry.middleware_type, &entry.config, &cx)
             .with_context(|| format!("middleware '{}'", entry.middleware_type))?;
         built.extend(driver);
     }
@@ -98,7 +99,7 @@ mod tests {
         }
     }
 
-    async fn config() -> (AgentConfig, tempfile::TempDir) {
+    async fn config() -> (KernelContext, tempfile::TempDir) {
         use crate::agent::agent_config_builder::AgentConfigBuilder;
         use crate::session::sqlite_storage::SqliteStorage;
         use crate::test_utils::helpers::empty_plugin_registry;

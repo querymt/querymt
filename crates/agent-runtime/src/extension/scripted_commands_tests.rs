@@ -4,10 +4,11 @@
 //! it in place of the skills extension. It holds no test (rule of 11.3).
 
 use super::{
-    CommandCatalog, Expansion, PromptExpansion, SessionToolsCx, SteerRejection, TurnPorts,
+    CommandCatalog, Expansion, ModelSelection, PromptExpansion, SessionToolsCx, SteerRejection,
+    TurnPorts,
 };
 use crate::acp::protocol::AvailableCommand;
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use querymt_agent_core::events::{SlashCommandEffect, SlashCommandRecord, SlashCommandSource};
 use std::sync::Arc;
 
@@ -40,12 +41,25 @@ impl ScriptedCommands {
 
     /// Makes `config`'s turns ask this provider for both ports, in place of
     /// what its table held for them (the session-tool providers stay).
-    pub fn install_on(self: &Arc<Self>, config: &AgentConfig) {
+    pub fn install_on(self: &Arc<Self>, config: &KernelContext) {
         let held = config.turn_ports.load();
         config.turn_ports.store(Arc::new(TurnPorts {
             session_tools: held.session_tools.clone(),
             prompt_expansion: Some(self.clone()),
             command_catalogs: vec![self.clone()],
+            model_selection: held.model_selection.clone(),
+        }));
+    }
+
+    /// Makes `config`'s turns ask `port` for model selections and keeps the
+    /// other providers (a fixture that has no runtime to install on).
+    pub(crate) fn install_model_selection(config: &KernelContext, port: Arc<dyn ModelSelection>) {
+        let held = config.turn_ports.load();
+        config.turn_ports.store(Arc::new(TurnPorts {
+            session_tools: held.session_tools.clone(),
+            prompt_expansion: held.prompt_expansion.clone(),
+            command_catalogs: held.command_catalogs.clone(),
+            model_selection: Some(port),
         }));
     }
 

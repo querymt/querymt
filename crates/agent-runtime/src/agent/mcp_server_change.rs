@@ -12,7 +12,7 @@
 //! so nothing else connects or commits servers of the session meanwhile.
 
 use crate::acp::protocol::{Error, McpServer};
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{ServerCommit, SessionRuntime, SkippedMcpServer};
 use crate::agent::mcp::get_mcp_server_name;
 use crate::agent::mcp_server_set::{McpConnection, client_names, effective_servers};
@@ -124,7 +124,7 @@ pub(crate) fn idle_only_error(session_id: &str) -> Error {
 /// session's clients: the ephemeral `AgentEventKind::ToolsChanged` (design D7,
 /// item 1), which reaches every client of the session as
 /// `querymt/session/toolsChanged`.
-fn announce_servers_changed(config: &AgentConfig, session_id: &str) {
+fn announce_servers_changed(config: &KernelContext, session_id: &str) {
     log::debug!("session={session_id}: MCP servers changed");
     config.emit_event(
         session_id,
@@ -147,7 +147,7 @@ fn announce_servers_changed(config: &AgentConfig, session_id: &str) {
 ///
 /// The caller holds the single-flight lock and the execution permit.
 pub(crate) async fn apply_server_change(
-    config: &Arc<AgentConfig>,
+    config: &Arc<KernelContext>,
     session_id: &str,
     runtime: &SessionRuntime,
     requested_client: Vec<McpServer>,

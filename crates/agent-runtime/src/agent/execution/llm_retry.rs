@@ -2,7 +2,7 @@
 //!
 //! This module handles retrying transient LLM failures with configurable backoff.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::utils::genai::RequestAttempts;
 use crate::agent::utils::u32_from_usize;
 use futures_util::{Stream, StreamExt};
@@ -24,7 +24,7 @@ use tracing::{Span, instrument};
     fields(session_id = %session_id, operation = %operation, attempt = tracing::field::Empty, retrying = tracing::field::Empty)
 )]
 pub(super) async fn call_with_retry<T, F, Fut>(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     operation: &'static str,
     cancel_token: &CancellationToken,
@@ -56,7 +56,7 @@ where
     fields(session_id = %session_id, operation = "chat", attempt = tracing::field::Empty, retrying = tracing::field::Empty)
 )]
 pub(crate) async fn call_chat_with_retry<T, F, Fut>(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     attempts: &RequestAttempts,
     cancel_token: &CancellationToken,
@@ -94,7 +94,7 @@ where
     fields(session_id = %session_id, operation = "chat", attempt = tracing::field::Empty, retrying = tracing::field::Empty)
 )]
 pub(crate) async fn call_chat_with_retry_if<T, F, Fut>(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     attempts: &RequestAttempts,
     cancel_token: &CancellationToken,
@@ -119,7 +119,7 @@ where
 }
 
 async fn call_with_retry_mode<T, F, Fut>(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     cancel_token: &CancellationToken,
     attempts: Option<&RequestAttempts>,
@@ -198,7 +198,7 @@ fn is_transport_failure(error: &LLMError) -> bool {
 /// Provider hints are diagnostic input, not authority over the local policy:
 /// every delay is capped by `rate_limit.max_wait_secs`.
 pub(super) fn retry_delay_secs(
-    config: &AgentConfig,
+    config: &KernelContext,
     error: &LLMError,
     retry_ordinal: usize,
 ) -> u64 {
@@ -231,7 +231,7 @@ pub(super) fn retry_delay_secs(
 
 /// Log and emit a generic LLM retry event before waiting.
 async fn emit_retry_wait(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     error: &LLMError,
     attempt: usize,
@@ -273,7 +273,7 @@ async fn emit_retry_wait(
 }
 
 async fn emit_retry_resume(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     next_attempt: usize,
     rate_limited: bool,
@@ -302,7 +302,7 @@ pub(super) struct RetryWait {
 
 /// Emit the shared retry events around a cancellation-aware delay.
 pub(super) async fn wait_for_retry(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     error: &LLMError,
     retry: RetryWait,
@@ -458,7 +458,7 @@ pub(super) enum StreamFailureAction {
 }
 
 pub(super) async fn handle_stream_failure(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     error: LLMError,
     budget: &mut StreamRetryBudget,
@@ -496,7 +496,7 @@ pub(super) async fn handle_stream_failure(
 }
 
 pub(super) async fn wait_for_stream_retry(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     error: &LLMError,
     retry: StreamRetryDecision,
@@ -552,7 +552,7 @@ pub(super) async fn wait_for_stream_retry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::agent_config::AgentConfig;
+    use crate::agent::agent_config::KernelContext;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::agent::core::ToolPolicy;
     use crate::config::RuntimeExecutionPolicy;
@@ -571,7 +571,7 @@ mod tests {
 
     // ── Fixture ──────────────────────────────────────────────────────────────
 
-    async fn make_config() -> (Arc<AgentConfig>, tempfile::TempDir) {
+    async fn make_config() -> (Arc<KernelContext>, tempfile::TempDir) {
         let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
         let shared = SharedLlmProvider {
             inner: provider.clone(),
@@ -771,7 +771,7 @@ mod tests {
     // ── retry wait by error class ────────────────────────────────────────────
 
     /// Config with the spec's waits (transport 10 s, provider 60 s), no jitter.
-    async fn class_wait_config() -> (Arc<AgentConfig>, tempfile::TempDir) {
+    async fn class_wait_config() -> (Arc<KernelContext>, tempfile::TempDir) {
         let (mut config, temp) = make_config().await;
         let policy = &mut Arc::get_mut(&mut config)
             .expect("config is uniquely owned")

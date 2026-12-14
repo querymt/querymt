@@ -7,7 +7,7 @@
 //! any selector error yields no contribution and never an error for the turn or
 //! the tool call.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::knowledge::repository::adapters::{
     IndexCall, PromptInput, orientation_contributions, post_index_contributions,
@@ -51,7 +51,7 @@ const GET_TOOL: &str = "repo_knowledge_get";
 /// Whether cards may name `repo_knowledge_get`: the tool is registered for
 /// this agent and allowed by the session's tool policy. Otherwise cards keep
 /// navigable relative citations without suggesting an unavailable call.
-fn fetch_available(config: &AgentConfig, tool_config: &crate::agent::core::ToolConfig) -> bool {
+fn fetch_available(config: &KernelContext, tool_config: &crate::agent::core::ToolConfig) -> bool {
     config.tool_registry.find(GET_TOOL).is_some()
         && tool_config.allows(crate::config::ToolRef::builtin(GET_TOOL))
 }
@@ -61,7 +61,7 @@ fn fetch_available(config: &AgentConfig, tool_config: &crate::agent::core::ToolC
 /// registered and allowed by the tool policy. Explicit allowlists stay
 /// authoritative; this never grants a tool.
 #[doc(hidden)]
-pub fn policy_applies(config: &AgentConfig) -> bool {
+pub fn policy_applies(config: &KernelContext) -> bool {
     config.repository_knowledge().is_some()
         && crate::knowledge::repository::policy::should_attach(|name| {
             config.tool_registry.find(name).is_some()
@@ -77,7 +77,7 @@ pub fn policy_applies(config: &AgentConfig) -> bool {
 /// feature is enabled but the retrieval tools are excluded, no instruction is
 /// added and the mismatch is reported to the host log. Failures are logged and
 /// leave the session as it was.
-pub(crate) async fn attach_policy(config: &AgentConfig, session_id: &str) {
+pub(crate) async fn attach_policy(config: &KernelContext, session_id: &str) {
     let Some(_) = config.repository_knowledge() else {
         return;
     };
@@ -135,13 +135,13 @@ fn append_policy_once(system: &mut Vec<querymt::params::SystemPrompt>) -> bool {
 /// compaction) count as represented, and the compaction epoch is the number of
 /// compactions so far. Nothing here depends on a diagnostics cache, so losing
 /// one never causes reinjection. A history failure leaves the state as it was.
-pub(crate) async fn restore_state(config: &AgentConfig, env: &TurnEnv, turn: &mut Turn) {
+pub(crate) async fn restore_state(config: &KernelContext, env: &TurnEnv, turn: &mut Turn) {
     restore_state_of(config, &env.session_id, turn).await;
 }
 
 /// [`restore_state`] for a caller that has the session's id and no
 /// [`TurnEnv`] yet.
-async fn restore_state_of(config: &AgentConfig, session_id: &str, turn: &mut Turn) {
+async fn restore_state_of(config: &KernelContext, session_id: &str, turn: &mut Turn) {
     use querymt_agent_core::model::MessagePart;
     let Some(delivery) = config.repository_delivery() else {
         return;
@@ -195,7 +195,7 @@ async fn restore_state_of(config: &AgentConfig, session_id: &str, turn: &mut Tur
 /// order. Contributions that do not fit are dropped whole (and so never count
 /// as delivered); foreign hook context passes through untouched.
 pub(crate) fn allocate(
-    config: &AgentConfig,
+    config: &KernelContext,
     turn: &mut Turn,
     contributions: Vec<HookContextContribution>,
 ) -> Vec<HookContextContribution> {
@@ -217,7 +217,7 @@ pub(crate) fn allocate(
 
 /// Time one selection pass for a stage in the registry's local diagnostics.
 fn record_selection(
-    config: &AgentConfig,
+    config: &KernelContext,
     stage: crate::knowledge::repository::DeliveryStage,
     started: Instant,
 ) {
@@ -253,7 +253,7 @@ fn orientation_deadline(
 /// is resolved and its [`TurnEnv`] exists: it takes the three things it reads
 /// of the run (the session, its working directory and its tool policy).
 pub async fn orientation_contexts(
-    config: &AgentConfig,
+    config: &KernelContext,
     session_id: &str,
     cwd: Option<&std::path::Path>,
     tool_config: &crate::agent::core::ToolConfig,
@@ -359,7 +359,7 @@ impl OwnedCall {
 /// Knowledge-for-path context for a successful built-in `index` call, when the
 /// host enabled that stage.
 pub(crate) async fn index_contexts(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     call: &FinishedCall<'_>,
     existing: &[HookContextContribution],
@@ -425,7 +425,7 @@ const RECENT_PATHS: usize = 3;
 /// (never from their old text). `before` is the pre-compaction effective
 /// history, used only to find the active task and recently indexed paths.
 pub(crate) async fn post_compaction_contexts(
-    config: &AgentConfig,
+    config: &KernelContext,
     env: &TurnEnv,
     turn: &mut Turn,
     before: &[querymt_agent_core::model::AgentMessage],
@@ -674,7 +674,7 @@ mod tests {
     }
 
     async fn session_system(
-        config: &AgentConfig,
+        config: &KernelContext,
         session_id: &str,
     ) -> Vec<querymt::params::SystemPrompt> {
         let stored = config
@@ -698,7 +698,10 @@ mod tests {
             .unwrap_or_default()
     }
 
-    async fn config_with(tools_excluded: bool, enabled: bool) -> (AgentConfig, tempfile::TempDir) {
+    async fn config_with(
+        tools_excluded: bool,
+        enabled: bool,
+    ) -> (KernelContext, tempfile::TempDir) {
         use crate::agent::agent_config_builder::AgentConfigBuilder;
         use crate::config::RepositoryKnowledgeSettings;
         let (plugins, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
@@ -840,7 +843,7 @@ mod tests {
         registry: &std::sync::Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>,
         marker: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
         allow: &[&str],
-    ) -> (AgentConfig, tempfile::TempDir) {
+    ) -> (KernelContext, tempfile::TempDir) {
         use crate::agent::agent_config_builder::AgentConfigBuilder;
         let (plugins, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
         let storage = std::sync::Arc::new(
@@ -878,7 +881,7 @@ mod tests {
         (registry, tmp)
     }
 
-    async fn new_session_id(config: &AgentConfig) -> String {
+    async fn new_session_id(config: &KernelContext) -> String {
         config
             .provider
             .create_session(None, None, &config.execution_config_snapshot())
@@ -947,7 +950,7 @@ mod tests {
     const MISMATCH: &str = "repo_knowledge_query/get are not usable";
 
     /// The warnings logged while `config` attaches the policy to a new session.
-    async fn warnings_of_root_session(config: &AgentConfig) -> String {
+    async fn warnings_of_root_session(config: &KernelContext) -> String {
         let captured = Captured::default();
         let writer = captured.clone();
         let subscriber = tracing_subscriber::fmt()

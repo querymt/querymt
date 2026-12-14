@@ -347,7 +347,9 @@ async fn worktree_fixture_inner(
 
 /// Like [`worktree_fixture`] with a service, after `tweak` edited the built
 /// agent configuration (its execution policy, its middleware).
-async fn worktree_fixture_with_config(tweak: impl FnOnce(&mut AgentConfig)) -> WorktreeExtFixture {
+async fn worktree_fixture_with_config(
+    tweak: impl FnOnce(&mut KernelContext),
+) -> WorktreeExtFixture {
     worktree_fixture_tweaked(true, crate::worktree::BaselineMode::Commit, false, tweak).await
 }
 
@@ -355,7 +357,7 @@ async fn worktree_fixture_tweaked(
     configure_service: bool,
     default_baseline: crate::worktree::BaselineMode,
     reject_announcements: bool,
-    tweak: impl FnOnce(&mut AgentConfig),
+    tweak: impl FnOnce(&mut KernelContext),
 ) -> WorktreeExtFixture {
     worktree_fixture_built(
         configure_service,
@@ -374,7 +376,7 @@ async fn worktree_fixture_built(
     default_baseline: crate::worktree::BaselineMode,
     reject_announcements: bool,
     factory_override: Option<Arc<dyn querymt::plugin::LLMProviderFactory>>,
-    tweak: impl FnOnce(&mut AgentConfig),
+    tweak: impl FnOnce(&mut KernelContext),
 ) -> WorktreeExtFixture {
     worktree_fixture_composed(
         configure_service,
@@ -411,7 +413,7 @@ async fn worktree_fixture_composed(
     reject_announcements: bool,
     factory_override: Option<Arc<dyn querymt::plugin::LLMProviderFactory>>,
     first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
-    tweak: impl FnOnce(&mut AgentConfig),
+    tweak: impl FnOnce(&mut KernelContext),
 ) -> WorktreeExtFixture {
     let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
     let llm = provider.clone();

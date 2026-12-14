@@ -3,7 +3,7 @@
 //! This module implements the AI compaction layer of the 3-layer compaction system,
 //! which generates summaries when context threshold is reached.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::llm_retry::call_chat_with_retry_if;
 use crate::agent::session_actor::TurnAuthority;
 use crate::agent::utils::genai;
@@ -159,7 +159,7 @@ pub struct CompactionDispatch<'a> {
     pub provider: Arc<dyn querymt::chat::ChatProvider>,
     /// Provider errors are retried by `[agent.execution.rate_limit]`, rejected
     /// summaries by `[agent.execution.compaction.retry]`.
-    pub config: &'a AgentConfig,
+    pub config: &'a KernelContext,
     /// Stops the request in flight (including a stream that has started) and
     /// the waits between retries.
     pub cancel: &'a CancellationToken,
@@ -1627,14 +1627,14 @@ mod tests {
     /// An agent configuration for the compaction under test. The summary
     /// budget is `max_retries`, no wait is longer than zero seconds and
     /// there is no jitter, so a test that does not assert a wait does not
-    /// wait. Dereferences to the [`AgentConfig`].
+    /// wait. Dereferences to the [`KernelContext`].
     struct TestConfig {
-        config: crate::agent::agent_config::AgentConfig,
+        config: crate::agent::agent_config::KernelContext,
         _dir: tempfile::TempDir,
     }
 
     impl std::ops::Deref for TestConfig {
-        type Target = crate::agent::agent_config::AgentConfig;
+        type Target = crate::agent::agent_config::KernelContext;
 
         fn deref(&self) -> &Self::Target {
             &self.config
@@ -1642,7 +1642,7 @@ mod tests {
     }
 
     async fn config_with(
-        edit: impl FnOnce(&mut crate::agent::agent_config::AgentConfig),
+        edit: impl FnOnce(&mut crate::agent::agent_config::KernelContext),
     ) -> TestConfig {
         let (registry, dir) =
             crate::test_utils::helpers::empty_plugin_registry().expect("plugin registry");
@@ -3491,7 +3491,7 @@ mod tests {
     /// `process`.
     mod retry_rules_tests {
         use super::*;
-        use crate::agent::agent_config::AgentConfig;
+        use crate::agent::agent_config::KernelContext;
         use querymt::error::{ProviderErrorKind, ProviderFailure, TransportErrorKind};
         use tokio_util::sync::CancellationToken;
 
@@ -3500,7 +3500,7 @@ mod tests {
         /// time and are measured on `ScriptedProvider::sent`.
         async fn compact(
             provider: &Arc<ScriptedProvider>,
-            config: &AgentConfig,
+            config: &KernelContext,
             cancel: &CancellationToken,
         ) -> Result<CompactionResult> {
             let ledger = test_ledger().await;
@@ -3512,7 +3512,7 @@ mod tests {
         /// has already paused.
         async fn compact_with(
             provider: &Arc<ScriptedProvider>,
-            config: &AgentConfig,
+            config: &KernelContext,
             cancel: &CancellationToken,
             ledger: &DispatchLedger,
         ) -> Result<CompactionResult> {
@@ -3800,7 +3800,7 @@ mod tests {
         /// first wait is far longer, and return what the compaction did.
         async fn compact_cancelled_after_one_second(
             provider: &Arc<ScriptedProvider>,
-            config: &AgentConfig,
+            config: &KernelContext,
         ) -> Result<CompactionResult> {
             let ledger = test_ledger().await;
             tokio::time::pause();

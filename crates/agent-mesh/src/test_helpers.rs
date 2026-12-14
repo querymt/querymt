@@ -110,7 +110,7 @@ pub mod fixtures {
     use querymt::embedding::EmbeddingProvider;
     use querymt::error::LLMError;
     use querymt::plugin::host::PluginRegistry;
-    use querymt_agent_runtime::agent::agent_config::AgentConfig;
+    use querymt_agent_runtime::agent::agent_config::KernelContext;
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     use querymt_agent_runtime::agent::session_registry::SessionRegistry;
     use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
@@ -166,11 +166,11 @@ pub mod fixtures {
         })
     }
 
-    /// Build a minimal `AgentConfig` suitable for unit tests that don't need LLM calls.
+    /// Build a minimal `KernelContext` suitable for unit tests that don't need LLM calls.
     ///
-    /// Returns `(Arc<AgentConfig>, TempDir)` — the `TempDir` must be kept alive for
+    /// Returns `(Arc<KernelContext>, TempDir)` — the `TempDir` must be kept alive for
     /// the duration of the test.
-    pub async fn test_agent_config() -> (Arc<AgentConfig>, TempDir) {
+    pub async fn test_agent_config() -> (Arc<KernelContext>, TempDir) {
         use querymt_agent_runtime::test_utils::{
             MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
         };
@@ -611,19 +611,19 @@ pub mod fixtures {
         gateway
     }
 
-    // ── Minimal AgentConfig ───────────────────────────────────────────────────
+    // ── Minimal KernelContext ───────────────────────────────────────────────────
 
-    /// Fixture for a minimal `AgentConfig` backed by an in-memory SQLite store.
+    /// Fixture for a minimal `KernelContext` backed by an in-memory SQLite store.
     ///
     /// Suitable for any test that does not need real LLM calls.
     ///
     /// ```rust,ignore
     /// let f = AgentConfigFixture::new().await;
-    /// // f.config   — Arc<AgentConfig>
+    /// // f.config   — Arc<KernelContext>
     /// // f._tempdir — kept alive for the duration of the test
     /// ```
     pub struct AgentConfigFixture {
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         /// The SQLite store behind `config`, for tests that write rows directly.
         pub storage: Arc<SqliteStorage>,
         /// Keep the `TempDir` alive for the duration of the test.
@@ -758,11 +758,11 @@ pub mod fixtures {
     /// ```rust,ignore
     /// let f = ProviderHostFixture::new().await;
     /// // f.actor_ref  — ActorRef<ProviderHostActor>
-    /// // f.config     — Arc<AgentConfig>
+    /// // f.config     — Arc<KernelContext>
     /// ```
     pub struct ProviderHostFixture {
         pub actor_ref: ActorRef<ProviderHostActor>,
-        pub _config: Arc<AgentConfig>,
+        pub _config: Arc<KernelContext>,
         pub _tempdir: TempDir,
     }
 
@@ -821,12 +821,12 @@ pub mod fixtures {
     /// ```rust,ignore
     /// let f = NodeManagerFixture::new().await;
     /// // f.actor_ref  — ActorRef<RemoteNodeManager>
-    /// // f.config     — Arc<AgentConfig>
+    /// // f.config     — Arc<KernelContext>
     /// ```
     pub struct NodeManagerFixture {
         pub actor_ref: ActorRef<RemoteNodeManager>,
         pub registry: Arc<Mutex<SessionRegistry>>,
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         pub _tempdir: TempDir,
     }
 
@@ -894,7 +894,7 @@ pub mod fixtures {
     /// ```
     pub struct MeshNodeManagerFixture {
         pub actor_ref: ActorRef<RemoteNodeManager>,
-        pub config: Arc<AgentConfig>,
+        pub config: Arc<KernelContext>,
         pub dht_name: String,
         pub _mesh: &'static MeshHandle,
         pub _tempdir: TempDir,

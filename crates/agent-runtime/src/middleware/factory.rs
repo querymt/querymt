@@ -15,7 +15,7 @@
 //!
 //! The registry will look up the "dedup_check" factory and pass the config to it.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::middleware::Middleware;
 use anyhow::Result;
 use once_cell::sync::Lazy;
@@ -29,12 +29,12 @@ use std::sync::Arc;
 /// `AgentBuilder::middleware` takes one, so that no handle has to exist
 /// before the runtime is built.
 pub struct FactoryCx<'a> {
-    config: &'a AgentConfig,
+    config: &'a KernelContext,
 }
 
 impl<'a> FactoryCx<'a> {
     /// The context of the configuration built so far.
-    pub fn of(config: &'a AgentConfig) -> Self {
+    pub fn of(config: &'a KernelContext) -> Self {
         Self { config }
     }
 
@@ -82,18 +82,14 @@ pub trait MiddlewareFactory: Send + Sync {
     /// Create middleware instance from raw JSON config
     ///
     /// The config value contains all fields from the TOML section except "type".
-    /// `agent_config` provides shared agent configuration and infrastructure.
+    /// `cx` provides the event sink, the tool registry and the execution policy.
     ///
     /// # Errors
     ///
     /// Returns an error when the config is invalid. `Ok(None)` means the
     /// middleware is turned off by its own config (e.g. `enabled = false`) and
     /// must be skipped without error.
-    fn create(
-        &self,
-        config: &Value,
-        agent_config: &AgentConfig,
-    ) -> Result<Option<Arc<dyn Middleware>>>;
+    fn create(&self, config: &Value, cx: &FactoryCx<'_>) -> Result<Option<Arc<dyn Middleware>>>;
 }
 
 /// Global middleware registry (lazy singleton)
@@ -150,13 +146,13 @@ impl MiddlewareRegistry {
         &self,
         type_name: &str,
         config: &Value,
-        agent_config: &AgentConfig,
+        cx: &FactoryCx<'_>,
     ) -> Result<Option<Arc<dyn Middleware>>> {
         let factory = self
             .factories
             .get(type_name)
             .ok_or_else(|| anyhow::anyhow!("unknown middleware type: {type_name}"))?;
-        factory.create(config, agent_config)
+        factory.create(config, cx)
     }
 
     /// List all registered middleware type names

@@ -32,7 +32,7 @@ pub struct Schedules {
     /// no scheduler is started.
     pub(crate) repository:
         Option<Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>>,
-    pub(crate) config: Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+    pub(crate) config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
     pub(crate) registry:
         Arc<Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>>,
     /// Whether a mesh is active, for a peer's schedule that is due; `None`
@@ -52,7 +52,7 @@ impl Schedules {
     /// scheduler it starts runs the sessions of `registry`.
     pub(crate) fn new(
         repository: Option<Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>>,
-        config: Arc<querymt_agent_runtime::agent::agent_config::AgentConfig>,
+        config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
         registry: Arc<Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>>,
         endpoints: Option<Arc<dyn querymt_agent_runtime::extension::EndpointResolver>>,
     ) -> Self {

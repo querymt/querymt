@@ -4,7 +4,7 @@
 //! tool this context over the turn, runs [`Tool::after_call`] and stores what
 //! the tool rewrote. It matches no tool name.
 
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::AgentMode;
 use crate::agent::execution::turn::TurnEnv;
 use crate::extension::StageCx;
@@ -20,7 +20,7 @@ use std::path::Path;
 
 /// The turn, as a tool sees it after one of its calls finished.
 pub(super) struct TurnAfterCall<'a> {
-    config: &'a AgentConfig,
+    config: &'a KernelContext,
     env: &'a TurnEnv,
     state: &'a mut RuntimeContext,
     result: &'a mut ToolResult,
@@ -35,7 +35,7 @@ pub(super) struct TurnAfterCall<'a> {
 
 impl<'a> TurnAfterCall<'a> {
     pub(super) fn new(
-        config: &'a AgentConfig,
+        config: &'a KernelContext,
         env: &'a TurnEnv,
         state: &'a mut RuntimeContext,
         result: &'a mut ToolResult,

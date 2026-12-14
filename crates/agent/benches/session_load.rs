@@ -5,7 +5,7 @@ use querymt_agent::acp::protocol::{LoadSessionRequest, SessionId};
 use querymt_agent::acp::{
     load_session_with_replay, shared::replay_agent_events_to_session_notifications,
 };
-use querymt_agent::agent::{AgentConfig, AgentConfigBuilder, AgentRuntime};
+use querymt_agent::agent::{AgentConfigBuilder, AgentRuntime, KernelContext};
 use querymt_agent::events::{AgentEventKind, EventOrigin, ExecutionMetrics};
 use querymt_agent::session::domain::{
     Artifact, IntentSnapshot, ProgressEntry, ProgressKind, Task, TaskKind, TaskStatus,
@@ -56,7 +56,7 @@ struct Scenario {
     spec: SyntheticSessionSpec,
     store: Arc<SqliteStorage>,
     view_store: Arc<dyn ViewStore>,
-    config: Arc<AgentConfig>,
+    config: Arc<KernelContext>,
     snapshot_handle: Arc<AgentRuntime>,
     session_id: String,
     payload_bytes: usize,
@@ -97,7 +97,7 @@ async fn append_event(store: &SqliteStorage, session_id: &str, kind: AgentEventK
     payload_bytes
 }
 
-fn make_agent_config(tmp_dir: &TempDir, store: Arc<SqliteStorage>) -> Arc<AgentConfig> {
+fn make_agent_config(tmp_dir: &TempDir, store: Arc<SqliteStorage>) -> Arc<KernelContext> {
     let providers_path = tmp_dir.path().join("providers.toml");
     std::fs::write(&providers_path, "providers = []\n")
         .expect("write synthetic benchmark provider config");
