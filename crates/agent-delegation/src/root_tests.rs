@@ -1,6 +1,7 @@
 //! `build_root`: when a runtime's root may delegate.
 
 use super::root_fixtures::*;
+use super::root_middleware_tests::real_middleware;
 use crate::DelegationHandle as _;
 use crate::RosterHandle as _;
 use querymt_agent_runtime::agent::AgentRuntime;

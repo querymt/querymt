@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// The middleware package's member installer over its real table (the
 /// dev-dependency of DEV-160).
 fn real_member_installer() -> querymt_agent_runtime::extension::ExtensionFactory {
-    crate::root_fixtures::real_middleware().member_installer
+    crate::root_middleware_tests::real_middleware().member_installer
 }
 
 fn plan(id: &str, tools: Option<Vec<&str>>) -> DotagentsSubAgentPlan {

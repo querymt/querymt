@@ -19,7 +19,9 @@ use std::sync::Arc;
 /// factory of the extension that installs the table's drivers into members
 /// (`querymt_agent_middleware::member_factory(table)`). Delegation does not
 /// depend on the package, so the callers pass both: `crates/agent` from its
-/// dependency, delegation's own tests from [`real_middleware`].
+/// dependency, delegation's own tests from `real_middleware`
+/// (`root_middleware_tests.rs`, a test file: the only place that names the
+/// package).
 pub struct MiddlewareParts {
     /// The table the root's drivers are assembled from.
     pub table: Arc<querymt_agent_runtime::middleware::MiddlewareRegistry>,
@@ -27,16 +29,8 @@ pub struct MiddlewareParts {
     pub member_installer: querymt_agent_runtime::extension::ExtensionFactory,
 }
 
-/// The real table and member installer, for delegation's own tests (the
-/// dev-dependency on `querymt-agent-middleware`, DEV-160).
 #[cfg(test)]
-pub(crate) fn real_middleware() -> MiddlewareParts {
-    let table = Arc::new(querymt_agent_middleware::middleware_table());
-    MiddlewareParts {
-        member_installer: querymt_agent_middleware::member_factory(table.clone()),
-        table,
-    }
-}
+use crate::root_middleware_tests::real_middleware;
 
 /// A root with one member `helper`, whose `tools` selection is `tools`.
 #[cfg(test)]
@@ -156,6 +150,7 @@ pub(crate) async fn root_over_knowledge(
 }
 
 /// [`root_over`] with the root's template `vars` and repository `knowledge`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn root_over_parts(
     mock: MockLlmProvider,
     tools: &[&str],

@@ -19,6 +19,17 @@ use querymt_agent_runtime::test_utils::{
 };
 use std::sync::Arc;
 
+/// The real table and member installer for delegation's own tests that build
+/// roots and members through the fixtures (the dev-dependency on
+/// `querymt-agent-middleware`, DEV-160).
+pub(crate) fn real_middleware() -> crate::root_fixtures::MiddlewareParts {
+    let table = Arc::new(middleware_table());
+    crate::root_fixtures::MiddlewareParts {
+        member_installer: member_factory(table.clone()),
+        table,
+    }
+}
+
 fn entry(kind: &str) -> MiddlewareEntry {
     MiddlewareEntry {
         middleware_type: kind.into(),
