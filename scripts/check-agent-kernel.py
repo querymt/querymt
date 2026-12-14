@@ -710,9 +710,13 @@ def scan_lines(lines, patterns, types, fns, crate_ident):
                 yield number, f"the public function `{hit.group(0).lstrip('.: ')}`", line
 
 
+LITERAL = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""")
+
+
 def strip_cfg_test_items(lines):
     """The lines without the items a `#[cfg(test)]` attribute of their own gates (the
-    line numbers are kept): a test-only edge's package may name the other package there."""
+    line numbers are kept): a test-only edge's package may name the other package there.
+    Braces inside one-line string and char literals do not count."""
     out, i = [], 0
     while i < len(lines):
         if not CFG_TEST.match(lines[i]):
@@ -721,10 +725,11 @@ def strip_cfg_test_items(lines):
             continue
         depth, j, opened = 0, i + 1, False
         while j < len(lines):
-            depth += lines[j].count("{") - lines[j].count("}")
-            opened = opened or "{" in lines[j]
+            code = LITERAL.sub('""', lines[j])
+            depth += code.count("{") - code.count("}")
+            opened = opened or "{" in code
             j += 1
-            if (opened and depth <= 0) or (not opened and lines[j - 1].rstrip().endswith(";")):
+            if (opened and depth <= 0) or (not opened and code.rstrip().endswith(";")):
                 break
         out.extend([""] * (j - i))
         i = j
@@ -732,9 +737,11 @@ def strip_cfg_test_items(lines):
 
 
 def production_code_lines(rel: str, path: Path):
-    """The comment-free production lines of a file, without `#[cfg(test)]` items."""
-    lines = production_lines(rel, path.read_text(encoding="utf-8"))
-    return strip_cfg_test_items(strip_comments_outside_strings(lines))
+    """The comment-free lines of a file without its `#[cfg(test)]` items (test modules
+    included), so production code after a test module is still read; a test file has none."""
+    if TEST_FILE.search(rel):
+        return []
+    return strip_cfg_test_items(code_lines(path))
 
 
 def reference_scan(root: Path, allowance):
