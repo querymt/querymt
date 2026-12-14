@@ -183,7 +183,7 @@ jobs:
           done
 
           cat > notes.md <<EOF
-          **This is a pre-release build from the \`main\` branch.**
+          **This is a pre-release build from the \`dev\` branch.**
 
           It is not intended for production use.
 

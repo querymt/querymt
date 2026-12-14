@@ -2,7 +2,7 @@ name: Test querymt
 
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/querymt/**'
       - 'crates/provider-common/**'

@@ -3,13 +3,18 @@ name: Deploy Versioned Documentation
 on:
   push:
     branches:
-      - main
+      - dev
     tags:
       - 'v*'
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# mike pushes to gh-pages; two runs at once conflict.
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -36,11 +41,12 @@ jobs:
           git config user.name "GitHub Actions Bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Deploy documentation for main branch
-        if: github.ref == 'refs/heads/main'
+      # The `latest` docs follow dev. They are not the site default: only a
+      # tagged release becomes the default (`stable`).
+      - name: Deploy documentation for dev branch
+        if: github.ref == 'refs/heads/dev'
         run: |
           mike deploy --push --update-aliases latest
-          mike set-default --push -T pages-root/redirect.html latest
         working-directory: ./docs
 
       - name: Deploy documentation for tagged release

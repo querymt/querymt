@@ -1,7 +1,7 @@
 name: "Build & Publish: MRS Provider"
 
 # Native builds take up to three and a half hours (the CUDA variants compile
-# their kernels from scratch), so they no longer run on every push to main:
+# their kernels from scratch), so they no longer run on every push:
 # nightly when the provider changed (see the `changes` job), on release tags,
 # and on demand. The nightly build is what moves the `latest*` tags.
 on:
@@ -19,7 +19,7 @@ permissions:
   id-token: write
 
 concurrency:
-  # One publish at a time per workflow and ref. A newer run on main replaces any
+  # One publish at a time per workflow and ref. A newer run on the default branch replaces any
   # run still waiting, but never cancels one that is already building (these
   # jobs take up to three and a half hours). Tag builds have their own ref, so
   # they are not affected.

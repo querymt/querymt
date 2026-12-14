@@ -2,7 +2,7 @@ name: Test Providers
 
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/providers/**'
       - 'crates/querymt/**'
@@ -120,7 +120,7 @@ jobs:
           # default branch writes it: PR copies crowd the repository cache quota
           # and evict the shared caches the other workflows depend on.
           shared-key: providers-test
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
 
       - name: Install cargo-llvm-cov
         if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}

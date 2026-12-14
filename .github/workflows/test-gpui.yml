@@ -8,7 +8,7 @@ name: Test querymt-gpui
 # workspace-hack check run in lint.yml.
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/querymt-gpui/**'
       - 'crates/agent-session-core/**'
@@ -171,7 +171,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: gpui-web
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
 
       - name: Install wasm-bindgen
         uses: taiki-e/install-action@v2

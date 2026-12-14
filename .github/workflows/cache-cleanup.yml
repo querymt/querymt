@@ -3,7 +3,7 @@ name: Cache cleanup
 # Delete a pull request's caches once it is closed or merged. They are scoped to
 # the PR's merge ref (refs/pull/<n>/merge), so nothing else can ever restore
 # them, but they count against the repository's 10 GB cache quota and would
-# otherwise evict main's caches until they age out (7 days without access).
+# otherwise evict dev's caches until they age out (7 days without access).
 #
 # pull_request_target, so the token can delete caches for pull requests from
 # forks too. Safe: the job checks out nothing and runs no code from the PR.

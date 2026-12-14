@@ -20,7 +20,7 @@ name: Test native plugin ABI (extended)
 
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/querymt/src/plugin/**'
       - 'crates/querymt/src/chat/**'

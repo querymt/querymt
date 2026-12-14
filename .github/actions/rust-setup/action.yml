@@ -65,8 +65,8 @@ runs:
 
     # A pull request that changes Cargo.lock compiles many new crate versions and
     # writes all of them to the cache (one wrote 2.9 GB in a day). Those entries
-    # are scoped to the PR's merge ref, so main can never reuse them, and they
-    # evict main's caches from the 10 GB quota. Such PRs read the cache but do
+    # are scoped to the PR's merge ref, so dev can never reuse them, and they
+    # evict dev's caches from the 10 GB quota. Such PRs read the cache but do
     # not write to it. Other PRs keep writing (mostly their own workspace
     # crates), so their next push reuses what the previous one compiled. Closed
     # PRs' caches are deleted by cache-cleanup.yml.
@@ -100,4 +100,4 @@ runs:
       with:
         shared-key: ${{ inputs.cache-key }}
         cache-targets: ${{ inputs.cache-targets }}
-        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
+        save-if: ${{ github.ref == 'refs/heads/dev' && inputs.save-cache == 'true' }}

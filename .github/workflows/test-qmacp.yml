@@ -4,7 +4,7 @@ name: Test qmacp and qmcp
 # crates, so only their own sources and the shared build inputs trigger this.
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/qmacp/**'
       - 'crates/qmcp/**'

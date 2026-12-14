@@ -2,7 +2,7 @@ name: Test querymt-remote
 
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/querymt-remote/**'
       - 'crates/querymt/**'
