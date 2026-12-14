@@ -17,6 +17,26 @@
   extensions leave the runtime (`querymt-agent-providers`).**
   `querymt_agent_runtime::auth::OAuthKeyResolver` is removed from the public
   API: the type is now crate-private; there is no replacement.
+  They moved to the package `querymt-agent-providers` (`crates/agent-providers`,
+  features `oauth` and `plugin-loaders`, which `querymt-agent` forwards), and the
+  runtime no longer depends on `querymt-recipes`. Moved paths:
+  `querymt_agent_runtime::{auth, model_inventory, model_registry}` are
+  `querymt_agent_providers::{auth, model_inventory, model_registry}`
+  (`querymt_agent::{auth, model_inventory, model_registry}` keep their paths),
+  `session::recipes` is `querymt_agent_providers::recipes`,
+  `agent::handle::ext_providers::extensions()` is
+  `querymt_agent_providers::extensions()` (the composition root lists it), and
+  the `ext_auth`, `ext_models`, `ext_recipes` and `recipe_downloads` files are
+  crate-private to the package. `AgentRuntime::model_inventory()` and
+  `AgentRuntime::oauth_service()` are removed: `ModelInventory::of(&runtime)`
+  replaces the first; the OAuth service belongs to the auth extension and is
+  reached through the `querymt/auth/*` methods. Log and tracing
+  targets of these modules start with `querymt_agent_providers::`; a filter
+  written against `querymt_agent_runtime::model_inventory` (or `::auth`,
+  `::session::recipes`) no longer matches them, a bare `querymt_agent=debug`
+  filter still does. New kernel API: `SessionProvider::provider_resolver` is
+  public and `SessionProvider::catalog_listing_config` is new (both for the
+  package).
 - **BREAKING (Rust API, log targets): the worktree extension is the package
   `querymt-agent-worktree`.** `ext_methods::Worktree` and
   `Worktree::create_worktree_session` are

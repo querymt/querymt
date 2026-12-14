@@ -22,6 +22,7 @@ files it names.
 | [config.md](config.md) | How an agent TOML config is loaded, interpolated, validated and anchored; tool selectors, permissions, `[[delegates]]` / `[agent.delegation]` and the deprecated quorum shape (`crates/agent-runtime/src/config`, `crates/agent-core/src/config`). |
 | [delegation.md](../../agent-delegation/knowledge/delegation.md) | How a delegation is claimed, run in a child session or isolated worktree, summarized, verified, completed or cancelled, including the stall watchdog that cancels silent delegates and what becomes of an isolated worktree when a delegation is cancelled or fails (`crates/agent-delegation/src`). |
 | [profiles.md](../../agent/knowledge/profiles.md) | How named agent profiles are cataloged, validated, materialized into runtimes, hot-reloaded and bound to sessions (`crates/agent/src/profiles.rs`, `crates/agent-runtime/src/profile_host.rs`). |
+| [providers.md](../../agent-providers/knowledge/providers.md) | How the providers package plugs in as the auth, models and recipes extensions and what stays in the kernel (`crates/agent-providers/src`). |
 | [repository-knowledge.md](../../agent-knowledge/knowledge/repository-knowledge.md) | How repository knowledge is wired into prompts and `index` results (`crates/agent-knowledge`, `crates/agent-runtime/src/agent/repository_delivery.rs`). |
 
 Conventions used by the notes:
