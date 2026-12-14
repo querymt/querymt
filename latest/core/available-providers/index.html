@@ -2243,7 +2243,7 @@
 <h2 id="provider-repository-repoquerymt">Provider Repository (<code>repo.query.mt</code>)</h2>
 <p>QueryMT maintains an always-up-to-date provider repository at <strong><a href="https://repo.query.mt"><code>https://repo.query.mt</code></a></strong>.</p>
 <ul>
-<li><strong><a href="https://repo.query.mt/latest.json"><code>latest.json</code></a></strong> — updated on every push to <code>main</code> (default)</li>
+<li><strong><a href="https://repo.query.mt/latest.json"><code>latest.json</code></a></strong> — updated on every push to <code>dev</code> (default)</li>
 <li><strong><a href="https://repo.query.mt/stable.json"><code>stable.json</code></a></strong> — updated on every tagged release</li>
 </ul>
 <p>If no providers config exists at <code>~/.qmt/providers.toml</code> (or <code>.json</code> / <code>.yaml</code>), QueryMT automatically fetches <code>latest.json</code> and caches it to <code>~/.qmt/providers.json</code> on first run.</p>
@@ -2484,7 +2484,7 @@
 </tr>
 <tr>
 <td><code>latest*</code></td>
-<td>The newest build of the <code>main</code> branch. Use it with nightly hosts. Wasm plugins are rebuilt on every change to <code>main</code>; native plugins (llama-cpp, mrs, izwi) nightly, so their <code>latest*</code> can be up to a day behind.</td>
+<td>The newest build of the <code>dev</code> branch. Use it with nightly hosts. Wasm plugins are rebuilt on every change to <code>dev</code>; native plugins (llama-cpp, mrs, izwi) nightly, so their <code>latest*</code> can be up to a day behind.</td>
 </tr>
 <tr>
 <td><code>&lt;version&gt;*</code> (e.g. <code>0.6.0-metal</code>)</td>
@@ -2492,11 +2492,11 @@
 </tr>
 <tr>
 <td><code>&lt;version&gt;-dev.&lt;sha7&gt;*</code></td>
-<td>One commit of <code>main</code>. For native plugins, only the commits a nightly build ran on.</td>
+<td>One commit of <code>dev</code>. For native plugins, only the commits a nightly build ran on.</td>
 </tr>
 </tbody>
 </table>
-<p><code>*</code> stands for the feature suffix described below (<code>stable</code>, <code>stable-metal</code>, <code>0.6.0</code>, <code>0.6.0-metal</code>, ...). Builds of <code>main</code> never write a <code>&lt;version&gt;</code> or <code>stable</code> tag, so a release's artifacts cannot be replaced by a later commit. Tags without a version per platform (<code>darwin-arm64-metal</code>) are no longer published.</p>
+<p><code>*</code> stands for the feature suffix described below (<code>stable</code>, <code>stable-metal</code>, <code>0.6.0</code>, <code>0.6.0-metal</code>, ...). Builds of <code>dev</code> never write a <code>&lt;version&gt;</code> or <code>stable</code> tag, so a release's artifacts cannot be replaced by a later commit. Tags without a version per platform (<code>darwin-arm64-metal</code>) are no longer published.</p>
 <p>A native plugin is tied to the host's native plugin ABI. After an ABI change, <code>stable*</code> moves to a plugin that older hosts reject, and the error names the release tag to pin. To keep a host on the plugin of its own release, pin the version:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-14-1">1</a></span>
 <span class="normal"><a href="#__codelineno-14-2">2</a></span>
