@@ -2947,6 +2947,129 @@ mod peer_delegate_models {
         );
     }
 
+    /// A model source that lists one model of a peer node.
+    struct PeerModel;
+
+    #[async_trait::async_trait]
+    impl querymt_agent_runtime::extension::ModelSource for PeerModel {
+        fn epoch(&self) -> u64 {
+            0
+        }
+        fn withdrawals(&self) -> u64 {
+            0
+        }
+        fn force_refresh(&self) {}
+        async fn refresh(
+            &self,
+            _: querymt_agent_runtime::extension::RefreshBudget,
+        ) -> Option<querymt_agent_runtime::extension::SourceRefresh> {
+            let mut model = querymt_agent_runtime::extension::SourcedModel::local("peer", "big");
+            model.node_id = Some("peer-node".to_string());
+            Some(querymt_agent_runtime::extension::SourceRefresh::of(
+                0,
+                vec![model],
+            ))
+        }
+    }
+
+    /// DEV-133 point 2: the delegate-model check accepts a model that a
+    /// peer node lists, and refuses the same model on a node nobody lists.
+    #[tokio::test]
+    async fn the_delegate_model_check_accepts_a_model_of_a_peer_node() {
+        let (owner, _dir, _node_id, node) = owner().await;
+        let session = session_of(&node, "cdr").await;
+        let runtime = owner
+            .handle
+            .profiles()
+            .unwrap()
+            .runtime_for_profile("cdr")
+            .await
+            .unwrap();
+        querymt_agent_runtime::model_inventory::ModelInventory::of(&runtime.handle())
+            .expect("the profile runtime has the models extension")
+            .add_source(std::sync::Arc::new(PeerModel));
+
+        let set = write(
+            &node,
+            &session,
+            "coder",
+            Some("peer/big"),
+            Some("peer-node"),
+        )
+        .await
+        .expect("a model of a listed peer node is accepted");
+        assert_eq!(
+            serde_json::to_value(&set).unwrap()["model"],
+            serde_json::json!({ "model_id": "peer/big", "node_id": "peer-node" })
+        );
+        assert_eq!(
+            show(
+                &write(
+                    &node,
+                    &session,
+                    "coder",
+                    Some("peer/big"),
+                    Some("other-node")
+                )
+                .await
+                .unwrap_err()
+            ),
+            invalid(serde_json::json!({
+                "message": "unknown model or provider node",
+                "modelId": "peer/big", "nodeId": "other-node"
+            }))
+        );
+    }
+
+    /// DEV-133 point 2: with an empty inventory the check enumerates the
+    /// local models (`models_or_refresh`): a local model that is not the
+    /// delegate's configured one is accepted, an unlisted one is refused.
+    #[tokio::test]
+    async fn the_delegate_model_check_enumerates_local_models_when_the_inventory_is_empty() {
+        let (owner, dir, _node_id, node) = owner().await;
+        write_profile(
+            dir.path(),
+            "cdr2.toml",
+            &QUORUM_PROFILE_TOML
+                .replace("\"test\"", "\"mock\"")
+                .replace("\"test-model\"", "\"configured-model\""),
+        );
+        let session = session_of(&node, "cdr2").await;
+        let runtime = owner
+            .handle
+            .profiles()
+            .unwrap()
+            .runtime_for_profile("cdr2")
+            .await
+            .unwrap();
+        let inventory =
+            querymt_agent_runtime::model_inventory::ModelInventory::of(&runtime.handle())
+                .expect("the profile runtime has the models extension");
+        assert!(
+            inventory.get_all_models().await.is_empty(),
+            "the inventory starts empty"
+        );
+
+        let set = write(&node, &session, "coder", Some("mock/mock-model"), None)
+            .await
+            .expect("a listed local model is accepted");
+        assert_eq!(
+            serde_json::to_value(&set).unwrap()["model"],
+            serde_json::json!({ "model_id": "mock/mock-model" })
+        );
+        assert_eq!(
+            show(
+                &write(&node, &session, "coder", Some("mock/unlisted"), None)
+                    .await
+                    .unwrap_err()
+            ),
+            invalid(serde_json::json!({
+                "message": "unknown model or provider node",
+                "modelId": "mock/unlisted", "nodeId": null
+            }))
+        );
+    }
+
     /// The session of a delegate is read-only here: a read lists no agent, a
     /// write is refused.
     #[tokio::test]
