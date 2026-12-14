@@ -101,4 +101,11 @@ pub trait ModelSelection: Send + Sync {
     /// Whether `model`, the model part of a reported id, is one this port
     /// handles (the `recipe:` prefix test of `reported_model_id` today).
     fn owns(&self, model: &str) -> bool;
+
+    /// The pinned artifact that the host-added provider name `provider`
+    /// stands for, when this port added it. The kernel names it when the
+    /// provider no longer resolves, and keeps the mesh fallback away from it.
+    fn pinned_artifact_of(&self, _provider: &str) -> Option<String> {
+        None
+    }
 }

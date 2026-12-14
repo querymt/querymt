@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::agent::agent_config::KernelContext;
+use crate::agent::handle::ext_recipes::recipe_service_of;
 use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
 pub use querymt_agent_protocol_types::models::{
     ModelEntry, RecipeDownloadState, RecipePin, RecipeSummary, RecipeVariantRef,
@@ -177,7 +178,7 @@ pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCata
                 if factory.supports_custom_models() {
                     // The cache the recipe service reads (the Hugging Face cache), so the files
                     // listed and the state of the recipes that cover them agree.
-                    let cache_root = config.provider.recipes().map(|r| r.cache_root().to_path_buf());
+                    let cache_root = recipe_service_of(&config.provider).map(|r| r.cache_root().to_path_buf());
                     let cached = fetch_cached_gguf_models(&provider_name, factory.name(), || {
                         match &cache_root {
                             Some(root) => querymt_provider_common::list_cached_gguf_models_in(root),
@@ -235,7 +236,7 @@ pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCata
 /// that runs them (design D14). Saved recipes, the trusted pins and catalog copies are read
 /// again, and the trusted pinned builds are registered as providers.
 async fn add_recipes(config: &KernelContext, models: &mut Vec<ModelEntry>) {
-    let Some(recipes) = config.provider.recipes() else {
+    let Some(recipes) = recipe_service_of(&config.provider) else {
         return;
     };
     let registry = config.provider.plugin_registry();

@@ -150,11 +150,8 @@ impl AgentRuntime {
             .default_mode
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let feature_state = super::ext_methods::FeatureState::new(
-            model_inventory,
-            oauth_service,
-            Arc::clone(&config.provider),
-        );
+        let feature_state =
+            super::ext_methods::FeatureState::new(model_inventory, oauth_service, &config.provider);
         Self {
             config,
             registry,

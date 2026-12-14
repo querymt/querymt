@@ -1463,6 +1463,7 @@ extension/model_selection.rs: field struct SelectionRejection::error
 extension/model_selection.rs: fn impl ModelBinding::new
 extension/model_selection.rs: fn impl SelectionRejection::new
 extension/model_selection.rs: fn trait ModelSelection::owns
+extension/model_selection.rs: fn trait ModelSelection::pinned_artifact_of
 extension/model_selection.rs: fn trait ModelSelection::select
 extension/model_selection.rs: struct ModelBinding
 extension/model_selection.rs: struct ModelSelectionRequest
@@ -2208,11 +2209,10 @@ session/provider.rs: fn impl SessionProvider::is_profile_model
 session/provider.rs: fn impl SessionProvider::new
 session/provider.rs: fn impl SessionProvider::plugin_registry
 session/provider.rs: fn impl SessionProvider::provider_route
-session/provider.rs: fn impl SessionProvider::recipes
 session/provider.rs: fn impl SessionProvider::selection_params
 session/provider.rs: fn impl SessionProvider::set_cache_ttl_secs
+session/provider.rs: fn impl SessionProvider::set_model_selection
 session/provider.rs: fn impl SessionProvider::set_provider_route
-session/provider.rs: fn impl SessionProvider::set_recipes
 session/provider.rs: fn impl SessionProvider::with_agent_id
 session/provider.rs: fn impl SessionProvider::with_provider_resolver
 session/provider.rs: fn impl SessionProvider::with_session

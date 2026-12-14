@@ -1,8 +1,9 @@
 //! The recipes extension: `querymt/recipes/*` (preview, add, get, remove,
 //! download and cancel a download) and the state of the running download.
 //!
-//! The recipe service itself stays on `SessionProvider` until task 7.12.
-//! Every method has typed `Params`; malformed parameters answer invalid-params
+//! The recipe service is this extension's state ([`RecipeState`], kept with the agent's
+//! provider); the kernel's provider asks the extension's `ModelSelection` port which
+//! pinned artifact a host-added provider name stands for. Every method has typed `Params`; malformed parameters answer invalid-params
 //! with `{"error": …}`, the router's default, as the handlers did.
 
 use std::sync::Arc;
@@ -120,23 +121,107 @@ fn recipe_json(recipe: &Recipe) -> Value {
     })
 }
 
+/// The state of the recipes extension: the agent's recipe service. Kept with the agent's
+/// provider (`SessionProvider::extension_state`), which is built before the runtime and is
+/// what the model listing reads, so the listing and the extension see one service.
+#[derive(Default)]
+pub(crate) struct RecipeState {
+    service: arc_swap::ArcSwapOption<RecipeService>,
+}
+
+impl RecipeState {
+    pub(crate) fn of(provider: &crate::session::provider::SessionProvider) -> Arc<Self> {
+        provider.extension_state(|| Arc::new(Self::default()))
+    }
+
+    /// The recipe service, when the agent has one.
+    pub(crate) fn service(&self) -> Option<Arc<RecipeService>> {
+        self.service.load_full()
+    }
+
+    /// Gives the agent its recipe service (replacing an earlier one). Trusted pinned builds are
+    /// providers from the start (design D15): they are registered in `registry` here.
+    pub(crate) fn set(
+        &self,
+        service: Arc<RecipeService>,
+        registry: &querymt::plugin::host::PluginRegistry,
+    ) {
+        service.register_pins(registry);
+        self.service.store(Some(service));
+    }
+}
+
+/// The recipe service of the agent whose provider this is, when it has one.
+pub(crate) fn recipe_service_of(
+    provider: &crate::session::provider::SessionProvider,
+) -> Option<Arc<RecipeService>> {
+    RecipeState::of(provider).service()
+}
+
 /// The recipes extension. Owns the running recipe download, if any (one per
 /// agent).
 pub struct Recipes {
     downloads: Arc<crate::agent::recipe_downloads::RecipeDownloads>,
-    /// The provider whose recipe slot the selection reads (until the slot
-    /// moves into this extension, task 7.12).
-    provider: Arc<crate::session::provider::SessionProvider>,
+    /// The extension's state, kept with the agent's provider.
+    state: Arc<RecipeState>,
+    /// The provider whose model-selection slot this extension fills at install. Weak: the
+    /// slot holds this extension, so a strong reference would keep both alive after the
+    /// runtime is dropped (with the provider's cached model).
+    provider: std::sync::Weak<crate::session::provider::SessionProvider>,
+    /// Whether the runtime derives members, and so gives them its recipe service.
+    derives_members: std::sync::atomic::AtomicBool,
+}
+
+/// What a member gets of its parent's recipes: the parent's recipe service.
+struct RecipesMember {
+    parent: Arc<RecipeState>,
+}
+
+impl crate::extension::MemberInstaller for RecipesMember {
+    fn install_member(
+        &self,
+        _member: &crate::config::MemberBuildSpec,
+        builder: &mut crate::extension::MemberBuilder,
+    ) -> Result<(), InstallError> {
+        if let Some(service) = self.parent.service() {
+            let provider = Arc::clone(builder.config_mut().provider());
+            RecipeState::of(&provider).set(service, &provider.plugin_registry());
+        }
+        Ok(())
+    }
 }
 
 impl Recipes {
     pub(crate) const ID: ExtensionId = ExtensionId::new("recipes");
 
-    pub(crate) fn new(provider: Arc<crate::session::provider::SessionProvider>) -> Self {
+    /// The extension of the agent whose provider this is. The agent's recipe service is read
+    /// from the environment (saved recipes from `<config dir>/recipes`, the built-in catalog
+    /// and the user's catalogs) unless the provider has one already; without a locatable
+    /// config directory the agent has none.
+    pub(crate) fn new(provider: &Arc<crate::session::provider::SessionProvider>) -> Self {
+        let state = RecipeState::of(provider);
+        if state.service().is_none()
+            && let Some(service) = RecipeService::from_environment()
+        {
+            state.service.store(Some(Arc::new(service)));
+        }
         Self {
             downloads: Arc::default(),
-            provider,
+            state,
+            provider: Arc::downgrade(provider),
+            derives_members: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Whether the runtime derives members; if so, the extension registers the installer that
+    /// gives a member the runtime's recipe service.
+    pub(crate) fn derive_members(&self, derives: bool) {
+        self.derives_members
+            .store(derives, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn service(&self) -> Option<Arc<RecipeService>> {
+        self.state.service()
     }
 
     /// Binds recipe `id` (and `variant`) on `request.provider`: the session runs the recipe's
@@ -155,7 +240,7 @@ impl Recipes {
         if !request.is_local_node {
             return reject(SelectError::LocalOnly);
         }
-        let Some(recipes) = self.provider.recipes() else {
+        let Some(recipes) = self.service() else {
             return reject(SelectError::Unknown(id.to_string()));
         };
         // The provider named in the id runs the recipe, supports it and, for a pinned build, is
@@ -190,7 +275,7 @@ impl ModelSelection for Recipes {
         if !request.shortcut_applies
             && request.is_local_node
             && !request.is_profile_model
-            && let Some(recipes) = self.provider.recipes()
+            && let Some(recipes) = self.service()
             && let Some((repo, path)) = crate::session::recipes::split_hf_model(&request.model)
             && let Some(factory) = request.plugin_registry.get(&request.provider).await
             && let fact = crate::session::recipes::ProviderFact::from_factory(
@@ -209,6 +294,10 @@ impl ModelSelection for Recipes {
 
     fn owns(&self, model: &str) -> bool {
         model.starts_with(querymt_recipes::document::MODEL_PREFIX)
+    }
+
+    fn pinned_artifact_of(&self, provider: &str) -> Option<String> {
+        self.service()?.artifact_of_provider(provider)
     }
 }
 
@@ -249,7 +338,7 @@ recipe_method!(
 );
 
 fn recipe_service(h: &AgentRuntime) -> Result<Arc<RecipeService>, Error> {
-    h.config.provider.recipes().ok_or_else(|| {
+    recipe_service_of(&h.config.provider).ok_or_else(|| {
         rejected(
             "recipes are not available on this agent",
             json!({"error": "recipes_unavailable"}),
@@ -540,6 +629,24 @@ impl Extension for Recipes {
         // the registration is what lists the notification.
         let _ = b.notification::<DownloadProgress>();
         b.ports().model_selection(self.clone())?;
+        // The kernel's provider asks this port which pinned artifact a host-added provider
+        // stands for. Trusted pinned builds are registered as providers here, at install:
+        // before any session of this runtime resolves a provider (the runtime is installed
+        // in `from_config_with`, before its first session).
+        if let Some(provider) = self.provider.upgrade() {
+            if let Some(service) = self.service() {
+                service.register_pins(&provider.plugin_registry());
+            }
+            provider.set_model_selection(self.clone());
+        }
+        if self
+            .derives_members
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            b.ports().member_installer(Arc::new(RecipesMember {
+                parent: Arc::clone(&self.state),
+            }));
+        }
         b.method::<RecipesPreview, _, _>(&self, serve_preview)
             .when(always);
         b.method::<RecipesAdd, _, _>(&self, serve_add).when(always);
@@ -603,7 +710,8 @@ mod tests {
             )
             .with_catalogs(test_support::no_builtin_recipes(&recipes)),
         );
-        agent.config.provider.set_recipes(service.clone());
+        super::RecipeState::of(&agent.config.provider)
+            .set(service.clone(), &agent.config.provider.plugin_registry());
         let rx = agent.handle.subscribe_ext_notifications();
         Rig {
             agent,
@@ -1105,5 +1213,30 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error_data(&error)["error"], "recipe_not_saved");
+    }
+
+    /// The provider holds the installed extension in its model-selection slot, so the
+    /// extension must not hold the provider: dropping both releases the provider (and the
+    /// model it caches).
+    #[tokio::test]
+    async fn installed_extension_does_not_keep_its_provider_alive() {
+        let (registry, _dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+            .await
+            .unwrap();
+        let provider = Arc::new(crate::session::provider::SessionProvider::new(
+            Arc::new(registry),
+            crate::session::backend::StorageBackend::session_store(&storage),
+            querymt::LLMParams::new().provider("mock").model("mock"),
+        ));
+        let weak = Arc::downgrade(&provider);
+        let mut builder = crate::extension::AgentRuntimeBuilder::new();
+        builder
+            .extension(Arc::new(super::Recipes::new(&provider)))
+            .unwrap();
+        let installed = builder.build().unwrap();
+        drop(installed);
+        drop(provider);
+        assert!(weak.upgrade().is_none());
     }
 }

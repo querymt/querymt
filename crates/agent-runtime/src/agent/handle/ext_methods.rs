@@ -34,7 +34,7 @@ impl FeatureState {
     pub(crate) fn new(
         model_inventory: crate::model_inventory::ModelInventory,
         oauth_service: crate::auth::service::OAuthService,
-        provider: Arc<crate::session::provider::SessionProvider>,
+        provider: &Arc<crate::session::provider::SessionProvider>,
     ) -> Self {
         Self {
             auth: Arc::new(super::ext_auth::Auth::new(oauth_service)),
@@ -688,6 +688,7 @@ impl Core {
         // installation order, so the extensions are installed in that order.
         use crate::agent::member_installers as members;
         let derives = members::derives_members(&extras);
+        state.recipes.derive_members(derives);
         let mut installs: Vec<Arc<dyn Extension>> = vec![Arc::new(Core), Arc::new(Sessions)];
         installs.extend(members::middleware_installs(derives));
         installs.extend(members::knowledge_installs(derives, config));

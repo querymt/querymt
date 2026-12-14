@@ -210,3 +210,150 @@ async fn profile_with_locked_providers() {
     assert!(f.service.targets_of(&recipe, &providers).is_empty());
     assert!(f.service.entries(&providers).is_empty());
 }
+
+/// The trust of the pin the session runs on is withdrawn and the agent reads the file again
+/// (DEV-126: pins the kernel's answers on that path before the recipe slot moves).
+async fn session_whose_pin_lost_its_trust() -> Fx {
+    let (f, loader) = pinned(Trust::Digest, BUILD).await;
+    loader
+        .cached
+        .lock()
+        .unwrap()
+        .insert(PINNED_PROVIDER.to_string());
+    f.select(&format!("{PINNED_PROVIDER}/recipe:r"), None)
+        .await
+        .unwrap();
+    let mut pins = Pins::load(f.fixture.service.dir()).unwrap();
+    pins.remove(ARTIFACT);
+    pins.save(f.fixture.service.dir()).unwrap();
+    f.fixture.service.reload();
+    let registry = f.config.provider.plugin_registry();
+    f.fixture.service.register_pins(&registry);
+    assert!(registry.added_provider(PINNED_PROVIDER).is_none());
+    f.config.provider.clear_provider_cache().await;
+    f
+}
+
+fn withdrawn_text() -> String {
+    format!(
+        "provider `{PINNED_PROVIDER}` runs the pinned build {ARTIFACT}, which is no longer trusted; trust it again to use this session"
+    )
+}
+
+#[tokio::test]
+async fn session_on_a_pin_without_trust_fails_with_the_explanation() {
+    use crate::session::error::SessionError;
+    use crate::session::provider::ProviderRequest;
+    use querymt::error::LLMError;
+
+    let f = session_whose_pin_lost_its_trust().await;
+    let error = f
+        .config
+        .provider
+        .build_provider_for_session(&f.session_id)
+        .await
+        .err()
+        .expect("the prompt fails");
+    assert!(
+        matches!(&error, SessionError::ProviderError(LLMError::InvalidRequest(message))
+            if *message == withdrawn_text()),
+        "{error:?}"
+    );
+    // A provider name that was never a pin keeps the resolver's own error.
+    let unknown = f
+        .config
+        .provider
+        .build_provider(ProviderRequest::new("never-a-pin", "m"))
+        .await
+        .err()
+        .expect("an unknown provider fails");
+    assert!(
+        !unknown.to_string().contains("no longer trusted"),
+        "{unknown}"
+    );
+}
+
+/// A route that answers every fallback and counts the fallbacks it was asked for.
+#[derive(Default)]
+struct AnsweringRoute {
+    fallbacks: std::sync::atomic::AtomicU32,
+}
+
+#[async_trait::async_trait]
+impl crate::extension::ProviderRoute for AnsweringRoute {
+    fn is_local_node(&self, node: Option<&str>) -> bool {
+        node == Some("local")
+    }
+    fn has_mesh(&self) -> bool {
+        true
+    }
+    fn fallback_enabled(&self) -> bool {
+        true
+    }
+    async fn build_on_node(
+        &self,
+        _request: &crate::session::provider::ProviderRequest<'_>,
+    ) -> Option<crate::session::error::SessionResult<crate::session::provider::ProviderSnapshot>>
+    {
+        None
+    }
+    async fn fallback(
+        &self,
+        _request: &crate::session::provider::ProviderRequest<'_>,
+        _local_error: &querymt::error::LLMError,
+    ) -> Option<crate::session::error::SessionResult<crate::session::provider::ProviderSnapshot>>
+    {
+        self.fallbacks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(Ok(crate::session::provider::ProviderSnapshot {
+            provider: Arc::new(crate::session::provider::fixtures::MockProvider::new()),
+            system_prompt: None,
+            settings: Default::default(),
+            output_caps: None,
+            reasoning_effort: None,
+        }))
+    }
+    async fn stored_principal(
+        &self,
+        _host: &str,
+        _peer: &str,
+    ) -> Result<Arc<dyn crate::extension::TurnPrincipal>, AgentError> {
+        Err(AgentError::MeshAccessDenied)
+    }
+}
+
+#[tokio::test]
+async fn pin_without_trust_is_not_handed_to_the_mesh_fallback() {
+    use crate::session::error::SessionError;
+    use crate::session::provider::ProviderRequest;
+    use querymt::error::LLMError;
+    use std::sync::atomic::Ordering;
+
+    let f = session_whose_pin_lost_its_trust().await;
+    let route = Arc::new(AnsweringRoute::default());
+    f.config.provider.set_provider_route(route.clone());
+
+    // A provider that is only missing here is handed to the route, which answers.
+    let missing = f
+        .config
+        .provider
+        .build_provider(ProviderRequest::new("absent-provider", "m"))
+        .await;
+    assert!(missing.is_ok());
+    assert_eq!(route.fallbacks.load(Ordering::SeqCst), 1);
+
+    // The provider whose pin lost its trust is not: the route is not asked.
+    let withdrawn = f
+        .config
+        .provider
+        .build_provider(ProviderRequest::new(PINNED_PROVIDER, "m"))
+        .await
+        .err()
+        .expect("no other node runs the pin");
+    assert!(
+        matches!(&withdrawn, SessionError::ProviderError(LLMError::InvalidRequest(message))
+            if *message == withdrawn_text()),
+        "{withdrawn:?}"
+    );
+    assert_eq!(route.fallbacks.load(Ordering::SeqCst), 1);
+}

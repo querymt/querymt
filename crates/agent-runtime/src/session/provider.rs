@@ -1,4 +1,4 @@
-use crate::extension::ProviderRoute;
+use crate::extension::{ModelSelection, ProviderRoute};
 use crate::middleware::ModelProfile;
 use crate::session::error::{SessionError, SessionResult};
 use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
@@ -77,8 +77,9 @@ pub struct SessionProvider {
     /// provider's default lifetime. Shared by clones, like the other runtime
     /// settings, because the agent builder sets it after the provider is shared.
     cache_ttl_secs: Arc<AtomicU32>,
-    /// The recipe service of this agent, set by the agent builder. Shared by clones.
-    recipes: Arc<arc_swap::ArcSwapOption<crate::session::recipes::RecipeService>>,
+    /// The model-selection port of the runtime, installed by the extension that
+    /// provides it. Shared by clones, like the route.
+    selection: Arc<ArcSwap<Option<Arc<dyn ModelSelection>>>>,
     /// Agent identifier used for `{{ agent_id }}` in system prompt templates.
     /// Set at build time via `with_agent_id` so that session creation can
     /// resolve per-agent template variables.
@@ -159,7 +160,7 @@ impl SessionProvider {
             cached_provider: Arc::new(ArcSwap::from_pointee(None)),
             declarations: Arc::default(),
             cache_ttl_secs: Arc::default(),
-            recipes: Arc::default(),
+            selection: Arc::new(ArcSwap::from_pointee(None)),
             agent_id: None,
             template_vars: Arc::default(),
             route: Arc::new(RouteSlot::new()),
@@ -178,8 +179,9 @@ impl SessionProvider {
         (**self.route.route.load()).clone()
     }
 
-    /// The state of type `T` that the provider route's extension keeps with
-    /// this provider and its clones, made by `init` on first use.
+    /// The state of type `T` that an extension keeps with this provider and
+    /// its clones (the route's extension, the model-selection extension),
+    /// made by `init` on first use.
     pub fn extension_state<T: Send + Sync + 'static>(
         &self,
         init: impl FnOnce() -> Arc<T>,
@@ -199,16 +201,10 @@ impl SessionProvider {
         self.cache_ttl_secs.store(ttl_secs, Ordering::Relaxed);
     }
 
-    /// Gives the agent its recipe service (replacing an earlier one). Shared by clones.
-    pub fn set_recipes(&self, recipes: Arc<crate::session::recipes::RecipeService>) {
-        // Trusted pinned builds are providers from the start (design D15).
-        recipes.register_pins(&self.plugin_registry);
-        self.recipes.store(Some(recipes));
-    }
-
-    /// The recipe service, when the agent has one.
-    pub fn recipes(&self) -> Option<Arc<crate::session::recipes::RecipeService>> {
-        self.recipes.load_full()
+    /// Installs the model-selection port that added host-only providers to the
+    /// registry (replacing an earlier one). Shared by clones.
+    pub fn set_model_selection(&self, selection: Arc<dyn ModelSelection>) {
+        self.selection.store(Arc::new(Some(selection)));
     }
 
     /// A session on a host-added provider (a pinned build) whose trust was withdrawn does not
@@ -225,9 +221,9 @@ impl SessionProvider {
     /// The artifact of a host-added provider name whose trust was withdrawn (no longer
     /// registered). Such a session runs nowhere else, not even on a mesh peer.
     fn withdrawn_pin(&self, provider: &str) -> Option<String> {
-        let artifact = self
-            .recipes()
-            .and_then(|recipes| recipes.artifact_of_provider(provider))?;
+        let artifact = (**self.selection.load())
+            .as_ref()
+            .and_then(|selection| selection.pinned_artifact_of(provider))?;
         self.plugin_registry
             .added_provider(provider)
             .is_none()
@@ -953,7 +949,7 @@ impl Clone for SessionProvider {
             cached_provider: Arc::clone(&self.cached_provider),
             declarations: Arc::clone(&self.declarations),
             cache_ttl_secs: Arc::clone(&self.cache_ttl_secs),
-            recipes: Arc::clone(&self.recipes),
+            selection: Arc::clone(&self.selection),
             agent_id: self.agent_id.clone(),
             template_vars: Arc::clone(&self.template_vars),
             // Share the same slot so all clones see runtime updates.

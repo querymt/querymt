@@ -87,11 +87,6 @@ impl AgentConfigBuilder {
             storage.session_store(),
             initial_config,
         ));
-        // Recipes: saved ones from `<config dir>/recipes`, the built-in catalog and the
-        // user's catalogs. Without a locatable config directory the agent has none.
-        if let Some(recipes) = crate::session::recipes::RecipeService::from_environment() {
-            provider.set_recipes(Arc::new(recipes));
-        }
         let event_journal = storage.event_journal();
         let knowledge_store = storage.knowledge_store();
         let mut tool_registry = ToolRegistry::new();

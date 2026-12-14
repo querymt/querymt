@@ -6,6 +6,7 @@
 //! serialization error it always gave (`Method::invalid_params`).
 
 use super::ext_methods::always;
+use super::ext_recipes::recipe_service_of;
 use super::utils::reply_value;
 use super::*;
 use crate::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
@@ -148,7 +149,7 @@ async fn serve_models(
     let (models, meta) = ext.inventory.get_snapshot().await;
 
     // Stale catalogs are fetched in the background; the list above uses the local copies.
-    if let Some(recipes) = cx.runtime().config.provider.recipes() {
+    if let Some(recipes) = recipe_service_of(&cx.runtime().config.provider) {
         recipes.spawn_catalog_refresh(ext.inventory.clone(), false);
     }
 
@@ -173,7 +174,7 @@ async fn serve_refresh_models(
     let parsed = params.unwrap_or_default();
     // Recipes: read the saved ones again (a file added by hand), and refresh stale
     // catalogs in the background.
-    if let Some(recipes) = cx.runtime().config.provider.recipes() {
+    if let Some(recipes) = recipe_service_of(&cx.runtime().config.provider) {
         let ids = |recipes: &crate::session::recipes::RecipeService| {
             recipes
                 .snapshot()

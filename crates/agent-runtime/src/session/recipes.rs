@@ -885,7 +885,8 @@ pub(crate) mod test_support {
             .build(),
         );
         let f = fixture();
-        config.provider.set_recipes(f.service.clone());
+        crate::agent::handle::ext_recipes::RecipeState::of(&config.provider)
+            .set(f.service.clone(), &registry);
         Listing {
             config,
             registry,
@@ -1274,13 +1275,16 @@ pub(crate) mod select_tests {
                 AgentConfigBuilder::new(Arc::new(registry), storage.clone(), profile).build(),
             );
             let fixture = fixture();
-            config.provider.set_recipes(fixture.service.clone());
-            // The selection port the recipes extension provides in a runtime.
+            crate::agent::handle::ext_recipes::RecipeState::of(&config.provider)
+                .set(fixture.service.clone(), &config.provider.plugin_registry());
+            // The selection port the recipes extension provides in a runtime, and the slot the
+            // provider asks it through.
+            let recipes = Arc::new(crate::agent::handle::ext_recipes::Recipes::new(
+                &config.provider,
+            ));
+            config.provider.set_model_selection(recipes.clone());
             crate::extension::scripted_commands_tests::ScriptedCommands::install_model_selection(
-                &config,
-                Arc::new(crate::agent::handle::ext_recipes::Recipes::new(Arc::clone(
-                    &config.provider,
-                ))),
+                &config, recipes,
             );
             let session = storage
                 .session_store()
@@ -1405,6 +1409,98 @@ pub(crate) mod select_tests {
         assert_eq!(received["model"], json!(format!("hf:{REPO}:m.gguf")));
         assert_eq!(received["n_ctx"], json!(131072));
         assert_eq!(received["kv_cache_type_k"], json!("q8_0"));
+    }
+
+    /// An extension that only carries the id `members`, which makes a runtime register the
+    /// installers of its extensions on the member-installer port (as a root with a roster does).
+    struct MembersMarker;
+
+    #[async_trait::async_trait]
+    impl crate::extension::Extension for MembersMarker {
+        fn id(&self) -> crate::extension::ExtensionId {
+            crate::extension::ExtensionId::new("members")
+        }
+        fn install(
+            self: Arc<Self>,
+            _: &mut crate::extension::AgentRuntimeBuilder,
+        ) -> Result<(), crate::extension::InstallError> {
+            Ok(())
+        }
+    }
+
+    /// Covers agent-extensions / Delegate whose model is a recipe: the member derived from a
+    /// runtime shares its recipe service, so a delegate whose model is a recipe runs the same
+    /// model files with the same options as the parent's session on that recipe.
+    #[tokio::test]
+    async fn delegate_whose_model_is_a_recipe() {
+        use crate::agent::derive_member::{MemberBase, derive_member};
+        use crate::config::MemberBuildSpec;
+        use crate::extension::{ModelSelectionRequest, SelectionAnswer};
+
+        let f = Fx::new().await;
+        ready(
+            &f,
+            "r",
+            "[config]\nn_ctx = 131072\nkv_cache_type_k = \"q8_0\"\n",
+        );
+        let parent = crate::agent::AgentRuntime::from_config_with(
+            f.config.clone(),
+            vec![Box::new(|_| Arc::new(MembersMarker))],
+        );
+        let storage = Arc::new(
+            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                .await
+                .unwrap(),
+        );
+        let base = MemberBase {
+            plugin_registry: f.config.provider.plugin_registry(),
+            storage,
+            event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
+            snapshot_policy: crate::agent::core::SnapshotPolicy::None,
+        };
+        let mut spec = MemberBuildSpec::new("coder".try_into().unwrap());
+        spec.llm_config = Some(LLMParams::new().provider("llama_cpp").model("recipe:r"));
+        let member = derive_member(&spec, &base, parent.ports().member_installers()).unwrap();
+
+        // One recipe service: the member lists, resolves and trusts what its parent does.
+        let parent_service =
+            crate::agent::handle::ext_recipes::recipe_service_of(&parent.config.provider)
+                .expect("the parent has the service");
+        let member_service =
+            crate::agent::handle::ext_recipes::recipe_service_of(&member.config.provider)
+                .expect("the member has the service");
+        assert!(Arc::ptr_eq(&parent_service, &member_service));
+        assert!(Arc::ptr_eq(&parent_service, &f.fixture.service));
+
+        // Selecting the delegate's model on its own runtime binds what the parent binds.
+        let answer = |runtime: &crate::agent::AgentRuntime| {
+            let port = runtime.ports().model_selection().cloned().expect("a port");
+            let request = ModelSelectionRequest {
+                provider: "llama_cpp".into(),
+                model: "recipe:r".into(),
+                provider_node_id: None,
+                shortcut_applies: false,
+                is_local_node: true,
+                is_profile_model: false,
+                plugin_registry: runtime.config.provider.plugin_registry(),
+            };
+            async move { port.select(&request).await }
+        };
+        let (SelectionAnswer::Bind(parent_binding), SelectionAnswer::Bind(member_binding)) =
+            (answer(&parent).await, answer(&member).await)
+        else {
+            panic!("both runtimes bind the recipe");
+        };
+        assert_eq!(member_binding.model_id, "llama_cpp/recipe:r");
+        assert_eq!(member_binding.model_id, parent_binding.model_id);
+        assert_eq!(member_binding.params, parent_binding.params);
+        let custom = member_binding.params.custom.expect("the recipe's options");
+        assert_eq!(custom["n_ctx"], json!(131072));
+        assert_eq!(custom["kv_cache_type_k"], json!("q8_0"));
+        assert_eq!(
+            member_binding.params.model.as_deref(),
+            Some(format!("hf:{REPO}:m.gguf").as_str())
+        );
     }
 
     #[tokio::test]

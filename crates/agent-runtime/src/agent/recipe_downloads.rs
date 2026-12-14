@@ -475,7 +475,8 @@ mod tests {
     async fn rig() -> Rig {
         let agent = TestAgent::new().await;
         let f = fixture();
-        agent.config.provider.set_recipes(f.service.clone());
+        crate::agent::handle::ext_recipes::RecipeState::of(&agent.config.provider)
+            .set(f.service.clone(), &agent.config.provider.plugin_registry());
         let ctx = DownloadContext {
             service: f.service.clone(),
             plugins: agent.config.provider.plugin_registry(),
