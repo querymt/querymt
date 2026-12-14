@@ -167,6 +167,11 @@ GPUI panics on re-entrant entity updates, so:
   client-only: after a reload the prompt shows its plain note.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
+- A steer first reads `_querymt/session/runtimeState` for the active run id; it is sent as
+  a queued input only when the run is not `steerable` or is `cancel_requested`. A run that
+  is `closing` (finishing) still takes the steer: the agent answers `queued` at position 1
+  and runs it as the next turn, ahead of input queued earlier, and the input is shown as
+  queued.
 - `AgentsStore::send_prompt` hands the text to `OpenSession::send` for every delivery; it
   records nothing about the model.
 

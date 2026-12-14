@@ -64,11 +64,15 @@ cancelled by the orchestrator's stall watchdog (delegation note).
 The steering inbox stays open through all of `Ending`'s checks, because each of them can send
 the run round again: `ending` drains without closing, and only `Run::complete`, once nothing
 continues the run, closes it with `SteeringInbox::close_if_empty` (atomic with a concurrent
-push: waiting steering is taken and applied and the inbox stays open; an empty inbox closes and
-later steers get `RunClosing`), then reports `RunPhase::Closing` and prunes. Closing earlier made
-a run that went on (for example into the run-end delegation wait) refuse every steer while it
-still reported itself steerable (issue #1300). Steering that arrives after the close, while the
-run finalises (pruning, post-turn snapshot, `PromptFinished`), is still refused. `Stopping` holds what a stop leads to (automatic
+push: waiting steering is taken and applied and the inbox stays open; an empty inbox closes),
+then reports `RunPhase::Closing` and prunes. Closing earlier made a run that went on (for
+example into the run-end delegation wait) refuse every steer while it still reported itself
+steerable (issue #1300). A steer that arrives after the close, while the run finalises (pruning,
+post-turn snapshot, until `PromptFinished`), is not refused: the session actor queues it
+**first** (`SessionActor::queue_late_steer`, on phase `Closing` or on the inbox's `RunClosing`),
+so it is the next turn, ahead of input queued earlier, and the client gets a `Queued` receipt
+at position 1. So a run reports `steerable` until it ends unless it was cancelled; only a
+cancelled run refuses a steer (`RunClosing`). `Stopping` holds what a stop leads to (automatic
 compaction, stop recovery, the token-limit Stop hook, publication). The step functions are in
 `transitions.rs` (`transition_before_llm_call`, `transition_call_llm`, `transition_after_llm`,
 `transition_processing_tool_calls`) and `wait.rs`. Every one returns `Result<Step, TurnError>`

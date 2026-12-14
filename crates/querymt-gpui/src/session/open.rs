@@ -1049,7 +1049,9 @@ impl OpenSession {
                         .or(run_id);
                     let phase = rt.get("phase").and_then(Value::as_str).unwrap_or_default();
                     let steerable = rt.get("steerable").and_then(Value::as_bool).unwrap_or(true);
-                    if !steerable || matches!(phase, "closing" | "cancel_requested") {
+                    // A run that is finishing (`closing`) still takes a steer:
+                    // the agent runs it as the next turn, ahead of queued input.
+                    if !steerable || phase == "cancel_requested" {
                         run_id = None;
                     }
                     let _ = this.update(cx, |o, cx| {
