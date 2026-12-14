@@ -2748,6 +2748,29 @@ mod tests {
     }
 }
 
+/// Forwarding accessors for the tests of other packages (task 8.8, DEV-154): the originals
+/// stay `pub(crate)`.
+#[cfg(any(test, feature = "test-support"))]
+mod test_access {
+    use super::*;
+
+    impl SessionHandle {
+        /// [`SessionHandle::resolve_model`], for tests of other packages.
+        pub async fn resolve_model_for_tests(&self) -> SessionResult<ResolvedModel> {
+            self.resolve_model().await
+        }
+
+        /// [`SessionHandle::output_target`], for tests of other packages.
+        pub fn output_target_for_tests(
+            &self,
+            model: &ResolvedModel,
+            history: &[AgentMessage],
+        ) -> Option<querymt_agent_core::model::OutputTarget> {
+            self.output_target(model, history)
+        }
+    }
+}
+
 /// Mock providers of this module's tests, shared with the packages that test their own
 /// provider routes against a real `SessionProvider`.
 #[cfg(any(test, feature = "test-support"))]

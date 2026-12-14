@@ -1,5 +1,6 @@
 // New state machine architecture
 mod assembly;
+pub mod builtin;
 pub mod driver;
 pub mod error;
 pub mod factory;
@@ -42,9 +43,7 @@ pub use context::{ContextConfig, ContextMiddleware};
 pub use dedup_check::{
     DedupCheckFactory, DedupCheckMiddleware, DuplicateWarning, FunctionLocation, SimilarMatch,
 };
-pub use factory::{
-    FactoryCx, MIDDLEWARE_REGISTRY, MiddlewareFactory, MiddlewareRegistry, enabled_flag,
-};
+pub use factory::{FactoryCx, MiddlewareFactory, MiddlewareRegistry, enabled_flag};
 pub use limits::{LimitsConfig, LimitsMiddleware};
 pub use modes::AgentModeMiddleware;
 pub use output_limit::{

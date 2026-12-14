@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn registry_has_output_limit_recovery() {
         assert!(
-            crate::middleware::MIDDLEWARE_REGISTRY
+            crate::middleware::builtin::middleware_table()
                 .type_names()
                 .contains(&"output_limit_recovery")
         );

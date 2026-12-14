@@ -1028,6 +1028,7 @@ pub async fn build_delegate_handle_in(
             .expect("create delegate event journal storage"),
     );
 
+    let mut max_steps = 1;
     let mut builder =
         querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::from_provider(
             delegate_event_storage.clone(),
@@ -1035,7 +1036,7 @@ pub async fn build_delegate_handle_in(
             delegate_event_storage.event_journal(),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly)
-        .with_max_steps(1)
+        .with_max_steps(max_steps)
         .with_execution_timeout_secs(30);
 
     if let Some(service) = workspace_service {
@@ -1111,9 +1112,15 @@ pub async fn build_delegate_handle_in(
         });
 
         // Allow more steps so the delegate can continue after compaction.
-        builder = builder.with_max_steps(5);
+        max_steps = 5;
+        builder = builder.with_max_steps(max_steps);
     }
 
+    // The step limit is enforced by a driver of the fixture's own (DEV-128 point 5.2):
+    // `with_max_steps` only sets the setting.
+    builder = builder.with_middleware(querymt_agent_runtime::test_utils::StepLimit::after(
+        max_steps,
+    ));
     let delegate_config = Arc::new(builder.build());
 
     // Leak the TempDir so its contents survive the test

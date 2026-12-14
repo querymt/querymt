@@ -2,15 +2,12 @@
 //! `agent-middleware`, "Middleware state is scoped to one run").
 
 use super::context_warning_tests::{session_on_model, stepping_provider};
-use crate::middleware::{
-    HookCx, Middleware, ParallelEditGuard, ParallelEditMode, Result, StepVerdict, TurnInfo,
-    TurnMiddleware,
-};
+use crate::middleware::{HookCx, Middleware, Result, StepVerdict, TurnInfo, TurnMiddleware};
 use crate::test_utils::{
-    Act, MockChatResponse, MockLlmProvider, ScriptedMiddleware, SharedLlmProvider, UndoTestFixture,
-    mock_querymt_tool_call,
+    Act, BatchNote, MockChatResponse, MockLlmProvider, ScriptedMiddleware, SharedLlmProvider,
+    UndoTestFixture, mock_querymt_tool_call,
 };
-use crate::tools::{Tool, ToolRegistry, builtins::WriteFileTool};
+use crate::tools::{Tool, builtins::WriteFileTool};
 use async_trait::async_trait;
 use querymt::chat::ChatMessage;
 use querymt_agent_core::model::{MessagePart, NoticeSource};
@@ -166,9 +163,9 @@ async fn cancelled_run_leaves_no_middleware_state_behind() {
     let fixture = UndoTestFixture::with_provider_and_middleware(
         provider,
         vec![
-            Arc::new(ParallelEditGuard::new(
-                ToolRegistry::new(),
-                ParallelEditMode::Warn,
+            Arc::new(BatchNote::of(
+                "System note: your previous response contained several separate tool calls \
+                 that modify the same file.",
             )),
             Arc::new(hang_on_second_step.clone()),
         ],

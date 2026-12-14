@@ -17,11 +17,13 @@ use crate::extension::scripted_stage_tests::{
 };
 use crate::extension::{AgentRuntimeBuilder, Handles, Phase, StageCx};
 use crate::middleware::{
-    AgentModeMiddleware, ContextConfig, ContextMiddleware, HookCx, Middleware, PreparedBatch,
-    PreparedCallVerdict, ReplyVerdict, StepVerdict, TurnInfo, TurnMiddleware,
+    AgentModeMiddleware, HookCx, Middleware, PreparedBatch, PreparedCallVerdict, ReplyVerdict,
+    StepVerdict, TurnInfo, TurnMiddleware,
 };
 use crate::session::provider::SessionProvider;
-use crate::test_utils::{Act, ScriptedMiddleware, UndoTestFixture, mock_querymt_tool_call};
+use crate::test_utils::{
+    Act, CompactionTrigger, ScriptedMiddleware, UndoTestFixture, mock_querymt_tool_call,
+};
 use crate::tools::{Tool as _, builtins::WriteFileTool};
 use async_trait::async_trait;
 use querymt::chat::{
@@ -935,9 +937,7 @@ async fn request_after_a_mid_run_compaction_matches_a_reload() {
         provider,
         Setup {
             stages: Some(custom_summary_hooks("what happened so far")),
-            middleware: vec![Arc::new(ContextMiddleware::new(
-                ContextConfig::with_manual_limit(1000),
-            ))],
+            middleware: vec![Arc::new(CompactionTrigger::at_window(1000))],
             ..Setup::default()
         },
     )
@@ -1185,9 +1185,7 @@ async fn stop_hook_continuation_survives_a_compaction_before_notices_are_stored(
                 "what happened so far",
                 &marker_dir.path().join("asked"),
             )),
-            middleware: vec![Arc::new(ContextMiddleware::new(
-                ContextConfig::with_manual_limit(1000),
-            ))],
+            middleware: vec![Arc::new(CompactionTrigger::at_window(1000))],
             ..Setup::default()
         },
     )
@@ -1334,9 +1332,7 @@ async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
         provider,
         Setup {
             stages: Some(hooks),
-            middleware: vec![Arc::new(ContextMiddleware::new(
-                ContextConfig::with_manual_limit(1000),
-            ))],
+            middleware: vec![Arc::new(CompactionTrigger::at_window(1000))],
             repository: Some(crate::config::RepositoryKnowledgeSettings {
                 delivery: crate::config::RepositoryKnowledgeDeliverySettings {
                     orientation: true,
@@ -1533,9 +1529,7 @@ async fn steering_arrives_while_tools_run() {
 /// next request stores it again.
 fn compacting_run_setup(extra: Vec<Arc<dyn Middleware>>) -> Setup {
     let mut middleware: Vec<Arc<dyn Middleware>> = extra;
-    middleware.push(Arc::new(ContextMiddleware::new(
-        ContextConfig::with_manual_limit(1000),
-    )));
+    middleware.push(Arc::new(CompactionTrigger::at_window(1000)));
     Setup {
         stages: Some(custom_summary_hooks("what happened so far")),
         middleware,

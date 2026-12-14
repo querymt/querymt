@@ -1224,13 +1224,17 @@ mod tests {
         );
         let (mut config, env, mut turn, _tempdir) = fixture(Stages::none(), Some(output)).await;
         config.execution_policy.compaction.auto = true;
-        config.middleware_drivers = vec![Arc::new(crate::middleware::ContextMiddleware::new(
-            // Force compaction before the first model request, even at initial zero usage.
-            crate::middleware::ContextConfig {
-                compact_at_percent: 0,
-                ..crate::middleware::ContextConfig::with_manual_limit(100)
-            },
-        ))];
+        // Force compaction before the first model request, even at initial zero usage.
+        config.middleware_drivers = vec![Arc::new(
+            crate::test_utils::ScriptedMiddleware::default().step_start([
+                crate::test_utils::Act::Say(crate::middleware::StepVerdict::Stop(
+                    crate::middleware::Stop::new(
+                        querymt_agent_core::events::StopType::ContextThreshold,
+                        "compaction requested",
+                    ),
+                )),
+            ]),
+        )];
         let before = config
             .provider
             .history_store()
@@ -1942,9 +1946,7 @@ mod tests {
             // A zero cap is already reached by a cycle with no spend.
             config
                 .middleware_drivers
-                .push(Arc::new(crate::middleware::LimitsMiddleware::new(
-                    crate::middleware::LimitsConfig::default().max_price_usd(0.0),
-                )));
+                .push(Arc::new(crate::test_utils::PriceCap::at(0.0)));
             let mut events = config.subscribe_events();
 
             let next = compact_stored(&config, &env, &mut turn)

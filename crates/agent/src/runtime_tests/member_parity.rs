@@ -392,6 +392,51 @@ async fn built_root_and_its_member_have_the_auth_models_and_recipes_extensions()
     fixture.agent.shutdown().await;
 }
 
+/// The root `AgentBuilder::build` returns has the three defaults and the step
+/// limit of its `max_steps` (first in the chain), and the member derived from
+/// it has the three defaults through the parent's member installer. A member
+/// has no `max_steps`, so no step limit (task 8.8, deviations.md DEV-128
+/// point 6, DEV-159).
+#[tokio::test]
+async fn built_root_and_its_member_have_the_three_defaults_and_the_root_its_step_limit() {
+    let fixture = fixture_with(|builder| builder.max_steps(7)).await;
+    let parent = fixture.agent.inner();
+    let member = fixture
+        .agent
+        .delegate("coder")
+        .expect("the delegate is built");
+    let defaults = [
+        "ContextMiddleware",
+        "OutputLimitRecoveryMiddleware",
+        "ParallelEditGuard",
+    ];
+    let names = |runtime: &crate::agent::AgentRuntime| -> Vec<&'static str> {
+        runtime
+            .config
+            .middleware_drivers
+            .iter()
+            .map(|driver| driver.name())
+            .collect()
+    };
+    let max_steps = |runtime: &crate::agent::AgentRuntime| {
+        runtime
+            .config
+            .create_driver()
+            .limits()
+            .and_then(|limits| limits.max_steps)
+    };
+    assert_eq!(names(&parent), defaults, "root");
+    assert_eq!(names(&member), defaults, "member");
+    assert_eq!(max_steps(&parent), Some(7), "the root's step limit");
+    assert_eq!(
+        parent.config.create_driver().len(),
+        4,
+        "limit, then defaults"
+    );
+    assert_eq!(max_steps(&member), None, "a member has no max_steps");
+    fixture.agent.shutdown().await;
+}
+
 /// The root `AgentBuilder::build` returns and the member derived from it each
 /// have a handler for `/worktree` (the worktree extension, from the
 /// composition root and from the parent's member installer), and each

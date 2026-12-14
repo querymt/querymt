@@ -9,6 +9,7 @@ pub mod helpers;
 pub mod hook_rig;
 pub mod mcp_harness;
 pub mod mocks;
+pub mod stand_ins;
 #[cfg(any(test, feature = "test-support"))]
 pub mod warn_capture;
 
@@ -18,3 +19,6 @@ pub use fixtures::*;
 pub use helpers::*;
 pub use hook_rig::HookRig;
 pub use mocks::*;
+pub use stand_ins::{
+    BatchNote, CompactionTrigger, NamedDriver, PriceCap, StepLimit, stub_middleware_table,
+};

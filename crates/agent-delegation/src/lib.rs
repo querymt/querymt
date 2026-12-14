@@ -56,6 +56,8 @@ mod mcp_tool_tests;
 #[cfg(test)]
 mod member_tests;
 #[cfg(test)]
+mod root_middleware_tests;
+#[cfg(test)]
 mod root_tests;
 #[cfg(test)]
 mod roster_ext_tests;

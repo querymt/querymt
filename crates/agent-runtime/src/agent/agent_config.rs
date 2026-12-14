@@ -126,6 +126,8 @@ pub struct KernelContext {
     /// (design D3, task 7.8).
     pub project_root: std::path::PathBuf,
     pub middleware_drivers: Vec<Arc<dyn Middleware>>,
+    /// What enforces `max_steps`, from the middleware table; first in the chain.
+    pub(crate) step_limit_driver: Option<Arc<dyn Middleware>>,
     pub auth_methods: Vec<AuthMethod>,
 
     // ── MCP servers (from TOML config, applied to every session) ────────
@@ -282,24 +284,16 @@ impl KernelContext {
         self
     }
 
+    /// Sets the step-limit driver `table` builds for `max_steps`.
+    pub fn with_step_limit(mut self, table: &crate::middleware::MiddlewareRegistry) -> Self {
+        self.step_limit_driver = table.step_limit(&self);
+        self
+    }
+
     /// Creates a `CompositeDriver` from the configured middleware drivers.
     pub fn create_driver(&self) -> CompositeDriver {
-        use crate::middleware::{LimitsConfig, LimitsMiddleware};
-
-        let mut drivers: Vec<Arc<dyn Middleware>> = Vec::new();
-
-        // Add LimitsMiddleware if configured
-        if let Some(max_steps) = self.max_steps {
-            drivers.push(Arc::new(LimitsMiddleware::new(
-                LimitsConfig::default().max_steps(max_steps),
-            )));
-        }
-
-        // Add all user-configured middleware drivers
-        for driver in &self.middleware_drivers {
-            drivers.push(driver.clone());
-        }
-
+        let mut drivers: Vec<_> = self.step_limit_driver.iter().cloned().collect();
+        drivers.extend(self.middleware_drivers.iter().cloned());
         CompositeDriver::new(drivers)
     }
 
@@ -958,7 +952,8 @@ mod tests {
         let config = Arc::new(
             AgentConfigBuilder::new(Arc::new(registry), storage, llm)
                 .with_max_steps(100)
-                .build(),
+                .build()
+                .with_step_limit(&crate::middleware::builtin::middleware_table()),
         );
         let _driver = config.create_driver();
         let limits = config.get_session_limits();

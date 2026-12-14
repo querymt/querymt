@@ -10,78 +10,47 @@ use anyhow::{Context, Result};
 
 use crate::agent::agent_config::KernelContext;
 use crate::config::MiddlewareEntry;
-use crate::middleware::{
-    ContextConfig, ContextMiddleware, MIDDLEWARE_REGISTRY, Middleware,
-    OutputLimitRecoveryMiddleware, ParallelEditGuard, ParallelEditMode,
-};
+use crate::middleware::{Middleware, MiddlewareRegistry};
 
-/// Driver names that block the matching auto-added default.
-const CONTEXT_DRIVER: &str = "ContextMiddleware";
-const RECOVERY_DRIVER: &str = "OutputLimitRecoveryMiddleware";
-const GUARD_DRIVER: &str = "ParallelEditGuard";
-
-fn has_entry(entries: &[MiddlewareEntry], type_name: &str) -> bool {
-    entries.iter().any(|e| e.middleware_type == type_name)
-}
-
-fn has_driver(drivers: &[Arc<dyn Middleware>], name: &str) -> bool {
-    drivers.iter().any(|d| d.name() == name)
-}
-
-/// Builds the drivers for `entries` plus the auto-added defaults.
+/// Builds the drivers for `entries` plus the default drivers of `table`.
 ///
-/// `existing` are drivers the caller already installed (programmatic
-/// factories); they only influence which defaults are added. `config` is the
-/// agent config built so far; factories read the compaction policy, event sink
-/// and tool registry from it. The returned drivers are in installation order:
-/// entries first, then context, output-limit recovery and the parallel edit
-/// guard (the guard goes last so its note is the final message of a request).
-///
-/// A default is skipped when the caller supplied a driver of that kind or any
-/// entry of that type exists, including one turned off by its own config.
+/// `existing` are drivers the caller already installed; they only influence
+/// which defaults are added. `config` is the agent config built so far. The
+/// drivers come in installation order: entries first, then the defaults in
+/// registration order. A default is skipped when its condition does not hold,
+/// a driver of its name exists, or an entry of its type exists (also one
+/// turned off by its own config).
 ///
 /// # Errors
 ///
-/// Fails on the first entry with an unknown type or invalid configuration,
-/// naming the middleware type.
+/// Fails on the first entry with an unknown type (every entry, for an empty
+/// `table`) or invalid configuration, naming the middleware type.
 pub fn build_from_entries(
     entries: &[MiddlewareEntry],
     existing: &[Arc<dyn Middleware>],
     config: &KernelContext,
+    table: &MiddlewareRegistry,
 ) -> Result<Vec<Arc<dyn Middleware>>> {
-    let mut built = Vec::with_capacity(entries.len() + 3);
+    let mut built = Vec::with_capacity(entries.len() + table.defaults.len());
     let cx = super::factory::FactoryCx::of(config);
 
     for entry in entries {
-        let driver = MIDDLEWARE_REGISTRY
+        let driver = table
             .create(&entry.middleware_type, &entry.config, &cx)
             .with_context(|| format!("middleware '{}'", entry.middleware_type))?;
         built.extend(driver);
     }
 
-    let present = |built: &[Arc<dyn Middleware>], name: &str| {
-        has_driver(existing, name) || has_driver(built, name)
-    };
-
-    if config.execution_policy.compaction.auto
-        && !has_entry(entries, "context")
-        && !present(&built, CONTEXT_DRIVER)
-    {
-        log::info!("Auto-enabling ContextMiddleware for compaction");
-        built.push(Arc::new(ContextMiddleware::new(
-            ContextConfig::default().auto_compact(true),
-        )));
-    }
-
-    if !has_entry(entries, "output_limit_recovery") && !present(&built, RECOVERY_DRIVER) {
-        built.push(Arc::new(OutputLimitRecoveryMiddleware::default()));
-    }
-
-    if !has_entry(entries, "parallel_edit_guard") && !present(&built, GUARD_DRIVER) {
-        built.push(Arc::new(ParallelEditGuard::new(
-            config.tool_registry.clone(),
-            ParallelEditMode::Warn,
-        )));
+    for d in &table.defaults {
+        let skipped = !(d.condition)(config)
+            || entries.iter().any(|e| e.middleware_type == d.entry_type)
+            || existing
+                .iter()
+                .chain(&built)
+                .any(|x| x.name() == d.driver_name);
+        if !skipped {
+            built.push((d.build)(config));
+        }
     }
 
     Ok(built)
@@ -90,7 +59,25 @@ pub fn build_from_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::{NamedDriver, stub_middleware_table};
     use serde_json::json;
+
+    const CONTEXT_DRIVER: &str = "ContextMiddleware";
+    const RECOVERY_DRIVER: &str = "OutputLimitRecoveryMiddleware";
+    const GUARD_DRIVER: &str = "ParallelEditGuard";
+
+    /// The assembly over a stub table of the built-in shape (drivers that
+    /// decide nothing), plus the real `limits` factory for the test of its
+    /// config error, which moves with that factory.
+    fn build_from_entries(
+        entries: &[MiddlewareEntry],
+        existing: &[Arc<dyn Middleware>],
+        config: &KernelContext,
+    ) -> Result<Vec<Arc<dyn Middleware>>> {
+        let mut table = stub_middleware_table();
+        table.register(Arc::new(crate::middleware::limits::LimitsFactory));
+        super::build_from_entries(entries, existing, config, &table)
+    }
 
     fn entry(kind: &str, config: serde_json::Value) -> MiddlewareEntry {
         MiddlewareEntry {
@@ -142,10 +129,70 @@ mod tests {
     #[tokio::test]
     async fn existing_driver_suppresses_the_matching_default() {
         let (config, _dir) = config().await;
-        let existing: Vec<Arc<dyn Middleware>> =
-            vec![Arc::new(OutputLimitRecoveryMiddleware::default())];
+        let existing: Vec<Arc<dyn Middleware>> = vec![Arc::new(NamedDriver(RECOVERY_DRIVER))];
         let built = build_from_entries(&[], &existing, &config).unwrap();
         assert_eq!(names(&built), [CONTEXT_DRIVER, GUARD_DRIVER]);
+    }
+
+    // Pins of 8.8 (DEV-128 point 2): the rest of the skip rules and the order.
+
+    #[tokio::test]
+    async fn entries_come_first_then_the_defaults_in_order() {
+        let (config, _dir) = config().await;
+        let built = build_from_entries(&[entry("dedup_check", json!({}))], &[], &config).unwrap();
+        assert_eq!(
+            names(&built),
+            [
+                "DedupCheckMiddleware",
+                CONTEXT_DRIVER,
+                RECOVERY_DRIVER,
+                GUARD_DRIVER
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_enabled_entry_of_the_type_takes_the_place_of_its_default() {
+        let (config, _dir) = config().await;
+        let entries = [
+            entry("parallel_edit_guard", json!({})),
+            entry("output_limit_recovery", json!({})),
+        ];
+        let built = build_from_entries(&entries, &[], &config).unwrap();
+        assert_eq!(
+            names(&built),
+            [GUARD_DRIVER, RECOVERY_DRIVER, CONTEXT_DRIVER],
+            "each entry builds its driver once; only the context default is added"
+        );
+    }
+
+    #[tokio::test]
+    async fn existing_context_and_guard_suppress_their_defaults() {
+        let (config, _dir) = config().await;
+        let existing: Vec<Arc<dyn Middleware>> = vec![
+            Arc::new(NamedDriver(CONTEXT_DRIVER)),
+            Arc::new(NamedDriver(GUARD_DRIVER)),
+        ];
+        let built = build_from_entries(&[], &existing, &config).unwrap();
+        assert_eq!(names(&built), [RECOVERY_DRIVER]);
+    }
+
+    #[tokio::test]
+    async fn no_context_default_without_automatic_compaction() {
+        use crate::agent::agent_config_builder::AgentConfigBuilder;
+        use crate::config::RuntimeExecutionPolicy;
+        use crate::session::sqlite_storage::SqliteStorage;
+        use crate::test_utils::helpers::empty_plugin_registry;
+        let (registry, _dir) = empty_plugin_registry().unwrap();
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let llm = querymt::LLMParams::new().provider("mock").model("mock");
+        let mut policy = RuntimeExecutionPolicy::default();
+        policy.compaction.auto = false;
+        let config = AgentConfigBuilder::new(Arc::new(registry), storage, llm)
+            .with_execution_policy(policy)
+            .build();
+        let built = build_from_entries(&[], &[], &config).unwrap();
+        assert_eq!(names(&built), [RECOVERY_DRIVER, GUARD_DRIVER]);
     }
 
     #[tokio::test]

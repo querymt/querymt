@@ -135,7 +135,6 @@ async fn lifecycle_order_of_the_default_composition() {
         [
             "core",
             "sessions",
-            "member middleware",
             "member knowledge delivery",
             "profiles",
             "plugins",
@@ -149,6 +148,7 @@ async fn lifecycle_order_of_the_default_composition() {
             "remote_sessions",
             "member skills",
             "schedules",
+            "member middleware",
             "members",
         ],
         "recorded start order; the stop order is the reverse"

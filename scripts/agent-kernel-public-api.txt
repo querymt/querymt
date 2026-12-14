@@ -86,6 +86,7 @@ agent/agent_config.rs: fn impl KernelContext::tool_config_snapshot
 agent/agent_config.rs: fn impl KernelContext::tool_inventory
 agent/agent_config.rs: fn impl KernelContext::tool_registry_arc
 agent/agent_config.rs: fn impl KernelContext::with_middleware
+agent/agent_config.rs: fn impl KernelContext::with_step_limit
 agent/agent_config.rs: fn impl KernelContext::workspace_manager_actor
 agent/agent_config.rs: fn impl KernelContext::workspace_service
 agent/agent_config.rs: struct KernelContext
@@ -1908,11 +1909,14 @@ middleware/factory.rs: fn impl  FactoryCx<'a>::execution_policy
 middleware/factory.rs: fn impl  FactoryCx<'a>::of
 middleware/factory.rs: fn impl  FactoryCx<'a>::tool_registry
 middleware/factory.rs: fn impl MiddlewareRegistry::create
+middleware/factory.rs: fn impl MiddlewareRegistry::empty
 middleware/factory.rs: fn impl MiddlewareRegistry::get
+middleware/factory.rs: fn impl MiddlewareRegistry::register
+middleware/factory.rs: fn impl MiddlewareRegistry::register_default
+middleware/factory.rs: fn impl MiddlewareRegistry::register_step_limit
 middleware/factory.rs: fn impl MiddlewareRegistry::type_names
 middleware/factory.rs: fn trait MiddlewareFactory::create
 middleware/factory.rs: fn trait MiddlewareFactory::type_name
-middleware/factory.rs: static MIDDLEWARE_REGISTRY
 middleware/factory.rs: struct FactoryCx
 middleware/factory.rs: struct MiddlewareRegistry
 middleware/factory.rs: trait MiddlewareFactory
@@ -1971,6 +1975,7 @@ middleware/middleware_driver.rs: struct Stop
 middleware/middleware_driver.rs: struct TurnInfo
 middleware/middleware_driver.rs: trait Middleware
 middleware/middleware_driver.rs: trait TurnMiddleware
+middleware/mod.rs: mod builtin
 middleware/mod.rs: mod dedup_check
 middleware/mod.rs: mod driver
 middleware/mod.rs: mod error
@@ -1982,7 +1987,7 @@ middleware/mod.rs: use context::{ContextConfig, ContextMiddleware}
 middleware/mod.rs: use dedup_check::{
 middleware/mod.rs: use driver::{
 middleware/mod.rs: use error::{MiddlewareError, Result}
-middleware/mod.rs: use factory::{
+middleware/mod.rs: use factory::{FactoryCx, MiddlewareFactory, MiddlewareRegistry, enabled_flag}
 middleware/mod.rs: use limits::{LimitsConfig, LimitsMiddleware}
 middleware/mod.rs: use middleware_driver::{
 middleware/mod.rs: use modes::AgentModeMiddleware

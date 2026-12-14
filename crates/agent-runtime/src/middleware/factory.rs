@@ -18,7 +18,6 @@
 use crate::agent::agent_config::KernelContext;
 use crate::middleware::Middleware;
 use anyhow::Result;
-use once_cell::sync::Lazy;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -92,41 +91,66 @@ pub trait MiddlewareFactory: Send + Sync {
     fn create(&self, config: &Value, cx: &FactoryCx<'_>) -> Result<Option<Arc<dyn Middleware>>>;
 }
 
-/// Global middleware registry (lazy singleton)
-///
-/// Access this to create middleware from config entries:
-/// ```ignore
-/// use crate::middleware::MIDDLEWARE_REGISTRY;
-///
-/// let middleware = MIDDLEWARE_REGISTRY.create("dedup_check", &config, &agent)?;
-/// ```
-pub static MIDDLEWARE_REGISTRY: Lazy<MiddlewareRegistry> = Lazy::new(MiddlewareRegistry::new);
+type DefaultBuild = Box<dyn Fn(&KernelContext) -> Arc<dyn Middleware> + Send + Sync>;
+type StepLimitBuild = Box<dyn Fn(usize) -> Arc<dyn Middleware> + Send + Sync>;
+pub(crate) struct DefaultDriver {
+    pub(crate) entry_type: &'static str,
+    pub(crate) driver_name: &'static str,
+    pub(crate) condition: Box<dyn Fn(&KernelContext) -> bool + Send + Sync>,
+    pub(crate) build: DefaultBuild,
+}
 
-/// Registry of available middleware factories
+/// What the assembly can build: the named factories of the `[[middleware]]`
+/// entries, the default drivers and the step limit. A package builds one
+/// table; the root and the members receive it. An empty table has none, so
+/// every entry fails with `unknown middleware type`.
+#[derive(Default)]
 pub struct MiddlewareRegistry {
     factories: HashMap<&'static str, Arc<dyn MiddlewareFactory>>,
+    pub(crate) defaults: Vec<DefaultDriver>,
+    step_limit: Option<StepLimitBuild>,
 }
 
 impl MiddlewareRegistry {
-    fn new() -> Self {
-        let mut registry = Self {
-            factories: HashMap::new(),
-        };
-        // Register built-in factories
-        registry.register(Arc::new(super::dedup_check::DedupCheckFactory));
-        registry.register(Arc::new(
-            super::parallel_edit_guard::ParallelEditGuardFactory,
-        ));
-        registry.register(Arc::new(super::limits::LimitsFactory));
-        registry.register(Arc::new(super::context::ContextFactory));
-        registry.register(Arc::new(super::modes::AgentModeFactory));
-        registry.register(Arc::new(super::modes::PlanModeCompatFactory));
-        registry.register(Arc::new(super::output_limit::OutputLimitRecoveryFactory));
-        registry
+    /// A table with no factory and no default driver.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::default()
     }
 
-    fn register(&mut self, factory: Arc<dyn MiddlewareFactory>) {
+    /// Adds a named factory; a later one of the same type name replaces it.
+    pub fn register(&mut self, factory: Arc<dyn MiddlewareFactory>) {
         self.factories.insert(factory.type_name(), factory);
+    }
+
+    /// Adds a default driver, built when `condition` holds and neither an
+    /// entry of `entry_type` nor a driver named `driver_name` exists.
+    pub fn register_default(
+        &mut self,
+        entry_type: &'static str,
+        driver_name: &'static str,
+        condition: impl Fn(&KernelContext) -> bool + Send + Sync + 'static,
+        build: impl Fn(&KernelContext) -> Arc<dyn Middleware> + Send + Sync + 'static,
+    ) {
+        self.defaults.push(DefaultDriver {
+            entry_type,
+            driver_name,
+            condition: Box::new(condition),
+            build: Box::new(build),
+        });
+    }
+
+    /// Sets how the `max_steps` driver is built.
+    pub fn register_step_limit(
+        &mut self,
+        build: impl Fn(usize) -> Arc<dyn Middleware> + Send + Sync + 'static,
+    ) {
+        self.step_limit = Some(Box::new(build));
+    }
+
+    /// The driver for `config.max_steps`, if both are set.
+    pub(crate) fn step_limit(&self, config: &KernelContext) -> Option<Arc<dyn Middleware>> {
+        Some(self.step_limit.as_ref()?(config.max_steps?))
     }
 
     /// Get a factory by type name
@@ -163,18 +187,17 @@ impl MiddlewareRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn test_registry_has_dedup_check() {
-        let types = MIDDLEWARE_REGISTRY.type_names();
+        let types = crate::middleware::builtin::middleware_table().type_names();
         assert!(types.contains(&"dedup_check"));
     }
 
     #[test]
     fn test_unknown_middleware_type() {
         // Create a minimal agent for testing - this will fail but we're testing the error path
-        let result = MIDDLEWARE_REGISTRY.get("unknown_type");
+        let table = crate::middleware::builtin::middleware_table();
+        let result = table.get("unknown_type");
         assert!(result.is_none());
     }
 }

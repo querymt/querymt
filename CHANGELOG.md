@@ -13,6 +13,29 @@
 
 ### Changed
 
+- **BREAKING (Rust API, `querymt-agent-runtime`): the built-in middleware are
+  assembled from a table the composition root passes in (task 8.8).**
+  `querymt_agent_runtime::middleware::MIDDLEWARE_REGISTRY` is removed.
+  `MiddlewareRegistry` is now the table: `MiddlewareRegistry::empty()` has no
+  named factory and no default driver, `register` adds a named factory and
+  `register_default(entry_type, driver_name, condition, build)` a default
+  driver; `build_from_entries` takes the table as a fourth parameter. The
+  table of the built-in middleware is `middleware::builtin::middleware_table()`;
+  `AgentBuilder::build` builds it once and gives it to the root
+  (`RootParts::middleware_table`) and to the members
+  (`middleware::builtin::member_factory`, listed with the other extensions).
+  A runtime built with an empty table adds no default driver and fails every
+  `[[middleware]]` entry with `unknown middleware type: <name>`. The members'
+  middleware installer is now listed by the composition root (it was the
+  runtime's own first installer), so it runs after the repository-knowledge
+  installer. `KernelContext::create_driver` no longer adds a step limit of
+  its own: the table's step-limit driver (`MiddlewareRegistry::register_step_limit`,
+  `KernelContext::with_step_limit`), built from `max_steps`, is the first driver
+  of the chain. `build_root` (so `AgentBuilder::build`) refuses a root whose
+  `max_steps` is set while no driver of the chain reports a step limit, with
+  the text `max_steps is set to <n> but no driver in the middleware chain
+  enforces a step limit`; a runtime built with `AgentRuntime::from_config`
+  or `from_config_with` in that case is not refused and logs one warning.
 - **BREAKING (Rust API, `querymt-agent-runtime`): the auth, models and recipes
   extensions leave the runtime (`querymt-agent-providers`).**
   `querymt_agent_runtime::auth::OAuthKeyResolver` is removed from the public

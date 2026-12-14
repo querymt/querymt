@@ -23,7 +23,7 @@ use querymt_agent_runtime::config::{
     DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
     SkillsConfig, ToolRef,
 };
-use querymt_agent_runtime::middleware::{FactoryCx, Middleware};
+use querymt_agent_runtime::middleware::{FactoryCx, Middleware, MiddlewareRegistry};
 use querymt_agent_runtime::session::provider::SessionProvider;
 use querymt_agent_runtime::session::store::SessionStore;
 use std::path::PathBuf;
@@ -55,6 +55,11 @@ pub struct RootParts {
     pub skills: Option<SkillsConfig>,
     pub middleware_factories: Vec<MiddlewareFactory>,
     pub middleware_entries: Vec<MiddlewareEntry>,
+    /// What the assembly can build: the named factories of the entries and the
+    /// default drivers, built once by the package that owns the middleware
+    /// (the members get the same value through its member installer). An
+    /// empty table gives no default and fails every entry as unknown.
+    pub middleware_table: Arc<MiddlewareRegistry>,
     /// The extensions the composition root adds to the root's runtime.
     pub extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     /// The routing of delegates that run on a peer: its table and tools. Used
@@ -176,6 +181,7 @@ pub async fn build_root(
         &delegation.middleware_entries,
         &middleware_drivers,
         &initial_config,
+        &delegation.middleware_table,
     ) {
         Ok(assembled) => {
             middleware_drivers.extend(assembled);
@@ -185,7 +191,22 @@ pub async fn build_root(
         Err(error) => Err(error),
     };
     let initial = Arc::try_unwrap(initial_config).unwrap_or_else(|arc| (*arc).clone());
-    let config = Arc::new(initial.with_middleware(middleware_drivers));
+    let config = initial
+        .with_middleware(middleware_drivers)
+        .with_step_limit(&delegation.middleware_table);
+    // A step limit that nothing enforces is refused (the chain's limits hold
+    // no `max_steps`); a bad root entry is reported with the delegates below.
+    if let (Some(steps), true) = (config.max_steps, root_assembly.is_ok())
+        && config
+            .get_session_limits()
+            .and_then(|l| l.max_steps)
+            .is_none()
+    {
+        anyhow::bail!(
+            "max_steps is set to {steps} but no driver in the middleware chain enforces a step limit"
+        );
+    }
+    let config = Arc::new(config);
     let mut extensions = delegation.extensions;
     // The member-runtimes port and the members' `SessionHost`, for every root
     // (a root with delegation disabled still has members to shut down). It

@@ -1,14 +1,12 @@
-//! What each feature gives a member runtime (design D3, task 7.8): the
-//! installers of the skills, middleware, worktree and repository knowledge
-//! delivery features (the skills' installer is the skills package's). The hooks give a member nothing (a member has had no
-//! hooks of its own at any time) and the mesh's installer is the mesh
-//! package's. Each feature's in-place extension registers its own
-//! [`MemberInstaller`] on the runtime's port and takes its inputs from the
-//! runtime's configuration when it is installed; a member is derived by
-//! running the port of its parent. The port lists the installers in the order
-//! the parts were applied before they were installers: skills, middleware,
-//! worktree, repository knowledge delivery (the order the extensions are
-//! installed in, `Core::default_extensions`).
+//! What the kernel's own features give a member runtime (design D3, task
+//! 7.8): the installer of the repository knowledge delivery. The installers of
+//! the skills, the middleware and the mesh are their packages' (the
+//! middleware's takes the table the root's drivers were assembled from, task
+//! 8.8); the hooks give a member nothing (a member has had no hooks of its own
+//! at any time). Each feature's extension registers its own
+//! [`MemberInstaller`] on the runtime's port; a member is derived by running
+//! the port of its parent, in the order the extensions are installed in
+//! (`Core::default_extensions`: this one, then the composition root's).
 
 use crate::agent::agent_config::KernelContext;
 use crate::config::{MemberBuildSpec, RuntimeScope};
@@ -19,34 +17,6 @@ use std::sync::Arc;
 
 /// The repository knowledge a runtime shares with its members.
 pub type SharedRepositoryKnowledge = Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>;
-
-fn failed(
-    extension: &'static str,
-    error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
-) -> InstallError {
-    InstallError::Failed {
-        extension: ExtensionId::new(extension),
-        source: error.into(),
-    }
-}
-
-/// The member's middleware: its configured entries and the shared defaults,
-/// through the assembly path of `AgentBuilder::build`.
-struct MiddlewareMember;
-
-impl MemberInstaller for MiddlewareMember {
-    fn install_member(
-        &self,
-        member: &MemberBuildSpec,
-        builder: &mut MemberBuilder,
-    ) -> Result<(), InstallError> {
-        if member.scope != RuntimeScope::Inherit {
-            return Ok(());
-        }
-        apply_middleware_from_config(builder.config_mut(), &member.middleware)
-            .map_err(|error| failed("middleware", error))
-    }
-}
 
 /// The runtime's repository knowledge, shared with the member, and the
 /// member's own delivery override.
@@ -121,13 +91,6 @@ fn installs(
     })
 }
 
-/// The middleware extension's installer.
-pub(crate) fn middleware_installs(derives_members: bool) -> Option<Arc<dyn Extension>> {
-    installs(derives_members, "member middleware", || {
-        Arc::new(MiddlewareMember)
-    })
-}
-
 /// The repository knowledge delivery extension's installer: the runtime's
 /// registry and retrieval marker.
 pub(crate) fn knowledge_installs(
@@ -140,41 +103,4 @@ pub(crate) fn knowledge_installs(
             retrieval_usable: config.repository_retrieval_usable.clone(),
         })
     })
-}
-
-/// Applies middleware from config entries (plus the shared defaults) to a builder.
-///
-/// Uses the same assembly path as `AgentBuilder::build`, so an invalid entry
-/// fails identically for single agents, planners and delegates.
-///
-/// # Errors
-///
-/// Fails when an entry has an unknown type or invalid configuration.
-fn apply_middleware_from_config(
-    builder: &mut crate::agent::agent_config_builder::AgentConfigBuilder,
-    entries: &[crate::config::MiddlewareEntry],
-) -> anyhow::Result<()> {
-    use crate::agent::agent_config_builder::AgentConfigBuilder;
-    use crate::config::RuntimeExecutionPolicy;
-
-    // Lightweight snapshot of the config built so far: factories only read the
-    // compaction policy, event journal/sink and tool registry from it.
-    let ephemeral_policy = RuntimeExecutionPolicy {
-        compaction: builder.compaction_config().clone(),
-        ..Default::default()
-    };
-    let factory_config = AgentConfigBuilder::from_provider(
-        builder.storage().clone(),
-        builder.provider().clone(),
-        builder.event_journal(),
-    )
-    .with_execution_policy(ephemeral_policy)
-    .with_tool_registry(builder.tool_registry_snapshot())
-    .build();
-
-    let existing = builder.middleware_snapshot();
-    for driver in crate::middleware::build_from_entries(entries, &existing, &factory_config)? {
-        builder.push_middleware(driver);
-    }
-    Ok(())
 }

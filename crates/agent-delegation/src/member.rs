@@ -213,7 +213,14 @@ pub(crate) fn parent_for_tests(
     if let Some(service) = workspace_service {
         builder = builder.with_workspace_service(service);
     }
-    let mut factories = vec![crate::members::members_factory(roster.clone())];
+    // The composition root lists the middleware's member installer, built
+    // from the table of the built-in middleware (task 8.8).
+    let mut factories = vec![
+        crate::members::members_factory(roster.clone()),
+        querymt_agent_runtime::middleware::builtin::member_factory(Arc::new(
+            querymt_agent_runtime::middleware::builtin::middleware_table(),
+        )),
+    ];
     factories.extend(extensions);
     let handle = Arc::new(
         querymt_agent_runtime::agent::AgentRuntime::from_config_with(

@@ -264,7 +264,7 @@ What each hard-wired place becomes:
 |---|---|
 | `agent/handle/ext.rs` `ext_method_handler`, the lists in `control/capabilities.rs` `get_capabilities`, the constants `QMT_NOTIFICATION_*` in `acp/shared.rs` and `DOWNLOAD_PROGRESS_METHOD` in `agent/recipe_downloads.rs` | calls (D4) |
 | the built-in tool list in `agent/builtin_tools/`, tools added by `agent/agent_config_builder.rs` | `b.tool(...)` |
-| the fixed registration in `middleware/factory.rs` | `b.middleware_factory(...)` with `FactoryCx` (D5) |
+| the fixed registration in `middleware/factory.rs` (`MIDDLEWARE_REGISTRY`) | one table value, `MiddlewareRegistry`, built once by the middleware package and passed to the root (`RootParts::middleware_table`) and, through the package's member installer, to its members; **not** `b.middleware_factory(...)` and **not** a default-drivers list port: nothing reads either (deviations.md DEV-156, user's root answer (3a) point 3; DEV-128 note) (D5) |
 | direct calls into `hooks/engine.rs` and `agent/repository_delivery.rs` from `agent/execution/`, `agent/session_actor.rs`, `agent/session_materializer.rs` and `agent/handle/` | stages (D6) |
 | the `delegate` and `write_file`/`apply_patch` branches of `agent/execution/tool_calls.rs` `record_tool_side_effects`, `agent/execution/wait.rs` `DelegationRecovery` | `Tool::after_call` and `WaitSet` (D6) |
 | `agent/execution/tool_calls.rs` `restricted_mesh_tool` | `Tool::restricted_definition` (D6) |
@@ -443,6 +443,8 @@ A golden test (task 3.5) records the report for the builds and states listed in 
 | | scheduler: `schedule_repository` |
 | | root (knowledge delivery): `knowledge_store`, `repository_knowledge`, `repository_delivery`, `repository_retrieval_usable`, `counted_in_retrieval_usable` |
 | | removed: `owner_host` (the owner is the `AgentRuntime`) |
+
+**The middleware table (task 8.8, deviations.md DEV-156 to DEV-158).** The kernel owns one value, `MiddlewareRegistry`, that carries the named factories, the default drivers (per default: entry type, driver name, condition, build) and the builder of the step-limit driver. A package builds it once (`querymt-agent-middleware`; until the move `middleware/builtin.rs`); `build_from_entries(entries, existing, config, table)` names no package type and keeps the order and the skip rules; the root gets the table through `RootParts`, assembling before `from_config_with` installs, as before; members get the same value through the package's `MemberInstaller`, which the composition root lists. A runtime built without the table (`MiddlewareRegistry::empty()`) has no named factory and no default, and an entry fails with `unknown middleware type`. There is no `b.middleware_factory` and no default-drivers list port. `max_steps` stays on `KernelContext` and is enforced by the table's step-limit driver, kept beside `middleware_drivers` (`KernelContext::with_step_limit`) and first in `create_driver`'s chain; `build_root` refuses a root whose `max_steps` no driver of the chain reports (a new text that names no package type), and a runtime built through `from_config`/`from_config_with` is **unenforced**: it is not checked and logs one warning (DEV-158). New kernel items: `MiddlewareRegistry::{empty, register, register_default, register_step_limit}` and `KernelContext::with_step_limit`.
 
 `MiddlewareFactory::create` takes `&FactoryCx` instead of `&AgentConfig`. `FactoryCx` has the three things the factories read today: `event_sink`, `tool_registry` and `execution_policy`. The closure of `AgentBuilder::middleware` takes the same value (D3).
 

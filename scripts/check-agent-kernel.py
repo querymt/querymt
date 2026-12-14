@@ -19,6 +19,11 @@ Fails when
   * a non-test `.rs` file of crates/agent-runtime/src is on neither the
     kernel list nor DESTINATIONS (the package and task that move it), or a
     DESTINATIONS entry matches no such file (deviations.md DEV-125);
+  * the items that are `pub` only under `test-support` (scripts/agent-kernel-test-support.txt,
+    one line per item, grouped as single items, macro entries, fixture modules and gated
+    test files; --write-api regenerates it) differ from the list, or their number exceeds
+    `test_support_items` of the allowance (DEV-140 point 3; it only goes down; the
+    production line count and the public-item list do not read these items);
   * until task 10.2 removes this count: a progress word (mesh, peer, ...)
     occurs more often outside comments in the kernel files than the allowance
     says.
@@ -117,11 +122,10 @@ DESTINATIONS = [
     # querymt-agent-middleware (task 8.8)
     *[
         (f"middleware/{name}.rs", "querymt-agent-middleware", "8.8")
-        for name in "context dedup_check limits modes output_limit parallel_edit_guard presets".split()
+        for name in "builtin context dedup_check limits modes output_limit parallel_edit_guard presets".split()
     ],
-    # `MiddlewareMember` with the middleware package, `KnowledgeMember` with
-    # `knowledge/` (deviations.md DEV-94 ruling)
-    ("agent/member_installers.rs", "querymt-agent-middleware, querymt-agent", "8.8, 9.6"),
+    # `KnowledgeMember` with `knowledge/` (deviations.md DEV-94 ruling)
+    ("agent/member_installers.rs", "querymt-agent", "9.6"),
     # querymt-agent-acp (task 9.3; 9.2 prepares)
     ("acp/", "querymt-agent-acp", "9.3"),
     ("control/elicitation_recovery.rs", "querymt-agent-acp", "9.3"),
@@ -476,9 +480,14 @@ def strip_comments_outside_strings(lines):
 
 def public_items(rel: str, lines):
     """`kind path` of every public item of the production part of a file."""
+    return [text for _, text in public_item_lines(rel, lines)]
+
+
+def public_item_lines(rel: str, lines):
+    """(line index, `rel: kind path`) of every public item of `lines`."""
     items = []
     context = []  # (indent, name) of enclosing impl/trait/mod headers
-    for line in lines:
+    for number, line in enumerate(lines):
         stripped = line.strip()
         if not stripped or stripped.startswith(("//", "#[", "*")):
             continue
@@ -496,7 +505,7 @@ def public_items(rel: str, lines):
             kind, rest = item.group("kind"), item.group("rest")
             name = re.split(r"[\s<({:;=,]", rest, maxsplit=1)[0] if kind != "use" else rest.rstrip("; ")
             path = "::".join([c[1] for c in context] + [name])
-            items.append(f"{rel}: {kind} {path}")
+            items.append((number, f"{rel}: {kind} {path}"))
             if kind in ("struct", "enum", "trait", "mod", "union") and "{" in line and "}" not in line:
                 context.append((indent, f"{kind} {name}"))
             continue
@@ -509,12 +518,12 @@ def public_items(rel: str, lines):
             member = TRAIT_MEMBER.match(line)
             if member:
                 items.append(
-                    f"{rel}: {member.group('kind')} {'::'.join(c[1] for c in context)}::{member.group('name')}"
+                    (number, f"{rel}: {member.group('kind')} {'::'.join(c[1] for c in context)}::{member.group('name')}")
                 )
                 continue
         field = PUB_FIELD.match(line)
         if field and context:
-            items.append(f"{rel}: field {'::'.join(c[1] for c in context)}::{field.group('name')}")
+            items.append((number, f"{rel}: field {'::'.join(c[1] for c in context)}::{field.group('name')}"))
     return items
 
 
@@ -538,6 +547,155 @@ def measure(root: Path, verbose: bool = False):
                         print(f"{word}: {KERNEL_SRC}/{rel}:{number}: {line.strip()}", file=sys.stderr)
         api.extend(public_items(rel, production))
     return {"files": len(files), "production_lines": total, "words": words}, sorted(api)
+
+
+# The test-support count (deviations.md DEV-140 point 3, user answer (b)): items that are
+# `pub` only under the `test-support` feature and expose a kernel item to another
+# package's tests. A pattern of its own: CFG_TEST stays as it is, because the production
+# line count and the edge scan read it. A gate counts when its predicate names
+# `feature = "test-support"` and is not negated (`not(any(test, ..))` gates the opposite).
+TEST_SUPPORT_GATE = re.compile(r'^\s*#\[cfg\([^\n]*feature = "test-support"[^\n]*\)\]\s*$')
+TEST_SUPPORT_MACRO = re.compile(r"^\s*test_support_pub!\s*\{")
+CFG_TEST_ONLY = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
+GATED_MOD_FILE = re.compile(r"^\s*pub\s+mod\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*;")
+GATED_MOD_BLOCK = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
+TEST_SUPPORT_GROUPS = ["single items", "macro entries", "fixture modules", "gated test files"]
+
+
+def is_test_support_gate(line: str):
+    return bool(TEST_SUPPORT_GATE.match(line)) and "not(" not in line
+
+
+def gated_span(lines, gate: int):
+    """(first line of the item, line after its end) of what the attribute at `gate` gates.
+    Attributes and comments between the `cfg` and the item are skipped. The span ends at
+    the item's closing brace, at a `;`, or, for a field or a statement, at a `,` outside
+    every bracket."""
+    first = gate + 1
+    while first < len(lines) and (not lines[first].strip() or lines[first].strip().startswith(("#[", "//"))):
+        first += 1
+    depth, opened, j = 0, False, first
+    while j < len(lines):
+        code = LITERAL.sub('""', lines[j]).split("//", 1)[0]
+        depth += sum(code.count(c) for c in "{([") - sum(code.count(c) for c in "})]")
+        opened = opened or "{" in code
+        j += 1
+        if opened and depth <= 0:
+            break
+        if not opened and depth <= 0 and code.rstrip().endswith((";", ",")):
+            break
+    return first, j
+
+
+def cfg_test_lines(lines):
+    """Indices of the lines of `#[cfg(test)]` items, which no other package sees."""
+    skip = set()
+    for gate, line in enumerate(lines):
+        if CFG_TEST_ONLY.match(line):
+            _, end = gated_span(lines, gate)
+            skip.update(range(gate, end))
+    return skip
+
+
+def test_support_items(root: Path):
+    """{group: sorted items} of the items that are `pub` only under `test-support` in the
+    kernel files: single items (also the gated items of an `impl`), the `test_support_pub!`
+    entries, the items of gated `mod` blocks, and the items of whole test files that a gated
+    `pub mod name;` line makes reachable (read from line 1). A `pub mod name;` line and a
+    struct field are not items (the module's items and the struct count). A gated
+    `pub use` counts once per name it re-exports that a kernel file defines as a
+    non-module item (it exposes that kernel item); a re-export of another package's item
+    or of a module whose items count is not an item. Files with a 9.5 destination are not
+    kernel files and are not read."""
+    files = dict(kernel_files(root))
+    groups = {group: [] for group in TEST_SUPPORT_GROUPS}
+    whole = {}  # rel of a whole gated file -> the line that reaches it
+    texts = {rel: path.read_text(encoding="utf-8").split("\n") for rel, path in files.items()}
+    defined = set()  # names of the non-module public items the kernel files define
+    for rel, lines in texts.items():
+        for _, text in public_item_lines(rel, lines):
+            kind, path = text.split(": ", 1)[1].split(" ", 1)
+            if kind not in ("mod", "use", "field") and "impl " not in path and "trait " not in path:
+                defined.add(path.split("::")[-1])
+    src = root / KERNEL_SRC
+    destinations = [pattern for pattern, _, _ in DESTINATIONS]
+    for rel, lines in list(texts.items()):
+        parent = Path(rel).parent
+        base = parent if Path(rel).name in ("mod.rs", "lib.rs") else parent / Path(rel).stem
+        test_only = cfg_test_lines(lines)
+        for gate, line in enumerate(lines):
+            if not is_test_support_gate(line):
+                continue
+            first, _ = gated_span(lines, gate)
+            if first in test_only:
+                continue
+            mod_file = GATED_MOD_FILE.match(lines[first]) if first < len(lines) else None
+            if not mod_file:
+                continue
+            for candidate in (base / f"{mod_file.group('name')}.rs", base / mod_file.group("name") / "mod.rs"):
+                name = candidate.as_posix()
+                # A test file a kernel file declares (`agent/handle/mcp_resume_tests.rs`) is
+                # read too unless it has a destination: it is a gated module of a kernel file.
+                if name not in files and TEST_FILE.search(name) and (src / name).is_file():
+                    if not matches(name, destinations):
+                        texts[name] = (src / name).read_text(encoding="utf-8").split("\n")
+                if name in texts:
+                    whole[name] = f"{rel}:{gate + 1}"
+    gaps = []  # what the scan cannot read; the check fails on each
+    for rel, lines in texts.items():
+        skip = cfg_test_lines(lines)
+        for number, line in enumerate(lines):
+            if TEST_SUPPORT_MACRO.match(line) and number not in skip:
+                groups["macro entries"].append(f"{rel}: {' '.join(line.split())}")
+            # A gate is read on one line; one split over lines would go uncounted.
+            if line.strip().startswith("#[cfg") and not line.rstrip().endswith("]"):
+                attribute = " ".join(lines[number : number + 8]).split("]", 1)[0]
+                if 'feature = "test-support"' in attribute:
+                    gaps.append(f"{rel}:{number + 1}: a test-support gate over several lines; write it on one line")
+            # A whole gated file is read alone; a module file it declares would go uncounted.
+            if rel in whole and re.match(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;", line):
+                gaps.append(f"{rel}:{number + 1}: a module file declared in a gated test file is not read")
+        spans = []  # (item start, end, opens a block of fixtures)
+        if rel in whole:
+            spans.append((0, len(lines), "gated test files"))
+        else:
+            for gate, line in enumerate(lines):
+                if is_test_support_gate(line):
+                    first, end = gated_span(lines, gate)
+                    kind = "fixture modules" if first < len(lines) and GATED_MOD_BLOCK.match(lines[first]) else "single items"
+                    spans.append((first, end, kind))
+        if not spans:
+            continue
+        for number, text in public_item_lines(rel, lines):
+            if number in skip:
+                continue
+            for start, end, kind in spans:
+                if start <= number < end:
+                    head = text.split(": ", 1)[1]
+                    # A `mod` line (its items count) and a field (the struct counts) are
+                    # not items; a re-export counts once per kernel item it names.
+                    if head.startswith(("mod ", "field ")):
+                        break
+                    if head.startswith("use "):
+                        statement, j = "", number
+                        while j < len(lines) and ";" not in statement:
+                            statement += " " + lines[j].split("//", 1)[0]
+                            j += 1
+                        body = statement.split("use", 1)[1].split(";", 1)[0].strip()
+                        # A path into std or another querymt package names no kernel item.
+                        if re.match(r"(::|std::|core::|alloc::|querymt)", body):
+                            break
+                        if "*" in body:
+                            gaps.append(f"{rel}:{number + 1}: a gated wildcard re-export is not counted; name its items")
+                            break
+                        for path in re.split(r"[{},]", body):
+                            name = path.strip().split(" as ", 1)[0].split("::")[-1].strip()
+                            if name in defined:
+                                groups[kind].append(f"{rel}: use {name}")
+                        break
+                    groups[kind].append(text)
+                    break
+    return {group: sorted(items) for group, items in groups.items()}, gaps
 
 
 def dependencies(manifest: Path, include_dev: bool = True):
@@ -835,9 +993,15 @@ def main():
         print(json.dumps(measured, indent=2))
         return 0
     api_file = SCRIPTS / "agent-kernel-public-api.txt"
+    support_file = SCRIPTS / "agent-kernel-test-support.txt"
+    support, support_gaps = test_support_items(root)
+    support_lines = [f"{group} | {item}" for group in TEST_SUPPORT_GROUPS for item in support[group]]
+    support_total = len(support_lines)
     if args.write_api:
         api_file.write_text("\n".join(api) + "\n", encoding="utf-8")
+        support_file.write_text("\n".join(support_lines) + "\n", encoding="utf-8")
         print(f"wrote {len(api)} public items to {api_file}")
+        print(f"wrote {support_total} test-support items to {support_file}")
         return 0
 
     allowance = json.loads((SCRIPTS / "agent-kernel-allowance.json").read_text(encoding="utf-8"))
@@ -855,6 +1019,25 @@ def main():
             errors.append(f"word `{word}`: {count} occurrences exceed the allowance {limit}")
     errors.extend(check_edges(root, allowance))
     errors.extend(destination_check(root))
+    support_limit = allowance.get("test_support_items")
+    if support_limit is None:
+        errors.append("the allowance file has no `test_support_items`")
+    elif support_total > support_limit:
+        errors.append(
+            f"test-support items: {support_total} exceed the allowance {support_limit} "
+            f"(a raise needs its deviation entry first)"
+        )
+    elif support_total < support_limit:
+        print(f"note: lower the allowance of `test_support_items` from {support_limit} to {support_total}")
+    errors.extend(f"test-support count: {gap}" for gap in support_gaps)
+    committed_support = support_file.read_text(encoding="utf-8").splitlines() if support_file.exists() else []
+    if committed_support != support_lines:
+        before, after = set(committed_support), set(support_lines)
+        for item in sorted(after - before):
+            errors.append(f"test-support item not in the committed list: {item}")
+        for item in sorted(before - after):
+            errors.append(f"test-support item missing from the sources: {item}")
+        errors.append("run scripts/check-agent-kernel.py --write-api and review the diff")
     mesh_refs = mesh_references(root)
     mesh_limit = allowance.get("references", {}).get("mesh")
     if mesh_limit is None:
@@ -902,6 +1085,8 @@ def main():
         f"{measured['production_lines']} production lines (budget {budget}), "
         f"{len(api)} public items"
     )
+    counts = ", ".join(f"{group} {len(support[group])}" for group in TEST_SUPPORT_GROUPS)
+    print(f"test-support items (list {support_file.name}): {counts}; total {support_total} (allowance {support_limit})")
     return 0
 
 

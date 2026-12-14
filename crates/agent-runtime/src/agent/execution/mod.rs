@@ -589,6 +589,18 @@ mod request_shape_tests {
     }
 }
 
+// Gated fixture modules (task 8.8, DEV-149, DEV-154): `pub` only under `test-support`. They sit
+// after the first test module so that the kernel check counts no line of the declarations.
+// Reason: a test-support module after the test module (DEV-140, DEV-154).
+#[allow(clippy::items_after_test_module)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod output_limit_fixtures_tests;
+#[allow(clippy::items_after_test_module)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod turn_harness_tests;
+
 /// The labels that events, hooks and the run objective carry are fixed by
 /// clients and hook scripts; the enums that replaced the string parameters
 /// must print what the literals did.
@@ -695,9 +707,7 @@ mod tests {
             if let Some(cap) = cap {
                 config
                     .middleware_drivers
-                    .push(Arc::new(crate::middleware::LimitsMiddleware::new(
-                        crate::middleware::LimitsConfig::default().max_price_usd(cap),
-                    )));
+                    .push(Arc::new(crate::test_utils::PriceCap::at(cap)));
             }
             (fixture, config)
         }

@@ -227,6 +227,7 @@ impl AgentConfigBuilder {
             tool_registry,
             project_root: self.project_root,
             middleware_drivers: self.middleware_drivers,
+            step_limit_driver: None,
             auth_methods: self.auth_methods,
             max_steps: self.max_steps,
             snapshot_policy: self.snapshot_policy,
@@ -978,21 +979,19 @@ mod tests {
 
     #[tokio::test]
     async fn with_middleware_adds_to_chain() {
-        use crate::middleware::{LimitsConfig, LimitsMiddleware};
+        use crate::test_utils::PriceCap;
         let (builder, _td) = make_builder().await;
-        let builder = builder.with_middleware(LimitsMiddleware::new(LimitsConfig::default()));
+        let builder = builder.with_middleware(PriceCap::at(1.0));
         let config = builder.build();
         assert_eq!(config.middleware_drivers.len(), 1);
     }
 
     #[tokio::test]
     async fn with_middlewares_adds_multiple() {
-        use crate::middleware::{LimitsConfig, LimitsMiddleware};
+        use crate::test_utils::PriceCap;
         let (builder, _td) = make_builder().await;
-        let drivers: Vec<Arc<dyn Middleware>> = vec![
-            Arc::new(LimitsMiddleware::new(LimitsConfig::default())),
-            Arc::new(LimitsMiddleware::new(LimitsConfig::default())),
-        ];
+        let drivers: Vec<Arc<dyn Middleware>> =
+            vec![Arc::new(PriceCap::at(1.0)), Arc::new(PriceCap::at(1.0))];
         let builder = builder.with_middlewares(drivers);
         let config = builder.build();
         assert_eq!(config.middleware_drivers.len(), 2);

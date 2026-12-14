@@ -1,0 +1,141 @@
+single items | agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_context_window_override
+single items | agent/execution/tool_calls.rs: fn execute_tool_call
+single items | agent/handle/core.rs: fn impl AgentRuntime::from_config_uninstalled
+single items | agent/handle/core.rs: fn impl AgentRuntime::is_shutdown
+single items | agent/handle/ext_methods.rs: fn session_delivery_barrier
+single items | agent/handle/runtime_observation.rs: fn pause_next_probe
+single items | agent/handle/runtime_observation.rs: struct ProbePause
+single items | agent/handle/session_control.rs: fn impl AgentRuntime::owned_session_ref
+single items | agent/local_endpoint.rs: fn map_local_prompt_send_error
+single items | agent/local_endpoint.rs: fn test_endpoint
+single items | agent/local_session.rs: fn impl LocalSession::seed_run
+single items | agent/mcp.rs: fn impl McpConnectContext::with_secret_backend
+single items | agent/protocol.rs: fn build_mcp_state_for_tests
+single items | agent/protocol.rs: fn merge_connected_mcp_peers_for_tests
+single items | agent/session_actor.rs: fn announce_reported_window_for_tests
+single items | agent/session_registry.rs: fn model_config_option_for_tests
+single items | elicitation.rs: fn impl PendingElicitation::for_test
+single items | extension/ids.rs: const impl PortId::ALL
+single items | extension/mod.rs: use StageTable
+single items | extension/runtime.rs: fn impl AgentRuntime::extension_handler_calls
+single items | extension/runtime.rs: fn impl AgentRuntime::extension_start_order
+single items | extension/runtime.rs: fn impl AgentRuntime::handles_stage
+single items | extension/runtime.rs: fn impl AgentRuntime::session_scoped_methods
+single items | session/provider_config.rs: fn runtime_config_for_tests
+macro entries | agent/execution/mod.rs: test_support_pub! { mod tool_calls; }
+macro entries | agent/execution/mod.rs: test_support_pub! { mod turn; }
+macro entries | agent/execution/mod.rs: test_support_pub! { mod wait; }
+macro entries | agent/execution/mod.rs: test_support_pub! { use error::TurnError; }
+macro entries | agent/execution/mod.rs: test_support_pub! { use maintenance::COMPACTION_CONTINUATION_NOTICE; }
+macro entries | agent/execution/mod.rs: test_support_pub! { use self::{stage::{Stage, Step, run_turn}, wait::OpenWait}; }
+fixture modules | agent/execution/tool_calls.rs: const mod harness::ALIASES
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Fixture::config
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Fixture::harness
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Fixture::harness_in
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Fixture::hook_inputs
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Fixture::hooks
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Fixture::invoked
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Fixture::new
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::clear_denied_tools
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::confine_to
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::deny_tool
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::execute
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::execute_prepared
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::offered_tools
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::prepare
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::set_authority
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Harness::set_tool_policy
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Prepared::is_ready
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::impl Prepared::is_rejected
+fixture modules | agent/execution/tool_calls.rs: fn mod harness::text
+fixture modules | agent/execution/tool_calls.rs: struct mod harness::Fixture
+fixture modules | agent/execution/tool_calls.rs: struct mod harness::Harness
+fixture modules | agent/execution/tool_calls.rs: struct mod harness::Prepared
+fixture modules | agent/execution/tool_calls.rs: struct mod harness::Recorder
+fixture modules | agent/handle/session_operation.rs: fn mod fixtures::bookmark
+fixture modules | agent/handle/session_operation.rs: fn mod fixtures::failure
+fixture modules | agent/handle/session_operation.rs: fn mod fixtures::handle_with_real_storage
+fixture modules | agent/handle/session_operation.rs: fn mod fixtures::handle_with_real_storage_and
+fixture modules | agent/session_actor.rs: const mod fixtures::TIMEOUTS
+fixture modules | agent/session_actor.rs: fn mod fixtures::drain_provider_changes
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl ActorFixture::build
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl ActorFixture::lease_root
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl ActorFixture::new
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl ActorFixture::run_lifecycle
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl ActorFixture::wait_for_completed_runs
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl ActorFixture::with_session_id
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl ActorFixture::with_slash_commands
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl FailNextAppendJournal::fail_next_append
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl FailNextAppendJournal::new
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl SelectionFixture::build
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl SelectionFixture::control
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl SelectionFixture::local_session
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl SelectionFixture::new
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl SelectionFixture::select
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl SelectionFixture::select_on
+fixture modules | agent/session_actor.rs: fn mod fixtures::impl SelectionFixture::stored_params
+fixture modules | agent/session_actor.rs: fn mod fixtures::profile_params
+fixture modules | agent/session_actor.rs: struct mod fixtures::ActorFixture
+fixture modules | agent/session_actor.rs: struct mod fixtures::CapturingFactory
+fixture modules | agent/session_actor.rs: struct mod fixtures::FailNextAppendJournal
+fixture modules | agent/session_actor.rs: struct mod fixtures::SelectionFixture
+fixture modules | agent/session_registry.rs: fn mod fixtures::impl RegistryFixture::new
+fixture modules | agent/session_registry.rs: fn mod fixtures::impl RegistryFixture::spawn_actor
+fixture modules | agent/session_registry.rs: struct mod fixtures::RegistryFixture
+fixture modules | extension/model_selection.rs: fn test_access::impl ModelSelectionRequest::new
+fixture modules | session/config_projection.rs: fn test_access::impl SessionConfigProjection::options
+fixture modules | session/provider.rs: fn mod fixtures::impl MockProvider::new
+fixture modules | session/provider.rs: fn mod fixtures::impl MockProvider::with_context_window
+fixture modules | session/provider.rs: fn mod fixtures::impl MockProvider::with_response
+fixture modules | session/provider.rs: fn test_access::impl SessionHandle::output_target_for_tests
+fixture modules | session/provider.rs: fn test_access::impl SessionHandle::resolve_model_for_tests
+fixture modules | session/provider.rs: struct mod fixtures::InvalidConfigFactory
+fixture modules | session/provider.rs: struct mod fixtures::MockProvider
+fixture modules | session/run_reconcile.rs: fn mod fixtures::seed
+fixture modules | session/run_reconcile.rs: fn mod fixtures::started
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn after_llm
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn before_llm_call
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn call_llm
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn impl TimedFactory::options_seen
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn impl TimedFactory::set_support
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn store_pending_notices
+gated test files | agent/execution/output_limit_fixtures_tests.rs: fn timed_fixture
+gated test files | agent/execution/output_limit_fixtures_tests.rs: struct TimedFactory
+gated test files | agent/execution/output_limit_fixtures_tests.rs: type TimedChunks
+gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::config
+gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::new
+gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::provider_mut
+gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::run
+gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::set_config
+gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::with_builtin_tools
+gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::with_builtin_tools_and_hooks
+gated test files | agent/execution/turn_harness_tests.rs: fn stored_tool_results
+gated test files | agent/execution/turn_harness_tests.rs: struct TestHarness
+gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::dir
+gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::new
+gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::new_with_handle
+gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::resume
+gated test files | agent/handle/mcp_resume_tests.rs: fn pids
+gated test files | agent/handle/mcp_resume_tests.rs: fn skipped
+gated test files | agent/handle/mcp_resume_tests.rs: fn stdio
+gated test files | agent/handle/mcp_resume_tests.rs: fn tools_request
+gated test files | agent/handle/mcp_resume_tests.rs: struct Rig
+gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::from_source
+gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::install_on
+gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::new
+gated test files | extension/scripted_commands_tests.rs: fn reported_model_id_for_tests
+gated test files | extension/scripted_commands_tests.rs: struct ScriptedCommands
+gated test files | extension/scripted_stage_tests.rs: fn impl  Scripted<S>::answering
+gated test files | extension/scripted_stage_tests.rs: fn impl  Scripted<S>::recording
+gated test files | extension/scripted_stage_tests.rs: fn impl  Scripted<S>::seen
+gated test files | extension/scripted_stage_tests.rs: fn impl  Scripted<S>::with
+gated test files | extension/scripted_stage_tests.rs: fn impl ScriptedExtension::factory
+gated test files | extension/scripted_stage_tests.rs: fn impl Stages::apply
+gated test files | extension/scripted_stage_tests.rs: fn impl Stages::factories
+gated test files | extension/scripted_stage_tests.rs: fn impl Stages::new
+gated test files | extension/scripted_stage_tests.rs: fn impl Stages::none
+gated test files | extension/scripted_stage_tests.rs: fn impl crate::agent::agent_config::KernelContext::set_stages
+gated test files | extension/scripted_stage_tests.rs: fn state_owner_rules_and_workspace_changes
+gated test files | extension/scripted_stage_tests.rs: struct Scripted
+gated test files | extension/scripted_stage_tests.rs: struct ScriptedExtension
+gated test files | extension/scripted_stage_tests.rs: struct Stages

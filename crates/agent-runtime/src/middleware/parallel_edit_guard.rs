@@ -910,7 +910,7 @@ mod tests {
 
     #[test]
     fn registry_has_parallel_edit_guard() {
-        let types = crate::middleware::MIDDLEWARE_REGISTRY.type_names();
+        let types = crate::middleware::builtin::middleware_table().type_names();
         assert!(types.contains(&"parallel_edit_guard"));
     }
 }

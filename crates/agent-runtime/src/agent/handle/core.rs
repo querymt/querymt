@@ -85,6 +85,14 @@ impl AgentRuntime {
         config: Arc<KernelContext>,
         extensions: Vec<crate::extension::ExtensionFactory>,
     ) -> Self {
+        if let Some(steps) = config.max_steps
+            && config
+                .get_session_limits()
+                .and_then(|l| l.max_steps)
+                .is_none()
+        {
+            tracing::warn!("max_steps is {steps} but no middleware driver enforces it");
+        }
         let handle = Self::new_in_place(config);
         // Installed here, before any session is registered, so that every
         // `SessionObserver` is told of the first one.
@@ -1325,5 +1333,46 @@ mod notify_all_clients_tests {
 
         let global = broadcast.recv().await.expect("broadcast notification");
         assert_eq!(global.method.as_ref(), METHOD);
+    }
+}
+
+#[cfg(test)]
+mod unenforced_step_limit_tests {
+    use crate::agent::AgentRuntime;
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::session::sqlite_storage::SqliteStorage;
+    use crate::test_utils::helpers::empty_plugin_registry;
+    use crate::test_utils::{StepLimit, warn_capture::WarnEvents};
+    use std::sync::Arc;
+
+    async fn runtime_with_max_steps(limit: bool) -> usize {
+        let (registry, _dir) = empty_plugin_registry().unwrap();
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let llm = querymt::LLMParams::new().provider("mock").model("mock");
+        let mut builder =
+            AgentConfigBuilder::new(Arc::new(registry), storage, llm).with_max_steps(4);
+        if limit {
+            builder = builder.with_middleware(StepLimit::after(4));
+        }
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let _runtime = AgentRuntime::from_config(Arc::new(builder.build()));
+        warnings
+            .events()
+            .iter()
+            .filter(|e| e.values().any(|v| v.contains("max_steps")))
+            .count()
+    }
+
+    /// A runtime built from a config whose `max_steps` no driver enforces is
+    /// not refused here (`build_root` refuses); it logs one warning.
+    #[tokio::test]
+    async fn from_config_warns_once_when_nothing_enforces_max_steps() {
+        assert_eq!(runtime_with_max_steps(false).await, 1);
+    }
+
+    #[tokio::test]
+    async fn from_config_is_quiet_when_a_driver_enforces_max_steps() {
+        assert_eq!(runtime_with_max_steps(true).await, 0);
     }
 }

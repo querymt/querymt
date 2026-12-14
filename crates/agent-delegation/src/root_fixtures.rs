@@ -244,6 +244,10 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
     stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     extensions.extend(stages.factories());
+    let table = Arc::new(querymt_agent_runtime::middleware::builtin::middleware_table());
+    extensions.push(querymt_agent_runtime::middleware::builtin::member_factory(
+        table.clone(),
+    ));
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         mock,
         vec![],
@@ -289,6 +293,7 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
             skills: None,
             middleware_factories: vec![],
             middleware_entries: vec![],
+            middleware_table: table,
             extensions,
             peer_routing: None,
         },

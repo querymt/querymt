@@ -408,7 +408,7 @@ impl UndoTestFixture {
     /// [`Self::with_factory`] with `configure` applied to the agent's builder
     /// (for example the `with_context_window_override` test seam, or
     /// repository knowledge).
-    pub(crate) async fn with_factory_configured(
+    pub async fn with_factory_configured(
         factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
         stages: Option<Stages>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
@@ -587,7 +587,7 @@ impl UndoTestFixture {
 
     /// Like [`Self::register_session_actor_with_cwd`], with the session's MCP
     /// tool state supplied by the caller, who can change it while a run is going.
-    pub(crate) async fn register_session_actor_with_mcp(
+    pub async fn register_session_actor_with_mcp(
         &self,
         session_id: &str,
         cwd: &std::path::Path,
@@ -854,7 +854,7 @@ impl UndoTestFixture {
     /// A durable event is published only after it is persisted, so seeing
     /// `RunCompleted` on the fanout means it is in the journal. The wait is
     /// bound to this prompt's run id, so an earlier run cannot satisfy it.
-    pub(crate) async fn prompt_to_completion(
+    pub async fn prompt_to_completion(
         &self,
         session_id: &str,
         text: &str,

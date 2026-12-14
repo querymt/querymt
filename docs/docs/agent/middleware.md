@@ -530,7 +530,7 @@ impl MiddlewareFactory for MyMiddlewareFactory {
 }
 ```
 
-The registry holds the factories of the built-in middleware types. Middleware of your own is added in code with `AgentBuilder::middleware`.
+The table `middleware::builtin::middleware_table()` holds the factories of the built-in middleware types and the three default drivers (context, output-limit recovery, parallel edit guard). `AgentBuilder::build` builds it once and gives the same value to the root and to its members; a runtime built with an empty `MiddlewareRegistry` has no named factory and no default, and every `[[middleware]]` entry fails with `unknown middleware type`. Middleware of your own is added in code with `AgentBuilder::middleware`.
 
 ## Middleware Execution Order
 
@@ -615,7 +615,7 @@ A hook returns `Result<Verdict>`. An `Err` ends the run with a middleware error 
 
 ### Middleware Not Running
 
-- Check middleware type is registered in `MIDDLEWARE_REGISTRY`
+- Check the middleware type is registered in the table (`middleware::builtin::middleware_table()`)
 - Verify config has correct `type` field
 - Check for config parsing errors in logs
 

@@ -1211,6 +1211,14 @@ impl AgentBuilder {
         // all assembled by the runtime's one root builder.
         let members = std::mem::take(&mut self.delegates);
         let (mut extensions, schedules) = crate::extensions();
+        // The built-in middleware, built once: the root's assembly reads the
+        // table through `RootParts`, the members' installer holds the same
+        // value.
+        let middleware_table =
+            std::sync::Arc::new(querymt_agent_runtime::middleware::builtin::middleware_table());
+        extensions.push(querymt_agent_runtime::middleware::builtin::member_factory(
+            middleware_table.clone(),
+        ));
         if skills_setup.catalog.is_some() || slash_enabled {
             extensions.insert(0, crate::skills::extension::factory(skills_setup));
         }
@@ -1252,6 +1260,7 @@ impl AgentBuilder {
                 skills: skills_for_members,
                 middleware_factories: std::mem::take(&mut self.middleware_factories),
                 middleware_entries: std::mem::take(&mut self.middleware_entries),
+                middleware_table,
                 extensions,
                 #[cfg(feature = "remote")]
                 peer_routing,
