@@ -279,3 +279,83 @@ mod tests {
         );
     }
 }
+
+/// Log and tracing targets come from module paths. The providers' paths start with
+/// `querymt_agent_providers` since task 8.7, so a bare `querymt_agent=debug` filter keeps
+/// matching them (`env_logger` and `tracing_subscriber::EnvFilter` match targets by string
+/// prefix), while a filter written against the old `querymt_agent_runtime::model_inventory`
+/// (or `::auth`, `::session::recipes`) path no longer does.
+#[cfg(test)]
+mod log_target_tests {
+    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const PROVIDERS_PATH: &str = module_path!();
+
+    fn inventory_target() -> String {
+        // The module path of `model_inventory`, where the inventory logs.
+        let parent = PROVIDERS_PATH
+            .strip_suffix("::log_target_tests")
+            .expect("test module path ends with ::log_target_tests");
+        format!("{parent}::model_inventory")
+    }
+
+    fn env_logger_enables(filter: &str, target: &str) -> bool {
+        use log::Log;
+        let logger = env_logger::Builder::new().parse_filters(filter).build();
+        let metadata = log::Metadata::builder()
+            .level(log::Level::Debug)
+            .target(target)
+            .build();
+        logger.enabled(&metadata)
+    }
+
+    /// Evaluates `tracing::enabled!` at a fresh call site (tracing caches interest per call
+    /// site) under an `EnvFilter` built from `$filter`.
+    macro_rules! tracing_enables {
+        ($filter:expr) => {{
+            let subscriber = tracing_subscriber::registry().with(EnvFilter::new($filter));
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::enabled!(target: PROVIDERS_PATH, tracing::Level::DEBUG)
+            })
+        }};
+    }
+
+    #[test]
+    fn providers_log_targets_keep_querymt_agent_prefix() {
+        assert!(
+            PROVIDERS_PATH.starts_with("querymt_agent"),
+            "providers log targets must keep the `querymt_agent` prefix, got {PROVIDERS_PATH}"
+        );
+        assert_eq!(PROVIDERS_PATH, "querymt_agent_providers::log_target_tests");
+        assert_eq!(
+            inventory_target(),
+            "querymt_agent_providers::model_inventory"
+        );
+    }
+
+    #[test]
+    fn env_logger_filters_match_providers_targets() {
+        let target = inventory_target();
+        assert!(env_logger_enables("querymt_agent=debug", &target));
+        assert!(env_logger_enables("querymt_agent_providers=debug", &target));
+        assert!(env_logger_enables(
+            "querymt_agent_providers::model_inventory=debug",
+            &target
+        ));
+        // A filter written against the old runtime path no longer matches.
+        assert!(!env_logger_enables(
+            "querymt_agent_runtime::model_inventory=debug",
+            &target
+        ));
+        assert!(!env_logger_enables("libp2p=debug", &target));
+    }
+
+    #[test]
+    fn tracing_env_filters_match_providers_targets() {
+        assert!(tracing_enables!("querymt_agent=debug"));
+        assert!(tracing_enables!("querymt_agent_providers=debug"));
+        assert!(!tracing_enables!("querymt_agent_runtime::model_inventory=debug"));
+        assert!(!tracing_enables!("libp2p=debug"));
+    }
+}
