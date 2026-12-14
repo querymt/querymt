@@ -30,10 +30,6 @@
 //! min_lines = 5
 //! ```
 
-#[cfg(test)]
-use querymt_agent_runtime::middleware::ToolResult;
-use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
-use querymt_agent_runtime::middleware::{EndVerdict, HookCx, Middleware, Result, TurnInfo, TurnMiddleware};
 use anyhow::Result as AnyhowResult;
 use async_trait::async_trait;
 pub use querymt_agent_core::dedup::{DuplicateWarning, FunctionLocation, SimilarMatch};
@@ -41,6 +37,12 @@ use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::model::NoticeSource;
 use querymt_agent_index::workspace_actor::{FindSimilarToCode, RemoveFile, UpdateFile};
 use querymt_agent_index::{DiffPaths, IndexedFunctionEntry, SimilarFunctionMatch, WorkspaceHandle};
+#[cfg(test)]
+use querymt_agent_runtime::middleware::ToolResult;
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
+use querymt_agent_runtime::middleware::{
+    EndVerdict, HookCx, Middleware, Result, TurnInfo, TurnMiddleware,
+};
 use querymt_agent_services::event_sink::EventSink;
 use serde_json::Value;
 use std::sync::Arc;
@@ -970,11 +972,18 @@ mod tests {
 
     #[test]
     fn factory_rejects_a_non_boolean_enabled() {
-        let err =
-            querymt_agent_runtime::middleware::enabled_flag(&serde_json::json!({"enabled": "false"})).unwrap_err();
+        let err = querymt_agent_runtime::middleware::enabled_flag(
+            &serde_json::json!({"enabled": "false"}),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("enabled"), "{err}");
         assert!(querymt_agent_runtime::middleware::enabled_flag(&serde_json::json!({})).unwrap());
-        assert!(!querymt_agent_runtime::middleware::enabled_flag(&serde_json::json!({"enabled": false})).unwrap());
+        assert!(
+            !querymt_agent_runtime::middleware::enabled_flag(
+                &serde_json::json!({"enabled": false})
+            )
+            .unwrap()
+        );
     }
 
     #[test]

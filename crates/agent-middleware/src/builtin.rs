@@ -18,8 +18,8 @@ use querymt_agent_runtime::extension::{
 use querymt_agent_runtime::middleware::{MiddlewareRegistry, build_from_entries};
 
 use crate::{
-    ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware, OutputLimitRecoveryMiddleware,
-    ParallelEditGuard, ParallelEditMode,
+    ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware,
+    OutputLimitRecoveryMiddleware, ParallelEditGuard, ParallelEditMode,
 };
 
 /// The table of the built-in middleware: the seven named factories, the

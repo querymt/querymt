@@ -51,6 +51,12 @@ pub async fn after_llm(
     transition_after_llm(config, response, env, turn).await
 }
 
+/// Sets the model profile the turn's environment holds (an accessor: the field stays
+/// private; deviations.md DEV-163).
+pub fn set_model_profile(env: &mut TurnEnv, profile: Arc<crate::middleware::ModelProfile>) {
+    env.model.profile = profile;
+}
+
 /// Store the notices the turn has queued.
 pub async fn store_pending_notices(env: &TurnEnv, turn: &mut Turn) -> Result<(), TurnError> {
     crate::agent::execution::store_pending_notices(env, turn).await

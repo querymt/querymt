@@ -354,9 +354,7 @@ impl UndoTestFixture {
     }
 
     /// Index the worktree as it is now.
-    pub async fn build_workspace_index(
-        &self,
-    ) -> Result<querymt_agent_index::WorkspaceHandle> {
+    pub async fn build_workspace_index(&self) -> Result<querymt_agent_index::WorkspaceHandle> {
         use querymt_agent_index::{FileIndexConfig, FunctionIndexConfig, WorkspaceIndexActor};
         Ok(WorkspaceIndexActor::create(
             self.worktree.path().to_path_buf(),

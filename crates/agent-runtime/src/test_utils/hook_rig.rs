@@ -194,11 +194,7 @@ pub mod in_run {
     use crate::agent::execution::turn::{Turn, TurnEnv};
 
     /// Runs the stack's step-start hooks over the run's state.
-    pub async fn step_start(
-        stack: &mut TurnStack,
-        env: &TurnEnv,
-        turn: &mut Turn,
-    ) -> Result<Step> {
+    pub async fn step_start(stack: &mut TurnStack, env: &TurnEnv, turn: &mut Turn) -> Result<Step> {
         let folded = stack
             .step_start(&mut turn.hook_cx(env), &env.cancellation_token)
             .await?;

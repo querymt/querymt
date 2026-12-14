@@ -31,6 +31,22 @@ pub use parallel_edit_guard::{ParallelEditGuard, ParallelEditGuardFactory, Paral
 pub use presets::MiddlewarePresets;
 
 #[cfg(test)]
+mod agent_config_tests;
+#[cfg(test)]
+mod assembly_tests;
+#[cfg(test)]
+mod config_example_tests;
+#[cfg(test)]
 mod context_warning_tests;
 #[cfg(test)]
 mod dedup_check_tests;
+#[cfg(test)]
+mod factory_tests;
+#[cfg(test)]
+mod guard_loop_tests;
+#[cfg(test)]
+mod limits_driver_tests;
+#[cfg(test)]
+mod mode_history_tests;
+#[cfg(test)]
+mod output_limit_loop_tests;

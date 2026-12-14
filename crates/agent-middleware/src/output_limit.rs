@@ -24,17 +24,17 @@
 //! instruction = "..."                  # `{cap}` expands to the cap that was hit
 //! ```
 
-use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
-use querymt_agent_runtime::middleware::{
-    HookCx, LlmResponse, Middleware, ModelProfile, ReplyVerdict, Result, StepVerdict, Stop,
-    StopVerdict, TurnInfo, TurnMiddleware,
-};
 use arc_swap::ArcSwapOption;
 use async_trait::async_trait;
 use log::debug;
 use querymt::chat::{FinishReason, GenerationOptions, ReasoningEffort};
 use querymt_agent_core::events::{AgentEventKind, OutputLimitRecoveryAction, StopType};
 use querymt_agent_core::model::NoticeSource;
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
+use querymt_agent_runtime::middleware::{
+    HookCx, LlmResponse, Middleware, ModelProfile, ReplyVerdict, Result, StepVerdict, Stop,
+    StopVerdict, TurnInfo, TurnMiddleware,
+};
 use querymt_agent_services::event_sink::EventSink;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -182,7 +182,11 @@ impl Middleware for OutputLimitRecoveryMiddleware {
         })
     }
 
-    fn bind_agent(&self, _registry: &Arc<querymt_agent_runtime::tools::ToolRegistry>, events: &Arc<EventSink>) {
+    fn bind_agent(
+        &self,
+        _registry: &Arc<querymt_agent_runtime::tools::ToolRegistry>,
+        events: &Arc<EventSink>,
+    ) {
         self.events.store(Some(Arc::clone(events)));
     }
 }

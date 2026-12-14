@@ -156,7 +156,10 @@ mod tests {
     #[test]
     fn preset_middleware_begins_a_run() {
         let drivers = MiddlewarePresets::defaults();
-        let info = querymt_agent_runtime::middleware::TurnInfo::new("s", querymt_agent_runtime::agent::core::AgentMode::Build);
+        let info = querymt_agent_runtime::middleware::TurnInfo::new(
+            "s",
+            querymt_agent_runtime::agent::core::AgentMode::Build,
+        );
         for d in &drivers {
             // A run's state is built from the middleware, never shared.
             let _turn = d.begin_turn(&info);

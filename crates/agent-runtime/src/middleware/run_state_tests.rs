@@ -1,7 +1,6 @@
 //! Middleware state is scoped to one run, through the real loop (spec
 //! `agent-middleware`, "Middleware state is scoped to one run").
 
-use super::context_warning_tests::{session_on_model, stepping_provider};
 use crate::middleware::{HookCx, Middleware, Result, StepVerdict, TurnInfo, TurnMiddleware};
 use crate::test_utils::{
     Act, BatchNote, MockChatResponse, MockLlmProvider, ScriptedMiddleware, SharedLlmProvider,
@@ -9,10 +8,81 @@ use crate::test_utils::{
 };
 use crate::tools::{Tool, builtins::WriteFileTool};
 use async_trait::async_trait;
+use querymt::Usage;
 use querymt::chat::ChatMessage;
 use querymt_agent_core::model::{MessagePart, NoticeSource};
 use querymt_agent_core::session::backend::StorageBackend;
 use std::sync::{Arc, Mutex};
+
+// The two helpers below are copies of the ones in the middleware package's
+// `context_warning_tests.rs` (they moved there with `ContextMiddleware`, task
+// 8.8; this file keeps its own copy of what it uses, no kernel item).
+
+/// A reply that reports `used` tokens of context.
+fn reply_using(used: u32, response: MockChatResponse) -> MockChatResponse {
+    MockChatResponse {
+        usage: Some(Usage {
+            input_tokens: used,
+            ..Usage::default()
+        }),
+        ..response
+    }
+}
+
+/// A provider that answers with a `write_file` call until the request holds
+/// `tool_steps` tool results, then with text. Every reply reports `used` tokens.
+fn stepping_provider(tool_steps: usize, used: u32) -> SharedLlmProvider {
+    let respond = Arc::new(move |messages: &[ChatMessage]| {
+        // Only the tool results of the current run count: it starts at the
+        // last prompt, which every test words "run ...".
+        let run_start = messages
+            .iter()
+            .rposition(|m| m.text().starts_with("run "))
+            .unwrap_or(0);
+        let step = messages[run_start..]
+            .iter()
+            .filter(|m| m.portable_input_parts().iter().any(|p| p.is_tool_result()))
+            .count();
+        let response = if step < tool_steps {
+            MockChatResponse::with_tools(
+                "writing",
+                vec![mock_querymt_tool_call(
+                    &format!("write-{step}-{}", messages.len()),
+                    "write_file",
+                    &serde_json::json!({
+                        "path": format!("step-{step}.txt"),
+                        "content": "x",
+                    })
+                    .to_string(),
+                )],
+            )
+        } else {
+            MockChatResponse::text_only("done")
+        };
+        reply_using(used, response)
+    });
+    let mut mock = MockLlmProvider::new();
+    let with_tools = respond.clone();
+    mock.expect_chat_with_tools()
+        .returning(move |messages, _| Ok(with_tools(messages).into()));
+    mock.expect_chat()
+        .returning(move |messages| Ok(respond(messages).into()));
+    SharedLlmProvider::new(mock, vec![WriteFileTool::new().definition()])
+}
+
+async fn session_on_model(fixture: &UndoTestFixture, cwd: &std::path::Path, model: &str) -> String {
+    let session = fixture.create_session_with_cwd(cwd).await.expect("session");
+    let store = fixture.storage.session_store();
+    let llm_config = store
+        .create_or_get_llm_config(&querymt::LLMParams::new().provider("mock").model(model))
+        .await
+        .expect("llm config");
+    store
+        .set_session_llm_config(&session, llm_config.id)
+        .await
+        .expect("bind llm config");
+    session
+}
 
 /// Acts once per run: at the run's first step it queues one notice. Its only
 /// state is a flag on the per-run instance.

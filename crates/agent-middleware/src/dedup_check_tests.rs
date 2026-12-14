@@ -3,6 +3,10 @@
 //! workspace index (spec `duplicate-code-review`).
 
 use crate::DedupCheckMiddleware;
+use async_trait::async_trait;
+use querymt::chat::ChatMessage;
+use querymt_agent_core::model::{MessagePart, NoticeSource};
+use querymt_agent_core::session::backend::StorageBackend;
 use querymt_agent_runtime::middleware::{
     EndVerdict, HookCx, LlmResponse, Middleware, ReplyVerdict, Result, TurnInfo, TurnMiddleware,
 };
@@ -10,10 +14,6 @@ use querymt_agent_runtime::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, UndoTestFixture, mock_querymt_tool_call,
 };
 use querymt_agent_runtime::tools::{Tool, builtins::WriteFileTool};
-use async_trait::async_trait;
-use querymt::chat::ChatMessage;
-use querymt_agent_core::model::{MessagePart, NoticeSource};
-use querymt_agent_core::session::backend::StorageBackend;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};

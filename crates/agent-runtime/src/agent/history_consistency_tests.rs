@@ -17,8 +17,8 @@ use crate::extension::scripted_stage_tests::{
 };
 use crate::extension::{AgentRuntimeBuilder, Handles, Phase, StageCx};
 use crate::middleware::{
-    AgentModeMiddleware, HookCx, Middleware, PreparedBatch, PreparedCallVerdict, ReplyVerdict,
-    StepVerdict, TurnInfo, TurnMiddleware,
+    HookCx, Middleware, PreparedBatch, PreparedCallVerdict, ReplyVerdict, StepVerdict, TurnInfo,
+    TurnMiddleware,
 };
 use crate::session::provider::SessionProvider;
 use crate::test_utils::{
@@ -1070,51 +1070,6 @@ async fn continuation_notice_after_automatic_compaction() {
     run.assert_matches_a_reload(2);
 }
 
-/// run-history-consistency / Continuation and mode reminder share one message.
-#[tokio::test]
-async fn continuation_and_mode_reminder_share_one_message() {
-    use crate::agent::core::AgentMode;
-
-    let provider = ScriptedProvider::new(false, |index| match index {
-        0 => write_call(0, 900),
-        _ => done(10),
-    });
-    let mut reminders = std::collections::HashMap::new();
-    reminders.insert(AgentMode::Plan, "plan reminder".to_string());
-    let run = Run::new(
-        provider,
-        compacting_run_setup(vec![Arc::new(AgentModeMiddleware::with_reminders(
-            reminders,
-        ))]),
-    )
-    .await;
-    run.fixture
-        .handle
-        .local_session_ref(&run.session)
-        .await
-        .expect("session actor")
-        .set_mode(AgentMode::Plan)
-        .await
-        .expect("set mode");
-
-    run.prompt("run 0").await;
-
-    let effective = filter_to_effective_history(run.stored().await);
-    let notice_messages: Vec<_> = after_the_summary(&effective)
-        .iter()
-        .filter(|message| !notice_sources(message).is_empty())
-        .collect();
-    assert_eq!(
-        notice_messages.len(),
-        1,
-        "one message after the summary holds the notices: {notice_messages:?}"
-    );
-    let mut sources = notice_sources(notice_messages[0]);
-    sources.sort_by_key(|source| format!("{source:?}"));
-    assert_eq!(sources, [NoticeSource::AgentMode, NoticeSource::Compaction]);
-    run.assert_matches_a_reload(2);
-}
-
 /// A Stop hook that asks for one more step with a reason, and a
 /// `pre_compaction` hook that supplies the summary.
 /// A `context` handler that passes the request through, and holds every
@@ -1546,58 +1501,6 @@ fn count_parts(
         .flat_map(|message| &message.parts)
         .filter(|part| matches(part))
         .count()
-}
-
-/// run-history-consistency / Mode reminder compacted away is stored again.
-#[tokio::test]
-async fn mode_reminder_compacted_away_is_stored_again() {
-    use crate::agent::core::AgentMode;
-    use querymt_agent_core::model::NoticeSource;
-
-    let provider = ScriptedProvider::new(false, |index| match index {
-        0 => write_call(0, 900),
-        _ => done(10),
-    });
-    let mut reminders = std::collections::HashMap::new();
-    reminders.insert(AgentMode::Plan, "plan reminder".to_string());
-    let run = Run::new(
-        provider,
-        compacting_run_setup(vec![Arc::new(AgentModeMiddleware::with_reminders(
-            reminders,
-        ))]),
-    )
-    .await;
-    run.fixture
-        .handle
-        .local_session_ref(&run.session)
-        .await
-        .expect("session actor")
-        .set_mode(AgentMode::Plan)
-        .await
-        .expect("set mode");
-
-    run.prompt("run 0").await;
-
-    let stored = run.stored().await;
-    assert!(
-        count_parts(&stored, |part| matches!(
-            part,
-            MessagePart::Compaction { .. }
-        )) > 0
-    );
-    assert_eq!(
-        count_parts(&stored, |part| matches!(
-            part,
-            MessagePart::Notice {
-                source: NoticeSource::AgentMode,
-                ..
-            }
-        )),
-        2,
-        "stored before the compaction and again after it"
-    );
-    assert!(text_of(&run.provider.seen()[1].messages).contains("plan reminder"));
-    run.assert_matches_a_reload(2);
 }
 
 /// run-history-consistency / Baseline compacted away is stored again.

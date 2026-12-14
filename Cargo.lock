@@ -15223,6 +15223,7 @@ dependencies = [
  "async-trait",
  "dunce",
  "log",
+ "mockall",
  "querymt",
  "querymt-agent-core",
  "querymt-agent-index",

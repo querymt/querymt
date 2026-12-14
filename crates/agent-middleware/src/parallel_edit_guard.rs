@@ -29,15 +29,15 @@
 //! # enabled = false
 //! ```
 
+use anyhow::Result as AnyhowResult;
+use arc_swap::{ArcSwap, ArcSwapOption};
+use async_trait::async_trait;
 use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
 use querymt_agent_runtime::middleware::{
     HookCx, Middleware, PreparedBatch, PreparedCallVerdict, Result, ToolCall, ToolResult, TurnInfo,
     TurnMiddleware,
 };
 use querymt_agent_runtime::tools::{FileAccess, ToolRegistry};
-use anyhow::Result as AnyhowResult;
-use arc_swap::{ArcSwap, ArcSwapOption};
-use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -390,8 +390,10 @@ mod tests {
 
         fn new_for(middleware: &(impl Middleware + ?Sized)) -> Self {
             Self {
-                turn: middleware
-                    .begin_turn(&TurnInfo::new("s1", querymt_agent_runtime::agent::core::AgentMode::Build)),
+                turn: middleware.begin_turn(&TurnInfo::new(
+                    "s1",
+                    querymt_agent_runtime::agent::core::AgentMode::Build,
+                )),
                 rig: HookRig::at_step("s1", 0),
             }
         }
@@ -453,7 +455,11 @@ mod tests {
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall { call, args, access },
+                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                    call,
+                    args,
+                    access,
+                },
             )
             .collect();
         Run::new(guard)
@@ -570,7 +576,11 @@ mod tests {
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall { call, args, access },
+                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                    call,
+                    args,
+                    access,
+                },
             )
             .collect();
         run.review(&PreparedBatch {
@@ -635,7 +645,11 @@ mod tests {
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall { call, args, access },
+                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                    call,
+                    args,
+                    access,
+                },
             )
             .collect();
         Run::new(guard)
@@ -842,7 +856,11 @@ mod tests {
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall { call, args, access },
+                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                    call,
+                    args,
+                    access,
+                },
             )
             .collect();
         let verdicts = Run::new_for(&**driver)

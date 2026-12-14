@@ -32,12 +32,12 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use querymt_agent_core::model::NoticeSource;
+use querymt_agent_runtime::agent::core::AgentMode;
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
 use querymt_agent_runtime::middleware::{
     HookCx, Middleware, Result, StepVerdict, TurnInfo, TurnMiddleware,
 };
-use querymt_agent_runtime::agent::core::AgentMode;
-use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
-use querymt_agent_core::model::NoticeSource;
 use serde::Deserialize;
 
 /// Middleware that injects mode-specific reminder messages based on the current agent mode.
@@ -269,9 +269,9 @@ impl MiddlewareFactory for PlanModeCompatFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use querymt_agent_core::model::{AgentMessage, MessagePart};
     use querymt_agent_runtime::middleware::PendingNotice;
     use querymt_agent_runtime::test_utils::HookRig;
-    use querymt_agent_core::model::{AgentMessage, MessagePart};
 
     fn middleware() -> AgentModeMiddleware {
         let mut reminders = HashMap::new();

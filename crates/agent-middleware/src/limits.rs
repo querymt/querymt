@@ -1,10 +1,12 @@
-use querymt_agent_runtime::agent::utils::u32_from_usize;
-use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
-use querymt_agent_runtime::middleware::{HookCx, Middleware, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware};
 use async_trait::async_trait;
 use log::debug;
 use querymt::providers::ModelPricing;
 use querymt_agent_core::events::{SessionLimits, StopType};
+use querymt_agent_runtime::agent::utils::u32_from_usize;
+use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
+use querymt_agent_runtime::middleware::{
+    HookCx, Middleware, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware,
+};
 use querymt_agent_services::model_info::{InvalidManualPricing, ModelInfoSource};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -254,8 +256,10 @@ mod tests {
         );
     }
 
-    async fn factory_agent_config() -> (querymt_agent_runtime::agent::agent_config::KernelContext, tempfile::TempDir)
-    {
+    async fn factory_agent_config() -> (
+        querymt_agent_runtime::agent::agent_config::KernelContext,
+        tempfile::TempDir,
+    ) {
         use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
         use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
         use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;

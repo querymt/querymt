@@ -945,22 +945,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_driver_with_max_steps() {
-        let (registry, _temp_dir) = empty_plugin_registry().unwrap();
-        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
-        let llm = LLMParams::new().provider("mock").model("mock");
-        let config = Arc::new(
-            AgentConfigBuilder::new(Arc::new(registry), storage, llm)
-                .with_max_steps(100)
-                .build()
-                .with_step_limit(&crate::middleware::builtin::middleware_table()),
-        );
-        let _driver = config.create_driver();
-        let limits = config.get_session_limits();
-        assert!(limits.is_some());
-    }
-
-    #[tokio::test]
     async fn prepare_snapshot_no_cwd_returns_none() {
         let (config, _td) = make_config().await;
         let result = config.prepare_snapshot(None);

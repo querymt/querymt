@@ -188,15 +188,9 @@ impl MiddlewareRegistry {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn test_registry_has_dedup_check() {
-        let types = crate::middleware::builtin::middleware_table().type_names();
-        assert!(types.contains(&"dedup_check"));
-    }
-
-    #[test]
     fn test_unknown_middleware_type() {
         // Create a minimal agent for testing - this will fail but we're testing the error path
-        let table = crate::middleware::builtin::middleware_table();
+        let table = crate::middleware::MiddlewareRegistry::empty();
         let result = table.get("unknown_type");
         assert!(result.is_none());
     }

@@ -2,6 +2,11 @@
 //! `agent-middleware`, "Context-usage warning is stored once per run").
 
 use crate::{ContextConfig, ContextMiddleware};
+use async_trait::async_trait;
+use querymt::Usage;
+use querymt::chat::ChatMessage;
+use querymt_agent_core::model::{MessagePart, NoticeSource};
+use querymt_agent_core::session::backend::StorageBackend;
 use querymt_agent_runtime::middleware::{
     HookCx, Middleware, Result, StepVerdict, TurnInfo, TurnMiddleware,
 };
@@ -9,11 +14,6 @@ use querymt_agent_runtime::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, UndoTestFixture, mock_querymt_tool_call,
 };
 use querymt_agent_runtime::tools::{Tool, builtins::WriteFileTool};
-use async_trait::async_trait;
-use querymt::Usage;
-use querymt::chat::ChatMessage;
-use querymt_agent_core::model::{MessagePart, NoticeSource};
-use querymt_agent_core::session::backend::StorageBackend;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::watch;

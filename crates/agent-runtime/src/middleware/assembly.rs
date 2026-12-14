@@ -67,16 +67,13 @@ mod tests {
     const GUARD_DRIVER: &str = "ParallelEditGuard";
 
     /// The assembly over a stub table of the built-in shape (drivers that
-    /// decide nothing), plus the real `limits` factory for the test of its
-    /// config error, which moves with that factory.
+    /// decide nothing).
     fn build_from_entries(
         entries: &[MiddlewareEntry],
         existing: &[Arc<dyn Middleware>],
         config: &KernelContext,
     ) -> Result<Vec<Arc<dyn Middleware>>> {
-        let mut table = stub_middleware_table();
-        table.register(Arc::new(crate::middleware::limits::LimitsFactory));
-        super::build_from_entries(entries, existing, config, &table)
+        super::build_from_entries(entries, existing, config, &stub_middleware_table())
     }
 
     fn entry(kind: &str, config: serde_json::Value) -> MiddlewareEntry {
@@ -193,24 +190,6 @@ mod tests {
             .build();
         let built = build_from_entries(&[], &[], &config).unwrap();
         assert_eq!(names(&built), [RECOVERY_DRIVER, GUARD_DRIVER]);
-    }
-
-    #[tokio::test]
-    async fn invalid_entry_error_names_the_middleware() {
-        let (config, _dir) = config().await;
-        let err = build_from_entries(
-            &[entry(
-                "limits",
-                json!({"cache_write_cost_per_million": -2.0}),
-            )],
-            &[],
-            &config,
-        )
-        .err()
-        .expect("invalid entry must fail");
-        let text = format!("{err:#}");
-        assert!(text.contains("middleware 'limits'"), "{text}");
-        assert!(text.contains("cache_write_cost_per_million"), "{text}");
     }
 
     #[tokio::test]

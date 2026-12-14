@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 
-use crate::{AgentModeMiddleware, ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware};
+use crate::{
+    AgentModeMiddleware, ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware,
+};
 
 /// Adds the built-in middleware to an [`AgentConfigBuilder`].
 pub trait MiddlewareBuilderExt: Sized {
