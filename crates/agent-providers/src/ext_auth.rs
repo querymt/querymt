@@ -7,10 +7,10 @@
 //! their `Params`; `account` takes absent or `null` parameters as the
 //! defaults and rejects malformed ones, as it did.
 
-use super::ext_methods::always;
-use super::utils::reply_value;
-use super::*;
-use crate::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
+use crate::{always, reply_value};
+use querymt_agent_runtime::acp::protocol::Error;
+use std::sync::Arc;
+use querymt_agent_runtime::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
 use serde::Deserialize;
 
 /// The auth extension. Owns the OAuth service.

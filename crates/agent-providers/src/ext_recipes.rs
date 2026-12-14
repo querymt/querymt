@@ -13,16 +13,16 @@ use querymt_recipes::reference::{Reference, encode_link, resolve_remote};
 use querymt_recipes::store::{Source, StoreError};
 use serde_json::{Value, json};
 
-use super::ext_methods::always;
-use super::utils::reply_value;
-use super::*;
-use crate::agent::recipe_downloads::DownloadContext;
-use crate::error::AgentError;
-use crate::extension::{
+use crate::{always, reply_value};
+use querymt_agent_runtime::acp::protocol::Error;
+use querymt_agent_runtime::agent::AgentRuntime;
+use crate::recipe_downloads::DownloadContext;
+use querymt_agent_runtime::error::AgentError;
+use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method, ModelBinding,
     ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
 };
-use crate::session::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
+use crate::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
 
 #[derive(serde::Deserialize)]
 pub(crate) struct ReferenceParams {
@@ -127,11 +127,21 @@ fn recipe_json(recipe: &Recipe) -> Value {
 #[derive(Default)]
 pub(crate) struct RecipeState {
     service: arc_swap::ArcSwapOption<RecipeService>,
+    /// What sends `querymt/recipes/downloadProgress`: given by the install, which registered
+    /// the notification.
+    progress: arc_swap::ArcSwapOption<querymt_agent_runtime::extension::Notifier<DownloadProgress>>,
 }
 
 impl RecipeState {
-    pub(crate) fn of(provider: &crate::session::provider::SessionProvider) -> Arc<Self> {
+    pub(crate) fn of(provider: &querymt_agent_runtime::session::provider::SessionProvider) -> Arc<Self> {
         provider.extension_state(|| Arc::new(Self::default()))
+    }
+
+    /// What sends the download progress, once the extension is installed.
+    pub(crate) fn progress(
+        &self,
+    ) -> Option<querymt_agent_runtime::extension::Notifier<DownloadProgress>> {
+        self.progress.load_full().map(|notifier| (*notifier).clone())
     }
 
     /// The recipe service, when the agent has one.
@@ -153,7 +163,7 @@ impl RecipeState {
 
 /// The recipe service of the agent whose provider this is, when it has one.
 pub(crate) fn recipe_service_of(
-    provider: &crate::session::provider::SessionProvider,
+    provider: &querymt_agent_runtime::session::provider::SessionProvider,
 ) -> Option<Arc<RecipeService>> {
     RecipeState::of(provider).service()
 }
@@ -161,13 +171,13 @@ pub(crate) fn recipe_service_of(
 /// The recipes extension. Owns the running recipe download, if any (one per
 /// agent).
 pub struct Recipes {
-    downloads: Arc<crate::agent::recipe_downloads::RecipeDownloads>,
+    downloads: Arc<crate::recipe_downloads::RecipeDownloads>,
     /// The extension's state, kept with the agent's provider.
     state: Arc<RecipeState>,
     /// The provider whose model-selection slot this extension fills at install. Weak: the
     /// slot holds this extension, so a strong reference would keep both alive after the
     /// runtime is dropped (with the provider's cached model).
-    provider: std::sync::Weak<crate::session::provider::SessionProvider>,
+    provider: std::sync::Weak<querymt_agent_runtime::session::provider::SessionProvider>,
     /// Whether the extension registers the installer that gives the members of
     /// its runtime the providers package (a member derives none).
     gives_members: bool,
@@ -180,7 +190,7 @@ impl Recipes {
     /// from the environment (saved recipes from `<config dir>/recipes`, the built-in catalog
     /// and the user's catalogs) unless the provider has one already; without a locatable
     /// config directory the agent has none.
-    pub(crate) fn new(provider: &Arc<crate::session::provider::SessionProvider>) -> Self {
+    pub(crate) fn new(provider: &Arc<querymt_agent_runtime::session::provider::SessionProvider>) -> Self {
         let state = RecipeState::of(provider);
         if state.service().is_none()
             && let Some(service) = RecipeService::from_environment()
@@ -258,9 +268,9 @@ impl ModelSelection for Recipes {
             && request.is_local_node
             && !request.is_profile_model
             && let Some(recipes) = self.service()
-            && let Some((repo, path)) = crate::session::recipes::split_hf_model(&request.model)
+            && let Some((repo, path)) = crate::recipes::split_hf_model(&request.model)
             && let Some(factory) = request.plugin_registry.get(&request.provider).await
-            && let fact = crate::session::recipes::ProviderFact::from_factory(
+            && let fact = crate::recipes::ProviderFact::from_factory(
                 &request.provider,
                 factory.as_ref(),
                 false,
@@ -286,9 +296,9 @@ impl ModelSelection for Recipes {
 /// `querymt/recipes/downloadProgress`: the state of the running download.
 pub(crate) struct DownloadProgress;
 
-impl crate::extension::Notification for DownloadProgress {
-    const NAME: &'static str = crate::agent::recipe_downloads::DOWNLOAD_PROGRESS_METHOD;
-    type Payload = crate::agent::recipe_downloads::RecipeDownloadProgress;
+impl querymt_agent_runtime::extension::Notification for DownloadProgress {
+    const NAME: &'static str = crate::recipe_downloads::DOWNLOAD_PROGRESS_METHOD;
+    type Payload = crate::recipe_downloads::RecipeDownloadProgress;
 }
 
 macro_rules! recipe_method {
@@ -338,7 +348,9 @@ fn download_context(h: &AgentRuntime, service: Arc<RecipeService>) -> DownloadCo
     DownloadContext {
         service,
         plugins: h.config.provider.plugin_registry(),
-        notifier: h.client_notifier(),
+        notifier: RecipeState::of(&h.config.provider)
+            .progress()
+            .expect("the recipes extension is installed before it serves a method"),
         inventory: inventory_of(h),
     }
 }
@@ -613,9 +625,10 @@ impl Extension for Recipes {
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         // The seven methods and the `querymt/recipes/downloadProgress`
         // notification are always available, as `get_capabilities` lists them.
-        // The download sends its progress through its own `ClientNotifier`;
-        // the registration is what lists the notification.
-        let _ = b.notification::<DownloadProgress>();
+        // The download sends its progress through the notifier the registration
+        // returns, which is also what lists the notification.
+        let progress = b.notification::<DownloadProgress>();
+        self.state.progress.store(Some(Arc::new(progress)));
         b.ports().model_selection(self.clone())?;
         // The kernel's provider asks this port which pinned artifact a host-added provider
         // stands for. Trusted pinned builds are registered as providers here, at install:
@@ -629,7 +642,7 @@ impl Extension for Recipes {
         }
         if self.gives_members {
             b.ports()
-                .member_installer(Arc::new(super::ext_providers::ProvidersMember {
+                .member_installer(Arc::new(crate::ProvidersMember {
                     parent: Arc::clone(&self.state),
                 }));
         }
@@ -656,12 +669,12 @@ mod tests {
     use querymt_recipes::reference::fake::FakeTransport;
     use tokio::sync::broadcast;
 
-    use crate::acp::protocol::{Error, ExtNotification, ExtRequest};
-    use crate::send_agent::SendAgent;
-    use crate::session::recipes::RecipeService;
-    use crate::session::recipes::select_tests::Recording;
-    use crate::session::recipes::test_support::{self, REPO, document, llama};
-    use crate::test_utils::TestAgent;
+    use querymt_agent_runtime::acp::protocol::{Error, ExtNotification, ExtRequest};
+    use querymt_agent_runtime::send_agent::SendAgent;
+    use crate::recipes::RecipeService;
+    use crate::recipes::select_tests::Recording;
+    use crate::recipes::test_support::{self, REPO, document, llama};
+    use querymt_agent_runtime::test_utils::TestAgent;
 
     const URL: &str = "https://example.com/qwen4.toml";
 
@@ -676,7 +689,7 @@ mod tests {
     async fn rig(with_provider: bool) -> Rig {
         let agent = TestAgent::new()
             .await
-            .with_extensions(crate::agent::handle::ext_providers::extensions());
+            .with_extensions(crate::extensions());
         agent.handle.start_extensions().await.unwrap();
         if with_provider {
             agent
@@ -1209,17 +1222,17 @@ mod tests {
     /// model it caches).
     #[tokio::test]
     async fn installed_extension_does_not_keep_its_provider_alive() {
-        let (registry, _dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
-        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        let (registry, _dir) = querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap();
-        let provider = Arc::new(crate::session::provider::SessionProvider::new(
+        let provider = Arc::new(querymt_agent_runtime::session::provider::SessionProvider::new(
             Arc::new(registry),
-            crate::session::backend::StorageBackend::session_store(&storage),
+            querymt_agent_runtime::session::backend::StorageBackend::session_store(&storage),
             querymt::LLMParams::new().provider("mock").model("mock"),
         ));
         let weak = Arc::downgrade(&provider);
-        let mut builder = crate::extension::AgentRuntimeBuilder::new();
+        let mut builder = querymt_agent_runtime::extension::AgentRuntimeBuilder::new();
         builder
             .extension(Arc::new(super::Recipes::new(&provider)))
             .unwrap();

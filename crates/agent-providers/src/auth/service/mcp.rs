@@ -10,8 +10,8 @@
 //! them for sessions that connect afterwards.
 
 use super::*;
-use crate::config::{McpAuth, McpServerConfig};
-use crate::mcp_auth::{self, SecretStoreCredentialStore};
+use querymt_agent_runtime::config::{McpAuth, McpServerConfig};
+use querymt_agent_runtime::mcp_auth::{self, SecretStoreCredentialStore};
 use rmcp::transport::{
     AuthError, AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,
 };
@@ -624,7 +624,7 @@ impl OAuthService {
 #[allow(dead_code, unused_imports)]
 pub mod fixtures {
     use super::*;
-    pub use crate::mcp_auth::test_support::MemoryBackend;
+    pub use querymt_agent_runtime::mcp_auth::test_support::MemoryBackend;
     use axum::{
         Json, Router,
         extract::State,
@@ -754,7 +754,7 @@ pub mod fixtures {
         backend: &Arc<MemoryBackend>,
         port: u16,
     ) -> (OAuthService, String) {
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let url = format!("{}/mcp", server.base);
         let mut config = (*fixture.config).clone();
         config.mcp_servers = vec![
@@ -1050,21 +1050,21 @@ mod tests {
         backend: &Arc<MemoryBackend>,
         session_id: &str,
     ) -> (
-        Arc<crate::agent::core::McpToolState>,
+        Arc<querymt_agent_runtime::agent::core::McpToolState>,
         HashMap<
             String,
-            rmcp::service::RunningService<rmcp::RoleClient, crate::elicitation::McpClientHandler>,
+            rmcp::service::RunningService<rmcp::RoleClient, querymt_agent_runtime::elicitation::McpClientHandler>,
         >,
     ) {
-        use crate::session::backend::StorageBackend;
-        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        use querymt_agent_runtime::session::backend::StorageBackend;
+        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap();
         let sink = Arc::new(querymt_agent_services::event_sink::EventSink::new(
             storage.event_journal(),
             Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
         ));
-        let ctx = crate::agent::mcp::McpConnectContext::from_config(&svc.config.mcp_servers)
+        let ctx = querymt_agent_runtime::agent::mcp::McpConnectContext::from_config(&svc.config.mcp_servers)
             .with_secret_backend(backend.clone());
         // Only the OAuth server: the other configured one is unreachable.
         let servers: Vec<_> = svc
@@ -1074,16 +1074,16 @@ mod tests {
             .filter(|s| s.name() == "linear")
             .map(|s| s.to_acp())
             .collect();
-        let tool_state = crate::agent::core::McpToolState::empty();
+        let tool_state = querymt_agent_runtime::agent::core::McpToolState::empty();
         let clients = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            crate::agent::protocol::build_mcp_state(
+            querymt_agent_runtime::agent::protocol::build_mcp_state(
                 &servers,
                 &ctx,
                 Default::default(),
                 sink,
                 session_id.into(),
-                &crate::agent::mcp::agent_implementation(),
+                &querymt_agent_runtime::agent::mcp::agent_implementation(),
                 tool_state.clone(),
                 None,
             ),

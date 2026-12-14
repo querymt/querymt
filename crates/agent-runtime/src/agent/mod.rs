@@ -36,7 +36,6 @@ pub mod member_installers;
 pub mod messages;
 pub(crate) mod objective;
 pub mod protocol;
-pub(crate) mod recipe_downloads;
 #[doc(hidden)]
 pub mod repository_delivery;
 pub mod session_actor;

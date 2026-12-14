@@ -5,14 +5,24 @@
 //! rejects malformed ones; `modelInfo` answers malformed parameters with the
 //! serialization error it always gave (`Method::invalid_params`).
 
-use super::ext_methods::always;
-use super::ext_recipes::recipe_service_of;
-use super::utils::reply_value;
-use super::*;
-use crate::extension::{
+use crate::ext_recipes::recipe_service_of;
+use crate::{always, reply_value};
+use querymt_agent_runtime::acp::protocol::Error;
+use querymt_agent_runtime::agent::AgentRuntime;
+use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionError, ExtensionId, InstallError, Method,
-    WeakAgentRuntime,
+    Notification, WeakAgentRuntime,
 };
+use std::sync::Arc;
+
+/// The notification type of `querymt/models/changed`: the payload is open, and
+/// registering the type is what lists it.
+pub(crate) struct ModelsChanged;
+
+impl Notification for ModelsChanged {
+    const NAME: &'static str = querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED;
+    type Payload = serde_json::Value;
+}
 
 /// The models extension. Owns the model inventory: snapshot-based reads and
 /// background refresh.
@@ -31,14 +41,14 @@ impl Models {
 /// The models extension's answer to the [`LocalModels`] port: the inventory
 /// and the account service of the node.
 pub struct LocalModelsPort {
-    config: Arc<crate::agent::agent_config::KernelContext>,
+    config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
     inventory: crate::model_inventory::ModelInventory,
     accounts: crate::auth::service::OAuthService,
 }
 
 impl LocalModelsPort {
     pub fn new(
-        config: Arc<crate::agent::agent_config::KernelContext>,
+        config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
         inventory: crate::model_inventory::ModelInventory,
         accounts: crate::auth::service::OAuthService,
     ) -> Self {
@@ -51,7 +61,7 @@ impl LocalModelsPort {
 }
 
 #[async_trait::async_trait]
-impl crate::extension::LocalModels for LocalModelsPort {
+impl querymt_agent_runtime::extension::LocalModels for LocalModelsPort {
     fn local_snapshot_entries_blocking(&self) -> Vec<crate::model_registry::ModelEntry> {
         self.inventory.local_snapshot_entries_blocking()
     }
@@ -128,7 +138,7 @@ impl Method for ModelInfo {
     type Reply = serde_json::Value;
 
     fn invalid_params(error: serde_json::Error) -> Error {
-        Error::from(crate::error::AgentError::Serialization(error.to_string()))
+        Error::from(querymt_agent_runtime::error::AgentError::Serialization(error.to_string()))
     }
 }
 
@@ -184,7 +194,7 @@ async fn serve_refresh_models(
     // Recipes: read the saved ones again (a file added by hand), and refresh stale
     // catalogs in the background.
     if let Some(recipes) = recipe_service_of(&cx.runtime().config.provider) {
-        let ids = |recipes: &crate::session::recipes::RecipeService| {
+        let ids = |recipes: &crate::recipes::RecipeService| {
             recipes
                 .snapshot()
                 .set
@@ -279,8 +289,8 @@ async fn announce_model_catalog_updates(
 ) {
     use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
-    let params = crate::control::notifications::ModelsChangedNotification {
-        reason: crate::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED.to_string(),
+    let params = querymt_agent_runtime::control::notifications::ModelsChangedNotification {
+        reason: querymt_agent_runtime::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED.to_string(),
     };
     let announce = |runtime: WeakAgentRuntime| {
         let params = &params;
@@ -354,7 +364,7 @@ impl Extension for Models {
         };
         if let Some(state) = runtime
             .runtime_state()
-            .get::<super::ext_providers::ProvidersState>()
+            .get::<crate::ProvidersState>()
         {
             state.start_models(&runtime);
         }
@@ -368,7 +378,7 @@ impl Extension for Models {
             .when(always);
         b.method::<ModelInfo, _, _>(&self, serve_model_info)
             .when(always);
-        let _ = b.notification::<super::ext_methods::ModelsChanged>();
+        let _ = b.notification::<ModelsChanged>();
         b.report(|parts, _| parts.features.models = true);
         Ok(())
     }
@@ -376,8 +386,8 @@ impl Extension for Models {
 
 #[cfg(test)]
 mod tests {
-    use crate::acp::client_bridge::{ClientBridgeMessage, ClientBridgeSender};
-    use crate::test_utils::TestAgent;
+    use querymt_agent_runtime::acp::client_bridge::{ClientBridgeMessage, ClientBridgeSender};
+    use querymt_agent_runtime::test_utils::TestAgent;
     use tokio::sync::broadcast::error::TryRecvError;
 
     /// A completed model catalog refresh reaches the stdio client (bridge)
@@ -386,7 +396,7 @@ mod tests {
     async fn model_catalog_refresh_is_announced_to_every_transport_once() {
         let fixture = TestAgent::new()
             .await
-            .with_extensions(super::super::ext_providers::extensions());
+            .with_extensions(crate::extensions());
         fixture.handle.start_extensions().await.unwrap();
         let mut broadcast = fixture.handle.subscribe_ext_notifications();
         let (tx, mut bridge) = tokio::sync::mpsc::channel(8);
@@ -404,7 +414,7 @@ mod tests {
             .expect("broadcast open");
         assert_eq!(
             global.method.as_ref(),
-            crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+            querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
         );
         assert_eq!(global.params.get(), r#"{"reason":"refresh_completed"}"#);
         match tokio::time::timeout(timeout, bridge.recv())
@@ -414,7 +424,7 @@ mod tests {
         {
             ClientBridgeMessage::ExtNotification(notification) => assert_eq!(
                 notification.method.as_ref(),
-                crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+                querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
             ),
             other => panic!("expected an extension notification, got {other:?}"),
         }

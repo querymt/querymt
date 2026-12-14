@@ -152,10 +152,6 @@ announced!(
     crate::acp::shared::QMT_NOTIFICATION_SESSION_PINS_CHANGED
 );
 announced!(
-    ModelsChanged,
-    crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
-);
-announced!(
     DelegateModelsChanged,
     crate::acp::shared::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
 );

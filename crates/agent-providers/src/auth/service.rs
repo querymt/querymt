@@ -4,7 +4,7 @@
 //! provider status queries, and credential management used by ACP extension
 //! handlers.
 
-use crate::agent::agent_config::KernelContext;
+use querymt_agent_runtime::agent::agent_config::KernelContext;
 use crate::model_inventory::ModelInventory;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -88,10 +88,10 @@ pub struct OAuthService {
     mcp_flows: mcp::McpFlowMap,
     /// Where MCP OAuth credentials are stored (the system keyring).
     #[cfg(feature = "oauth")]
-    mcp_backend: Arc<dyn crate::mcp_auth::SecretBackend>,
+    mcp_backend: Arc<dyn querymt_agent_runtime::mcp_auth::SecretBackend>,
     /// Profiles whose MCP servers can be logged into besides `config`'s.
     #[cfg(feature = "oauth")]
-    profiles: crate::agent::handle::ProfileRuntimeSlot,
+    profiles: querymt_agent_runtime::agent::handle::ProfileRuntimeSlot,
 }
 
 #[cfg(feature = "oauth")]
@@ -123,7 +123,7 @@ impl OAuthService {
             #[cfg(feature = "oauth")]
             mcp_flows: Default::default(),
             #[cfg(feature = "oauth")]
-            mcp_backend: Arc::new(crate::mcp_auth::KeyringBackend),
+            mcp_backend: Arc::new(querymt_agent_runtime::mcp_auth::KeyringBackend),
             #[cfg(feature = "oauth")]
             profiles: Default::default(),
         }
@@ -135,7 +135,7 @@ impl OAuthService {
     #[cfg(feature = "oauth")]
     #[must_use]
     #[doc(hidden)]
-    pub fn with_profile_slot(mut self, profiles: crate::agent::handle::ProfileRuntimeSlot) -> Self {
+    pub fn with_profile_slot(mut self, profiles: querymt_agent_runtime::agent::handle::ProfileRuntimeSlot) -> Self {
         self.profiles = profiles;
         self
     }
@@ -145,7 +145,7 @@ impl OAuthService {
     #[doc(hidden)]
     pub fn with_mcp_secret_backend(
         mut self,
-        backend: Arc<dyn crate::mcp_auth::SecretBackend>,
+        backend: Arc<dyn querymt_agent_runtime::mcp_auth::SecretBackend>,
     ) -> Self {
         self.mcp_backend = backend;
         self
@@ -1613,7 +1613,7 @@ mod tests {
 
     struct NamedStaticFactory {
         name: String,
-        inner: crate::test_utils::TestProviderFactory,
+        inner: querymt_agent_runtime::test_utils::TestProviderFactory,
     }
 
     impl querymt::plugin::LLMProviderFactory for NamedStaticFactory {
@@ -1655,7 +1655,7 @@ mod tests {
 
     #[tokio::test]
     async fn static_auth_status_and_mutations_use_only_test_owned_credentials() {
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let name = format!("qmt_test_{}", uuid::Uuid::new_v4().as_simple());
         let key = format!("QMT_TEST_KEY_{name}");
         let preference = format!("auth_method_{name}");
@@ -1664,13 +1664,13 @@ mod tests {
             keys: [key.clone(), preference.clone()],
         };
         let registry = fixture.config.provider.plugin_registry();
-        let shared = crate::test_utils::SharedLlmProvider::new(
-            crate::test_utils::MockLlmProvider::new(),
+        let shared = querymt_agent_runtime::test_utils::SharedLlmProvider::new(
+            querymt_agent_runtime::test_utils::MockLlmProvider::new(),
             vec![],
         );
         registry.register_static(Arc::new(NamedStaticFactory {
             name: name.clone(),
-            inner: crate::test_utils::TestProviderFactory::new(shared).with_api_key_name(&key),
+            inner: querymt_agent_runtime::test_utils::TestProviderFactory::new(shared).with_api_key_name(&key),
         }));
         assert!(registry.config.providers.is_empty(), "static-only fixture");
         let service = OAuthService::new(
@@ -1745,12 +1745,12 @@ mod tests {
     #[tokio::test]
     async fn auth_provider_names_include_registered_static_factories() {
         let registry = querymt::plugin::host::PluginRegistry::empty();
-        let shared = crate::test_utils::SharedLlmProvider::new(
-            crate::test_utils::MockLlmProvider::new(),
+        let shared = querymt_agent_runtime::test_utils::SharedLlmProvider::new(
+            querymt_agent_runtime::test_utils::MockLlmProvider::new(),
             vec![],
         );
         registry.register_static(std::sync::Arc::new(
-            crate::test_utils::TestProviderFactory::new(shared),
+            querymt_agent_runtime::test_utils::TestProviderFactory::new(shared),
         ));
         assert_eq!(auth_provider_names(&registry), vec!["mock"]);
     }

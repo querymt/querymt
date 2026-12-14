@@ -12,9 +12,8 @@ use moka::future::Cache;
 use std::collections::HashSet;
 use std::time::Duration;
 
-use crate::agent::agent_config::KernelContext;
-use crate::agent::handle::ext_recipes::recipe_service_of;
-use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
+use querymt_agent_runtime::agent::agent_config::KernelContext;
+use crate::ext_recipes::recipe_service_of;
 pub use querymt_agent_protocol_types::models::{
     ModelEntry, RecipeDownloadState, RecipePin, RecipeSummary, RecipeVariantRef,
 };
@@ -25,7 +24,7 @@ const LOCAL_TTL: Duration = Duration::from_secs(300); // 5 min
 /// TTL for remote mesh model listings (dynamic topology).
 const REMOTE_TTL: Duration = Duration::from_secs(60); // 1 min
 
-pub use crate::extension::RemoteModelEnumerator;
+pub use querymt_agent_runtime::extension::RemoteModelEnumerator;
 
 /// Shared model registry with dual moka caches.
 ///
@@ -250,7 +249,7 @@ async fn add_recipes(config: &KernelContext, models: &mut Vec<ModelEntry>) {
         let Some(fact) = providers.get(&model.provider) else {
             continue;
         };
-        if let Some((repo, path)) = crate::session::recipes::split_hf_model(&model.model) {
+        if let Some((repo, path)) = crate::recipes::split_hf_model(&model.model) {
             model.default_recipe = recipes.default_recipe_for(fact, repo, path);
         }
     }
@@ -279,14 +278,8 @@ async fn fetch_catalog_models(
         }
     };
     let factory = binding.factory.clone();
-    let resolved = match resolve_provider_config(
-        &binding,
-        config.provider.initial_config(),
-        ProviderConfigMode::CatalogListing,
-    )
-    .await
-    {
-        Ok(resolved) => resolved,
+    let pruned_config = match config.provider.catalog_listing_config(&binding).await {
+        Ok(pruned_config) => pruned_config,
         Err(err) => {
             log::debug!(
                 "fetch_catalog_models: skipping provider='{}' because config resolution failed: {}",
@@ -297,7 +290,7 @@ async fn fetch_catalog_models(
         }
     };
 
-    match factory.list_models(&resolved.pruned_config_str).await {
+    match factory.list_models(&pruned_config).await {
         Ok(model_list) => Ok(model_list
             .into_iter()
             .map(|model| ModelEntry {

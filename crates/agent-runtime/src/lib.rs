@@ -12,7 +12,6 @@
 pub mod acp;
 pub mod agent;
 pub mod api;
-pub mod auth;
 pub mod chat_session;
 pub mod config;
 pub mod control;
@@ -22,8 +21,6 @@ pub mod extension;
 pub mod knowledge;
 pub mod mcp_auth;
 pub mod middleware;
-pub mod model_inventory;
-pub mod model_registry;
 #[cfg(feature = "plugin-loaders")]
 pub mod plugin_update;
 pub mod profile_host;

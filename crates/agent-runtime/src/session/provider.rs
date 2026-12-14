@@ -246,8 +246,28 @@ impl SessionProvider {
         self
     }
 
-    pub(crate) fn provider_resolver(&self) -> Arc<dyn ProviderResolver> {
+    /// The resolver that turns a provider name into its binding (caller:
+    /// `querymt-agent-providers`, the model catalog and the account queries).
+    pub fn provider_resolver(&self) -> Arc<dyn ProviderResolver> {
         self.provider_resolver.clone()
+    }
+
+    /// The pruned config of `binding` for listing its catalog models or
+    /// querying its account (caller: `querymt-agent-providers`).
+    ///
+    /// # Errors
+    /// Credentials missing or not refreshable, or the config not resolvable.
+    pub async fn catalog_listing_config(
+        &self,
+        binding: &querymt::plugin::host::ProviderBinding,
+    ) -> SessionResult<String> {
+        resolve_provider_config(
+            binding,
+            self.initial_config(),
+            ProviderConfigMode::CatalogListing,
+        )
+        .await
+        .map(|resolved| resolved.pruned_config_str)
     }
 
     /// Set the agent identifier used for `{{ agent_id }}` in system prompt

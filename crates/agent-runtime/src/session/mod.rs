@@ -8,7 +8,6 @@ pub mod local_copy;
 mod oauth_key_resolver;
 pub mod provider;
 pub mod provider_config;
-pub mod recipes;
 pub use provider::{SessionHandle, SessionProvider};
 pub use querymt_agent_services::session::run_lease;
 pub mod run_reconcile;

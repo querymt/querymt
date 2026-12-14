@@ -16,10 +16,10 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use typeshare::typeshare;
 
-use crate::agent::handle::core::ClientNotifier;
-use crate::error::AgentError;
+use querymt_agent_runtime::extension::Notifier;
+use querymt_agent_runtime::error::AgentError;
 use crate::model_inventory::ModelInventory;
-use crate::session::recipes::{ActiveDownload, RecipeService, SelectError};
+use crate::recipes::{ActiveDownload, RecipeService, SelectError};
 
 /// The notification a client gets while a recipe downloads.
 pub const DOWNLOAD_PROGRESS_METHOD: &str = "querymt/recipes/downloadProgress";
@@ -108,7 +108,9 @@ pub struct DownloadContext {
     pub service: Arc<RecipeService>,
     /// The plugin registry pinned provider builds are fetched into.
     pub plugins: Arc<querymt::plugin::host::PluginRegistry>,
-    pub notifier: ClientNotifier,
+    /// Sends `querymt/recipes/downloadProgress`: what `b.notification::<DownloadProgress>()`
+    /// returned at install.
+    pub notifier: Notifier<crate::ext_recipes::DownloadProgress>,
     pub inventory: ModelInventory,
 }
 
@@ -251,10 +253,7 @@ impl RecipeDownloads {
         };
         let (done, total) = last.map_or((0, None), |a| (a.bytes_done, a.bytes_total));
         ctx.notifier
-            .notify(
-                DOWNLOAD_PROGRESS_METHOD,
-                &RecipeDownloadProgress::new(id, "cancelled", done, total),
-            )
+            .send(&RecipeDownloadProgress::new(id, "cancelled", done, total))
             .await;
         ctx.inventory.invalidate_local().await;
         true
@@ -271,9 +270,7 @@ async fn fetch_pinned_provider(
 ) -> Result<(), String> {
     let mut message = RecipeDownloadProgress::new(id, "downloading", 0, total);
     message.phase = Some("provider".to_string());
-    ctx.notifier
-        .notify(DOWNLOAD_PROGRESS_METHOD, &message)
-        .await;
+    ctx.notifier.send(&message).await;
     ctx.service
         .load_pinned(&ctx.plugins, entry)
         .await
@@ -325,9 +322,7 @@ async fn run_download(
     };
     let forward = async {
         while let Some(message) = rx.recv().await {
-            ctx.notifier
-                .notify(DOWNLOAD_PROGRESS_METHOD, &message)
-                .await;
+            ctx.notifier.send(&message).await;
         }
     };
     let provider_phase = match &pin {
@@ -381,9 +376,7 @@ async fn run_download(
             message
         }
     };
-    ctx.notifier
-        .notify(DOWNLOAD_PROGRESS_METHOD, &message)
-        .await;
+    ctx.notifier.send(&message).await;
     // The entry turns `ready` (or back to `missing`) and `querymt/models/changed` follows.
     ctx.inventory.invalidate_local().await;
 }
@@ -396,9 +389,9 @@ mod tests {
     use tokio::sync::{Notify, broadcast};
 
     use super::*;
-    use crate::acp::protocol::ExtNotification;
-    use crate::session::recipes::test_support::*;
-    use crate::test_utils::TestAgent;
+    use querymt_agent_runtime::acp::protocol::ExtNotification;
+    use crate::recipes::test_support::*;
+    use querymt_agent_runtime::test_utils::TestAgent;
 
     /// Emits scripted `(bytes_done, bytes_total)` events, then waits for `gate` when there is
     /// one, then writes the files (when `write`) and returns `result`.
@@ -475,15 +468,17 @@ mod tests {
     async fn rig() -> Rig {
         let agent = TestAgent::new()
             .await
-            .with_extensions(crate::agent::handle::ext_providers::extensions());
+            .with_extensions(crate::extensions());
         agent.handle.start_extensions().await.unwrap();
         let f = fixture();
-        crate::agent::handle::ext_recipes::RecipeState::of(&agent.config.provider)
+        crate::ext_recipes::RecipeState::of(&agent.config.provider)
             .set(f.service.clone(), &agent.config.provider.plugin_registry());
         let ctx = DownloadContext {
             service: f.service.clone(),
             plugins: agent.config.provider.plugin_registry(),
-            notifier: agent.handle.client_notifier(),
+            notifier: crate::ext_recipes::RecipeState::of(&agent.config.provider)
+                .progress()
+                .expect("the recipes extension is installed"),
             inventory: ModelInventory::of(&agent.handle).expect("the models extension"),
         };
         let rx = agent.handle.subscribe_ext_notifications();

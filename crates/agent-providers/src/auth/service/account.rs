@@ -6,8 +6,7 @@
 //! results are cached; auth mutations clear the cache.
 
 use super::{OAuthService, auth_provider_names, validate_provider_configured};
-use crate::session::error::SessionError;
-use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
+use querymt_agent_runtime::session::error::SessionError;
 use querymt::error::LLMError;
 use querymt::plugin::{AccountReport, ProviderAccount};
 pub use querymt_agent_protocol_types::models::{ProviderAccountState, ProviderAccountStatus};
@@ -235,14 +234,8 @@ impl OAuthService {
         if binding.factory.as_http().is_none() {
             return ProviderAccountStatus::unsupported(provider);
         }
-        let resolved = match resolve_provider_config(
-            &binding,
-            self.config.provider.initial_config(),
-            ProviderConfigMode::CatalogListing,
-        )
-        .await
-        {
-            Ok(resolved) => resolved,
+        let pruned_config = match self.config.provider.catalog_listing_config(&binding).await {
+            Ok(pruned_config) => pruned_config,
             Err(SessionError::ProviderError(LLMError::AuthError(_))) => {
                 return ProviderAccountStatus::unauthenticated(provider, None);
             }
@@ -267,7 +260,7 @@ impl OAuthService {
         };
         match tokio::time::timeout(
             ACCOUNT_QUERY_TIMEOUT,
-            binding.factory.account(&resolved.pruned_config_str),
+            binding.factory.account(&pruned_config),
         )
         .await
         {
@@ -292,10 +285,10 @@ impl OAuthService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::agent_config::KernelContext;
-    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::agent::agent_config::KernelContext;
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     use crate::model_inventory::ModelInventory;
-    use crate::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use http::{Request, Response};
     use querymt::plugin::host::PluginRegistry;
     use querymt::plugin::{HTTPLLMProviderFactory, LLMProviderFactory, UsageLimit};

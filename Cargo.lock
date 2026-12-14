@@ -15227,6 +15227,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-providers"
+version = "0.6.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "dirs 7.0.0",
+ "env_logger",
+ "futures-util",
+ "hex",
+ "http 1.5.0",
+ "kameo",
+ "log",
+ "moka",
+ "opentelemetry",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-protocol-types",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-agent-sqlite",
+ "querymt-provider-common",
+ "querymt-recipes",
+ "querymt-utils",
+ "querymt-workspace-hack",
+ "reqwest 0.13.5",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "typeshare",
+ "url",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "querymt-agent-py"
 version = "0.6.0"
 dependencies = [

@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, broadcast, watch};
 
-use crate::agent::agent_config::KernelContext;
-pub use crate::extension::RemoteModelAvailability;
-use crate::extension::{ModelSource, RefreshBudget, SourcedModel};
+use querymt_agent_runtime::agent::agent_config::KernelContext;
+pub use querymt_agent_runtime::extension::RemoteModelAvailability;
+use querymt_agent_runtime::extension::{ModelSource, RefreshBudget, SourcedModel};
 use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
 
 /// Metadata about the current snapshot
@@ -810,9 +810,9 @@ impl ModelInventory {
 #[allow(dead_code, unused_imports)]
 pub mod catalog_fixture {
     use super::*;
-    use crate::agent::agent_config_builder::AgentConfigBuilder;
-    use crate::session::sqlite_storage::SqliteStorage;
-    use crate::test_utils::helpers::empty_plugin_registry;
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
     use querymt::{
         LLMParams, LLMProvider,
         error::LLMError,
@@ -897,9 +897,9 @@ pub mod catalog_fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::agent_config_builder::AgentConfigBuilder;
-    use crate::session::sqlite_storage::SqliteStorage;
-    use crate::test_utils::helpers::empty_plugin_registry;
+    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
     use futures_util::future::join_all;
     use querymt::LLMParams;
 
@@ -950,8 +950,8 @@ mod tests {
             self.withdrawals.load(std::sync::atomic::Ordering::SeqCst)
         }
         fn force_refresh(&self) {}
-        async fn refresh(&self, _: RefreshBudget) -> Option<crate::extension::SourceRefresh> {
-            Some(crate::extension::SourceRefresh::empty(0))
+        async fn refresh(&self, _: RefreshBudget) -> Option<querymt_agent_runtime::extension::SourceRefresh> {
+            Some(querymt_agent_runtime::extension::SourceRefresh::empty(0))
         }
     }
 
@@ -980,10 +980,10 @@ mod tests {
 
     #[tokio::test]
     async fn model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh() {
-        use crate::send_agent::SendAgent;
-        let handle = crate::AgentRuntime::from_config_with(
+        use querymt_agent_runtime::send_agent::SendAgent;
+        let handle = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
             make_test_config().await,
-            crate::agent::handle::ext_providers::extensions(),
+            crate::extensions(),
         );
         let inventory = ModelInventory::of(&handle).expect("the models extension");
         let source = Arc::new(WithdrawableSource::default());
@@ -1000,7 +1000,7 @@ mod tests {
         for method in ["querymt/models", "querymt/refreshModels"] {
             let params = serde_json::value::RawValue::from_string("{}".into()).unwrap();
             let response = handle
-                .ext_method(crate::acp::protocol::ExtRequest::new(
+                .ext_method(querymt_agent_runtime::acp::protocol::ExtRequest::new(
                     method,
                     Arc::from(params),
                 ))

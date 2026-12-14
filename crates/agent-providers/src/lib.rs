@@ -8,16 +8,42 @@
 //! kept in the runtime's state map, where [`ModelInventory::of`] finds the
 //! inventory of a runtime.
 
-use super::ext_auth::Auth;
-use super::ext_models::{LocalModelsPort, Models};
-use super::ext_recipes::{RecipeState, Recipes};
+pub mod auth;
+pub(crate) mod ext_auth;
+pub(crate) mod ext_models;
+pub(crate) mod ext_recipes;
+pub mod model_inventory;
+pub mod model_registry;
+pub(crate) mod recipe_downloads;
+pub mod recipes;
+
 use crate::auth::service::OAuthService;
-use crate::extension::{
+use crate::ext_auth::Auth;
+use crate::ext_models::{LocalModelsPort, Models};
+use crate::ext_recipes::{RecipeState, Recipes};
+use crate::model_inventory::ModelInventory;
+use querymt_agent_runtime::extension::{
     ExtensionEnv, ExtensionFactory, InstallError, LocalModels, MemberBuilder, MemberInstaller,
 };
-use crate::model_inventory::ModelInventory;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The condition of a method every runtime serves.
+pub(crate) fn always(_: &querymt_agent_runtime::agent::AgentRuntime) -> bool {
+    true
+}
+
+/// The reply value of a typed method: the serialization of `value`, with the
+/// error the kernel's `ext_json_response` gives.
+pub(crate) fn reply_value<T: serde::Serialize>(
+    value: &T,
+) -> Result<serde_json::Value, agent_client_protocol::Error> {
+    serde_json::to_value(value).map_err(|e| {
+        agent_client_protocol::Error::from(querymt_agent_runtime::error::AgentError::Serialization(
+            e.to_string(),
+        ))
+    })
+}
 
 /// What the auth and models extensions of one runtime share.
 pub(crate) struct ProvidersState {
@@ -31,9 +57,9 @@ impl ProvidersState {
     /// Gives the inventory the runtime's model sources and starts the
     /// announcer of catalog changes, once: when the runtime starts its
     /// extensions, or when a derived member (never started) is built.
-    pub(crate) fn start_models(&self, runtime: &Arc<crate::agent::AgentRuntime>) {
+    pub(crate) fn start_models(&self, runtime: &Arc<querymt_agent_runtime::agent::AgentRuntime>) {
         if !self.models_started.swap(true, Ordering::AcqRel) {
-            super::ext_models::start_models(&self.inventory, runtime);
+            crate::ext_models::start_models(&self.inventory, runtime);
         }
     }
 
@@ -41,7 +67,7 @@ impl ProvidersState {
     pub(crate) fn of(env: &ExtensionEnv) -> Arc<Self> {
         // Read before `get_or_init`: its closure must not call back into the map.
         #[cfg(feature = "oauth")]
-        let profiles = env.state.get::<crate::agent::handle::ProfileRuntimeSlot>();
+        let profiles = env.state.get::<querymt_agent_runtime::agent::handle::ProfileRuntimeSlot>();
         env.state.get_or_init(|| {
             let inventory = ModelInventory::new(env.config.clone());
             let oauth = OAuthService::new(
@@ -69,7 +95,7 @@ impl ModelInventory {
     /// The model inventory of `runtime`, when the models extension is
     /// installed in it.
     #[must_use]
-    pub fn of(runtime: &crate::agent::AgentRuntime) -> Option<ModelInventory> {
+    pub fn of(runtime: &querymt_agent_runtime::agent::AgentRuntime) -> Option<ModelInventory> {
         runtime
             .runtime_state()
             .get::<ProvidersState>()
@@ -124,7 +150,7 @@ pub(crate) struct ProvidersMember {
 impl MemberInstaller for ProvidersMember {
     fn install_member(
         &self,
-        _member: &crate::config::MemberBuildSpec,
+        _member: &querymt_agent_runtime::config::MemberBuildSpec,
         builder: &mut MemberBuilder,
     ) -> Result<(), InstallError> {
         if let Some(service) = self.parent.service() {
@@ -149,7 +175,7 @@ impl MemberInstaller for ProvidersMember {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{
+    use querymt_agent_runtime::extension::{
         AgentRuntimeBuilder, Extension, ExtensionId, ModelSource, RefreshBudget, SourceRefresh,
         SourcedModel,
     };
@@ -185,7 +211,7 @@ mod tests {
     impl MemberInstaller for SourcedMember {
         fn install_member(
             &self,
-            _member: &crate::config::MemberBuildSpec,
+            _member: &querymt_agent_runtime::config::MemberBuildSpec,
             builder: &mut MemberBuilder,
         ) -> Result<(), InstallError> {
             builder.extension(Box::new(|_| {
@@ -216,7 +242,7 @@ mod tests {
     /// the inventory its sources at construction.
     #[tokio::test]
     async fn a_derived_member_lists_the_models_of_its_sources() {
-        use crate::agent::derive_member::{MemberBase, derive_member};
+        use querymt_agent_runtime::agent::derive_member::{MemberBase, derive_member};
 
         let mut extensions = extensions();
         extensions.push(Box::new(|_| {
@@ -224,20 +250,20 @@ mod tests {
                 gives_members: true,
             })
         }));
-        let agent = crate::test_utils::TestAgent::new()
+        let agent = querymt_agent_runtime::test_utils::TestAgent::new()
             .await
             .with_extensions(extensions);
         let base = MemberBase {
             plugin_registry: agent.config.provider.plugin_registry(),
             storage: Arc::new(
-                crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
                     .await
                     .unwrap(),
             ),
             event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-            snapshot_policy: crate::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
         };
-        let mut spec = crate::config::MemberBuildSpec::new("coder".try_into().unwrap());
+        let mut spec = querymt_agent_runtime::config::MemberBuildSpec::new("coder".try_into().unwrap());
         spec.llm_config = Some(querymt::LLMParams::new().provider("mock").model("mock"));
         let member = derive_member(&spec, &base, agent.handle.ports().member_installers()).unwrap();
 
