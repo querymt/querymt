@@ -781,6 +781,7 @@ mod tests {
 
 /// [`model_config_option`] for the tests of `querymt-agent-providers`.
 #[cfg(any(test, feature = "test-support"))]
+// Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
 #[allow(clippy::items_after_test_module)]
 pub fn model_config_option_for_tests(
     provider: &str,

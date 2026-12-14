@@ -648,11 +648,12 @@ mod tests {
 
 /// The pruned config a session of `model` with `params` runs with (`resolve_provider_config`
 /// in its runtime mode), for the tests of `querymt-agent-providers`; the mode and the
-/// resolved type stay crate-private.
+/// resolved type stay crate-private. Forwarding only; fixed value: `api_key_override` is `None`.
 ///
 /// # Errors
 /// As `resolve_provider_config`.
 #[cfg(any(test, feature = "test-support"))]
+// Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
 #[allow(clippy::items_after_test_module)]
 pub async fn runtime_config_for_tests(
     binding: &ProviderBinding,

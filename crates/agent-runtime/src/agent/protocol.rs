@@ -2161,9 +2161,11 @@ done"#,
 
 /// [`build_mcp_state`] for the tests of `querymt-agent-providers`, which connect the OAuth
 /// servers of `config_servers` with `backend` as the credential store; the context type
-/// stays crate-private.
+/// stays crate-private. Forwarding only; fixed value: `pending_elicitations` is
+/// `Default::default()` (an empty map).
 #[cfg(all(any(test, feature = "test-support"), feature = "oauth"))]
 #[allow(clippy::too_many_arguments)]
+// Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
 #[allow(clippy::items_after_test_module)]
 pub async fn build_mcp_state_for_tests(
     servers: &[McpServer],

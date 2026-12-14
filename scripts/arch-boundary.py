@@ -130,9 +130,20 @@ DEFAULT_ALLOWED = {"kernel", "config"}
 # Named exceptions (design D1). An exception covers the references of one
 # source file into a set of definition files, pinned at a total that may only go
 # down: a total above the pin, or a reference from any other file, is a
-# violation. The list is empty: the mesh -> profile-host exception (deviations.md
-# DEV-59 (f), tasks 11.6 and 7.9) was removed when 7.9 cut those calls.
-EXCEPTIONS = []
+# violation. The mesh -> profile-host exception (deviations.md DEV-59 (f), tasks
+# 11.6 and 7.9) was removed when 7.9 cut those calls. The providers -> profile-host
+# exception (deviations.md DEV-145) is temporary: task 9.6 removes it.
+EXCEPTIONS = [
+    {
+        "name": "providers auth/service/mcp.rs -> profile host (DEV-145, until 9.6)",
+        "edge": ("providers", "root"),
+        "src": "crates/agent-providers/src/auth/service/mcp.rs",
+        "dst": [
+            "crates/agent-runtime/src/profile_host.rs",
+        ],
+        "pinned": 1,
+    },
+]
 
 
 def load_kernel_lists():
