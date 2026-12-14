@@ -2598,6 +2598,11 @@ async fn a_steer_during_the_run_end_wait_is_accepted_and_applied() {
         querymt_agent_core::model::TurnId::new(),
     ));
     harness.env.steering = Some(inbox.clone());
+    // The run's phases, as the session actor would see them: the second
+    // steer is sent once the run is waiting again after the first answer.
+    let (phase_tx, mut phases) =
+        tokio::sync::watch::channel(crate::agent::turn_control::RunSignal::starting());
+    harness.env.phase_reporter = Some(phase_tx);
     let tool_call = mock_querymt_tool_call(
         "call-1",
         "delegate",
@@ -2672,19 +2677,23 @@ async fn a_steer_during_the_run_end_wait_is_accepted_and_applied() {
             text,
         ))]
     };
-    let steering = tokio::spawn(async move {
+    let steering = async move {
         let delegation_id = delegation_rx.await.expect("delegation id");
         inbox
             .push("steer-1".to_string(), None, steer("how is it going?"))
             .await
             .expect("the first steer is accepted");
-        // The model answered the first steer; the run's end now waits for
-        // the delegation.
+        // The model is answering the first steer (the run reported `Model`
+        // for that request). The next `Waiting` is the run-end wait for the
+        // suspended delegation, not the first delegation wait.
         answered_rx
             .recv()
             .await
             .expect("the first steer is answered");
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        phases
+            .wait_for(|signal| signal.phase == crate::agent::turn_control::RunPhase::Waiting)
+            .await
+            .expect("the run reports its phases");
         let second = inbox
             .push("steer-2".to_string(), None, steer("also check the docs"))
             .await;
@@ -2702,18 +2711,20 @@ async fn a_steer_during_the_run_end_wait_is_accepted_and_applied() {
             },
         );
         second
-    });
+    };
 
-    let outcome = tokio::time::timeout(Duration::from_secs(10), harness.run()).await;
-    let second = steering.await.expect("the steering task");
+    // One deadline for both: on a timeout both futures are dropped, so
+    // nothing is left waiting.
+    let (outcome, second) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(harness.run(), steering)
+    })
+    .await
+    .expect("the run ends once the delegation reported");
     assert!(
         second.is_ok(),
         "a steer while the run waits is accepted: {second:?}"
     );
-    assert_eq!(
-        outcome.expect("the run ends once the delegation reported"),
-        CycleOutcome::Completed
-    );
+    assert_eq!(outcome, CycleOutcome::Completed);
     let seen = seen.lock().unwrap();
     assert!(
         seen[1].contains("also check the docs"),
