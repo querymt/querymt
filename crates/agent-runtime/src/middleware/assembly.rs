@@ -59,12 +59,11 @@ pub fn build_from_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{NamedDriver, stub_middleware_table};
+    use crate::test_utils::{
+        CONTEXT_DRIVER, DEDUP_DRIVER, GUARD_DRIVER, NamedDriver, RECOVERY_DRIVER,
+        stub_middleware_table,
+    };
     use serde_json::json;
-
-    const CONTEXT_DRIVER: &str = "ContextMiddleware";
-    const RECOVERY_DRIVER: &str = "OutputLimitRecoveryMiddleware";
-    const GUARD_DRIVER: &str = "ParallelEditGuard";
 
     /// The assembly over a stub table of the built-in shape (drivers that
     /// decide nothing).
@@ -139,12 +138,7 @@ mod tests {
         let built = build_from_entries(&[entry("dedup_check", json!({}))], &[], &config).unwrap();
         assert_eq!(
             names(&built),
-            [
-                "DedupCheckMiddleware",
-                CONTEXT_DRIVER,
-                RECOVERY_DRIVER,
-                GUARD_DRIVER
-            ]
+            [DEDUP_DRIVER, CONTEXT_DRIVER, RECOVERY_DRIVER, GUARD_DRIVER]
         );
     }
 

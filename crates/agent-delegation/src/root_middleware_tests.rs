@@ -7,12 +7,12 @@
 use super::member::{DelegateBuildParams, MemberBuildSpec};
 use super::root::{RootParts, build_root};
 use querymt::LLMParams;
+use querymt_agent_middleware::{member_factory, middleware_table};
 use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::SnapshotPolicy;
 use querymt_agent_runtime::config::MiddlewareEntry;
 use querymt_agent_runtime::middleware::MiddlewareRegistry;
-use querymt_agent_runtime::middleware::builtin::{member_factory, middleware_table};
 use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
 use querymt_agent_runtime::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,

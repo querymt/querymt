@@ -62,6 +62,7 @@ querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support",
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
+querymt-agent-middleware = { path = "../agent-middleware" }
 querymt-remote = { path = "../querymt-remote", features = ["test-support"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 mockall.workspace = true

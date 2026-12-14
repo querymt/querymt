@@ -1,6 +1,6 @@
 //! `querymt/agents/list|add|remove` (spec: agent-roster).
 
-use crate::root_fixtures::root_over;
+use crate::root_fixtures::{real_middleware, root_over};
 use crate::roster::AgentId;
 use querymt_agent_runtime::acp::protocol::{Error, ExtRequest};
 use querymt_agent_runtime::agent::AgentRuntime;
@@ -10,7 +10,15 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 async fn plain_root() -> (Arc<AgentRuntime>, tempfile::TempDir) {
-    let (root, dir, _) = root_over(MockLlmProvider::new(), &[], None, vec![], false).await;
+    let (root, dir, _) = root_over(
+        MockLlmProvider::new(),
+        &[],
+        None,
+        vec![],
+        false,
+        real_middleware(),
+    )
+    .await;
     (root, dir)
 }
 
@@ -156,8 +164,15 @@ async fn peer_routing_is_not_accepted_for_a_member_added_at_runtime() {
 
 #[tokio::test]
 async fn adding_a_member_while_delegation_is_disabled_is_rejected() {
-    let (root, _dir, _) =
-        root_over(MockLlmProvider::new(), &["read_tool"], None, vec![], false).await;
+    let (root, _dir, _) = root_over(
+        MockLlmProvider::new(),
+        &["read_tool"],
+        None,
+        vec![],
+        false,
+        real_middleware(),
+    )
+    .await;
     let error = call(
         &root,
         "querymt/agents/add",
@@ -236,7 +251,7 @@ fn root_vars_with_token() -> (
 
 #[tokio::test]
 async fn protocol_profile_cannot_read_config_vars() {
-    use crate::root_fixtures::{protocol_plans_with_body, root_over_with_vars};
+    use crate::root_fixtures::{protocol_plans_with_body, real_middleware, root_over_with_vars};
     use crate::template_vars_tests::new_session_system;
 
     let (vars, _name, value) = root_vars_with_token();
@@ -250,6 +265,7 @@ async fn protocol_profile_cannot_read_config_vars() {
         vec![],
         false,
         vars,
+        real_middleware(),
     )
     .await;
     // The protocol member is lowered the way the root lowers `.agents` targets
@@ -277,12 +293,20 @@ async fn protocol_profile_cannot_read_config_vars() {
 
 #[tokio::test]
 async fn client_added_agent_cannot_read_config_vars() {
-    use crate::root_fixtures::root_over_with_vars;
+    use crate::root_fixtures::{real_middleware, root_over_with_vars};
     use crate::template_vars_tests::new_session_system;
 
     let (vars, _name, value) = root_vars_with_token();
-    let (root, _dir, _) =
-        root_over_with_vars(MockLlmProvider::new(), &[], None, vec![], false, vars).await;
+    let (root, _dir, _) = root_over_with_vars(
+        MockLlmProvider::new(),
+        &[],
+        None,
+        vec![],
+        false,
+        vars,
+        real_middleware(),
+    )
+    .await;
     let mut agent = local("helper");
     agent["system"] = json!("Token: [{{ vars.token }}]");
     call(&root, "querymt/agents/add", json!({"agent": agent}))

@@ -14,11 +14,37 @@ use querymt_agent_runtime::test_utils::{
 };
 use std::sync::Arc;
 
+/// What a root of these fixtures is built with from the middleware package
+/// (deviations.md DEV-160): the table of the built-in middleware, and the
+/// factory of the extension that installs the table's drivers into members
+/// (`querymt_agent_middleware::member_factory(table)`). Delegation does not
+/// depend on the package, so the callers pass both: `crates/agent` from its
+/// dependency, delegation's own tests from [`real_middleware`].
+pub struct MiddlewareParts {
+    /// The table the root's drivers are assembled from.
+    pub table: Arc<querymt_agent_runtime::middleware::MiddlewareRegistry>,
+    /// The member installer over the same table.
+    pub member_installer: querymt_agent_runtime::extension::ExtensionFactory,
+}
+
+/// The real table and member installer, for delegation's own tests (the
+/// dev-dependency on `querymt-agent-middleware`, DEV-160).
+#[cfg(test)]
+pub(crate) fn real_middleware() -> MiddlewareParts {
+    let table = Arc::new(querymt_agent_middleware::middleware_table());
+    MiddlewareParts {
+        member_installer: querymt_agent_middleware::member_factory(table.clone()),
+        table,
+    }
+}
+
 /// A root with one member `helper`, whose `tools` selection is `tools`.
+#[cfg(test)]
 pub(crate) async fn root_with_member(tools: &[&str]) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     root_with_member_and_plans(tools, None).await
 }
 
+#[cfg(test)]
 pub(crate) async fn root_with_member_and_plans(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
@@ -28,6 +54,7 @@ pub(crate) async fn root_with_member_and_plans(
 
 /// Like [`root_with_member_and_plans`], with members that already exist
 /// (remote agents) registered first.
+#[cfg(test)]
 pub(crate) async fn root_with_members(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
@@ -39,6 +66,7 @@ pub(crate) async fn root_with_members(
 }
 
 /// Like [`root_with_members`], also returning the root's storage.
+#[cfg(test)]
 pub(crate) async fn root_with_members_and_storage(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
@@ -50,18 +78,21 @@ pub(crate) async fn root_with_members_and_storage(
         protocol_plans,
         preregistered,
         true,
+        real_middleware(),
     )
     .await
 }
 
 /// A root whose members and root share `mock`; `helper` adds the configured
-/// member `helper`.
+/// member `helper`. `middleware` is the table and member installer the root is
+/// built with.
 pub(crate) async fn root_over(
     mock: MockLlmProvider,
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
@@ -71,6 +102,7 @@ pub(crate) async fn root_over(
         helper,
         querymt_agent_runtime::template::TemplateVars::default(),
         None,
+        middleware,
     )
     .await
 }
@@ -83,6 +115,7 @@ pub(crate) async fn root_over_with_vars(
     preregistered: Vec<super::roster::Member>,
     helper: bool,
     template_vars: querymt_agent_runtime::template::TemplateVars,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
@@ -92,6 +125,7 @@ pub(crate) async fn root_over_with_vars(
         helper,
         template_vars,
         None,
+        middleware,
     )
     .await
 }
@@ -106,6 +140,7 @@ pub(crate) async fn root_over_knowledge(
     knowledge: Option<
         Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
     >,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts(
         mock,
@@ -115,6 +150,7 @@ pub(crate) async fn root_over_knowledge(
         helper,
         querymt_agent_runtime::template::TemplateVars::default(),
         knowledge,
+        middleware,
     )
     .await
 }
@@ -130,6 +166,7 @@ pub(crate) async fn root_over_parts(
     knowledge: Option<
         Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
     >,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with(
         mock,
@@ -140,6 +177,7 @@ pub(crate) async fn root_over_parts(
         template_vars,
         knowledge,
         vec![],
+        middleware,
     )
     .await
 }
@@ -153,6 +191,7 @@ pub async fn root_over_with_extensions(
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with(
         mock,
@@ -163,6 +202,7 @@ pub async fn root_over_with_extensions(
         querymt_agent_runtime::template::TemplateVars::default(),
         None,
         extensions,
+        middleware,
     )
     .await
 }
@@ -179,6 +219,7 @@ pub(crate) async fn root_over_parts_with(
         Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
     >,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     root_over_parts_with_stages(
         mock,
@@ -190,6 +231,7 @@ pub(crate) async fn root_over_parts_with(
         knowledge,
         extensions,
         querymt_agent_runtime::extension::scripted_stage_tests::Stages::none(),
+        middleware,
     )
     .await
 }
@@ -209,6 +251,7 @@ pub(crate) async fn root_over_parts_with_stages(
     >,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     let built = unstarted_root_over_parts_with_stages(
         mock,
@@ -220,6 +263,7 @@ pub(crate) async fn root_over_parts_with_stages(
         knowledge,
         extensions,
         stages,
+        middleware,
     )
     .await;
     // The delegation service starts with the runtime's extensions.
@@ -242,12 +286,16 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
     >,
     mut extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
+    middleware: MiddlewareParts,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
     extensions.extend(stages.factories());
-    let table = Arc::new(querymt_agent_runtime::middleware::builtin::middleware_table());
-    extensions.push(querymt_agent_runtime::middleware::builtin::member_factory(
-        table.clone(),
-    ));
+    // The composition root lists the middleware's member installer, built
+    // from the table (task 8.8); both are the caller's.
+    let MiddlewareParts {
+        table,
+        member_installer,
+    } = middleware;
+    extensions.push(member_installer);
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         mock,
         vec![],

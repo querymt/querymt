@@ -3638,6 +3638,9 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         },
         dir.path().to_path_buf(),
         storage,
+        querymt_agent_middleware::member_factory(std::sync::Arc::new(
+            querymt_agent_middleware::middleware_table(),
+        )),
         vec![querymt_agent_skills::extension::member_factory()],
     )
     .expect("target");

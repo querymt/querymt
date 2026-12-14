@@ -1214,9 +1214,8 @@ impl AgentBuilder {
         // The built-in middleware, built once: the root's assembly reads the
         // table through `RootParts`, the members' installer holds the same
         // value.
-        let middleware_table =
-            std::sync::Arc::new(querymt_agent_runtime::middleware::builtin::middleware_table());
-        extensions.push(querymt_agent_runtime::middleware::builtin::member_factory(
+        let middleware_table = std::sync::Arc::new(querymt_agent_middleware::middleware_table());
+        extensions.push(querymt_agent_middleware::member_factory(
             middleware_table.clone(),
         ));
         if skills_setup.catalog.is_some() || slash_enabled {

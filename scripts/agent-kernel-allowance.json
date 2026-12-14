@@ -20,6 +20,9 @@
     ]
   },
   "test_only_edges": {
+    "querymt-agent-delegation": [
+      "querymt-agent-middleware"
+    ],
     "querymt-agent-mesh": [
       "querymt-agent-providers"
     ]

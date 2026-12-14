@@ -14,6 +14,37 @@ use querymt_agent_core::events::{SessionLimits, StopType};
 use querymt_agent_core::model::NoticeSource;
 use std::sync::Arc;
 
+/// A driver that reports a fixed fallback context size and nothing else (the
+/// kernel reads it for models with no published window; DEV-161 point 1).
+pub struct FallbackSize {
+    tokens: usize,
+}
+
+impl FallbackSize {
+    /// A driver whose fallback context size is `tokens`.
+    pub fn of(tokens: usize) -> Self {
+        Self { tokens }
+    }
+}
+
+impl Middleware for FallbackSize {
+    fn name(&self) -> &'static str {
+        "FallbackSize"
+    }
+
+    fn fallback_context_tokens(&self) -> Option<usize> {
+        Some(self.tokens)
+    }
+
+    fn supports_restricted_turns(&self) -> bool {
+        true
+    }
+
+    fn begin_turn(&self, _turn: &TurnInfo<'_>) -> Box<dyn TurnMiddleware> {
+        Box::new(NoDecision)
+    }
+}
+
 /// Stops a run for compaction once the context holds 85% of `max_tokens`, and
 /// queues one usage notice at 80% (once per run): the trigger that
 /// compaction tests need, with a fixed window.
@@ -246,6 +277,16 @@ impl MiddlewareFactory for StubFactory {
     }
 }
 
+/// Driver names of the stub table, the built-in ones (the kernel's tests name
+/// them through these constants, not as strings of their own).
+pub const DEDUP_DRIVER: &str = "DedupCheckMiddleware";
+/// See [`DEDUP_DRIVER`].
+pub const CONTEXT_DRIVER: &str = "ContextMiddleware";
+/// See [`DEDUP_DRIVER`].
+pub const RECOVERY_DRIVER: &str = "OutputLimitRecoveryMiddleware";
+/// See [`DEDUP_DRIVER`].
+pub const GUARD_DRIVER: &str = "ParallelEditGuard";
+
 /// A table with the shape of the built-in one and drivers that decide
 /// nothing: the named factories `dedup_check`, `context`,
 /// `output_limit_recovery` and `parallel_edit_guard` (each honours
@@ -256,10 +297,10 @@ impl MiddlewareFactory for StubFactory {
 pub fn stub_middleware_table() -> MiddlewareRegistry {
     let mut table = MiddlewareRegistry::empty();
     let kinds = [
-        ("dedup_check", "DedupCheckMiddleware"),
-        ("context", "ContextMiddleware"),
-        ("output_limit_recovery", "OutputLimitRecoveryMiddleware"),
-        ("parallel_edit_guard", "ParallelEditGuard"),
+        ("dedup_check", DEDUP_DRIVER),
+        ("context", CONTEXT_DRIVER),
+        ("output_limit_recovery", RECOVERY_DRIVER),
+        ("parallel_edit_guard", GUARD_DRIVER),
     ];
     for (type_name, driver_name) in kinds {
         table.register(Arc::new(StubFactory {
@@ -269,9 +310,9 @@ pub fn stub_middleware_table() -> MiddlewareRegistry {
     }
     table.register_default(
         "context",
-        "ContextMiddleware",
+        CONTEXT_DRIVER,
         |config| config.execution_policy.compaction.auto,
-        |_| Arc::new(NamedDriver("ContextMiddleware")),
+        |_| Arc::new(NamedDriver(CONTEXT_DRIVER)),
     );
     for (entry_type, driver_name) in kinds[2..].iter().copied() {
         table.register_default(

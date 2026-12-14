@@ -402,7 +402,15 @@ mod roster_changes {
 
     async fn plain_root() -> (Arc<AgentRuntime>, tempfile::TempDir, Seen) {
         let seen = Seen::default();
-        let (root, dir, _) = root_over(scripted(&seen, None), &[], None, vec![], false).await;
+        let (root, dir, _) = root_over(
+            scripted(&seen, None),
+            &[],
+            None,
+            vec![],
+            false,
+            real_middleware(),
+        )
+        .await;
         (root, dir, seen)
     }
 
@@ -571,7 +579,7 @@ mod roster_changes {
         let entered = Arc::new(tokio::sync::Notify::new());
         let (release, gate) = std::sync::mpsc::channel();
         let mock = scripted(&seen, Some((entered.clone(), gate)));
-        let (root, _dir, _) = root_over(mock, &[], None, vec![], false).await;
+        let (root, _dir, _) = root_over(mock, &[], None, vec![], false, real_middleware()).await;
         root.add_roster_member(spec("coder")).await.unwrap();
 
         let delegation = request_delegation(&root, "coder").await;
@@ -822,6 +830,7 @@ mod roster_changes {
             vec![],
             false,
             knowledge,
+            real_middleware(),
         )
         .await;
         let member: MemberSpec = serde_json::from_value(serde_json::json!({
@@ -981,8 +990,16 @@ mod stage_table {
     async fn root_member_and_lazy_handles_raise_through_the_table_of_their_config() {
         let factory: querymt_agent_runtime::extension::ExtensionFactory =
             Box::new(|_env| Arc::new(PingExtension) as Arc<dyn Extension>);
-        let (root, _dir, _storage) =
-            root_over_with_extensions(vec![factory], quiet_mock(), &[], None, vec![], true).await;
+        let (root, _dir, _storage) = root_over_with_extensions(
+            vec![factory],
+            quiet_mock(),
+            &[],
+            None,
+            vec![],
+            true,
+            real_middleware(),
+        )
+        .await;
 
         // The root: the table of the extensions it passed, the one its config
         // holds (the temporary handle of `build_root` did not leave its own).
@@ -1010,8 +1027,16 @@ mod stage_table {
     /// handlers of the one it has.
     #[tokio::test]
     async fn a_refused_composition_leaves_the_table_of_the_config() {
-        let (root, _dir, _storage) =
-            root_over_with_extensions(vec![], quiet_mock(), &[], None, vec![], false).await;
+        let (root, _dir, _storage) = root_over_with_extensions(
+            vec![],
+            quiet_mock(),
+            &[],
+            None,
+            vec![],
+            false,
+            real_middleware(),
+        )
+        .await;
         let handle = AgentRuntime::from_config_uninstalled(Arc::new((*root.config).clone()));
         let mut ping = AgentRuntimeBuilder::new();
         ping.extension(Arc::new(PingExtension)).unwrap();
@@ -1043,7 +1068,8 @@ mod stage_table {
         });
         mock.expect_tools().return_const(None).times(0..);
         let (root, _dir, _storage) =
-            root_over_with_extensions(vec![], mock, &[], None, vec![], false).await;
+            root_over_with_extensions(vec![], mock, &[], None, vec![], false, real_middleware())
+                .await;
         let bare = AgentRuntime::from_config_uninstalled(Arc::new((*root.config).clone()));
         bare.install_extensions(AgentRuntimeBuilder::new().build().unwrap())
             .unwrap();
@@ -1102,6 +1128,7 @@ mod stage_table {
             None,
             vec![],
             hooks,
+            real_middleware(),
         )
         .await;
         let session = root
@@ -1179,6 +1206,7 @@ mod installer_registered_on_the_port {
             Some(protocol_plans("writer")),
             vec![],
             true,
+            real_middleware(),
         )
         .await;
 
@@ -1239,6 +1267,7 @@ mod service_lifecycle {
             None,
             vec![],
             querymt_agent_runtime::extension::scripted_stage_tests::Stages::none(),
+            real_middleware(),
         )
         .await;
         (root, dir)

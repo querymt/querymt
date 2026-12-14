@@ -30,6 +30,7 @@ async fn root() -> (Arc<AgentRuntime>, tempfile::TempDir) {
         Some(protocol_plans("writer")),
         vec![],
         true,
+        crate::root_mesh_tests::middleware_parts(),
     )
     .await;
     (root, dir)

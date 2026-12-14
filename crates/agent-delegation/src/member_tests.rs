@@ -9,6 +9,12 @@ use querymt_agent_runtime::config::SkillsConfig;
 use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
 use std::sync::Arc;
 
+/// The middleware package's member installer over its real table (the
+/// dev-dependency of DEV-160).
+fn real_member_installer() -> querymt_agent_runtime::extension::ExtensionFactory {
+    crate::root_fixtures::real_middleware().member_installer
+}
+
 fn plan(id: &str, tools: Option<Vec<&str>>) -> DotagentsSubAgentPlan {
     DotagentsSubAgentPlan {
         id: id.into(),
@@ -116,6 +122,7 @@ async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
         DelegateBuildParams::for_tests(Arc::new(registry)),
         ".".into(),
         storage,
+        real_member_installer(),
         Vec::new(),
     );
     let roster = crate::members::roster_of(&parent).expect("roster");
@@ -260,8 +267,15 @@ mod repository_knowledge {
         let mut params = DelegateBuildParams::for_tests(Arc::new(plugins));
         params.repository_knowledge = registry;
         (
-            build_member_for_tests(spec, params, ".".into(), storage, Vec::new())
-                .expect("member builds"),
+            build_member_for_tests(
+                spec,
+                params,
+                ".".into(),
+                storage,
+                super::real_member_installer(),
+                Vec::new(),
+            )
+            .expect("member builds"),
             dir,
         )
     }

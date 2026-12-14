@@ -187,6 +187,7 @@ pub(crate) fn parent_for_tests(
     params: DelegateBuildParams,
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
+    middleware_member: querymt_agent_runtime::extension::ExtensionFactory,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
 ) -> Arc<querymt_agent_runtime::agent::AgentRuntime> {
     use super::roster::{AgentRoster, RosterSnapshot};
@@ -214,12 +215,11 @@ pub(crate) fn parent_for_tests(
         builder = builder.with_workspace_service(service);
     }
     // The composition root lists the middleware's member installer, built
-    // from the table of the built-in middleware (task 8.8).
+    // from the table of the built-in middleware (task 8.8); the caller
+    // passes it (`querymt_agent_middleware::member_factory(table)`).
     let mut factories = vec![
         crate::members::members_factory(roster.clone()),
-        querymt_agent_runtime::middleware::builtin::member_factory(Arc::new(
-            querymt_agent_runtime::middleware::builtin::middleware_table(),
-        )),
+        middleware_member,
     ];
     factories.extend(extensions);
     let handle = Arc::new(
@@ -236,7 +236,9 @@ pub(crate) fn parent_for_tests(
 /// Builds a local member the way a roster does, for tests outside this crate;
 /// `skills_root` is the folder its parent discovers skills in, and
 /// `extensions` are what the composition root lists besides the roster's (the
-/// skills package's `member_factory`, which this package does not depend on).
+/// skills package's `member_factory`, which this package does not depend on);
+/// `middleware_member` is the middleware package's member installer over its
+/// table (DEV-160: delegation does not depend on that package either).
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn build_member_for_tests(
@@ -244,9 +246,10 @@ pub fn build_member_for_tests(
     params: DelegateBuildParams,
     skills_root: std::path::PathBuf,
     storage: Arc<dyn StorageBackend>,
+    middleware_member: querymt_agent_runtime::extension::ExtensionFactory,
     extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
 ) -> anyhow::Result<Arc<querymt_agent_runtime::agent::AgentRuntime>> {
-    let parent = parent_for_tests(params, skills_root, storage, extensions);
+    let parent = parent_for_tests(params, skills_root, storage, middleware_member, extensions);
     let roster = crate::members::roster_of(&parent).expect("the parent has a roster");
     build_local_member(spec, roster.context())
 }

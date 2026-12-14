@@ -32,9 +32,18 @@ pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
-    chat_session, config, elicitation, error, mcp_auth, middleware, profile_host, send_agent,
-    template,
+    chat_session, config, elicitation, error, mcp_auth, profile_host, send_agent, template,
 };
+/// The middleware: the trait, driver and state of the kernel
+/// (`querymt_agent_runtime::middleware`) and the built-in middleware of
+/// `querymt-agent-middleware` (limits, context management, output-limit
+/// recovery, the duplicate-call check, the parallel-edit guard, the agent
+/// modes, `middleware_table`, `member_factory` and `MiddlewareBuilderExt`), at
+/// the path they had before the split.
+pub mod middleware {
+    pub use querymt_agent_middleware::*;
+    pub use querymt_agent_runtime::middleware::*;
+}
 /// The skills and the slash commands (`querymt-agent-skills`), at the path
 /// they had before the split.
 pub use querymt_agent_skills as skills;

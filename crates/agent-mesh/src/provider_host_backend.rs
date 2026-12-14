@@ -411,10 +411,9 @@ mod tests {
                 querymt::LLMParams::new(),
             );
             let builder = if let Some(fallback) = fallback {
-                builder.with_context_management(
-                    querymt_agent_runtime::middleware::ContextConfig::with_manual_limit(3)
-                        .fallback_max_tokens(fallback),
-                )
+                builder.with_middleware(querymt_agent_runtime::test_utils::FallbackSize::of(
+                    fallback,
+                ))
             } else {
                 builder
             };

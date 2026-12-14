@@ -31,6 +31,7 @@ async fn added_remote_member_is_listed() {
         None,
         vec![],
         false,
+        crate::root_mesh_tests::middleware_parts(),
     )
     .await;
     root.set_mesh(

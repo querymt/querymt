@@ -820,7 +820,7 @@ async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
             .provider("mock")
             .model("mock-model"),
     );
-    let table = std::sync::Arc::new(querymt_agent_runtime::middleware::builtin::middleware_table());
+    let table = std::sync::Arc::new(querymt_agent_middleware::middleware_table());
     let root = crate::delegation::build_root(
         config,
         crate::delegation::RootParts {
@@ -837,7 +837,7 @@ async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
             middleware_entries: vec![],
             middleware_table: table.clone(),
             extensions: vec![
-                querymt_agent_runtime::middleware::builtin::member_factory(table),
+                querymt_agent_middleware::member_factory(table),
                 members_get_hooks,
             ],
             peer_routing: None,
