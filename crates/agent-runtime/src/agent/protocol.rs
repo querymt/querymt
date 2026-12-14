@@ -2164,6 +2164,7 @@ done"#,
 /// stays crate-private.
 #[cfg(all(any(test, feature = "test-support"), feature = "oauth"))]
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::items_after_test_module)]
 pub async fn build_mcp_state_for_tests(
     servers: &[McpServer],
     config_servers: &[crate::config::McpServerConfig],

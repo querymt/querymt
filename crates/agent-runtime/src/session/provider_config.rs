@@ -653,6 +653,7 @@ mod tests {
 /// # Errors
 /// As `resolve_provider_config`.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::items_after_test_module)]
 pub async fn runtime_config_for_tests(
     binding: &ProviderBinding,
     initial_config: &LLMParams,

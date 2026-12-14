@@ -781,6 +781,7 @@ mod tests {
 
 /// [`model_config_option`] for the tests of `querymt-agent-providers`.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::items_after_test_module)]
 pub fn model_config_option_for_tests(
     provider: &str,
     model: &str,

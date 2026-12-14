@@ -8377,6 +8377,7 @@ mod tests {
 
 /// [`announce_reported_window`] for the tests of `querymt-agent-providers`.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::items_after_test_module)]
 pub async fn announce_reported_window_for_tests(
     config: &KernelContext,
     session_id: &str,
