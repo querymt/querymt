@@ -174,7 +174,10 @@ mod tests {
         let req = parse_request("a", json!(1), "elicitation/create", &params).unwrap();
         let text = request_text(&req).unwrap();
         assert_eq!(text.matches(question).count(), 1, "{text}");
-        assert!(text.contains("## Store (one choice) (required)\n- SQLite\n- Redis\n"), "{text}");
+        assert!(
+            text.contains("## Store (one choice) (required)\n- SQLite\n- Redis\n"),
+            "{text}"
+        );
     }
 
     // A schema title equal to the message names it once too.
