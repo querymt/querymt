@@ -584,46 +584,47 @@ async fn execute_prepared_inner(
     let mut result_blocks = raw_result_blocks;
     let mut is_error = is_error;
     // Preserve the result of an already executed tool, but do not start another hook after revocation.
-    let post_hook = if !env.policy().restricted && env.require_turn_authority().await.is_ok() {
+    let mut post_hook = if !env.policy().restricted && env.require_turn_authority().await.is_ok() {
+        let view = crate::extension::SessionToolsCx::of_runtime(
+            config,
+            &env.runtime,
+            &env.session_id,
+            Some(&env.tool_config),
+        );
         config
-            .raise(PostToolUseRequest {
-                session_id: env.session_id.clone(),
-                mcp_server: target.server().map(str::to_owned),
-                mcp_tool_state: Some(env.runtime.mcp_tool_state.clone()),
-                turn_id: env.turn_id().to_string(),
-                cwd: env.cwd().map(|path| path.to_path_buf()),
-                model: env
-                    .llm_config()
-                    .map(|cfg| cfg.model.clone())
-                    .unwrap_or_default(),
-                permission_mode: env.permission_mode().to_string(),
-                tool_name: call.function.name.clone(),
-                tool_input: args.clone(),
-                content: result_blocks.clone(),
-                is_error,
-                execution_is_error,
-                tool_source: tool_source.as_str().to_string(),
-                tool_use_id: call.id.clone(),
-            })
+            .raise_with(
+                &view,
+                PostToolUseRequest {
+                    session_id: env.session_id.clone(),
+                    mcp_server: target.server().map(str::to_owned),
+                    mcp_tool_state: Some(env.runtime.mcp_tool_state.clone()),
+                    turn_id: env.turn_id().to_string(),
+                    cwd: env.cwd().map(|path| path.to_path_buf()),
+                    model: env
+                        .llm_config()
+                        .map(|cfg| cfg.model.clone())
+                        .unwrap_or_default(),
+                    permission_mode: env.permission_mode().to_string(),
+                    tool_name: call.function.name.clone(),
+                    tool_input: args.clone(),
+                    content: result_blocks.clone(),
+                    is_error,
+                    execution_is_error,
+                    tool_source: tool_source.as_str().to_string(),
+                    tool_use_id: call.id.clone(),
+                },
+            )
             .await
             .map_err(handler_cause)?
     } else {
         Default::default()
     };
-    // A blocked or suppressed result must not regain information through
-    // enrichment; decided before the hook result is consumed.
-    // Redaction (a rewritten output or error flag) counts the same as a block:
-    // the model-visible result is no longer the tool's own output.
-    // The engine reports the (possibly unchanged) final content and flag
-    // whenever hooks ran, so only a difference from the tool's own output
-    // counts as redaction.
-    let output_suppressed = post_hook.should_block
-        || post_hook.stop_reason.is_some()
-        || post_hook
-            .content
-            .as_ref()
-            .is_some_and(|content| *content != result_blocks)
-        || post_hook.is_error.is_some_and(|flag| flag != is_error);
+    // A card a pre-tool hook already attached to the call is not delivered
+    // again, whatever the hook's handler id.
+    crate::agent::repository_delivery::drop_attached_cards(
+        &mut post_hook.context_contributions,
+        &hook_contexts,
+    );
     for notice in post_hook.notices {
         config.emit_event(
             &env.session_id,
@@ -706,28 +707,6 @@ async fn execute_prepared_inner(
 
     let mut hook_contexts = hook_contexts;
     hook_contexts.extend(post_hook.context_contributions);
-    // Native index enrichment: after execution, post-tool hooks and output
-    // truncation. Purely additive context; the result blocks and error flag
-    // above are never touched. Contributions already present (for example from
-    // a command-hook wrapper) are not delivered again.
-    if !env.policy().restricted {
-        let enrichment = crate::agent::repository_delivery::index_contexts(
-            config,
-            env,
-            &crate::agent::repository_delivery::FinishedCall {
-                tool_name: &call.function.name,
-                tool_source: tool_source.as_str(),
-                execution_is_error,
-                result_is_error: is_error,
-                output_suppressed,
-                tool_use_id: &call.id,
-                args: &args,
-            },
-            &hook_contexts,
-        )
-        .await;
-        hook_contexts.extend(enrichment);
-    }
     let mut tool_result = ToolResult::new(
         call.id.clone(),
         result_blocks,

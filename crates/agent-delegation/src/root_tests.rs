@@ -860,16 +860,28 @@ mod roster_changes {
                 .await
                 .unwrap();
                 let mut turn = querymt_agent_runtime::agent::execution::turn::Turn::new(state);
-                querymt_agent_runtime::agent::repository_delivery::orientation_contexts(
+                let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
+                    Some(cwd.clone()),
+                    std::collections::HashMap::new(),
+                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                );
+                querymt_agent_runtime::agent::repository_delivery::raise_prompt_submit(
                     &config,
-                    &session.public_id,
-                    Some(&cwd),
+                    &runtime,
                     &config.tool_config,
                     &mut turn,
-                    "the scheduler dispatches queued tasks to workers",
-                    &[],
+                    querymt_agent_runtime::extension::hook_stages::UserPromptSubmitRequest {
+                        session_id: session.public_id.clone(),
+                        turn_id: "turn-1".to_string(),
+                        cwd: Some(cwd),
+                        model: "mock-model".to_string(),
+                        permission_mode: "default".to_string(),
+                        prompt: "the scheduler dispatches queued tasks to workers".to_string(),
+                    },
                 )
                 .await
+                .expect("the prompt stage is raised")
+                .context_contributions
             }
         };
         let cards = orient(scout.config.clone()).await;

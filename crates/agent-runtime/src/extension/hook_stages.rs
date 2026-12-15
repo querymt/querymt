@@ -76,6 +76,22 @@ impl Stage for SessionStartRequest {
 
 impl StageOutcome for SessionStartResult {}
 
+/// A session was created and stored; no runtime exists for it yet. Raised
+/// where a new session or a handoff successor is prepared.
+pub(crate) struct SessionPrepared {
+    pub(crate) session_id: String,
+}
+
+#[derive(Default)]
+pub(crate) struct SessionPreparedOutcome;
+
+impl Stage for SessionPrepared {
+    type Outcome = SessionPreparedOutcome;
+    const NAME: &'static str = "session_prepared";
+}
+
+impl StageOutcome for SessionPreparedOutcome {}
+
 /// A prompt was submitted. Not raised on a restricted turn.
 #[derive(Debug, Clone)]
 pub struct UserPromptSubmitRequest {

@@ -9,11 +9,18 @@
 
 use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::turn::{Turn, TurnEnv};
+use crate::extension::hook_stages::{
+    PostToolUseRequest, SessionPrepared, SessionPreparedOutcome, UserPromptSubmitRequest,
+    UserPromptSubmitResult,
+};
+use crate::extension::{AgentRuntimeBuilder, Handles, Phase, SessionToolsCx, StageCx};
 use crate::knowledge::repository::adapters::{
     IndexCall, PromptInput, orientation_contributions, post_index_contributions,
 };
 use querymt_agent_core::HookContextContribution;
+use querymt_agent_core::stage::StageError;
 use serde_json::Value;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -247,17 +254,53 @@ fn orientation_deadline(
     }
 }
 
-/// Orientation cards for an accepted prompt, when the host enabled that stage.
+/// Raises `UserPromptSubmit` for a prompt of a turn, with the turn's view of
+/// its session, and charges what the handlers returned to the turn's budget.
 ///
-/// It runs before the user's prompt is stored, and so before the run's model
-/// is resolved and its [`TurnEnv`] exists: it takes the three things it reads
-/// of the run (the session, its working directory and its tool policy).
-pub async fn orientation_contexts(
+/// The kernel admits what the extension selects: it restores the budget
+/// before the raise (a prompt that is going to get orientation cards), and
+/// charges every contribution after it, in the order the raise returned them,
+/// so orientation is charged first, ahead of any index card of the turn. A
+/// blocked prompt is returned as it is.
+///
+/// # Errors
+///
+/// The error of a `Decide` handler.
+pub async fn raise_prompt_submit(
+    config: &KernelContext,
+    runtime: &crate::agent::core::SessionRuntime,
+    tool_config: &crate::agent::core::ToolConfig,
+    turn: &mut Turn,
+    request: UserPromptSubmitRequest,
+) -> Result<UserPromptSubmitResult, StageError> {
+    if config.repository_knowledge().is_some()
+        && config
+            .repository_delivery()
+            .is_some_and(|delivery| delivery.orientation)
+    {
+        restore_state_of(config, &request.session_id, turn).await;
+    }
+    let session_id = request.session_id.clone();
+    let cx = SessionToolsCx::of_runtime(config, runtime, &session_id, Some(tool_config));
+    let mut out = config.raise_with(&cx, request).await?;
+    if !out.should_block {
+        let selected = std::mem::take(&mut out.context_contributions);
+        out.context_contributions = allocate(config, turn, selected);
+    }
+    Ok(out)
+}
+
+/// Orientation cards for an accepted prompt, when the host enabled that
+/// stage. Selected, not charged: the kernel charges them (see
+/// [`raise_prompt_submit`]).
+///
+/// It runs before the user's prompt is stored, so "first task" reads the
+/// session's own history.
+pub(crate) async fn select_orientation(
     config: &KernelContext,
     session_id: &str,
     cwd: Option<&std::path::Path>,
     tool_config: &crate::agent::core::ToolConfig,
-    turn: &mut Turn,
     prompt: &str,
     existing: &[HookContextContribution],
 ) -> Vec<HookContextContribution> {
@@ -270,11 +313,14 @@ pub async fn orientation_contexts(
         return Vec::new();
     }
     let max_cards = delivery.effective_max_cards();
-    restore_state_of(config, session_id, turn).await;
     // First task of the session: nothing from the user is stored yet. A
     // history failure reads as "not first", the conservative answer.
     let deadline = tokio::time::Instant::now() + DELIVERY_TIMEOUT;
-    let history = tokio::time::timeout_at(deadline, turn.state.store.get_history(session_id)).await;
+    let history = tokio::time::timeout_at(
+        deadline,
+        config.provider.history_store().get_history(session_id),
+    )
+    .await;
     let first_task = match history {
         Ok(Ok(history)) => !history
             .iter()
@@ -313,8 +359,7 @@ pub async fn orientation_contexts(
         crate::knowledge::repository::DeliveryStage::Orientation,
         started,
     );
-    // Orientation is charged first, ahead of any index card of the turn.
-    allocate(config, turn, selected)
+    selected
 }
 
 /// What the post-tool stage needs to know about one finished call.
@@ -357,10 +402,12 @@ impl OwnedCall {
 }
 
 /// Knowledge-for-path context for a successful built-in `index` call, when the
-/// host enabled that stage.
-pub(crate) async fn index_contexts(
+/// host enabled that stage. Selected, not charged: the kernel charges the
+/// cards where it stores the call's result.
+async fn select_index(
     config: &KernelContext,
-    env: &TurnEnv,
+    cwd: Option<&std::path::Path>,
+    tool_config: &crate::agent::core::ToolConfig,
     call: &FinishedCall<'_>,
     existing: &[HookContextContribution],
 ) -> Vec<HookContextContribution> {
@@ -373,8 +420,8 @@ pub(crate) async fn index_contexts(
         return Vec::new();
     }
     let max_cards = delivery.effective_max_cards();
-    let fetch = fetch_available(config, &env.tool_config);
-    let cwd = env.cwd().map(|path| path.to_path_buf());
+    let fetch = fetch_available(config, tool_config);
+    let cwd = cwd.map(|path| path.to_path_buf());
     let owned = OwnedCall {
         tool_name: call.tool_name.to_string(),
         tool_source: call.tool_source.to_string(),
@@ -413,6 +460,143 @@ pub(crate) async fn index_contexts(
         started,
     );
     selected
+}
+
+/// Repository knowledge delivery, as the handler of every runtime: it
+/// prepares a new session, and selects the cards of a prompt and of a
+/// finished `index` call. The kernel admits them (the budget stays on the
+/// turn) and drops the ones a pre-tool hook already attached.
+pub(crate) struct Delivery;
+
+/// Registers the delivery handlers on `b`: the in-place `Core` extension
+/// does it for every runtime, a member's included.
+pub(crate) fn register(b: &mut AgentRuntimeBuilder) {
+    let delivery = Arc::new(Delivery);
+    b.handler::<SessionPrepared>(delivery.clone());
+    b.handler::<UserPromptSubmitRequest>(delivery.clone());
+    b.handler::<PostToolUseRequest>(delivery);
+}
+
+#[async_trait::async_trait]
+impl Handles<SessionPrepared> for Delivery {
+    fn phase(&self) -> Phase {
+        Phase::Enrich
+    }
+
+    async fn handle(
+        &self,
+        cx: &StageCx<'_>,
+        stage: &SessionPrepared,
+        _out: &mut SessionPreparedOutcome,
+    ) -> Result<(), StageError> {
+        if let Some(config) = cx.kernel() {
+            attach_policy(config, &stage.session_id).await;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl Handles<UserPromptSubmitRequest> for Delivery {
+    fn phase(&self) -> Phase {
+        Phase::Enrich
+    }
+
+    async fn handle(
+        &self,
+        cx: &StageCx<'_>,
+        stage: &UserPromptSubmitRequest,
+        out: &mut UserPromptSubmitResult,
+    ) -> Result<(), StageError> {
+        let (Some(config), Some(tools)) = (cx.kernel(), cx.tools()) else {
+            return Ok(());
+        };
+        let Some(tool_config) = tools.tool_config() else {
+            return Ok(());
+        };
+        let cards = select_orientation(
+            config,
+            &stage.session_id,
+            tools.cwd(),
+            tool_config,
+            &stage.prompt,
+            &out.context_contributions,
+        )
+        .await;
+        out.context_contributions.extend(cards);
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl Handles<PostToolUseRequest> for Delivery {
+    fn phase(&self) -> Phase {
+        Phase::Enrich
+    }
+
+    async fn handle(
+        &self,
+        cx: &StageCx<'_>,
+        stage: &PostToolUseRequest,
+        out: &mut crate::extension::hook_stages::PostToolUseResult,
+    ) -> Result<(), StageError> {
+        let (Some(config), Some(tools)) = (cx.kernel(), cx.tools()) else {
+            return Ok(());
+        };
+        let Some(tool_config) = tools.tool_config() else {
+            return Ok(());
+        };
+        // A blocked, redacted or suppressed result must not regain
+        // information through enrichment: decided from what the hooks of the
+        // stage have answered so far, as the call site did after the raise.
+        let output_suppressed = out.should_block
+            || out.stop_reason.is_some()
+            || out
+                .content
+                .as_ref()
+                .is_some_and(|content| *content != stage.content)
+            || out.is_error.is_some_and(|flag| flag != stage.is_error);
+        let cards = select_index(
+            config,
+            tools.cwd(),
+            tool_config,
+            &FinishedCall {
+                tool_name: &stage.tool_name,
+                tool_source: &stage.tool_source,
+                execution_is_error: stage.execution_is_error,
+                result_is_error: out.is_error.unwrap_or(stage.is_error),
+                output_suppressed,
+                tool_use_id: &stage.tool_use_id,
+                args: &stage.tool_input,
+            },
+            &out.context_contributions,
+        )
+        .await;
+        out.context_contributions.extend(cards);
+        Ok(())
+    }
+}
+
+/// Drops from `added` a native card whose mark is already in `attached`,
+/// whatever the handler id of the attached one: a pre-tool hook that
+/// attached a card to a call keeps the call from getting it a second time.
+pub(crate) fn drop_attached_cards(
+    added: &mut Vec<HookContextContribution>,
+    attached: &[HookContextContribution],
+) {
+    use crate::knowledge::repository::adapters::parse_mark;
+    added.retain(|card| {
+        if !crate::knowledge::repository::budget::is_native_handler(&card.handler_id) {
+            return true;
+        }
+        let Some(mark) = parse_mark(&card.content) else {
+            return true;
+        };
+        !attached
+            .iter()
+            .filter_map(|other| parse_mark(&other.content))
+            .any(|other| other.key() == mark.key())
+    });
 }
 
 /// Most recently indexed files re-evaluated after a compaction.

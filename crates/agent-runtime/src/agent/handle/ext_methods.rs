@@ -176,6 +176,10 @@ impl Extension for Core {
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         b.method::<Capabilities, _, _>(&self, serve_capabilities)
             .when(always);
+        // Repository knowledge delivery answers three stages of every runtime,
+        // a member's included (this extension is in every in-place
+        // composition); it answers nothing without repository knowledge.
+        crate::agent::repository_delivery::register(b);
         Ok(())
     }
 }

@@ -743,9 +743,9 @@ impl SessionMaterializer {
             .map_err(|e| Error::internal_error().data(e.to_string()))?;
         let session_id = session_context.session().public_id.clone();
 
-        // One stable, capability-gated retrieval policy, attached once at
-        // creation (no-op unless repository knowledge and its tools are usable).
-        crate::agent::repository_delivery::attach_policy(&self.config, &session_id).await;
+        // The session exists: its handlers prepare it (the repository
+        // retrieval policy, attached once at creation).
+        self.announce_prepared(&session_id).await;
 
         // Set once ownership has moved to this session by delegation handoff:
         // the previous owner, to return the workspace to if startup fails.
@@ -1560,7 +1560,7 @@ impl SessionMaterializer {
             .await
             .map_err(|err| Error::internal_error().data(err.to_string()))?;
         let successor = context.session().public_id.clone();
-        crate::agent::repository_delivery::attach_policy(&self.config, &successor).await;
+        self.announce_prepared(&successor).await;
         if let Some(name) = name
             && let Err(err) = self
                 .config
@@ -1630,6 +1630,17 @@ impl SessionMaterializer {
             .await
         {
             tracing::warn!(successor, error = %err, "failed to record handoff workspace binding");
+        }
+    }
+
+    /// Raises `SessionPrepared` for a session just created. A handler that
+    /// fails does not fail the creation.
+    async fn announce_prepared(&self, session_id: &str) {
+        let stage = crate::extension::hook_stages::SessionPrepared {
+            session_id: session_id.to_owned(),
+        };
+        if let Err(error) = self.config.raise(stage).await {
+            tracing::warn!(session_id, %error, "a session preparation handler failed");
         }
     }
 

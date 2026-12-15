@@ -3614,8 +3614,16 @@ async fn execute_prompt_inner_unboxed(
     let hook_result = if restricted {
         crate::extension::hook_stages::UserPromptSubmitResult::default()
     } else {
-        config
-            .raise(crate::extension::hook_stages::UserPromptSubmitRequest {
+        // The hooks decide; native orientation then runs after they accepted
+        // the prompt and before the message is stored, so the first model
+        // request already carries the cards. It is additive and fail-open;
+        // it never blocks or alters the prompt.
+        crate::agent::repository_delivery::raise_prompt_submit(
+            &config,
+            &runtime,
+            &tool_config,
+            &mut turn,
+            crate::extension::hook_stages::UserPromptSubmitRequest {
                 session_id: session_id.clone(),
                 turn_id: run_id.to_string(),
                 cwd: runtime.cwd.as_deref().map(|p| p.to_path_buf()),
@@ -3626,9 +3634,10 @@ async fn execute_prompt_inner_unboxed(
                 permission_mode: crate::extension::hook_stages::permission_mode_label(mode)
                     .to_string(),
                 prompt: user_text.clone(),
-            })
-            .await
-            .map_err(|e| AgentError::Internal(crate::extension::handler_cause(e).to_string()))?
+            },
+        )
+        .await
+        .map_err(|e| AgentError::Internal(crate::extension::handler_cause(e).to_string()))?
     };
     emit_hook_notices(&config, &session_id, hook_result.notices.clone());
     if hook_result.should_block {
@@ -3644,23 +3653,7 @@ async fn execute_prompt_inner_unboxed(
         return Err(AgentError::Internal(reason));
     }
 
-    // Native orientation runs after hooks accepted the prompt and before the
-    // message is stored, so the first model request already carries the cards.
-    // It is additive and fail-open; it never blocks or alters the prompt.
-    let mut context_contributions = hook_result.context_contributions;
-    if !restricted {
-        let orientation = crate::agent::repository_delivery::orientation_contexts(
-            &config,
-            &session_id,
-            runtime.cwd.as_deref(),
-            &tool_config,
-            &mut turn,
-            &user_text,
-            &context_contributions,
-        )
-        .await;
-        context_contributions.extend(orientation);
-    }
+    let context_contributions = hook_result.context_contributions;
     authority.check().await?;
 
     let mut parts = vec![MessagePart::Prompt {

@@ -32,6 +32,8 @@ pub enum Phase {
 pub struct StageCx<'a> {
     table: Arc<StageTable>,
     session: Option<&'a LocalSession>,
+    kernel: Option<&'a crate::agent::agent_config::KernelContext>,
+    tools: Option<&'a super::SessionToolsCx<'a>>,
 }
 
 /// What a handler failed with, as the hook engine reported it before the
@@ -101,6 +103,18 @@ impl crate::agent::agent_config::KernelContext {
         cx.table.clone().raise(&cx, &stage).await
     }
 
+    /// [`raise`](Self::raise) for a stage of a turn: the handlers also get
+    /// the turn's view of its session (`tools`).
+    pub(crate) async fn raise_with<S: Stage>(
+        &self,
+        tools: &super::SessionToolsCx<'_>,
+        stage: S,
+    ) -> Result<S::Outcome, StageError> {
+        let mut cx = StageCx::of_config(self);
+        cx.tools = Some(tools);
+        cx.table.clone().raise(&cx, &stage).await
+    }
+
     /// Whether this config's table has a handler of stage `S`.
     pub fn handles<S: Stage>(&self) -> bool {
         self.stages.load().handles::<S>()
@@ -142,14 +156,18 @@ impl<'a> StageCx<'a> {
         Self {
             table: runtime.extension_stages(),
             session: None,
+            kernel: None,
+            tools: None,
         }
     }
 
     /// A context over the handlers of `config`, for the code of a turn.
-    pub(crate) fn of_config(config: &crate::agent::agent_config::KernelContext) -> Self {
+    pub(crate) fn of_config(config: &'a crate::agent::agent_config::KernelContext) -> Self {
         Self {
             table: config.stages.load(),
             session: None,
+            kernel: Some(config),
+            tools: None,
         }
     }
 
@@ -159,6 +177,8 @@ impl<'a> StageCx<'a> {
         Self {
             table,
             session: None,
+            kernel: None,
+            tools: None,
         }
     }
 
@@ -175,6 +195,16 @@ impl<'a> StageCx<'a> {
     #[must_use]
     pub fn session(&self) -> Option<&'a LocalSession> {
         self.session
+    }
+
+    /// The config that raised the stage, when a config did.
+    pub(crate) fn kernel(&self) -> Option<&'a crate::agent::agent_config::KernelContext> {
+        self.kernel
+    }
+
+    /// The turn's view of its session, for a stage a turn raised.
+    pub(crate) fn tools(&self) -> Option<&'a super::SessionToolsCx<'a>> {
+        self.tools
     }
 }
 

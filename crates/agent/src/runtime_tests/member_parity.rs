@@ -268,11 +268,12 @@ fn accepted_differences() -> Vec<(String, &'static str)> {
     let mut accepted: Vec<(String, &'static str)> = [
         "session_end",
         "session_start",
-        "user_prompt_submit",
+        // `user_prompt_submit` and `post_tool_use` are not listed: repository
+        // knowledge delivery handles them in every runtime, a member's
+        // included (task 7.3), so they are no longer a difference.
         "pre_tool_use",
         "permission_request",
         "context",
-        "post_tool_use",
         "stop",
         "pre_compaction",
         "post_compaction",

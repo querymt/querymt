@@ -2394,7 +2394,12 @@ mod repository_delivery {
             settings: &RepositoryKnowledgeSettings,
             tools: Vec<Arc<dyn AgentTool>>,
         ) {
-            self.with_repository_delivery_and_hooks(kb, settings, tools, Stages::none());
+            self.with_repository_delivery_and_hooks(
+                kb,
+                settings,
+                tools,
+                Stages::new(register_delivery),
+            );
         }
 
         fn with_repository_delivery_and_hooks(
@@ -2661,14 +2666,9 @@ mod repository_delivery {
             &budgeted(1, 4096, true),
             vec![Arc::new(crate::tools::builtins::IndexTool::new())],
         );
-        let cards = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
+        let cards = submit_prompt(
+            &mut harness,
             "the scheduler dispatches queued tasks to workers",
-            &[],
         )
         .await;
         assert_eq!(cards.len(), 1, "orientation took the only card");
@@ -2706,16 +2706,7 @@ mod repository_delivery {
             &budgeted(4, 16 * 1024, true),
             vec![Arc::new(crate::tools::builtins::IndexTool::new())],
         );
-        let oriented = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            PROMPT,
-            &[],
-        )
-        .await;
+        let oriented = submit_prompt(&mut harness, PROMPT).await;
         assert_eq!(oriented.len(), 1, "{oriented:?}");
         assert!(oriented[0].content.contains("docs/arch.md"));
 
@@ -2770,16 +2761,7 @@ mod repository_delivery {
     ) -> Vec<querymt_agent_core::HookContextContribution> {
         let mut harness = TestHarness::new(history, None).await;
         harness.with_repository_delivery(kb, &settings(false, true), Vec::new());
-        crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            PROMPT,
-            &[],
-        )
-        .await
+        submit_prompt(&mut harness, PROMPT).await
     }
 
     #[tokio::test]
@@ -2835,28 +2817,10 @@ mod repository_delivery {
         harness.with_repository_delivery(&kb, &settings(false, true), Vec::new());
         // Selected but never stored (e.g. the turn failed before commit): the
         // persisted history is unchanged, so the next turn delivers it again.
-        let a = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            PROMPT,
-            &[],
-        )
-        .await;
+        let a = submit_prompt(&mut harness, PROMPT).await;
         assert_eq!(a.len(), 1);
         harness.turn.delivery_budget = None;
-        let b = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            PROMPT,
-            &[],
-        )
-        .await;
+        let b = submit_prompt(&mut harness, PROMPT).await;
         assert_eq!(b.len(), 1);
         assert_eq!(
             a[0].content, b[0].content,
@@ -2996,10 +2960,60 @@ mod repository_delivery {
         assert!(out.contexts.is_empty(), "{:?}", out.contexts);
     }
 
+    /// A prompt a hook blocks gets no orientation card and no card is
+    /// recorded as delivered, in a runtime that has both the hook and
+    /// repository knowledge.
+    #[tokio::test]
+    async fn prompt_blocked_by_a_hook() {
+        use crate::extension::hook_stages::{UserPromptSubmitRequest, UserPromptSubmitResult};
+        use crate::knowledge::repository::DeliveryStage;
+        let kb = kb();
+        let hooks = Stages::new(|b| {
+            register_delivery(b);
+            b.handler::<UserPromptSubmitRequest>(Scripted::<UserPromptSubmitRequest>::answering(
+                |_request| {
+                    Ok(UserPromptSubmitResult {
+                        should_block: true,
+                        block_reason: Some("prompt blocked by policy".into()),
+                        ..Default::default()
+                    })
+                },
+            ));
+        });
+        let mut harness = TestHarness::new(vec![], None).await;
+        harness.with_repository_delivery_and_hooks(&kb, &settings(false, true), Vec::new(), hooks);
+        let registry = harness.config.repository_knowledge().unwrap();
+
+        let config = harness.config.clone();
+        let tool_config = harness.env.tool_config.clone();
+        let blocked = submit_request(&config, &tool_config, &mut harness, PROMPT).await;
+
+        assert!(blocked.should_block);
+        assert_eq!(
+            blocked.block_reason.as_deref(),
+            Some("prompt blocked by policy")
+        );
+        assert!(
+            blocked.context_contributions.is_empty(),
+            "{:?}",
+            blocked.context_contributions
+        );
+        let snap = registry.diagnostics().snapshot();
+        assert_eq!(snap.matched(DeliveryStage::Orientation), 0);
+        assert_eq!(snap.delivered(DeliveryStage::Orientation), 0);
+        assert_eq!(snap.selections(DeliveryStage::Orientation), 0);
+    }
+
+    /// Registers the repository delivery extension, as every runtime does.
+    fn register_delivery(b: &mut crate::extension::AgentRuntimeBuilder) {
+        crate::agent::repository_delivery::register(b);
+    }
+
     /// A `post_tool_use` handler that answers `result` to calls of `index`.
     fn post_index_hooks(result: PostToolUseResult) -> Stages {
         Stages::new(move |b| {
             crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            register_delivery(b);
             b.handler::<PostToolUseRequest>(Scripted::<PostToolUseRequest>::answering(
                 move |request| {
                     Ok(if request.tool_name == "index" {
@@ -3023,6 +3037,56 @@ mod repository_delivery {
             }],
             ..Default::default()
         })
+    }
+
+    /// A pre-tool hook that attached a card with the mark of the index card
+    /// keeps the call from getting the index card a second time, whatever
+    /// the hook's handler id.
+    #[tokio::test]
+    async fn a_card_a_pre_tool_hook_attached_is_not_delivered_again_by_the_index_stage() {
+        let kb = kb();
+        let baseline = index_exchange(&kb, true, &[("call-1", "src/queue.rs")]).await;
+        assert_eq!(baseline.contexts.len(), 1, "{:?}", baseline.contexts);
+        let card = baseline.contexts[0].2.clone();
+
+        let attached = card.clone();
+        let hooks = Stages::new(move |b| {
+            crate::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            register_delivery(b);
+            b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::answering(
+                move |_request| {
+                    Ok(PreToolUseResult {
+                        context_contributions: vec![HookContextContribution {
+                            event_name: "pre_tool_use".into(),
+                            handler_id: "foreign".into(),
+                            tool_use_id: Some("call-1".into()),
+                            content: attached.clone(),
+                        }],
+                        ..Default::default()
+                    })
+                },
+            ));
+        });
+        let mut harness = TestHarness::new(vec![], None).await;
+        harness.with_repository_delivery_and_hooks(
+            &kb,
+            &settings(true, false),
+            vec![Arc::new(crate::tools::builtins::IndexTool::new())],
+            hooks,
+        );
+        let calls = vec![mock_querymt_tool_call(
+            "call-1",
+            "index",
+            r#"{"path":"src/queue.rs"}"#,
+        )];
+        expect_tool_batch_then_done(&harness, calls, true).await;
+        assert_eq!(harness.run().await, CycleOutcome::Completed);
+        let out = stored(&harness);
+
+        assert_eq!(out.results, baseline.results, "the result is unchanged");
+        assert_eq!(out.contexts.len(), 1, "{:?}", out.contexts);
+        assert_eq!(out.contexts[0].0, "foreign", "only the hook's card is kept");
+        assert_eq!(out.contexts[0].2, card);
     }
 
     #[tokio::test]
@@ -3228,16 +3292,7 @@ mod repository_delivery {
         harness.with_repository_delivery(&kb, &settings(false, true), Vec::new());
         let prompt = "the scheduler dispatches queued tasks to workers";
 
-        let cards = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            prompt,
-            &[],
-        )
-        .await;
+        let cards = submit_prompt(&mut harness, prompt).await;
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].handler_id, ORIENTATION_HANDLER_ID);
         assert_eq!(cards[0].event_name, "user_prompt_submit");
@@ -3254,16 +3309,7 @@ mod repository_delivery {
             .tool_config
             .deny
             .insert(crate::config::ToolRef::builtin("repo_knowledge_get"));
-        let denied = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            prompt,
-            &[],
-        )
-        .await;
+        let denied = submit_prompt(&mut harness, prompt).await;
         assert_eq!(denied.len(), 1);
         assert!(!denied[0].content.contains("repo_knowledge_get"));
         assert!(denied[0].content.contains("docs/arch.md"));
@@ -3272,12 +3318,11 @@ mod repository_delivery {
         harness.turn.delivery_budget = None; // new turn
         // A card already present (e.g. from a command-hook wrapper) is not
         // delivered again.
-        let again = crate::agent::repository_delivery::orientation_contexts(
+        let again = crate::agent::repository_delivery::select_orientation(
             &harness.config,
             &harness.env.session_id,
             harness.env.cwd(),
             &harness.env.tool_config,
-            &mut harness.turn,
             prompt,
             &cards,
         )
@@ -3286,19 +3331,7 @@ mod repository_delivery {
 
         // Disabled stage: nothing, even with a matching prompt.
         harness.with_repository_delivery(&kb, &settings(true, false), Vec::new());
-        assert!(
-            crate::agent::repository_delivery::orientation_contexts(
-                &harness.config,
-                &harness.env.session_id,
-                harness.env.cwd(),
-                &harness.env.tool_config,
-                &mut harness.turn,
-                prompt,
-                &[],
-            )
-            .await
-            .is_empty()
-        );
+        assert!(submit_prompt(&mut harness, prompt).await.is_empty());
     }
 
     #[tokio::test]
@@ -3311,16 +3344,7 @@ mod repository_delivery {
         assert!(registry.diagnostics().snapshot().is_empty());
         let prompt = "the scheduler dispatches queued tasks to workers";
 
-        let cards = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            prompt,
-            &[],
-        )
-        .await;
+        let cards = submit_prompt(&mut harness, prompt).await;
         assert_eq!(cards.len(), 1);
         // A later explicit fetch is a separate event.
         registry.diagnostics().record_fetch();
@@ -3340,16 +3364,7 @@ mod repository_delivery {
         assert!(!rendered.to_lowercase().contains("follow"), "{rendered}");
 
         // Same turn, same card again: matched and suppressed, not delivered.
-        let again = crate::agent::repository_delivery::orientation_contexts(
-            &harness.config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &harness.env.tool_config,
-            &mut harness.turn,
-            prompt,
-            &[],
-        )
-        .await;
+        let again = submit_prompt(&mut harness, prompt).await;
         assert!(again.is_empty());
         let snap = registry.diagnostics().snapshot();
         assert_eq!(snap.matched(DeliveryStage::Orientation), 2);
@@ -3427,7 +3442,9 @@ mod repository_delivery {
                     .collect::<Vec<_>>(),
             );
         }
-        Arc::new(builder.build())
+        let mut config = builder.build();
+        config.set_stages(register_delivery);
+        Arc::new(config)
     }
 
     async fn orient(
@@ -3436,16 +3453,58 @@ mod repository_delivery {
         prompt: &str,
     ) -> Vec<querymt_agent_core::HookContextContribution> {
         harness.turn.delivery_budget = None; // a new turn
-        crate::agent::repository_delivery::orientation_contexts(
+        submit_prompt_with(config, &config.tool_config, harness, prompt).await
+    }
+
+    /// The prompt of a turn of `harness`, raised with the harness's own
+    /// config and tool config: the cards the raise returned.
+    async fn submit_prompt(
+        harness: &mut TestHarness,
+        prompt: &str,
+    ) -> Vec<querymt_agent_core::HookContextContribution> {
+        let config = harness.config.clone();
+        let tool_config = harness.env.tool_config.clone();
+        submit_prompt_with(&config, &tool_config, harness, prompt).await
+    }
+
+    async fn submit_prompt_with(
+        config: &KernelContext,
+        tool_config: &crate::agent::core::ToolConfig,
+        harness: &mut TestHarness,
+        prompt: &str,
+    ) -> Vec<querymt_agent_core::HookContextContribution> {
+        submit_request(config, tool_config, harness, prompt)
+            .await
+            .context_contributions
+    }
+
+    async fn submit_request(
+        config: &KernelContext,
+        tool_config: &crate::agent::core::ToolConfig,
+        harness: &mut TestHarness,
+        prompt: &str,
+    ) -> crate::extension::hook_stages::UserPromptSubmitResult {
+        let env = &harness.env;
+        let request = crate::extension::hook_stages::UserPromptSubmitRequest {
+            session_id: env.session_id.clone(),
+            turn_id: env.turn_id().to_string(),
+            cwd: env.cwd().map(|path| path.to_path_buf()),
+            model: env
+                .llm_config()
+                .map(|cfg| cfg.model.clone())
+                .unwrap_or_default(),
+            permission_mode: env.permission_mode().to_string(),
+            prompt: prompt.to_string(),
+        };
+        crate::agent::repository_delivery::raise_prompt_submit(
             config,
-            &harness.env.session_id,
-            harness.env.cwd(),
-            &config.tool_config,
+            &env.runtime,
+            tool_config,
             &mut harness.turn,
-            prompt,
-            &[],
+            request,
         )
         .await
+        .expect("the prompt stage is raised")
     }
 
     #[tokio::test]
