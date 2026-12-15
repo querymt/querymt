@@ -113,6 +113,7 @@ impl AgentsStore {
                 .iter()
                 .all(|m| has(m)),
                 discard_queued: has("querymt/session/discardQueuedInput"),
+                steering_discard: rt.is_some_and(|rt| rt.feature("steering_discard")),
                 history_window: windowed,
                 mcp_replace: rt.is_some_and(AgentRuntime::can_replace_session_mcp),
                 session_tools: has("querymt/session/tools"),

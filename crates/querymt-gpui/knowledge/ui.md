@@ -912,7 +912,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan), the MCP and reconnect notices, run labels. |
 | `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the usage ring. |
-| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text and Remove for queued ones, scroll-to-latest) and the floating bottom area. |
+| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |

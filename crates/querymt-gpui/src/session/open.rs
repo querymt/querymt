@@ -158,6 +158,9 @@ pub(crate) struct SessionCaps {
     pub(crate) undo: bool,
     /// `querymt/session/discardQueuedInput`.
     pub(crate) discard_queued: bool,
+    /// `features.steering_discard`: `discardQueuedInput` also withdraws a
+    /// steer the run accepted and has not applied yet.
+    pub(crate) steering_discard: bool,
     /// `session/load` accepts a history window.
     pub(crate) history_window: bool,
     /// `features.session_mcp_replace`: `session/resume` replaces the client
@@ -395,6 +398,11 @@ impl OpenSession {
     /// Queued messages can be removed before they start.
     pub(crate) fn can_discard_queued(&self) -> bool {
         self.link.caps.discard_queued
+    }
+
+    /// Steering the run accepted can be withdrawn before the run applies it.
+    pub(crate) fn can_withdraw_steering(&self) -> bool {
+        self.link.caps.discard_queued && self.link.caps.steering_discard
     }
 
     /// Workspace undo and redo: a writable session on an agent that has them.
@@ -1301,14 +1309,22 @@ impl OpenSession {
         let Some(rpc) = self.link.rpc.clone() else {
             return;
         };
-        if !self
+        // A queued message, or (when the agent can withdraw it) steering the
+        // run accepted and has not applied yet.
+        let withdraw = self.can_withdraw_steering();
+        let Some(delivery) = self
             .view
             .pending_inputs
             .iter()
-            .any(|i| i.input_id == input_id && i.state == "queued" && !i.discard_pending)
-        {
+            .find(|i| {
+                i.input_id == input_id
+                    && !i.discard_pending
+                    && (i.state == "queued" || (withdraw && i.state == "accepted"))
+            })
+            .map(|i| i.delivery.clone())
+        else {
             return;
-        }
+        };
         self.view.set_discard_pending(input_id, true);
         let input_id = input_id.to_string();
         let req = rpc.request(
@@ -1320,17 +1336,18 @@ impl OpenSession {
             let result = req.await;
             let _ = this.update(cx, |o, cx| {
                 match result {
-                    Ok(_) => o.view.set_input_state(
-                        &input_id,
-                        Delivery::Queue.input_state_name().unwrap_or_default(),
-                        "discarded",
-                    ),
+                    Ok(reply)
+                        if reply.get("status").and_then(Value::as_str) == Some("discarded") =>
+                    {
+                        o.view.set_input_state(&input_id, &delivery, "discarded");
+                    }
+                    // Too late: the run applied it or the turn started. It is
+                    // not removed; the agent's notification settles it.
+                    Ok(_) => o.view.set_discard_pending(&input_id, false),
                     Err(err) => {
                         o.view.set_discard_pending(&input_id, false);
-                        o.view.push_notice(
-                            format!("Could not remove the queued message: {err}"),
-                            true,
-                        );
+                        o.view
+                            .push_notice(format!("Could not remove the message: {err}"), true);
                     }
                 }
                 cx.notify();
@@ -1707,6 +1724,86 @@ mod tests {
             assert!(after.is_empty(), "{error}: {after:?}");
             assert!(inputs.is_empty(), "{error}: the input failed");
         }
+    }
+
+    /// A session with one waiting message, `state` by `delivery`, on an agent
+    /// with `caps`.
+    fn waiting(
+        cx: &mut TestAppContext,
+        caps: SessionCaps,
+        delivery: &str,
+        state: &str,
+    ) -> (
+        Entity<OpenSession>,
+        Rc<RpcClient>,
+        async_channel::Receiver<String>,
+    ) {
+        let (session, rpc, requests) = bare(cx);
+        session.update(cx, |o, _| {
+            o.link.caps = caps;
+            o.view.phase = "model".into();
+            o.view.add_pending_input(PendingInput {
+                input_id: "i1".into(),
+                delivery: delivery.into(),
+                state: state.into(),
+                text: "go faster".into(),
+                attachments: 0,
+                discard_pending: false,
+            });
+        });
+        (session, rpc, requests)
+    }
+
+    fn withdraw_caps() -> SessionCaps {
+        SessionCaps {
+            can_control_run: true,
+            discard_queued: true,
+            steering_discard: true,
+            ..SessionCaps::default()
+        }
+    }
+
+    /// An accepted steer is withdrawn through `discardQueuedInput` when the
+    /// agent supports it: removed once the agent says `discarded`. When the
+    /// run took it first (`not_pending`) it is not hidden or called removed:
+    /// it stays until the agent reports it applied.
+    #[gpui_kit::test]
+    fn withdrawing_an_accepted_steer(cx: &mut TestAppContext) {
+        for (status, removed) in [("discarded", true), ("not_pending", false)] {
+            let (session, rpc, requests) = waiting(cx, withdraw_caps(), "steer", "accepted");
+            session.update(cx, |o, cx| o.discard_queued("i1", cx));
+            let sent = model_requests(cx, &requests);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["method"], "_querymt/session/discardQueuedInput");
+            assert_eq!(sent[0]["params"]["input_id"], "i1");
+            answer(
+                cx,
+                &rpc,
+                &sent[0],
+                Ok(json!({ "status": status, "data": { "input_id": "i1" } })),
+            );
+            session.read_with(cx, |o, _| {
+                let left: Vec<_> = o.view.pending_inputs.iter().collect();
+                assert_eq!(left.is_empty(), removed, "{status}: {left:?}");
+                if let Some(input) = left.first() {
+                    assert_eq!(input.state, "accepted");
+                    assert!(!input.discard_pending, "{status}: not busy any more");
+                }
+            });
+        }
+    }
+
+    /// Without `steering_discard` (an older agent) an accepted steer cannot
+    /// be withdrawn: nothing is sent.
+    #[gpui_kit::test]
+    fn an_agent_without_steering_discard_is_not_asked(cx: &mut TestAppContext) {
+        let caps = SessionCaps {
+            steering_discard: false,
+            ..withdraw_caps()
+        };
+        let (session, _rpc, requests) = waiting(cx, caps, "steer", "accepted");
+        session.update(cx, |o, cx| o.discard_queued("i1", cx));
+        assert!(model_requests(cx, &requests).is_empty());
     }
 
     #[gpui_kit::test]

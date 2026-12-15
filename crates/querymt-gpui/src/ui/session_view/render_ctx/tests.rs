@@ -410,6 +410,48 @@ fn waiting_messages_offer_copy(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(copied.as_deref(), Some(long));
 }
 
+/// An agent that withdraws steering (`features.steering_discard`) gets a
+/// Remove on the steer the run accepted, still none on one being sent.
+#[gpui_kit::test]
+fn accepted_steering_has_remove_when_the_agent_withdraws_it(cx: &mut gpui_kit::TestAppContext) {
+    use crate::session::PendingInput;
+    let mut view = big_session(1);
+    for (id, state) in [("s", "accepted"), ("new", "sending")] {
+        view.add_pending_input(PendingInput {
+            input_id: id.into(),
+            delivery: "steer".into(),
+            state: state.into(),
+            text: "go faster".into(),
+            attachments: 0,
+            discard_pending: false,
+        });
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+    });
+    let mut store = crate::store::automations::schedule_ui_fixture();
+    store
+        .runtime_mut_for_test("test-agent")
+        .connection
+        .capabilities = Some(serde_json::json!({
+        "features": { "steering": true, "steering_discard": true },
+        "methods": ["querymt/session/steer", "querymt/session/queue",
+                    "querymt/session/runtimeState", "querymt/session/discardQueuedInput"],
+    }));
+    let (handle, pane) = open_pane_with_density_for_test(cx, store, view, Density::Comfortable);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.chrome.waiting_open = true));
+    cx.update_window(handle, |_, window, cx| {
+        window.refresh();
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    assert!(vcx.debug_bounds("waiting-rm-s").is_some());
+    assert!(vcx.debug_bounds("waiting-copy-s").is_some(), "Copy stays");
+    assert!(vcx.debug_bounds("waiting-rm-new").is_none());
+}
+
 // quick-panel / Activity row without a material
 #[gpui_kit::test]
 fn activity_row_without_a_material() {
