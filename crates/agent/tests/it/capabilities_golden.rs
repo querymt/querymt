@@ -140,12 +140,15 @@ async fn runtime_without_worktree_management() {
 async fn worktree_case(
     state: querymt_agent_runtime::control::capabilities_fixtures::State,
 ) -> querymt_agent_runtime::control::capabilities_fixtures::Case {
-    querymt_agent_runtime::control::capabilities_fixtures::Case::new_with(state, |config| {
-        querymt_agent_runtime::AgentRuntime::from_config_with(
-            config,
-            vec![querymt_agent_worktree::WorktreeExtension::factory()],
-        )
-    })
+    querymt_agent_runtime::control::capabilities_fixtures::Case::new_with(
+        state,
+        |config, service| {
+            querymt_agent_runtime::AgentRuntime::from_config_with(
+                config,
+                vec![querymt_agent_worktree::WorktreeExtension::factory(service)],
+            )
+        },
+    )
     .await
 }
 

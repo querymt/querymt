@@ -156,7 +156,7 @@ impl<'a> SessionToolsCx<'a> {
         SessionEmitter {
             sink: self.config.event_sink.clone(),
             session_id: self.session_id.to_owned(),
-            workspace_service: self.config.workspace_service().is_some(),
+            workspace_service: self.config.placement_provider().is_some(),
         }
     }
 
@@ -167,13 +167,6 @@ impl<'a> SessionToolsCx<'a> {
         &self,
     ) -> kameo::actor::ActorRef<querymt_agent_index::WorkspaceIndexManagerActor> {
         self.config.workspace_manager_actor.clone()
-    }
-
-    /// Whether the agent has a workspace service (what the built-in commands
-    /// `/worktree` needs).
-    #[must_use]
-    pub fn has_workspace_service(&self) -> bool {
-        self.config.workspace_service().is_some()
     }
 }
 

@@ -124,14 +124,21 @@ pub struct Case {
 
 impl Case {
     pub async fn new(state: State) -> Self {
-        Self::new_with(state, AgentRuntime::from_config).await
+        // The kernel alone has no worktree extension, so it ignores the
+        // service the state asks for.
+        Self::new_with(state, |config, _| AgentRuntime::from_config(config)).await
     }
 
-    /// A case whose handle `make` builds from the configuration, as a
-    /// composition with extensions does.
+    /// A case whose handle `make` builds from the configuration and the
+    /// workspace service of the state (`None` without one), as a composition
+    /// with extensions does: the caller chooses the composition, and gives
+    /// the service to the extension that holds it.
     pub async fn new_with(
         state: State,
-        make: impl FnOnce(Arc<crate::agent::KernelContext>) -> AgentRuntime,
+        make: impl FnOnce(
+            Arc<crate::agent::KernelContext>,
+            Option<Arc<crate::worktree::WorkspaceService>>,
+        ) -> AgentRuntime,
     ) -> Self {
         let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
         let storage = Arc::new(
@@ -139,26 +146,26 @@ impl Case {
                 .await
                 .expect("in-memory sqlite"),
         );
-        let mut builder = AgentConfigBuilder::new(
+        let builder = AgentConfigBuilder::new(
             Arc::new(registry),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock"),
         );
         let mut workspace_root = None;
+        let mut service = None;
         if state.workspace {
             let root = tempfile::TempDir::new().expect("workspace storage root");
-            builder =
-                builder.with_workspace_service(Arc::new(crate::worktree::WorkspaceService::new(
-                    Arc::new(crate::worktree::GixRepoOps::new()),
-                    storage
-                        .workspace_repository()
-                        .expect("sqlite storage exposes a workspace repository"),
-                    root.path(),
-                )));
+            service = Some(Arc::new(crate::worktree::WorkspaceService::new(
+                Arc::new(crate::worktree::GixRepoOps::new()),
+                storage
+                    .workspace_repository()
+                    .expect("sqlite storage exposes a workspace repository"),
+                root.path(),
+            )));
             workspace_root = Some(root);
         }
         // The mesh's extensions are part of a build with the mesh.
-        let handle = make(Arc::new(builder.build()));
+        let handle = make(Arc::new(builder.build()), service);
         if state.profiles {
             handle.set_profiles(Arc::new(StubProfiles));
         }

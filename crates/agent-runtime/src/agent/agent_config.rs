@@ -172,12 +172,6 @@ pub struct KernelContext {
     /// The providers of the ports a turn asks (`SessionTools`,
     /// `PromptExpansion`, `CommandCatalog`), carried like `stages`.
     pub turn_ports: crate::extension::TurnPortsSlot,
-    /// Managed Git worktree workspace service for isolated session creation.
-    ///
-    /// `None` keeps every session local (existing behavior). When set, new
-    /// sessions may request isolated worktree execution and existing sessions
-    /// resolve their persisted workspace binding before startup.
-    pub workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     /// Lazy per-checkout repository knowledge. `None` unless the host enabled
     /// the feature; no root is resolved until a session uses it.
     pub repository_knowledge:
@@ -421,11 +415,10 @@ impl KernelContext {
         count > usize::from(self.counted_in_retrieval_usable)
     }
 
-    /// Managed worktree workspace service, when configured.
-    ///
-    /// `None` means every session executes locally (existing behavior).
-    pub fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
-        self.workspace_service.clone()
+    /// The placement provider of this runtime's composition, if it has one:
+    /// what "this runtime manages worktrees" means to the kernel.
+    pub(crate) fn placement_provider(&self) -> Option<Arc<dyn crate::extension::SessionPlacement>> {
+        self.turn_ports.load().session_placement().cloned()
     }
 
     /// Prepares a snapshot configuration if enabled.

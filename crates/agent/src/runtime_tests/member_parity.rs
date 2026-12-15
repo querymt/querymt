@@ -241,7 +241,10 @@ fn differences(
                     .is_some_and(|state| state.catalog.is_some()),
             ),
             ("middleware", !handle.config.middleware_drivers.is_empty()),
-            ("worktree", handle.config.workspace_service().is_some()),
+            (
+                "worktree",
+                querymt_agent_worktree::WorktreeExtension::service_of(handle).is_some(),
+            ),
             (
                 "repository knowledge",
                 handle.config.repository_knowledge.is_some(),
@@ -491,7 +494,7 @@ async fn built_root_and_its_member_handle_worktree_and_refuse_restricted_cold_re
     let member = agent.delegate("coder").expect("the delegate is built");
     for (name, runtime) in [("root", &root), ("member", &member)] {
         assert!(
-            runtime.config.workspace_service().is_some(),
+            querymt_agent_worktree::WorktreeExtension::service_of(runtime).is_some(),
             "{name} has a workspace service"
         );
         assert!(!runtime.config.has_owner_rules(), "{name} has no hooks");
@@ -507,6 +510,79 @@ async fn built_root_and_its_member_handle_worktree_and_refuse_restricted_cold_re
         );
     }
     agent.shutdown().await;
+}
+
+/// The kernel asks "a `SessionPlacement` provider is installed" where it used
+/// to ask "the configuration has a workspace service" (task 8.11 part 3,
+/// design D6): for the root and for its member, with a service the provider is
+/// present and `supports_local_workspaces` is true; with the extension
+/// installed and no service the provider is absent and it is false.
+#[tokio::test]
+async fn the_placement_provider_follows_the_service_for_a_root_and_its_member() {
+    for with_service in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let workspaces = tempfile::tempdir().unwrap();
+        let mut mock = MockLlmProvider::new();
+        mock.expect_chat()
+            .times(0..)
+            .returning(|_| Ok(MockChatResponse::text_only("done").into()));
+        mock.expect_tools().return_const(None).times(0..);
+        let plugins = tempfile::tempdir().unwrap();
+        let registry = mock_plugin_registry_in(
+            plugins.path(),
+            Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
+                mock,
+                vec![],
+            ))),
+        )
+        .unwrap();
+        let storage = Arc::new(
+            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                .await
+                .unwrap(),
+        );
+        let mut builder = Agent::builder()
+            .provider("mock", "mock-model")
+            .cwd(dir.path())
+            .tools(["delegate"])
+            .delegate("coder", |member| member.provider("mock", "mock-model"));
+        if with_service {
+            builder = builder.workspace(crate::config::WorkspaceSettings {
+                storage_root: Some(workspaces.path().to_path_buf()),
+                ..crate::config::WorkspaceSettings::enabled()
+            });
+        }
+        let agent = builder
+            .infra(AgentInfra {
+                plugin_registry: Arc::new(registry),
+                storage: Some(storage),
+                session_mcp_attachment_source: None,
+                event_fanout: None,
+            })
+            .build()
+            .await
+            .unwrap();
+        let root = agent.inner();
+        let member = agent.delegate("coder").expect("the delegate is built");
+        for (name, runtime) in [("root", &root), ("member", &member)] {
+            assert_eq!(
+                runtime.ports().session_placement().is_some(),
+                with_service,
+                "{name}: the provider follows the service"
+            );
+            assert_eq!(
+                runtime.supports_local_workspaces(),
+                with_service,
+                "{name}: supports_local_workspaces follows the provider"
+            );
+            assert_eq!(
+                querymt_agent_worktree::WorktreeExtension::service_of(runtime).is_some(),
+                with_service,
+                "{name}: the extension holds the service"
+            );
+        }
+        agent.shutdown().await;
+    }
 }
 
 /// Covers agent-extensions / Delegate with its own skills, hooks and

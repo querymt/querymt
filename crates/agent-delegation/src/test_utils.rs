@@ -599,9 +599,6 @@ impl TestHarness {
                 shared_storage.event_journal(),
             )
             .with_tool_policy(ToolPolicy::ProviderOnly);
-        if let Some(service) = &workspace_service {
-            config_builder = config_builder.with_workspace_service(service.clone());
-        }
         // The turn asks the `delegate` tool what a finished call sets off, so
         // the harness registers the tool `build_root` registers (its calls
         // still run on the mock provider).
@@ -610,10 +607,9 @@ impl TestHarness {
             config_builder.event_fanout(),
             settings.wait_policy.clone(),
         ));
-        let parent_workspace = config_builder.workspace_service();
         config_builder.tool_registry_mut().add(Arc::new(
             crate::delegate::DelegateTool::new(roster.clone(), waiter)
-                .with_workspace_service(parent_workspace),
+                .with_workspace_service(workspace_service.clone()),
         ));
         let config = Arc::new(config_builder.build());
 
@@ -629,7 +625,9 @@ impl TestHarness {
         // root lists (task 8.11, deviations.md DEV-179).
         #[cfg(test)]
         if workspace_service.is_some() {
-            extensions.push(querymt_agent_worktree::WorktreeExtension::factory());
+            extensions.push(querymt_agent_worktree::WorktreeExtension::factory(
+                workspace_service.clone(),
+            ));
         }
         let delegator = Arc::new(
             querymt_agent_runtime::agent::AgentRuntime::from_config_with(
@@ -892,8 +890,6 @@ pub async fn build_delegate_handle_in(
         workspace_service.is_none(),
         "a delegate with a workspace exists in the package's own tests only"
     );
-    #[cfg(test)]
-    let has_workspace_service = workspace_service.is_some();
     let delegate_provider = Arc::new(Mutex::new(MockLlmProvider::new()));
     {
         let mut mock = delegate_provider.lock().await;
@@ -1062,9 +1058,6 @@ pub async fn build_delegate_handle_in(
         .with_max_steps(max_steps)
         .with_execution_timeout_secs(30);
 
-    if let Some(service) = workspace_service {
-        builder = builder.with_workspace_service(service);
-    }
     if let Some(source) = attachments {
         builder = builder.with_session_mcp_attachment_source(source);
     }
@@ -1156,8 +1149,10 @@ pub async fn build_delegate_handle_in(
     // The member has the real worktree extension, as the root's `member`
     // route gives it, if and only if it holds a service.
     #[cfg(test)]
-    if has_workspace_service {
-        extensions.push(querymt_agent_worktree::WorktreeExtension::factory());
+    if workspace_service.is_some() {
+        extensions.push(querymt_agent_worktree::WorktreeExtension::factory(
+            workspace_service,
+        ));
     }
     Arc::new(
         querymt_agent_runtime::agent::AgentRuntime::from_config_with(delegate_config, extensions),

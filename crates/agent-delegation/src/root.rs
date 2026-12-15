@@ -144,8 +144,10 @@ pub async fn build_root(
             builder.event_fanout(),
             delegation.settings.wait_policy.clone(),
         ));
-        let workspace = builder.workspace_present();
-        let service = builder.workspace_service();
+        // The service the composition root gives the extensions and the
+        // members (`member_params`): one value, read here and by the service.
+        let service = delegation.member_params.workspace_service.clone();
+        let workspace = Arc::new(std::sync::atomic::AtomicBool::new(service.is_some()));
         builder.tool_registry_mut().add(Arc::new(
             DelegateTool::new(roster.clone(), waiter)
                 .with_workspace_flag(workspace)
@@ -236,6 +238,7 @@ pub async fn build_root(
             profile_id: delegation.profile_id.clone(),
             plugin_registry,
             session_store: storage.session_store(),
+            workspace_service: delegation.member_params.workspace_service.clone(),
         };
         extensions.insert(
             0,

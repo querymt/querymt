@@ -214,7 +214,7 @@ impl AgentRuntime {
                 }
             };
             let host = host.handle();
-            workspace_service = host.config.workspace_service().is_some();
+            workspace_service = host.config.placement_provider().is_some();
             crate::acp::protocol::AvailableCommandsUpdate::new(
                 host.session_user_commands(session_id).await,
             )
@@ -357,12 +357,12 @@ impl AgentRuntime {
 
     /// The working directory a session without a live actor would open with.
     async fn idle_session_cwd(&self, session_id: &str) -> Option<std::path::PathBuf> {
-        let bound_cwd = match self.config.workspace_service() {
-            Some(service) => service
-                .resolve_existing_session(session_id, None)
+        let bound_cwd = match self.config.placement_provider() {
+            Some(placement) => placement
+                .resolve_bound(session_id, None)
                 .await
                 .ok()?
-                .map(|binding| binding.effective_cwd),
+                .and_then(|bound| bound.working_directory),
             None => None,
         };
         match bound_cwd {
@@ -1227,17 +1227,16 @@ impl AgentRuntime {
             .await?
             .is_some();
         if !read_only
-            && let Some(service) = self.config.workspace_service()
-            && let Some(binding) = service
-                .resolve_existing_session(session_id, None)
+            && let Some(placement) = self.config.placement_provider()
+            && let Some(bound) = placement
+                .resolve_bound(session_id, None)
                 .await
-                .map_err(|err| Error::internal_error().data(err.to_string()))?
+                .map_err(|err| Error::internal_error().data(super::utils::error_message_of(&err)))?
+            && let Some(disclosure) = bound.meta
         {
             meta.insert(
                 querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
-                serde_json::json!({
-                    crate::worktree::SESSION_WORKSPACE_META_KEY: binding.disclosure(),
-                }),
+                serde_json::Value::Object(disclosure),
             );
         }
         Ok((!meta.is_empty()).then_some(meta))

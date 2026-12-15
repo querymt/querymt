@@ -85,7 +85,7 @@ impl AgentRuntime {
         // workspace. A target without its own workspace service would
         // reject the preallocated checkout after the parent had already
         // provisioned it, leaking an unowned Ready allocation.
-        self.config.workspace_service().is_some()
+        self.config.placement_provider().is_some()
     }
 
     pub async fn create_isolated_delegation_session(

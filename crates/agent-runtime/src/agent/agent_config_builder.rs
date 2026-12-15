@@ -59,10 +59,6 @@ pub struct AgentConfigBuilder {
     shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
     session_mcp_attachment_source: Arc<dyn SessionMcpAttachmentSource>,
     knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
-    workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
-    /// Whether a workspace service is configured, shared with the tools that
-    /// offer another definition on a restricted turn when one is.
-    workspace_present: Arc<std::sync::atomic::AtomicBool>,
     repository_knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
     repository_delivery_override: crate::config::RepositoryKnowledgeDeliveryOverride,
     repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
@@ -117,8 +113,6 @@ impl AgentConfigBuilder {
             shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
             knowledge_store,
-            workspace_service: None,
-            workspace_present: Arc::default(),
             repository_knowledge: None,
             repository_delivery_override: Default::default(),
             repository_retrieval_usable: Arc::default(),
@@ -167,8 +161,6 @@ impl AgentConfigBuilder {
             shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
             knowledge_store,
-            workspace_service: None,
-            workspace_present: Arc::default(),
             repository_knowledge: None,
             repository_delivery_override: Default::default(),
             repository_retrieval_usable: Arc::default(),
@@ -243,7 +235,6 @@ impl AgentConfigBuilder {
             todo_store: Arc::new(crate::tools::builtins::todo::TodoStore::new()),
             stages: crate::extension::StageSlot::new(Arc::default()),
             turn_ports: crate::extension::TurnPortsSlot::new(Arc::default()),
-            workspace_service: self.workspace_service,
             repository_knowledge: self.repository_knowledge,
             repository_delivery,
             repository_retrieval_usable: self.repository_retrieval_usable,
@@ -413,26 +404,6 @@ impl AgentConfigBuilder {
     ) -> Self {
         self.knowledge_store = Some(store);
         self
-    }
-
-    /// Set the managed Git worktree workspace service.
-    ///
-    /// When configured, new sessions may request isolated worktree execution
-    /// and load/resume resolve persisted workspace bindings before startup.
-    /// Omitted (default): every session executes locally.
-    pub fn with_workspace_service(
-        mut self,
-        service: Arc<crate::worktree::WorkspaceService>,
-    ) -> Self {
-        self.workspace_service = Some(service);
-        self.workspace_present
-            .store(true, std::sync::atomic::Ordering::Release);
-        self
-    }
-
-    /// A flag that reads true once [`Self::with_workspace_service`] is called.
-    pub fn workspace_present(&self) -> Arc<std::sync::atomic::AtomicBool> {
-        self.workspace_present.clone()
     }
 
     /// Bind portable repository knowledge. Pass the registry only when the
@@ -645,11 +616,6 @@ impl AgentConfigBuilder {
     /// The event stream this config will be built on.
     pub fn event_fanout(&self) -> Arc<EventFanout> {
         self.event_fanout.clone()
-    }
-
-    /// The workspace service set so far.
-    pub fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
-        self.workspace_service.clone()
     }
 
     /// The tool selection built so far.

@@ -2903,7 +2903,7 @@ mod workspace_api {
     async fn agent_without_workspace_settings_has_no_service() {
         let f = fixture(None).await;
         assert!(f.agent.worktrees().is_none());
-        assert!(f.agent.handle().config.workspace_service().is_none());
+        assert!(querymt_agent_worktree::WorktreeExtension::service_of(&f.agent.handle()).is_none());
         let err = f
             .agent
             .chat_session_with(SessionOptions::worktree())
@@ -3228,6 +3228,63 @@ mod workspace_api {
                 "{answer}"
             );
         }
+    }
+
+    /// `session/load` of a live session whose workspace is no longer ready and
+    /// not retired fails with an internal error whose payload is a string, the
+    /// text of the workspace error (deviations.md DEV-182, the user's answer
+    /// (A narrowed): the load meta reads through the provider's `resolve_bound`,
+    /// whose error carries `{code, message}`; the payload stays today's string).
+    #[tokio::test]
+    async fn load_of_a_live_session_with_a_workspace_that_is_no_longer_ready_keeps_the_string_payload()
+     {
+        use crate::acp::protocol::{LoadSessionRequest, SessionId};
+
+        let f = fixture(Some(WorkspaceSettings::enabled())).await;
+        let session = f
+            .agent
+            .chat_session_with(SessionOptions::worktree())
+            .await
+            .unwrap();
+        let workspace_id = session.workspace().expect("isolated")["workspaceId"]
+            .as_str()
+            .expect("workspace id")
+            .to_owned();
+        let service = querymt_agent_worktree::WorktreeExtension::service_of(&f.agent.handle())
+            .expect("service");
+        // Failed is neither ready nor retired: the session stays writable.
+        assert!(
+            service
+                .registry()
+                .transition_lifecycle(
+                    &crate::worktree::WorkspaceId::from_raw(&workspace_id),
+                    crate::worktree::WorkspaceLifecycle::Ready,
+                    crate::worktree::WorkspaceLifecycle::Failed,
+                )
+                .await
+                .unwrap()
+        );
+
+        let err = f
+            .agent
+            .handle()
+            .load_session(LoadSessionRequest::new(
+                SessionId::from(session.id().to_string()),
+                std::path::PathBuf::new(),
+            ))
+            .await
+            .expect_err("a workspace that is no longer ready fails the load");
+        assert_eq!(err.code, crate::acp::protocol::Error::internal_error().code);
+        let data = err.data.expect("a payload");
+        let text = data
+            .as_str()
+            .expect("the payload is a string, not an object");
+        assert!(
+            text.starts_with("invalid workspace operation: workspace ")
+                && text.contains(&workspace_id)
+                && text.ends_with("and cannot be attached"),
+            "{text}"
+        );
     }
 
     #[tokio::test]
@@ -5715,6 +5772,48 @@ model = "gpt-4"
         Ok(())
     }
 
+    /// A root with a roster and a workspace service answers `initialize` with
+    /// both entries, the delegation block first and `querymt` (the worktree
+    /// extension's contribution, taken out and inserted last by the kernel)
+    /// after it (task 8.11 part 3).
+    #[tokio::test]
+    async fn initialize_meta_has_the_delegation_block_then_the_workspace_entry() -> Result<()> {
+        use crate::acp::protocol::{InitializeRequest, ProtocolVersion};
+
+        let root = tempfile::TempDir::new()?;
+        let (infra, _dir) = test_infra().await;
+        let agent = Agent::builder()
+            .cwd("/tmp")
+            .provider("openai", "gpt-4")
+            .tools(["delegate"])
+            .delegate("coder", |d| d.provider("openai", "gpt-4"))
+            .workspace(crate::config::WorkspaceSettings {
+                storage_root: Some(root.path().to_path_buf()),
+                ..crate::config::WorkspaceSettings::enabled()
+            })
+            .infra(infra)
+            .build()
+            .await?;
+        let service = querymt_agent_worktree::WorktreeExtension::service_of(&agent.inner())
+            .expect("the service");
+        let response = agent
+            .inner()
+            .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
+            .await?;
+        let meta = response.agent_capabilities.meta.expect("_meta");
+        assert_eq!(
+            meta.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["mt.query.agent.delegation", "querymt"],
+            "delegation first, `querymt` last"
+        );
+        assert_eq!(
+            meta["querymt"],
+            serde_json::json!({ "workspace": service.capability_meta() })
+        );
+        agent.shutdown().await;
+        Ok(())
+    }
+
     /// The root's delegate model overrides, read through its member-runtimes
     /// port, are cleared for a session that is closed or deleted, and kept
     /// for a session that is only unloaded (deviations.md DEV-100 point 4).
@@ -5792,11 +5891,12 @@ model = "gpt-4"
                 .build()
                 .await
                 .expect("builds");
-        let service =
-            |config: &crate::agent::KernelContext| config.workspace_service().expect("service");
-        let root_service = service(&agent.handle().config);
-        let coder = service(&local(agent.delegate("coder").unwrap()).config);
-        let reviewer = service(&local(agent.delegate("reviewer").unwrap()).config);
+        let service = |runtime: &crate::agent::AgentRuntime| {
+            querymt_agent_worktree::WorktreeExtension::service_of(runtime).expect("service")
+        };
+        let root_service = service(&agent.handle());
+        let coder = service(&local(agent.delegate("coder").unwrap()));
+        let reviewer = service(&local(agent.delegate("reviewer").unwrap()));
         assert!(Arc::ptr_eq(&root_service, &coder) && Arc::ptr_eq(&root_service, &reviewer));
         assert_eq!(root_service.storage_root(), root.path());
         let snapshot = querymt_agent_delegation::members::roster_of(&agent.handle())
@@ -5864,7 +5964,7 @@ model = "gpt-4"
             .build()
             .await
             .expect("builds without a service");
-        assert!(agent.handle().config.workspace_service().is_none());
+        assert!(querymt_agent_worktree::WorktreeExtension::service_of(&agent.handle()).is_none());
         agent.shutdown().await;
 
         let (infra, _dir) = test_infra().await;

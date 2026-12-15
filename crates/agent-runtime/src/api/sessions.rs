@@ -952,32 +952,56 @@ impl AgentSessions {
 
     pub async fn load(&self, session_id: impl AsRef<str>) -> Result<AgentSession> {
         let session_id = session_id.as_ref().to_string();
-        self.agent
+        let response = self
+            .agent
             .load_session(LoadSessionRequest::new(
                 SessionId::from(session_id.clone()),
                 PathBuf::new(),
             ))
             .await
             .map_err(|e| anyhow!(e.to_string()))?;
-        let workspace = self.durable_workspace_disclosure(&session_id).await?;
+        let workspace = self
+            .durable_workspace_disclosure(&session_id, response.meta.as_ref())
+            .await?;
         Ok(AgentSession::new(self.agent.clone(), session_id).with_workspace(workspace))
     }
 
     /// The session's durable managed-workspace binding, disclosed in the same
-    /// shape as `session/new`; `None` for local sessions or when no workspace
-    /// service is configured.
+    /// shape as `session/new`; `None` for local sessions or when no placement
+    /// provider is installed. It is read from the load response; only a
+    /// read-only session (the response carries `sessionAccess`) is asked of
+    /// the provider, so that a workspace that cannot be attached still fails
+    /// the load as it always did.
     async fn durable_workspace_disclosure(
         &self,
         session_id: &str,
+        meta: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Result<Option<serde_json::Value>> {
-        let Some(service) = self.agent.config.workspace_service() else {
+        let namespace =
+            meta.and_then(|meta| meta.get(querymt_agent_core::meta::QUERYMT_META_NAMESPACE));
+        if let Some(workspace) = namespace
+            .and_then(|namespace| namespace.get(crate::worktree::SESSION_WORKSPACE_META_KEY))
+        {
+            return Ok(Some(workspace.clone()));
+        }
+        if namespace.is_none_or(|namespace| namespace.get("sessionAccess").is_none()) {
+            return Ok(None);
+        }
+        let Some(placement) = self.agent.config.placement_provider() else {
             return Ok(None);
         };
-        let binding = service
-            .resolve_existing_session(session_id, None)
+        let bound = placement
+            .resolve_bound(session_id, None)
             .await
-            .map_err(|e| anyhow!("failed to resolve workspace binding: {e}"))?;
-        Ok(binding.map(|b| b.disclosure()))
+            .map_err(|e| {
+                anyhow!(
+                    "failed to resolve workspace binding: {}",
+                    crate::agent::handle::utils::error_message_of(&e)
+                )
+            })?;
+        Ok(bound
+            .and_then(|bound| bound.meta)
+            .and_then(|mut meta| meta.remove(crate::worktree::SESSION_WORKSPACE_META_KEY)))
     }
 
     pub async fn load_with_snapshot(
@@ -985,7 +1009,8 @@ impl AgentSessions {
         session_id: impl AsRef<str>,
     ) -> Result<AgentLoadedSession> {
         let session_id = session_id.as_ref().to_string();
-        self.agent
+        let response = self
+            .agent
             .load_session(LoadSessionRequest::new(
                 SessionId::from(session_id.clone()),
                 PathBuf::new(),
@@ -993,7 +1018,9 @@ impl AgentSessions {
             .await
             .map_err(|e| anyhow!(e.to_string()))?;
         let snapshot = load_session_snapshot(&self.agent, self.view_store()?, &session_id).await?;
-        let workspace = self.durable_workspace_disclosure(&session_id).await?;
+        let workspace = self
+            .durable_workspace_disclosure(&session_id, response.meta.as_ref())
+            .await?;
         Ok(AgentLoadedSession {
             session: AgentSession::new(self.agent.clone(), session_id).with_workspace(workspace),
             snapshot,

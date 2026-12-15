@@ -180,7 +180,8 @@ impl MemberContext {
 
 /// A runtime for tests whose roster derives its members with the installers
 /// that runtime's extensions register: its configuration carries what
-/// `params` holds (workspace service, repository knowledge), and `skills_root`
+/// `params` holds (repository knowledge; a workspace service reaches it
+/// through the worktree extension the caller lists in `extensions`), and `skills_root`
 /// is where it discovers skills. The roster holds no member.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn parent_for_tests(
@@ -194,7 +195,6 @@ pub(crate) fn parent_for_tests(
     use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
     let plugin_registry = params.plugin_registry.clone();
     let knowledge = params.repository_knowledge.clone();
-    let workspace_service = params.workspace_service.clone();
     let ctx = MemberContext::new(
         params,
         DelegationSettings::default(),
@@ -202,7 +202,7 @@ pub(crate) fn parent_for_tests(
         Arc::new(EventFanout::new()),
     );
     let roster = Arc::new(AgentRoster::new(ctx, RosterSnapshot::default(), true));
-    let mut builder = AgentConfigBuilder::new(
+    let builder = AgentConfigBuilder::new(
         plugin_registry,
         storage,
         querymt::LLMParams::new()
@@ -211,9 +211,6 @@ pub(crate) fn parent_for_tests(
     )
     .with_project_root(skills_root)
     .with_repository_knowledge(knowledge);
-    if let Some(service) = workspace_service {
-        builder = builder.with_workspace_service(service);
-    }
     // The composition root lists the middleware's member installer, built
     // from the table of the built-in middleware (task 8.8); the caller
     // passes it (`querymt_agent_middleware::member_factory(table)`).

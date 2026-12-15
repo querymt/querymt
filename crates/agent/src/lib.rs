@@ -78,11 +78,23 @@ pub fn extensions() -> (
     Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     SchedulesCell,
 ) {
+    extensions_with_workspace(None)
+}
+
+/// Like [`extensions`], for a runtime that holds `service`: its worktree
+/// extension is given the managed-workspace service (and, with it, the
+/// placement provider and the `/worktree` surfaces).
+pub fn extensions_with_workspace(
+    service: Option<std::sync::Arc<querymt_agent_services::worktree::WorkspaceService>>,
+) -> (
+    Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    SchedulesCell,
+) {
     let (scheduler, schedules) = querymt_agent_scheduler::factory();
     // The worktree extension is the first of the build's list: the ten
     // `querymt/worktree/*` methods, `/worktree` as a prompt, and the
     // workspace service a member shares (design D14 contribution order).
-    let mut factories = vec![querymt_agent_worktree::WorktreeExtension::factory()];
+    let mut factories = vec![querymt_agent_worktree::WorktreeExtension::factory(service)];
     // Auth, models and recipes (design D14 contribution order: after the
     // worktree, before the mesh, which reads the local models port).
     factories.extend(querymt_agent_providers::extensions());
@@ -125,7 +137,21 @@ pub fn local_handle_with_extensions(
     querymt_agent_runtime::AgentRuntime,
     std::sync::Arc<Schedules>,
 ) {
-    let (mut extensions, schedules) = extensions();
+    local_handle_with_workspace(config, first, None)
+}
+
+/// Like [`local_handle_with_extensions`], for a runtime that holds `service`
+/// (see [`extensions_with_workspace`]).
+#[must_use]
+pub fn local_handle_with_workspace(
+    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+    first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    service: Option<std::sync::Arc<querymt_agent_services::worktree::WorkspaceService>>,
+) -> (
+    querymt_agent_runtime::AgentRuntime,
+    std::sync::Arc<Schedules>,
+) {
+    let (mut extensions, schedules) = extensions_with_workspace(service);
     extensions.splice(0..0, first);
     let handle = querymt_agent_runtime::AgentRuntime::from_config_with(config, extensions);
     let schedules = schedules

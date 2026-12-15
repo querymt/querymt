@@ -70,18 +70,17 @@ fn internal(err: impl std::fmt::Display) -> Error {
 }
 
 impl WorktreePlacement {
-    /// The provider of a runtime with this configuration: `Some` if and only
-    /// if the configuration holds a workspace service. The one constructor:
-    /// the extension of a root and of a member, and the tests, build it here.
-    pub(crate) fn of(
+    /// The provider of a runtime that holds `service`, over the runtime's
+    /// configuration. The one constructor: the extension of a root and of a
+    /// member, and the tests, build it here.
+    pub(crate) fn new(
+        service: Arc<WorkspaceService>,
         config: &querymt_agent_runtime::agent::agent_config::KernelContext,
-    ) -> Option<Arc<Self>> {
-        config.workspace_service().map(|service| {
-            Arc::new(Self {
-                service,
-                sessions: config.provider.clone(),
-                snapshots: config.snapshot_backend.clone(),
-            })
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            service,
+            sessions: config.provider.clone(),
+            snapshots: config.snapshot_backend.clone(),
         })
     }
 

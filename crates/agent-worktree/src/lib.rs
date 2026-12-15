@@ -26,8 +26,9 @@ use querymt_agent_runtime::agent::handle::utils::ext_json_response;
 use querymt_agent_runtime::agent::session_materializer::ReadOnlyReason;
 use querymt_agent_runtime::config::{MemberBuildSpec, RuntimeScope};
 use querymt_agent_runtime::extension::{
-    AgentRuntimeBuilder, CallCx, Extension, ExtensionError, ExtensionFactory, ExtensionId,
-    InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply, WeakAgentRuntime,
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
+    ExtensionId, InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
+    WeakAgentRuntime,
 };
 use querymt_agent_services::worktree::{
     FollowUp, HandoffHost, HandoffOptions, IsolatedSessionSpawner, Issuer, MergeOptions, OwnerHost,
@@ -455,11 +456,7 @@ impl IsolatedSessionSpawner for WorktreeSpawner<'_> {
         if self.connection.is_remote_session(session_id).await {
             return Ok(None);
         }
-        let service = self
-            .host
-            .handle()
-            .config
-            .workspace_service()
+        let service = WorktreeExtension::service_of(self.host.handle())
             .ok_or(WorktreeOpError::ServiceUnavailable)?;
         Ok(service.resolve_session_cwd(session_id, session.cwd).await?)
     }
@@ -618,11 +615,9 @@ impl WorktreeExtension {
         target: Option<&WorkspaceTarget>,
     ) -> Result<WorktreeOps, WorktreeOpError> {
         let service = match target {
-            Some(WorkspaceTarget::Session(session_id)) => op_host(runtime, session_id)
-                .await?
-                .handle()
-                .config
-                .workspace_service(),
+            Some(WorkspaceTarget::Session(session_id)) => {
+                Self::service_of(op_host(runtime, session_id).await?.handle())
+            }
             Some(WorkspaceTarget::Workspace(workspace_id)) => {
                 Self::workspace_service_for(runtime, workspace_id).await?
             }
@@ -647,14 +642,12 @@ impl WorktreeExtension {
             None => Vec::new(),
         };
         runtimes.sort_unstable_by(|a, b| a.profile_id().cmp(b.profile_id()));
-        runtime
-            .config
-            .workspace_service()
+        Self::service_of(runtime)
             .into_iter()
             .chain(
                 runtimes
                     .iter()
-                    .filter_map(|runtime| runtime.handle.config.workspace_service()),
+                    .filter_map(|runtime| Self::service_of(&runtime.handle)),
             )
             .collect()
     }
@@ -680,7 +673,7 @@ impl WorktreeExtension {
             .as_ref()
             .and_then(|record| record.ownership.owner_session_id.as_deref())
             && let Ok(host) = runtime.session_host(owner).await
-            && let Some(service) = host.handle().config.workspace_service()
+            && let Some(service) = Self::service_of(host.handle())
         {
             return Ok(Some(service));
         }
@@ -708,11 +701,7 @@ impl WorktreeExtension {
         let host = runtime
             .creation_host(request.source_session_id.as_deref())
             .await?;
-        let service = host
-            .handle()
-            .config
-            .workspace_service()
-            .ok_or(WorktreeOpError::ServiceUnavailable)?;
+        let service = Self::service_of(host.handle()).ok_or(WorktreeOpError::ServiceUnavailable)?;
         let spawner = WorktreeSpawner {
             connection: runtime,
             host,
@@ -1253,10 +1242,16 @@ macro_rules! served {
     };
 }
 
-/// Whether the runtime manages worktrees (it has a workspace service).
+/// Whether the runtime manages worktrees (its worktree extension holds a
+/// workspace service).
 fn with_workspace_service(h: &AgentRuntime) -> bool {
-    h.config.workspace_service().is_some()
+    WorktreeExtension::service_of(h).is_some()
 }
+
+/// The workspace service a runtime's worktree extension holds, kept in the
+/// runtime's state: the one value the tools, the placement provider and the
+/// readers of other runtimes look up.
+struct WorktreeState(Arc<WorkspaceService>);
 
 /// The runtime's workspace service, shared with the member.
 struct WorktreeMember {
@@ -1269,18 +1264,20 @@ impl MemberInstaller for WorktreeMember {
         member: &MemberBuildSpec,
         builder: &mut MemberBuilder,
     ) -> Result<(), InstallError> {
-        if member.scope == RuntimeScope::Inherit
-            && let Some(service) = self.service.clone()
-        {
-            builder.configure(|config| config.with_workspace_service(service));
-        }
-        // A member has the worktree extension of its own configuration (it
-        // handles `/worktree` as a prompt, lists the methods while it has the
+        // A member shares the service of the runtime that derives it when it
+        // inherits the runtime's scope.
+        let service = if member.scope == RuntimeScope::Inherit {
+            self.service.clone()
+        } else {
+            None
+        };
+        // A member has the worktree extension of its own (it handles
+        // `/worktree` as a prompt, lists the methods while it has the
         // service), and derives no members of its own.
         // The member is its own owner: its slot is filled once the member
         // is built (a member does not rely on `start`).
         let owner = Arc::new(OwnerHostSlot::new());
-        builder.extension(WorktreeExtension::member_factory(owner.clone()));
+        builder.extension(WorktreeExtension::member_factory(owner.clone(), service));
         builder.after_build(move |runtime| {
             let weak: std::sync::Weak<AgentRuntime> = Arc::downgrade(runtime);
             let host: std::sync::Weak<dyn OwnerHost> = weak;
@@ -1316,39 +1313,56 @@ pub struct WorktreeExtension {
 impl WorktreeExtension {
     const ID: ExtensionId = ExtensionId::new("worktree");
 
-    /// The extension of a runtime with this configuration.
-    #[must_use]
-    pub fn of(config: &querymt_agent_runtime::agent::agent_config::KernelContext) -> Self {
+    /// The extension of a runtime that holds `service` (or none). The
+    /// service is put in the runtime's state, where [`Self::service_of`]
+    /// finds it, and the placement provider is built from it: both exist if
+    /// and only if the runtime holds a service.
+    fn of(service: Option<Arc<WorkspaceService>>, env: &ExtensionEnv, root: bool) -> Self {
+        if let Some(service) = &service {
+            env.state.get_or_init(|| WorktreeState(Arc::clone(service)));
+        }
         Self {
-            managed: config.workspace_service().is_some(),
-            service: config.workspace_service(),
-            placement: placement::WorktreePlacement::of(config),
+            managed: service.is_some(),
+            placement: service
+                .clone()
+                .map(|service| placement::WorktreePlacement::new(service, &env.config)),
+            service: service.clone(),
             owner: Arc::new(OwnerHostSlot::new()),
-            binds_on_start: true,
-            member_installer: Some(Arc::new(WorktreeMember {
-                service: config.workspace_service(),
-            })),
+            binds_on_start: root,
+            member_installer: root
+                .then(|| Arc::new(WorktreeMember { service }) as Arc<dyn MemberInstaller>),
         }
     }
 
     /// The extension of a member runtime, which gives nothing to members;
     /// `owner` is filled when the member is built.
-    fn member_factory(owner: Arc<OwnerHostSlot>) -> ExtensionFactory {
+    fn member_factory(
+        owner: Arc<OwnerHostSlot>,
+        service: Option<Arc<WorkspaceService>>,
+    ) -> ExtensionFactory {
         Box::new(move |env| {
             Arc::new(Self {
-                managed: env.config.workspace_service().is_some(),
-                service: env.config.workspace_service(),
-                placement: placement::WorktreePlacement::of(&env.config),
                 owner,
-                binds_on_start: false,
-                member_installer: None,
+                ..Self::of(service, env, false)
             })
         })
     }
 
-    /// The factory the composition root lists.
-    pub fn factory() -> ExtensionFactory {
-        Box::new(|env| Arc::new(Self::of(&env.config)))
+    /// The factory the composition root lists: the extension of a runtime
+    /// that holds `service`, or of one that manages no worktrees.
+    pub fn factory(service: Option<Arc<WorkspaceService>>) -> ExtensionFactory {
+        Box::new(move |env| Arc::new(Self::of(service, env, true)))
+    }
+
+    /// The workspace service the worktree extension of `runtime` holds;
+    /// `None` when the runtime has no worktree extension or the extension
+    /// holds no service (the runtime then manages no worktrees).
+    #[must_use]
+    pub fn service_of(runtime: &AgentRuntime) -> Option<Arc<WorkspaceService>> {
+        runtime
+            .runtime_state()
+            .get::<WorktreeState>()
+            .map(|state| Arc::clone(&state.0))
     }
 }
 
@@ -1442,9 +1456,18 @@ impl Extension for WorktreeExtension {
             b.restricted_cold_resume(|| false);
         }
         // What the worktree tools read from their context: the service the
-        // configuration holds, and the slot of the session layer.
+        // extension holds, and the slot of the session layer. The initialize
+        // answer's `querymt.workspace` entry is contributed here too, only
+        // when the extension holds a service.
         if let Some(service) = &self.service {
             b.tool_state(service.clone());
+            let service = Arc::clone(service);
+            b.report(move |parts, _| {
+                parts.initialize_meta.insert(
+                    querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
+                    serde_json::json!({ "workspace": service.capability_meta() }),
+                );
+            });
         }
         b.tool_state(self.owner.clone());
         // Where a session lives: the runtime's service places its sessions.

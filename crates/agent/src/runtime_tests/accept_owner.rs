@@ -308,10 +308,13 @@ async fn accept_retires_the_worktree_in_a_root() {
     root.shutdown().await;
 }
 
-/// The service a tool looks up is the value of the configuration's field,
-/// for a root and for a member (task 7.10: one source), and the owner a tool
-/// reaches is the runtime itself, for a root once started and for a member
-/// once built.
+/// Tools look up the service the worktree extension registered, for a root
+/// and for a member, the placement provider is present for both, and the
+/// owner a tool reaches is the runtime itself, for a root once started and
+/// for a member once built. (Task 7.10 pinned the looked-up service against
+/// the configuration's field with `Arc::ptr_eq`; task 8.11 part 3 removed the
+/// field, and with it that half of the test, by the user's answer A on
+/// deviations.md DEV-169 (5).)
 #[tokio::test]
 async fn tools_look_up_the_configurations_service_and_their_own_runtime_as_owner() {
     use querymt_agent_runtime::extension::scripted_commands_tests::tool_state_for_tests;
@@ -324,14 +327,13 @@ async fn tools_look_up_the_configurations_service_and_their_own_runtime_as_owner
         .expect("the delegate is built");
     for runtime in [&root, &member] {
         let ports = runtime.extension_turn_ports();
-        let looked_up = tool_state_for_tests(&ports)
+        tool_state_for_tests(&ports)
             .get::<Arc<WorkspaceService>>()
             .expect("the worktree extension registered the service");
-        let field = runtime
-            .config
-            .workspace_service()
-            .expect("the configuration has the service");
-        assert!(Arc::ptr_eq(looked_up, &field));
+        assert!(
+            runtime.ports().session_placement().is_some(),
+            "the placement provider is present"
+        );
         let host = tool_state_for_tests(&ports)
             .get::<Arc<OwnerHostSlot>>()
             .expect("the worktree extension registered its owner slot")

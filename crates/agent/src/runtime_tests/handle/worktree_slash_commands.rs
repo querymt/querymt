@@ -117,10 +117,10 @@ async fn slash_worktree_fixture(
             .expect("sqlite storage exposes a workspace repository"),
         storage_root.path(),
     ));
-    let builder = builder.with_workspace_service(service.clone());
-    let handle = crate::local_handle_with_extensions(
+    let handle = crate::local_handle_with_workspace(
         Arc::new(builder.build()),
         vec![querymt_agent_skills::extension::factory(setup)],
+        Some(service.clone()),
     )
     .0;
     SlashWorktreeFixture {
@@ -732,7 +732,7 @@ async fn two_profile_fixture(storage_root: &std::path::Path) -> (HandleFixture, 
         .with_profile_storage("alpha", profile_dir.path(), storage)
         .await;
     assert!(
-        f.handle.config.workspace_service().is_none(),
+        querymt_agent_worktree::WorktreeExtension::service_of(&f.handle).is_none(),
         "the root runtime has no workspace service"
     );
     (f, profile_dir)
@@ -908,6 +908,67 @@ async fn profile_session_new_discloses_its_workspace() {
     );
 
     f.handle.shutdown().await;
+}
+
+/// `AgentSessions::load` and `load_with_snapshot` report the workspace the
+/// session's own runtime put in the load response: a profile-hosted isolated
+/// session, whose root has no workspace service, reports the workspace at
+/// creation (`session/new`) and again on a later load (deviations.md DEV-184
+/// (c), case 1: a fix of an inconsistency; before, the load asked the root).
+#[tokio::test]
+async fn a_load_reports_the_workspace_of_a_session_hosted_by_a_profile_runtime() {
+    let repo = committed_repo();
+    let storage_root = tempfile::tempdir().expect("storage root");
+    let (f, _profiles) = two_profile_fixture(storage_root.path()).await;
+
+    let created = f
+        .handle
+        .new_session(new_session_in(
+            repo.path(),
+            "isolated",
+            Some(serde_json::json!({ "execution": "worktree" })),
+        ))
+        .await
+        .expect("isolated session/new");
+    let session_id = created.session_id.to_string();
+    let created_workspace = created.meta.as_ref().expect("response meta")["querymt"]
+        [crate::worktree::SESSION_WORKSPACE_META_KEY]
+        .clone();
+    assert!(
+        created_workspace["workspaceId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()),
+        "{created_workspace}"
+    );
+    assert!(created_workspace["sessionCwd"].as_str().is_some());
+
+    let view_store = f
+        .handle
+        .config
+        .storage
+        .view_store()
+        .expect("sqlite storage has a view store");
+    let session_store = f.handle.config.provider.history_store();
+    let handle = Arc::new(f.handle);
+    let sessions = crate::api::AgentSessions::new(handle.clone(), view_store, session_store, None);
+
+    let loaded = sessions.load(&session_id).await.expect("load");
+    let workspace = loaded.workspace().expect("load reports the workspace");
+    assert_eq!(workspace["workspaceId"], created_workspace["workspaceId"]);
+    assert_eq!(workspace["sessionCwd"], created_workspace["sessionCwd"]);
+
+    let with_snapshot = sessions
+        .load_with_snapshot(&session_id)
+        .await
+        .expect("load_with_snapshot");
+    let workspace = with_snapshot
+        .session
+        .workspace()
+        .expect("load_with_snapshot reports the workspace");
+    assert_eq!(workspace["workspaceId"], created_workspace["workspaceId"]);
+    assert_eq!(workspace["sessionCwd"], created_workspace["sessionCwd"]);
+
+    handle.shutdown().await;
 }
 
 /// `initialize` advertises worktrees when only a profile enables them, and
@@ -1107,31 +1168,16 @@ async fn restricted_cold_resume_is_unsupported_while_worktrees_are_managed() {
 /// `workspace_service_unavailable` as a transient reply: a successful turn
 /// carrying the error, its output an ephemeral event on the session's stream,
 /// nothing journaled (no `WorktreeCommandCompleted`, not even for a durable
-/// subcommand), and a bare `/worktree` gets the same reply. The same holds
-/// for a runtime built with a workspace service (task 8.1, prompt seam
-/// requirement 4 as amended by deviations.md DEV-123; design D6).
+/// subcommand), and a bare `/worktree` gets the same reply (task 8.1, prompt
+/// seam requirement 4 as amended by deviations.md DEV-123; design D6). A
+/// runtime with the worktree extension and no service is pinned by
+/// `a_worktree_prompt_on_an_agent_without_the_workspace_service_replies_unavailable`.
 #[tokio::test]
 async fn a_worktree_prompt_with_no_handler_replies_unavailable() {
     let (builder, _setup, storage, _plugin_dir) =
         slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
     let handle = AgentRuntime::from_config(Arc::new(builder.build()));
-    assert!(handle.config.workspace_service().is_none());
-    assert_unhandled_worktree_replies(&handle, &storage).await;
-    handle.shutdown().await;
-
-    let (builder, _setup, storage, _plugin_dir) =
-        slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
-    let storage_root = tempfile::TempDir::new().expect("storage root");
-    let service = Arc::new(crate::worktree::WorkspaceService::new(
-        Arc::new(crate::worktree::GixRepoOps::new()),
-        storage
-            .workspace_repository()
-            .expect("sqlite storage exposes a workspace repository"),
-        storage_root.path(),
-    ));
-    let handle =
-        AgentRuntime::from_config(Arc::new(builder.with_workspace_service(service).build()));
-    assert!(handle.config.workspace_service().is_some());
+    assert!(querymt_agent_worktree::WorktreeExtension::service_of(&handle).is_none());
     assert_unhandled_worktree_replies(&handle, &storage).await;
     handle.shutdown().await;
 }
@@ -1210,25 +1256,15 @@ async fn assert_unhandled_worktree_replies(
     );
 }
 
-/// A runtime built with a workspace service and without the worktree
-/// extension has no cold-resume predicate of the extension, so it allows
-/// restricted cold resume (it refused it before task 8.1); the kernel's own
-/// conditions are unchanged (deviations.md DEV-123, CHANGELOG).
+/// A runtime built without the worktree extension has no cold-resume
+/// predicate of the extension, so it allows restricted cold resume; the
+/// kernel's own conditions are unchanged (deviations.md DEV-123 and DEV-184
+/// (a), CHANGELOG).
 #[tokio::test]
-async fn restricted_cold_resume_is_allowed_with_a_workspace_service_and_no_worktree_extension() {
-    let (builder, _setup, storage, _plugin_dir) =
+async fn restricted_cold_resume_is_allowed_without_a_worktree_extension() {
+    let (builder, _setup, _storage, _plugin_dir) =
         slash_builder(crate::slash_commands::SlashCommandRegistry::new(), None).await;
-    let storage_root = tempfile::TempDir::new().expect("storage root");
-    let service = Arc::new(crate::worktree::WorkspaceService::new(
-        Arc::new(crate::worktree::GixRepoOps::new()),
-        storage
-            .workspace_repository()
-            .expect("sqlite storage exposes a workspace repository"),
-        storage_root.path(),
-    ));
-    let handle =
-        AgentRuntime::from_config(Arc::new(builder.with_workspace_service(service).build()));
-    assert!(handle.config.workspace_service().is_some());
+    let handle = AgentRuntime::from_config(Arc::new(builder.build()));
     assert!(!handle.config.has_owner_rules());
     assert!(
         handle

@@ -1040,9 +1040,6 @@ impl AgentBuilder {
                 None => None,
             },
         };
-        if let Some(service) = workspace_service.clone() {
-            builder = builder.with_workspace_service(service);
-        }
 
         // Repository knowledge: a lazy registry only when the host enabled it.
         // Nothing is resolved, created or read until a session uses it.
@@ -1210,7 +1207,8 @@ impl AgentBuilder {
         // Members, the delegate tool, middleware and the delegation service are
         // all assembled by the runtime's one root builder.
         let members = std::mem::take(&mut self.delegates);
-        let (mut extensions, schedules) = crate::extensions();
+        let (mut extensions, schedules) =
+            crate::extensions_with_workspace(workspace_service.clone());
         // The built-in middleware, built once: the root's assembly reads the
         // table through `RootParts`, the members' installer holds the same
         // value.
@@ -1507,7 +1505,7 @@ impl Agent {
     /// Managed-worktree operations, or `None` when this agent has no
     /// workspace service (see [`AgentBuilder::workspace`]).
     pub fn worktrees(&self) -> Option<AgentWorktrees> {
-        let service = self.inner.config.workspace_service()?;
+        let service = querymt_agent_worktree::WorktreeExtension::service_of(&self.inner)?;
         Some(AgentWorktrees::new(
             crate::worktree::WorktreeOps::new(service),
             self.inner.clone(),

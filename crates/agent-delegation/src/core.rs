@@ -3289,25 +3289,22 @@ fn hold_delegate_checkout(
     let binding = child_workspace?;
     let member = target.as_local()?;
     // The lease lives under the storage root of the service the delegate's
-    // own actor and the worktree operations use: the member's.
-    let lease = member
-        .config
-        .workspace_service()
-        .or_else(|| orchestrator_service.cloned())
-        .and_then(|service| {
-            querymt_agent_runtime::worktree::gate::CheckoutActivityLease::acquire(
-                service.storage_root(),
-                &binding.record.checkout_path,
-                false,
-            )
-            .inspect_err(|err| {
-                warn!(
-                    "delegation: could not take the shared activity lease of {}: {err}",
-                    binding.record.checkout_path.display()
-                );
-            })
-            .ok()
-        });
+    // own actor and the worktree operations use: a member shares its
+    // runtime's service, which is the orchestrator's.
+    let lease = orchestrator_service.cloned().and_then(|service| {
+        querymt_agent_runtime::worktree::gate::CheckoutActivityLease::acquire(
+            service.storage_root(),
+            &binding.record.checkout_path,
+            false,
+        )
+        .inspect_err(|err| {
+            warn!(
+                "delegation: could not take the shared activity lease of {}: {err}",
+                binding.record.checkout_path.display()
+            );
+        })
+        .ok()
+    });
     Some(member.hold_session(child_session_id, lease))
 }
 

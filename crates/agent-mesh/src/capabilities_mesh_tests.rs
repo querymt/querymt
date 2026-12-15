@@ -21,7 +21,12 @@ use crate::handle::remote_mesh::RemoteMeshExt as _;
 
 /// A case whose handle is composed with the mesh's extensions.
 async fn mesh_case(state: State) -> Case {
-    Case::new_with(state, crate::extension::handle_with_mesh).await
+    // A mesh-only composition: it has no worktree extension, so it has no use
+    // for the workspace service of the state.
+    Case::new_with(state, |config, _| {
+        crate::extension::handle_with_mesh(config)
+    })
+    .await
 }
 
 /// Joins a LAN mesh with an access store, as the fixture of

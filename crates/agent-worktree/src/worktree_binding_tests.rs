@@ -273,9 +273,6 @@ async fn worktree_fixture_inner(
     let mut builder =
         AgentConfigBuilder::from_provider(storage.clone(), provider, storage.event_journal())
             .with_tool_policy(ToolPolicy::ProviderOnly);
-    if configure_service {
-        builder = builder.with_workspace_service(service.clone());
-    }
     let snapshot_base = tempfile::TempDir::new().unwrap();
     if with_snapshots {
         builder = builder.with_snapshot_backend(Arc::new(
@@ -284,8 +281,12 @@ async fn worktree_fixture_inner(
         ));
     }
     let config = Arc::new(builder.build());
-    let runtime =
-        AgentRuntime::from_config_with(config.clone(), vec![WorktreeExtension::factory()]);
+    let runtime = AgentRuntime::from_config_with(
+        config.clone(),
+        vec![WorktreeExtension::factory(
+            configure_service.then(|| service.clone()),
+        )],
+    );
     let materializer = SessionMaterializer::new(config.clone());
     WorktreeFixture {
         materializer,

@@ -442,7 +442,7 @@ async fn worktree_fixture_composed(
     } else {
         storage.clone()
     };
-    let mut builder = AgentConfigBuilder::new(
+    let builder = AgentConfigBuilder::new(
         Arc::new(plugin_registry),
         builder_storage,
         LLMParams::new().provider("mock").model("mock-model"),
@@ -468,12 +468,13 @@ async fn worktree_fixture_composed(
         )
         .with_default_baseline(default_baseline),
     );
-    if configure_service {
-        builder = builder.with_workspace_service(service.clone());
-    }
     let mut config = builder.build();
     tweak(&mut config);
-    let (handle, _schedules) = crate::local_handle_with_extensions(Arc::new(config), first);
+    let (handle, _schedules) = crate::local_handle_with_workspace(
+        Arc::new(config),
+        first,
+        configure_service.then(|| service.clone()),
+    );
     WorktreeExtFixture {
         handle,
         service,

@@ -43,12 +43,23 @@ impl AgentRuntime {
             );
 
         // Additive `_meta`: delegation targets, and workspace support when (and
-        // only when) this runtime or a profile enables managed worktrees.
+        // only when) this runtime or a profile enables managed worktrees. The
+        // worktree extension contributes the runtime's own `querymt.workspace`
+        // entry; `querymt` is the last key, after the extensions' entries.
         let mut meta = self.extension_report().initialize_meta;
-        if let Some(workspace) = self.workspace_capability().await {
+        let mut namespace =
+            match meta.shift_remove(querymt_agent_core::meta::QUERYMT_META_NAMESPACE) {
+                Some(serde_json::Value::Object(namespace)) => namespace,
+                _ => serde_json::Map::new(),
+            };
+        let contributed = namespace.shift_remove("workspace");
+        if let Some(workspace) = self.workspace_capability(contributed).await {
+            namespace.insert("workspace".to_string(), workspace);
+        }
+        if !namespace.is_empty() {
             meta.insert(
                 querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
-                serde_json::json!({ "workspace": workspace }),
+                serde_json::Value::Object(namespace),
             );
         }
         if !meta.is_empty() {
@@ -67,29 +78,30 @@ impl AgentRuntime {
     /// `_meta.querymt.workspace` for `initialize`: present when this runtime
     /// or any profile enables managed worktrees. With profiles, `profiles`
     /// lists the ones that do, so a client can offer worktrees per profile;
-    /// the default baseline is this runtime's, else the active profile's,
-    /// else the first enabling profile's.
-    async fn workspace_capability(&self) -> Option<serde_json::Value> {
+    /// the default baseline is the contributed entry's (this runtime's, from
+    /// the worktree extension), else the active profile's, else the first
+    /// enabling profile's. The contributed entry is used as it is.
+    async fn workspace_capability(
+        &self,
+        contributed: Option<serde_json::Value>,
+    ) -> Option<serde_json::Value> {
         let Some(profiles) = self.profile_host() else {
-            return self
-                .config
-                .workspace_service()
-                .map(|service| service.capability_meta());
+            return contributed;
         };
         let enabled = profiles.workspace_profiles().await;
-        let default_baseline = match self.config.workspace_service() {
-            Some(service) => service.default_baseline(),
+        let mut meta = match contributed {
+            Some(meta) => meta,
             None => {
                 let active = profiles.active_profile_id().await;
-                enabled
+                let default_baseline = enabled
                     .iter()
                     .find(|(id, _)| *id == active)
                     .or(enabled.first())?
                     .1
-                    .baseline
+                    .baseline;
+                crate::worktree::WorkspaceService::capability_meta_for(default_baseline)
             }
         };
-        let mut meta = crate::worktree::WorkspaceService::capability_meta_for(default_baseline);
         meta["profiles"] = enabled.into_iter().map(|(id, _)| id).collect();
         Some(meta)
     }

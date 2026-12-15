@@ -25,8 +25,12 @@ pub struct ReportParts {
     /// The elicitation recovery description, when recovery is enabled.
     pub elicitation_recovery: Option<ElicitationRecoveryCapability>,
     /// What the extensions add to the `_meta` of the ACP `initialize`
-    /// response, in contribution order (the delegation targets). The
-    /// kernel adds its own workspace entry after them.
+    /// response, in contribution order (the delegation targets, and the
+    /// worktree extension's `querymt.workspace` entry when it holds a
+    /// workspace service). The kernel takes the `querymt` entry out, adds
+    /// `profiles` to its workspace entry when it has a profile host (or builds
+    /// the entry from a profile's baseline when none was contributed), and
+    /// inserts it last.
     pub initialize_meta: serde_json::Map<String, serde_json::Value>,
 }
 

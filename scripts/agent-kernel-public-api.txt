@@ -51,7 +51,6 @@ agent/agent_config.rs: field struct KernelContext::tool_config
 agent/agent_config.rs: field struct KernelContext::tool_registry
 agent/agent_config.rs: field struct KernelContext::turn_ports
 agent/agent_config.rs: field struct KernelContext::workspace_manager_actor
-agent/agent_config.rs: field struct KernelContext::workspace_service
 agent/agent_config.rs: field struct OfferedTool::source
 agent/agent_config.rs: field struct OfferedTool::tool
 agent/agent_config.rs: field struct SessionBridgeRoute::bridge
@@ -87,7 +86,6 @@ agent/agent_config.rs: fn impl KernelContext::tool_registry_arc
 agent/agent_config.rs: fn impl KernelContext::with_middleware
 agent/agent_config.rs: fn impl KernelContext::with_step_limit
 agent/agent_config.rs: fn impl KernelContext::workspace_manager_actor
-agent/agent_config.rs: fn impl KernelContext::workspace_service
 agent/agent_config.rs: struct KernelContext
 agent/agent_config.rs: struct OfferedTool
 agent/agent_config.rs: struct SessionBridgeRoute
@@ -144,9 +142,6 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_output_config
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_policy
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_registry
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_workspace_service
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::workspace_present
-agent/agent_config_builder.rs: fn impl AgentConfigBuilder::workspace_service
 agent/agent_config_builder.rs: struct AgentConfigBuilder
 agent/builtin_tools/mod.rs: fn all_builtin_tools
 agent/builtin_tools/mod.rs: fn builtin_tool_names
@@ -1766,7 +1761,6 @@ extension/session_tools.rs: fn impl  SessionToolsCx<'a>::emit
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::emitter
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::ext
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::ext_or_insert_with
-extension/session_tools.rs: fn impl  SessionToolsCx<'a>::has_workspace_service
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::is_live
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::mcp_tools
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::record_collect_span

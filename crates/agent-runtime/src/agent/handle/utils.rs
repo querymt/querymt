@@ -15,6 +15,16 @@ pub fn format_prefixed_error_chain(prefix: &str, err: &anyhow::Error) -> String 
     format!("{prefix}: {}", format_error_chain(err))
 }
 
+/// The text of an ACP error: its `data.message`, else its `Display`.
+pub(crate) fn error_message_of(error: &agent_client_protocol::Error) -> String {
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("message"))
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(|| error.to_string(), str::to_owned)
+}
+
 /// Helper to build an `ExtResponse` from a serializable value.
 pub fn ext_json_response<T: serde::Serialize>(
     value: &T,

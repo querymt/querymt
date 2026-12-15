@@ -104,6 +104,9 @@ pub(crate) struct ServiceParams {
     pub(crate) profile_id: Option<String>,
     pub(crate) plugin_registry: Arc<PluginRegistry>,
     pub(crate) session_store: Arc<dyn SessionStore>,
+    /// The workspace service of the runtime (the same value its members
+    /// share), for the lease root and the isolation of a delegate.
+    pub(crate) workspace_service: Option<Arc<querymt_agent_runtime::worktree::WorkspaceService>>,
 }
 
 /// Starts and stops the delegation service of a root runtime.
@@ -166,7 +169,7 @@ impl Extension for DelegationExtension {
         .with_summarizer(summarizer)
         .with_budget_pricing(config.budget_pricing())
         .with_budget_cap(config.budget_cap_usd());
-        if let Some(service) = config.workspace_service() {
+        if let Some(service) = params.workspace_service.clone() {
             orchestrator = orchestrator.with_workspace_service(service);
         }
         if let Some(table) = &params.routing_table {

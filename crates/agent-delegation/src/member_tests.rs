@@ -449,3 +449,38 @@ mod repository_knowledge {
         assert_eq!(delivery.effective_max_bytes(), 16 * 1024);
     }
 }
+
+/// `supports_local_workspaces` is asked of the target member's handle, and it
+/// answers "a `SessionPlacement` provider is installed" (task 8.11 part 3):
+/// a member built through the worktree member factory has the provider; a
+/// member built without it reports false even when its root has one.
+#[tokio::test]
+async fn a_member_without_the_worktree_member_factory_reports_false_while_its_root_has_a_provider()
+{
+    use crate::test_utils::{DelegateBehavior, TestHarness, build_delegate_handle};
+
+    let h = TestHarness::new_with_workspace_members(vec![(
+        "agent".into(),
+        DelegateBehavior::AlwaysOk,
+        None,
+    )])
+    .await;
+    assert!(
+        h.delegator.ports().session_placement().is_some(),
+        "the root has a provider"
+    );
+    let roster = crate::members::roster_of(&h.delegator).expect("roster");
+    let with = roster.snapshot().get("agent").expect("member").clone();
+    let with = with
+        .agent()
+        .expect("built")
+        .as_local()
+        .expect("local")
+        .clone();
+    assert!(with.ports().session_placement().is_some());
+    assert!(with.supports_local_workspaces());
+
+    let bare = build_delegate_handle(DelegateBehavior::AlwaysOk, h.storage.clone(), None).await;
+    assert!(bare.ports().session_placement().is_none());
+    assert!(!bare.supports_local_workspaces());
+}
