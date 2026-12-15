@@ -464,6 +464,10 @@ impl SessionPane {
                     && !input.text.is_empty())
                 .then(|| {
                     let selector = format!("waiting-copy-{id}");
+                    let (button, hand) = (
+                        format!("waiting-copy-button-{id}"),
+                        format!("waiting-copy-hand-{id}"),
+                    );
                     div()
                         .flex_none()
                         .size(px(24.))
@@ -471,11 +475,29 @@ impl SessionPane {
                         .items_center()
                         .justify_center()
                         .debug_selector(move || selector)
-                        .child(kit::copy_button(
-                            kit::keyed("waiting-copy", id.clone()),
-                            input.text.clone(),
-                            "Copy message",
-                        ))
+                        .child(
+                            // The copy button (its icon and padding, copied or
+                            // not) shows the pointer like Remove: its ghost
+                            // button sets the arrow, and a later request on
+                            // the same area wins, so a pointer layer over
+                            // exactly the button (no listeners: clicks and the
+                            // tooltip still reach it).
+                            div()
+                                .relative()
+                                .debug_selector(move || button)
+                                .child(kit::copy_button(
+                                    kit::keyed("waiting-copy", id.clone()),
+                                    input.text.clone(),
+                                    "Copy message",
+                                ))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .cursor_pointer()
+                                        .debug_selector(move || hand),
+                                ),
+                        )
                 });
                 h_flex()
                     .min_h(px(32.))

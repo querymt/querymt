@@ -403,11 +403,42 @@ fn waiting_messages_offer_copy(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(vcx.debug_bounds(id).is_some(), shown, "{id}: {why}");
     }
 
-    let copy = vcx.debug_bounds("waiting-copy-q").unwrap();
+    // The pointer layer covers exactly the copy button (icon and padding),
+    // not the rest of the 24px slot or the row.
+    let pointer_over_button =
+        |vcx: &mut gpui_kit::VisualTestContext, [slot, button, hand]: [&'static str; 3]| {
+            let (slot, button, hand) = (
+                vcx.debug_bounds(slot).unwrap(),
+                vcx.debug_bounds(button).unwrap(),
+                vcx.debug_bounds(hand).unwrap(),
+            );
+            assert_eq!(hand, button, "the pointer covers the button");
+            assert!(button.size.width > gpui_kit::px(0.));
+            assert!(button.size.width <= slot.size.width);
+            hand
+        };
+    let q = [
+        "waiting-copy-q",
+        "waiting-copy-button-q",
+        "waiting-copy-hand-q",
+    ];
+    pointer_over_button(
+        &mut vcx,
+        [
+            "waiting-copy-s",
+            "waiting-copy-button-s",
+            "waiting-copy-hand-s",
+        ],
+    );
+    let copy = pointer_over_button(&mut vcx, q);
+    // Clicking through the pointer layer still copies.
     vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
     vcx.run_until_parked();
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some(long));
+    // Copied (the check shows): the layer still covers the button.
+    vcx.update(|window, cx| window.render_frame(cx));
+    pointer_over_button(&mut vcx, q);
 }
 
 /// An agent that withdraws steering (`features.steering_discard`) gets a
