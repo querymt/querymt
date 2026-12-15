@@ -363,6 +363,7 @@ impl TestHarness {
     /// A harness whose parent session runs in a real git repository and whose
     /// delegates and orchestrator share a managed-workspace service, so
     /// isolated delegation allocates real worktrees.
+    #[cfg(test)]
     pub async fn new_with_workspace(behavior: DelegateBehavior) -> Self {
         let members = ["agent", "agent1", "agent2"]
             .map(|id| (id.to_string(), behavior.clone(), None))
@@ -373,12 +374,14 @@ impl TestHarness {
     /// [`Self::new_with_workspace`] with explicit members: each has its own
     /// behaviour and optionally an MCP attachment source (to inject a start
     /// failure).
+    #[cfg(test)]
     pub async fn new_with_workspace_members(members: Vec<HarnessMember>) -> Self {
         Self::build(vec![], members, None, true, None).await
     }
 
     /// [`Self::new_with_workspace_members`] whose root runs `stages` (the
     /// orchestrator's delegation stages).
+    #[cfg(test)]
     pub async fn new_with_workspace_members_and_stages(
         members: Vec<HarnessMember>,
         stages: querymt_agent_runtime::extension::scripted_stage_tests::Stages,
@@ -513,6 +516,13 @@ impl TestHarness {
             None
         };
         let workspace_service = workspace.as_ref().map(|fixture| fixture.service.clone());
+        // A harness with a workspace runs the real worktree extension, which
+        // only the package's own tests can name (a dev-dependency).
+        #[cfg(not(test))]
+        assert!(
+            workspace_service.is_none(),
+            "a workspace harness exists in the package's own tests only"
+        );
 
         // Create the parent session via SessionProvider so LLM config is set up.
         let context = provider_context
@@ -615,6 +625,12 @@ impl TestHarness {
             roster.clone(),
             overrides.clone(),
         ));
+        // The placement provider is the real one, the factory the composition
+        // root lists (task 8.11, deviations.md DEV-179).
+        #[cfg(test)]
+        if workspace_service.is_some() {
+            extensions.push(querymt_agent_worktree::WorktreeExtension::factory());
+        }
         let delegator = Arc::new(
             querymt_agent_runtime::agent::AgentRuntime::from_config_with(
                 config.clone(),
@@ -871,6 +887,13 @@ pub async fn build_delegate_handle_in(
         Arc<dyn querymt_agent_runtime::agent::session_mcp::SessionMcpAttachmentSource>,
     >,
 ) -> Arc<querymt_agent_runtime::agent::AgentRuntime> {
+    #[cfg(not(test))]
+    assert!(
+        workspace_service.is_none(),
+        "a delegate with a workspace exists in the package's own tests only"
+    );
+    #[cfg(test)]
+    let has_workspace_service = workspace_service.is_some();
     let delegate_provider = Arc::new(Mutex::new(MockLlmProvider::new()));
     {
         let mut mock = delegate_provider.lock().await;
@@ -1126,13 +1149,18 @@ pub async fn build_delegate_handle_in(
     // Leak the TempDir so its contents survive the test
     std::mem::forget(delegate_temp_dir);
 
+    #[cfg_attr(not(test), allow(unused_mut))]
+    let mut extensions = session_start_stages
+        .map(|stages| stages.factories())
+        .unwrap_or_default();
+    // The member has the real worktree extension, as the root's `member`
+    // route gives it, if and only if it holds a service.
+    #[cfg(test)]
+    if has_workspace_service {
+        extensions.push(querymt_agent_worktree::WorktreeExtension::factory());
+    }
     Arc::new(
-        querymt_agent_runtime::agent::AgentRuntime::from_config_with(
-            delegate_config,
-            session_start_stages
-                .map(|stages| stages.factories())
-                .unwrap_or_default(),
-        ),
+        querymt_agent_runtime::agent::AgentRuntime::from_config_with(delegate_config, extensions),
     )
 }
 

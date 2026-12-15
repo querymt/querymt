@@ -149,6 +149,7 @@ impl Ports {
             prompt_expansion: self.prompt_expansion.clone(),
             command_catalogs: self.command_catalogs.clone(),
             model_selection: self.model_selection.clone(),
+            session_placement: self.session_placement.clone(),
             tool_state: Arc::default(),
         }
     }

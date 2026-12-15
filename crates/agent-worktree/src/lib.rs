@@ -11,6 +11,10 @@
 //! creation (`_meta.querymt.sessionWorkspace`), so the new session receives
 //! its own workspace and the current session is never moved.
 
+mod placement;
+#[cfg(test)]
+mod worktree_binding_tests;
+
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::meta::with_event_tip;
 use querymt_agent_core::protocol::{
@@ -1297,6 +1301,9 @@ pub struct WorktreeExtension {
     /// The runtime's workspace service, as its configuration holds it: the
     /// one value the tools look up (design D5, task 7.10).
     service: Option<Arc<WorkspaceService>>,
+    /// The placement provider: present if and only if the runtime holds a
+    /// service (design D6, task 8.11).
+    placement: Option<Arc<placement::WorktreePlacement>>,
     /// The session layer a tool reaches, filled with the runtime itself: by
     /// `start` for a root, after the build for a member.
     owner: Arc<OwnerHostSlot>,
@@ -1315,6 +1322,7 @@ impl WorktreeExtension {
         Self {
             managed: config.workspace_service().is_some(),
             service: config.workspace_service(),
+            placement: placement::WorktreePlacement::of(config),
             owner: Arc::new(OwnerHostSlot::new()),
             binds_on_start: true,
             member_installer: Some(Arc::new(WorktreeMember {
@@ -1330,6 +1338,7 @@ impl WorktreeExtension {
             Arc::new(Self {
                 managed: env.config.workspace_service().is_some(),
                 service: env.config.workspace_service(),
+                placement: placement::WorktreePlacement::of(&env.config),
                 owner,
                 binds_on_start: false,
                 member_installer: None,
@@ -1438,6 +1447,12 @@ impl Extension for WorktreeExtension {
             b.tool_state(service.clone());
         }
         b.tool_state(self.owner.clone());
+        // Where a session lives: the runtime's service places its sessions.
+        // Root and member alike register the provider if and only if they
+        // hold a service.
+        if let Some(placement) = &self.placement {
+            b.ports().session_placement(placement.clone())?;
+        }
         // `/worktree` as a prompt, managed or not: without a workspace
         // service the handler answers with the unavailable reply itself.
         b.ports().builtin_command(

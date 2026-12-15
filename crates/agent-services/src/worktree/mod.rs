@@ -97,7 +97,7 @@ pub use repo_ops::{
     FaultInjectingRepoOps, GixRepoOps, RegisteredWorktree, RemoveCheckout, RepositoryOps,
     validate_ref_name,
 };
-pub use service::{WorkspaceBinding, WorkspaceService};
+pub use service::{PlacedWorkspace, WorkspaceBinding, WorkspaceService};
 pub use session_options::{
     SESSION_WORKSPACE_META_KEY, SessionCreationOptions, apply_default_baseline,
     fork_creation_options_from_meta, session_creation_options_from_meta,

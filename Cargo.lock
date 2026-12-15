@@ -15013,6 +15013,7 @@ dependencies = [
  "querymt-agent-runtime",
  "querymt-agent-services",
  "querymt-agent-sqlite",
+ "querymt-agent-worktree",
  "querymt-remote",
  "querymt-workspace-hack",
  "rmcp",
@@ -15557,13 +15558,18 @@ name = "querymt-agent-worktree"
 version = "0.6.0"
 dependencies = [
  "async-trait",
+ "querymt",
  "querymt-agent-core",
+ "querymt-agent-index",
  "querymt-agent-runtime",
  "querymt-agent-services",
  "querymt-workspace-hack",
  "serde",
  "serde_json",
  "strum 0.28.0",
+ "tempfile",
+ "time",
+ "tokio",
  "tracing",
  "uuid 1.29.3",
 ]

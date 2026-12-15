@@ -1,6 +1,6 @@
 //! The kernel's handoff announcement as delegation uses it
 //! (`AgentRuntime::announce_ownership_transfer`, deviations.md DEV-83).
-//! Kept out of the `test-support` module `handoff_tests`, whose size is
+//! Kept out of the `cfg(test)` module `handoff_tests`, whose size is
 //! pinned by `scripts/count-test-support.py`; it uses that module's helpers.
 
 use super::handoff_tests::{coder_done, delegate, owner, workspace_of};

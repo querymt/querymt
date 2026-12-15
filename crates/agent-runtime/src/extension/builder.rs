@@ -260,7 +260,28 @@ mod tests {
         async fn place_new(&self, _: NewSession<'_>) -> Result<Option<Placement>, Error> {
             Ok(None)
         }
-        async fn place_loaded(&self, _: LoadedSession<'_>) -> Result<Option<Placement>, Error> {
+        async fn place_loaded(
+            &self,
+            _: LoadedSession<'_>,
+            _: Option<&Placement>,
+        ) -> Result<Option<Placement>, Error> {
+            Ok(None)
+        }
+        async fn bind_new(&self, _: &Placement, _: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn in_managed_checkout(
+            &self,
+            _: &str,
+            _: Option<&std::path::Path>,
+        ) -> Result<bool, Error> {
+            Ok(false)
+        }
+        async fn resolve_bound(
+            &self,
+            _: &str,
+            _: Option<&std::path::Path>,
+        ) -> Result<Option<Placement>, Error> {
             Ok(None)
         }
         async fn plan_fork(&self, _: ForkSource<'_>) -> Result<Option<ForkPlan>, Error> {
@@ -269,7 +290,9 @@ mod tests {
         async fn commit_fork(&self, _: ForkPlan, _: &str) -> Result<Placement, Error> {
             Ok(Placement::local())
         }
-        async fn release(&self, _: &Placement, _: &Error) {}
+        async fn release(&self, _: &Placement, _: &str, _: &Error) -> Result<(), Error> {
+            Ok(())
+        }
     }
 
     struct Source(&'static str);

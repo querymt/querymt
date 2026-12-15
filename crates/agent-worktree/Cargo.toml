@@ -19,6 +19,7 @@ querymt-agent-services = { path = "../agent-services" }
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio = { version = "1.0", features = ["full"] }
 tracing = "0.1"
 strum.workspace = true
 uuid.workspace = true
@@ -27,3 +28,7 @@ querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+querymt-agent-index = { path = "../agent-index" }
+tempfile = "3.0"
+time.workspace = true

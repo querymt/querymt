@@ -3168,6 +3168,68 @@ mod workspace_api {
         );
     }
 
+    /// Pins today's answers of `AgentSessions::load` and `load_with_snapshot`
+    /// (deviations.md DEV-180 answer 5, taken before the load route changes,
+    /// DEV-181): the handed-off previous owner answers `Ok` with no
+    /// disclosed workspace, because the session is still live and the kernel's
+    /// read-only exclusion leaves the disclosure out; the archived session
+    /// answers an error from the second registry lookup of `AgentSessions`,
+    /// which does not exclude read-only sessions.
+    #[tokio::test]
+    async fn load_answers_for_a_handed_off_and_an_archived_session() {
+        let f = fixture(Some(WorkspaceSettings::enabled())).await;
+        let worktrees = f.agent.worktrees().expect("service enabled");
+        let sessions = f.agent.sessions();
+
+        let handed_off = f
+            .agent
+            .chat_session_with(SessionOptions::worktree())
+            .await
+            .unwrap();
+        let handoff = worktrees
+            .handoff(
+                WorkspaceTarget::Session(handed_off.id().to_string()),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(handoff.previous_session_id, handed_off.id());
+        let loaded = sessions.load(handed_off.id()).await.expect("answers Ok");
+        assert!(loaded.workspace().is_none(), "no disclosed workspace");
+        let loaded = sessions
+            .load_with_snapshot(handed_off.id())
+            .await
+            .expect("answers Ok");
+        assert!(
+            loaded.session.workspace().is_none(),
+            "no disclosed workspace"
+        );
+
+        let archived = f
+            .agent
+            .chat_session_with(SessionOptions::worktree())
+            .await
+            .unwrap();
+        worktrees
+            .archive(WorkspaceTarget::Session(archived.id().to_string()))
+            .await
+            .unwrap();
+        let load = sessions.load(archived.id()).await.err().expect("archived");
+        let snapshot = sessions
+            .load_with_snapshot(archived.id())
+            .await
+            .err()
+            .expect("archived");
+        for answer in [load.to_string(), snapshot.to_string()] {
+            assert!(
+                answer.starts_with(
+                    "failed to resolve workspace binding: invalid workspace operation: workspace "
+                ) && answer.ends_with("is archived and cannot be attached"),
+                "{answer}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn contradictory_session_options_are_rejected_before_creation() {
         let f = fixture(Some(WorkspaceSettings::enabled())).await;

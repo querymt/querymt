@@ -1025,3 +1025,32 @@ mod routed_tests {
         ));
     }
 }
+
+/// [`undo_impl`] for the tests of `querymt-agent-worktree` (the isolated-fork undo test
+/// that restarts a materializer and has no actor). Forwarding only: same arguments, same
+/// return type; its one user is `parent_undo_excludes_isolated_fork_and_fork_undo_redo_works_after_restart`.
+#[cfg(any(test, feature = "test-support"))]
+// Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
+#[allow(clippy::items_after_test_module)]
+pub async fn undo_impl_for_tests(
+    backend: &dyn querymt_agent_services::snapshot::SnapshotBackend,
+    provider: &crate::session::provider::SessionProvider,
+    session_id: &str,
+    message_id: &str,
+    worktree: &std::path::Path,
+) -> Result<UndoResult, UndoError> {
+    undo_impl(backend, provider, session_id, message_id, worktree).await
+}
+
+/// [`redo_impl`] for the same test as [`undo_impl_for_tests`]. Forwarding only.
+#[cfg(any(test, feature = "test-support"))]
+// Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
+#[allow(clippy::items_after_test_module)]
+pub async fn redo_impl_for_tests(
+    backend: &dyn querymt_agent_services::snapshot::SnapshotBackend,
+    provider: &crate::session::provider::SessionProvider,
+    session_id: &str,
+    worktree: &std::path::Path,
+) -> Result<RedoResult, UndoError> {
+    redo_impl(backend, provider, session_id, worktree).await
+}

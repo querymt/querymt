@@ -743,7 +743,7 @@ pub struct SessionRuntime {
     pub mutation_gate: Arc<OnceCell<Arc<crate::worktree::gate::CheckoutMutationGate>>>,
     /// Managed checkout context is independent of cooperative locking.
     pub managed_checkout: OnceCell<bool>,
-    pub(crate) workspace_activity: OnceCell<crate::worktree::gate::CheckoutActivityLease>,
+    pub(crate) workspace_activity: OnceCell<Arc<crate::worktree::gate::CheckoutActivityLease>>,
     /// Rebuildable accounting projection, hydrated from the journal on first
     /// use and released with the runtime.
     accounting: OnceCell<Arc<querymt_agent_services::accounting::SessionAccounting>>,

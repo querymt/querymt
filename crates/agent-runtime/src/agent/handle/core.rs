@@ -895,16 +895,8 @@ impl AgentRuntime {
             namespace.insert("profile_source".into(), "querymt_profile_manager".into());
         }
         // Disclose the resolved binding for isolated sessions only.
-        if let Some(service) = runtime.config.workspace_service()
-            && let Some(workspace) = service
-                .resolve_existing_session(&session_id, None)
-                .await
-                .map_err(|err| Error::internal_error().data(err.to_string()))?
-        {
-            namespace.insert(
-                crate::worktree::SESSION_WORKSPACE_META_KEY.to_string(),
-                serde_json::json!(workspace.disclosure()),
-            );
+        if let Some(workspace) = &prepared.workspace_meta {
+            namespace.extend((**workspace).clone());
         }
         let meta = (!namespace.is_empty()).then(|| {
             serde_json::Map::from_iter([(

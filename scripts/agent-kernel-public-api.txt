@@ -1737,17 +1737,24 @@ extension/session_placement.rs: field struct Placement::execution
 extension/session_placement.rs: field struct Placement::gate
 extension/session_placement.rs: field struct Placement::lease
 extension/session_placement.rs: field struct Placement::meta
+extension/session_placement.rs: field struct Placement::pending_intent
 extension/session_placement.rs: field struct Placement::provider_state
 extension/session_placement.rs: field struct Placement::working_directory
+extension/session_placement.rs: field struct Placement::workspace_view
 extension/session_placement.rs: fn impl ForkPlan::downcast
+extension/session_placement.rs: fn impl ForkPlan::intent
 extension/session_placement.rs: fn impl ForkPlan::new
 extension/session_placement.rs: fn impl Placement::local
+extension/session_placement.rs: fn impl Placement::of_workspace
 extension/session_placement.rs: fn new
+extension/session_placement.rs: fn trait SessionPlacement::bind_new
 extension/session_placement.rs: fn trait SessionPlacement::commit_fork
+extension/session_placement.rs: fn trait SessionPlacement::in_managed_checkout
 extension/session_placement.rs: fn trait SessionPlacement::place_loaded
 extension/session_placement.rs: fn trait SessionPlacement::place_new
 extension/session_placement.rs: fn trait SessionPlacement::plan_fork
 extension/session_placement.rs: fn trait SessionPlacement::release
+extension/session_placement.rs: fn trait SessionPlacement::resolve_bound
 extension/session_placement.rs: struct ForkPlan
 extension/session_placement.rs: struct ForkSource
 extension/session_placement.rs: struct LoadedSession

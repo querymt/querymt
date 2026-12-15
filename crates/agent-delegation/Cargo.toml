@@ -63,6 +63,9 @@ querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 querymt-agent-middleware = { path = "../agent-middleware" }
+# Test-only edge (design D1, deviations.md DEV-179): delegation's own tests run
+# against the real placement provider. Never a `[dependencies]` entry.
+querymt-agent-worktree = { path = "../agent-worktree" }
 querymt-remote = { path = "../querymt-remote", features = ["test-support"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 mockall.workspace = true

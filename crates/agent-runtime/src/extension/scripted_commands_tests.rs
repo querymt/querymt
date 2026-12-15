@@ -47,6 +47,7 @@ impl ScriptedCommands {
             prompt_expansion: Some(self.clone()),
             command_catalogs: vec![self.clone()],
             model_selection: held.model_selection.clone(),
+            session_placement: held.session_placement.clone(),
             tool_state: held.tool_state.clone(),
         }));
     }

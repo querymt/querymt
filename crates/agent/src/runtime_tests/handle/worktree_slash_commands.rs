@@ -1079,7 +1079,8 @@ async fn a_worktree_prompt_on_an_agent_without_the_workspace_service_replies_una
 /// workspace service cannot resume a stored session from cold for a peer
 /// that does not act for the owner (task 7.6); it states no owner rules, so
 /// the other conditions of the kernel are unchanged. (Moved from the
-/// materializer's `worktree_binding_tests` with the extension.)
+/// kernel's materializer tests with the extension; the placement tests of
+/// that module are now `worktree_binding_tests` of `querymt-agent-worktree`.)
 #[tokio::test]
 async fn restricted_cold_resume_is_unsupported_while_worktrees_are_managed() {
     let managed = slash_worktree_fixture(agent_level_registry()).await;

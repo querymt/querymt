@@ -44,8 +44,9 @@ impl AgentRuntime {
         self.installed().stages.clone()
     }
 
-    /// The providers of the ports a turn asks; `config.turn_ports` holds the
-    /// same one (`Arc::ptr_eq`).
+    /// The providers of the ports the kernel reads from the config, during a
+    /// turn and when a session is created, loaded or forked;
+    /// `config.turn_ports` holds the same one (`Arc::ptr_eq`).
     pub fn extension_turn_ports(&self) -> Arc<TurnPorts> {
         self.installed().turn_ports.clone()
     }

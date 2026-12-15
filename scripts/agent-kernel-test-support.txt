@@ -13,7 +13,11 @@ single items | agent/mcp.rs: fn impl McpConnectContext::with_secret_backend
 single items | agent/protocol.rs: fn build_mcp_state_for_tests
 single items | agent/protocol.rs: fn merge_connected_mcp_peers_for_tests
 single items | agent/session_actor.rs: fn announce_reported_window_for_tests
+single items | agent/session_materializer.rs: fn impl SessionMaterializer::config_for_tests
+single items | agent/session_materializer.rs: fn impl SessionMaterializer::prepare_new_session_with_workspace_for_tests
 single items | agent/session_registry.rs: fn model_config_option_for_tests
+single items | agent/undo.rs: fn redo_impl_for_tests
+single items | agent/undo.rs: fn undo_impl_for_tests
 single items | elicitation.rs: fn impl PendingElicitation::for_test
 single items | extension/ids.rs: const impl PortId::ALL
 single items | extension/mod.rs: use StageTable
