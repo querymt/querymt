@@ -631,6 +631,18 @@ impl McpHarness {
                 .expect("server initializes");
             (running, server_running)
         };
+        if options.modern {
+            // The modern path bypasses `serve_mcp_client`, so apply the
+            // cache setting here too.
+            running
+                .peer()
+                .set_response_cache_config(if options.cache {
+                    rmcp::service::ClientCacheConfig::default()
+                } else {
+                    rmcp::service::ClientCacheConfig::disabled()
+                })
+                .await;
+        }
 
         let peer = running.peer().clone();
         let mut adapters = HashMap::new();
@@ -1124,8 +1136,11 @@ mod tests {
 
     #[tokio::test]
     async fn cache_honours_ttl_when_enabled() {
+        // rmcp >= 3.15 omits `ttlMs` for peers below 2026-07-28, so the
+        // cache only works on a modern session.
         let h = McpHarness::start(HarnessOptions {
             ttl_ms: 60_000,
+            modern: true,
             ..HarnessOptions::default()
         })
         .await;
@@ -1144,6 +1159,7 @@ mod tests {
         let h = McpHarness::start(HarnessOptions {
             ttl_ms: 60_000,
             cache: false,
+            modern: true,
             ..HarnessOptions::default()
         })
         .await;
@@ -1161,6 +1177,7 @@ mod tests {
     async fn list_changed_bypasses_the_cache_and_updates_tool_state() {
         let h = McpHarness::start(HarnessOptions {
             ttl_ms: 60_000,
+            modern: true,
             ..HarnessOptions::default()
         })
         .await;
