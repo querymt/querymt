@@ -371,6 +371,48 @@ impl SendShortcut {
             Self::SecondaryEnter => secondary,
         }
     }
+
+    /// Whether these modifiers are exactly the send combination (no extra
+    /// Shift or Ctrl/Cmd): Alt plus exactly this combination queues a
+    /// message while the agent works.
+    pub fn is_exactly(self, shift: bool, secondary: bool) -> bool {
+        match self {
+            Self::Enter => !shift && !secondary,
+            Self::ShiftEnter => shift && !secondary,
+            Self::SecondaryEnter => secondary && !shift,
+        }
+    }
+
+    /// The keys that send, as the Keybindings tab and the composer show them.
+    pub fn keys(self, mac: bool) -> Vec<&'static str> {
+        match self {
+            Self::Enter => vec!["Enter"],
+            Self::ShiftEnter => vec!["Shift", "Enter"],
+            Self::SecondaryEnter => vec![if mac { "Cmd" } else { "Ctrl" }, "Enter"],
+        }
+    }
+
+    /// The keys that insert a new line instead.
+    pub fn newline_keys(self) -> Vec<&'static str> {
+        match self {
+            Self::Enter => vec!["Shift", "Enter"],
+            _ => vec!["Enter"],
+        }
+    }
+
+    /// The keys that send a message the other way once while the agent
+    /// works (Steer instead of Queue, or Queue instead of Steer): Alt
+    /// (Option on macOS) plus the send keys (`keys::AlternateSend`).
+    pub fn alternate_keys(self, mac: bool) -> Vec<&'static str> {
+        let mut keys = vec![if mac { "Option" } else { "Alt" }];
+        keys.extend(self.keys(mac));
+        keys
+    }
+}
+
+/// Keys as one hint: `Alt+Shift+Enter`.
+pub fn key_hint(keys: &[&str]) -> String {
+    keys.join("+")
 }
 
 /// ACP encoding of image attachments in a prompt.

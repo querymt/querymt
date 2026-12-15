@@ -38,6 +38,8 @@ mod composer;
 mod items;
 mod render_ctx;
 #[cfg(test)]
+mod split_send_tests;
+#[cfg(test)]
 mod test_support;
 mod tool_cards;
 mod tools;
