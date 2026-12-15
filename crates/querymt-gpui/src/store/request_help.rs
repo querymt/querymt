@@ -6,13 +6,16 @@ use super::{FieldKind, FormField, PendingRequest, RequestKind};
 
 /// The request as text: the title, the detail, then each field with what it
 /// takes, its description and its options. `None` for a permission request.
+/// A detail or field description that repeats text already shown (the title,
+/// the question) is left out, as the card does, so nothing reads twice.
 pub fn request_text(req: &PendingRequest) -> Option<String> {
     let RequestKind::Elicitation { fields, url, .. } = &req.kind else {
         return None;
     };
-    let mut out = format!("# {}\n", req.title.trim());
+    let title = req.title.trim();
     let detail = req.detail.trim();
-    if !detail.is_empty() {
+    let mut out = format!("# {}\n", title);
+    if !detail.is_empty() && detail != title {
         out.push('\n');
         out.push_str(detail);
         out.push('\n');
@@ -24,14 +27,15 @@ pub fn request_text(req: &PendingRequest) -> Option<String> {
     }
     for field in fields {
         out.push('\n');
-        out.push_str(&field_text(field));
+        out.push_str(&field_text(field, detail));
     }
     Some(out)
 }
 
 /// One field: `## label (what it takes)[ (required)]`, its description, an
-/// item per option, and whether a typed answer is accepted as well.
-fn field_text(field: &FormField) -> String {
+/// item per option, and whether a typed answer is accepted as well. A
+/// description equal to the label or to the request's question is skipped.
+fn field_text(field: &FormField, detail: &str) -> String {
     let mut out = format!("## {} ({})", field.label.trim(), takes(field));
     if field.required {
         out.push_str(" (required)");
@@ -40,6 +44,7 @@ fn field_text(field: &FormField) -> String {
     if let Some(description) = field.description.as_deref().map(str::trim)
         && !description.is_empty()
         && description != field.label.trim()
+        && description != detail
     {
         out.push_str(description);
         out.push('\n');
@@ -147,6 +152,42 @@ mod tests {
         let text = request_text(&req).unwrap();
         assert!(text.contains("## Checks (several choices)"), "{text}");
         assert!(text.contains("Which checks to run\n- A\n- B\n"), "{text}");
+    }
+
+    // A built-in question carries the question as both the message and the
+    // field's description; the copy names it once.
+    #[test]
+    fn a_question_is_not_copied_twice() {
+        let question = "Which store should the cache use?";
+        let params = json!({
+            "sessionId": "s1", "mode": "form", "message": question,
+            "requestedSchema": {
+                "type": "object",
+                "properties": { "store": { "type": "string", "title": "Store",
+                    "description": question,
+                    "oneOf": [ { "const": "sqlite", "title": "SQLite" },
+                               { "const": "redis", "title": "Redis" } ] } },
+                "required": ["store"],
+            },
+            "_meta": { "querymt": { "source": "builtin:question" } },
+        });
+        let req = parse_request("a", json!(1), "elicitation/create", &params).unwrap();
+        let text = request_text(&req).unwrap();
+        assert_eq!(text.matches(question).count(), 1, "{text}");
+        assert!(text.contains("## Store (one choice) (required)\n- SQLite\n- Redis\n"), "{text}");
+    }
+
+    // A schema title equal to the message names it once too.
+    #[test]
+    fn a_detail_that_repeats_the_title_is_copied_once() {
+        let params = json!({
+            "sessionId": "s1", "mode": "form", "message": "Pick a database",
+            "requestedSchema": { "type": "object", "title": "Pick a database",
+                "properties": { "store": { "type": "string", "title": "Store" } } },
+        });
+        let req = parse_request("a", json!(1), "elicitation/create", &params).unwrap();
+        let text = request_text(&req).unwrap();
+        assert_eq!(text.matches("Pick a database").count(), 1, "{text}");
     }
 
     // desktop-input-request-help / Permission cards have no copy action
