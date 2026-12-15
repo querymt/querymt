@@ -72,7 +72,14 @@ post-turn snapshot, until `PromptFinished`), is not refused: the session actor q
 **first** (`SessionActor::queue_late_steer`, on phase `Closing` or on the inbox's `RunClosing`),
 so it is the next turn, ahead of input queued earlier, and the client gets a `Queued` receipt
 at position 1. So a run reports `steerable` until it ends unless it was cancelled; only a
-cancelled run refuses a steer (`RunClosing`). `Stopping` holds what a stop leads to (automatic
+cancelled run refuses a steer (`RunClosing`). A steer the run accepted and has not applied yet
+can be withdrawn by id through `querymt/session/discardQueuedInput` (advertised as
+`features.steering_discard`): when no queued input has that id, `SessionActor::withdraw_steer`
+takes it out of the inbox with `SteeringInbox::withdraw`, which holds the inbox while the
+durable `SteeringDiscarded` (`removed_by_user`) is recorded, so a concurrent drain or close
+either took the steer first (`NotPending`) or never sees it, and a failed record leaves it in
+place. Only the run's own authority (or the local owner) can withdraw it; anyone else gets
+`NotPending`, as for a queued input. `Stopping` holds what a stop leads to (automatic
 compaction, stop recovery, the token-limit Stop hook, publication). The step functions are in
 `transitions.rs` (`transition_before_llm_call`, `transition_call_llm`, `transition_after_llm`,
 `transition_processing_tool_calls`) and `wait.rs`. Every one returns `Result<Step, TurnError>`

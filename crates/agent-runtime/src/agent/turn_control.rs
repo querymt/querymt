@@ -219,6 +219,37 @@ impl SteeringInbox {
         state.pending.drain(..).collect()
     }
 
+    /// Withdraw the pending steer `input_id` before the run takes it. The
+    /// inbox stays locked while `commit` records the withdrawal, so a
+    /// concurrent drain or close either took the steer first (`Ok(None)`) or
+    /// waits and never sees it. When `commit` fails the steer stays pending.
+    /// Its bytes are given back to the inbox's budget.
+    pub async fn withdraw<F, Fut, E>(
+        &self,
+        input_id: &str,
+        commit: F,
+    ) -> Result<Option<SteeringInput>, E>
+    where
+        F: FnOnce(&SteeringInput) -> Fut,
+        Fut: std::future::Future<Output = Result<(), E>>,
+    {
+        let mut state = self.state.lock().await;
+        let Some(at) = state
+            .pending
+            .iter()
+            .position(|input| input.input_id == input_id)
+        else {
+            return Ok(None);
+        };
+        commit(&state.pending[at]).await?;
+        let Some(input) = state.pending.remove(at) else {
+            return Ok(None);
+        };
+        let bytes = serde_json::to_vec(&input.blocks).map_or(0, |value| value.len());
+        state.total_bytes = state.total_bytes.saturating_sub(bytes);
+        Ok(Some(input))
+    }
+
     /// Whether a push would be accepted (unless the inbox is full).
     pub async fn is_accepting(&self) -> bool {
         self.state.lock().await.accepting
@@ -317,6 +348,44 @@ mod tests {
         assert!(cancelled.discard().await.is_empty());
         assert!(cancelled.close_if_empty().await.is_empty());
         assert!(!cancelled.is_accepting().await);
+    }
+
+    /// Withdrawing a steer competes with the run taking it: exactly one of
+    /// them gets it, and a withdrawal that loses reports nothing. A failed
+    /// commit (the discard could not be recorded) leaves the steer in place.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn withdrawing_a_steer_competes_with_the_run_taking_it() {
+        for round in 0..200 {
+            let inbox = Arc::new(SteeringInbox::new(TurnId::new()));
+            inbox.push("keep".into(), None, text("k")).await.unwrap();
+            inbox.push("w".into(), None, text("w")).await.unwrap();
+            let run = {
+                let inbox = inbox.clone();
+                tokio::spawn(async move { inbox.drain().await })
+            };
+            let withdrawn = inbox
+                .withdraw("w", |_| async { Ok::<_, ()>(()) })
+                .await
+                .unwrap();
+            let taken = run.await.unwrap();
+            let taken_w = taken.iter().any(|i| i.input_id == "w");
+            assert!(
+                withdrawn.is_some() != taken_w,
+                "round {round}: exactly one gets it"
+            );
+            assert!(taken.iter().any(|i| i.input_id == "keep"));
+        }
+
+        let inbox = SteeringInbox::new(TurnId::new());
+        inbox.push("a".into(), None, text("one")).await.unwrap();
+        inbox.push("b".into(), None, text("two")).await.unwrap();
+        let failed = inbox.withdraw("a", |_| async { Err("not recorded") }).await;
+        assert_eq!(failed.unwrap_err(), "not recorded");
+        let withdrawn = inbox.withdraw("a", |_| async { Ok::<_, ()>(()) }).await;
+        assert_eq!(withdrawn.unwrap().map(|i| i.input_id), Some("a".into()));
+        // The byte budget gives the withdrawn input's size back.
+        assert_eq!(inbox.close_if_empty().await.len(), 1);
+        assert_eq!(inbox.state.lock().await.total_bytes, 0);
     }
 
     /// A push racing the final close is either taken by it or refused.
