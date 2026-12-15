@@ -2240,7 +2240,10 @@ mod tests {
             ),
         ));
         let mut result = Ok(ConnectedRemoteSession {
-            session_ref: querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor.clone()),
+            session_ref: querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+                actor.clone(),
+                &handle.config,
+            ),
             attachment_id: 1,
             bookmark: None,
             outcome: RemoteConnectOutcome::Reused,
@@ -2302,6 +2305,7 @@ mod tests {
                         querymt_agent_runtime::agent::core::McpToolState::empty(),
                     ),
                 )),
+                &handle.config,
             ),
             attachment_id: 1,
             bookmark: None,
@@ -2696,6 +2700,7 @@ mod tests {
         crate::test_helpers::fixtures::serve_session_with_events(
             mesh,
             &actor,
+            config,
             session_id,
             Some(config.event_sink.fanout().clone()),
         );
@@ -4847,7 +4852,7 @@ mod tests {
         let actor_ref = SessionActor::spawn(actor);
         handle.registry.lock().await.insert(
             session_id.to_string(),
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref),
+            querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref, &handle.config),
         );
 
         let err = handle

@@ -147,7 +147,7 @@ mod tests {
         let start = Instant::now();
         registry.insert(
             "test-session".to_string(),
-            crate::agent::local_endpoint::test_endpoint(actor_ref),
+            crate::agent::local_endpoint::test_endpoint(actor_ref, &registry.config),
         );
         let insert_time = start.elapsed();
 
@@ -180,7 +180,7 @@ mod tests {
             let start = Instant::now();
             registry.insert(
                 session_id,
-                crate::agent::local_endpoint::test_endpoint(actor_ref),
+                crate::agent::local_endpoint::test_endpoint(actor_ref, &registry.config),
             );
             total_insert_time += start.elapsed();
         }
@@ -249,7 +249,7 @@ mod tests {
         let actor_ref = spawn_test_actor(&registry, "test-session");
         registry.insert(
             "test-session".to_string(),
-            crate::agent::local_endpoint::test_endpoint(actor_ref),
+            crate::agent::local_endpoint::test_endpoint(actor_ref, &registry.config),
         );
         assert_eq!(registry.len(), 1);
 
@@ -283,7 +283,7 @@ mod tests {
             let actor_ref = spawn_test_actor(&registry, &session_id);
             registry.insert(
                 session_id,
-                crate::agent::local_endpoint::test_endpoint(actor_ref),
+                crate::agent::local_endpoint::test_endpoint(actor_ref, &registry.config),
             );
         }
 

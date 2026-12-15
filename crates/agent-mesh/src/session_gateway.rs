@@ -34,7 +34,9 @@ use kameo::reply::Reply;
 use querymt_agent_runtime::agent::file_proxy::{
     FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse, is_shareable_path,
 };
-use querymt_agent_runtime::agent::local_session::{LocalCallError, LocalSession, WeakLocalSession};
+use querymt_agent_runtime::agent::local_session::{
+    LocalCallError, LocalSession, UnknownOutcome, WeakLocalSession,
+};
 use querymt_agent_runtime::agent::messages;
 use querymt_agent_runtime::agent::session_actor::{PeerInteraction, SessionActor, TurnAuthority};
 use querymt_agent_runtime::error::AgentError;
@@ -97,8 +99,11 @@ impl SessionGateway {
 
     /// An unspawned gateway of `session`, to test the forwarder map.
     #[cfg(test)]
-    pub(crate) fn for_test(session: &kameo::actor::ActorRef<SessionActor>) -> Self {
-        let session = LocalSession::new("for-test", session.clone());
+    pub(crate) fn for_test(
+        session: &kameo::actor::ActorRef<SessionActor>,
+        context: &Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+    ) -> Self {
+        let session = LocalSession::new("for-test", session.clone(), context.clone());
         Self::new(session.downgrade())
     }
 
@@ -431,10 +436,51 @@ where
     session_route_direct::<W>(router, scope, InboundAccess::Sessions, READ);
 }
 
+/// A read of the session that does not use its mailbox, bounded by the reply
+/// timeout of `timeouts` (deviations.md DEV-170): a read that does not answer
+/// in time fails as a reply that did not come in time, as a call did.
+async fn read_within<T, E>(
+    timeouts: CallTimeouts,
+    read: impl std::future::Future<Output = Result<T, LocalCallError<E>>>,
+) -> Result<T, LocalCallError<E>> {
+    tokio::time::timeout(timeouts.reply, read)
+        .await
+        .unwrap_or(Err(LocalCallError::OutcomeUnknown(
+            UnknownOutcome::ReplyTimeout,
+        )))
+}
+
 pub(crate) fn register_session_history(router: &InboundRouter, scope: SessionScope<'_>) {
-    session_route_read::<wire::GetHistory>(router, scope);
-    session_route_read::<wire::GetUserPrompts>(router, scope);
-    session_route_read::<wire::GetEventStreamChunk>(router, scope);
+    session_route_with::<wire::GetHistory, _, _, _, _>(
+        router,
+        scope,
+        InboundAccess::Sessions,
+        |_, _, session| async move {
+            read_within(READ, session.history())
+                .await
+                .map_err(wire_failure::<_, AgentError>)
+        },
+    );
+    session_route_with::<wire::GetUserPrompts, _, _, _, _>(
+        router,
+        scope,
+        InboundAccess::Sessions,
+        |_, wire, session| async move {
+            read_within(READ, session.user_prompts(wire.message_ids.as_deref()))
+                .await
+                .map_err(wire_failure::<_, AgentError>)
+        },
+    );
+    session_route_with::<wire::GetEventStreamChunk, _, _, _, _>(
+        router,
+        scope,
+        InboundAccess::Sessions,
+        |_, wire, session| async move {
+            read_within(READ, session.event_stream_chunk(&wire.into_local()))
+                .await
+                .map_err(wire_failure::<_, AgentError>)
+        },
+    );
 }
 
 /// Registers every session route of the gateway `scope.gateway` on `mesh`.
@@ -455,7 +501,16 @@ fn register_session_controls(router: &InboundRouter, scope: SessionScope<'_>) {
     session_route_read::<wire::SessionDeliveryBarrier>(router, scope);
     session_route_read::<wire::GetSessionControl>(router, scope);
     session_route_read::<wire::GetMode>(router, scope);
-    session_route_read::<wire::GetSessionLimits>(router, scope);
+    session_route_with::<wire::GetSessionLimits, _, _, _, _>(
+        router,
+        scope,
+        InboundAccess::Sessions,
+        |_, _, session| async move {
+            session
+                .session_limits()
+                .map_err(wire_failure::<_, AgentError>)
+        },
+    );
     session_route_with::<wire::GetLlmConfig, _, _, _, _>(
         router,
         scope,
@@ -701,7 +756,7 @@ async fn peer_file_index(
     session: &LocalSession,
     timeouts: CallTimeouts,
 ) -> Result<GetFileIndexResponse, LocalCallError<FileProxyError>> {
-    match session.call(messages::GetFileIndex, timeouts).await {
+    match session.file_index(timeouts).await {
         Ok(mut index) => {
             index
                 .files

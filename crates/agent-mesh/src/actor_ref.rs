@@ -123,6 +123,30 @@ impl RemoteSession {
             .await
     }
 
+    /// [`Self::ask`] for a plain read that the session's actor has no handler
+    /// for (deviations.md DEV-170): the reply's types are named by the caller,
+    /// `R` for the answer and `E` for the error the route puts on the wire.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::ask`].
+    pub(crate) async fn ask_read<M, R, E, T>(
+        &self,
+        message: M,
+        timeouts: CallTimeouts,
+    ) -> Result<R, T>
+    where
+        M: ToWire,
+        M::Wire: serde::Serialize + Send + Sync + 'static,
+        SessionGateway: kameo::remote::RemoteMessage<M::Wire>,
+        R: serde::de::DeserializeOwned,
+        E: serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
+        T: RemoteCallError,
+    {
+        self.ask_wire::<M::Wire, R, E, T>(message.to_wire(&self.session_id), timeouts)
+            .await
+    }
+
     /// Ask the gateway of the session for a message the gateway itself handles
     /// (the subscription messages), which the session actor has no handler for.
     ///
@@ -602,7 +626,7 @@ impl SessionEndpoint for RemoteSession {
         fields(is_remote = true, peer_label = %self.peer_label)
     )]
     async fn get_history(&self) -> Result<Vec<AgentMessage>, AcpError> {
-        self.ask::<_, AgentError>(messages::GetHistory, Self::HISTORY)
+        self.ask_read::<_, _, AgentError, AgentError>(messages::GetHistory, Self::HISTORY)
             .await
             .map_err(AcpError::from)
     }
@@ -617,8 +641,11 @@ impl SessionEndpoint for RemoteSession {
         message_ids: Option<Vec<String>>,
     ) -> Result<Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>, AgentError>
     {
-        self.ask(messages::GetUserPrompts { message_ids }, Self::HISTORY)
-            .await
+        self.ask_read::<_, _, AgentError, _>(
+            messages::GetUserPrompts { message_ids },
+            Self::HISTORY,
+        )
+        .await
     }
 
     #[tracing::instrument(
@@ -680,8 +707,9 @@ impl SessionEndpoint for RemoteSession {
         &self,
         request: messages::GetEventStreamChunk,
     ) -> Result<messages::EventStreamChunk, AgentError> {
-        let chunk: messages::EventStreamChunk =
-            self.ask::<_, AgentError>(request, Self::HISTORY).await?;
+        let chunk: messages::EventStreamChunk = self
+            .ask_read::<_, _, AgentError, AgentError>(request, Self::HISTORY)
+            .await?;
         querymt_agent_runtime::agent::load_telemetry::record_mesh_history_request(
             chunk.events.len(),
         );
@@ -695,7 +723,8 @@ impl SessionEndpoint for RemoteSession {
     }
 
     async fn get_session_limits(&self) -> Result<Option<SessionLimits>, AgentError> {
-        self.ask(messages::GetSessionLimits, Self::CONTROL).await
+        self.ask_read::<_, _, AgentError, _>(messages::GetSessionLimits, Self::CONTROL)
+            .await
     }
 
     async fn get_runtime_status(&self) -> Result<messages::SessionRuntimeStatus, AgentError> {
@@ -734,7 +763,8 @@ impl SessionEndpoint for RemoteSession {
         fields(is_remote = true, peer_label = %self.peer_label)
     )]
     async fn get_file_index(&self) -> Result<GetFileIndexResponse, FileProxyError> {
-        self.ask(messages::GetFileIndex, Self::IO).await
+        self.ask_read::<_, _, FileProxyError, _>(messages::GetFileIndex, Self::IO)
+            .await
     }
 
     #[tracing::instrument(
@@ -754,7 +784,7 @@ impl SessionEndpoint for RemoteSession {
         offset: usize,
         limit: usize,
     ) -> Result<ReadRemoteFileResponse, FileProxyError> {
-        self.ask(
+        self.ask_read::<_, _, FileProxyError, _>(
             messages::ReadRemoteFile {
                 path,
                 offset,

@@ -125,6 +125,7 @@ gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommand
 gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::install_on
 gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::new
 gated test files | extension/scripted_commands_tests.rs: fn reported_model_id_for_tests
+gated test files | extension/scripted_commands_tests.rs: fn tool_state_for_tests
 gated test files | extension/scripted_commands_tests.rs: struct ScriptedCommands
 gated test files | extension/scripted_stage_tests.rs: fn impl  Scripted<S>::answering
 gated test files | extension/scripted_stage_tests.rs: fn impl  Scripted<S>::recording

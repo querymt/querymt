@@ -89,7 +89,6 @@ pub fn derive_member(
         Arc::new(parts.config.build()),
         parts.extensions,
     ));
-    handle.config.bind_owner_host(&handle);
     for step in parts.after_build {
         step(&handle);
     }

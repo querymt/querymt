@@ -323,6 +323,7 @@ impl SessionRegistry {
                 let session = LocalSession::with_events(
                     prepared.session_id.clone(),
                     prepared.actor_ref.clone(),
+                    prepared.context.clone(),
                     prepared.events.clone(),
                 );
                 self.local_sessions
@@ -573,8 +574,15 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::Mutex;
 
-    fn local(actor: kameo::actor::ActorRef<SessionActor>) -> Arc<dyn SessionEndpoint> {
-        Arc::new(LocalSession::new("test-session", actor))
+    fn local(
+        f: &RegistryFixture,
+        actor: kameo::actor::ActorRef<SessionActor>,
+    ) -> Arc<dyn SessionEndpoint> {
+        Arc::new(LocalSession::new(
+            "test-session",
+            actor,
+            f.registry.config.clone(),
+        ))
     }
 
     // ── Unit tests ───────────────────────────────────────────────────────────
@@ -586,7 +594,7 @@ mod tests {
         let fresh = f.spawn_actor();
         f.registry
             .sessions
-            .insert("test-session".into(), local(fresh.clone()));
+            .insert("test-session".into(), local(&f, fresh.clone()));
         f.registry
             .local_actor_refs
             .insert("test-session".into(), fresh.clone());
@@ -611,7 +619,7 @@ mod tests {
         let mut f = RegistryFixture::new().await;
         let actor = f.spawn_actor();
         f.registry
-            .insert("test-session".into(), local(actor.clone()));
+            .insert("test-session".into(), local(&f, actor.clone()));
         assert!(f.registry.local_actor_ref("test-session").is_none());
         actor.kill();
         actor.wait_for_shutdown().await;
@@ -632,7 +640,7 @@ mod tests {
         let old = f.spawn_actor();
         let fresh = f.spawn_actor();
         f.registry
-            .insert("test-session".into(), local(fresh.clone()));
+            .insert("test-session".into(), local(&f, fresh.clone()));
         assert!(
             !f.registry
                 .remove_local_if_same_actor("test-session", old.id())
@@ -697,7 +705,8 @@ mod tests {
     async fn test_insert_and_get_session() {
         let mut f = RegistryFixture::new().await;
         let actor_ref = f.spawn_actor();
-        f.registry.insert("sess-1".to_string(), local(actor_ref));
+        f.registry
+            .insert("sess-1".to_string(), local(&f, actor_ref));
 
         assert!(!f.registry.is_empty());
         assert_eq!(f.registry.len(), 1);
@@ -710,7 +719,7 @@ mod tests {
         let mut f = RegistryFixture::new().await;
         for i in 0..5 {
             let actor_ref = f.spawn_actor();
-            f.registry.insert(format!("sess-{i}"), local(actor_ref));
+            f.registry.insert(format!("sess-{i}"), local(&f, actor_ref));
         }
         assert_eq!(f.registry.len(), 5);
         let ids = f.registry.session_ids();
@@ -724,7 +733,8 @@ mod tests {
     async fn test_remove_existing_session() {
         let mut f = RegistryFixture::new().await;
         let actor_ref = f.spawn_actor();
-        f.registry.insert("sess-1".to_string(), local(actor_ref));
+        f.registry
+            .insert("sess-1".to_string(), local(&f, actor_ref));
         assert_eq!(f.registry.len(), 1);
 
         let removed = f.registry.remove("sess-1");
@@ -745,8 +755,8 @@ mod tests {
         let mut f = RegistryFixture::new().await;
         let a1 = f.spawn_actor();
         let a2 = f.spawn_actor();
-        f.registry.insert("sess-1".to_string(), local(a1));
-        f.registry.insert("sess-1".to_string(), local(a2));
+        f.registry.insert("sess-1".to_string(), local(&f, a1));
+        f.registry.insert("sess-1".to_string(), local(&f, a2));
         // Still one entry, not two
         assert_eq!(f.registry.len(), 1);
         assert!(f.registry.get("sess-1").is_some());
@@ -757,8 +767,8 @@ mod tests {
         let mut f = RegistryFixture::new().await;
         let a1 = f.spawn_actor();
         let a2 = f.spawn_actor();
-        f.registry.insert("alpha".to_string(), local(a1));
-        f.registry.insert("beta".to_string(), local(a2));
+        f.registry.insert("alpha".to_string(), local(&f, a1));
+        f.registry.insert("beta".to_string(), local(&f, a2));
 
         let ids = f.registry.session_ids();
         assert!(ids.contains(&"alpha".to_string()));

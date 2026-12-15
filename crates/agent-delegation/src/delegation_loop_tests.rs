@@ -547,7 +547,7 @@ async fn delegate_session_inherits_parent_connection_bridge() {
     let parent_actor = querymt_agent_runtime::agent::SessionActor::spawn(parent_actor);
     bridge_handle.registry.lock().await.insert(
         harness.env.session_id.clone(),
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(parent_actor),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(parent_actor, &harness.config),
     );
     let (bridge_tx, _bridge_rx) = tokio::sync::mpsc::channel(4);
     let bridge = querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::for_connection(
@@ -628,7 +628,7 @@ async fn delegate_setup_failure_removes_inherited_bridge_route() {
     );
     bridge_handle.registry.lock().await.insert(
         harness.env.session_id.clone(),
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(parent_actor),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(parent_actor, &harness.config),
     );
     let (bridge_tx, _bridge_rx) = tokio::sync::mpsc::channel(4);
     bridge_handle

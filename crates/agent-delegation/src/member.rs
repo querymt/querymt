@@ -228,7 +228,6 @@ pub(crate) fn parent_for_tests(
             factories,
         ),
     );
-    handle.config.bind_owner_host(&handle);
     roster.context().bind_parent(&handle);
     handle
 }

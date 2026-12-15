@@ -381,7 +381,10 @@ async fn register_bound_test_session(f: &HandleFixture, session_id: &str, profil
     actor_ref.wait_for_startup().await;
     profile_handle.registry.lock().await.insert(
         session_id.to_string(),
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+            actor_ref,
+            &profile_handle.config,
+        ),
     );
 }
 
@@ -399,7 +402,7 @@ async fn register_test_session(f: &HandleFixture, session_id: &str) {
     actor_ref.wait_for_startup().await;
     f.handle.registry.lock().await.insert(
         session_id.to_string(),
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref, &f.handle.config),
     );
 }
 

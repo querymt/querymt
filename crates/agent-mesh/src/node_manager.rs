@@ -2608,7 +2608,13 @@ mod remote_impl {
         let session = SessionActor::spawn(session);
         registry.lock().await.insert(
             session_id.clone(),
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone()),
+            std::sync::Arc::new(
+                querymt_agent_runtime::agent::local_session::LocalSession::new(
+                    session_id.clone(),
+                    session.clone(),
+                    config.clone(),
+                ),
+            ),
         );
 
         let dir = tempfile::tempdir().unwrap();
@@ -2759,14 +2765,15 @@ mod remote_impl {
             };
             tracing::Span::current().record("found", true);
 
-            let actor = match session_ref.local() {
-                Some(local) => local.actor().clone(),
+            let session = match session_ref.local() {
+                Some(local) => local.clone(),
                 // An owner registry holds local actors; drop anything else.
                 None => {
                     registry.lock().await.remove(&msg.session_id);
                     return Ok(());
                 }
             };
+            let actor = session.actor().clone();
             tracing::debug!(
                 session_id = %msg.session_id,
                 timeout_ms = SHUTDOWN_TIMEOUT.as_millis(),
@@ -2775,10 +2782,6 @@ mod remote_impl {
             let not_stopped = |error: &dyn std::fmt::Display| AgentError::SessionTimeout {
                 details: format!("session {} did not stop: {error}", msg.session_id),
             };
-            let session = querymt_agent_runtime::agent::local_session::LocalSession::new(
-                msg.session_id.clone(),
-                actor.clone(),
-            );
             let requested = match peer {
                 // The session checks the peer's grant and turn ownership in
                 // the handler that stops it.

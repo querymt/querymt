@@ -7,6 +7,7 @@ use super::ports::{Ports, PortsMut};
 use super::router::Router;
 use super::stage::{Handles, StageTable};
 use querymt_agent_core::stage::Stage;
+use querymt_agent_core::type_map::TypeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +27,7 @@ pub struct AgentRuntimeBuilder {
     providers: HashMap<PortId, Vec<ExtensionId>>,
     pub(super) router: Router,
     stages: StageTable,
+    tool_state: TypeMap,
     extensions: Vec<Arc<dyn Extension>>,
     required: Vec<(ExtensionId, PortId)>,
     installing: Option<ExtensionId>,
@@ -57,6 +59,7 @@ impl AgentRuntimeBuilder {
             providers: HashMap::new(),
             router: Router::default(),
             stages: StageTable::default(),
+            tool_state: TypeMap::new(),
             extensions: Vec::new(),
             required: Vec::new(),
             installing: None,
@@ -127,6 +130,15 @@ impl AgentRuntimeBuilder {
     /// within their phase.
     pub fn handler<S: Stage>(&mut self, handler: Arc<dyn Handles<S>>) -> &mut Self {
         self.stages.add::<S>(handler);
+        self
+    }
+
+    /// Registers what the installing extension's tools read. The kernel puts
+    /// every registered value into each tool context it builds, and a tool
+    /// reads it as `cx.extensions().get::<Arc<T>>()` (design D5). One value
+    /// per type: a second registration of the same type replaces the first.
+    pub fn tool_state<T: Send + Sync + 'static>(&mut self, value: Arc<T>) -> &mut Self {
+        self.tool_state.insert(value);
         self
     }
 
@@ -224,6 +236,7 @@ impl AgentRuntimeBuilder {
             Arc::new(self.stages),
             self.router,
             lifecycle,
+            self.tool_state,
         ))
     }
 }

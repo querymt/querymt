@@ -118,6 +118,7 @@ async fn assert_actor_replacement_retry(
         crate::test_helpers::fixtures::serve_session_with_events(
             &mesh,
             actor,
+            &host.config,
             &id,
             Some(host.config.event_sink.fanout().clone()),
         );

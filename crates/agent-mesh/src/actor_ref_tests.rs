@@ -142,8 +142,11 @@ mod remote_paths {
         let workspace = tempfile::tempdir().unwrap();
         let (local, session_id) = workspace_session_with_id(&fixture, &workspace).await;
         let dht_name = format!("test-file-proxy-{}", Uuid::new_v4());
-        mesh.register_actor(serve_session(mesh, &local, &session_id), &dht_name)
-            .await;
+        mesh.register_actor(
+            serve_session(mesh, &local, &fixture.config, &session_id),
+            &dht_name,
+        )
+        .await;
         let actor = mesh
             .lookup_actor_with_timeout::<crate::session_gateway::SessionGateway>(&dht_name, TIMEOUT)
             .await
@@ -189,7 +192,7 @@ mod remote_paths {
             Err(FileProxyError::ReadError(_))
         ));
 
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(local)
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(local, &fixture.config)
             .shutdown_with_timeout(TIMEOUT, TIMEOUT)
             .await
             .expect("owner stops the session");
@@ -212,10 +215,11 @@ mod remote_paths {
         let workspace = tempfile::tempdir().unwrap();
         let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
             workspace_session(&fixture, &workspace).await,
+            &fixture.config,
         );
         let actor = local.local().expect("a local session").actor();
         let reference = std::sync::Arc::new(RemoteSession {
-            actor_ref: serve_session(mesh, actor, SESSION_ID)
+            actor_ref: serve_session(mesh, actor, &fixture.config, SESSION_ID)
                 .into_remote_ref()
                 .await,
             peer_label: "fixture owner".into(),
@@ -252,11 +256,19 @@ mod remote_paths {
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
         let (actor, session_id) = workspace_session_with_id(&fixture, &workspace).await;
-        let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor);
+        // The session's own id: the local stream read below uses it.
+        let local: std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint> =
+            std::sync::Arc::new(
+                querymt_agent_runtime::agent::local_session::LocalSession::new(
+                    session_id.clone(),
+                    actor,
+                    fixture.config.clone(),
+                ),
+            );
         let actor = local.local().expect("a local session").actor();
         let node_id = mesh.peer_id().to_string();
         let reference = std::sync::Arc::new(RemoteSession {
-            actor_ref: serve_session(mesh, actor, &session_id)
+            actor_ref: serve_session(mesh, actor, &fixture.config, &session_id)
                 .into_remote_ref()
                 .await,
             peer_label: "fixture owner".into(),
@@ -408,7 +420,7 @@ mod remote_paths {
             .await
             .unwrap();
         let router = InboundRouter::new(host, store);
-        register_file_proxy(&router, &actor, SESSION_ID);
+        register_file_proxy(&router, &actor, &fixture.config, SESSION_ID);
         let reply = router
             .handle_v1(
                 peer,
@@ -437,7 +449,10 @@ mod remote_paths {
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
         let actor = workspace_session(&fixture, &workspace).await;
-        let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor.clone());
+        let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+            actor.clone(),
+            &fixture.config,
+        );
         let index = local.get_file_index().await.unwrap();
         assert!(
             index.files.iter().any(|entry| entry.path == ".local-note"),
@@ -466,7 +481,7 @@ mod remote_paths {
             .await
             .unwrap();
         let router = InboundRouter::new(host, store.clone());
-        register_file_proxy(&router, &actor, SESSION_ID);
+        register_file_proxy(&router, &actor, &fixture.config, SESSION_ID);
         let index_request = || session_ask(gateway_id(&actor), messages::GetFileIndex);
         let read_request = |path: &str| {
             session_ask(

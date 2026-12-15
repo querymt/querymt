@@ -1965,8 +1965,7 @@ async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
         Some(repo.clone()),
         None,
     )
-    .with_workspace_service(Some(removing))
-    .with_owner_host(Some(h.delegator.clone()))
+    .with_extensions(tool_state(removing, Some(h.delegator.clone())))
     .with_session_store(h.config.provider.history_store());
     let outcome = querymt_agent_runtime::tools::builtins::AcceptDelegationResultTool::new()
         .call(
@@ -1991,6 +1990,25 @@ async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
         git(&repo, &["show", "--name-only", "--format=", "HEAD"]).trim(),
         "coder.txt"
     );
+}
+
+/// What the extensions of a runtime register for its tools
+/// (`AgentRuntimeBuilder::tool_state`): the workspace service, and the
+/// session layer when `owner` is given.
+fn tool_state(
+    service: Arc<querymt_agent_runtime::worktree::WorkspaceService>,
+    owner: Option<Arc<querymt_agent_runtime::agent::AgentRuntime>>,
+) -> Arc<querymt_agent_core::type_map::TypeMap> {
+    let mut state = querymt_agent_core::type_map::TypeMap::new();
+    state.insert(service);
+    if let Some(owner) = owner {
+        let slot = Arc::new(querymt_agent_runtime::worktree::OwnerHostSlot::new());
+        let weak: std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime> =
+            Arc::downgrade(&owner);
+        slot.bind(weak);
+        state.insert(slot);
+    }
+    Arc::new(state)
 }
 
 /// The fixture repository is built without an index; integration needs one.
@@ -2026,7 +2044,7 @@ async fn accept_via_tool(h: &TestHarness, delegation_id: &str, result_commit: &s
         Some(repo),
         None,
     )
-    .with_workspace_service(Some(service(h)))
+    .with_extensions(tool_state(service(h), None))
     .with_session_store(h.config.provider.history_store());
     let parts = querymt_agent_runtime::tools::builtins::AcceptDelegationResultTool::new()
         .call(

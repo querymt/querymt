@@ -1241,10 +1241,6 @@ mod tests {
         ) -> Result<String, ToolError> {
             Ok(String::new())
         }
-
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
     }
 
     #[cfg(unix)]

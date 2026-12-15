@@ -22,7 +22,7 @@ use crate::error::AgentError;
 use crate::extension::hook_stages::HookNotice;
 use crate::session::provider::ResolvedModel;
 use crate::session::run_lease::{RunLease, RunLeaseRoot};
-use querymt_agent_core::events::{AgentEventKind, RunOutcome, SessionLimits};
+use querymt_agent_core::events::{AgentEventKind, RunOutcome};
 use querymt_agent_core::model::{
     AgentMessage, MessagePart, prompt_contains_images, validate_prompt_blocks,
 };
@@ -1755,65 +1755,6 @@ impl Message<ClearDeniedTools> for SessionActor {
 
 // ── State Queries ────────────────────────────────────────────────────────
 
-impl Message<GetSessionLimits> for SessionActor {
-    type Reply = Result<Option<SessionLimits>, kameo::error::Infallible>;
-
-    async fn handle(
-        &mut self,
-        _msg: GetSessionLimits,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self.config.get_session_limits())
-    }
-}
-
-impl Message<crate::agent::messages::GetSessionCommands> for SessionActor {
-    type Reply = Result<Vec<crate::acp::protocol::AvailableCommand>, kameo::error::Infallible>;
-
-    async fn handle(
-        &mut self,
-        _msg: crate::agent::messages::GetSessionCommands,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let cx = crate::extension::SessionToolsCx::of_runtime(
-            &self.config,
-            &self.runtime,
-            &self.session_id,
-            Some(&self.tool_config),
-        );
-        Ok(self
-            .config
-            .turn_ports
-            .load()
-            .command_catalogs()
-            .iter()
-            .flat_map(|catalog| catalog.advertised(&cx))
-            .collect())
-    }
-}
-
-impl Message<crate::agent::messages::ReloadSlashCommands> for SessionActor {
-    type Reply = Result<(), kameo::error::Infallible>;
-
-    async fn handle(
-        &mut self,
-        _msg: crate::agent::messages::ReloadSlashCommands,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let cx = crate::extension::SessionToolsCx::of_runtime(
-            &self.config,
-            &self.runtime,
-            &self.session_id,
-            Some(&self.tool_config),
-        );
-        let ports = self.config.turn_ports.load();
-        for catalog in ports.command_catalogs() {
-            catalog.reload(&cx).await;
-        }
-        Ok(())
-    }
-}
-
 impl Message<GetRuntimeStatus> for SessionActor {
     type Reply = Result<SessionRuntimeStatus, kameo::error::Infallible>;
 
@@ -2321,134 +2262,6 @@ impl Message<ShutdownAs> for SessionActor {
 
 // ── Remote-ready messages ────────────────────────────────────────────────
 
-/// Get the full message history for this session.
-///
-/// Reads from the local `SessionStore`. When called remotely, the result
-/// is serialized and sent back over the kameo mesh.
-impl Message<crate::agent::messages::GetHistory> for SessionActor {
-    type Reply = Result<Vec<AgentMessage>, AgentError>;
-
-    async fn handle(
-        &mut self,
-        _msg: crate::agent::messages::GetHistory,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.config
-            .provider
-            .history_store()
-            .get_history(&self.session_id)
-            .await
-            .map_err(|e| AgentError::Internal(e.to_string()))
-    }
-}
-
-/// Structured user prompt records of this session (see `GetUserPrompts`).
-impl Message<crate::agent::messages::GetUserPrompts> for SessionActor {
-    type Reply = Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: crate::agent::messages::GetUserPrompts,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.config
-            .provider
-            .history_store()
-            .get_user_prompts(&self.session_id, msg.message_ids.as_deref())
-            .await
-            .map_err(|e| AgentError::Internal(e.to_string()))
-    }
-}
-
-/// Return the full durable event stream for this session from the local journal.
-impl Message<crate::agent::messages::GetEventStream> for SessionActor {
-    type Reply = Result<Vec<querymt_agent_core::events::AgentEvent>, AgentError>;
-
-    async fn handle(
-        &mut self,
-        _msg: crate::agent::messages::GetEventStream,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.config
-            .event_sink
-            .journal()
-            .load_session_stream(&self.session_id, None, None)
-            .await
-            .map(|events| {
-                events
-                    .into_iter()
-                    .map(querymt_agent_core::events::AgentEvent::from)
-                    .collect()
-            })
-            .map_err(|e| AgentError::Internal(e.to_string()))
-    }
-}
-
-/// Serve one bounded page of the durable event stream after a source-side
-/// cursor (plan §16).
-///
-/// Events carry the host journal sequence in `AgentEvent.seq`;
-/// `latest_source_seq` is the host stream tip so the requesting peer can page
-/// until current. Overlap between backfill pages and the live relay is
-/// deduplicated requester-side via source identity.
-impl Message<crate::agent::messages::GetEventStreamSince> for SessionActor {
-    type Reply = Result<crate::agent::messages::EventStreamPage, AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: crate::agent::messages::GetEventStreamSince,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let journal = self.config.event_sink.journal();
-        // Sanitize remote pagination inputs (plan §16): cap the page at
-        // MAX_EVENT_STREAM_PAGE_SIZE — the fixed backfill page bound — so a
-        // hostile usize can neither wrap negative in the journal's signed i64
-        // `LIMIT ?` cast nor materialize the whole stream in one reply, and
-        // floor negative cursors at zero. Error mapping and response flow
-        // unchanged.
-        let limit = msg
-            .limit
-            .min(crate::agent::messages::MAX_EVENT_STREAM_PAGE_SIZE);
-        let after_source_seq = msg.after_source_seq.map(|seq| seq.max(0));
-        // Raw `stream_seq` order: the receiver's cursor must strictly increase.
-        let events = journal
-            .load_session_page(&self.session_id, after_source_seq, Some(limit))
-            .await
-            .map_err(|e| AgentError::Internal(e.to_string()))?;
-        let latest_source_seq = journal
-            .max_stream_seq(&self.session_id)
-            .await
-            .map_err(|e| AgentError::Internal(e.to_string()))?;
-        Ok(crate::agent::messages::EventStreamPage {
-            events: events
-                .into_iter()
-                .map(querymt_agent_core::events::AgentEvent::from)
-                .collect(),
-            latest_source_seq,
-        })
-    }
-}
-
-/// Serve one size-bounded chunk of the durable event stream, forward or
-/// backward (see `agent::event_chunk`). Replaces per-200-event paging for
-/// sync and history on peers that support it.
-impl Message<crate::agent::messages::GetEventStreamChunk> for SessionActor {
-    type Reply = Result<crate::agent::messages::EventStreamChunk, AgentError>;
-
-    async fn handle(
-        &mut self,
-        msg: crate::agent::messages::GetEventStreamChunk,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        crate::agent::event_chunk::build_event_stream_chunk(
-            &**self.config.event_sink.journal(),
-            &self.session_id,
-            &msg,
-        )
-        .await
-    }
-}
-
 /// Set planning context on a delegate session.
 ///
 /// Appends the parent session's planning summary to this session's
@@ -2517,81 +2330,6 @@ impl Message<crate::agent::messages::SetPlanningContext> for SessionActor {
         }
 
         Ok(())
-    }
-}
-
-// ── File Proxy ───────────────────────────────────────────────────────────
-
-impl Message<crate::agent::messages::GetFileIndex> for SessionActor {
-    type Reply = Result<
-        crate::agent::file_proxy::GetFileIndexResponse,
-        crate::agent::file_proxy::FileProxyError,
-    >;
-
-    async fn handle(
-        &mut self,
-        _msg: crate::agent::messages::GetFileIndex,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        use crate::agent::file_proxy::{FileProxyError, GetFileIndexResponse};
-
-        let handle = self
-            .runtime
-            .workspace_handle
-            .get()
-            .ok_or(FileProxyError::IndexNotReady)?;
-        let index = handle.file_index().ok_or(FileProxyError::IndexNotReady)?;
-        Ok(GetFileIndexResponse {
-            files: index.files.clone(),
-            generated_at: index.generated_at,
-            workspace_root: index.root.display().to_string(),
-        })
-    }
-}
-
-impl Message<crate::agent::messages::ReadRemoteFile> for SessionActor {
-    type Reply = Result<
-        crate::agent::file_proxy::ReadRemoteFileResponse,
-        crate::agent::file_proxy::FileProxyError,
-    >;
-
-    async fn handle(
-        &mut self,
-        msg: crate::agent::messages::ReadRemoteFile,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        use crate::agent::file_proxy::{FileProxyError, ReadRemoteFileResponse};
-        use crate::tools::builtins::read_shared::render_read_output;
-
-        let cwd = self
-            .runtime
-            .cwd
-            .as_ref()
-            .ok_or(FileProxyError::NoWorkingDirectory)?;
-
-        let path = std::path::Path::new(&msg.path);
-        let joined = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            cwd.join(path)
-        };
-
-        let resolved = joined
-            .canonicalize()
-            .map_err(|e| FileProxyError::PathResolution(e.to_string()))?;
-
-        let root = querymt_agent_index::resolve_workspace_root(cwd);
-        if !resolved.starts_with(&root) {
-            return Err(FileProxyError::PathOutsideWorkspace(
-                resolved.display().to_string(),
-            ));
-        }
-
-        let blocks = render_read_output(&resolved, msg.offset, msg.limit)
-            .await
-            .map_err(FileProxyError::ReadError)?;
-
-        Ok(ReadRemoteFileResponse::from_blocks(blocks))
     }
 }
 
@@ -4903,6 +4641,7 @@ pub mod fixtures {
             crate::agent::local_session::LocalSession::new(
                 self.session_id.clone(),
                 self.actor_ref.clone(),
+                self.config.clone(),
             )
         }
 
@@ -5727,7 +5466,7 @@ mod tests {
         let observer = crate::agent::AgentRuntime::from_config(f.config.clone());
         observer.registry.lock().await.insert(
             f._session_id.clone(),
-            crate::agent::local_endpoint::test_endpoint(f.actor_ref.clone()),
+            crate::agent::local_endpoint::test_endpoint(f.actor_ref.clone(), &f.config),
         );
         let observed = observer
             .observe_session_runtimes(std::slice::from_ref(&f._session_id))
@@ -5905,13 +5644,16 @@ mod tests {
                 .unwrap();
         }
 
+        let session = crate::agent::local_session::LocalSession::new(
+            fixture._session_id.clone(),
+            fixture.actor_ref.clone(),
+            fixture.config.clone(),
+        );
         let since = |after, limit| {
-            fixture
-                .actor_ref
-                .ask(crate::agent::messages::GetEventStreamSince {
-                    after_source_seq: after,
-                    limit,
-                })
+            session.event_stream_since(crate::agent::messages::GetEventStreamSince {
+                after_source_seq: after,
+                limit,
+            })
         };
 
         // Full page from the beginning includes the host stream tip.
@@ -6683,11 +6425,13 @@ mod tests {
     #[tokio::test]
     async fn test_get_session_limits_returns_ok() {
         let f = ActorFixture::new().await;
-        let limits = f
-            .actor_ref
-            .ask(GetSessionLimits)
-            .await
-            .expect("ask GetSessionLimits");
+        let limits = crate::agent::local_session::LocalSession::new(
+            f._session_id.clone(),
+            f.actor_ref.clone(),
+            f.config.clone(),
+        )
+        .session_limits()
+        .expect("ask GetSessionLimits");
         // No limits middleware configured, so None is correct
         assert!(limits.is_none());
     }

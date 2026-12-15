@@ -404,6 +404,7 @@ mod event_relay_mesh_tests {
         let session_ref = crate::test_helpers::fixtures::remote_session_over_test_mesh(
             &session_ref_local,
             &session_id,
+            &f.config,
             f.config.event_sink.fanout().clone(),
         )
         .await;
@@ -683,6 +684,7 @@ mod event_relay_mesh_tests {
         let session_ref = crate::test_helpers::fixtures::remote_session_over_test_mesh(
             &session_ref_local,
             &session_id,
+            &f.config,
             f.config.event_sink.fanout().clone(),
         )
         .await;
@@ -754,6 +756,7 @@ mod event_relay_mesh_tests {
             crate::test_helpers::fixtures::serve_session_with_events(
                 mesh,
                 &local_ref,
+                &fixture.config,
                 &session_id,
                 Some(fixture.config.event_sink.fanout().clone()),
             ),
@@ -873,6 +876,7 @@ mod event_relay_mesh_tests {
             crate::test_helpers::fixtures::serve_session_with_events(
                 mesh,
                 &local_ref,
+                &fixture.config,
                 &session_id,
                 Some(fixture.config.event_sink.fanout().clone()),
             ),
@@ -982,6 +986,7 @@ mod event_relay_mesh_tests {
             crate::test_helpers::fixtures::serve_session_with_events(
                 mesh,
                 &session_ref_local,
+                &f.config,
                 &session_id,
                 Some(f.config.event_sink.fanout().clone()),
             ),

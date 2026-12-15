@@ -25,15 +25,32 @@ use crate::test_helpers::fixtures::test_agent_config;
 // ═══════════════════════════════════════════════════════════════════════════
 //  Test helpers
 // ═══════════════════════════════════════════════════════════════════════════
+/// The endpoint of the session `id` that `actor` serves with `config` (its reads
+/// use the session id).
+fn endpoint_of(
+    id: &str,
+    actor: kameo::actor::ActorRef<SessionActor>,
+    config: &Arc<KernelContext>,
+) -> Arc<dyn SessionEndpoint> {
+    Arc::new(
+        querymt_agent_runtime::agent::local_session::LocalSession::new(id, actor, config.clone()),
+    )
+}
 
 /// Persist and spawn a `SessionActor` with default runtime.
 async fn spawn_test_session_with_id(
     config: Arc<KernelContext>,
     session_id: &str,
 ) -> (Arc<dyn SessionEndpoint>, String) {
-    let (actor, id) = spawn_test_actor_with_id(config, session_id).await;
+    let (actor, id) = spawn_test_actor_with_id(config.clone(), session_id).await;
     (
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor),
+        std::sync::Arc::new(
+            querymt_agent_runtime::agent::local_session::LocalSession::new(
+                id.clone(),
+                actor,
+                config,
+            ),
+        ),
         id,
     )
 }
@@ -171,9 +188,10 @@ async fn test_local_ref_mode_model_bindings_are_session_scoped() {
         HashMap::new(),
         querymt_agent_runtime::agent::core::McpToolState::empty(),
     );
-    let resumed = querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(
-        SessionActor::new(config, first_session_id, runtime),
-    ));
+    let resumed = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(SessionActor::new(config.clone(), first_session_id, runtime)),
+        &config,
+    );
 
     let resumed_plan = resumed
         .get_session_control()
@@ -224,18 +242,21 @@ async fn stale_actor_rebases_mode_after_revision_conflict() {
         .expect("initialize control state");
     assert_eq!(initial.revision, 1);
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(
-        SessionActor::new(
-            config.clone(),
-            session_id.clone(),
-            SessionRuntime::new(
-                None,
-                HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
-            ),
-        )
-        .with_control_state(initial),
-    ));
+    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(
+            SessionActor::new(
+                config.clone(),
+                session_id.clone(),
+                SessionRuntime::new(
+                    None,
+                    HashMap::new(),
+                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                ),
+            )
+            .with_control_state(initial),
+        ),
+        &config,
+    );
 
     let advanced = fresh
         .set_mode(AgentMode::Plan)
@@ -271,18 +292,21 @@ async fn stale_actor_rebases_model_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(
-        SessionActor::new(
-            config,
-            session_id,
-            SessionRuntime::new(
-                None,
-                HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
-            ),
-        )
-        .with_control_state(initial),
-    ));
+    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(
+            SessionActor::new(
+                config.clone(),
+                session_id,
+                SessionRuntime::new(
+                    None,
+                    HashMap::new(),
+                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                ),
+            )
+            .with_control_state(initial),
+        ),
+        &config,
+    );
 
     fresh
         .set_mode(AgentMode::Plan)
@@ -318,18 +342,21 @@ async fn stale_actor_rebases_reasoning_effort_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(
-        SessionActor::new(
-            config.clone(),
-            session_id.clone(),
-            SessionRuntime::new(
-                None,
-                HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
-            ),
-        )
-        .with_control_state(initial),
-    ));
+    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(
+            SessionActor::new(
+                config.clone(),
+                session_id.clone(),
+                SessionRuntime::new(
+                    None,
+                    HashMap::new(),
+                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                ),
+            )
+            .with_control_state(initial),
+        ),
+        &config,
+    );
 
     fresh
         .set_mode(AgentMode::Review)
@@ -366,18 +393,21 @@ async fn stale_actor_rebases_llm_config_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(
-        SessionActor::new(
-            config.clone(),
-            session_id.clone(),
-            SessionRuntime::new(
-                None,
-                HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
-            ),
-        )
-        .with_control_state(initial),
-    ));
+    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(
+            SessionActor::new(
+                config.clone(),
+                session_id.clone(),
+                SessionRuntime::new(
+                    None,
+                    HashMap::new(),
+                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                ),
+            )
+            .with_control_state(initial),
+        ),
+        &config,
+    );
 
     fresh
         .set_reasoning_effort(Some(ReasoningEffort::Low))
@@ -430,18 +460,21 @@ async fn stale_actor_keeps_explicit_llm_config_effort_after_revision_conflict() 
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(
-        SessionActor::new(
-            config.clone(),
-            session_id.clone(),
-            SessionRuntime::new(
-                None,
-                HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
-            ),
-        )
-        .with_control_state(initial),
-    ));
+    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(
+            SessionActor::new(
+                config.clone(),
+                session_id.clone(),
+                SessionRuntime::new(
+                    None,
+                    HashMap::new(),
+                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                ),
+            )
+            .with_control_state(initial),
+        ),
+        &config,
+    );
 
     fresh
         .set_reasoning_effort(Some(ReasoningEffort::Low))
@@ -1287,6 +1320,7 @@ mod node_manager_tests {
             &ingress,
             store.clone(),
             &session,
+            &config,
             &id,
         );
         let input = |delivery, expected_run_id| {
@@ -1514,6 +1548,7 @@ mod node_manager_tests {
         kameo::actor::ActorRef<SessionActor>,
         libp2p::PeerId,
         tempfile::TempDir,
+        Arc<KernelContext>,
     ) {
         use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 
@@ -1530,9 +1565,9 @@ mod node_manager_tests {
             .replace_grant(&key, initial.revision, PeerGrant::Full)
             .await
             .unwrap();
-        let (session, _) = spawn_test_actor_with_id(config, session_id).await;
-        crate::test_helpers::fixtures::serve_session(&mesh, &session, session_id);
-        (mesh, session, peer, dir)
+        let (session, _) = spawn_test_actor_with_id(config.clone(), session_id).await;
+        crate::test_helpers::fixtures::serve_session(&mesh, &session, &config, session_id);
+        (mesh, session, peer, dir, config)
     }
 
     fn not_delivered_actor_not_running(
@@ -1561,7 +1596,7 @@ mod node_manager_tests {
         use querymt_agent_runtime::agent::messages::Cancel;
         use querymt_remote::mesh_ingress::MeshIngress;
 
-        let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
+        let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
         // The reference of session A now belongs to session B.
         not_delivered_actor_not_running(
@@ -1577,10 +1612,11 @@ mod node_manager_tests {
                 .await,
         );
         // The refusal runs no handler: the actor saw no message at all.
-        let status = querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone())
-            .get_runtime_status()
-            .await
-            .unwrap();
+        let status =
+            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone(), &config)
+                .get_runtime_status()
+                .await
+                .unwrap();
         assert_eq!(
             status.phase,
             querymt_agent_core::runtime_status::SessionRuntimePhase::Idle
@@ -1592,9 +1628,10 @@ mod node_manager_tests {
         use querymt_agent_runtime::agent::messages::SetMode;
         use querymt_remote::mesh_ingress::MeshIngress;
 
-        let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
+        let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
-        let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone());
+        let local =
+            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone(), &config);
         let before = local.get_mode().await.unwrap();
         assert_ne!(before, AgentMode::Plan);
         not_delivered_actor_not_running(
@@ -1956,7 +1993,7 @@ mod node_manager_tests {
         use querymt_agent_runtime::agent::messages::SetMode;
         use querymt_remote::mesh_ingress::MeshIngress;
 
-        let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
+        let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
         let response = ingress
             .handle_v1(
@@ -1978,7 +2015,7 @@ mod node_manager_tests {
             "{response:?}"
         );
         assert_eq!(
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session)
+            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session, &config)
                 .get_mode()
                 .await
                 .unwrap(),
@@ -1992,7 +2029,7 @@ mod node_manager_tests {
         use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
         use querymt_remote::mesh_ingress::MeshIngress;
 
-        let (mesh, session, peer, _dir) = session_owner_fixture(TEST_SESSION).await;
+        let (mesh, session, peer, _dir, _config) = session_owner_fixture(TEST_SESSION).await;
         let ingress = mesh.inbound_router();
         let request = |message_remote_id: &'static str, payload: Vec<u8>| SwarmRequest::Ask {
             actor_id: crate::test_helpers::fixtures::gateway_id(&session),
@@ -2033,9 +2070,10 @@ mod node_manager_tests {
             mode: AgentMode,
         }
 
-        let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
+        let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
-        let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone());
+        let local =
+            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone(), &config);
         let before = local.get_mode().await.unwrap();
         // The bare message, without the session id the owner requires.
         let legacy = || SwarmRequest::Ask {
@@ -2088,7 +2126,7 @@ mod node_manager_tests {
             .await
             .unwrap();
         let (session, id) = spawn_test_actor_with_id(config.clone(), "stopped-owner-actor").await;
-        crate::test_helpers::fixtures::serve_session(&mesh, &session, &id);
+        crate::test_helpers::fixtures::serve_session(&mesh, &session, &config, &id);
         let holder = std::sync::Arc::new(crate::actor_ref::RemoteSession {
             actor_ref: crate::test_helpers::fixtures::gateway_ref(&session).await,
             peer_label: "owner".into(),
@@ -2157,7 +2195,7 @@ mod node_manager_tests {
                 .await
                 .unwrap();
             let (session, id) = spawn_test_actor_with_id(owner.clone(), name).await;
-            crate::test_helpers::fixtures::serve_session(&mesh, &session, &id);
+            crate::test_helpers::fixtures::serve_session(&mesh, &session, &owner, &id);
             let (viewer_config, viewer_dir) = test_agent_config().await;
             let viewer = crate::extension::handle_with_mesh(viewer_config);
             let session_ref = std::sync::Arc::new(crate::actor_ref::RemoteSession {
@@ -2389,6 +2427,7 @@ mod node_manager_tests {
                 serve_session_with_events(
                     &mesh,
                     &session,
+                    &config,
                     &id,
                     Some(config.event_sink.fanout().clone()),
                 );
@@ -2400,11 +2439,11 @@ mod node_manager_tests {
                         Some(peer.to_string()),
                         None,
                     )
-                    .with_gap_source(
-                        querymt_agent_runtime::agent::local_endpoint::test_endpoint(
-                            session.clone(),
-                        ),
-                    ),
+                    .with_gap_source(endpoint_of(
+                        &id,
+                        session.clone(),
+                        &config,
+                    )),
                 );
                 register_session_relay(mesh.inbound_router(), &relay, peer, &id);
                 let relay_ref = relay.clone().into_remote_ref().await;
@@ -2612,7 +2651,7 @@ mod node_manager_tests {
             };
 
             let owner = Owner::start("peer-turn-order", PeerGrant::Full).await;
-            let run_id = seed_loopback_peer_run(&owner.session, &owner.mesh).await;
+            let run_id = seed_loopback_peer_run(&owner.session, &owner.config, &owner.mesh).await;
             let mut events = owner.config.event_sink.fanout().subscribe();
             let release = owner.hold_the_session().await;
 
@@ -2819,7 +2858,7 @@ mod node_manager_tests {
                 kameo::actor::ActorId::new_with_peer_id(42, peer()),
                 kameo::actor::ActorId::new_with_peer_id(42, peer()),
             );
-            let mut gateway = SessionGateway::for_test(&owner.session);
+            let mut gateway = SessionGateway::for_test(&owner.session, &owner.config);
             gateway.insert_forwarder(a, "relay/peer-a", handle());
             assert!(
                 !gateway.remove_forwarder(b, "relay/peer-a"),
@@ -3066,6 +3105,7 @@ mod node_manager_tests {
             crate::test_helpers::fixtures::serve_session_with_events(
                 &owner_mesh,
                 &session,
+                &config,
                 &id,
                 Some(config.event_sink.fanout().clone()),
             );
@@ -3078,9 +3118,7 @@ mod node_manager_tests {
                     Some(peer.to_string()),
                     None,
                 )
-                .with_gap_source(
-                    querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone()),
-                ),
+                .with_gap_source(endpoint_of(&id, session.clone(), &config)),
             );
             register_session_relay(ingress, &relay, peer, &id);
             let relay_ref = relay.into_remote_ref().await;
@@ -3636,8 +3674,8 @@ mod node_manager_tests {
         let router = mesh.inbound_router();
         let (manager, _, _manager_dir) = spawn_test_node_manager_no_mesh().await;
         RemoteNodeManager::register_guarded_discovery(router, mesh.quota_store().clone(), &manager);
-        let (session, id) = spawn_test_actor_with_id(config, "route-coverage").await;
-        crate::test_helpers::fixtures::serve_session(&mesh, &session, &id);
+        let (session, id) = spawn_test_actor_with_id(config.clone(), "route-coverage").await;
+        crate::test_helpers::fixtures::serve_session(&mesh, &session, &config, &id);
 
         for (actor, actor_id, expected) in [
             (
@@ -3760,7 +3798,7 @@ mod node_manager_tests {
             .unwrap();
         let session = SessionActor::spawn(SessionActor::new(config.clone(), id.clone(), runtime));
         session.wait_for_startup().await;
-        crate::test_helpers::fixtures::serve_session(&mesh, &session, &id);
+        crate::test_helpers::fixtures::serve_session(&mesh, &session, &config, &id);
         let input = SubmitSessionInput::new(SubmitInput {
             session_id: id.clone(),
             client_input_id: None,
@@ -4699,8 +4737,8 @@ mod node_manager_tests {
             )
             .await
             .unwrap();
-        let (session, id) = spawn_test_actor_with_id(config, "peer-model-selection").await;
-        crate::test_helpers::fixtures::serve_session(&mesh, &session, &id);
+        let (session, id) = spawn_test_actor_with_id(config.clone(), "peer-model-selection").await;
+        crate::test_helpers::fixtures::serve_session(&mesh, &session, &config, &id);
         let select = |node: Option<String>| {
             session_ask_for(
                 crate::test_helpers::fixtures::gateway_id(&session),
@@ -5533,13 +5571,13 @@ async fn test_from_actor_ref_into_local() {
         HashMap::new(),
         querymt_agent_runtime::agent::core::McpToolState::empty(),
     );
-    let actor = SessionActor::new(config, "from-test".to_string(), runtime);
+    let actor = SessionActor::new(config.clone(), "from-test".to_string(), runtime);
     let actor_ref = SessionActor::spawn(actor);
     actor_ref.wait_for_startup().await;
 
     // Test the From<ActorRef<SessionActor>> conversion
     let session_ref: Arc<dyn SessionEndpoint> =
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref);
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref, &config);
     assert!(!session_ref.is_remote());
     assert_eq!(session_ref.node_label(), "local");
 }
@@ -5589,10 +5627,10 @@ async fn test_registry_insert_via_actor_ref() {
     let actor_ref = SessionActor::spawn(actor);
     actor_ref.wait_for_startup().await;
 
-    let mut registry = SessionRegistry::new(config);
+    let mut registry = SessionRegistry::new(config.clone());
     registry.insert(
         "raw-actor".to_string(),
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref),
+        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref, &config),
     );
 
     let stored = registry.get("raw-actor").expect("should exist");

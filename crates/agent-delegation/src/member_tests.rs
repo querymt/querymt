@@ -355,9 +355,6 @@ mod repository_knowledge {
             ) -> Result<String, ToolError> {
                 Ok(String::new())
             }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
         }
 
         let repo = tempfile::tempdir().unwrap();

@@ -351,9 +351,6 @@ mod roster_changes {
         ) -> Result<String, ToolError> {
             Ok(String::new())
         }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
     }
 
     fn spec(id: &str) -> MemberSpec {
@@ -1249,9 +1246,6 @@ mod service_lifecycle {
             _metadata: Option<serde_json::Value>,
         ) -> Result<String, ToolError> {
             Ok(String::new())
-        }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
         }
     }
 

@@ -248,7 +248,6 @@ pub async fn build_root(
         );
     }
     let handle = Arc::new(AgentRuntime::from_config_with(config.clone(), extensions));
-    config.bind_owner_host(&handle);
 
     // The configured delegates are built now that the root's port exists, and
     // a bad entry fails the build, as when they were built before the handle.

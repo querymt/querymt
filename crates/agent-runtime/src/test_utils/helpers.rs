@@ -614,7 +614,7 @@ impl UndoTestFixture {
         let mut registry = self.handle.registry.lock().await;
         registry.insert(
             session_id.to_string(),
-            crate::agent::local_endpoint::test_endpoint(actor_ref),
+            crate::agent::local_endpoint::test_endpoint(actor_ref, &self.handle.config),
         );
         workspace_cell
     }

@@ -13,6 +13,10 @@ use querymt_agent_core::slash::builtin::{Builtin, BuiltinHost};
 /// changed through [`SessionToolsCx::emitter`](super::SessionToolsCx::emitter).
 ///
 /// A session advertises exactly the commands it expands (`PromptExpansion`).
+///
+/// `cx.tool_config()` is `None` in `advertised`, `opened` and `reload`: the
+/// kernel asks the catalogs over the session's runtime, outside the actor's
+/// mailbox, where the turn's tool selection is not at hand.
 #[async_trait]
 pub trait CommandCatalog: Send + Sync {
     /// The commands this provider advertises for the session of `cx`. A

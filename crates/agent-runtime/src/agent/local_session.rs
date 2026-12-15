@@ -9,6 +9,7 @@
 //! - typed per-session state for extensions, [`LocalSession::ext`] and
 //!   [`LocalSession::ext_or_insert_with`], dropped with the session.
 
+use crate::agent::agent_config::KernelContext;
 use crate::agent::session_actor::SessionActor;
 use kameo::actor::ActorRef;
 use kameo::error::SendError;
@@ -147,6 +148,9 @@ where
 /// State that lives as long as the session's handle does.
 struct SessionState {
     session_id: String,
+    /// The session's kernel context: the reads that do not use the mailbox
+    /// (history, event stream, limits, files) read it (deviations.md DEV-170).
+    context: Arc<KernelContext>,
     ext: Mutex<TypeMap>,
     /// The fanout the session's events are published on, when the registrant
     /// knows it (a peer's live subscription reads it without the mailbox).
@@ -206,10 +210,15 @@ impl fmt::Debug for LocalSession {
 }
 
 impl LocalSession {
-    /// The handle of the session `session_id`, served by `actor`.
+    /// The handle of the session `session_id`, served by `actor`, whose
+    /// kernel context is `context`.
     #[must_use]
-    pub fn new(session_id: impl Into<String>, actor: ActorRef<SessionActor>) -> Self {
-        Self::build(session_id.into(), actor, None)
+    pub fn new(
+        session_id: impl Into<String>,
+        actor: ActorRef<SessionActor>,
+        context: Arc<KernelContext>,
+    ) -> Self {
+        Self::build(session_id.into(), actor, context, None)
     }
 
     /// The handle of the session `session_id`, served by `actor`, whose events
@@ -218,24 +227,32 @@ impl LocalSession {
     pub fn with_events(
         session_id: impl Into<String>,
         actor: ActorRef<SessionActor>,
+        context: Arc<KernelContext>,
         events: Arc<querymt_agent_services::event_fanout::EventFanout>,
     ) -> Self {
-        Self::build(session_id.into(), actor, Some(events))
+        Self::build(session_id.into(), actor, context, Some(events))
     }
 
     fn build(
         session_id: String,
         actor: ActorRef<SessionActor>,
+        context: Arc<KernelContext>,
         events: Option<Arc<querymt_agent_services::event_fanout::EventFanout>>,
     ) -> Self {
         Self {
             actor,
             state: Arc::new(SessionState {
                 session_id,
+                context,
                 ext: Mutex::new(TypeMap::new()),
                 events,
             }),
         }
+    }
+
+    /// The session's kernel context.
+    pub(crate) fn context(&self) -> &Arc<KernelContext> {
+        &self.state.context
     }
 
     /// The fanout the session's events are published on, if it is known.
@@ -473,7 +490,7 @@ mod tests {
             .expect("a local session")
             .actor()
             .clone();
-        let session = LocalSession::new(session_id.clone(), actor);
+        let session = LocalSession::new(session_id.clone(), actor, fixture.handle.config.clone());
         assert_eq!(session.session_id(), session_id);
         assert!(session.ext::<CountDrops>().is_none());
 
@@ -506,5 +523,63 @@ mod tests {
         drop(first);
         drop(second);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    /// The plain reads do not use the mailbox (deviations.md DEV-170): a
+    /// session whose actor stopped answers them as a stopped actor did, with
+    /// the same variant and text.
+    #[tokio::test]
+    async fn plain_reads_of_a_stopped_actor_answer_actor_not_running() {
+        use crate::agent::file_proxy::FileProxyError;
+        use crate::error::AgentError;
+        use crate::extension::SessionEndpoint;
+        let fixture = TestAgent::new().await;
+        let response = fixture
+            .handle
+            .new_session(crate::acp::protocol::NewSessionRequest::new(
+                std::path::PathBuf::from("/tmp"),
+            ))
+            .await
+            .expect("a session is created");
+        let session_id = response.session_id.to_string();
+        let actor = fixture
+            .handle
+            .registry
+            .lock()
+            .await
+            .get(&session_id)
+            .expect("session is registered")
+            .local()
+            .expect("a local session")
+            .actor()
+            .clone();
+        let session = LocalSession::new(session_id, actor.clone(), fixture.handle.config.clone());
+        assert!(session.history().await.is_ok());
+        actor.stop_gracefully().await.expect("stop the actor");
+        actor.wait_for_shutdown().await;
+
+        assert!(matches!(
+            session.history().await,
+            Err(LocalCallError::NotRunning)
+        ));
+        let stopped =
+            |error: &AgentError| error.to_string() == "remote actor error: actor not running";
+        assert!(matches!(
+            session.get_user_prompts(None).await,
+            Err(ref error) if stopped(error)
+        ));
+        assert!(matches!(
+            session.get_session_limits().await,
+            Err(ref error) if stopped(error)
+        ));
+        let history = session.get_history().await.expect_err("a stopped actor");
+        assert!(
+            history.to_string().contains("actor not running"),
+            "{history}"
+        );
+        assert!(matches!(
+            session.get_file_index().await,
+            Err(FileProxyError::ActorSend(text)) if text == "actor not running"
+        ));
     }
 }

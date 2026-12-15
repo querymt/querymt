@@ -3549,9 +3549,6 @@ impl crate::tools::ToolContext for NoPromptCtx {
     ) -> Result<Vec<String>, crate::tools::ToolError> {
         panic!("no prompt expected");
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 fn skill_enum(tool: &crate::skills::SkillTool) -> Vec<String> {

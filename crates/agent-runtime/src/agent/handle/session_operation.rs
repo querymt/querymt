@@ -789,7 +789,7 @@ pub mod tests {
         ));
         handle.registry.lock().await.insert(
             session.public_id.clone(),
-            crate::agent::local_endpoint::test_endpoint(actor.clone()),
+            crate::agent::local_endpoint::test_endpoint(actor.clone(), &handle.config),
         );
 
         let resolved = handle

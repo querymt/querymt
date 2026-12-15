@@ -99,6 +99,8 @@ pub struct PreparedSession {
     pub mcp_servers: Vec<McpServer>,
     /// Working directory (for config event)
     pub cwd: Option<PathBuf>,
+    /// The kernel context the session's actor runs with.
+    pub(crate) context: Arc<KernelContext>,
     /// The fanout the session's events are published on.
     pub(crate) events: Arc<querymt_agent_services::event_fanout::EventFanout>,
     /// Keeps the per-session single-flight guard alive until the caller finishes
@@ -894,6 +896,7 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd,
+            context: self.config.clone(),
             events: self.config.event_sink.fanout().clone(),
             _single_flight_guard: None,
         })
@@ -1117,6 +1120,7 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd,
+            context: self.config.clone(),
             events: self.config.event_sink.fanout().clone(),
             _single_flight_guard: Some(single_flight_guard),
         };
@@ -1230,6 +1234,7 @@ impl SessionMaterializer {
             runtime: materialization.runtime,
             mcp_servers: resolved.effective(),
             cwd: cwd.clone(),
+            context: self.config.clone(),
             events: self.config.event_sink.fanout().clone(),
             _single_flight_guard: Some(single_flight_guard),
         };

@@ -47,6 +47,7 @@ impl ScriptedCommands {
             prompt_expansion: Some(self.clone()),
             command_catalogs: vec![self.clone()],
             model_selection: held.model_selection.clone(),
+            tool_state: held.tool_state.clone(),
         }));
     }
 
@@ -106,4 +107,14 @@ pub fn reported_model_id_for_tests<'a>(
     binding: &'a querymt_agent_core::session_control::SessionModelBinding,
 ) -> Option<&'a str> {
     super::reported_model_id(selection, binding)
+}
+
+/// [`super::TurnPorts::tool_state`] for the one test that pins which values the
+/// extensions registered for their tools (DEV-169 (5): `pub` under
+/// `test-support` only; its only user is the pin test of `querymt-agent`).
+#[must_use]
+pub fn tool_state_for_tests(
+    ports: &super::TurnPorts,
+) -> &Arc<querymt_agent_core::type_map::TypeMap> {
+    ports.tool_state()
 }

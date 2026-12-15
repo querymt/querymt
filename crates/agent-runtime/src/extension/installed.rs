@@ -6,6 +6,7 @@ use super::ports::Ports;
 use super::router::Router;
 use super::stage::StageTable;
 use super::turn_ports::TurnPorts;
+use querymt_agent_core::type_map::TypeMap;
 use std::sync::Arc;
 
 /// What a successful [`AgentRuntimeBuilder::build`](super::AgentRuntimeBuilder::build)
@@ -26,9 +27,12 @@ impl InstalledExtensions {
         stages: Arc<StageTable>,
         router: Router,
         lifecycle: Lifecycle,
+        tool_state: TypeMap,
     ) -> Self {
+        let mut turn_ports = ports.turn_ports();
+        turn_ports.tool_state = Arc::new(tool_state);
         Self {
-            turn_ports: Arc::new(ports.turn_ports()),
+            turn_ports: Arc::new(turn_ports),
             ports,
             stages,
             router,

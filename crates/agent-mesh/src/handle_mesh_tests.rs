@@ -330,6 +330,7 @@ async fn undo_on_a_session_owned_by_another_node() -> Result<()> {
     let remote = remote_session_over_test_mesh(
         &actor,
         &session_id,
+        &owner.handle.config,
         owner.handle.config.event_sink.fanout().clone(),
     )
     .await;

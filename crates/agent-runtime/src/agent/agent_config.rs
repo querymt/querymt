@@ -178,12 +178,6 @@ pub struct KernelContext {
     /// sessions may request isolated worktree execution and existing sessions
     /// resolve their persisted workspace binding before startup.
     pub workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
-    /// The handle built on this config, as the session layer worktree
-    /// operations act through (stopping an idle owner, announcing an
-    /// archive). Set once by [`Self::bind_owner_host`]; shared by every
-    /// clone of this config. Weak: the handle owns the config.
-    pub(crate) owner_host:
-        Arc<std::sync::OnceLock<std::sync::Weak<dyn crate::worktree::OwnerHost>>>,
     /// Lazy per-checkout repository knowledge. `None` unless the host enabled
     /// the feature; no root is resolved until a session uses it.
     pub repository_knowledge:
@@ -432,26 +426,6 @@ impl KernelContext {
     /// `None` means every session executes locally (existing behavior).
     pub fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
         self.workspace_service.clone()
-    }
-
-    /// Record `handle` (built on this config) as the session layer for
-    /// worktree operations run by tools. The first binding wins.
-    pub fn bind_owner_host(&self, handle: &Arc<crate::agent::AgentRuntime>) {
-        let weak: std::sync::Weak<crate::agent::AgentRuntime> = Arc::downgrade(handle);
-        if self.owner_host.set(weak).is_err() {
-            // Clones share the binding: a config bound to one handle and then
-            // reused for another would retire worktrees through the wrong one.
-            let bound = self.owner_host.get().map(|weak| weak.as_ptr().cast::<()>());
-            if bound != Some(Arc::as_ptr(handle).cast::<()>()) {
-                log::warn!("owner host already bound to another handle; keeping the first binding");
-                debug_assert!(false, "KernelContext::owner_host bound to two handles");
-            }
-        }
-    }
-
-    /// The session layer for worktree operations, while its handle lives.
-    pub(crate) fn owner_host(&self) -> Option<Arc<dyn crate::worktree::OwnerHost>> {
-        self.owner_host.get().and_then(std::sync::Weak::upgrade)
     }
 
     /// Prepares a snapshot configuration if enabled.

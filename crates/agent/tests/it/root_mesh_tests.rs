@@ -548,7 +548,7 @@ async fn remote_member_interaction_reaches_the_user() {
         .expect("the peer hosts the child session")
         .clone();
     let mesh = get_test_mesh().await;
-    let run_id = seed_loopback_peer_run(&child_actor, mesh).await;
+    let run_id = seed_loopback_peer_run(&child_actor, &delegation.peer.config, mesh).await;
     let (tx, waiter) = tokio::sync::oneshot::channel();
     register_pending_permission(
         &delegation.peer.config.pending_elicitations,

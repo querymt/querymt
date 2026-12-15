@@ -1960,7 +1960,11 @@ mod stdio_tests {
         let actor_ref = crate::agent::session_actor::SessionActor::spawn(actor);
         fixture.handle.registry.lock().await.insert(
             session_id.clone(),
-            crate::agent::local_endpoint::test_endpoint(actor_ref),
+            std::sync::Arc::new(crate::agent::local_session::LocalSession::new(
+                session_id.clone(),
+                actor_ref,
+                fixture.config.clone(),
+            )),
         );
 
         let (notifications, _count) = super::replay_loaded_session(

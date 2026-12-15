@@ -22,13 +22,13 @@ use querymt_agent_runtime::agent::handle::utils::ext_json_response;
 use querymt_agent_runtime::agent::session_materializer::ReadOnlyReason;
 use querymt_agent_runtime::config::{MemberBuildSpec, RuntimeScope};
 use querymt_agent_runtime::extension::{
-    AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError,
-    MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionError, ExtensionFactory, ExtensionId,
+    InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply, WeakAgentRuntime,
 };
 use querymt_agent_services::worktree::{
     FollowUp, HandoffHost, HandoffOptions, IsolatedSessionSpawner, Issuer, MergeOptions, OwnerHost,
-    WorkspaceTarget, WorktreeCreateRequest, WorktreeError, WorktreeOpError, WorktreeOps,
-    WorktreeRecoverResponse,
+    OwnerHostSlot, WorkspaceService, WorkspaceTarget, WorktreeCreateRequest, WorktreeError,
+    WorktreeOpError, WorktreeOps, WorktreeRecoverResponse,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -1273,7 +1273,15 @@ impl MemberInstaller for WorktreeMember {
         // A member has the worktree extension of its own configuration (it
         // handles `/worktree` as a prompt, lists the methods while it has the
         // service), and derives no members of its own.
-        builder.extension(WorktreeExtension::member_factory());
+        // The member is its own owner: its slot is filled once the member
+        // is built (a member does not rely on `start`).
+        let owner = Arc::new(OwnerHostSlot::new());
+        builder.extension(WorktreeExtension::member_factory(owner.clone()));
+        builder.after_build(move |runtime| {
+            let weak: std::sync::Weak<AgentRuntime> = Arc::downgrade(runtime);
+            let host: std::sync::Weak<dyn OwnerHost> = weak;
+            owner.bind(host);
+        });
         Ok(())
     }
 }
@@ -1286,6 +1294,13 @@ impl MemberInstaller for WorktreeMember {
 /// member the shared workspace service.
 pub struct WorktreeExtension {
     managed: bool,
+    /// The runtime's workspace service, as its configuration holds it: the
+    /// one value the tools look up (design D5, task 7.10).
+    service: Option<Arc<WorkspaceService>>,
+    /// The session layer a tool reaches, filled with the runtime itself: by
+    /// `start` for a root, after the build for a member.
+    owner: Arc<OwnerHostSlot>,
+    binds_on_start: bool,
     /// What a member of this runtime gets of it; `None` for a member, which
     /// derives no members.
     member_installer: Option<Arc<dyn MemberInstaller>>,
@@ -1299,17 +1314,24 @@ impl WorktreeExtension {
     pub fn of(config: &querymt_agent_runtime::agent::agent_config::KernelContext) -> Self {
         Self {
             managed: config.workspace_service().is_some(),
+            service: config.workspace_service(),
+            owner: Arc::new(OwnerHostSlot::new()),
+            binds_on_start: true,
             member_installer: Some(Arc::new(WorktreeMember {
                 service: config.workspace_service(),
             })),
         }
     }
 
-    /// The extension of a member runtime, which gives nothing to members.
-    fn member_factory() -> ExtensionFactory {
-        Box::new(|env| {
+    /// The extension of a member runtime, which gives nothing to members;
+    /// `owner` is filled when the member is built.
+    fn member_factory(owner: Arc<OwnerHostSlot>) -> ExtensionFactory {
+        Box::new(move |env| {
             Arc::new(Self {
                 managed: env.config.workspace_service().is_some(),
+                service: env.config.workspace_service(),
+                owner,
+                binds_on_start: false,
                 member_installer: None,
             })
         })
@@ -1392,15 +1414,30 @@ served!(
     |h, req| WorktreeExtension::handle_ext_worktree_archive(h, req)
 );
 
+#[async_trait::async_trait]
 impl Extension for WorktreeExtension {
     fn id(&self) -> ExtensionId {
         Self::ID
+    }
+
+    async fn start(&self, runtime: &WeakAgentRuntime) -> Result<(), ExtensionError> {
+        if self.binds_on_start {
+            let host: std::sync::Weak<dyn OwnerHost> = runtime.clone();
+            self.owner.bind(host);
+        }
+        Ok(())
     }
 
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         if self.managed {
             b.restricted_cold_resume(|| false);
         }
+        // What the worktree tools read from their context: the service the
+        // configuration holds, and the slot of the session layer.
+        if let Some(service) = &self.service {
+            b.tool_state(service.clone());
+        }
+        b.tool_state(self.owner.clone());
         // `/worktree` as a prompt, managed or not: without a workspace
         // service the handler answers with the unavailable reply itself.
         b.ports().builtin_command(

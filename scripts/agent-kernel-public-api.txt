@@ -57,7 +57,6 @@ agent/agent_config.rs: field struct OfferedTool::tool
 agent/agent_config.rs: field struct SessionBridgeRoute::bridge
 agent/agent_config.rs: field struct ToolInventory::left_out
 agent/agent_config.rs: field struct ToolInventory::offered
-agent/agent_config.rs: fn impl KernelContext::bind_owner_host
 agent/agent_config.rs: fn impl KernelContext::budget_cap_usd
 agent/agent_config.rs: fn impl KernelContext::budget_pricing
 agent/agent_config.rs: fn impl KernelContext::collect_tools
@@ -465,9 +464,14 @@ agent/load_telemetry.rs: fn impl LoadProbe::mesh_delta
 agent/load_telemetry.rs: fn impl LoadProbe::start
 agent/load_telemetry.rs: fn record_mesh_history_request
 agent/load_telemetry.rs: struct LoadProbe
+agent/local_endpoint.rs: fn impl LocalSession::event_stream_chunk
+agent/local_endpoint.rs: fn impl LocalSession::file_index
+agent/local_endpoint.rs: fn impl LocalSession::history
 agent/local_endpoint.rs: fn impl LocalSession::runtime
+agent/local_endpoint.rs: fn impl LocalSession::session_limits
 agent/local_endpoint.rs: fn impl LocalSession::tell_scheduled_prompt
 agent/local_endpoint.rs: fn impl LocalSession::tool_inventory
+agent/local_endpoint.rs: fn impl LocalSession::user_prompts
 agent/local_endpoint.rs: fn map_local_prompt_send_error
 agent/local_endpoint.rs: fn prompt_with_authority
 agent/local_endpoint.rs: fn test_endpoint
@@ -621,7 +625,6 @@ agent/messages.rs: struct GetMode
 agent/messages.rs: struct GetReasoningEffort
 agent/messages.rs: struct GetRuntime
 agent/messages.rs: struct GetRuntimeStatus
-agent/messages.rs: struct GetSessionCommands
 agent/messages.rs: struct GetSessionControl
 agent/messages.rs: struct GetSessionLimits
 agent/messages.rs: struct GetToolInventory
@@ -630,7 +633,6 @@ agent/messages.rs: struct ListPendingInteractions
 agent/messages.rs: struct Prompt
 agent/messages.rs: struct ReadRemoteFile
 agent/messages.rs: struct Redo
-agent/messages.rs: struct ReloadSlashCommands
 agent/messages.rs: struct ResolveInteraction
 agent/messages.rs: struct RunTasks
 agent/messages.rs: struct ScheduledPrompt
@@ -1120,6 +1122,7 @@ extension/builder.rs: fn impl AgentRuntimeBuilder::require
 extension/builder.rs: fn impl AgentRuntimeBuilder::restricted_cold_resume
 extension/builder.rs: fn impl AgentRuntimeBuilder::shutdown_cap
 extension/builder.rs: fn impl AgentRuntimeBuilder::stop_deadline
+extension/builder.rs: fn impl AgentRuntimeBuilder::tool_state
 extension/builder.rs: struct AgentRuntimeBuilder
 extension/builtin_command.rs: fn trait BuiltinCommandHandler::handle
 extension/builtin_command.rs: trait BuiltinCommandHandler

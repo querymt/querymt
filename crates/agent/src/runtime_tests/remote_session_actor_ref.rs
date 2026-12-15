@@ -120,6 +120,7 @@ mod session_actor_ref_remote_tests {
         let gateway = crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
             mesh,
             &local_ref,
+            &host_config,
             &session_id,
             Some(host_config.event_sink.fanout().clone()),
         );
@@ -150,9 +151,16 @@ mod session_actor_ref_remote_tests {
     /// The host session runs a turn of the loopback peer: a peer reaches the
     /// pending interactions of a session only while its own turn runs. The
     /// fixture registers interactions under the returned run id.
-    async fn seed_peer_run(local: &kameo::actor::ActorRef<SessionActor>) -> String {
-        crate::agent::remote::test_helpers::seed_loopback_peer_run(local, get_test_mesh().await)
-            .await
+    async fn seed_peer_run(
+        local: &kameo::actor::ActorRef<SessionActor>,
+        context: &std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+    ) -> String {
+        crate::agent::remote::test_helpers::seed_loopback_peer_run(
+            local,
+            context,
+            get_test_mesh().await,
+        )
+        .await
     }
 
     // ── E.1 ──────────────────────────────────────────────────────────────────
@@ -221,7 +229,7 @@ mod session_actor_ref_remote_tests {
         let owner_handle = crate::local_handle(owner_config.clone());
         owner_handle.registry.lock().await.insert(
             sid.clone(),
-            crate::agent::local_endpoint::test_endpoint(local.clone()),
+            crate::agent::local_endpoint::test_endpoint(local.clone(), &owner_config),
         );
         let manager = crate::agent::remote::RemoteNodeManager::spawn(
             crate::agent::remote::RemoteNodeManager::new(
@@ -1246,7 +1254,7 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e13").await;
-        let run_id = seed_peer_run(&local).await;
+        let run_id = seed_peer_run(&local, &host_config).await;
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::elicitation::register_pending_elicitation(
             &host_config.pending_elicitations,
@@ -1324,7 +1332,7 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host(label).await;
-        let run_id = seed_peer_run(&local).await;
+        let run_id = seed_peer_run(&local, &host_config).await;
         let alpha = crate::test_utils::TestAgent::new()
             .await
             .with_extensions(querymt_agent_mesh::extension::factories());
@@ -1585,7 +1593,7 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15").await;
-        let run_id = seed_peer_run(&local).await;
+        let run_id = seed_peer_run(&local, &host_config).await;
         let alpha = crate::test_utils::TestAgent::new()
             .await
             .with_extensions(querymt_agent_mesh::extension::factories());
@@ -1694,7 +1702,7 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15b").await;
-        let run_id = seed_peer_run(&local).await;
+        let run_id = seed_peer_run(&local, &host_config).await;
         let alpha = crate::test_utils::TestAgent::new()
             .await
             .with_extensions(querymt_agent_mesh::extension::factories());

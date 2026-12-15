@@ -784,6 +784,7 @@ mod tests {
         let remote_ref = crate::test_helpers::fixtures::serve_session(
             crate::test_helpers::fixtures::get_test_mesh().await,
             &fixture.spawn_actor(),
+            &fixture.registry.config,
             "test-session",
         )
         .into_remote_ref()

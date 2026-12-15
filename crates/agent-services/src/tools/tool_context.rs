@@ -5,9 +5,9 @@
 use super::context::*;
 use crate::knowledge::{KnowledgeStore, ScopePolicy};
 use async_trait::async_trait;
-use std::any::Any;
+use querymt_agent_core::type_map::TypeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 /// Core context trait that all tools receive during execution
@@ -90,15 +90,16 @@ pub trait ToolContext: Send + Sync {
         }
     }
 
-    /// Managed worktree workspace service, when the runtime has one.
-    fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
-        None
-    }
-
-    /// The session layer worktree operations stop and notify sessions
-    /// through, when the runtime provides it.
-    fn owner_host(&self) -> Option<Arc<dyn crate::worktree::OwnerHost>> {
-        None
+    /// What the extensions of the runtime registered for their tools
+    /// (`AgentRuntimeBuilder::tool_state`), keyed by type. A feature's tools
+    /// read it as `extensions().get::<Arc<T>>()`; a lookup that finds nothing
+    /// means the feature is not composed, and the tool answers as it did when
+    /// its getter returned `None`. The managed worktree service
+    /// (`Arc<WorkspaceService>`) and the worktree extension's
+    /// [`OwnerHostSlot`](crate::worktree::OwnerHostSlot) are read this way.
+    fn extensions(&self) -> &TypeMap {
+        static EMPTY: OnceLock<TypeMap> = OnceLock::new();
+        EMPTY.get_or_init(TypeMap::new)
     }
 
     /// Durable session store, for tools that resolve persisted records.
@@ -113,9 +114,6 @@ pub trait ToolContext: Send + Sync {
         content: String,
         metadata: Option<serde_json::Value>,
     ) -> Result<String, ToolError>;
-
-    /// Access to tool-specific context extensions
-    fn as_any(&self) -> &dyn Any;
 
     /// Access the workspace query bridge for language intelligence queries.
     ///

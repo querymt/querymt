@@ -8,6 +8,7 @@ use super::command_catalog::CommandCatalog;
 use super::model_selection::ModelSelection;
 use super::prompt_expansion::PromptExpansion;
 use super::session_tools::SessionTools;
+use querymt_agent_core::type_map::TypeMap;
 use std::sync::Arc;
 
 /// The providers of the ports a turn asks.
@@ -17,6 +18,9 @@ pub struct TurnPorts {
     pub(super) prompt_expansion: Option<Arc<dyn PromptExpansion>>,
     pub(super) command_catalogs: Vec<Arc<dyn CommandCatalog>>,
     pub(super) model_selection: Option<Arc<dyn ModelSelection>>,
+    /// What the extensions registered for their tools
+    /// (`AgentRuntimeBuilder::tool_state`).
+    pub(super) tool_state: Arc<TypeMap>,
 }
 
 impl TurnPorts {
@@ -36,6 +40,13 @@ impl TurnPorts {
     #[must_use]
     pub fn command_catalogs(&self) -> &[Arc<dyn CommandCatalog>] {
         &self.command_catalogs
+    }
+
+    /// The values the extensions registered for their tools, which the
+    /// kernel puts into each tool context it builds.
+    #[must_use]
+    pub(crate) fn tool_state(&self) -> &Arc<TypeMap> {
+        &self.tool_state
     }
 
     /// The model-selection provider, if there is one.

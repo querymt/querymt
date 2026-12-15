@@ -5,6 +5,21 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The endpoint of the session "test-session" that `actor` serves with `config`
+/// (its reads use the session's id).
+fn owner_endpoint(
+    actor: kameo::actor::ActorRef<SessionActor>,
+    config: &Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+) -> Arc<dyn querymt_agent_runtime::extension::SessionEndpoint> {
+    Arc::new(
+        querymt_agent_runtime::agent::local_session::LocalSession::new(
+            "test-session",
+            actor,
+            config.clone(),
+        ),
+    )
+}
+
 use kameo::actor::Spawn;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_runtime::AgentError;
@@ -75,9 +90,7 @@ impl SyncRig {
     fn sync(&self) -> crate::event_backfill::RemoteSync {
         crate::event_backfill::RemoteSync::new(
             self.sink.clone(),
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(
-                self.owner.actor_ref.clone(),
-            ),
+            owner_endpoint(self.owner.actor_ref.clone(), &self.owner.config),
             "test-session",
             "node-a",
             "peer-a",
@@ -168,7 +181,7 @@ async fn tail_first_open_reads_in_owner_order_and_resumes_without_gaps() {
     ));
     let resumed = crate::event_backfill::RemoteSync::new(
         restarted,
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(rig.owner.actor_ref.clone()),
+        owner_endpoint(rig.owner.actor_ref.clone(), &rig.owner.config),
         "test-session",
         "node-a",
         "peer-a",
@@ -350,7 +363,7 @@ async fn reopening_after_new_activity() {
     ));
     let fresh = crate::event_backfill::RemoteSync::new(
         restarted,
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(rig.owner.actor_ref.clone()),
+        owner_endpoint(rig.owner.actor_ref.clone(), &rig.owner.config),
         "test-session",
         "node-a",
         "peer-a",
@@ -389,8 +402,7 @@ async fn backfill_recovers_missed_events_and_dedups_overlap() {
         journal.clone(),
         fanout,
     ));
-    let session_ref =
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(fixture.actor_ref.clone());
+    let session_ref = owner_endpoint(fixture.actor_ref.clone(), &fixture.config);
 
     // Cursorless legacy rows remain stored, but the complete host snapshot
     // supersedes them in the remote read model without guessed identities.
@@ -541,9 +553,7 @@ async fn relay_lag_signal_fetches_missed_tail_without_a_later_event() {
         Some("node-a".to_string()),
         None,
     )
-    .with_gap_source(querymt_agent_runtime::agent::local_endpoint::test_endpoint(
-        host.actor_ref.clone(),
-    ));
+    .with_gap_source(owner_endpoint(host.actor_ref.clone(), &host.config));
     let relay_ref = <EventRelayActor as kameo::actor::Spawn>::spawn(relay);
 
     // Only the first two events arrive; 3 and 4 were dropped by the host
@@ -633,9 +643,7 @@ async fn relayed_sequence_gap_is_fetched_from_host_before_later_events() {
         Some("node-a".to_string()),
         None,
     )
-    .with_gap_source(querymt_agent_runtime::agent::local_endpoint::test_endpoint(
-        host.actor_ref.clone(),
-    ));
+    .with_gap_source(owner_endpoint(host.actor_ref.clone(), &host.config));
     let relay_ref = <EventRelayActor as kameo::actor::Spawn>::spawn(relay);
 
     // Events 2 and 3 never reach the relay; 4 arrives after 1.

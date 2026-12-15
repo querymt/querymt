@@ -244,7 +244,6 @@ impl AgentConfigBuilder {
             stages: crate::extension::StageSlot::new(Arc::default()),
             turn_ports: crate::extension::TurnPortsSlot::new(Arc::default()),
             workspace_service: self.workspace_service,
-            owner_host: Arc::default(),
             repository_knowledge: self.repository_knowledge,
             repository_delivery,
             repository_retrieval_usable: self.repository_retrieval_usable,

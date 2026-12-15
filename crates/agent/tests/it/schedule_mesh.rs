@@ -499,8 +499,8 @@ async fn sessions_off_blocks_an_existing_reference() {
     ));
     let ingress = InboundRouter::new(host, store.clone());
     fixtures::register_guarded_discovery(&ingress, store.clone(), &manager);
-    fixtures::register_session_history(&ingress, &session, &session_id);
-    let gateway = fixtures::register_file_proxy(&ingress, &session, &session_id);
+    fixtures::register_session_history(&ingress, &session, &config, &session_id);
+    let gateway = fixtures::register_file_proxy(&ingress, &session, &config, &session_id);
     let actor = gateway.id();
     let history = || {
         session_ask_for(
@@ -821,10 +821,14 @@ async fn sessions_off_blocks_an_existing_reference() {
     assert_eq!(denied.active_sessions, None);
     assert!(denied.capabilities.is_empty());
     assert!(
-        session
-            .ask(querymt_agent_runtime::agent::messages::GetHistory)
-            .await
-            .is_ok()
+        querymt_agent_runtime::agent::local_session::LocalSession::new(
+            session_id.clone(),
+            session.clone(),
+            config.clone()
+        )
+        .history()
+        .await
+        .is_ok()
     );
 }
 

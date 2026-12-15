@@ -476,6 +476,7 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
         crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
             mesh,
             &local_ref,
+            &host.handle.config,
             &session.public_id,
             Some(host.handle.config.event_sink.fanout().clone()),
         ),
@@ -557,6 +558,7 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
         crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
             mesh,
             &local_ref,
+            &f.handle.config,
             &session_id,
             Some(f.handle.config.event_sink.fanout().clone()),
         ),
@@ -598,7 +600,8 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
 
     // A peer cancels only a run of its own: the owner session runs a turn that
     // the loopback peer (this node, attached as a remote member) started.
-    crate::agent::remote::test_helpers::seed_loopback_peer_run(&local_ref, mesh).await;
+    crate::agent::remote::test_helpers::seed_loopback_peer_run(&local_ref, &f.handle.config, mesh)
+        .await;
     let mut rx = f.handle.subscribe_events();
     let notif = CancelNotification::new(SessionId::from(session_id.clone()));
     SendAgent::cancel(&f.handle, notif)
@@ -1329,8 +1332,10 @@ async fn register_profile_bound_delegate_session(
             crate::agent::core::McpToolState::empty(),
         ),
     );
-    let actor_ref =
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(SessionActor::spawn(actor));
+    let actor_ref = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(actor),
+        &local_handle.config,
+    );
     local_handle
         .registry
         .lock()
@@ -1867,7 +1872,8 @@ async fn test_reasoning_query_failure_falls_back_to_initial_config() {
             crate::agent::core::McpToolState::empty(),
         ),
     );
-    let session_ref = crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(actor));
+    let session_ref =
+        crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(actor), &f.handle.config);
     session_ref.shutdown().await.expect("shutdown actor");
 
     assert_eq!(

@@ -250,16 +250,6 @@ pub struct SessionDeliveryObservation {
 /// Get current LLM config for this session.
 pub struct GetLlmConfig;
 
-/// Local-only query: the commands the `CommandCatalog` providers advertise
-/// for this session, which are the ones it expands prompts with. Lets the
-/// advertised catalog and invocation share one authority. Not serializable:
-/// it never crosses the mesh.
-pub struct GetSessionCommands;
-
-/// Local-only: read the slash command files again (a global command file
-/// changed). Not serializable: it never crosses the mesh.
-pub struct ReloadSlashCommands;
-
 // ══════════════════════════════════════════════════════════════════════════
 //  Undo / Redo
 // ══════════════════════════════════════════════════════════════════════════
@@ -351,6 +341,7 @@ pub struct GetEventStream;
 /// reply so an oversized or hostile `limit` can neither wrap the journal's
 /// signed `LIMIT ?` cast nor materialize the whole stream at once; backfill
 /// pages at exactly this size.
+#[cfg(test)]
 pub(crate) const MAX_EVENT_STREAM_PAGE_SIZE: usize = 200;
 
 /// Retrieve one bounded page of the durable event stream after a source-side

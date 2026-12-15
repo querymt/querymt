@@ -248,7 +248,7 @@ mod tests {
         let name = scoped_session(&scope, id);
         let mut exports = SessionExports::default();
         exports.set_mesh(Some(mesh.clone()));
-        exports.insert(&LocalSession::new(id, actor.clone()));
+        exports.insert(&LocalSession::new(id, actor.clone(), f.config.clone()));
         assert!(mesh.has_re_register_fn(&name));
         assert!(mesh.leave_iroh_scope(mesh_id).unwrap());
         assert!(!mesh.has_re_register_fn(&name));
@@ -273,7 +273,7 @@ mod tests {
         let scope = MeshScopeId::lan_default();
         let name = scoped_session(&scope, id);
         let actor = spawn_actor(&f.config);
-        let session = LocalSession::new(id, actor.clone());
+        let session = LocalSession::new(id, actor.clone(), f.config.clone());
         let served = SessionGateway::serve(mesh, &session);
         assert_eq!(
             served

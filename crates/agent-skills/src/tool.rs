@@ -761,10 +761,6 @@ mod tests {
             }
             Ok(vec![answers.remove(0)])
         }
-
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
     }
 
     fn create_test_skill(name: &str, description: &str) -> Skill {
@@ -2374,9 +2370,6 @@ Body
                 .unwrap()
                 .push((question_id.to_string(), question.to_string()));
             Ok(vec![self.answer.to_string()])
-        }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
         }
     }
 

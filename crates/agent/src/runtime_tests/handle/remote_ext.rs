@@ -2284,7 +2284,13 @@ async fn owner_and_viewer_with_image_prompts(
     actor.wait_for_startup().await;
     viewer.handle.registry.lock().await.insert(
         session_id.clone(),
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor),
+        std::sync::Arc::new(
+            querymt_agent_runtime::agent::local_session::LocalSession::new(
+                session_id.clone(),
+                actor,
+                owner.handle.config.clone(),
+            ),
+        ),
     );
     (owner, viewer, session_id, message_ids)
 }

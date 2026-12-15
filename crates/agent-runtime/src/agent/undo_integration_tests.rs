@@ -1675,7 +1675,7 @@ async fn test_undo_without_snapshot_backend_reports_unavailable_backend() -> Res
     let actor_ref = SessionActor::spawn(actor);
     handle.registry.lock().await.insert(
         child_id.clone(),
-        crate::agent::local_endpoint::test_endpoint(actor_ref),
+        crate::agent::local_endpoint::test_endpoint(actor_ref, &handle.config),
     );
 
     let child_history = fixture

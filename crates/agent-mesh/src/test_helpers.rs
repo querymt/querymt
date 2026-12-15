@@ -54,6 +54,7 @@ pub(crate) async fn seed_peer_run(
 #[cfg(any(test, feature = "test-support"))]
 pub async fn seed_loopback_peer_run(
     actor: &kameo::actor::ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+    context: &std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
     mesh: &querymt_remote::MeshHandle,
 ) -> String {
     use crate::peer_turn::PeerTurn;
@@ -75,6 +76,7 @@ pub async fn seed_loopback_peer_run(
     let session = querymt_agent_runtime::agent::local_session::LocalSession::new(
         String::new(),
         actor.clone(),
+        context.clone(),
     );
     seed_peer_run(&session, run_id, peer).await;
     id
@@ -404,6 +406,7 @@ pub mod fixtures {
     /// use and reused after. It has no routes until a fixture registers some.
     fn fixture_gateway(
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        context: &Arc<KernelContext>,
         session_id: &str,
         events: Option<std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>>,
     ) -> (
@@ -432,11 +435,13 @@ pub mod fixtures {
             Some(events) => querymt_agent_runtime::agent::local_session::LocalSession::with_events(
                 session_id,
                 actor.clone(),
+                context.clone(),
                 events,
             ),
             None => querymt_agent_runtime::agent::local_session::LocalSession::new(
                 session_id,
                 actor.clone(),
+                context.clone(),
             ),
         };
         let weak = session.downgrade();
@@ -452,9 +457,10 @@ pub mod fixtures {
     pub fn serve_session(
         mesh: &MeshHandle,
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
-        serve_session_with_events(mesh, actor, session_id, None)
+        serve_session_with_events(mesh, actor, context, session_id, None)
     }
 
     /// [`serve_session`] for a session whose events a peer can subscribe to:
@@ -463,10 +469,11 @@ pub mod fixtures {
     pub fn serve_session_with_events(
         mesh: &MeshHandle,
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        context: &Arc<KernelContext>,
         session_id: &str,
         events: Option<std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>>,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id, events);
+        let (gateway, session) = fixture_gateway(actor, context, session_id, events);
         // A fixture may have registered only some routes (the history or the
         // file proxy): the full set is known by a route only it registers.
         let mode = <crate::session_gateway::SessionGateway as kameo::remote::RemoteMessage<
@@ -494,10 +501,11 @@ pub mod fixtures {
     pub async fn remote_session_over_test_mesh(
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
         session_id: &str,
+        context: &Arc<KernelContext>,
         events: std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>,
     ) -> std::sync::Arc<crate::RemoteSession> {
         let mesh = get_test_mesh().await;
-        let actor_ref = serve_session_with_events(mesh, actor, session_id, Some(events))
+        let actor_ref = serve_session_with_events(mesh, actor, context, session_id, Some(events))
             .into_remote_ref()
             .await;
         std::sync::Arc::new(crate::actor_ref::RemoteSession {
@@ -547,10 +555,11 @@ pub mod fixtures {
     /// A remote reference to the gateway that serves `actor` on the test mesh.
     pub async fn served_ref(
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        context: &Arc<KernelContext>,
         session_id: &str,
     ) -> kameo::actor::RemoteActorRef<crate::session_gateway::SessionGateway> {
         let mesh = get_test_mesh().await;
-        serve_session(mesh, actor, session_id)
+        serve_session(mesh, actor, context, session_id)
             .into_remote_ref()
             .await
     }
@@ -560,9 +569,10 @@ pub mod fixtures {
     pub fn register_session_history(
         router: &querymt_remote::mesh_ingress::InboundRouter,
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id, None);
+        let (gateway, session) = fixture_gateway(actor, context, session_id, None);
         crate::session_gateway::register_session_history(
             router,
             crate::session_gateway::SessionScope {
@@ -579,9 +589,10 @@ pub mod fixtures {
         router: &querymt_remote::mesh_ingress::InboundRouter,
         store: Arc<dyn querymt_remote::peer_access::GrantStore>,
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id, None);
+        let (gateway, session) = fixture_gateway(actor, context, session_id, None);
         crate::session_gateway::register_session_turns(
             router,
             store,
@@ -598,9 +609,10 @@ pub mod fixtures {
     pub fn register_file_proxy(
         router: &querymt_remote::mesh_ingress::InboundRouter,
         actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
-        let (gateway, session) = fixture_gateway(actor, session_id, None);
+        let (gateway, session) = fixture_gateway(actor, context, session_id, None);
         crate::session_gateway::register_file_proxy(
             router,
             crate::session_gateway::SessionScope {

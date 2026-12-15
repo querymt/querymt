@@ -254,24 +254,54 @@ impl AgentRuntime {
             registry
                 .session_ids()
                 .iter()
-                .filter_map(|id| registry.local_actor_ref(id).cloned())
+                .filter_map(|id| {
+                    registry
+                        .local_actor_ref(id)
+                        .cloned()
+                        .map(|actor| (id.clone(), actor))
+                })
                 .collect()
         };
-        for actor in actors {
-            let _ = actor
-                .ask(crate::agent::messages::ReloadSlashCommands)
-                .mailbox_timeout(std::time::Duration::from_secs(5))
-                .reply_timeout(std::time::Duration::from_secs(5))
-                .send()
-                .await;
+        let ports = self.config.turn_ports.load();
+        for (session_id, actor) in actors {
+            // One ask for the runtime, then the catalogs reload outside the
+            // mailbox; a session that does not answer in time is skipped.
+            let Some(runtime) = Self::session_runtime_of(&actor).await else {
+                continue;
+            };
+            let cx = crate::extension::SessionToolsCx::of_runtime(
+                &self.config,
+                &runtime,
+                &session_id,
+                None,
+            );
+            for catalog in ports.command_catalogs() {
+                catalog.reload(&cx).await;
+            }
         }
+    }
+
+    /// The runtime of a live session actor (one ask, 5 s for the mailbox and
+    /// 5 s for the reply), or `None` when it does not answer.
+    async fn session_runtime_of(
+        actor: &kameo::actor::ActorRef<crate::agent::session_actor::SessionActor>,
+    ) -> Option<Arc<crate::agent::core::SessionRuntime>> {
+        actor
+            .ask(crate::agent::messages::GetRuntime)
+            .mailbox_timeout(std::time::Duration::from_secs(5))
+            .reply_timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+            .ok()
+            .map(|reply| reply.0)
     }
 
     /// The user commands a locally hosted session on this handle runs.
     ///
-    /// A live session reports exactly what it expands prompts with (its own
-    /// actor asks the `CommandCatalog` providers), so catalog and invocation
-    /// cannot diverge. A session without a live actor is asked with the
+    /// A live session reports exactly what it expands prompts with: the
+    /// `CommandCatalog` providers are asked over the live session's runtime
+    /// (one `GetRuntime` ask, then outside the mailbox, with no tool
+    /// selection), so catalog and invocation cannot diverge. A session without a live actor is asked with the
     /// working directory it would open with: the managed binding's effective
     /// cwd (the owner, or a shared child such as a non-isolated delegate),
     /// otherwise the session's stored cwd.
@@ -311,13 +341,18 @@ impl AgentRuntime {
             let registry = self.registry_lock().await;
             registry.local_actor_ref(session_id).cloned()
         }?;
-        actor
-            .ask(crate::agent::messages::GetSessionCommands)
-            .mailbox_timeout(std::time::Duration::from_secs(5))
-            .reply_timeout(std::time::Duration::from_secs(5))
-            .send()
-            .await
-            .ok()
+        let runtime = Self::session_runtime_of(&actor).await?;
+        let cx =
+            crate::extension::SessionToolsCx::of_runtime(&self.config, &runtime, session_id, None);
+        Some(
+            self.config
+                .turn_ports
+                .load()
+                .command_catalogs()
+                .iter()
+                .flat_map(|catalog| catalog.advertised(&cx))
+                .collect(),
+        )
     }
 
     /// The working directory a session without a live actor would open with.
