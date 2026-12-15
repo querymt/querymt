@@ -447,6 +447,26 @@ impl SessionPane {
                 let removable = queue && input.state == "queued" && can_discard;
                 let id = input.input_id.clone();
                 let busy = input.discard_pending;
+                // Copy a waiting message's text (queued, or steering the run
+                // accepted): only when its text is known, never the
+                // attachments placeholder.
+                let copy = (matches!(input.state.as_str(), "queued" | "accepted")
+                    && !input.text.is_empty())
+                .then(|| {
+                    let selector = format!("waiting-copy-{id}");
+                    div()
+                        .flex_none()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .debug_selector(move || selector)
+                        .child(kit::copy_button(
+                            kit::keyed("waiting-copy", id.clone()),
+                            input.text.clone(),
+                            "Copy message",
+                        ))
+                });
                 h_flex()
                     .min_h(px(32.))
                     .items_start()
@@ -488,10 +508,13 @@ impl SessionPane {
                                 input.text.clone()
                             }),
                     )
+                    .children(copy)
                     .when(removable, |el| {
+                        let selector = format!("waiting-rm-{id}");
                         el.child(
                             div()
                                 .id(kit::keyed("waiting-rm", id.clone()))
+                                .debug_selector(move || selector)
                                 .flex_none()
                                 .size(px(24.))
                                 .flex()

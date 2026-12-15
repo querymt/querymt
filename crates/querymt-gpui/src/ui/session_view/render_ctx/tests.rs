@@ -348,6 +348,68 @@ fn waiting_messages_and_scroll_button_over_glass() {
     }
 }
 
+/// The waiting messages offer Copy for a queued message and for steering
+/// the run accepted (which has no Remove), next to Remove where there is
+/// one. A message known only by its attachments, or still being sent, has
+/// none. Copy puts the whole text on the clipboard.
+#[gpui_kit::test]
+fn waiting_messages_offer_copy(cx: &mut gpui_kit::TestAppContext) {
+    use crate::session::PendingInput;
+    let mut view = big_session(1);
+    let input = |id: &str, delivery: &str, state: &str, text: &str, attachments| PendingInput {
+        input_id: id.into(),
+        delivery: delivery.into(),
+        state: state.into(),
+        text: text.into(),
+        attachments,
+        discard_pending: false,
+    };
+    let long = "check the docs\nthen the tests";
+    view.add_pending_input(input("q", "queue", "queued", long, 0));
+    view.add_pending_input(input("s", "steer", "accepted", "go faster", 0));
+    view.add_pending_input(input("img", "queue", "queued", "", 1));
+    view.add_pending_input(input("new", "steer", "sending", "in flight", 0));
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+    });
+    // An agent that controls runs and removes queued input.
+    let mut store = crate::store::automations::schedule_ui_fixture();
+    store
+        .runtime_mut_for_test("test-agent")
+        .connection
+        .capabilities = Some(serde_json::json!({
+        "features": { "steering": true },
+        "methods": ["querymt/session/steer", "querymt/session/queue",
+                    "querymt/session/runtimeState", "querymt/session/discardQueuedInput"],
+    }));
+    let (handle, pane) = open_pane_with_density_for_test(cx, store, view, Density::Comfortable);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.chrome.waiting_open = true));
+    cx.update_window(handle, |_, window, cx| {
+        window.refresh();
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    for (id, shown, why) in [
+        ("waiting-copy-q", true, "queued text"),
+        ("waiting-rm-q", true, "Remove stays"),
+        ("waiting-copy-s", true, "accepted steering"),
+        ("waiting-rm-s", false, "steering has no Remove"),
+        ("waiting-copy-img", false, "no text to copy"),
+        ("waiting-rm-img", true, "Remove stays"),
+        ("waiting-copy-new", false, "still sending"),
+    ] {
+        assert_eq!(vcx.debug_bounds(id).is_some(), shown, "{id}: {why}");
+    }
+
+    let copy = vcx.debug_bounds("waiting-copy-q").unwrap();
+    vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+    vcx.run_until_parked();
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some(long));
+}
+
 // quick-panel / Activity row without a material
 #[gpui_kit::test]
 fn activity_row_without_a_material() {
