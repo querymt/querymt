@@ -955,7 +955,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/start/state.rs` | `StartUi`: the Start page state, with the nested `OptionSelect`; `start/regions.rs` is `render_start` by region (`StartView`). |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button; a permission's command summary fill (`summary_fill`). |
-| `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options), what its card's Copy puts on the clipboard. |
+| `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
 | `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row`, the sticky heading, `pinned_list`. |
 | `../src/ui/model_picker/search.rs` | The picker's search line and the listing errors under it. |
