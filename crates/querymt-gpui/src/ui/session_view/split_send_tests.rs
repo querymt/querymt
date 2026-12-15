@@ -18,8 +18,13 @@ use super::Delivery;
 struct Rig {
     handle: AnyWindowHandle,
     app: Entity<QmtApp>,
+    /// The agent's side: answers the run lookup a steer makes first.
+    rpc: std::rc::Rc<crate::rpc::RpcClient>,
     requests: async_channel::Receiver<String>,
 }
+
+/// The active run the agent reports, which a steer must name.
+const RUN: &str = "r1";
 
 /// The Session page of a session that is running (or idle) on an agent that
 /// steers and queues, with the app's key bindings and the composer focused.
@@ -35,7 +40,7 @@ fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
     }
     view.loading = loading;
     let mut store = crate::store::launch::peer_fixture();
-    let (_rpc, requests) = store.rpc_for_test("test-agent");
+    let (rpc, requests) = store.rpc_for_test("test-agent");
     store
         .runtime_mut_for_test("test-agent")
         .connection
@@ -69,6 +74,7 @@ fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
     Rig {
         handle,
         app,
+        rpc,
         requests,
     }
 }
@@ -137,28 +143,50 @@ fn set_send_shortcut(cx: &mut TestAppContext, rig: &Rig, shortcut: SendShortcut)
     render(cx, rig);
 }
 
-/// What the composer sent: `steer` (it first reads the active run),
-/// `queue` with its text, or `prompt`.
-fn sent(rig: &Rig) -> Vec<(String, String)> {
-    std::iter::from_fn(|| rig.requests.try_recv().ok())
-        .map(|line| serde_json::from_str::<Value>(&line).expect("a JSON-RPC line"))
-        .filter_map(|r| {
+/// What the composer sent: `steer`, `queue` or `prompt`, each with its full
+/// text. A steer first reads the active run: the lookup is answered with a
+/// steerable run [`RUN`] and is not counted; the `steer` request that
+/// follows is, and must name that run.
+fn sent(cx: &mut TestAppContext, rig: &Rig) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    loop {
+        let requests: Vec<Value> = std::iter::from_fn(|| rig.requests.try_recv().ok())
+            .map(|line| serde_json::from_str(&line).expect("a JSON-RPC line"))
+            .collect();
+        if requests.is_empty() {
+            return out;
+        }
+        for r in requests {
             let text = r["params"]["prompt"][0]["text"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            match r["method"].as_str()? {
-                "_querymt/session/runtimeState" => Some(("steer".into(), String::new())),
-                "_querymt/session/queue" => Some(("queue".into(), text)),
-                "session/prompt" => Some(("prompt".into(), text)),
-                _ => None,
+            match r["method"].as_str().unwrap_or_default() {
+                "_querymt/session/runtimeState" => {
+                    let runtime =
+                        json!({ "phase": "model", "steerable": true, "active_run_id": RUN });
+                    rig.rpc
+                        .handle(&json!({ "id": r["id"], "result": runtime }).to_string());
+                }
+                "_querymt/session/steer" => {
+                    assert_eq!(r["params"]["expected_run_id"], RUN, "{r}");
+                    out.push(("steer".into(), text));
+                }
+                "_querymt/session/queue" => {
+                    assert!(r["params"].get("expected_run_id").is_none(), "{r}");
+                    out.push(("queue".into(), text));
+                }
+                "session/prompt" => out.push(("prompt".into(), text)),
+                _ => {}
             }
-        })
-        .collect()
+        }
+        // The lookup's answer sends the steer.
+        cx.run_until_parked();
+    }
 }
 
-fn steer() -> (String, String) {
-    ("steer".into(), String::new())
+fn steer(text: &str) -> (String, String) {
+    ("steer".into(), text.into())
 }
 
 fn queue(text: &str) -> (String, String) {
@@ -258,23 +286,23 @@ fn enter_steers_and_alt_enter_queues_once(cx: &mut TestAppContext) {
     let rig = rig(cx, true, false);
     type_text(cx, &rig, "first");
     keys(cx, &rig, "enter");
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("first")]);
     assert!(text(cx, &rig).is_empty(), "sent");
 
     type_text(cx, &rig, "after this");
     keys(cx, &rig, "alt-enter");
-    assert_eq!(sent(&rig), [queue("after this")]);
+    assert_eq!(sent(cx, &rig), [queue("after this")]);
     assert_eq!(delivery(cx, &rig), Delivery::Steer, "the selection stays");
 
     type_text(cx, &rig, "again");
     keys(cx, &rig, "enter");
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("again")]);
     // Shift+Enter breaks the line.
     type_text(cx, &rig, "a");
     keys(cx, &rig, "shift-enter");
     type_text(cx, &rig, "b");
     assert_eq!(text(cx, &rig), "a\nb");
-    assert!(sent(&rig).is_empty());
+    assert!(sent(cx, &rig).is_empty());
 }
 
 /// Choosing Queue in the chevron's menu changes the selection and the
@@ -286,7 +314,7 @@ fn choosing_a_delivery_does_not_send(cx: &mut TestAppContext) {
     type_text(cx, &rig, "keep me");
     choose(cx, &rig, true);
     assert_eq!(delivery(cx, &rig), Delivery::Queue);
-    assert!(sent(&rig).is_empty(), "choosing sends nothing");
+    assert!(sent(cx, &rig).is_empty(), "choosing sends nothing");
     assert_eq!(text(cx, &rig), "keep me", "the draft stays");
     assert!(
         composer_focused(cx, &rig),
@@ -294,10 +322,10 @@ fn choosing_a_delivery_does_not_send(cx: &mut TestAppContext) {
     );
 
     click(cx, &rig, "send-turn");
-    assert_eq!(sent(&rig), [queue("keep me")]);
+    assert_eq!(sent(cx, &rig), [queue("keep me")]);
     type_text(cx, &rig, "next");
     keys(cx, &rig, "enter");
-    assert_eq!(sent(&rig), [queue("next")]);
+    assert_eq!(sent(cx, &rig), [queue("next")]);
 }
 
 /// Holding Alt turns the main part into the other delivery, in both
@@ -318,7 +346,7 @@ fn alt_shows_the_other_delivery_while_held(cx: &mut TestAppContext) {
         assert_eq!(main_label(cx, &rig), rest, "Alt up");
         assert_eq!(main_bounds(cx, &rig), at_rest);
     }
-    assert!(sent(&rig).is_empty(), "holding Alt sends nothing");
+    assert!(sent(cx, &rig).is_empty(), "holding Alt sends nothing");
     assert_eq!(delivery(cx, &rig), Delivery::Queue, "the selection stays");
     assert_eq!(text(cx, &rig), "draft");
 }
@@ -345,25 +373,25 @@ fn alt_click_and_alt_keys_send_the_other_way_once(cx: &mut TestAppContext) {
     // Selected Steer: Alt sends Queue.
     type_text(cx, &rig, "one");
     alt_click(cx, &rig);
-    assert_eq!(sent(&rig), [queue("one")]);
+    assert_eq!(sent(cx, &rig), [queue("one")]);
     type_text(cx, &rig, "two");
     click(cx, &rig, "send-turn");
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("two")]);
 
     // Selected Queue: Alt sends Steer.
     type_text(cx, &rig, "three");
     choose(cx, &rig, true);
     alt_click(cx, &rig);
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("three")]);
     type_text(cx, &rig, "four");
     keys(cx, &rig, "alt-enter");
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("four")]);
     type_text(cx, &rig, "five");
     keys(cx, &rig, "enter");
-    assert_eq!(sent(&rig), [queue("five")]);
+    assert_eq!(sent(cx, &rig), [queue("five")]);
     type_text(cx, &rig, "six");
     click(cx, &rig, "send-turn");
-    assert_eq!(sent(&rig), [queue("six")]);
+    assert_eq!(sent(cx, &rig), [queue("six")]);
     assert_eq!(delivery(cx, &rig), Delivery::Queue, "no stale change");
 }
 
@@ -379,12 +407,12 @@ fn the_keys_follow_the_send_setting(cx: &mut TestAppContext) {
     keys(cx, &rig, "enter");
     assert_eq!(text(cx, &rig), "a\n", "Enter breaks the line");
     keys(cx, &rig, "alt-enter");
-    assert!(sent(&rig).is_empty(), "not the send keys");
+    assert!(sent(cx, &rig).is_empty(), "not the send keys");
     keys(cx, &rig, "alt-shift-enter");
-    assert_eq!(sent(&rig), [queue("a")]);
+    assert_eq!(sent(cx, &rig), [queue("a")]);
     type_text(cx, &rig, "b");
     keys(cx, &rig, "shift-enter");
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("b")]);
 
     set_send_shortcut(cx, &rig, SendShortcut::SecondaryEnter);
     let (send, alt_keys) = if cfg!(target_os = "macos") {
@@ -395,21 +423,21 @@ fn the_keys_follow_the_send_setting(cx: &mut TestAppContext) {
     type_text(cx, &rig, "c");
     keys(cx, &rig, "alt-enter");
     keys(cx, &rig, "alt-shift-enter");
-    assert!(sent(&rig).is_empty());
+    assert!(sent(cx, &rig).is_empty());
     keys(cx, &rig, alt_keys);
-    assert_eq!(sent(&rig), [queue("c")]);
+    assert_eq!(sent(cx, &rig), [queue("c")]);
     type_text(cx, &rig, "d");
     keys(cx, &rig, send);
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("d")]);
 
     // Queue selected: the same Alt keys steer, the plain keys queue.
     type_text(cx, &rig, "e");
     choose(cx, &rig, true);
     keys(cx, &rig, alt_keys);
-    assert_eq!(sent(&rig), [steer()]);
+    assert_eq!(sent(cx, &rig), [steer("e")]);
     type_text(cx, &rig, "f");
     keys(cx, &rig, send);
-    assert_eq!(sent(&rig), [queue("f")]);
+    assert_eq!(sent(cx, &rig), [queue("f")]);
 }
 
 /// A session that cannot take input now (here still loading) keeps the
@@ -426,7 +454,7 @@ fn a_blocked_session_sends_nothing(cx: &mut TestAppContext) {
     if shown(cx, &rig, "send-turn") {
         alt_click(cx, &rig);
     }
-    assert!(sent(&rig).is_empty());
+    assert!(sent(cx, &rig).is_empty());
     assert_eq!(text(cx, &rig), "wait");
 }
 
@@ -439,12 +467,18 @@ fn alt_enter_sends_when_idle(cx: &mut TestAppContext) {
     alt(cx, &rig, true);
     assert!(!shown(cx, &rig, "composer-split"));
     keys(cx, &rig, "alt-enter");
-    assert_eq!(sent(&rig), [("prompt".to_string(), "hello".to_string())]);
+    assert_eq!(
+        sent(cx, &rig),
+        [("prompt".to_string(), "hello".to_string())]
+    );
     let rig = self::rig(cx, false, false);
     type_text(cx, &rig, "again");
     // The plain Send button.
     alt_click_on(cx, &rig, "composer-send");
-    assert_eq!(sent(&rig), [("prompt".to_string(), "again".to_string())]);
+    assert_eq!(
+        sent(cx, &rig),
+        [("prompt".to_string(), "again".to_string())]
+    );
 }
 
 /// A compact composer keeps its own keys (Enter sends, Shift+Enter breaks

@@ -242,7 +242,8 @@ prompt); nothing is sent. The Session options panel has no delivery section. Bot
 
 Keys come from the Keybindings setting (`SendShortcut`, in a compact composer always
 Enter; `send_shortcut`): its keys send (the selection while the agent works), the others
-break the line. While the agent works, holding Alt (Option on macOS) turns the main part into
+break the line, except in a compact composer, where Enter sends, Shift+Enter breaks the
+line and Ctrl/Cmd+Enter opens the session in the main window. While the agent works, holding Alt (Option on macOS) turns the main part into
 the other delivery (Steer <-> Queue: icon, label, tooltip and accessible name, at a fixed
 width) until Alt is released; `session_composer` reads `window.modifiers()` only while the
 split shows and only in the active window, so it redraws on modifier changes and nothing
