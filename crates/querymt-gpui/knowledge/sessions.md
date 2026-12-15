@@ -167,6 +167,23 @@ GPUI panics on re-entrant entity updates, so:
   client-only: after a reload the prompt shows its plain note.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
+- A steer first reads `_querymt/session/runtimeState` for the active run id; it is sent as
+  a queued input only when the run is not `steerable` or is `cancel_requested`. A run that
+  is `closing` (finishing) still takes the steer: the agent answers `queued` at position 1
+  and runs it as the next turn, ahead of input queued earlier, and the input is shown as
+  queued. If that run ends before the steer arrives, the agent refuses it with a
+  `turn_control` error of kind `no_active_run` or `run_mismatch`; only after a `closing`
+  observation and only for those two kinds (`run_ended_before_steer`), `send` submits it once
+  more as a queued input (same content and `client_input_id`, no `expected_run_id`). Any
+  other failure, and a failure without the agent's structured error, fails the input.
+- Remove (`discard_queued`, `_querymt/session/discardQueuedInput`) applies to a queued input,
+  and to steering the run accepted when the agent advertises `features.steering_discard`
+  (`SessionCaps::steering_discard`, `can_withdraw_steering`). Only an answer of `discarded`
+  removes the row; `not_pending` (the run applied it, or the turn started) clears the busy
+  state and leaves the row to the agent's own notification.
+- Pending inputs list in the agent's queue order: the core inserts a newly queued input at
+  its reported position among the queued ones (`PendingInputSummary::insert_in_order`, the
+  same rule the history summary uses on reload), so a late steer queued first shows first.
 - `AgentsStore::send_prompt` hands the text to `OpenSession::send` for every delivery; it
   records nothing about the model.
 

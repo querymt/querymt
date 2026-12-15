@@ -1,5 +1,14 @@
 use super::*;
 
+/// The other delivery while the agent works: what Alt sends.
+fn alternate(delivery: Delivery) -> Delivery {
+    if delivery == Delivery::Queue {
+        Delivery::Steer
+    } else {
+        Delivery::Queue
+    }
+}
+
 pub(super) fn segmented(
     id: &'static str,
     option: &SelectOption,
@@ -248,6 +257,29 @@ impl SessionPane {
     }
 
     pub(crate) fn send_session_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_session_prompt_as(None, window, cx);
+    }
+
+    /// The send keys the composer answers to: the user's choice, or in a
+    /// compact composer always Enter (Shift+Enter breaks the line, Cmd/Ctrl+
+    /// Enter hands the session to the main window).
+    pub(crate) fn send_shortcut(&self, cx: &App) -> crate::store::prefs::SendShortcut {
+        if self.density.is_compact() {
+            crate::store::prefs::SendShortcut::Enter
+        } else {
+            self.store.read(cx).prefs().send_shortcut
+        }
+    }
+
+    /// Send the draft, with `delivery` instead of the selected one while the
+    /// agent works (Alt with the send keys, or Alt with a click on the main
+    /// part, sends the other delivery once; the selection stays).
+    pub(crate) fn send_session_prompt_as(
+        &mut self,
+        delivery: Option<Delivery>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = self.composer.prompt.read(cx).value().trim().to_string();
         if text.is_empty() && self.composer.attachments.is_empty() {
             return;
@@ -266,7 +298,7 @@ impl SessionPane {
         };
         let attachments = std::mem::take(&mut self.composer.attachments);
         self.composer.attach_error = None;
-        let delivery = self.composer.delivery;
+        let delivery = delivery.unwrap_or(self.composer.delivery);
         self.store.update(cx, |s, cx| {
             s.send_prompt(&session, text, attachments, delivery, cx)
         });
@@ -277,10 +309,22 @@ impl SessionPane {
         self.transcript.list.scroll_to_end();
     }
 
+    /// Set how the draft goes to a working agent (the split send button's
+    /// menu). Nothing is sent.
+    pub(crate) fn set_delivery(
+        &mut self,
+        delivery: Delivery,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer.delivery = delivery;
+        self.restore_focus(window, cx);
+        cx.notify();
+    }
+
     fn session_options_panel(
         &self,
         mode: Option<&SelectOption>,
-        control: bool,
         pending: &HashSet<String>,
         p: &Palette,
         cx: &mut Context<Self>,
@@ -292,7 +336,6 @@ impl SessionPane {
                 .text_color(p.dim)
                 .child(title)
         };
-        let delivery = self.composer.delivery;
         v_flex()
             .id("session-options-panel")
             .absolute()
@@ -328,42 +371,7 @@ impl SessionPane {
                     cx,
                 ))
             })
-            .when(control, |el| {
-                el.child(div().pt_1().child(kit::divider(p)))
-                    .child(section("Message delivery"))
-                    .child(
-                        kit::segment_bar(p)
-                            .child(
-                                kit::segment("dl-steer", delivery == Delivery::Steer, p)
-                                    .flex_1()
-                                    .icon(IconName::Navigation)
-                                    .label("Steer")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.composer.delivery = Delivery::Steer;
-                                        this.restore_focus(window, cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                kit::segment("dl-queue", delivery == Delivery::Queue, p)
-                                    .flex_1()
-                                    .icon(IconName::Plus)
-                                    .label("Queue")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.composer.delivery = Delivery::Queue;
-                                        this.restore_focus(window, cx);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(div().text_xs().text_color(p.muted).child(
-                        if delivery == Delivery::Queue {
-                            "Queued messages are delivered after the current turn finishes."
-                        } else {
-                            "Steering interrupts the current turn with your message."
-                        },
-                    ))
-            })
+            // Message delivery is chosen on the send button itself.
             .children(self.delegate_option_row(p, cx).map(|row| {
                 v_flex()
                     .gap_2()
@@ -371,7 +379,7 @@ impl SessionPane {
                     .child(row)
             }))
             .when(
-                mode.is_none() && !control && self.delegate_option_row(p, cx).is_none(),
+                mode.is_none() && self.delegate_option_row(p, cx).is_none(),
                 |el| {
                     el.child(
                         div()
@@ -430,8 +438,7 @@ impl SessionPane {
             mode_tone(m.choices.iter().map(|(v, _)| v.as_str()), &m.current, p)
                 .opacity(MODE_OUTLINE_STRENGTH)
         });
-        let options =
-            (!compact).then(|| self.options_control(mode.as_ref(), control, &pending, p, cx));
+        let options = (!compact).then(|| self.options_control(mode.as_ref(), &pending, p, cx));
 
         // The session's MCP servers: a toolbar button, and a line only
         // while a change needs an answer.
@@ -440,7 +447,13 @@ impl SessionPane {
         let attachments = preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
 
         // Right side: stop / send, like the desktop composer.
-        let actions = self.composer_actions(running, control, has_draft, blocked, cx);
+        // Alt held shows the other delivery on the split; read only while
+        // the split shows (reading the modifiers redraws the pane when they
+        // change), and only in the active window (a release while another
+        // window has the keyboard is not seen: no override sticks).
+        let alt =
+            running && control && has_draft && window.is_window_active() && window.modifiers().alt;
+        let actions = self.composer_actions((running, control, has_draft), (blocked, alt), p, cx);
 
         // While the command list shows, its keys come first (`slash_keys`).
         let input = self
@@ -458,11 +471,7 @@ impl SessionPane {
             .capture_action(cx.listener(|this, a: &Enter, window, cx| {
                 // A compact composer always sends on Enter and breaks the
                 // line on Shift+Enter, whatever the main window's setting.
-                let send = if this.density.is_compact() {
-                    crate::store::prefs::SendShortcut::Enter
-                } else {
-                    this.store.read(cx).prefs().send_shortcut
-                };
+                let send = this.send_shortcut(cx);
                 if this.density.is_compact() && a.secondary {
                     // Cmd/Ctrl+Enter hands the session to the main window.
                     cx.stop_propagation();
@@ -472,6 +481,23 @@ impl SessionPane {
                     this.send_session_prompt(window, cx);
                 }
             }))
+            // Alt with exactly the send keys: while the agent works, send
+            // this message the other way once (Steer <-> Queue), as the
+            // main part shows while Alt is held; when idle an ordinary send.
+            // The selected delivery stays. The command list keeps its keys.
+            .capture_action(
+                cx.listener(|this, a: &crate::ui::keys::AlternateSend, window, cx| {
+                    if this.slash_list(window, cx).is_some() {
+                        return;
+                    }
+                    if this.send_shortcut(cx).is_exactly(a.shift, a.secondary) {
+                        cx.stop_propagation();
+                        let running = this.view(cx).is_some_and(|v| v.running());
+                        let delivery = running.then(|| alternate(this.composer.delivery));
+                        this.send_session_prompt_as(delivery, window, cx);
+                    }
+                }),
+            )
             // Tab cycles modes instead of indenting (captured before the textarea).
             .capture_action(cx.listener(|this, _: &IndentInline, _, cx| {
                 cx.stop_propagation();
@@ -596,7 +622,6 @@ impl SessionPane {
     fn options_control(
         &self,
         mode: Option<&SelectOption>,
-        control: bool,
         pending: &HashSet<String>,
         p: &Palette,
         cx: &mut Context<Self>,
@@ -629,19 +654,103 @@ impl SessionPane {
             .child(options_button)
             .when(self.composer.options_open, |el| {
                 el.child(
-                    deferred(self.session_options_panel(mode, control, pending, p, cx))
-                        .with_priority(1),
+                    deferred(self.session_options_panel(mode, pending, p, cx)).with_priority(1),
                 )
             })
     }
 
+    /// The send button while the agent works and there is a draft: one
+    /// primary control in two parts, the selected delivery (Steer by
+    /// default, or Queue) and a chevron that opens the delivery menu. The
+    /// menu marks the selection and only changes it; nothing is sent.
+    /// While Alt (Option) is held (`alt`), the main part shows and does the
+    /// other delivery, at the same width; on release it is back.
+    fn split_send(&self, (blocked, alt): (bool, bool), p: &Palette, cx: &mut Context<Self>) -> Div {
+        use crate::store::prefs::key_hint;
+        use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+        let selected = self.composer.delivery;
+        let queue = selected == Delivery::Queue;
+        let shown = if alt { alternate(selected) } else { selected };
+        let mac = cx.platform_info().is_mac();
+        let shortcut = self.send_shortcut(cx);
+        let (send_keys, alt_keys) = (
+            key_hint(&shortcut.keys(mac)),
+            key_hint(&shortcut.alternate_keys(mac)),
+        );
+        let (label, icon, what) = if shown == Delivery::Queue {
+            ("Queue", IconName::Plus, "send after the current turn")
+        } else {
+            ("Steer", IconName::Navigation, "send into the running turn")
+        };
+        let keys = if alt { &alt_keys } else { &send_keys };
+        let main = kit::button("send-turn")
+            .primary()
+            .icon(icon)
+            .label(label)
+            // One width for both labels: holding Alt moves nothing.
+            .w(px(88.))
+            .rounded_r_none()
+            .tooltip(format!("{label}: {what} ({keys})"))
+            .accessibility_label(format!("{label}: {what}"))
+            .debug_selector(|| "send-turn".into())
+            .inactive(blocked)
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                // Alt with the click: the other delivery, once.
+                let delivery = ev
+                    .modifiers()
+                    .alt
+                    .then(|| alternate(this.composer.delivery));
+                this.send_session_prompt_as(delivery, window, cx);
+            }));
+        let pane = cx.entity().downgrade();
+        let menu = kit::button("send-delivery")
+            .primary()
+            .icon(IconName::ChevronDown)
+            .w(px(24.))
+            .rounded_l_none()
+            .tooltip("Choose how to send while the agent works")
+            .accessibility_label("Choose how to send while the agent works")
+            .debug_selector(|| "send-delivery".into())
+            .inactive(blocked)
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let choice = |name: &'static str, delivery: Delivery, detail: &'static str| {
+                    let pane = pane.clone();
+                    PopupMenuItem::new(format!("{name} — {detail}"))
+                        .checked((delivery == Delivery::Queue) == queue)
+                        .on_click(move |_, window, cx| {
+                            let _ =
+                                pane.update(cx, |this, cx| this.set_delivery(delivery, window, cx));
+                        })
+                };
+                menu.item(choice("Steer", Delivery::Steer, "into the running turn"))
+                    .item(choice("Queue", Delivery::Queue, "after the current turn"))
+                    .separator()
+                    .label(format!(
+                        "{send_keys} sends the choice · {alt_keys} the other, once"
+                    ))
+            });
+        h_flex()
+            .debug_selector(|| "composer-split".into())
+            .flex_none()
+            // Names what the main part does now, for tests and films.
+            .child(
+                div()
+                    .debug_selector(move || format!("send-turn-{}", label.to_lowercase()))
+                    .child(main),
+            )
+            // A hairline between the halves, in the button's ink.
+            .child(div().w(px(1.)).h(px(32.)).bg(p.on_accent.opacity(0.3)))
+            .child(menu)
+    }
+
     /// Stop / send (steer / queue while a run is active) at the composer's end.
+    /// `alt`: Alt (Option) is held in the active window, so the split shows
+    /// the other delivery.
     fn composer_actions(
         &self,
-        running: bool,
-        control: bool,
-        has_draft: bool,
-        blocked: bool,
+        (running, control, has_draft): (bool, bool, bool),
+        (blocked, alt): (bool, bool),
+        p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let stop = kit::button("stop-turn")
@@ -652,30 +761,17 @@ impl SessionPane {
         // Whichever it is, it is one box at the composer's end.
         let actions = if running && (!control || !has_draft) {
             kit::button("stop-primary")
+                .debug_selector(|| "stop-primary".into())
                 .primary()
                 .icon(IconName::Square)
                 .tooltip("Stop agent")
                 .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
                 .into_any_element()
         } else if running && control {
-            let queue = self.composer.delivery == Delivery::Queue;
             h_flex()
                 .gap_1p5()
                 .child(stop)
-                .child(
-                    kit::button("send-turn")
-                        .primary()
-                        .icon(if queue {
-                            IconName::Plus
-                        } else {
-                            IconName::Navigation
-                        })
-                        .label(if queue { "Queue" } else { "Steer" })
-                        .inactive(blocked)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.send_session_prompt(window, cx)),
-                        ),
-                )
+                .child(self.split_send((blocked, alt), p, cx))
                 .into_any_element()
         } else {
             kit::button("send-turn")

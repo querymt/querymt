@@ -225,8 +225,9 @@ impl SessionCore {
         self.state_updates_seen = true;
     }
 
-    /// Accepted and queued inputs are pending (upserted by id); applied,
-    /// started and discarded inputs are no longer pending.
+    /// Accepted and queued inputs are pending (upserted by id, a new one in
+    /// the agent's queue order: [`PendingInputSummary::insert_in_order`]);
+    /// applied, started and discarded inputs are no longer pending.
     pub(crate) fn input_state(&mut self, note: &SessionInputStateNotification) {
         let pending = &mut self.header.pending_inputs;
         let position = pending.iter().position(|p| p.input_id == note.input_id);
@@ -254,15 +255,18 @@ impl SessionCore {
                 current.run_id.clone_from(&note.run_id);
                 current.position = note.position.or(current.position);
             }
-            None => pending.push(PendingInputSummary {
-                input_id: note.input_id.clone(),
-                delivery,
-                state,
-                run_id: note.run_id.clone(),
-                position: note.position,
-                blocks: Vec::new(),
-                created_at: 0,
-            }),
+            None => PendingInputSummary::insert_in_order(
+                pending,
+                PendingInputSummary {
+                    input_id: note.input_id.clone(),
+                    delivery,
+                    state,
+                    run_id: note.run_id.clone(),
+                    position: note.position,
+                    blocks: Vec::new(),
+                    created_at: 0,
+                },
+            ),
         }
     }
 

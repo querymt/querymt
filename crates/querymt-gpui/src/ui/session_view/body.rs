@@ -427,12 +427,13 @@ impl SessionPane {
     }
 
     /// The panel under the waiting bubble: each message waiting to be sent, and
-    /// the way to remove a queued one.
+    /// the way to remove a queued one, and (`can_withdraw`) to withdraw
+    /// steering the run accepted and has not applied yet.
     fn waiting_panel(
         &self,
         pending_inputs: &[crate::session::PendingInput],
         waiting_open: bool,
-        can_discard: bool,
+        (can_discard, can_withdraw): (bool, bool),
         p: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
@@ -444,9 +445,60 @@ impl SessionPane {
                 if let Some(first) = state.get_mut(0..1) {
                     first.make_ascii_uppercase();
                 }
-                let removable = queue && input.state == "queued" && can_discard;
+                let removable = if queue {
+                    input.state == "queued" && can_discard
+                } else {
+                    input.state == "accepted" && can_withdraw
+                };
+                let remove_tip = if queue {
+                    "Remove queued message"
+                } else {
+                    "Remove steering message"
+                };
                 let id = input.input_id.clone();
                 let busy = input.discard_pending;
+                // Copy a waiting message's text (queued, or steering the run
+                // accepted): only when its text is known, never the
+                // attachments placeholder.
+                let copy = (matches!(input.state.as_str(), "queued" | "accepted")
+                    && !input.text.is_empty())
+                .then(|| {
+                    let selector = format!("waiting-copy-{id}");
+                    let (button, hand) = (
+                        format!("waiting-copy-button-{id}"),
+                        format!("waiting-copy-hand-{id}"),
+                    );
+                    div()
+                        .flex_none()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .debug_selector(move || selector)
+                        .child(
+                            // The copy button (its icon and padding, copied or
+                            // not) shows the pointer like Remove: its ghost
+                            // button sets the arrow, and a later request on
+                            // the same area wins, so a pointer layer over
+                            // exactly the button (no listeners: clicks and the
+                            // tooltip still reach it).
+                            div()
+                                .relative()
+                                .debug_selector(move || button)
+                                .child(kit::copy_button(
+                                    kit::keyed("waiting-copy", id.clone()),
+                                    input.text.clone(),
+                                    "Copy message",
+                                ))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .cursor_pointer()
+                                        .debug_selector(move || hand),
+                                ),
+                        )
+                });
                 h_flex()
                     .min_h(px(32.))
                     .items_start()
@@ -488,10 +540,13 @@ impl SessionPane {
                                 input.text.clone()
                             }),
                     )
+                    .children(copy)
                     .when(removable, |el| {
+                        let selector = format!("waiting-rm-{id}");
                         el.child(
                             div()
                                 .id(kit::keyed("waiting-rm", id.clone()))
+                                .debug_selector(move || selector)
                                 .flex_none()
                                 .size(px(24.))
                                 .flex()
@@ -502,8 +557,8 @@ impl SessionPane {
                                 .when(!busy, |el| {
                                     el.cursor_pointer().hover(move |s| s.bg(p.card_hover))
                                 })
-                                .tooltip(|window, cx| {
-                                    kit::wrap_tip("Remove queued message").build(window, cx)
+                                .tooltip(move |window, cx| {
+                                    kit::wrap_tip(remove_tip).build(window, cx)
                                 })
                                 .child(kit::icon(IconName::X, 13., p.dim))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -690,6 +745,7 @@ impl SessionPane {
         let (agent_id, session_id) = (view.agent_id.clone(), view.session_id.clone());
         let control = open.can_control_run();
         let can_discard = control && open.can_discard_queued();
+        let can_withdraw = control && open.can_withdraw_steering();
         let running = view.running();
         let loading = view.loading;
         let error = view.error.clone();
@@ -804,7 +860,13 @@ impl SessionPane {
         let waiting_open = self.chrome.waiting_open;
         let count = pending_inputs.len();
         let waiting_bubble = Self::waiting_bubble(count, waiting_open, p, glass, cx);
-        let waiting_panel = self.waiting_panel(&pending_inputs, waiting_open, can_discard, p, cx);
+        let waiting_panel = self.waiting_panel(
+            &pending_inputs,
+            waiting_open,
+            (can_discard, can_withdraw),
+            p,
+            cx,
+        );
         // Desktop `SessionScrollToBottomPill`: pinned to the dock's right end,
         // on the same row (and baseline) as the activity bar and bubbles.
         let scroll_pill = (!at_bottom).then(|| {

@@ -158,6 +158,9 @@ pub(crate) struct SessionCaps {
     pub(crate) undo: bool,
     /// `querymt/session/discardQueuedInput`.
     pub(crate) discard_queued: bool,
+    /// `features.steering_discard`: `discardQueuedInput` also withdraws a
+    /// steer the run accepted and has not applied yet.
+    pub(crate) steering_discard: bool,
     /// `session/load` accepts a history window.
     pub(crate) history_window: bool,
     /// `features.session_mcp_replace`: `session/resume` replaces the client
@@ -273,6 +276,21 @@ enum ReconnectState {
     Running { origin: ReconnectOrigin },
 }
 
+/// Whether the agent refused a steer because the run it named is over: no
+/// run is active (`no_active_run`), or another one is (`run_mismatch`, a
+/// queued turn started). Read from the structured error the agent sends
+/// (`turn_control`); a failure without it (transport, ambiguous) is not.
+fn run_ended_before_steer(error: &crate::rpc::RpcError) -> bool {
+    let Some(data) = error.raw().and_then(|raw| raw.get("data")) else {
+        return false;
+    };
+    data.get("category").and_then(Value::as_str) == Some("turn_control")
+        && matches!(
+            data.get("kind").and_then(Value::as_str),
+            Some("no_active_run" | "run_mismatch")
+        )
+}
+
 /// Whether an automatic reconnect may start at `now`: not before the agent's
 /// `retryAfterMs` (counted from the load that reported it), and at most once
 /// per [`AUTO_RECONNECT_INTERVAL`] (counted from the last automatic attempt,
@@ -380,6 +398,11 @@ impl OpenSession {
     /// Queued messages can be removed before they start.
     pub(crate) fn can_discard_queued(&self) -> bool {
         self.link.caps.discard_queued
+    }
+
+    /// Steering the run accepted can be withdrawn before the run applies it.
+    pub(crate) fn can_withdraw_steering(&self) -> bool {
+        self.link.caps.discard_queued && self.link.caps.steering_discard
     }
 
     /// Workspace undo and redo: a writable session on an agent that has them.
@@ -1034,6 +1057,9 @@ impl OpenSession {
             // agent for it, falling back to the last one we saw.
             let mut delivery = wanted;
             let mut run_id = known_run;
+            // The run was finishing when asked: it may end before the steer
+            // reaches it.
+            let mut closing = false;
             if delivery == Delivery::Steer {
                 let state = rpc
                     .request(
@@ -1049,9 +1075,12 @@ impl OpenSession {
                         .or(run_id);
                     let phase = rt.get("phase").and_then(Value::as_str).unwrap_or_default();
                     let steerable = rt.get("steerable").and_then(Value::as_bool).unwrap_or(true);
-                    if !steerable || matches!(phase, "closing" | "cancel_requested") {
+                    // A run that is finishing (`closing`) still takes a steer:
+                    // the agent runs it as the next turn, ahead of queued input.
+                    if !steerable || phase == "cancel_requested" {
                         run_id = None;
                     }
+                    closing = phase == "closing";
                     let _ = this.update(cx, |o, cx| {
                         o.view.apply_runtime(rt);
                         o.view.sync_inputs();
@@ -1064,12 +1093,25 @@ impl OpenSession {
                     delivery = Delivery::Queue;
                 }
             }
-            let mut params =
+            let params =
                 json!({ "session_id": session_id, "prompt": content, "client_input_id": input_id });
+            let mut steer = params.clone();
             if let (Delivery::Steer, Some(run)) = (delivery, &run_id) {
-                params["expected_run_id"] = json!(run);
+                steer["expected_run_id"] = json!(run);
             }
-            let result = rpc.request(delivery.wire_method(), params).await;
+            let mut result = rpc.request_detailed(delivery.wire_method(), steer).await;
+            // The finishing run ended first and the agent says so: send it
+            // once more as a queued input (same content and id, no run
+            // named), a new turn rather than a failed message. Never for any
+            // other failure, nor without the agent's answer.
+            if delivery == Delivery::Steer
+                && closing
+                && result.as_ref().is_err_and(run_ended_before_steer)
+            {
+                delivery = Delivery::Queue;
+                result = rpc.request_detailed(delivery.wire_method(), params).await;
+            }
+            let result = result.map_err(|e| e.to_string());
             let _ = this.update(cx, |o, cx| {
                 let view = &mut o.view;
                 match &result {
@@ -1267,14 +1309,22 @@ impl OpenSession {
         let Some(rpc) = self.link.rpc.clone() else {
             return;
         };
-        if !self
+        // A queued message, or (when the agent can withdraw it) steering the
+        // run accepted and has not applied yet.
+        let withdraw = self.can_withdraw_steering();
+        let Some(delivery) = self
             .view
             .pending_inputs
             .iter()
-            .any(|i| i.input_id == input_id && i.state == "queued" && !i.discard_pending)
-        {
+            .find(|i| {
+                i.input_id == input_id
+                    && !i.discard_pending
+                    && (i.state == "queued" || (withdraw && i.state == "accepted"))
+            })
+            .map(|i| i.delivery.clone())
+        else {
             return;
-        }
+        };
         self.view.set_discard_pending(input_id, true);
         let input_id = input_id.to_string();
         let req = rpc.request(
@@ -1286,17 +1336,18 @@ impl OpenSession {
             let result = req.await;
             let _ = this.update(cx, |o, cx| {
                 match result {
-                    Ok(_) => o.view.set_input_state(
-                        &input_id,
-                        Delivery::Queue.input_state_name().unwrap_or_default(),
-                        "discarded",
-                    ),
+                    Ok(reply)
+                        if reply.get("status").and_then(Value::as_str) == Some("discarded") =>
+                    {
+                        o.view.set_input_state(&input_id, &delivery, "discarded");
+                    }
+                    // Too late: the run applied it or the turn started. It is
+                    // not removed; the agent's notification settles it.
+                    Ok(_) => o.view.set_discard_pending(&input_id, false),
                     Err(err) => {
                         o.view.set_discard_pending(&input_id, false);
-                        o.view.push_notice(
-                            format!("Could not remove the queued message: {err}"),
-                            true,
-                        );
+                        o.view
+                            .push_notice(format!("Could not remove the message: {err}"), true);
                     }
                 }
                 cx.notify();
@@ -1547,6 +1598,212 @@ mod tests {
         };
         rpc.handle(&reply.to_string());
         cx.run_until_parked();
+    }
+
+    /// Steer "hello" into a running session whose runtime is `runtime`, and
+    /// answer the steer with the raw JSON-RPC `error`. Returns the requests
+    /// sent after the steer and the input's state.
+    fn steer_refused(
+        cx: &mut TestAppContext,
+        runtime: Value,
+        error: Value,
+    ) -> (Value, Vec<Value>, Vec<PendingInput>) {
+        let (session, rpc, requests) = bare(cx);
+        session.update(cx, |o, _| {
+            o.view.phase = "model".into();
+            o.link.caps.can_control_run = true;
+        });
+        cx.update(|cx| {
+            session.update(cx, |o, cx| {
+                o.send(
+                    "hello".into(),
+                    Vec::new(),
+                    Delivery::Steer,
+                    ImageSendMode::default(),
+                    cx,
+                );
+            })
+        });
+        let state = model_requests(cx, &requests);
+        assert_eq!(state[0]["method"], "_querymt/session/runtimeState");
+        answer(cx, &rpc, &state[0], Ok(runtime));
+        let steer = model_requests(cx, &requests).remove(0);
+        assert_eq!(steer["method"], "_querymt/session/steer");
+        rpc.handle(&json!({ "id": steer["id"], "error": error }).to_string());
+        let after = model_requests(cx, &requests);
+        let inputs = session.read_with(cx, |o, _| o.view.pending_inputs.clone());
+        (steer, after, inputs)
+    }
+
+    fn closing() -> Value {
+        json!({ "phase": "closing", "steerable": true, "active_run_id": "r1" })
+    }
+
+    fn turn_control(kind: &str) -> Value {
+        json!({ "code": -32602, "message": kind,
+                "data": { "category": "turn_control", "kind": kind, "message": kind } })
+    }
+
+    /// The run was finishing when the agent was asked, and ended before the
+    /// steer reached it: the agent definitively refuses it (`no_active_run`,
+    /// or `run_mismatch` once a queued turn started). The message is sent
+    /// once more, as a queued input with the same content and id, and no
+    /// run named: it becomes a new turn instead of failing.
+    #[gpui_kit::test]
+    fn a_steer_the_finishing_run_missed_is_queued_once(cx: &mut TestAppContext) {
+        for kind in ["no_active_run", "run_mismatch"] {
+            let (session, rpc, requests) = bare(cx);
+            session.update(cx, |o, _| {
+                o.view.phase = "model".into();
+                o.link.caps.can_control_run = true;
+            });
+            cx.update(|cx| {
+                session.update(cx, |o, cx| {
+                    o.send(
+                        "hello".into(),
+                        Vec::new(),
+                        Delivery::Steer,
+                        ImageSendMode::default(),
+                        cx,
+                    );
+                })
+            });
+            let state = model_requests(cx, &requests);
+            answer(cx, &rpc, &state[0], Ok(closing()));
+            let steer = model_requests(cx, &requests).remove(0);
+            rpc.handle(&json!({ "id": steer["id"], "error": turn_control(kind) }).to_string());
+            let queued = model_requests(cx, &requests);
+            assert_eq!(queued.len(), 1, "{kind}: {queued:?}");
+            assert_eq!(queued[0]["method"], "_querymt/session/queue");
+            assert_eq!(queued[0]["params"]["prompt"], steer["params"]["prompt"]);
+            assert_eq!(
+                queued[0]["params"]["client_input_id"],
+                steer["params"]["client_input_id"]
+            );
+            assert!(queued[0]["params"].get("expected_run_id").is_none());
+            let id = steer["params"]["client_input_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            answer(
+                cx,
+                &rpc,
+                &queued[0],
+                Ok(json!({ "status": "queued", "data": { "input_id": id, "position": 1 } })),
+            );
+            session.read_with(cx, |o, _| {
+                // Not failed (a failed input is dropped): waiting, queued.
+                let input = &o.view.pending_inputs[0];
+                assert_eq!(
+                    (input.delivery.as_str(), input.state.as_str()),
+                    ("queue", "queued")
+                );
+            });
+            // Whatever the queue answers, nothing is sent again.
+            assert!(model_requests(cx, &requests).is_empty());
+        }
+    }
+
+    /// Only that case is resent: a refusal while the run was not finishing,
+    /// a cancelled run's refusal, an unrelated refusal and a failure without
+    /// the agent's answer (transport, ambiguous) fail the input as before.
+    #[gpui_kit::test]
+    fn other_steer_failures_are_not_resent(cx: &mut TestAppContext) {
+        let model = json!({ "phase": "model", "steerable": true, "active_run_id": "r1" });
+        let cases = [
+            (model, turn_control("no_active_run")),
+            (closing(), turn_control("run_closing")),
+            (closing(), turn_control("queue_full")),
+            (
+                closing(),
+                json!({ "code": -32000, "message": "no_active_run" }),
+            ),
+        ];
+        for (runtime, error) in cases {
+            let (_, after, inputs) = steer_refused(cx, runtime, error.clone());
+            assert!(after.is_empty(), "{error}: {after:?}");
+            assert!(inputs.is_empty(), "{error}: the input failed");
+        }
+    }
+
+    /// A session with one waiting message, `state` by `delivery`, on an agent
+    /// with `caps`.
+    fn waiting(
+        cx: &mut TestAppContext,
+        caps: SessionCaps,
+        delivery: &str,
+        state: &str,
+    ) -> (
+        Entity<OpenSession>,
+        Rc<RpcClient>,
+        async_channel::Receiver<String>,
+    ) {
+        let (session, rpc, requests) = bare(cx);
+        session.update(cx, |o, _| {
+            o.link.caps = caps;
+            o.view.phase = "model".into();
+            o.view.add_pending_input(PendingInput {
+                input_id: "i1".into(),
+                delivery: delivery.into(),
+                state: state.into(),
+                text: "go faster".into(),
+                attachments: 0,
+                discard_pending: false,
+            });
+        });
+        (session, rpc, requests)
+    }
+
+    fn withdraw_caps() -> SessionCaps {
+        SessionCaps {
+            can_control_run: true,
+            discard_queued: true,
+            steering_discard: true,
+            ..SessionCaps::default()
+        }
+    }
+
+    /// An accepted steer is withdrawn through `discardQueuedInput` when the
+    /// agent supports it: removed once the agent says `discarded`. When the
+    /// run took it first (`not_pending`) it is not hidden or called removed:
+    /// it stays until the agent reports it applied.
+    #[gpui_kit::test]
+    fn withdrawing_an_accepted_steer(cx: &mut TestAppContext) {
+        for (status, removed) in [("discarded", true), ("not_pending", false)] {
+            let (session, rpc, requests) = waiting(cx, withdraw_caps(), "steer", "accepted");
+            session.update(cx, |o, cx| o.discard_queued("i1", cx));
+            let sent = model_requests(cx, &requests);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["method"], "_querymt/session/discardQueuedInput");
+            assert_eq!(sent[0]["params"]["input_id"], "i1");
+            answer(
+                cx,
+                &rpc,
+                &sent[0],
+                Ok(json!({ "status": status, "data": { "input_id": "i1" } })),
+            );
+            session.read_with(cx, |o, _| {
+                let left: Vec<_> = o.view.pending_inputs.iter().collect();
+                assert_eq!(left.is_empty(), removed, "{status}: {left:?}");
+                if let Some(input) = left.first() {
+                    assert_eq!(input.state, "accepted");
+                    assert!(!input.discard_pending, "{status}: not busy any more");
+                }
+            });
+        }
+    }
+
+    /// Without `steering_discard` (an older agent) an accepted steer cannot
+    /// be withdrawn: nothing is sent.
+    #[gpui_kit::test]
+    fn an_agent_without_steering_discard_is_not_asked(cx: &mut TestAppContext) {
+        let caps = SessionCaps {
+            steering_discard: false,
+            ..withdraw_caps()
+        };
+        let (session, _rpc, requests) = waiting(cx, caps, "steer", "accepted");
+        session.update(cx, |o, cx| o.discard_queued("i1", cx));
+        assert!(model_requests(cx, &requests).is_empty());
     }
 
     #[gpui_kit::test]

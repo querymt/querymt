@@ -1191,15 +1191,10 @@ impl QmtApp {
         let mac = cx.platform_info().is_mac();
         let m: &'static str = if mac { "Cmd" } else { "Ctrl" };
         let send = self.store.read(cx).prefs().send_shortcut;
-        let send_keys: Vec<&'static str> = match send {
-            SendShortcut::Enter => vec!["Enter"],
-            SendShortcut::ShiftEnter => vec!["Shift", "Enter"],
-            SendShortcut::SecondaryEnter => vec![m, "Enter"],
-        };
-        let newline_keys: Vec<&'static str> = match send {
-            SendShortcut::Enter => vec!["Shift", "Enter"],
-            _ => vec!["Enter"],
-        };
+        // The same keys the composer uses and shows (`SendShortcut`).
+        let send_keys = send.keys(mac);
+        let newline_keys = send.newline_keys();
+        let alternate_keys = send.alternate_keys(mac);
         // The browser keeps its own back, forward and reload keys.
         let navigation: Vec<Binding> = if cfg!(target_family = "wasm") {
             vec![
@@ -1261,7 +1256,14 @@ impl QmtApp {
                     (vec![m, "M"], "Open model quick picker"),
                     (vec![m, "T"], "Cycle reasoning option"),
                     (vec!["Tab"], "Cycle mode option"),
-                    (send_keys, "Send prompt"),
+                    (
+                        send_keys,
+                        "Send prompt (the chosen steer or queue while the agent works)",
+                    ),
+                    (
+                        alternate_keys,
+                        "Send the other way once while the agent works (queue instead of steer, or steer instead of queue)",
+                    ),
                     (newline_keys, "New line in prompt"),
                 ],
             ),

@@ -857,9 +857,12 @@ impl SessionActor {
         SessionRuntimeStatus {
             phase,
             active_run_id: self.run.active().map(|run| run.run_id.to_string()),
-            steerable: self.run.active().is_some_and(|run| {
-                run.phase != RunPhase::Closing && !run.cancellation.is_cancelled()
-            }),
+            // A run that is finishing still takes a steer: it becomes the next
+            // turn (`queue_late_steer`). Only a cancelled run takes none.
+            steerable: self
+                .run
+                .active()
+                .is_some_and(|run| !run.cancellation.is_cancelled()),
             pending_steering_count: crate::agent::utils::u32_from_usize(
                 pending_steering_count,
                 "pending_steering_count",
@@ -3521,22 +3524,56 @@ impl Message<SubmitSessionInput> for SessionActor {
                         active: run.run_id,
                     }));
                 }
-                if run.phase == RunPhase::Closing {
+                // A cancelled run takes nothing more.
+                if run.cancellation.is_cancelled() {
                     return Err(AgentError::from(TurnControlError::RunClosing {
                         run_id: run.run_id,
                     }));
                 }
                 authority.check().await?;
+                let run_id = run.run_id;
+                let steering = run.steering.clone();
+                // The run completed its last step and closed its inbox, but
+                // is still finishing (pruning, snapshot, reply). The steer is
+                // not refused, nor queued behind other input: it is the next
+                // turn, at the front of the queue.
+                if run.phase == RunPhase::Closing {
+                    return self
+                        .queue_late_steer(
+                            input_id,
+                            input.prompt,
+                            input.client_input_id,
+                            authority,
+                            run_id,
+                        )
+                        .await;
+                }
                 let blocks = input.prompt.clone();
-                let position = run
-                    .steering
+                let position = match steering
                     .push(
                         input_id.clone(),
                         input.client_input_id.clone(),
-                        input.prompt,
+                        input.prompt.clone(),
                     )
                     .await
-                    .map_err(AgentError::from)?;
+                {
+                    // Closed before the run reported `Closing` to this actor.
+                    Err(TurnControlError::RunClosing { .. }) => {
+                        return self
+                            .queue_late_steer(
+                                input_id,
+                                input.prompt,
+                                input.client_input_id,
+                                authority,
+                                run_id,
+                            )
+                            .await;
+                    }
+                    other => other.map_err(AgentError::from)?,
+                };
+                let Some(run) = self.run.active() else {
+                    return Err(AgentError::from(TurnControlError::NoActiveRun));
+                };
                 let accepted_at_ms = now_ms();
                 let position = crate::agent::utils::u32_from_usize(
                     position,
@@ -3575,22 +3612,7 @@ impl Message<SubmitSessionInput> for SessionActor {
                 if self.run.is_idle() {
                     self.acquire_run_lease().await?;
                 }
-                let (reply, receiver) = oneshot::channel();
-                let log_session_id = self.session_id.clone();
-                let log_input_id = input_id.clone();
-                tokio::spawn(async move {
-                    match receiver.await {
-                        Ok(Err(error)) => warn!(
-                            "Session {}: queued input {} execution failed: {}",
-                            log_session_id, log_input_id, error
-                        ),
-                        Err(error) => warn!(
-                            "Session {}: queued input {} result channel dropped: {}",
-                            log_session_id, log_input_id, error
-                        ),
-                        Ok(Ok(_)) => {}
-                    }
-                });
+                let reply = self.queued_reply(&input_id);
                 if self.run.is_idle() {
                     self.start_run(
                         ExecutionOrigin::Interactive,
@@ -3613,37 +3635,166 @@ impl Message<SubmitSessionInput> for SessionActor {
                     self.publish_runtime().await;
                     Ok(result)
                 } else {
-                    let position = self.queued_prompts.len() + 1;
-                    let position = crate::agent::utils::u32_from_usize(
-                        position,
-                        "queued_input_position",
-                        Some(&self.session_id),
-                    );
-                    self.config
-                        .emit_event_persisted(
-                            &self.session_id,
-                            AgentEventKind::InputQueued {
-                                input_id: input_id.clone(),
-                                position,
-                                blocks,
-                                accepted_at_ms: Some(now_ms()),
-                            },
-                        )
-                        .await
-                        .map_err(AgentError::from)?;
-                    self.queued_prompts.push_back(QueuedPrompt {
-                        input_id: input_id.clone(),
-                        authority: authority.clone(),
-                        req,
-                        reply,
-                    });
-                    let result = SubmitInputResult::Queued { input_id, position };
-                    self.record_submit_receipt(input.client_input_id, &result, authority.clone());
-                    self.publish_runtime().await;
-                    Ok(result)
+                    self.queue_behind_run(
+                        QueuedPrompt {
+                            input_id,
+                            authority: authority.clone(),
+                            req,
+                            reply,
+                        },
+                        blocks,
+                        input.client_input_id,
+                        false,
+                    )
+                    .await
                 }
             }
         }
+    }
+}
+
+impl SessionActor {
+    /// Withdraw `input_id` from the active run's steering inbox, if the run
+    /// has not taken it yet and `authority` controls the run (as for a
+    /// queued input, anything else is `NotPending`). The discard
+    /// (`SteeringDiscarded`, `removed_by_user`) is recorded while the inbox
+    /// is held, so the run cannot apply the steer meanwhile; if it cannot be
+    /// recorded, the steer stays pending.
+    async fn withdraw_steer(
+        &mut self,
+        input_id: String,
+        authority: &TurnAuthority,
+    ) -> Result<DiscardQueuedInputResult, AgentError> {
+        let Some((run, owner)) = self.run.active().zip(self.run.authority()) else {
+            return Ok(DiscardQueuedInputResult::NotPending { input_id });
+        };
+        if !authority.can_control(owner) {
+            return Ok(DiscardQueuedInputResult::NotPending { input_id });
+        }
+        let (steering, run_id) = (run.steering.clone(), run.run_id.to_string());
+        let (config, session_id) = (self.config.clone(), self.session_id.clone());
+        let withdrawn = steering
+            .withdraw(&input_id, |_| async {
+                config
+                    .emit_event_persisted(
+                        &session_id,
+                        AgentEventKind::SteeringDiscarded {
+                            run_id,
+                            input_id: input_id.clone(),
+                            reason: "removed_by_user".to_string(),
+                        },
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(AgentError::from)
+            })
+            .await?;
+        if withdrawn.is_none() {
+            return Ok(DiscardQueuedInputResult::NotPending { input_id });
+        }
+        self.publish_runtime().await;
+        Ok(DiscardQueuedInputResult::Discarded { input_id })
+    }
+
+    /// The reply channel of a queued input: nobody waits on it, so its
+    /// failure is logged.
+    fn queued_reply(&self, input_id: &str) -> oneshot::Sender<Result<PromptResponse, AgentError>> {
+        let (reply, receiver) = oneshot::channel();
+        let log_session_id = self.session_id.clone();
+        let log_input_id = input_id.to_owned();
+        tokio::spawn(async move {
+            match receiver.await {
+                Ok(Err(error)) => warn!(
+                    "Session {}: queued input {} execution failed: {}",
+                    log_session_id, log_input_id, error
+                ),
+                Err(error) => warn!(
+                    "Session {}: queued input {} result channel dropped: {}",
+                    log_session_id, log_input_id, error
+                ),
+                Ok(Ok(_)) => {}
+            }
+        });
+        reply
+    }
+
+    /// Queue `queued` to run after the active run: last, or (`front`) next.
+    async fn queue_behind_run(
+        &mut self,
+        queued: QueuedPrompt,
+        blocks: Vec<crate::acp::protocol::ContentBlock>,
+        client_input_id: Option<String>,
+        front: bool,
+    ) -> Result<SubmitInputResult, AgentError> {
+        let position = if front {
+            1
+        } else {
+            self.queued_prompts.len() + 1
+        };
+        let position = crate::agent::utils::u32_from_usize(
+            position,
+            "queued_input_position",
+            Some(&self.session_id),
+        );
+        let input_id = queued.input_id.clone();
+        let authority = queued.authority.clone();
+        self.config
+            .emit_event_persisted(
+                &self.session_id,
+                AgentEventKind::InputQueued {
+                    input_id: input_id.clone(),
+                    position,
+                    blocks,
+                    accepted_at_ms: Some(now_ms()),
+                },
+            )
+            .await
+            .map_err(AgentError::from)?;
+        if front {
+            self.queued_prompts.push_front(queued);
+        } else {
+            self.queued_prompts.push_back(queued);
+        }
+        let result = SubmitInputResult::Queued { input_id, position };
+        self.record_submit_receipt(client_input_id, &result, authority);
+        self.publish_runtime().await;
+        Ok(result)
+    }
+
+    /// A steer for run `run_id` that completed its last step but has not
+    /// finished yet: the run cannot take it, so it becomes the next turn,
+    /// ahead of anything already queued (a steer is not made to wait behind
+    /// queued input). The client gets a `Queued` receipt at position 1.
+    async fn queue_late_steer(
+        &mut self,
+        input_id: String,
+        prompt: Vec<crate::acp::protocol::ContentBlock>,
+        client_input_id: Option<String>,
+        authority: &TurnAuthority,
+        run_id: querymt_agent_core::model::TurnId,
+    ) -> Result<SubmitInputResult, AgentError> {
+        if self.queued_prompts.len() >= MAX_QUEUED_PROMPTS {
+            return Err(queued_prompt_capacity_error(&self.session_id));
+        }
+        info!(
+            "Session {}: steer {} arrived as run {} finishes; queued next",
+            self.session_id, input_id, run_id
+        );
+        let blocks = prompt.clone();
+        let req = crate::acp::protocol::PromptRequest::new(self.session_id.clone(), prompt);
+        let reply = self.queued_reply(&input_id);
+        self.queue_behind_run(
+            QueuedPrompt {
+                input_id,
+                authority: authority.clone(),
+                req,
+                reply,
+            },
+            blocks,
+            client_input_id,
+            true,
+        )
+        .await
     }
 }
 
@@ -3663,7 +3814,7 @@ impl Message<DiscardQueuedInput> for SessionActor {
         let Some(position) = self.queued_prompts.iter().position(|queued| {
             queued.input_id == input_id && authority.can_control(&queued.authority)
         }) else {
-            return Ok(DiscardQueuedInputResult::NotPending { input_id });
+            return self.withdraw_steer(input_id, &authority).await;
         };
         self.config
             .emit_event_persisted(
@@ -6347,6 +6498,149 @@ mod tests {
         actor_ref.tell(Shutdown).await.expect("shutdown actor");
     }
 
+    /// A steer for a run that has completed its last step but is still
+    /// finishing (`Closing`): the run cannot take it, and it is not refused
+    /// or put behind queued input either: it is queued first and is the next
+    /// turn. The runtime keeps reporting the run as steerable meanwhile.
+    #[tokio::test]
+    async fn a_late_steer_is_the_next_turn_ahead_of_queued_input() {
+        let f = ActorFixture::new().await;
+        let _execution = f.execution_permit.acquire().await.unwrap();
+        let mut events = f.config.subscribe_events();
+        let SubmitInputResult::Started { run_id: first, .. } = f
+            .actor_ref
+            .ask(text_submit(&f._session_id, "one"))
+            .await
+            .unwrap()
+        else {
+            panic!("expected Started");
+        };
+        let queued = f
+            .actor_ref
+            .ask(text_submit(&f._session_id, "two"))
+            .await
+            .unwrap();
+        let SubmitInputResult::Queued {
+            input_id: queued_id,
+            ..
+        } = queued
+        else {
+            panic!("expected Queued, got {queued:?}");
+        };
+        let first_id = querymt_agent_core::model::TurnId::from_stored(&first);
+        f.actor_ref
+            .ask(RunPhaseChanged {
+                generation: 1,
+                run_id: first_id,
+                phase: Some(RunPhase::Closing),
+            })
+            .await
+            .unwrap();
+        let status = f.actor_ref.ask(GetRuntimeStatus).await.unwrap();
+        assert_eq!(status.phase, SessionRuntimePhase::Closing);
+        assert!(status.steerable, "a finishing run still takes a steer");
+
+        let mut late = steer(&f, &first, "stop, use the other approach");
+        late.input.client_input_id = Some("late-steer".into());
+        let receipt = f.actor_ref.ask(late).await.expect("not refused");
+        assert_eq!(
+            receipt,
+            SubmitInputResult::Queued {
+                input_id: "late-steer".into(),
+                position: 1,
+            },
+            "first in the queue"
+        );
+        assert_eq!(
+            f.actor_ref
+                .ask(GetRuntimeStatus)
+                .await
+                .unwrap()
+                .queued_input_count,
+            2
+        );
+
+        f.actor_ref
+            .tell(PromptFinished {
+                generation: 1,
+                run_id: first_id,
+                disposition: RunCompletionDisposition::Completed,
+            })
+            .await
+            .unwrap();
+        let started = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                // Run one was itself started from the queue path.
+                if let AgentEventKind::QueuedInputStarted { input_id, run_id } =
+                    events.recv().await.unwrap().kind()
+                    && *run_id != first
+                {
+                    break input_id.clone();
+                }
+            }
+        })
+        .await
+        .expect("a queued input starts");
+        assert_eq!(started, "late-steer", "the steer runs before {queued_id}");
+        f.execution_permit.close();
+    }
+
+    /// The run closed its inbox before telling the actor it is finishing:
+    /// the push is refused there, and the steer is still queued first, not
+    /// refused. A cancelled run refuses it.
+    #[tokio::test]
+    async fn a_steer_refused_by_a_closed_inbox_is_queued_first() {
+        let f = ActorFixture::new().await;
+        let run_id = querymt_agent_core::model::TurnId::new();
+        let run = ActiveRun::new(run_id, 1, CancellationToken::new());
+        let inbox = run.steering.clone();
+        let cancellation = run.cancellation.clone();
+        let mut actor = SessionActor::new(
+            f.config.clone(),
+            f._session_id.clone(),
+            crate::agent::core::SessionRuntime::new(
+                None,
+                HashMap::new(),
+                crate::agent::core::McpToolState::empty(),
+            ),
+        );
+        actor.run = RunSlot::Running(run, TurnAuthority::Local);
+        let actor_ref = SessionActor::spawn(actor);
+        assert!(inbox.close_if_empty().await.is_empty());
+
+        let mut late = steer(&f, &run_id.to_string(), "one more thing");
+        late.input.client_input_id = Some("late".into());
+        let receipt = actor_ref.ask(late).await.expect("not refused");
+        assert_eq!(
+            receipt,
+            SubmitInputResult::Queued {
+                input_id: "late".into(),
+                position: 1,
+            }
+        );
+        let status = actor_ref.ask(GetRuntimeStatus).await.unwrap();
+        assert_eq!(status.queued_input_count, 1);
+        assert_eq!(status.pending_steering_count, 0);
+
+        cancellation.cancel();
+        assert!(
+            !actor_ref.ask(GetRuntimeStatus).await.unwrap().steerable,
+            "a cancelled run takes no steer"
+        );
+        let refused = actor_ref
+            .ask(steer(&f, &run_id.to_string(), "too late"))
+            .await;
+        assert!(
+            matches!(
+                refused,
+                Err(kameo::error::SendError::HandlerError(ref error))
+                    if error.to_string().contains("no longer accepts steering")
+            ),
+            "{refused:?}"
+        );
+        actor_ref.tell(Shutdown).await.expect("shutdown actor");
+    }
+
     #[tokio::test]
     async fn queueing_worktree_is_rejected_before_a_receipt_is_issued() {
         let f = ActorFixture::new().await;
@@ -8734,6 +9028,165 @@ mod tests {
             Some(querymt_agent_core::events::StopType::ModelTokenLimit)
         );
         assert_eq!(completed.2.as_deref(), Some("output limit"));
+    }
+
+    /// A steer the run accepted but has not applied yet is withdrawn by id,
+    /// through the same request as a queued input: the run never sees it,
+    /// its siblings and the queue are untouched, a second request and one
+    /// after the run took it report not pending.
+    #[tokio::test]
+    async fn discard_withdraws_a_pending_steer_until_the_run_takes_it() {
+        let fixture = ActorFixture::new().await;
+        let session_id = fixture._session_id.clone();
+        let run_id = querymt_agent_core::model::TurnId::new();
+        let run = ActiveRun::new(run_id, 1, CancellationToken::new());
+        let inbox = run.steering.clone();
+        let mut actor = SessionActor::new(
+            fixture.config.clone(),
+            session_id.clone(),
+            crate::agent::core::SessionRuntime::new(
+                None,
+                HashMap::new(),
+                crate::agent::core::McpToolState::empty(),
+            ),
+        );
+        actor.run = RunSlot::Running(run, TurnAuthority::Local);
+        let actor_ref = SessionActor::spawn(actor);
+        let submit = |id: &str, delivery, expected_run_id| {
+            SubmitSessionInput::new(SubmitInput {
+                session_id: session_id.clone(),
+                client_input_id: Some(id.to_string()),
+                expected_run_id,
+                delivery,
+                prompt: vec![crate::acp::protocol::ContentBlock::from(id)],
+            })
+        };
+        for id in ["s1", "s2"] {
+            actor_ref
+                .ask(submit(id, InputDelivery::Steer, Some(run_id.to_string())))
+                .await
+                .expect("steer");
+        }
+        actor_ref
+            .ask(submit("q1", InputDelivery::Queue, None))
+            .await
+            .expect("queue");
+        let discard = |id: &str| DiscardQueuedInput::new(id.to_string());
+        let status = |actor_ref: kameo::actor::ActorRef<SessionActor>| async move {
+            let status = actor_ref.ask(GetRuntimeStatus).await.unwrap();
+            (status.pending_steering_count, status.queued_input_count)
+        };
+
+        assert_eq!(
+            actor_ref.ask(discard("s1")).await.unwrap(),
+            DiscardQueuedInputResult::Discarded {
+                input_id: "s1".into()
+            }
+        );
+        assert_eq!(status(actor_ref.clone()).await, (1, 1), "s2 and q1 remain");
+        assert_eq!(
+            actor_ref.ask(discard("s1")).await.unwrap(),
+            DiscardQueuedInputResult::NotPending {
+                input_id: "s1".into()
+            },
+            "a second removal"
+        );
+        assert_eq!(
+            actor_ref.ask(discard("q1")).await.unwrap(),
+            DiscardQueuedInputResult::Discarded {
+                input_id: "q1".into()
+            },
+            "queued removal as before"
+        );
+        // The run takes what is left: too late to withdraw it.
+        let taken = inbox.drain().await;
+        assert_eq!(
+            taken
+                .iter()
+                .map(|i| i.input_id.as_str())
+                .collect::<Vec<_>>(),
+            ["s2"]
+        );
+        assert_eq!(
+            actor_ref.ask(discard("s2")).await.unwrap(),
+            DiscardQueuedInputResult::NotPending {
+                input_id: "s2".into()
+            }
+        );
+        assert_eq!(status(actor_ref.clone()).await, (0, 0));
+
+        let stored = fixture
+            .event_journal
+            .load_session_stream(&session_id, None, None)
+            .await
+            .unwrap();
+        let withdrawn: Vec<_> = stored
+            .iter()
+            .filter_map(|event| match &event.kind {
+                AgentEventKind::SteeringDiscarded {
+                    run_id: run,
+                    input_id,
+                    reason,
+                } => Some((run.clone(), input_id.clone(), reason.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            withdrawn,
+            [(run_id.to_string(), "s1".into(), "removed_by_user".into())],
+            "one durable discard, for s1 only"
+        );
+        actor_ref.tell(Shutdown).await.expect("shutdown actor");
+    }
+
+    /// Another peer cannot withdraw the owner's steer: as for a queued
+    /// input, the request reports not pending and the steer stays.
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn a_peer_cannot_withdraw_the_owners_steer() {
+        let fixture = ActorFixture::new().await;
+        let session_id = fixture._session_id.clone();
+        let run_id = querymt_agent_core::model::TurnId::new();
+        let mut actor = SessionActor::new(
+            fixture.config.clone(),
+            session_id.clone(),
+            crate::agent::core::SessionRuntime::new(
+                None,
+                HashMap::new(),
+                crate::agent::core::McpToolState::empty(),
+            ),
+        );
+        actor.run = RunSlot::Running(
+            ActiveRun::new(run_id, 1, CancellationToken::new()),
+            TurnAuthority::Local,
+        );
+        let actor_ref = SessionActor::spawn(actor);
+        actor_ref
+            .ask(SubmitSessionInput::new(SubmitInput {
+                session_id: session_id.clone(),
+                client_input_id: Some("owner".into()),
+                expected_run_id: Some(run_id.to_string()),
+                delivery: InputDelivery::Steer,
+                prompt: vec![crate::acp::protocol::ContentBlock::from("owner")],
+            }))
+            .await
+            .expect("owner steers");
+        let store = Arc::new(PausedInteractionGrantStore {
+            started: Semaphore::new(0),
+            resume: Semaphore::new(64),
+            changes: broadcast::channel(1).0,
+        });
+        let mut discard = DiscardQueuedInput::new("owner".into());
+        discard.authority = PeerTurn::test_authority(PeerGrant::Full, store);
+        assert_eq!(
+            actor_ref.ask(discard).await.unwrap(),
+            DiscardQueuedInputResult::NotPending {
+                input_id: "owner".into()
+            }
+        );
+        let status = actor_ref.ask(GetRuntimeStatus).await.unwrap();
+        assert_eq!(status.pending_steering_count, 1, "the owner's steer stays");
+        actor_ref.tell(Shutdown).await.expect("shutdown actor");
     }
 
     #[tokio::test]

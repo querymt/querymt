@@ -72,6 +72,19 @@ pub struct OpenSidebarSession {
     pub index: usize,
 }
 
+/// Alt (Option on macOS) with an Enter press: while the agent works, send the
+/// composer's message the other way once (Steer <-> Queue), as its send
+/// button shows while Alt is held; the selection stays. The composer
+/// acts on it only when `shift` / `secondary` are exactly the send keys the
+/// user chose (`SendShortcut::is_exactly`), so the shortcut follows the
+/// Keybindings setting without rebinding.
+#[derive(Clone, PartialEq, Eq, Deserialize, Action)]
+#[action(namespace = querymt, no_json)]
+pub struct AlternateSend {
+    pub shift: bool,
+    pub secondary: bool,
+}
+
 const DIGITS_CTRL: [&str; 10] = [
     "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
     "ctrl-0",
@@ -104,6 +117,32 @@ pub fn bind_keys(cx: &mut App) {
         // the web build binds it too.
         KeyBinding::new("backspace", BackspaceBack, None),
         KeyBinding::new("shift-backspace", BackspaceForward, None),
+        // Alt plus each send combination; text inputs bind none of these, so
+        // they reach the composer (which checks the user's choice).
+        KeyBinding::new(
+            "alt-enter",
+            AlternateSend {
+                shift: false,
+                secondary: false,
+            },
+            None,
+        ),
+        KeyBinding::new(
+            "alt-shift-enter",
+            AlternateSend {
+                shift: true,
+                secondary: false,
+            },
+            None,
+        ),
+        KeyBinding::new(
+            k("alt-cmd-enter", "alt-ctrl-enter"),
+            AlternateSend {
+                shift: false,
+                secondary: true,
+            },
+            None,
+        ),
     ];
     // The browser has its own back/forward and reload keys: unbound, they
     // reach it (the web canvas only keeps keys the app handles).

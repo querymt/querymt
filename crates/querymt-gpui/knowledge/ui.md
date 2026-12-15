@@ -229,6 +229,32 @@ already have a chip unless signing in can help, and offers "Use in this session"
 was attached. Dialogs, the tools dialog and Settings → Connectors are in
 [mcp-servers.md](mcp-servers.md).
 
+## Composer send button and delivery keys
+
+`SessionPane::composer_actions` (`session_view/composer.rs`) puts one box at the composer's
+end. Idle: Send. Running without a draft (or without run control): Stop. Running with run
+control and a draft: Stop, then `split_send`, one primary control in two parts. The main
+part does the selected delivery (`ComposerState::delivery`, Steer by default, or Queue) and
+names it; the chevron (`send-delivery`) opens a menu with both, the selection checked.
+Choosing one only changes the selection (`set_delivery`, which hands the focus back to the
+prompt); nothing is sent. The Session options panel has no delivery section. Both parts use
+`kit::button` (pointer cursor; `inactive` while the session cannot take input).
+
+Keys come from the Keybindings setting (`SendShortcut`, in a compact composer always
+Enter; `send_shortcut`): its keys send (the selection while the agent works), the others
+break the line, except in a compact composer, where Enter sends, Shift+Enter breaks the
+line and Ctrl/Cmd+Enter opens the session in the main window. While the agent works, holding Alt (Option on macOS) turns the main part into
+the other delivery (Steer <-> Queue: icon, label, tooltip and accessible name, at a fixed
+width) until Alt is released; `session_composer` reads `window.modifiers()` only while the
+split shows and only in the active window, so it redraws on modifier changes and nothing
+sticks after the window loses the keyboard. Alt with a click on the main part (the click's
+modifiers) or Alt with exactly the send keys sends that other delivery once (an ordinary
+send when idle) and leaves the selection as it is: `keys::AlternateSend` is bound with no context to `alt-enter`, `alt-shift-enter` and
+`alt-ctrl-enter` / `alt-cmd-enter`, and the composer acts only when its `shift` /
+`secondary` match the setting (`SendShortcut::is_exactly`), and not while the slash list is
+open. Settings → Keybindings, the main part's tooltip and the menu's hint read the same
+`SendShortcut::keys`, `newline_keys` and `alternate_keys`.
+
 ## Dialogs and motion
 
 Nothing slides in or out unless the user asked for that motion. gpui-kit's `Dialog` and
@@ -911,8 +937,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan), the MCP and reconnect notices, run labels. |
-| `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the usage ring. |
-| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages, scroll-to-latest) and the floating bottom area. |
+| `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring. |
+| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
@@ -939,7 +965,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mesh_sharing/models_modal.rs` | The share-models dialog of one provider. |
 | `../src/ui/mesh_sharing/quota.rs` | The limit lines, the limit editor and the saved limits that do not apply now. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
-| `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, and the sidebar-session shortcuts. |
+| `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, the sidebar-session shortcuts and the composer's `AlternateSend`. |
 | `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteUi` (its state), `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section, the composer's MCP servers button and the notice line, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |

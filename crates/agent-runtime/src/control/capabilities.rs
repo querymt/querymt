@@ -58,6 +58,11 @@ pub struct ControlFeatureInfo {
     pub auth_account: bool,
     pub models: bool,
     pub steering: bool,
+    /// `querymt/session/discardQueuedInput` also withdraws a steer the active
+    /// run accepted and has not applied yet (`SteeringDiscarded`,
+    /// `removed_by_user`); without it, only queued inputs are removed.
+    #[serde(default)]
+    pub steering_discard: bool,
 }
 
 #[typeshare]
@@ -278,6 +283,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
             auth_account: true,
             models: true,
             steering: true,
+            steering_discard: true,
         },
         methods,
         notifications,
@@ -297,6 +303,8 @@ mod tests {
         let capabilities = super::get_capabilities(&agent.handle);
         let wire = serde_json::to_value(&capabilities).expect("serializes");
         assert_eq!(wire["features"]["session_mcp_replace"], true);
+        // `discardQueuedInput` also withdraws a pending steer.
+        assert_eq!(wire["features"]["steering_discard"], true);
 
         // An older agent does not send the flag; clients read it as absent.
         let mut old = wire;

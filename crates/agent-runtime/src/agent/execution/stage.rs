@@ -465,12 +465,18 @@ impl Run<'_> {
     }
 
     /// The reply ended the turn.
+    ///
+    /// The run is not over yet: waiting steering, suspended delegations, the
+    /// turn-end middleware, the stop hook and the completion guard can each
+    /// send it round again. So the steering inbox stays open through these
+    /// checks (a steer accepted meanwhile is applied by the next request, or
+    /// ends the delegation wait), and only once they let the run complete is
+    /// the inbox closed and `Closing` reported ([`Self::complete`]).
     async fn ending(&mut self, env: &TurnEnv, turn: &mut Turn) -> Result<Step, TurnError> {
         let config = self.config;
         let again = || Ok(ControlFlow::Continue(Stage::BeforeRequest));
-        env.report_phase(RunPhase::Closing);
         turn.last_applied = querymt::chat::GenerationOptions::NONE;
-        if apply_pending_steering(config, env, turn, SteeringBoundary::RunEnd, true).await? {
+        if apply_pending_steering(config, env, turn, SteeringBoundary::RunEnd, false).await? {
             return again();
         }
         // Delegations suspended by a steer still owe this run their results:
@@ -575,6 +581,21 @@ impl Run<'_> {
                 },
             );
         }
+
+        self.complete(env, turn).await
+    }
+
+    /// Nothing sends the run round again: it completes. The steering inbox
+    /// closes, atomically with a concurrent steer: a steer that got in first
+    /// still belongs to this run, so it is applied and the run goes on (the
+    /// inbox stays open for it). Closing comes before pruning, which rewrites
+    /// the stored history, so the run never continues after it.
+    async fn complete(&mut self, env: &TurnEnv, turn: &mut Turn) -> Result<Step, TurnError> {
+        let config = self.config;
+        if apply_pending_steering(config, env, turn, SteeringBoundary::RunEnd, true).await? {
+            return Ok(ControlFlow::Continue(Stage::BeforeRequest));
+        }
+        env.report_phase(RunPhase::Closing);
 
         if !env.restricted_mesh_turn()
             && config.execution_policy.pruning.enabled
