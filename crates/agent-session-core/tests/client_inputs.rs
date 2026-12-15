@@ -172,6 +172,46 @@ fn input_state_notification_updates_a_pending_input() {
     assert_eq!(pending[0].input_id, "i2");
 }
 
+fn queued_at(id: &str, position: u32) -> SessionInput {
+    SessionInput::InputState {
+        notification: serde_json::from_value(json!({
+            "version": 1, "session_id": "s1", "input_id": id,
+            "delivery": "queue", "state": "queued", "position": position
+        }))
+        .expect("input state"),
+    }
+}
+
+/// A steer that arrives while a run finishes is queued first (position 1),
+/// so pending inputs list in the agent's queue order, not arrival order:
+/// repeated front insertions stack, an ordinary queue append stays last,
+/// steering accepted by the run keeps its place, and a repeated notification
+/// moves nothing.
+#[test]
+fn front_queued_inputs_list_in_queue_order() {
+    let mut core = SessionCore::new("s1");
+    let steer = SessionInput::InputState {
+        notification: serde_json::from_value(json!({
+            "version": 1, "session_id": "s1", "input_id": "x", "run_id": "r1",
+            "delivery": "steer", "state": "accepted", "position": 1
+        }))
+        .expect("input state"),
+    };
+    core.apply(&[queued_at("a", 1), queued_at("b", 2), steer]);
+    core.apply(&[queued_at("s1", 1), queued_at("c", 4), queued_at("s2", 1)]);
+    core.apply(&[queued_at("s1", 1)]);
+    let order = |core: &SessionCore| -> Vec<String> {
+        core.header()
+            .pending_inputs
+            .iter()
+            .map(|p| p.input_id.clone())
+            .collect()
+    };
+    assert_eq!(order(&core), ["s2", "s1", "a", "b", "x", "c"]);
+    core.apply(&[input_note("s2", "started")]);
+    assert_eq!(order(&core), ["s1", "a", "b", "x", "c"]);
+}
+
 #[test]
 fn full_content_replaces_the_prefix() {
     use querymt_agent_protocol_types::session::history::ToolContentPart;
