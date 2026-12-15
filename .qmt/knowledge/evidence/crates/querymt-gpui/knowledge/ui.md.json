@@ -9,7 +9,7 @@
     },
     "row:crates/querymt-gpui/src/store/request_help.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/request_help.rs": "sha256-v1:44c28849ea466b023af0a917f7ff19e9eb3d56babd3eaa078fe3d413dcfe6a87"
+        "crates/querymt-gpui/src/store/request_help.rs": "sha256-v1:700399f77ff0bc0b36efef7cd5e42fb786aaee1a9dd1af98c7615d1b2b5af449"
       },
       "text": "sha256-v1:5a1afc10a1032ad604a6899930d48683ee3b35f90316e97470a7e54f325c2d3e"
     },
@@ -408,7 +408,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:339da0490ddf99288ad1eb19374468e03ab279a78e2f8b8f65d9e329b08cec67",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:b2054c9faa6afeff11d84d8a95d0e05ee822659d0f8f725b99acac461bdef771"
       },
-      "text": "sha256-v1:605cecaaeb3514e81bd05823841593085d75871f0dba769f7568f6fa96706b52"
+      "text": "sha256-v1:b03ad204f5b9d339e98a871eeafac3687320b004884fcfa319f9e8c58024a964"
     },
     "section:[\"UI shell, pages and the session pane\",\"Shared pieces\"]": {
       "dependencies": {

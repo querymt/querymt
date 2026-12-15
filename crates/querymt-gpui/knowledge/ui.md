@@ -187,9 +187,11 @@ pane only through its methods.
   keeps its question inside the window.
 - An elicitation card (not a permission card) has a "Copy question" button (`request-copy`,
   the kit's `Clipboard`) at the end of its header, answered or not. It copies
-  `store::request_help::request_text`: `# title`, the detail, the URL of a URL-mode request,
-  then per field `## label (one choice | several choices | yes or no | a number | typed text)`
-  with `(required)`, its description, one `- option: description` item per option and
+  `store::request_help::request_text`: `# title`, the detail (left out when it repeats the
+  title), the URL of a URL-mode request, then per field
+  `## label (one choice | several choices | yes or no | a number | typed text)` with
+  `(required)`, its description (left out when it repeats the label or the request's detail,
+  as the card does, so nothing reads twice), one `- option: description` item per option and
   "Typed answers are accepted." when custom answers are allowed. A permission has no such text,
   so no button.
 - A permission request for `accept_delegation_result` (`RequestKind::Permission::accept`,
