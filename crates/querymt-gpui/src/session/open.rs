@@ -273,6 +273,21 @@ enum ReconnectState {
     Running { origin: ReconnectOrigin },
 }
 
+/// Whether the agent refused a steer because the run it named is over: no
+/// run is active (`no_active_run`), or another one is (`run_mismatch`, a
+/// queued turn started). Read from the structured error the agent sends
+/// (`turn_control`); a failure without it (transport, ambiguous) is not.
+fn run_ended_before_steer(error: &crate::rpc::RpcError) -> bool {
+    let Some(data) = error.raw().and_then(|raw| raw.get("data")) else {
+        return false;
+    };
+    data.get("category").and_then(Value::as_str) == Some("turn_control")
+        && matches!(
+            data.get("kind").and_then(Value::as_str),
+            Some("no_active_run" | "run_mismatch")
+        )
+}
+
 /// Whether an automatic reconnect may start at `now`: not before the agent's
 /// `retryAfterMs` (counted from the load that reported it), and at most once
 /// per [`AUTO_RECONNECT_INTERVAL`] (counted from the last automatic attempt,
@@ -1034,6 +1049,9 @@ impl OpenSession {
             // agent for it, falling back to the last one we saw.
             let mut delivery = wanted;
             let mut run_id = known_run;
+            // The run was finishing when asked: it may end before the steer
+            // reaches it.
+            let mut closing = false;
             if delivery == Delivery::Steer {
                 let state = rpc
                     .request(
@@ -1054,6 +1072,7 @@ impl OpenSession {
                     if !steerable || phase == "cancel_requested" {
                         run_id = None;
                     }
+                    closing = phase == "closing";
                     let _ = this.update(cx, |o, cx| {
                         o.view.apply_runtime(rt);
                         o.view.sync_inputs();
@@ -1066,12 +1085,25 @@ impl OpenSession {
                     delivery = Delivery::Queue;
                 }
             }
-            let mut params =
+            let params =
                 json!({ "session_id": session_id, "prompt": content, "client_input_id": input_id });
+            let mut steer = params.clone();
             if let (Delivery::Steer, Some(run)) = (delivery, &run_id) {
-                params["expected_run_id"] = json!(run);
+                steer["expected_run_id"] = json!(run);
             }
-            let result = rpc.request(delivery.wire_method(), params).await;
+            let mut result = rpc.request_detailed(delivery.wire_method(), steer).await;
+            // The finishing run ended first and the agent says so: send it
+            // once more as a queued input (same content and id, no run
+            // named), a new turn rather than a failed message. Never for any
+            // other failure, nor without the agent's answer.
+            if delivery == Delivery::Steer
+                && closing
+                && result.as_ref().is_err_and(run_ended_before_steer)
+            {
+                delivery = Delivery::Queue;
+                result = rpc.request_detailed(delivery.wire_method(), params).await;
+            }
+            let result = result.map_err(|e| e.to_string());
             let _ = this.update(cx, |o, cx| {
                 let view = &mut o.view;
                 match &result {
@@ -1549,6 +1581,132 @@ mod tests {
         };
         rpc.handle(&reply.to_string());
         cx.run_until_parked();
+    }
+
+    /// Steer "hello" into a running session whose runtime is `runtime`, and
+    /// answer the steer with the raw JSON-RPC `error`. Returns the requests
+    /// sent after the steer and the input's state.
+    fn steer_refused(
+        cx: &mut TestAppContext,
+        runtime: Value,
+        error: Value,
+    ) -> (Value, Vec<Value>, Vec<PendingInput>) {
+        let (session, rpc, requests) = bare(cx);
+        session.update(cx, |o, _| {
+            o.view.phase = "model".into();
+            o.link.caps.can_control_run = true;
+        });
+        cx.update(|cx| {
+            session.update(cx, |o, cx| {
+                o.send(
+                    "hello".into(),
+                    Vec::new(),
+                    Delivery::Steer,
+                    ImageSendMode::default(),
+                    cx,
+                );
+            })
+        });
+        let state = model_requests(cx, &requests);
+        assert_eq!(state[0]["method"], "_querymt/session/runtimeState");
+        answer(cx, &rpc, &state[0], Ok(runtime));
+        let steer = model_requests(cx, &requests).remove(0);
+        assert_eq!(steer["method"], "_querymt/session/steer");
+        rpc.handle(&json!({ "id": steer["id"], "error": error }).to_string());
+        let after = model_requests(cx, &requests);
+        let inputs = session.read_with(cx, |o, _| o.view.pending_inputs.clone());
+        (steer, after, inputs)
+    }
+
+    fn closing() -> Value {
+        json!({ "phase": "closing", "steerable": true, "active_run_id": "r1" })
+    }
+
+    fn turn_control(kind: &str) -> Value {
+        json!({ "code": -32602, "message": kind,
+                "data": { "category": "turn_control", "kind": kind, "message": kind } })
+    }
+
+    /// The run was finishing when the agent was asked, and ended before the
+    /// steer reached it: the agent definitively refuses it (`no_active_run`,
+    /// or `run_mismatch` once a queued turn started). The message is sent
+    /// once more, as a queued input with the same content and id, and no
+    /// run named: it becomes a new turn instead of failing.
+    #[gpui_kit::test]
+    fn a_steer_the_finishing_run_missed_is_queued_once(cx: &mut TestAppContext) {
+        for kind in ["no_active_run", "run_mismatch"] {
+            let (session, rpc, requests) = bare(cx);
+            session.update(cx, |o, _| {
+                o.view.phase = "model".into();
+                o.link.caps.can_control_run = true;
+            });
+            cx.update(|cx| {
+                session.update(cx, |o, cx| {
+                    o.send(
+                        "hello".into(),
+                        Vec::new(),
+                        Delivery::Steer,
+                        ImageSendMode::default(),
+                        cx,
+                    );
+                })
+            });
+            let state = model_requests(cx, &requests);
+            answer(cx, &rpc, &state[0], Ok(closing()));
+            let steer = model_requests(cx, &requests).remove(0);
+            rpc.handle(&json!({ "id": steer["id"], "error": turn_control(kind) }).to_string());
+            let queued = model_requests(cx, &requests);
+            assert_eq!(queued.len(), 1, "{kind}: {queued:?}");
+            assert_eq!(queued[0]["method"], "_querymt/session/queue");
+            assert_eq!(queued[0]["params"]["prompt"], steer["params"]["prompt"]);
+            assert_eq!(
+                queued[0]["params"]["client_input_id"],
+                steer["params"]["client_input_id"]
+            );
+            assert!(queued[0]["params"].get("expected_run_id").is_none());
+            let id = steer["params"]["client_input_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            answer(
+                cx,
+                &rpc,
+                &queued[0],
+                Ok(json!({ "status": "queued", "data": { "input_id": id, "position": 1 } })),
+            );
+            session.read_with(cx, |o, _| {
+                // Not failed (a failed input is dropped): waiting, queued.
+                let input = &o.view.pending_inputs[0];
+                assert_eq!(
+                    (input.delivery.as_str(), input.state.as_str()),
+                    ("queue", "queued")
+                );
+            });
+            // Whatever the queue answers, nothing is sent again.
+            assert!(model_requests(cx, &requests).is_empty());
+        }
+    }
+
+    /// Only that case is resent: a refusal while the run was not finishing,
+    /// a cancelled run's refusal, an unrelated refusal and a failure without
+    /// the agent's answer (transport, ambiguous) fail the input as before.
+    #[gpui_kit::test]
+    fn other_steer_failures_are_not_resent(cx: &mut TestAppContext) {
+        let model = json!({ "phase": "model", "steerable": true, "active_run_id": "r1" });
+        let cases = [
+            (model, turn_control("no_active_run")),
+            (closing(), turn_control("run_closing")),
+            (closing(), turn_control("queue_full")),
+            (
+                closing(),
+                json!({ "code": -32000, "message": "no_active_run" }),
+            ),
+        ];
+        for (runtime, error) in cases {
+            let (_, after, inputs) = steer_refused(cx, runtime, error.clone());
+            assert!(after.is_empty(), "{error}: {after:?}");
+            assert!(inputs.is_empty(), "{error}: the input failed");
+        }
     }
 
     #[gpui_kit::test]

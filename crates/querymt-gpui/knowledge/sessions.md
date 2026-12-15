@@ -171,7 +171,14 @@ GPUI panics on re-entrant entity updates, so:
   a queued input only when the run is not `steerable` or is `cancel_requested`. A run that
   is `closing` (finishing) still takes the steer: the agent answers `queued` at position 1
   and runs it as the next turn, ahead of input queued earlier, and the input is shown as
-  queued.
+  queued. If that run ends before the steer arrives, the agent refuses it with a
+  `turn_control` error of kind `no_active_run` or `run_mismatch`; only after a `closing`
+  observation and only for those two kinds (`run_ended_before_steer`), `send` submits it once
+  more as a queued input (same content and `client_input_id`, no `expected_run_id`). Any
+  other failure, and a failure without the agent's structured error, fails the input.
+- Pending inputs list in the agent's queue order: the core inserts a newly queued input at
+  its reported position among the queued ones (`PendingInputSummary::insert_in_order`, the
+  same rule the history summary uses on reload), so a late steer queued first shows first.
 - `AgentsStore::send_prompt` hands the text to `OpenSession::send` for every delivery; it
   records nothing about the model.
 
