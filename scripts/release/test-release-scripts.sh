@@ -333,6 +333,46 @@ case "$(grep -c 'mt.query.plugin.api=${ABI}' "$repo_root/.github/actions/native-
 esac
 expect_eq "workflows_take_tags_from_the_script" "" "$wf_bad"
 
+# --- write-release-notes.sh ----------------------------------------------------
+notes_dir="$tmp/notes-artifacts"
+mkdir -p "$notes_dir"
+for f in \
+  qmt-1.2.3-x86_64-apple-darwin.tar.gz \
+  qmtcode-1.2.3-aarch64-unknown-linux-musl.tar.gz \
+  qmacp-1.2.3-x86_64-pc-windows-msvc.zip \
+  qmcp-1.2.3-x86_64-unknown-freebsd.tar.gz \
+  QueryMT-Desktop-1.2.3-macos-aarch64.app.tar.gz \
+  querymt-desktop-web-1.2.3.tar.gz \
+  release.json release.json.minisig mystery.bin; do : > "$notes_dir/$f"; done
+"$here/write-release-notes.sh" querymt/querymt v1.2.3 1.2.3 "$notes_dir" "$tmp/notes.md"
+expect_eq "notes: qmt label and link" \
+  "| macOS Intel | [qmt-1.2.3-x86_64-apple-darwin.tar.gz](https://github.com/querymt/querymt/releases/download/v1.2.3/qmt-1.2.3-x86_64-apple-darwin.tar.gz) |" \
+  "$(grep -F 'qmt-1.2.3-x86_64-apple-darwin.tar.gz' "$tmp/notes.md")"
+expect_eq "notes: qmtcode static label" \
+  "| Linux ARM64 (static) | [qmtcode-1.2.3-aarch64-unknown-linux-musl.tar.gz](https://github.com/querymt/querymt/releases/download/v1.2.3/qmtcode-1.2.3-aarch64-unknown-linux-musl.tar.gz) |" \
+  "$(grep -F 'qmtcode-1.2.3' "$tmp/notes.md")"
+for heading in "QueryMT (qmt)" "QueryMT Code (qmtcode)" "qmacp" "qmcp" \
+  "QueryMT Desktop" "QueryMT Desktop (web)" "Manifest" "Other assets"; do
+  if grep -qxF "### $heading" "$tmp/notes.md"; then pass "notes: section $heading"
+  else fail "notes: section $heading missing"; fi
+done
+if grep -q "mystery.bin" <(sed -n '/### Other assets/,$p' "$tmp/notes.md"); then
+  pass "notes: unknown file lands in Other assets"; else fail "notes: unknown file not in Other assets"; fi
+if grep -q 'gh attestation verify <file> --repo querymt/querymt' "$tmp/notes.md"; then
+  pass "notes: verification note"; else fail "notes: verification note missing"; fi
+# Empty sections are omitted; the nightly tag is what URLs must use.
+small="$tmp/notes-small"; mkdir -p "$small"; : > "$small/qmt-nightly-x86_64-apple-darwin.tar.gz"
+"$here/write-release-notes.sh" querymt/querymt nightly nightly "$small" "$tmp/notes-small.md"
+if grep -q '### qmacp' "$tmp/notes-small.md"; then
+  fail "notes: empty section omitted"; else pass "notes: empty section omitted"; fi
+expect_eq "notes: nightly tag in URLs" "1" \
+  "$(grep -c 'releases/download/nightly/qmt-nightly-x86_64-apple-darwin.tar.gz' "$tmp/notes-small.md")"
+empty="$tmp/notes-empty"; mkdir -p "$empty"
+if "$here/write-release-notes.sh" querymt/querymt v1.2.3 1.2.3 "$empty" "$tmp/x.md" 2>/dev/null; then
+  fail "notes: empty artifacts dir fails"; else pass "notes: empty artifacts dir fails"; fi
+if "$here/write-release-notes.sh" querymt v1.2.3 1.2.3 "$notes_dir" "$tmp/x.md" 2>/dev/null; then
+  fail "notes: repo without owner/name fails"; else pass "notes: repo without owner/name fails"; fi
+
 # --- QueryMT Desktop (crates/querymt-gpui) bundle collection -----------------
 if bash "$here/../../crates/querymt-gpui/scripts/release/test-release-scripts.sh"; then
   pass "desktop: release script tests"; else fail "desktop: release script tests"; fi

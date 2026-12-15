@@ -191,6 +191,13 @@ jobs:
           Commit: \`${{ github.sha }}\`
           EOF
 
+          # Human-readable per-product download links. The tag in the URLs is
+          # the rolling `nightly` tag the draft is retagged to below, never
+          # `nightly-staging`.
+          "$GITHUB_WORKSPACE/scripts/release/write-release-notes.sh" \
+            "$GH_REPO" nightly "$VERSION_NAME" "$GITHUB_WORKSPACE/artifacts" links.md
+          cat links.md >> notes.md
+
           ID=$(gh api -X POST "repos/${GH_REPO}/releases" \
             -f tag_name=nightly-staging \
             -f target_commitish="${{ github.sha }}" \
