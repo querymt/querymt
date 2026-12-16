@@ -19,6 +19,10 @@ watch it run tests, and review the diff before you accept a change.
 Switch between local and cloud models in the same session,
 or give a coding agent and a reviewer different models for the same task.
 
+<p align="center">
+  <img alt="QueryMT Desktop: asked why the login test fails, the agent works through four tool calls, fixes src/auth.rs and runs the test" src="https://store.query.mt/demos/readme-ask/readme-ask.d6d912520524.webp" width="960">
+</p>
+
 ## Start a session
 
 Choose how to open QueryMT:
