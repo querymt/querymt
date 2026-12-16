@@ -115,7 +115,9 @@ test("build without a timing file says how to make one", (t) => {
 const template = fs.readFileSync(path.join(here, "shared/app-clip.html"), "utf8");
 const block = /\/\* zoomPlan:start \*\/([\s\S]*?)\/\* zoomPlan:end \*\//.exec(template);
 assert.ok(block, "the template has a zoomPlan block");
-const { zoomPlan, zoomTriggers, mainPoint } = new Function(`${block[1]}; return { zoomPlan, zoomTriggers, mainPoint };`)();
+const { zoomPlan, zoomTriggers, mainPoint, markKind, keyLabels, camShots } = new Function(
+  `${block[1]}; return { zoomPlan, zoomTriggers, mainPoint, markKind, keyLabels, camShots };`
+)();
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
@@ -224,4 +226,65 @@ test("mainPoint maps a panel event through the anchor into the main frame", () =
   const p = mainPoint(film, "panel", [50, 100, 0, 0], false);
   near(p.x, 50);
   near(p.y, 85);
+});
+
+test("markKind: the name prefix says what a mark does", () => {
+  assert.deepEqual(markKind("confirm"), { kind: "zoom", label: "", hold: 0 });
+  assert.deepEqual(markKind("spot: Mesh is off"), { kind: "spot", label: "Mesh is off", hold: 2.2 });
+  assert.deepEqual(markKind("call:Restarts with --mesh"), { kind: "call", label: "Restarts with --mesh", hold: 2.2 });
+  assert.deepEqual(markKind("spotless"), { kind: "zoom", label: "", hold: 0 });
+});
+
+test("zoomTriggers: spot and call marks do not zoom", () => {
+  const film = {
+    fps: 30,
+    canvas: { width: 1280, height: 800 },
+    tracks: [{ window: "main", file: "main.mp4", size: [1280, 800] }],
+    marks: [
+      { name: "spot:a", frame: 30, window: "main", pct: [40, 40, 20, 20] },
+      { name: "call:b", frame: 60, window: "main", pct: [40, 40, 20, 20] },
+      { name: "zoomed", frame: 90, window: "main", pct: [40, 40, 20, 20] },
+    ],
+    events: [],
+  };
+  assert.deepEqual(zoomTriggers(film).map((x) => x.t), [3]);
+});
+
+test("keyLabels: a key chord becomes key caps", () => {
+  assert.deepEqual(keyLabels("cmd-enter"), ["\u2318", "\u21b5"]);
+  assert.deepEqual(keyLabels("ctrl+shift+k"), ["\u2303", "\u21e7", "K"]);
+  assert.deepEqual(keyLabels("escape"), ["esc"]);
+  assert.deepEqual(keyLabels("f5"), ["f5"]);
+  assert.deepEqual(keyLabels(""), []);
+});
+
+test("markKind: @seconds sets how long the annotation stays", () => {
+  assert.deepEqual(markKind("call@0.9:Here"), { kind: "call", label: "Here", hold: 0.9 });
+});
+
+test("markKind: cam@ and drift@ are camera shots", () => {
+  assert.deepEqual(markKind("cam@1.6"), { kind: "cam", label: "", hold: 0, zoom: 1.6, dur: 1, drift: false });
+  assert.deepEqual(markKind("cam@1.5/2.5:the prompt"), { kind: "cam", label: "", hold: 0, zoom: 1.5, dur: 2.5, drift: false });
+  assert.deepEqual(markKind("drift@1.7/5"), { kind: "cam", label: "", hold: 0, zoom: 1.7, dur: 5, drift: true });
+  assert.equal(markKind("cam@0.5").zoom, 1, "never wider than the stage");
+  assert.equal(markKind("camera").kind, "zoom");
+});
+
+test("camShots: the camera marks in order, and they are not zoom triggers", () => {
+  const film = {
+    fps: 30,
+    canvas: { width: 1280, height: 800 },
+    tracks: [{ window: "main", file: "main.mp4", size: [1280, 800] }],
+    marks: [
+      { name: "drift@1.7/4", frame: 90, window: "main", pct: [50, 50, 0, 0] },
+      { name: "cam@1.5", frame: 30, window: "main", pct: [20, 40, 10, 20] },
+      { name: "call:x", frame: 60, window: "main", pct: [40, 40, 20, 20] },
+    ],
+    events: [],
+  };
+  assert.deepEqual(camShots(film), [
+    { t: 1, zoom: 1.5, dur: 1, drift: false, x: 25, y: 50 },
+    { t: 3, zoom: 1.7, dur: 4, drift: true, x: 50, y: 50 },
+  ]);
+  assert.deepEqual(zoomTriggers(film), []);
 });

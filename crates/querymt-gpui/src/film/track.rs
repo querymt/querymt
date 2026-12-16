@@ -227,7 +227,11 @@ impl Encoder {
             width,
             height,
             fps,
-            &["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"],
+            // CRF 12 (was 18): this is the source of every later encode, so
+            // text edges and flat dark UI should survive it untouched.
+            &[
+                "-c:v", "libx264", "-preset", "slow", "-pix_fmt", "yuv420p", "-crf", "12",
+            ],
         )
     }
 

@@ -81,10 +81,16 @@ at = 2.8
 click = "Mesh"
 zoom = false
 
+# A spotlight (a mark named `spot@<seconds>:<label>`) dims the page around the button
+# without zooming; it clears as the zoom on the click begins.
+[[step]]
+at = 3.1
+mark = { name = "spot@1.6:Start or join a mesh", target = "mesh-start" }
+caption = "Mesh is off: start one"
+
 [[step]]
 at = 4.3
 hover = "mesh-start"
-caption = "Mesh is off: start one"
 
 # The three zoom triggers are within 1.2 s of each other, so one push holds
 # through the dialog and returns once the restart is under way.
@@ -97,8 +103,13 @@ after = 1.0
 mark = { name = "confirm", target = "mesh-confirm-ok-target" }
 caption = "Open sessions are named before the restart"
 
+# A callout (`call@<seconds>:<label>`) outlines the target and names it.
 [[step]]
-after = 1.1
+at = 6.3
+mark = { name = "call@0.9:Restarts the agent", target = "mesh-confirm-ok-target" }
+
+[[step]]
+at = 7.2
 click = "mesh-confirm-ok-target"
 caption = "The agent restarts with --mesh"
 

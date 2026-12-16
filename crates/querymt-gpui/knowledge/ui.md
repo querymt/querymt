@@ -935,7 +935,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view.rs` | The session page's module root: the shared constants (`CODE_PX`, `CHAT_MAX`, the dock sizes), the module declarations and the imports the parts share. |
 | `../src/ui/session_view/render_ctx.rs` | `Density` and `RenderCtx`: what a frame's rows are built from, and the row signatures. |
 | `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building and the scroll probe. |
-| `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter. |
+| `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter, the turn's diff pill (wrapped in the test-only id `turn-diff-pill` so a film scene can click it). |
 | `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan), the MCP and reconnect notices, run labels. |

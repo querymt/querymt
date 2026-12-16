@@ -28,6 +28,11 @@
     {"id":"cursor","type":"boolean","label":"Cursor","default":true},
     {"id":"zoom","type":"number","label":"Zoom (1.0 to 2.0)","default":1.35},
     {"id":"background","type":"string","label":"Background: dark, light or accent","default":"dark"},
+    {"id":"motion","type":"string","label":"Camera and cursor: spring or classic","default":"spring"},
+    {"id":"frame","type":"number","label":"Window size as a fraction of the stage (0.5 to 1)","default":0.8},
+    {"id":"drift","type":"boolean","label":"Play the drift@ camera shots (slow moves an animated image can do without)","default":true},
+    {"id":"keycaps","type":"boolean","label":"Key caps on press steps","default":true},
+    {"id":"annotations","type":"boolean","label":"Spotlight and callout marks","default":true},
     {"id":"accent","type":"color","label":"Accent","default":"#f97316"}
   ]'
 >
@@ -107,6 +112,91 @@
         height: 100%;
         object-fit: fill;
       }
+      /* Spotlight: a rounded hole in a dimmed screen. The dim is a huge box-shadow, clipped by #win. */
+      #spot {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+        box-shadow:
+          0 0 0 2px rgba(255, 255, 255, 0.22),
+          0 0 36px 6px rgba(255, 255, 255, 0.1),
+          0 0 0 4000px rgba(6, 8, 12, 0.66);
+      }
+      #notes {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .note {
+        position: absolute;
+        opacity: 0;
+      }
+      /* A callout: a soft halo on the target, a ring that widens out of it, and an optional label. */
+      .note .halo,
+      .note .ping {
+        position: absolute;
+        inset: 0;
+        border: 2px solid var(--accent, #f97316);
+      }
+      .note .halo {
+        background: color-mix(in srgb, var(--accent, #f97316) 8%, transparent);
+        box-shadow:
+          0 0 0 5px color-mix(in srgb, var(--accent, #f97316) 16%, transparent),
+          0 0 34px 2px color-mix(in srgb, var(--accent, #f97316) 42%, transparent);
+      }
+      .note .ping {
+        opacity: 0;
+      }
+      .note .tag {
+        position: absolute;
+        white-space: nowrap;
+        padding: 6px 14px;
+        border-radius: 999px;
+        background: rgba(18, 18, 22, 0.86);
+        border: 1px solid color-mix(in srgb, var(--accent, #f97316) 55%, transparent);
+        color: #fff;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+      }
+      /* Key caps: a small glass tray at the bottom of the frame, above the caption line. */
+      #keys {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 60px;
+        height: 0;
+        pointer-events: none;
+      }
+      .keyset {
+        position: absolute;
+        left: 50%;
+        bottom: 0;
+        display: flex;
+        gap: 8px;
+        padding: 10px;
+        border-radius: 20px;
+        background: rgba(22, 22, 27, 0.6);
+        -webkit-backdrop-filter: blur(22px) saturate(1.4);
+        backdrop-filter: blur(22px) saturate(1.4);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+        opacity: 0;
+      }
+      .keycap {
+        min-width: 52px;
+        height: 52px;
+        padding: 0 14px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 12px;
+        background-color: rgba(255, 255, 255, 0.09);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #fff;
+        font-size: 26px;
+        font-weight: 600;
+      }
       #panel {
         position: absolute;
         opacity: 0;
@@ -140,11 +230,12 @@
         filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5));
       }
       #ring {
-        width: 64px;
-        height: 64px;
-        margin: -32px 0 0 -32px;
-        border-radius: 32px;
-        border: 4px solid var(--accent, #f97316);
+        width: 56px;
+        height: 56px;
+        margin: -28px 0 0 -28px;
+        border-radius: 28px;
+        border: 2px solid var(--accent, #f97316);
+        background: color-mix(in srgb, var(--accent, #f97316) 22%, transparent);
       }
       #caption {
         position: absolute;
@@ -238,6 +329,8 @@
               alt=""
             />
           </div>
+          <div id="spot"></div>
+          <div id="notes"></div>
           <div id="lights">
             <span class="dot" style="background: #ff5f57"></span>
             <span class="dot" style="background: #febc2e"></span>
@@ -268,6 +361,7 @@
         </div>
       </div>
 
+      <div id="keys"></div>
       <div id="caption"><span></span></div>
 
       <div
@@ -374,10 +468,67 @@
         return { x: x, y: y };
       }
 
-      // Zoom triggers: every mark, and every click and type that has a place.
+      // A mark's name says what it does: "spot:" dims the screen around it,
+      // "call:" puts a halo on it with an optional label, "cam@<zoom>" is a camera
+      // shot, anything else is a zoom point.
+      // "spot@1.5:label" keeps it for 1.5 s instead of the default 2.2.
+      // "cam@1.6/3:note" frames the target at 1.6x, taking 3 s to get there
+      // (default 1 s); the text after the colon is only a note for the author.
+      // "drift@1.7/5" is the same shot, marked as one the clip can do without:
+      // `drift: false` skips it (the view holds), which an animated image needs.
+      function markKind(name) {
+        var c = /^(cam|drift)@([0-9.]+)(?:\/([0-9.]+))?(?::.*)?$/.exec(name || "");
+        if (c) {
+          return {
+            kind: "cam",
+            label: "",
+            hold: 0,
+            zoom: Math.max(1, Number(c[2]) || 1),
+            dur: c[3] ? Math.max(0.1, Number(c[3])) : 1,
+            drift: c[1] === "drift",
+          };
+        }
+        var m = /^(spot|call)(?:@([0-9.]+))?:\s*(.*)$/.exec(name || "");
+        return m ? { kind: m[1], label: m[3], hold: m[2] ? Number(m[2]) : 2.2 } : { kind: "zoom", label: "", hold: 0 };
+      }
+
+      // The camera shots of a film, in order: where to look (% of the main frame),
+      // how close, from when (seconds of footage) and how long the move takes.
+      function camShots(film) {
+        var out = [];
+        (film.marks || []).forEach(function (m) {
+          var mk = markKind(m.name);
+          if (mk.kind !== "cam") return;
+          var p = mainPoint(film, m.window, m.pct, false);
+          out.push({ t: m.frame / film.fps, zoom: mk.zoom, dur: mk.dur, drift: mk.drift, x: p.x, y: p.y });
+        });
+        out.sort(function (a, b) {
+          return a.t - b.t;
+        });
+        return out;
+      }
+
+      // "cmd-enter" -> ["⌘", "↵"]: the caps shown for a press step.
+      var KEY_NAMES = {
+        cmd: "⌘", command: "⌘", super: "⌘", meta: "⌘", ctrl: "⌃", control: "⌃", alt: "⌥", option: "⌥", shift: "⇧",
+        enter: "↵", return: "↵", escape: "esc", esc: "esc", tab: "⇥", space: "space", backspace: "⌫", delete: "⌦",
+        up: "↑", down: "↓", left: "←", right: "→"
+      };
+      function keyLabels(key) {
+        return String(key || "")
+          .split(/[-+]/)
+          .filter(Boolean)
+          .map(function (k) {
+            var low = k.toLowerCase();
+            return Object.prototype.hasOwnProperty.call(KEY_NAMES, low) ? KEY_NAMES[low] : k.length === 1 ? k.toUpperCase() : k;
+          });
+      }
+
+      // Zoom triggers: every zoom mark, and every click and type that has a place.
       function zoomTriggers(film) {
         var out = [];
         (film.marks || []).forEach(function (m) {
+          if (markKind(m.name).kind !== "zoom") return;
           var p = mainPoint(film, m.window, m.pct, false);
           out.push({ t: m.frame / film.fps, x: p.x, y: p.y });
         });
@@ -404,8 +555,9 @@
         var END_AT = {{END_AT}};
         var DUR = {{DURATION}};
 
-        // ---- Layout: the window takes 80% of the stage at the footage's aspect.
-        var s = Math.min((0.8 * 1920) / FW, (0.8 * 1080) / FH);
+        // ---- Layout: the window takes `frame` (80%) of the stage at the footage's aspect.
+        var FRAME = Math.min(1, Math.max(0.5, Number(vars.frame) || 0.8));
+        var s = Math.min((FRAME * 1920) / FW, (FRAME * 1080) / FH);
         var cw = FW * s;
         var ch = FH * s;
         var winW = cw;
@@ -506,6 +658,11 @@
           });
         }
 
+        // "spring" (default): the camera trails its target on a spring and the cursor
+        // follows arcs, both computed from the time alone. "classic": the old eased tweens.
+        var spring = vars.motion !== "classic";
+        var cursorMoves = [];
+
         // Cursor: moves between the events that have a place.
         var stops = [];
         (film.events || []).forEach(function (e) {
@@ -519,6 +676,15 @@
         stops.sort(function (a, b) {
           return a.t - b.t;
         });
+        // When typing starts, wherever it goes: the pointer hides, as it does on a Mac.
+        var typing = (film.events || [])
+          .filter(function (e) {
+            return e.kind === "type";
+          })
+          .map(function (e) {
+            return T0 + e.t;
+          });
+        var shown = []; // spring mode: the [from, to] ranges in which the pointer shows
         if (vars.cursor && stops.length) {
           var cur = q("cursor");
           var ring = q("ring");
@@ -527,18 +693,29 @@
           stops.forEach(function (st) {
             var arrive = st.t - 0.12;
             if (!prev) {
-              tl.set(cur, { x: st.x, y: st.y }, Math.max(0, arrive - 0.4));
-              tl.fromTo(cur, { opacity: 0 }, { opacity: 1, duration: 0.3 }, Math.max(0, arrive - 0.4));
+              if (spring) {
+                // It glides in from nearby rather than appearing on the target.
+                var enter = { x: st.x - 190, y: st.y + 150 };
+                var began = Math.max(T0, arrive - 0.7);
+                cursorMoves.push({ from: enter, to: st, start: began, end: Math.max(began + 0.05, arrive), bend: 0.14, stop: st });
+              } else {
+                tl.set(cur, { x: st.x, y: st.y }, Math.max(0, arrive - 0.4));
+                tl.fromTo(cur, { opacity: 0 }, { opacity: 1, duration: 0.3 }, Math.max(0, arrive - 0.4));
+              }
             } else {
               var dist = Math.hypot(st.x - prev.x, st.y - prev.y);
-              var dur = Math.min(0.6, 0.15 + dist / 2500);
+              var dur = Math.min(0.7, 0.2 + dist / 2200);
               var start = Math.max(floor, arrive - dur);
-              tl.fromTo(
-                cur,
-                { x: prev.x, y: prev.y },
-                { x: st.x, y: st.y, duration: Math.max(0.05, arrive - start), ease: "power2.inOut" },
-                start
-              );
+              if (spring) {
+                cursorMoves.push({ from: prev, to: st, start: start, end: Math.max(start + 0.05, arrive), bend: dist > 140 ? 0.12 : 0, stop: st });
+              } else {
+                tl.fromTo(
+                  cur,
+                  { x: prev.x, y: prev.y },
+                  { x: st.x, y: st.y, duration: Math.max(0.05, arrive - start), ease: "power2.inOut" },
+                  start
+                );
+              }
             }
             if (st.kind === "type") {
               tl.set("#arrow", { opacity: 0 }, st.t);
@@ -552,21 +729,47 @@
               tl.set(ring, { x: st.x, y: st.y }, st.t);
               tl.fromTo(
                 ring,
-                { scale: 0.4, opacity: 0.9 },
-                { scale: 1.4, opacity: 0, duration: 0.35, ease: "power2.out" },
+                { scale: 0.3, opacity: 0.85 },
+                { scale: 1.25, opacity: 0, duration: 0.45, ease: "power3.out" },
                 st.t
               );
             }
             floor = Math.max(floor, st.t);
             prev = st;
           });
-          var lastT = Math.max(stops[stops.length - 1].t, stops[stops.length - 1].until || 0);
-          tl.to(cur, { opacity: 0, duration: 0.3 }, Math.min(END_AT - 0.3, lastT + 1.5));
+          if (spring) {
+            // The pointer shows while it has something to do and fades out when idle.
+            cursorMoves.forEach(function (m) {
+              var st = m.stop;
+              var a = m.start - 0.1;
+              var b = st.kind === "type" ? st.t + 0.15 : st.t + (st.kind === "click" ? 0.9 : 0.7);
+              typing.forEach(function (tt) {
+                if (tt > a && tt + 0.15 < b) b = tt + 0.15;
+              });
+              var last = shown[shown.length - 1];
+              if (last && a - last[1] < 0.6) {
+                last[1] = Math.max(last[1], b);
+              } else {
+                // Back after a rest: it comes in from close by, not from where it was left.
+                var d = Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y);
+                if (shown.length && d > 300) {
+                  var k = 300 / d;
+                  m.from = { x: m.to.x + (m.from.x - m.to.x) * k, y: m.to.y + (m.from.y - m.to.y) * k };
+                  m.start = Math.max(m.start, m.end - 0.6);
+                  a = m.start - 0.1;
+                }
+                shown.push([a, b]);
+              }
+            });
+          } else {
+            var lastT = Math.max(stops[stops.length - 1].t, stops[stops.length - 1].until || 0);
+            tl.to(cur, { opacity: 0, duration: 0.3 }, Math.min(END_AT - 0.3, lastT + 1.5));
+          }
         }
 
         // Zoom: the window and everything on it push in towards the target.
         var z = Math.min(2, Math.max(1, Number(vars.zoom) || 1));
-        if (z > 1) {
+        if (z > 1 && !spring) {
           // Not zoomed until a push says so: a fromTo would otherwise paint its
           // starting state (the zoomed one, for a return) from the first frame.
           tl.set(world, { scale: 1, x: 0, y: 0 }, 0);
@@ -602,6 +805,282 @@
               { scale: 1, x: 0, y: 0, duration: seg.returnEnd - seg.returnStart, ease: "power2.inOut", immediateRender: false },
               T0 + seg.returnStart
             );
+          });
+        }
+
+        // ---- Spring camera and arced cursor: one function of time, applied by a clock tween.
+        // With `cam@` marks the scene directs the camera (shots); without them it
+        // follows the zoom plan.
+        var shots = spring ? camShots(film) : [];
+        var director = shots.length > 0;
+        // Without drift the view holds where a `drift@` shot would have moved it:
+        // every frame of a drift differs from the last, which an animated image pays for in size.
+        if (vars.drift === false) {
+          shots = shots.filter(function (sh) {
+            return !sh.drift;
+          });
+        }
+        var camSegs = z > 1 && spring && !director ? zoomPlan(zoomTriggers(film)) : [];
+        var easeIO = gsap.parseEase("power2.inOut");
+        var easeShot = gsap.parseEase("sine.inOut");
+        var easeArrive = gsap.parseEase("power3.out");
+        var CAM_FPS = 60;
+        var SUB = 4;
+
+        // A critically damped spring that follows `aim(t)` (an object of numbers),
+        // integrated once and read back by time: any frame can be asked for alone.
+        function follow(aim, omega) {
+          var keys = Object.keys(aim(0));
+          var h = 1 / (CAM_FPS * SUB);
+          var pos = aim(0);
+          var vel = {};
+          keys.forEach(function (k) {
+            vel[k] = 0;
+          });
+          var samples = [];
+          for (var f = 0; f <= Math.ceil(DUR * CAM_FPS) + 1; f++) {
+            var snap = {};
+            keys.forEach(function (k) {
+              snap[k] = pos[k];
+            });
+            samples.push(snap);
+            for (var j = 0; j < SUB; j++) {
+              var to = aim((f * SUB + j) * h);
+              keys.forEach(function (k) {
+                vel[k] += (omega * omega * (to[k] - pos[k]) - 2 * omega * vel[k]) * h;
+                pos[k] += vel[k] * h;
+              });
+            }
+          }
+          return function (t) {
+            var p = Math.max(0, Math.min(samples.length - 1, t * CAM_FPS));
+            var i = Math.floor(p);
+            var a = samples[i];
+            var b = samples[Math.min(samples.length - 1, i + 1)];
+            var out = {};
+            keys.forEach(function (k) {
+              out[k] = a[k] + (b[k] - a[k]) * (p - i);
+            });
+            return out;
+          };
+        }
+
+        // ---- Automatic camera: push in on the zoom plan's points.
+        // 0 = wide, 1 = fully pushed in.
+        function camK(t) {
+          var k = 0;
+          camSegs.forEach(function (seg) {
+            var a = T0 + seg.pushStart;
+            var b = T0 + seg.pushEnd;
+            var c = T0 + seg.returnStart;
+            var d = T0 + seg.returnEnd;
+            if (t >= a && t < b) k = easeIO((t - a) / (b - a));
+            else if (t >= b && t < c) k = 1;
+            else if (t >= c && t < d) k = 1 - easeIO((t - c) / (d - c));
+          });
+          return k;
+        }
+        // What it aims at: the current push's point, leading the next one by 0.5 s.
+        function camAim(t) {
+          var aim = camSegs.length ? camSegs[0].points[0] : null;
+          camSegs.forEach(function (seg) {
+            if (t >= T0 + seg.pushStart - 0.05) {
+              aim = seg.points[0];
+              seg.points.forEach(function (pt) {
+                if (T0 + pt.t - 0.5 <= t) aim = pt;
+              });
+            }
+          });
+          return aim ? stage(aim.x, aim.y) : { x: 960, y: 540 };
+        }
+        var camFocus = camSegs.length ? follow(camAim, 7) : null;
+
+        // ---- Directed camera: the view is a focus point (the stage point shown at
+        // the centre) and a zoom. A zoomed view stays on the window: once the
+        // window is larger than the frame, no stage shows beside it.
+        function onWindow(f, zz) {
+          var M = 0;
+          var hw = 960 / zz;
+          var hh = 540 / zz;
+          var lox = winL - M + hw;
+          var hix = winL + winW + M - hw;
+          var loy = winT - M + hh;
+          var hiy = winT + winH + M - hh;
+          return {
+            x: lox > hix ? 960 : Math.min(hix, Math.max(lox, f.x)),
+            y: loy > hiy ? 540 : Math.min(hiy, Math.max(loy, f.y)),
+          };
+        }
+        var WIDE = { x: 960, y: 540, lz: 0 };
+        var chain = [];
+        // Where the shots say to look at `t`: each eases from wherever the view was
+        // aimed when it began (so a shot may interrupt the one before it).
+        function shotAim(t) {
+          var a = WIDE;
+          chain.forEach(function (c) {
+            if (t < c.t) return;
+            var u = easeShot(Math.min(1, (t - c.t) / c.dur));
+            a = {
+              x: c.from.x + (c.to.x - c.from.x) * u,
+              y: c.from.y + (c.to.y - c.from.y) * u,
+              lz: c.from.lz + (c.to.lz - c.from.lz) * u,
+            };
+          });
+          return a;
+        }
+        shots.forEach(function (sh) {
+          var zz = Math.min(3, sh.zoom);
+          var f = onWindow(stage(sh.x, sh.y), zz);
+          var at = T0 + sh.t;
+          chain.push({ t: at, dur: sh.dur, from: shotAim(at), to: { x: f.x, y: f.y, lz: Math.log(zz) } });
+        });
+        // The spring only rounds the corners the eases leave.
+        var shotView = director ? follow(shotAim, 9) : null;
+
+        function arc(p0, p1, u, bend) {
+          var cx = (p0.x + p1.x) / 2 - (p1.y - p0.y) * bend;
+          var cy = (p0.y + p1.y) / 2 + (p1.x - p0.x) * bend;
+          var w = 1 - u;
+          return { x: w * w * p0.x + 2 * w * u * cx + u * u * p1.x, y: w * w * p0.y + 2 * w * u * cy + u * u * p1.y };
+        }
+        function cursorAt(t) {
+          var pos = cursorMoves[0].from;
+          for (var i = 0; i < cursorMoves.length; i++) {
+            var m = cursorMoves[i];
+            if (t < m.start) return pos;
+            if (t < m.end) return arc(m.from, m.to, easeArrive((t - m.start) / (m.end - m.start)), m.bend);
+            pos = m.to;
+          }
+          return pos;
+        }
+        function cursorOpacity(t) {
+          var o = 0;
+          shown.forEach(function (r) {
+            if (t < r[0] || t > r[1] + 0.3) return;
+            o = Math.max(o, Math.min(1, (t - r[0]) / 0.25, (r[1] + 0.3 - t) / 0.3));
+          });
+          return Math.max(0, Math.min(o, (END_AT - t) / 0.3));
+        }
+
+        var cursorEl = q("cursor");
+        function renderMotion(t) {
+          if (cursorMoves.length) {
+            var cp = cursorAt(t);
+            gsap.set(cursorEl, { x: cp.x, y: cp.y, opacity: cursorOpacity(t) });
+          }
+          if (director) {
+            var v = shotView(t);
+            var zz = Math.exp(v.lz);
+            var f = onWindow(v, zz);
+            gsap.set(world, { scale: zz, x: 960 - zz * f.x, y: 540 - zz * f.y });
+          } else if (camSegs.length) {
+            var k = camK(t);
+            var p = camFocus(t);
+            // The focus moves part of the way to the stage centre, in proportion to the push.
+            var fx = p.x + (960 - p.x) * 0.4;
+            var fy = p.y + (540 - p.y) * 0.4;
+            gsap.set(world, { scale: 1 + (z - 1) * k, x: k * (fx - z * p.x), y: k * (fy - z * p.y) });
+          }
+        }
+        if (spring && (cursorMoves.length || camSegs.length || director)) {
+          var clock = { t: 0 };
+          tl.to(clock, { t: DUR, duration: DUR, ease: "none", onUpdate: function () { renderMotion(clock.t); } }, 0);
+          renderMotion(0);
+        }
+
+        // ---- Key caps: a press step shows its keys in a glass tray, and they dip as they are pressed.
+        if (vars.keycaps !== false) {
+          var keysEl = q("keys");
+          if ((film.captions || []).length) keysEl.style.bottom = "152px";
+          (film.events || []).forEach(function (e) {
+            if (e.kind !== "press" || !e.key) return;
+            var labels = keyLabels(e.key);
+            if (!labels.length) return;
+            var set = document.createElement("div");
+            set.className = "keyset";
+            labels.forEach(function (l) {
+              var c = document.createElement("div");
+              c.className = "keycap";
+              c.textContent = l;
+              set.appendChild(c);
+            });
+            keysEl.appendChild(set);
+            gsap.set(set, { xPercent: -50 });
+            var caps = Array.prototype.slice.call(set.children);
+            var at = T0 + e.t;
+            tl.fromTo(set, { opacity: 0, y: 10, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.28, ease: "power3.out", immediateRender: false }, Math.max(0, at - 0.35));
+            tl.to(caps, { scale: 0.9, backgroundColor: "rgba(255,255,255,0.26)", duration: 0.08, ease: "power1.in" }, at);
+            tl.to(caps, { scale: 1, backgroundColor: "rgba(255,255,255,0.09)", duration: 0.3, ease: "power2.out" }, at + 0.08);
+            tl.to(set, { opacity: 0, y: -6, duration: 0.35, ease: "power2.in" }, at + 0.9);
+          });
+        }
+
+        // ---- Annotations: marks named "spot:" dim the screen around their target,
+        // marks named "call:" put a halo on it; the text after the colon is its label.
+        if (vars.annotations !== false) {
+          var spot = q("spot");
+          var notes = q("notes");
+          (film.marks || []).forEach(function (m) {
+            var mk = markKind(m.name);
+            if ((mk.kind !== "spot" && mk.kind !== "call") || m.window !== "main") return;
+            var at = T0 + m.frame / film.fps;
+            var x = (m.pct[0] / 100) * cw;
+            var y = (m.pct[1] / 100) * ch;
+            var w = (m.pct[2] / 100) * cw;
+            var hh = (m.pct[3] / 100) * ch;
+            // A point (no size) gets a box to point at.
+            if (w < 2) { x -= 60 * s; w = 120 * s; }
+            if (hh < 2) { y -= 22 * s; hh = 44 * s; }
+            var pad = (mk.kind === "call" ? 6 : 10) * s;
+            x -= pad; y -= pad; w += 2 * pad; hh += 2 * pad;
+            var rad = Math.min(14 * s, hh / 2);
+            var hold = mk.hold;
+
+            var note = document.createElement("div");
+            note.className = "note";
+            note.style.cssText = "left:" + x + "px;top:" + y + "px;width:" + w + "px;height:" + hh + "px;";
+            var halo = null;
+            var ping = null;
+            if (mk.kind === "call") {
+              ping = document.createElement("div");
+              ping.className = "ping";
+              ping.style.borderRadius = rad + "px";
+              note.appendChild(ping);
+              halo = document.createElement("div");
+              halo.className = "halo";
+              halo.style.borderRadius = rad + "px";
+              note.appendChild(halo);
+            }
+            var tag = null;
+            if (mk.label) {
+              tag = document.createElement("div");
+              tag.className = "tag";
+              tag.textContent = mk.label;
+              tag.style.left = "0px";
+              tag.style.fontSize = 20 * s + "px";
+              // Below the target when there is room, above it otherwise.
+              if (y + hh < ch - 80 * s) tag.style.top = "calc(100% + " + 12 * s + "px)";
+              else tag.style.bottom = "calc(100% + " + 12 * s + "px)";
+              note.appendChild(tag);
+            }
+            notes.appendChild(note);
+
+            if (mk.kind === "spot") {
+              tl.set(spot, { left: x, top: y, width: w, height: hh, borderRadius: rad }, Math.max(0, at - 0.6));
+              tl.fromTo(spot, { opacity: 0 }, { opacity: 1, duration: 0.45, ease: "power2.out", immediateRender: false }, Math.max(0, at - 0.45));
+              tl.to(spot, { opacity: 0, duration: 0.4, ease: "power1.in" }, at + hold);
+            }
+            tl.set(note, { opacity: 1 }, at);
+            if (halo) {
+              // The halo settles onto the target; a ring widens out of it, twice.
+              tl.fromTo(halo, { opacity: 0, scale: 1.22 }, { opacity: 1, scale: 1, duration: 0.5, ease: "power3.out", immediateRender: false }, at);
+              [0.25, 0.95].forEach(function (d) {
+                if (d + 0.5 > hold) return;
+                tl.fromTo(ping, { opacity: 0.7, scale: 1 }, { opacity: 0, scale: 1.45, duration: 0.8, ease: "power2.out", immediateRender: false }, at + d);
+              });
+            }
+            if (tag) tl.fromTo(tag, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out", immediateRender: false }, at + (halo ? 0.3 : 0));
+            tl.to(note, { opacity: 0, duration: 0.35, ease: "power1.in" }, at + hold);
           });
         }
 

@@ -199,6 +199,10 @@ fn build_store(
                     requests,
                     agent: FakeAgent::new(world.session.as_ref().map(|s| s.id.as_str())),
                 });
+                if let Some(title) = &world.agent_title {
+                    // The Start page names the agent a new session runs on.
+                    store.configs_mut()[0].name = title.clone();
+                }
                 let rt = store.runtime_mut_for_test(AGENT);
                 if let Some(title) = &world.agent_title {
                     rt.connection.agent_title = Some(title.clone());
@@ -255,6 +259,14 @@ fn build_store(
         };
         if let Some(cwd) = &world.cwd {
             store.prefs_mut().cwd = cwd.clone();
+        }
+        // The Start page is ready to use: the world's model is the one chosen
+        // for new sessions, so "Finish setup" has nothing left to ask.
+        if let (None, Some(model)) = (address, &world.model) {
+            store
+                .prefs_mut()
+                .launch_models
+                .insert(AGENT.into(), model.clone());
         }
         // In memory only: the window's appearance is the machine's, and the
         // clip must not depend on it.
