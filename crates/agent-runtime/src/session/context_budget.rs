@@ -1,0 +1,390 @@
+//! Sizing a model request against the model's context window.
+//!
+//! Automatic compaction has to decide, before a request is sent, whether that
+//! request will fit. Three numbers matter and none of them is the usage the
+//! previous reply reported:
+//!
+//! - the **prompt** of the request about to go out, which also holds every
+//!   tool result added since that reply;
+//! - the **output reservation** some providers make up front (a local engine
+//!   sizes its context to prompt plus `max_tokens` and rejects a request whose
+//!   sum is over the window);
+//! - the **error of our own token estimate**, which counts characters and runs
+//!   low on code.
+//!
+//! [`PromptSize`] combines the provider's own count of the last request with an
+//! estimate of only what was appended since, and [`Calibration`] learns how far
+//! the estimate runs low in this session. [`ceiling`] is the prompt size at
+//! which a request must be compacted first, [`fit_output`] lowers the output
+//! cap to the room that is left. Everything here is a pure function of its
+//! arguments.
+
+use crate::middleware::ModelProfile;
+use querymt::chat::GenerationOptions;
+
+/// The least room kept free of the window for the reply. The window is
+/// divided by this only when it is large enough to give it up
+/// (see [`output_headroom`]).
+pub(crate) const RESERVE_MIN: u64 = 16_000;
+
+/// The smallest output budget a request is fitted down to.
+pub(crate) const OUTPUT_MIN: u32 = 1_024;
+
+/// Share of the window, in percent, left unused when the output cap is fitted.
+/// Providers count a few tokens more than we do (chat template, tool schemas)
+/// and strict ones reject input plus output past the window.
+const WINDOW_HEADROOM_PERCENT: u64 = 1;
+
+/// Lowest margin put on the estimated part of a prompt. Characters per token
+/// run low on code, so even an uncalibrated session gets this much.
+pub(crate) const MARGIN_MIN: f64 = 1.15;
+
+/// Highest margin calibration may ask for. A larger gap means the estimate is
+/// broken, and a margin that large would compact constantly.
+pub(crate) const MARGIN_MAX: f64 = 1.5;
+
+/// Estimates below this are too small to calibrate on: a fixed template
+/// overhead dominates them and says nothing about the content.
+const CALIBRATION_MIN_ESTIMATE: usize = 2_000;
+
+/// After each "too long" rejection of a summary request, the next attempt aims
+/// at this share of the first rejected request's size.
+pub(crate) const SHRINK_STEPS: [f64; 4] = [0.85, 0.7, 0.5, 0.35];
+
+/// How far the provider's token counts run above our estimates in one session.
+///
+/// Goes up at once and comes down slowly: an estimate that runs low is what
+/// makes a request overflow, one that runs high only compacts a little early.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Calibration {
+    /// Smoothed `provider count / our estimate`, once a request has been seen.
+    ratio: Option<f64>,
+}
+
+impl Calibration {
+    /// The factor put on the estimated part of a prompt, within
+    /// [`MARGIN_MIN`]`..=`[`MARGIN_MAX`].
+    pub(crate) fn margin(&self) -> f64 {
+        self.ratio
+            .map_or(MARGIN_MIN, |ratio| ratio.clamp(MARGIN_MIN, MARGIN_MAX))
+    }
+
+    /// A request was refused as too long although our estimate said it fit:
+    /// the estimate runs lower than the margin allowed for. Raise the margin
+    /// a step, within its range.
+    pub(crate) fn note_overflow(&mut self) {
+        self.ratio = Some((self.margin() * 1.15).min(MARGIN_MAX));
+    }
+
+    /// Learn from a request the provider counted: `estimated` is what we
+    /// estimated for it, `measured` the prompt tokens the provider reported.
+    pub(crate) fn observe(&mut self, estimated: usize, measured: usize) {
+        if estimated < CALIBRATION_MIN_ESTIMATE || measured == 0 {
+            return;
+        }
+        let seen = measured as f64 / estimated as f64;
+        if !seen.is_finite() {
+            return;
+        }
+        self.ratio = Some(match self.ratio {
+            Some(known) if seen < known => 0.7 * known + 0.3 * seen,
+            _ => seen,
+        });
+    }
+}
+
+/// What the provider said about the last request of a run, and what we
+/// estimated for the same request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PromptBasis {
+    /// Prompt tokens the provider reported: input plus cache reads and writes.
+    pub measured: usize,
+    /// Our estimate for that same request.
+    pub estimated: usize,
+}
+
+/// The size of the next request's prompt: the provider's count of the last
+/// request, plus an estimate of what was appended since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PromptSize {
+    /// Counted by the provider; `0` when no request of this run has been
+    /// counted (the first request, or the first after a compaction).
+    pub measured: usize,
+    /// Estimated by us: everything not covered by `measured`.
+    pub estimated: usize,
+}
+
+impl PromptSize {
+    /// The size of a request estimated at `estimated_now` tokens, given the
+    /// last counted request of the run, if any.
+    ///
+    /// The estimate of the request that was counted is taken out of the new
+    /// one, leaving the reply, the tool results and the notices that came
+    /// after it. A request that shrank (a context hook dropped messages)
+    /// leaves nothing to add and keeps the counted size, which can only err
+    /// high.
+    pub(crate) fn new(basis: Option<PromptBasis>, estimated_now: usize) -> Self {
+        match basis {
+            Some(basis) => Self {
+                measured: basis.measured,
+                estimated: estimated_now.saturating_sub(basis.estimated),
+            },
+            None => Self {
+                measured: 0,
+                estimated: estimated_now,
+            },
+        }
+    }
+
+    /// Prompt tokens to plan with: the counted part as is, the estimated part
+    /// scaled by `margin`.
+    pub(crate) fn tokens(&self, margin: f64) -> usize {
+        let estimated = (self.estimated as f64 * margin).ceil();
+        self.measured.saturating_add(estimated as usize)
+    }
+}
+
+/// Output tokens the request will make the provider set aside: a per-request
+/// override the provider honours, else the session's initial cap. `0` when
+/// neither is known, which is also what a provider that decides for itself
+/// reports.
+pub(crate) fn output_reserve(options: GenerationOptions, profile: &ModelProfile) -> u32 {
+    options
+        .max_tokens
+        .filter(|_| profile.capabilities.options.max_tokens)
+        .or(profile.caps.map(|caps| caps.initial))
+        .unwrap_or(0)
+}
+
+/// Room kept free of the window for the reply: the reservation (at most a
+/// quarter of the window, a larger one is fitted down instead) and never less
+/// than [`RESERVE_MIN`] on a window that can spare it.
+pub(crate) fn output_headroom(window: u64, reserve: u32) -> u64 {
+    let floor = if window >= 2 * RESERVE_MIN {
+        RESERVE_MIN
+    } else {
+        0
+    };
+    floor.max(u64::from(reserve).min(window / 4))
+}
+
+/// The prompt size at which a request is compacted before it is sent.
+///
+/// With a policy (`compact_at_percent`) it is the lower of that share of the
+/// window and the window less [`output_headroom`]. Without one (no context
+/// middleware, or automatic compaction off) it is only the hard limit: the
+/// window less the output reservation, which counts for at most a quarter of
+/// the window: a larger cap is fitted down to the room left instead
+/// ([`fit_output`]).
+pub(crate) fn ceiling(window: u64, compact_at_percent: Option<u32>, reserve: u32) -> u64 {
+    match compact_at_percent {
+        Some(percent) => {
+            let by_percent = window.saturating_mul(u64::from(percent.min(100))) / 100;
+            by_percent.min(window.saturating_sub(output_headroom(window, reserve)))
+        }
+        None => window.saturating_sub(u64::from(reserve).min(window / 4)),
+    }
+}
+
+/// `cap` lowered to the room the prompt leaves in the window, and never below
+/// [`OUTPUT_MIN`]. A cap that already fits is returned as it is.
+pub(crate) fn fit_output(window: u64, cap: u32, prompt_tokens: usize) -> u32 {
+    let usable = window - window * WINDOW_HEADROOM_PERCENT / 100;
+    let room = usable.saturating_sub(prompt_tokens as u64);
+    let room = u32::try_from(room).unwrap_or(u32::MAX);
+    cap.min(room.max(OUTPUT_MIN))
+}
+
+/// The largest summary request that still leaves room for the summary itself:
+/// the window less the output budget, which is at most [`RESERVE_MIN`] and at
+/// most a quarter of the window, so a small window still leaves room for the
+/// history. A reply that does not fit what is left is fitted down to it
+/// ([`fit_output`]).
+pub(crate) fn summary_room(window: u64, output: u32) -> u64 {
+    window.saturating_sub(u64::from(output).min(RESERVE_MIN).min(window / 4))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WINDOW: u64 = 262_144;
+
+    #[test]
+    fn margin_is_the_minimum_until_a_request_is_seen() {
+        assert_eq!(Calibration::default().margin(), MARGIN_MIN);
+    }
+
+    #[test]
+    fn calibration_learns_an_underestimate_at_once() {
+        let mut calibration = Calibration::default();
+        calibration.observe(100_000, 130_000);
+        assert!((calibration.margin() - 1.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn calibration_is_clamped_to_its_range() {
+        let mut calibration = Calibration::default();
+        calibration.observe(100_000, 400_000);
+        assert_eq!(calibration.margin(), MARGIN_MAX);
+
+        let mut calibration = Calibration::default();
+        calibration.observe(100_000, 80_000);
+        assert_eq!(calibration.margin(), MARGIN_MIN);
+    }
+
+    #[test]
+    fn calibration_comes_down_slowly() {
+        let mut calibration = Calibration::default();
+        calibration.observe(100_000, 140_000);
+        calibration.observe(100_000, 100_000);
+        // 0.7 * 1.4 + 0.3 * 1.0
+        assert!((calibration.margin() - 1.28).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_overflow_raises_the_margin_within_its_range() {
+        let mut calibration = Calibration::default();
+        calibration.note_overflow();
+        assert!((calibration.margin() - MARGIN_MIN * 1.15).abs() < 1e-9);
+        for _ in 0..10 {
+            calibration.note_overflow();
+        }
+        assert_eq!(calibration.margin(), MARGIN_MAX);
+    }
+
+    #[test]
+    fn calibration_ignores_small_or_empty_samples() {
+        let mut calibration = Calibration::default();
+        calibration.observe(500, 5_000);
+        calibration.observe(100_000, 0);
+        assert_eq!(calibration, Calibration::default());
+    }
+
+    #[test]
+    fn a_first_request_is_all_estimate() {
+        let size = PromptSize::new(None, 50_000);
+        assert_eq!(
+            size,
+            PromptSize {
+                measured: 0,
+                estimated: 50_000
+            }
+        );
+        assert_eq!(size.tokens(1.2), 60_000);
+    }
+
+    #[test]
+    fn a_later_request_estimates_only_what_was_appended() {
+        let basis = PromptBasis {
+            measured: 200_000,
+            estimated: 150_000,
+        };
+        let size = PromptSize::new(Some(basis), 180_000);
+        assert_eq!(size.measured, 200_000);
+        assert_eq!(size.estimated, 30_000);
+        assert_eq!(size.tokens(1.15), 200_000 + 34_500);
+    }
+
+    #[test]
+    fn a_request_that_shrank_keeps_the_counted_size() {
+        let basis = PromptBasis {
+            measured: 200_000,
+            estimated: 150_000,
+        };
+        assert_eq!(PromptSize::new(Some(basis), 100_000).tokens(1.5), 200_000);
+    }
+
+    #[test]
+    fn headroom_is_the_reservation_but_at_least_the_floor() {
+        assert_eq!(output_headroom(WINDOW, 32_768), 32_768);
+        assert_eq!(output_headroom(WINDOW, 4_096), RESERVE_MIN);
+        assert_eq!(output_headroom(WINDOW, 0), RESERVE_MIN);
+    }
+
+    #[test]
+    fn headroom_gives_up_at_most_a_quarter_to_the_reservation() {
+        assert_eq!(output_headroom(128_000, 64_000), 32_000);
+    }
+
+    #[test]
+    fn a_small_window_keeps_no_floor() {
+        assert_eq!(output_headroom(24_000, 0), 0);
+    }
+
+    #[test]
+    fn ceiling_is_the_percentage_when_that_leaves_the_reservation() {
+        assert_eq!(ceiling(WINDOW, Some(75), 32_768), 196_608);
+    }
+
+    #[test]
+    fn ceiling_leaves_the_reservation_even_at_a_high_percentage() {
+        // 90% would be 235,929; the 32,768 reservation caps it lower.
+        assert_eq!(ceiling(WINDOW, Some(90), 32_768), WINDOW - 32_768);
+    }
+
+    #[test]
+    fn ceiling_without_a_policy_is_the_hard_limit() {
+        assert_eq!(ceiling(WINDOW, None, 32_768), WINDOW - 32_768);
+        assert_eq!(ceiling(WINDOW, None, 0), WINDOW);
+    }
+
+    #[test]
+    fn a_huge_cap_does_not_empty_the_ceiling() {
+        assert_eq!(ceiling(WINDOW, None, u32::MAX), WINDOW - WINDOW / 4);
+        assert!(ceiling(WINDOW, Some(85), u32::MAX) > 0);
+    }
+
+    #[test]
+    fn fit_output_leaves_a_cap_that_fits() {
+        assert_eq!(fit_output(WINDOW, 32_768, 100_000), 32_768);
+    }
+
+    #[test]
+    fn fit_output_lowers_the_cap_to_the_room_left() {
+        let usable = WINDOW - WINDOW / 100;
+        assert_eq!(
+            u64::from(fit_output(WINDOW, 32_768, 240_000)),
+            usable - 240_000
+        );
+    }
+
+    #[test]
+    fn fit_output_never_goes_below_the_minimum() {
+        assert_eq!(fit_output(WINDOW, 32_768, 300_000), OUTPUT_MIN);
+    }
+
+    #[test]
+    fn summary_room_reserves_the_output_budget_up_to_the_floor() {
+        assert_eq!(summary_room(WINDOW, 8_192), WINDOW - 8_192);
+        assert_eq!(summary_room(WINDOW, 64_000), WINDOW - RESERVE_MIN);
+    }
+
+    #[test]
+    fn summary_room_never_empties_a_small_window() {
+        assert_eq!(summary_room(8_192, 2_048), 8_192 - 2_048);
+        assert_eq!(summary_room(8_192, 16_000), 8_192 - 2_048);
+        assert_eq!(summary_room(16_000, 16_000), 12_000);
+    }
+
+    /// The five failures of session 01a27f4b: the prompt the next request
+    /// carried, against the 85% ceiling, with a 32,768 reservation. Every one
+    /// is over its ceiling and so compacts before it is sent.
+    #[test]
+    fn the_failed_requests_of_the_recorded_session_all_compact_first() {
+        // (window, last counted prompt + context growth since it)
+        let cases: [(u64, u64); 5] = [
+            (262_144, 228_735),
+            (262_144, 233_000),
+            (262_144, 229_131),
+            (262_144, 230_000),
+            (340_992, 301_000),
+        ];
+        for (window, prompt) in cases {
+            assert!(
+                prompt >= ceiling(window, Some(85), 32_768),
+                "{prompt} should be past the ceiling of a {window} window"
+            );
+        }
+    }
+}

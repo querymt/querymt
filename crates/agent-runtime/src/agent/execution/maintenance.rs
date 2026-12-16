@@ -56,6 +56,37 @@ async fn emit_compaction_event(config: &AgentConfig, session_id: &str, kind: Age
     }
 }
 
+/// What a summary request has to fit into, from the model that writes it.
+///
+/// `None` when neither the provider nor the catalog knows that model's
+/// window: the history is then sent as it is.
+fn summary_fit(
+    built: &CompactionModel,
+    turn: Option<&TurnEnv>,
+) -> Option<crate::session::summary_fit::SummaryFit> {
+    let capabilities = built.provider.capabilities();
+    let info = querymt_agent_services::model_info::get_model_info(
+        built.provider_name.as_str(),
+        built.model.as_str(),
+    );
+    let window = crate::middleware::state::first_known_window(capabilities.context_window, || {
+        info.as_ref().and_then(|info| info.context_limit())
+    })?;
+    let margin = turn.map_or(crate::session::context_budget::MARGIN_MIN, |env| {
+        env.runtime.token_calibration.lock().margin()
+    });
+    Some(crate::session::summary_fit::SummaryFit {
+        window: window.get(),
+        margin,
+        output_limit: info
+            .as_ref()
+            .and_then(|info| info.limits.output)
+            .and_then(|limit| u32::try_from(limit).ok())
+            .filter(|&limit| limit > 0),
+        honours_max_tokens: capabilities.options.max_tokens,
+    })
+}
+
 /// The accounting ledger for one compaction operation.
 ///
 /// Uses the cycle the compaction was initiated from. The provider, model and
@@ -248,7 +279,13 @@ pub(super) async fn run_ai_compaction(
     // first. A pair that is already queued is not queued twice.
     let mut carried: Vec<PendingNotice> = Vec::new();
     for (source, content) in unsent {
-        if matches!(source, NoticeSource::AgentMode | NoticeSource::Compaction) {
+        // Re-derived or stale after the boundary: the mode reminder and the
+        // continuation are stored again as needed, and a usage warning
+        // describes the context this compaction just emptied.
+        if matches!(
+            source,
+            NoticeSource::AgentMode | NoticeSource::Compaction | NoticeSource::ContextUsage
+        ) {
             continue;
         }
         let known = |notice: &PendingNotice| notice.source == source && notice.content == content;
@@ -510,9 +547,12 @@ pub(crate) async fn summarize_history(
         let ledger = compaction_ledger(config, session_id, cycle, &built);
         let local = crate::agent::session_actor::TurnAuthority::Local;
         let authority = turn.map_or(&local, |env| env.turn_authority());
+        // The summary is written by a model with a window of its own, which
+        // the history has to fit together with the reply it asks for.
+        let fit = summary_fit(&built, turn);
         match config
             .compaction
-            .process_authorized(
+            .process_fitted(
                 messages,
                 prompt_limit,
                 instructions,
@@ -523,6 +563,7 @@ pub(crate) async fn summarize_history(
                     ledger: &ledger,
                 },
                 authority,
+                fit,
             )
             .await
         {
@@ -795,6 +836,9 @@ pub(crate) async fn compact_history_with(
 
     // The boundary closes what came before it, as a load of the store would.
     turn.history.keep_effective();
+    // What the provider counted for the last request described the history
+    // this compaction just replaced; the next request is sized from scratch.
+    turn.prompt_basis = None;
     let new_context_tokens = match crate::session::pruning::estimate_history_tokens(
         turn.history.as_slice(),
         prompt_limit,

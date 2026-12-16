@@ -19,6 +19,9 @@ use crate::middleware::{
     ToolCall as MiddlewareToolCall, ToolFunction, ToolResult, TurnStack, apply_usage_to_stats,
     calculate_context_tokens,
 };
+use crate::session::context_budget::{
+    PromptBasis, PromptSize, ceiling as budget_ceiling, fit_output, output_reserve,
+};
 use anyhow::Context as _;
 use futures_util::Stream;
 use futures_util::StreamExt;
@@ -385,14 +388,12 @@ pub(super) async fn transition_before_llm_call(
         .estimated_tokens
         .saturating_add(tool_tokens)
         .saturating_add(tail_tokens);
-    if estimated_tokens >= context_window as usize {
-        return Ok(super::stopping(
-            StopType::ContextThreshold,
-            format!(
-                "Prepared request is approximately {} tokens, exceeding the {} token context window",
-                estimated_tokens, context_window
-            ),
-        ));
+    // Size the request that is about to go out, not the previous reply: the
+    // tool results appended since it, the output the provider will reserve and
+    // the error of our own estimate all decide whether it fits.
+    let fit = RequestFit::assess(config, env, turn, context_window, estimated_tokens);
+    if let Some(stop) = fit.over_ceiling() {
+        return Ok(super::stopping(StopType::ContextThreshold, stop));
     }
     // The two cache hints go in place on the messages as they are sent, after
     // any context hook has restructured them.
@@ -418,11 +419,7 @@ pub(super) async fn transition_before_llm_call(
         );
     }
     // Re-evaluate room after history, steering, tools, and context hooks are prepared.
-    let mut options = turn.request_overrides;
-    if let Some(cap) = options.max_tokens {
-        let room = context_window.saturating_sub(estimated_tokens as u32);
-        options.max_tokens = Some(cap.min(room));
-    }
+    let options = fit.fitted_options(turn.request_overrides, &env.model.profile);
     Ok(Step::Continue(Stage::CallModel(Box::new(
         PreparedModelRequest {
             messages: Arc::from(messages.into_boxed_slice()),
@@ -432,6 +429,116 @@ pub(super) async fn transition_before_llm_call(
             options,
         },
     ))))
+}
+
+/// How a prepared request sits in the model's context window.
+///
+/// Built once per request by [`RequestFit::assess`], from the provider's count
+/// of the last request plus an estimate of what was appended since (see
+/// [`PromptSize`]), the output the provider will reserve, and the window.
+struct RequestFit {
+    /// The window the request is checked against; `None` when the model
+    /// publishes none and no middleware supplies a fallback.
+    window: Option<u64>,
+    /// The window the model publishes, as opposed to a configured fallback.
+    /// Output is only fitted to a window that is real.
+    published_window: Option<u64>,
+    size: PromptSize,
+    /// Prompt tokens to plan with, margin included.
+    prompt_tokens: usize,
+    margin: f64,
+    /// Output tokens the provider will set aside for the reply.
+    reserve: u32,
+    /// Prompt size at which the request is compacted first.
+    ceiling: u64,
+}
+
+impl RequestFit {
+    fn assess(
+        config: &AgentConfig,
+        env: &TurnEnv,
+        turn: &Turn,
+        context_window: u32,
+        estimated_tokens: usize,
+    ) -> Self {
+        let policy = config.context_policy();
+        let published_window = (context_window != u32::MAX).then_some(u64::from(context_window));
+        // A limit set by hand is the window; else the model's own; else the
+        // middleware's fallback for a model that publishes none.
+        let window = policy
+            .and_then(|policy| policy.manual_window)
+            .map(|window| window as u64)
+            .or(published_window)
+            .or_else(|| policy.map(|policy| policy.fallback_window as u64));
+        let margin = env.runtime.token_calibration.lock().margin();
+        let size = PromptSize::new(turn.prompt_basis, estimated_tokens);
+        let prompt_tokens = size.tokens(margin);
+        let reserve = output_reserve(turn.request_overrides, &env.model.profile);
+        let ceiling = window.map_or(u64::MAX, |window| {
+            budget_ceiling(
+                window,
+                policy.and_then(|policy| policy.compact_at_percent),
+                reserve,
+            )
+        });
+        debug!(
+            "Request size: counted={} estimated={} margin={:.2} prompt={} reserve={} ceiling={} window={:?}",
+            size.measured, size.estimated, margin, prompt_tokens, reserve, ceiling, window
+        );
+        Self {
+            window,
+            published_window,
+            size,
+            prompt_tokens,
+            margin,
+            reserve,
+            ceiling,
+        }
+    }
+
+    /// Why the request has to be compacted before it is sent, when it does.
+    fn over_ceiling(&self) -> Option<String> {
+        let window = self.window?;
+        (self.prompt_tokens as u64 >= self.ceiling).then(|| {
+            format!(
+                "Prepared request is approximately {} tokens (counted {} + estimated {} x {:.2}), \
+                 with {} reserved for output, against a {} token context window \
+                 (compaction ceiling {})",
+                self.prompt_tokens,
+                self.size.measured,
+                self.size.estimated,
+                self.margin,
+                self.reserve,
+                window,
+                self.ceiling
+            )
+        })
+    }
+
+    /// The request's generation options with the output cap lowered to the
+    /// room the prompt leaves. Only a cap that is known is lowered, and never
+    /// raised: a provider that picks its own cap keeps picking it.
+    fn fitted_options(
+        &self,
+        overrides: querymt::chat::GenerationOptions,
+        profile: &crate::middleware::ModelProfile,
+    ) -> querymt::chat::GenerationOptions {
+        let mut options = overrides;
+        let Some(window) = self.published_window else {
+            return options;
+        };
+        let Some(cap) = options.max_tokens.or(profile.caps.map(|caps| caps.initial)) else {
+            return options;
+        };
+        let fitted = fit_output(window, cap, self.prompt_tokens);
+        if fitted < cap {
+            debug!(
+                "Output cap lowered from {cap} to {fitted} tokens to fit the {window} token window"
+            );
+            options.max_tokens = Some(fitted);
+        }
+        options
+    }
 }
 
 /// The text of the request-scoped continuation [`ensure_user_turn`] appends.
@@ -570,6 +677,37 @@ fn budget_stop(operation: &querymt_agent_services::accounting::AttemptOperation)
             format!("Price limit reached: ${spent:.4} >= ${cap:.2}"),
         )
     })
+}
+
+/// A failed model call: a request the provider refused as too long is
+/// answered once per run by compacting and sending a smaller one; anything
+/// else is mapped to its error (see [`map_failed_llm_call`]).
+///
+/// Our estimate said the request fit and the provider counted more, so the
+/// session's estimate margin goes up as well.
+fn fail_llm_call(
+    config: &AgentConfig,
+    error: LLMError,
+    streaming: bool,
+    env: &TurnEnv,
+    turn: &mut Turn,
+) -> Result<Step, TurnError> {
+    if error.is_context_overflow()
+        && !env.restricted_mesh_turn()
+        && config.execution_policy.compaction.auto
+        && turn.budgets.take_overflow_recovery()
+    {
+        warn!(
+            "Session {}: the provider refused the request as too long ({error}); compacting and retrying once",
+            env.session_id
+        );
+        env.runtime.token_calibration.lock().note_overflow();
+        return Ok(super::stopping(
+            StopType::ContextThreshold,
+            format!("The provider refused the request as too long: {error}"),
+        ));
+    }
+    map_failed_llm_call(error, streaming, env)
 }
 
 fn map_failed_llm_call(error: LLMError, streaming: bool, env: &TurnEnv) -> Result<Step, TurnError> {
@@ -1096,7 +1234,7 @@ pub(super) async fn transition_call_llm(
                 if let Some(stop) = budget_stop(&operation) {
                     return Ok(stop);
                 }
-                return map_failed_llm_call(e, false, env);
+                return fail_llm_call(config, e, false, env, turn);
             }
         }
     } else {
@@ -1290,7 +1428,7 @@ pub(super) async fn transition_call_llm(
                             return Ok(Step::Break(CycleOutcome::Cancelled));
                         }
                         super::llm_retry::StreamFailureAction::Terminal(error) => {
-                            return map_failed_llm_call(error, true, env);
+                            return fail_llm_call(config, error, true, env, turn);
                         }
                     },
                 };
@@ -1744,7 +1882,7 @@ pub(super) async fn transition_call_llm(
                     if let Some(stop) = budget_stop(&operation) {
                         return Ok(stop);
                     }
-                    return map_failed_llm_call(e, false, env);
+                    return fail_llm_call(config, e, false, env, turn);
                 }
             }
         }
@@ -1780,6 +1918,25 @@ pub(super) async fn transition_call_llm(
     );
 
     let context_tokens = calculate_context_tokens(usage.as_ref());
+
+    // The provider counted this request's prompt. The next request is sized
+    // from that count plus an estimate of only what is appended after it, and
+    // the gap between count and estimate calibrates the session's margin.
+    if let Some(usage) = usage.as_ref() {
+        let counted = (u64::from(usage.input_tokens)
+            + u64::from(usage.cache_read)
+            + u64::from(usage.cache_write)) as usize;
+        if counted > 0 {
+            turn.prompt_basis = Some(PromptBasis {
+                measured: counted,
+                estimated: request.estimated_tokens,
+            });
+            env.runtime
+                .token_calibration
+                .lock()
+                .observe(request.estimated_tokens, counted);
+        }
+    }
 
     config.emit_event(
         session_id,
@@ -5082,7 +5239,11 @@ mod tests {
 
         #[tokio::test]
         async fn recovery_cap_is_clamped_after_preparing_the_request() {
-            let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (mut fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            // The mock model is not in the catalog; give it a real window so
+            // the cap has something to be fitted to.
+            let window = 200_000;
+            Arc::make_mut(&mut fixture.config).context_window_override = Some(window);
             let (exec, mut turn) = fixture.turn().await;
             hold(
                 &mut turn,
@@ -5092,13 +5253,6 @@ mod tests {
             turn.request_overrides = querymt::chat::GenerationOptions::NONE
                 .with_max_tokens(u32::MAX)
                 .with_reasoning_effort(querymt::chat::ReasoningEffort::Low);
-            let window = querymt_agent_services::model_info::get_model_info(
-                exec.provider_name(),
-                exec.model_name(),
-            )
-            .and_then(|info| info.limits.context)
-            .unwrap_or(u64::from(u32::MAX))
-            .min(u64::from(u32::MAX)) as u32;
             let state = transition_before_llm_call_in_test(&fixture.config, &exec, &mut turn)
                 .await
                 .unwrap();
@@ -5106,13 +5260,258 @@ mod tests {
                 panic!("expected CallLlm, got {state:?}");
             };
             assert!(request.estimated_tokens > 0);
+            // Fitted to the room the prompt leaves, with the margin on its
+            // estimate and a share of the window kept free.
+            let prompt =
+                crate::session::context_budget::PromptSize::new(None, request.estimated_tokens)
+                    .tokens(crate::session::context_budget::MARGIN_MIN);
             assert_eq!(
                 request.options.max_tokens,
-                Some(window - request.estimated_tokens as u32)
+                Some(crate::session::context_budget::fit_output(
+                    u64::from(window),
+                    u32::MAX,
+                    prompt
+                ))
             );
             assert_eq!(
                 request.options.reasoning_effort,
                 Some(querymt::chat::ReasoningEffort::Low)
+            );
+        }
+
+        /// A fixture whose model has a real window and whose context
+        /// middleware compacts at `compact_at_percent`.
+        async fn fixture_with_compaction_policy(
+            window: u32,
+            compact_at_percent: u32,
+        ) -> (TestAgent, Arc<TimedFactory>) {
+            let (mut fixture, factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let config = Arc::make_mut(&mut fixture.config);
+            config.context_window_override = Some(window);
+            config
+                .middleware_drivers
+                .push(Arc::new(crate::middleware::ContextMiddleware::new(
+                    crate::middleware::ContextConfig::default()
+                        .warn_at_percent(50)
+                        .compact_at_percent(compact_at_percent),
+                )));
+            (fixture, factory)
+        }
+
+        async fn prepare_in(fixture: &TestAgent, exec: &TurnEnv, turn: &mut Turn) -> Step {
+            prepare_with(fixture, exec, turn, "keep going").await
+        }
+
+        /// Prepare a request whose only message is `text`.
+        async fn prepare_with(
+            fixture: &TestAgent,
+            exec: &TurnEnv,
+            turn: &mut Turn,
+            text: &str,
+        ) -> Step {
+            hold(
+                turn,
+                &exec.session_id,
+                &[ChatMessage::user().text(text).build()],
+            );
+            transition_before_llm_call_in_test(&fixture.config, exec, turn)
+                .await
+                .unwrap()
+        }
+
+        /// The failure that motivated the request-time check: the last reply
+        /// counted a prompt that was under the ceiling by itself, and the
+        /// tool results appended since pushed the next request over it. The
+        /// step-start check saw only the reply, and sent the request.
+        #[tokio::test]
+        async fn request_past_the_ceiling_by_what_was_appended_is_compacted_first() {
+            let (fixture, _factory) = fixture_with_compaction_policy(200_000, 85).await;
+            let (exec, mut turn) = fixture.turn().await;
+            // 85% of 200,000 is 170,000; the reply counted 169,995, which is
+            // under it. The request that follows adds a few tokens.
+            turn.prompt_basis = Some(PromptBasis {
+                measured: 169_995,
+                estimated: 0,
+            });
+
+            let state = prepare_in(&fixture, &exec, &mut turn).await;
+
+            let Step::Continue(Stage::Stopping(Stop { stop_type, message })) = state else {
+                panic!("expected a stop to compact, got {state:?}");
+            };
+            assert_eq!(stop_type, StopType::ContextThreshold);
+            assert!(message.contains("counted 169995"), "{message}");
+            assert!(message.contains("ceiling 170000"), "{message}");
+        }
+
+        #[tokio::test]
+        async fn request_under_the_ceiling_is_sent() {
+            let (fixture, _factory) = fixture_with_compaction_policy(200_000, 85).await;
+            let (exec, mut turn) = fixture.turn().await;
+            turn.prompt_basis = Some(PromptBasis {
+                measured: 100_000,
+                estimated: 0,
+            });
+
+            let state = prepare_in(&fixture, &exec, &mut turn).await;
+
+            assert!(
+                matches!(state, Step::Continue(Stage::CallModel(_))),
+                "{state:?}"
+            );
+        }
+
+        /// The estimate runs low on code; once the provider has counted a
+        /// request the session plans with how far, and a request that fit
+        /// under the default margin no longer does.
+        #[tokio::test]
+        async fn calibrated_margin_moves_the_compaction_point() {
+            // A request of about 125,000 tokens, sized in a run with room to
+            // spare.
+            let text = "word ".repeat(100_000);
+            let (probe, _factory) = fixture_with_compaction_policy(10_000_000, 85).await;
+            let (exec, mut turn) = probe.turn().await;
+            let Step::Continue(Stage::CallModel(sent)) =
+                prepare_with(&probe, &exec, &mut turn, &text).await
+            else {
+                panic!("expected CallLlm");
+            };
+            let estimated = sent.estimated_tokens;
+            assert!(estimated > 1_000, "{estimated}");
+
+            // A window whose 85% ceiling is 1.3 x the estimate: over the
+            // default margin of 1.15, under a calibrated 1.5. (The window is
+            // large enough that the percentage, not the 16,000 tokens kept
+            // free for the reply, sets the ceiling.)
+            let window = (estimated as f64 * 1.3 / 0.85) as u32;
+            assert!(u64::from(window) >= 107_000, "{window}");
+            for (calibrated, compacts) in [(false, false), (true, true)] {
+                let (fixture, _factory) = fixture_with_compaction_policy(window, 85).await;
+                let (exec, mut turn) = fixture.turn().await;
+                if calibrated {
+                    exec.runtime
+                        .token_calibration
+                        .lock()
+                        .observe(10_000, 15_000);
+                }
+                let state = prepare_with(&fixture, &exec, &mut turn, &text).await;
+                assert_eq!(
+                    matches!(state, Step::Continue(Stage::Stopping(_))),
+                    compacts,
+                    "calibrated={calibrated}: {state:?}"
+                );
+            }
+        }
+
+        /// A cap the session knows is lowered to what the prompt leaves, even
+        /// when no request override is set.
+        #[tokio::test]
+        async fn known_output_cap_is_lowered_to_the_room_left() {
+            use crate::session::context_budget::{MARGIN_MIN, PromptSize, fit_output};
+            let (probe, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (exec, mut turn) = probe.turn().await;
+            let Step::Continue(Stage::CallModel(sent)) = prepare_in(&probe, &exec, &mut turn).await
+            else {
+                panic!("expected CallLlm");
+            };
+            let prompt = PromptSize::new(None, sent.estimated_tokens).tokens(MARGIN_MIN);
+
+            // A window with 16,884 tokens of room beyond the prompt, for a
+            // cap of 32,768.
+            let window = (prompt + 16_884) as u32;
+            let (mut fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            Arc::make_mut(&mut fixture.config).context_window_override = Some(window);
+            let (mut exec, mut turn) = fixture.turn().await;
+            exec.model.profile = profile_with(
+                querymt::chat::GenerationOptionSupport::ALL,
+                Some(querymt_agent_services::model_heuristics::OutputCaps {
+                    initial: 32_768,
+                    ceiling: 32_768,
+                }),
+            );
+
+            let state = prepare_in(&fixture, &exec, &mut turn).await;
+
+            let Step::Continue(Stage::CallModel(request)) = state else {
+                panic!("expected CallLlm, got {state:?}");
+            };
+            let fitted = fit_output(u64::from(window), 32_768, prompt);
+            assert!(fitted < 32_768, "{fitted}");
+            assert_eq!(request.options.max_tokens, Some(fitted));
+        }
+
+        /// A provider that picks its own cap keeps picking it: nothing is
+        /// set when no cap is known.
+        #[tokio::test]
+        async fn unknown_output_cap_is_left_to_the_provider() {
+            let (mut fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            Arc::make_mut(&mut fixture.config).context_window_override = Some(10_000_000);
+            let (mut exec, mut turn) = fixture.turn().await;
+            exec.model.profile = profile_with(querymt::chat::GenerationOptionSupport::ALL, None);
+
+            let state = prepare_in(&fixture, &exec, &mut turn).await;
+
+            let Step::Continue(Stage::CallModel(request)) = state else {
+                panic!("expected CallLlm, got {state:?}");
+            };
+            assert_eq!(request.options.max_tokens, None);
+        }
+
+        /// The provider counted more than we estimated and refused the
+        /// request: the run compacts and sends it again, once.
+        #[tokio::test]
+        async fn a_request_refused_as_too_long_is_compacted_and_retried_once() {
+            use crate::session::context_budget::MARGIN_MIN;
+            let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (exec, mut turn) = fixture.turn().await;
+            let refused = || {
+                LLMError::InvalidRequest(
+                    "Prompt + max_tokens (300000) exceeds context window (262144)".into(),
+                )
+            };
+
+            let first = fail_llm_call(&fixture.config, refused(), true, &exec, &mut turn)
+                .expect("the first refusal is a stop to compact");
+            let Step::Continue(Stage::Stopping(Stop { stop_type, .. })) = first else {
+                panic!("expected a stop, got {first:?}");
+            };
+            assert_eq!(stop_type, StopType::ContextThreshold);
+            assert!(
+                exec.runtime.token_calibration.lock().margin() > MARGIN_MIN,
+                "the estimate ran low, so the margin goes up"
+            );
+
+            assert!(
+                fail_llm_call(&fixture.config, refused(), true, &exec, &mut turn).is_err(),
+                "a second refusal in the same run is an error"
+            );
+        }
+
+        #[tokio::test]
+        async fn other_failures_do_not_spend_the_overflow_recovery() {
+            let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (exec, mut turn) = fixture.turn().await;
+
+            assert!(
+                fail_llm_call(
+                    &fixture.config,
+                    LLMError::GenericError("boom".into()),
+                    true,
+                    &exec,
+                    &mut turn
+                )
+                .is_err()
+            );
+
+            let refused = LLMError::InvalidRequest(
+                "Prompt + max_tokens (300000) exceeds context window (262144)".into(),
+            );
+            assert!(
+                matches!(
+                    fail_llm_call(&fixture.config, refused, true, &exec, &mut turn),
+                    Ok(Step::Continue(Stage::Stopping(_)))
+                ),
+                "the recovery is still available"
             );
         }
 

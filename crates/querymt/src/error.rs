@@ -577,6 +577,28 @@ impl LLMError {
             Self::RemoteStreamReconnected { .. } => false,
         }
     }
+
+    /// Whether the provider refused the request because the prompt, with the
+    /// reply it was asked for, does not fit the model's context window.
+    ///
+    /// Such a request cannot succeed unchanged: sending it again fails the same
+    /// way, and a shorter one is needed. Providers that classify the failure
+    /// report [`ProviderErrorKind::ContextWindowExceeded`]. A local engine, or
+    /// a node on an older version, reports the same refusal as plain text
+    /// ("... exceeds context window ..."), which is recognized as well.
+    pub fn is_context_overflow(&self) -> bool {
+        match self {
+            Self::ProviderResponseError(failure) => {
+                failure.kind() == ProviderErrorKind::ContextWindowExceeded
+            }
+            Self::InvalidRequest(message)
+            | Self::ProviderError(message)
+            | Self::GenericError(message) => message
+                .to_ascii_lowercase()
+                .contains("exceeds context window"),
+            _ => false,
+        }
+    }
 }
 
 /// Convert a [`Duration`] to whole seconds, rounding sub-second values up to 1.
@@ -1244,6 +1266,37 @@ mod tests {
             LLMError::ProviderResponseError(failure)
                 if failure.kind() == ProviderErrorKind::ContextWindowExceeded
         ));
+    }
+
+    #[test]
+    fn context_overflow_is_recognized_by_kind_and_by_a_local_engines_text() {
+        let classified: LLMError = ProviderFailure::new(
+            ProviderErrorKind::ContextWindowExceeded,
+            "prompt is too long",
+        )
+        .into();
+        assert!(classified.is_context_overflow());
+
+        // A local engine and nodes on older versions report plain text, with
+        // the numbers, and over the mesh it may arrive under another variant.
+        let text = "Prompt + max_tokens (344409) exceeds context window (340992)";
+        assert!(LLMError::InvalidRequest(text.into()).is_context_overflow());
+        assert!(LLMError::ProviderError(text.into()).is_context_overflow());
+        assert!(LLMError::GenericError(text.to_uppercase()).is_context_overflow());
+    }
+
+    #[test]
+    fn other_failures_are_not_context_overflow() {
+        assert!(!LLMError::InvalidRequest("missing api_key".into()).is_context_overflow());
+        assert!(!LLMError::Cancelled.is_context_overflow());
+        let quota: LLMError =
+            ProviderFailure::new(ProviderErrorKind::QuotaExceeded, "no credits").into();
+        assert!(!quota.is_context_overflow());
+        // The context window is mentioned, but nothing exceeds it.
+        assert!(
+            !LLMError::InvalidRequest("context window must be positive".into())
+                .is_context_overflow()
+        );
     }
 
     #[test]

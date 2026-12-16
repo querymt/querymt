@@ -75,6 +75,14 @@ pub struct SessionBridgeRoute {
 }
 
 impl AgentConfig {
+    /// When the loop compacts the context, from the first middleware that
+    /// sets it. `None` when no middleware does.
+    pub(crate) fn context_policy(&self) -> Option<crate::middleware::ContextPolicy> {
+        self.middleware_drivers
+            .iter()
+            .find_map(|driver| driver.context_policy())
+    }
+
     #[cfg(feature = "remote")]
     pub(crate) fn fallback_context_tokens(&self) -> Option<usize> {
         self.middleware_drivers

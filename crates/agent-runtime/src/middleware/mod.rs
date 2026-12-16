@@ -26,8 +26,8 @@ pub use driver::{
 };
 pub use error::{MiddlewareError, Result};
 pub use middleware_driver::{
-    EndVerdict, HookCx, Middleware, ReplyVerdict, StepVerdict, Stop, StopVerdict, TurnInfo,
-    TurnMiddleware,
+    ContextPolicy, EndVerdict, HookCx, Middleware, ReplyVerdict, StepVerdict, Stop, StopVerdict,
+    TurnInfo, TurnMiddleware,
 };
 pub use state::{
     AgentStats, LlmResponse, ModelProfile, PendingNotice, PreparedModelRequest, ToolCall,

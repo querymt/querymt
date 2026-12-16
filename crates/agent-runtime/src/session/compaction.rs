@@ -7,12 +7,14 @@ use crate::agent::agent_config::AgentConfig;
 use crate::agent::execution::llm_retry::call_chat_with_retry_if;
 use crate::agent::session_actor::TurnAuthority;
 use crate::agent::utils::genai;
+use crate::session::context_budget::SHRINK_STEPS;
 use crate::session::pruning::{SimpleTokenEstimator, TokenEstimator};
+use crate::session::summary_fit::{ShrinkLevel, SummaryFit, shrink as shrink_history};
 use anyhow::Result;
 use futures_util::{FutureExt, StreamExt};
 use querymt::chat::{
     ChatCall, ChatOutput, ChatOutputStatus, ChatRole, ChatStreamAccumulator,
-    ChatStreamAccumulatorError, ChatStreamFinish, FinishReason,
+    ChatStreamAccumulatorError, ChatStreamFinish, FinishReason, GenerationOptions,
 };
 use querymt::error::LLMError;
 pub use querymt_agent_core::history::{
@@ -23,6 +25,20 @@ use querymt_agent_services::accounting::{AccountingError, DispatchLedger, Dispat
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+
+/// The provider refused the compaction request. Kept as a type so a caller
+/// can tell a refusal that a shorter request answers (context overflow) from
+/// one that it does not.
+#[derive(Debug)]
+pub(crate) struct RequestFailed(pub LLMError);
+
+impl std::fmt::Display for RequestFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Compaction request failed: {:?}", self.0)
+    }
+}
+
+impl std::error::Error for RequestFailed {}
 
 /// Default compaction prompt used to generate conversation summaries
 ///
@@ -235,23 +251,62 @@ impl SessionCompaction {
         dispatch: &CompactionDispatch<'_>,
         authority: &TurnAuthority,
     ) -> Result<CompactionResult> {
+        self.process_fitted(
+            messages,
+            max_prompt_bytes,
+            instructions,
+            dispatch,
+            authority,
+            None,
+        )
+        .await
+    }
+
+    /// [`Self::process_authorized`] for a request that has to fit the window
+    /// of the model that writes the summary.
+    ///
+    /// With a `fit`, the history is shortened until the request and the reply
+    /// it asks for fit the window (see [`crate::session::summary_fit`]), the
+    /// reply is capped to the room left, and a provider that still refuses the
+    /// request as too long gets a shorter one, at 85%, 70%, 50% and 35% of the
+    /// size it refused. Without one the history is sent as it is, as before.
+    pub(crate) async fn process_fitted(
+        &self,
+        messages: &[AgentMessage],
+        max_prompt_bytes: Option<usize>,
+        instructions: Option<&str>,
+        dispatch: &CompactionDispatch<'_>,
+        authority: &TurnAuthority,
+        fit: Option<SummaryFit>,
+    ) -> Result<CompactionResult> {
         // Estimate original token count
         // The compaction request carries no tool records, so none are counted.
         let original_token_count =
             crate::session::pruning::estimate_history_tokens(messages, max_prompt_bytes, false)
                 .map_err(|error| LLMError::GenericError(error.to_string()))?;
 
-        // Build the compaction request
-        let chat_messages = self.build_compaction_messages_with_instructions(
-            messages,
-            max_prompt_bytes,
-            instructions,
-        )?;
-
-        // Call LLM with retry logic
-        let summary = self
-            .call_with_retry(&chat_messages, dispatch, authority)
-            .await?;
+        let summary = match fit {
+            None => {
+                let chat_messages = self.build_compaction_messages_with_instructions(
+                    messages,
+                    max_prompt_bytes,
+                    instructions,
+                )?;
+                self.call_with_retry(&chat_messages, GenerationOptions::NONE, dispatch, authority)
+                    .await?
+            }
+            Some(fit) => {
+                self.summarize_fitted(
+                    messages,
+                    max_prompt_bytes,
+                    instructions,
+                    dispatch,
+                    authority,
+                    fit,
+                )
+                .await?
+            }
+        };
 
         // The summary is validated before this point; the verbatim task is
         // appended afterwards so it can never rescue an empty summary.
@@ -266,6 +321,64 @@ impl SessionCompaction {
             original_token_count,
             summary_token_count,
         })
+    }
+
+    /// Send a summary request shortened to `fit`, and a shorter one each time
+    /// the provider refuses it as too long.
+    async fn summarize_fitted(
+        &self,
+        messages: &[AgentMessage],
+        max_prompt_bytes: Option<usize>,
+        instructions: Option<&str>,
+        dispatch: &CompactionDispatch<'_>,
+        authority: &TurnAuthority,
+        fit: SummaryFit,
+    ) -> Result<String> {
+        let overhead = self.estimator.estimate(&compaction_prompt(instructions));
+        let mut target = fit.prompt_target();
+        let mut rejected: Option<usize> = None;
+        let mut shrink_steps = SHRINK_STEPS.iter();
+        loop {
+            let shrunk = shrink_history(messages, target, fit.margin, overhead, max_prompt_bytes)
+                .map_err(|error| LLMError::GenericError(error.to_string()))?;
+            if shrunk.level != ShrinkLevel::Whole {
+                log::info!(
+                    "Compaction request shortened to fit the {} token window: {:?}, about {} tokens (target {})",
+                    fit.window,
+                    shrunk.level,
+                    shrunk.tokens,
+                    target
+                );
+            }
+            let chat_messages = self.build_compaction_messages_with_instructions(
+                &shrunk.messages,
+                max_prompt_bytes,
+                instructions,
+            )?;
+            let options = fit.output_options(shrunk.tokens);
+            let error = match self
+                .call_with_retry(&chat_messages, options, dispatch, authority)
+                .await
+            {
+                Ok(summary) => return Ok(summary),
+                Err(error) => error,
+            };
+            // The estimate ran low: the provider counted more than we did.
+            // Aim lower than the request it just refused.
+            let overflowed = error
+                .downcast_ref::<RequestFailed>()
+                .is_some_and(|failed| failed.0.is_context_overflow());
+            let Some(step) = overflowed.then(|| shrink_steps.next()).flatten() else {
+                return Err(error);
+            };
+            let first = *rejected.get_or_insert(shrunk.tokens);
+            target = (first as f64 * step) as usize;
+            log::warn!(
+                "Compaction request of about {} tokens was refused as too long; retrying at {} tokens",
+                shrunk.tokens,
+                target
+            );
+        }
     }
 
     /// Build chat messages for compaction request
@@ -347,6 +460,7 @@ impl SessionCompaction {
     async fn call_with_retry(
         &self,
         messages: &[querymt::chat::ChatMessage],
+        options: GenerationOptions,
         dispatch: &CompactionDispatch<'_>,
         authority: &TurnAuthority,
     ) -> Result<String> {
@@ -363,6 +477,7 @@ impl SessionCompaction {
         // once, for the span and for every attempt.
         let streaming = provider.capabilities().streaming;
         chat_span.record("gen_ai.request.stream", streaming);
+        let call = ChatCall::new(messages).options(options);
         let retry = &config.execution_policy.compaction.retry;
         let attempts = genai::RequestAttempts::new(&chat_span);
         // Shared by every request of this compaction: the first chunk is
@@ -404,7 +519,7 @@ impl SessionCompaction {
                 |reply| matches!(reply, Reply::Rejected(_)),
                 || {
                     Self::send_once(
-                        messages, dispatch, streaming, &timing, &chat_span, &fatal, authority,
+                        &call, dispatch, streaming, &timing, &chat_span, &fatal, authority,
                     )
                 },
             )
@@ -444,7 +559,7 @@ impl SessionCompaction {
                 Err(error) => {
                     // Not retryable, or the provider attempts are used up.
                     genai::llm_error(&error);
-                    return Err(anyhow::anyhow!("Compaction request failed: {:?}", error));
+                    return Err(RequestFailed(error).into());
                 }
             }
         }
@@ -464,7 +579,7 @@ impl SessionCompaction {
     /// rejected as a summary, so the shared retry only ever sees provider
     /// errors.
     async fn send_once(
-        messages: &[querymt::chat::ChatMessage],
+        call: &ChatCall<'_>,
         dispatch: &CompactionDispatch<'_>,
         streaming: bool,
         timing: &tokio::sync::Mutex<genai::StreamTiming>,
@@ -516,17 +631,9 @@ impl SessionCompaction {
         }
 
         let raw = if streaming {
-            Self::call_streaming(
-                messages,
-                provider,
-                &mut *timing.lock().await,
-                chat_span,
-                cancel,
-            )
-            .await
+            Self::call_streaming(call, provider, &mut *timing.lock().await, chat_span, cancel).await
         } else {
-            let call = ChatCall::new(messages);
-            match unless_cancelled(cancel, provider.chat(&call)).await {
+            match unless_cancelled(cancel, provider.chat(call)).await {
                 Ok(reply) => reply.map_err(|error| StreamFailure {
                     error,
                     response_started: false,
@@ -589,15 +696,14 @@ impl SessionCompaction {
     /// Failures keep what accounting needs: whether any response bytes were
     /// seen, the usage observed so far, and any partial output.
     async fn call_streaming(
-        messages: &[querymt::chat::ChatMessage],
+        call: &ChatCall<'_>,
         provider: &Arc<dyn querymt::chat::ChatProvider>,
         timing: &mut genai::StreamTiming,
         chat_span: &tracing::Span,
         cancel: &CancellationToken,
     ) -> std::result::Result<ChatOutput, StreamFailure> {
         timing.start();
-        let call = ChatCall::new(messages);
-        let mut stream = match unless_cancelled(cancel, provider.chat_stream(&call)).await {
+        let mut stream = match unless_cancelled(cancel, provider.chat_stream(call)).await {
             Ok(opened) => opened.map_err(|error| StreamFailure {
                 error,
                 response_started: false,
@@ -2902,6 +3008,192 @@ mod tests {
 
         assert_eq!(result.summary, "recovered summary");
         assert_eq!(mock_arc.call_count(), 3, "Should have retried twice");
+    }
+
+    // ── fitting the request to the summary model's window ────────────────────
+
+    /// A history of `results` tool outputs of `chars` characters each, after
+    /// one user prompt.
+    fn bulky_history(results: usize, chars: usize) -> Vec<AgentMessage> {
+        use crate::acp::protocol::{ContentBlock, TextContent};
+        let mut prompt = AgentMessage::new("s1".to_string(), ChatRole::User);
+        prompt.parts = vec![MessagePart::Prompt {
+            blocks: vec![ContentBlock::Text(TextContent::new("read everything"))],
+        }];
+        let mut history = vec![prompt];
+        for index in 0..results {
+            let mut result = AgentMessage::new("s1".to_string(), ChatRole::User);
+            result.parts = vec![MessagePart::ToolResult {
+                call_id: format!("call-{index}"),
+                content: vec![querymt::chat::ToolResultPart::text("x".repeat(chars))],
+                is_error: false,
+                tool_name: Some("read_tool".into()),
+                tool_arguments: None,
+                compacted_at: None,
+            }];
+            history.push(result);
+        }
+        history
+    }
+
+    fn fit_for(window: u64) -> SummaryFit {
+        SummaryFit {
+            window,
+            margin: 1.15,
+            output_limit: None,
+            honours_max_tokens: true,
+        }
+    }
+
+    async fn summarize_fitted_with(
+        provider: Arc<MockCompactionProvider>,
+        history: &[AgentMessage],
+        fit: SummaryFit,
+    ) -> Result<CompactionResult> {
+        SessionCompaction::new()
+            .process_fitted(
+                history,
+                None,
+                None,
+                &CompactionDispatch {
+                    provider,
+                    config: &*test_config(3).await,
+                    cancel: &CancellationToken::new(),
+                    ledger: &test_ledger().await,
+                },
+                &TurnAuthority::Local,
+                Some(fit),
+            )
+            .await
+    }
+
+    /// The history of the failed compaction in the recorded session: more
+    /// than the summary model's window leaves room for. It is shortened, the
+    /// reply is capped, and the request that goes out fits.
+    #[tokio::test]
+    async fn fitted_request_is_shortened_to_leave_room_for_the_reply() {
+        // About 250,000 tokens of tool output against a 100,000 token window.
+        let history = bulky_history(25, 40_000);
+        let provider = Arc::new(MockCompactionProvider::with_summary("the summary"));
+
+        let result = summarize_fitted_with(provider.clone(), &history, fit_for(100_000))
+            .await
+            .expect("the summary is produced");
+
+        assert_eq!(provider.call_count(), 1);
+        assert!(result.summary.starts_with("the summary"));
+        let sent = provider.get_received_messages_async().await.remove(0);
+        let sent_tokens = crate::session::pruning::estimate_chat_tokens(&sent);
+        assert!(
+            sent_tokens <= 100_000 - 16_000,
+            "the request is {sent_tokens} tokens"
+        );
+        let options = provider.get_received_options_async().await.remove(0);
+        let cap = options.max_tokens.expect("the reply is capped");
+        assert!((1_024..=16_000).contains(&cap), "{cap}");
+    }
+
+    #[tokio::test]
+    async fn fitted_request_that_already_fits_is_sent_whole() {
+        let history = bulky_history(2, 1_000);
+        let provider = Arc::new(MockCompactionProvider::with_summary("the summary"));
+
+        summarize_fitted_with(provider.clone(), &history, fit_for(200_000))
+            .await
+            .expect("the summary is produced");
+
+        let sent = provider.get_received_messages_async().await.remove(0);
+        // The history as built without a fit, plus the compaction prompt.
+        let unfitted = SessionCompaction::new()
+            .build_compaction_messages(&history, None)
+            .unwrap();
+        assert_eq!(sent.len(), unfitted.len());
+        assert_eq!(sent, unfitted);
+    }
+
+    #[tokio::test]
+    async fn fitted_request_sets_no_cap_for_a_provider_without_per_request_caps() {
+        let history = bulky_history(2, 1_000);
+        let provider = Arc::new(MockCompactionProvider::with_summary("the summary"));
+        let fit = SummaryFit {
+            honours_max_tokens: false,
+            ..fit_for(200_000)
+        };
+
+        summarize_fitted_with(provider.clone(), &history, fit)
+            .await
+            .expect("the summary is produced");
+
+        let options = provider.get_received_options_async().await.remove(0);
+        assert_eq!(options.max_tokens, None);
+    }
+
+    /// The estimate said the request fit and the provider counted more: it
+    /// refuses it, and the next request is aimed lower than the one refused.
+    #[tokio::test]
+    async fn a_request_refused_as_too_long_is_sent_again_smaller() {
+        // About 200,000 tokens; a 300,000 token window leaves room by the
+        // estimate, so the first request goes out whole.
+        let history = bulky_history(20, 40_000);
+        let provider = Arc::new(MockCompactionProvider::new(vec![
+            Err(LLMError::InvalidRequest(
+                "Prompt + max_tokens (320000) exceeds context window (300000)".into(),
+            )),
+            Ok("the smaller summary".to_string()),
+        ]));
+
+        let result = summarize_fitted_with(provider.clone(), &history, fit_for(300_000))
+            .await
+            .expect("the second request is answered");
+
+        assert_eq!(provider.call_count(), 2);
+        assert!(result.summary.starts_with("the smaller summary"));
+        let sent = provider.get_received_messages_async().await;
+        let first = crate::session::pruning::estimate_chat_tokens(&sent[0]);
+        let second = crate::session::pruning::estimate_chat_tokens(&sent[1]);
+        assert!(
+            second < first,
+            "the retry is smaller: {second} tokens against {first}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_refused_as_too_long_gives_up_after_the_shrink_steps() {
+        let history = bulky_history(20, 40_000);
+        let refusal = || {
+            Err(LLMError::InvalidRequest(
+                "Prompt + max_tokens (320000) exceeds context window (300000)".into(),
+            ))
+        };
+        // The first request and one retry per shrink step, all refused.
+        let provider = Arc::new(MockCompactionProvider::new(vec![
+            refusal(),
+            refusal(),
+            refusal(),
+            refusal(),
+            refusal(),
+        ]));
+
+        let result = summarize_fitted_with(provider.clone(), &history, fit_for(300_000)).await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            provider.call_count(),
+            1 + crate::session::context_budget::SHRINK_STEPS.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn other_failures_are_not_answered_with_a_smaller_request() {
+        let history = bulky_history(20, 40_000);
+        let provider = Arc::new(MockCompactionProvider::with_error(LLMError::GenericError(
+            "boom".into(),
+        )));
+
+        let result = summarize_fitted_with(provider.clone(), &history, fit_for(300_000)).await;
+
+        assert!(result.is_err());
+        assert_eq!(provider.call_count(), 1);
     }
 
     #[tokio::test]
