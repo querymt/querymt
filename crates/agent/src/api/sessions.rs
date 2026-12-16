@@ -54,12 +54,12 @@ pub struct ListSessionsOptions {
     pub remote: RemoteSessionMode,
 }
 
-pub use querymt_agent_protocol_types::session::listing::{
-    RemoteSessionConnectionState, SessionGroup, SessionSummary,
-};
 pub use querymt_agent_kernel::session::acp_listing::{
     ACP_GLOBAL_PAGE_SIZE, AcpSessionListError, AcpSessionListPage, AcpSessionSource, SessionMeta,
     insert_acp_lifecycle_meta, normalize_group_cwd,
+};
+pub use querymt_agent_protocol_types::session::listing::{
+    RemoteSessionConnectionState, SessionGroup, SessionSummary,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

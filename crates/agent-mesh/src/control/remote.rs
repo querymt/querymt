@@ -81,9 +81,7 @@ pub struct AttachRemoteSessionRequest {
 }
 
 impl AttachRemoteSessionRequest {
-    pub fn load_window(
-        &self,
-    ) -> Option<querymt_agent_kernel::session::history_window::LoadWindow> {
+    pub fn load_window(&self) -> Option<querymt_agent_kernel::session::history_window::LoadWindow> {
         querymt_agent_kernel::session::history_window::load_window_from_meta(self.meta.as_ref())
     }
 }

@@ -381,9 +381,8 @@ impl querymt_agent_kernel::session::projection::EventJournal for TerminalReadGat
     async fn append_durable(
         &self,
         event: &querymt_agent_kernel::session::projection::NewDurableEvent,
-    ) -> querymt_agent_kernel::session::error::SessionResult<
-        querymt_agent_core::events::DurableEvent,
-    > {
+    ) -> querymt_agent_kernel::session::error::SessionResult<querymt_agent_core::events::DurableEvent>
+    {
         self.inner.append_durable(event).await
     }
     async fn load_session_stream(

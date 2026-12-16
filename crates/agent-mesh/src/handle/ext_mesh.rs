@@ -927,8 +927,8 @@ mod access {
             RemoteActor, RemoteMessage,
             messaging::{SwarmRequest, SwarmResponse},
         };
-        use querymt_agent_providers::model_inventory::catalog_fixture::CatalogFixture;
         use querymt_agent_kernel::send_agent::SendAgent as _;
+        use querymt_agent_providers::model_inventory::catalog_fixture::CatalogFixture;
         use querymt_remote::{
             LanDiscovery, LanMeshConfig, MeshRuntimeConfig,
             mesh_ingress::{InboundRouter, MeshIngress},

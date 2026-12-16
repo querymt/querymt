@@ -73,9 +73,8 @@ struct DelegationProgress {
     /// [`querymt_agent_kernel::agent::handle::session_holds`]), taken by the creating task
     /// the moment the session exists and ended by the terminal step
     /// ([`release_delegate_checkout`]).
-    hold: parking_lot::Mutex<
-        Option<querymt_agent_kernel::agent::handle::session_holds::SessionHold>,
-    >,
+    hold:
+        parking_lot::Mutex<Option<querymt_agent_kernel::agent::handle::session_holds::SessionHold>>,
     /// What links the child to the delegation in the parent's journal, set
     /// when the delegation is registered (unset: nothing to announce).
     fork: OnceLock<ForkLink>,
@@ -2335,11 +2334,10 @@ async fn execute_delegation_inner_unboxed(
                 return RunEnd::Failed(Failure::reported(error_message, effective_cwd.clone()));
             }
         };
-        let model_selection =
-            querymt_agent_kernel::agent::session_control::SessionModelSelection {
-                model_id: model_override.model_id.clone(),
-                provider_node_id,
-            };
+        let model_selection = querymt_agent_kernel::agent::session_control::SessionModelSelection {
+            model_id: model_override.model_id.clone(),
+            provider_node_id,
+        };
         if let Err(err) = session_ref.set_session_model(model_selection).await {
             let error_message = format!(
                 "Failed to apply model '{}' to delegate '{}': {err}",
@@ -3235,10 +3233,8 @@ async fn spawn_workspace_session(
                         // stop it. It stays the delegation's child, which the
                         // terminal step releases and resolves.
                         let _ = session_ref.shutdown().await;
-                        return Err(
-                            querymt_agent_kernel::acp::protocol::Error::internal_error()
-                                .data(format!("failed to persist delegate session route: {error}")),
-                        );
+                        return Err(querymt_agent_kernel::acp::protocol::Error::internal_error()
+                            .data(format!("failed to persist delegate session route: {error}")));
                     }
                     Ok((session_id, session_ref))
                 }

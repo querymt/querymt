@@ -100,8 +100,7 @@ async fn moved_methods_keep_their_invalid_params_answer() {
 #[tokio::test]
 async fn capabilities_list_the_recipe_methods() {
     let agent = TestAgent::new().await.with_extensions(crate::extensions());
-    let capabilities =
-        querymt_agent_kernel::control::capabilities::get_capabilities(&agent.handle);
+    let capabilities = querymt_agent_kernel::control::capabilities::get_capabilities(&agent.handle);
     for method in [
         "preview",
         "add",

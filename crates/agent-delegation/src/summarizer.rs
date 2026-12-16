@@ -889,10 +889,8 @@ mod tests {
             assert_private, attr, capture,
         };
         let mut output: ChatOutput =
-            querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only(
-                "SECRET_RESPONSE",
-            )
-            .into();
+            querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only("SECRET_RESPONSE")
+                .into();
         output.finish_reason = Some(FinishReason::Stop);
         output.response_id = Some("summary-response-id".into());
         output.provenance = Some(querymt::chat::ChatOutputProvenance {
@@ -1025,10 +1023,8 @@ mod tests {
         finish: FinishReason,
     ) -> ChatOutput {
         let mut output: ChatOutput =
-            querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only(
-                "SECRET_RESPONSE",
-            )
-            .into();
+            querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only("SECRET_RESPONSE")
+                .into();
         output.status = status;
         output.finish_reason = Some(finish);
         output.response_id = Some("partial-summary-id".into());

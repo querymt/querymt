@@ -41,12 +41,12 @@ async fn root_with_members_and_storage(
 
 use crate::remote_members::remote_members_from_config;
 use querymt_agent_core::delegation::roster::{MemberLocation, MemberOrigin};
+use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
 use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 use querymt_agent_mesh::scope::{MeshScopeId, scoped_node_manager_for_peer};
 use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
 use querymt_agent_mesh::test_helpers::seed_loopback_peer_run;
 use querymt_agent_mesh::{MeshRuntimeHandle, NodeId};
-use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
 
 fn random_peer_id() -> libp2p::PeerId {
     libp2p::identity::Keypair::generate_ed25519()

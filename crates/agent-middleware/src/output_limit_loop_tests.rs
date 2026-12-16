@@ -383,11 +383,9 @@ mod tests {
         let state = call_llm(config, &Arc::new(request), exec, turn)
             .await
             .expect("call llm");
-        querymt_agent_kernel::test_utils::hook_rig::in_run::after_llm(
-            middleware, exec, turn, state,
-        )
-        .await
-        .unwrap()
+        querymt_agent_kernel::test_utils::hook_rig::in_run::after_llm(middleware, exec, turn, state)
+            .await
+            .unwrap()
     }
 
     /// Replays session 01a16d18: escalation succeeds, a later step of the

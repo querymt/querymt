@@ -10,10 +10,6 @@ use querymt_agent_core::replay::{
     CompactionIds, delegation_stage_update, is_todo_write_tool, pending_delegation_stage,
     stored_summary_updates, subagent_update_from_snapshot, todo_plan_of,
 };
-use querymt_agent_protocol_types::session::state_update::stop_reason_for_outcome;
-pub use querymt_agent_protocol_types::session::state_update::{
-    SESSION_STATE_UPDATE_METHOD, SessionStateUpdate,
-};
 use querymt_agent_kernel::acp::protocol::AGENT_METHOD_NAMES;
 use querymt_agent_kernel::acp::protocol::{
     ClientCapabilities, CompactionId, CompactionStatus, CompactionSummaryChunk, CompactionUpdate,
@@ -30,6 +26,10 @@ use querymt_agent_kernel::control::delegation_notifications::DelegationUpdateNot
 use querymt_agent_kernel::send_agent::SendAgent;
 use querymt_agent_kernel::session::config_projection::SessionConfigProjection;
 use querymt_agent_kernel::session::domain::ForkOrigin;
+use querymt_agent_protocol_types::session::state_update::stop_reason_for_outcome;
+pub use querymt_agent_protocol_types::session::state_update::{
+    SESSION_STATE_UPDATE_METHOD, SessionStateUpdate,
+};
 use querymt_agent_services::event_fanout::EventFanout;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -3254,9 +3254,7 @@ impl AcpLiveEventTranslator {
                 >(commands.clone())
                 {
                     Ok(commands) => vec![SessionUpdate::AvailableCommandsUpdate(
-                        querymt_agent_kernel::acp::protocol::AvailableCommandsUpdate::new(
-                            commands,
-                        ),
+                        querymt_agent_kernel::acp::protocol::AvailableCommandsUpdate::new(commands),
                     )],
                     Err(error) => {
                         log::warn!("ignoring malformed slash command list: {error}");
@@ -3504,9 +3502,7 @@ impl AcpLiveEventTranslator {
 /// The `session_info_update` that moves a session's listed plans on a
 /// connection: `_meta` sets only the top-level `querymt/plans` key, to the
 /// value `session/list` reports, or to `null` when the plan is emptied.
-fn plans_meta_patch(
-    entries: Vec<querymt_agent_kernel::acp::protocol::PlanEntry>,
-) -> SessionUpdate {
+fn plans_meta_patch(entries: Vec<querymt_agent_kernel::acp::protocol::PlanEntry>) -> SessionUpdate {
     let patch = querymt_agent_kernel::acp::protocol::Meta::from_iter([(
         querymt_agent_core::replay::QUERYMT_PLANS_META_KEY.to_owned(),
         querymt_agent_core::replay::todo_plans_meta(entries).unwrap_or(serde_json::Value::Null),
@@ -7295,11 +7291,9 @@ mod tests {
         let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture
             .handle
-            .new_session(
-                querymt_agent_kernel::acp::protocol::NewSessionRequest::new(
-                    fixture._tempdir.path().to_path_buf(),
-                ),
-            )
+            .new_session(querymt_agent_kernel::acp::protocol::NewSessionRequest::new(
+                fixture._tempdir.path().to_path_buf(),
+            ))
             .await
             .unwrap()
             .session_id
@@ -7554,14 +7548,18 @@ mod tests {
                 &self,
                 session_id: &str,
             ) -> Option<querymt_agent_kernel::acp::protocol::SessionNotification> {
-                Some(querymt_agent_kernel::acp::protocol::SessionNotification::new(
-                    session_id.to_owned(),
-                    querymt_agent_kernel::acp::protocol::SessionUpdate::AvailableCommandsUpdate(
-                        querymt_agent_kernel::acp::protocol::AvailableCommandsUpdate::new(vec![
-                            querymt_agent_kernel::acp::protocol::AvailableCommand::new("compact", "Compact"),
-                        ]),
+                Some(
+                    querymt_agent_kernel::acp::protocol::SessionNotification::new(
+                        session_id.to_owned(),
+                        querymt_agent_kernel::acp::protocol::SessionUpdate::AvailableCommandsUpdate(
+                            querymt_agent_kernel::acp::protocol::AvailableCommandsUpdate::new(
+                                vec![querymt_agent_kernel::acp::protocol::AvailableCommand::new(
+                                    "compact", "Compact",
+                                )],
+                            ),
+                        ),
                     ),
-                ))
+                )
             }
         }
 
@@ -8867,9 +8865,7 @@ mod session_update_tests {
             &querymt_agent_kernel::acp::protocol::ClientCapabilities::new().session(
                 querymt_agent_kernel::acp::protocol::ClientSessionCapabilities::new()
                     .notices(querymt_agent_kernel::acp::protocol::NoticeCapabilities::new())
-                    .compaction(
-                        querymt_agent_kernel::acp::protocol::CompactionCapabilities::new(),
-                    ),
+                    .compaction(querymt_agent_kernel::acp::protocol::CompactionCapabilities::new()),
             ),
         );
         assert!(!session_scoped.plan_operations);

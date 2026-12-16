@@ -44,8 +44,8 @@ pub use querymt_agent_kernel::{chat_session, elicitation, error, mcp_auth, send_
 /// modes, `middleware_table`, `member_factory` and `MiddlewareBuilderExt`), at
 /// the path they had before the split.
 pub mod middleware {
-    pub use querymt_agent_middleware::*;
     pub use querymt_agent_kernel::middleware::*;
+    pub use querymt_agent_middleware::*;
 }
 /// The skills and the slash commands (`querymt-agent-skills`), at the path
 /// they had before the split.
@@ -54,9 +54,9 @@ pub use querymt_agent_skills::slash_commands;
 /// Control requests: the runtime's, and with the mesh its `mesh` and `remote` modules.
 pub mod control {
     pub use querymt_agent_acp::elicitation_recovery;
+    pub use querymt_agent_kernel::control::*;
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh::control::{mesh, remote};
-    pub use querymt_agent_kernel::control::*;
 }
 pub use querymt_agent_providers::{auth, model_inventory, model_registry};
 pub use querymt_agent_scheduler::scheduler;
@@ -173,9 +173,9 @@ pub fn local_handle_with_workspace(
 /// The agent layer: the runtime's, and with the mesh its `remote` module
 /// (`querymt-agent-mesh`, at the path it had before the split).
 pub mod agent {
+    pub use querymt_agent_kernel::agent::*;
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh as remote;
-    pub use querymt_agent_kernel::agent::*;
 }
 
 // Services, index and core layers.
@@ -225,12 +225,12 @@ pub mod tools {
     /// Built-in tools: the services-layer set with the runtime's additions.
     pub mod builtins {
         pub use querymt_agent_delegation::DelegateTool;
+        pub use querymt_agent_kernel::agent::builtin_tools::{
+            all_builtin_tools, builtin_tool_names,
+        };
         #[cfg(feature = "remote")]
         pub use querymt_agent_mesh::builtin_tools::{
             RouteDelegationToPeerTool, UseRemoteProviderTool,
-        };
-        pub use querymt_agent_kernel::agent::builtin_tools::{
-            all_builtin_tools, builtin_tool_names,
         };
         pub use querymt_agent_services::tools::builtins::*;
     }

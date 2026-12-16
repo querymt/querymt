@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use querymt_agent_core::protocol::{Error, ExtRequest};
 use querymt_agent_delegation::root_fixtures::root_over_with_extensions;
-use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::send_agent::SendAgent as _;
 use querymt_agent_kernel::test_utils::MockLlmProvider;
+use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 use serde_json::{Value, json};
 
 fn raw(value: &Value) -> Arc<serde_json::value::RawValue> {

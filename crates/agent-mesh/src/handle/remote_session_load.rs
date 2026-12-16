@@ -843,13 +843,12 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
             match snapshot.history.as_mut() {
                 Some(history) => history.stale = Some(true),
                 None => {
-                    snapshot.history = Some(
-                        querymt_agent_kernel::session::history_window::HistoryInfo {
+                    snapshot.history =
+                        Some(querymt_agent_kernel::session::history_window::HistoryInfo {
                             complete: true,
                             before: None,
                             stale: Some(true),
-                        },
-                    )
+                        })
                 }
             }
         }

@@ -1264,8 +1264,7 @@ fn subagent_plan_is_isolated_per_target() {
 #[tokio::test]
 async fn model_preset_provider_availability_is_validated() {
     // Unavailable provider: models.json does not install providers.
-    let (empty_registry, _dir) =
-        querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
+    let (empty_registry, _dir) = querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
     let manifest = preset_manifest("not-installed", None);
     let err = adapters::validate_preset_provider(&empty_registry, &manifest, "fast")
         .await
@@ -1275,8 +1274,7 @@ async fn model_preset_provider_availability_is_validated() {
     assert!(err.message.contains("fast"));
 
     // Available provider validates successfully.
-    let (mock_registry, _dir2) =
-        querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
+    let (mock_registry, _dir2) = querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
     querymt_agent_kernel::test_utils::register_mock_provider(&mock_registry);
     let manifest = preset_manifest("mock", None);
     adapters::validate_preset_provider(&mock_registry, &manifest, "fast")

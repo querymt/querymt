@@ -979,10 +979,8 @@ mod tests {
         assert!(err.to_string().contains("enabled"), "{err}");
         assert!(querymt_agent_kernel::middleware::enabled_flag(&serde_json::json!({})).unwrap());
         assert!(
-            !querymt_agent_kernel::middleware::enabled_flag(
-                &serde_json::json!({"enabled": false})
-            )
-            .unwrap()
+            !querymt_agent_kernel::middleware::enabled_flag(&serde_json::json!({"enabled": false}))
+                .unwrap()
         );
     }
 

@@ -7,7 +7,6 @@
 use super::member::{DelegateBuildParams, MemberBuildSpec};
 use super::root::{RootParts, build_root};
 use querymt::LLMParams;
-use querymt_agent_middleware::{member_factory, middleware_table};
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_kernel::agent::core::SnapshotPolicy;
@@ -17,6 +16,7 @@ use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 use querymt_agent_kernel::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
+use querymt_agent_middleware::{member_factory, middleware_table};
 use std::sync::Arc;
 
 /// The real table and member installer for delegation's own tests that build

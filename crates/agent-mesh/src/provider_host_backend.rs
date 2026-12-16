@@ -411,9 +411,8 @@ mod tests {
                 querymt::LLMParams::new(),
             );
             let builder = if let Some(fallback) = fallback {
-                builder.with_middleware(querymt_agent_kernel::test_utils::FallbackSize::of(
-                    fallback,
-                ))
+                builder
+                    .with_middleware(querymt_agent_kernel::test_utils::FallbackSize::of(fallback))
             } else {
                 builder
             };

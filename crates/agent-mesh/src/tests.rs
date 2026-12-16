@@ -1580,8 +1580,7 @@ mod node_manager_tests {
         let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) = response else {
             panic!("expected a typed refusal, got {response:?}");
         };
-        let error: querymt_agent_kernel::error::AgentError =
-            rmp_serde::from_slice(&bytes).unwrap();
+        let error: querymt_agent_kernel::error::AgentError = rmp_serde::from_slice(&bytes).unwrap();
         let failure = error.transport_failure().expect("typed transport failure");
         assert_eq!(
             failure.kind,

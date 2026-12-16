@@ -12,9 +12,6 @@ use anyhow::anyhow;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use querymt_agent_core::protocol::{Meta, SessionId, SessionInfo};
-use querymt_agent_protocol_types::session::listing::{
-    RemoteSessionConnectionState, SessionGroup, SessionSummary,
-};
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::extension::AcpRemoteQuery;
 use querymt_agent_kernel::session::acp_listing::{
@@ -25,6 +22,9 @@ use querymt_agent_kernel::session::domain::ForkOrigin;
 use querymt_agent_kernel::session::lifecycle::{SessionLifecycle, SessionLifecycleFilter};
 use querymt_agent_kernel::session::projection::SessionScope;
 use querymt_agent_kernel::session::store::SessionStore;
+use querymt_agent_protocol_types::session::listing::{
+    RemoteSessionConnectionState, SessionGroup, SessionSummary,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;

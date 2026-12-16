@@ -1,16 +1,16 @@
 use crate::remote_members::remote_members_from_config;
 use querymt::LLMParams;
 use querymt_agent_delegation::roster::MemberAgent;
-use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
-use querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors_with_name;
-use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
-use querymt_agent_mesh::{MeshRuntimeHandle, MeshScopeId, NodeId};
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
 use querymt_agent_kernel::test_utils::{
     SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
+use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
+use querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors_with_name;
+use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
+use querymt_agent_mesh::{MeshRuntimeHandle, MeshScopeId, NodeId};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 

@@ -54,10 +54,8 @@ impl SessionMcpAttachmentSource for FailingAttachments {
         &self,
         _context: &SessionMcpAttachmentContext,
     ) -> Result<Vec<SessionMcpAttachment>, querymt_agent_kernel::acp::protocol::Error> {
-        Err(
-            querymt_agent_kernel::acp::protocol::Error::internal_error()
-                .data("injected actor start failure"),
-        )
+        Err(querymt_agent_kernel::acp::protocol::Error::internal_error()
+            .data("injected actor start failure"))
     }
 }
 
@@ -1901,7 +1899,9 @@ async fn accept_after_a_failed_coder() {
     );
     write(&w, "late.txt", "C");
     let published = querymt_agent_kernel::worktree::WorktreeOps::new(service(&h))
-        .publish(&querymt_agent_kernel::worktree::WorkspaceTarget::Workspace(w.id.to_string()))
+        .publish(&querymt_agent_kernel::worktree::WorkspaceTarget::Workspace(
+            w.id.to_string(),
+        ))
         .await
         .expect("publish without a delegation");
     let unowned = published.result.result_commit.expect("result commit");

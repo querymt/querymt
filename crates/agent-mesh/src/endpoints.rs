@@ -25,7 +25,6 @@ use querymt_agent_core::protocol::LoadSessionResponse;
 use querymt_agent_core::protocol::{
     ForkSessionRequest, ForkSessionResponse, ResumeSessionResponse,
 };
-use querymt_agent_protocol_types::session::listing::{SessionGroup, SessionSummary};
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::session_registry::SessionRegistry;
 use querymt_agent_kernel::error::AgentError;
@@ -40,6 +39,7 @@ use querymt_agent_kernel::session::history_window::LoadWindow;
 use querymt_agent_kernel::session::lifecycle::SessionLifecycle;
 use querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch;
 use querymt_agent_kernel::session::store::{RemoteSessionBookmark, SessionStore};
+use querymt_agent_protocol_types::session::listing::{SessionGroup, SessionSummary};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::watch;

@@ -13,10 +13,10 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::ext_recipes::recipe_service_of;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
 pub use querymt_agent_protocol_types::models::{
     ModelEntry, RecipeDownloadState, RecipePin, RecipeSummary, RecipeVariantRef,
 };
-use querymt_agent_kernel::agent::agent_config::KernelContext;
 
 /// TTL for local provider model listings (relatively stable).
 const LOCAL_TTL: Duration = Duration::from_secs(300); // 5 min

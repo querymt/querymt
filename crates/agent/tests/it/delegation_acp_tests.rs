@@ -469,10 +469,7 @@ mod acp_shared_tests {
         let (tx, rx) = oneshot::channel();
         fixture.delegate.pending_elicitations().lock().await.insert(
             elicitation_id.clone(),
-            querymt_agent_kernel::elicitation::PendingElicitation::for_test(
-                "delegate-session",
-                tx,
-            ),
+            querymt_agent_kernel::elicitation::PendingElicitation::for_test("delegate-session", tx),
         );
 
         let session_owners = SessionOwnerMap::default();

@@ -33,8 +33,7 @@ pub struct Schedules {
     pub(crate) repository:
         Option<Arc<dyn querymt_agent_kernel::session::repository::ScheduleRepository>>,
     pub(crate) config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
-    pub(crate) registry:
-        Arc<Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>>,
+    pub(crate) registry: Arc<Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>>,
     /// Whether a mesh is active, for a peer's schedule that is due; `None`
     /// in a build without the mesh.
     pub(crate) endpoints: Option<Arc<dyn querymt_agent_kernel::extension::EndpointResolver>>,

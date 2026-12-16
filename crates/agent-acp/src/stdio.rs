@@ -1745,8 +1745,8 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn stdio_forwards_mesh_invalidation_after_lag_without_forwarding_unrelated_updates() {
-        use querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED;
         use querymt_agent_kernel::acp::protocol::ExtNotification;
+        use querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED;
         use serde_json::{json, value::to_raw_value};
 
         let (updates, subscription) = tokio::sync::broadcast::channel(2);
@@ -2319,20 +2319,18 @@ mod stdio_tests {
             if let Some(summary) = fallback {
                 let session = store.get_session(&id).await.unwrap().unwrap();
                 store
-                    .create_intent_snapshot(
-                        querymt_agent_kernel::session::domain::IntentSnapshot {
-                            id: 0,
-                            session_id: session.id,
-                            task_id: None,
-                            summary: summary.into(),
-                            constraints: None,
-                            next_step_hint: None,
-                            revision: 1,
-                            source: "user_prompt".into(),
-                            source_ref: None,
-                            created_at: time::OffsetDateTime::now_utc(),
-                        },
-                    )
+                    .create_intent_snapshot(querymt_agent_kernel::session::domain::IntentSnapshot {
+                        id: 0,
+                        session_id: session.id,
+                        task_id: None,
+                        summary: summary.into(),
+                        constraints: None,
+                        next_step_hint: None,
+                        revision: 1,
+                        source: "user_prompt".into(),
+                        source_ref: None,
+                        created_at: time::OffsetDateTime::now_utc(),
+                    })
                     .await
                     .unwrap();
             }

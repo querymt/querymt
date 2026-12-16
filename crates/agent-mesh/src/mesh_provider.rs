@@ -7,9 +7,7 @@ use async_trait::async_trait;
 use querymt::error::LLMError;
 use querymt_agent_kernel::extension::ProviderRoute;
 use querymt_agent_kernel::session::error::{SessionError, SessionResult};
-use querymt_agent_kernel::session::provider::{
-    ProviderRequest, ProviderSnapshot, SessionProvider,
-};
+use querymt_agent_kernel::session::provider::{ProviderRequest, ProviderSnapshot, SessionProvider};
 use querymt_agent_services::model_heuristics::OutputCaps;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

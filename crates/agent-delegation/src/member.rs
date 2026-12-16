@@ -219,12 +219,10 @@ pub(crate) fn parent_for_tests(
         middleware_member,
     ];
     factories.extend(extensions);
-    let handle = Arc::new(
-        querymt_agent_kernel::agent::AgentRuntime::from_config_with(
-            Arc::new(builder.build()),
-            factories,
-        ),
-    );
+    let handle = Arc::new(querymt_agent_kernel::agent::AgentRuntime::from_config_with(
+        Arc::new(builder.build()),
+        factories,
+    ));
     roster.context().bind_parent(&handle);
     handle
 }

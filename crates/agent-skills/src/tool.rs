@@ -1750,12 +1750,10 @@ Body
         for name in servers {
             querymt_agent_kernel::agent::protocol::merge_connected_mcp_peers_for_tests(
                 state.clone(),
-                &[
-                    querymt_agent_kernel::agent::session_mcp::ConnectedMcpPeer {
-                        server_name: (*name).into(),
-                        peer: h.running.peer().clone(),
-                    },
-                ],
+                &[querymt_agent_kernel::agent::session_mcp::ConnectedMcpPeer {
+                    server_name: (*name).into(),
+                    peer: h.running.peer().clone(),
+                }],
             )
             .await
             .unwrap();

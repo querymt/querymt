@@ -629,12 +629,10 @@ impl TestHarness {
                 workspace_service.clone(),
             ));
         }
-        let delegator = Arc::new(
-            querymt_agent_kernel::agent::AgentRuntime::from_config_with(
-                config.clone(),
-                extensions,
-            ),
-        );
+        let delegator = Arc::new(querymt_agent_kernel::agent::AgentRuntime::from_config_with(
+            config.clone(),
+            extensions,
+        ));
 
         let mut orchestrator = DelegationOrchestrator::new(&delegator, roster, &settings, None)
             .with_delegate_model_overrides(overrides);
@@ -1154,9 +1152,10 @@ pub async fn build_delegate_handle_in(
             workspace_service,
         ));
     }
-    Arc::new(
-        querymt_agent_kernel::agent::AgentRuntime::from_config_with(delegate_config, extensions),
-    )
+    Arc::new(querymt_agent_kernel::agent::AgentRuntime::from_config_with(
+        delegate_config,
+        extensions,
+    ))
 }
 
 pub fn agent_info(id: &str) -> AgentInfo {
@@ -1220,12 +1219,10 @@ impl DelegateTestFixture {
             planner_storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         );
-        let planner = Arc::new(
-            querymt_agent_kernel::agent::AgentRuntime::from_config_with(
-                builder.build().into(),
-                vec![crate::members::members_factory(roster)],
-            ),
-        );
+        let planner = Arc::new(querymt_agent_kernel::agent::AgentRuntime::from_config_with(
+            builder.build().into(),
+            vec![crate::members::members_factory(roster)],
+        ));
 
         Ok(Self {
             planner,

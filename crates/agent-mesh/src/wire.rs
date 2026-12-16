@@ -597,9 +597,7 @@ mod tests {
 
     #[test]
     fn malformed_selector_fails_to_decode() {
-        assert!(
-            serde_json::from_str::<querymt_agent_kernel::config::ToolSpec>(r#""a.""#).is_err()
-        );
+        assert!(serde_json::from_str::<querymt_agent_kernel::config::ToolSpec>(r#""a.""#).is_err());
         assert!(
             serde_json::from_str::<querymt_agent_kernel::config::ToolSpec>(r#""a.*.b""#).is_err()
         );
