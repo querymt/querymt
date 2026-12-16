@@ -90,10 +90,8 @@ mod log_target_tests {
             &target
         ));
         // A filter written against the old runtime path no longer matches.
-        assert!(!env_logger_enables(
-            "querymt_agent_runtime::acp::stdio=debug",
-            &target
-        ));
+        let old_path = format!("querymt_agent_runtime::acp::{}=debug", "stdio");
+        assert!(!env_logger_enables(&old_path, &target));
         assert!(!env_logger_enables("libp2p=debug", &target));
     }
 }
