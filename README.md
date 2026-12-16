@@ -13,7 +13,8 @@
   <a href="https://github.com/querymt/querymt/releases/latest"><strong>Download Desktop</strong></a> &nbsp;&middot;&nbsp;
   <a href="https://docs.query.mt">Documentation</a> &nbsp;&middot;&nbsp;
   <a href="https://query.mt">Website</a> &nbsp;&middot;&nbsp;
-  <a href="https://discord.gg/vArq2xssXt">Discord</a>
+  <a href="https://discord.gg/vArq2xssXt">Discord</a> &nbsp;&middot;&nbsp;
+  <a href="https://x.com/querymt">X</a>
 </p>
 
 QueryMT is an open-source workspace for coding agents. Ask an agent to trace a bug,
