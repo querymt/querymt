@@ -6,17 +6,8 @@ use std::sync::Arc;
 
 use querymt_agent_runtime::acp::protocol::{Error, ExtRequest};
 use querymt_agent_runtime::send_agent::SendAgent;
-use querymt_agent_runtime::test_utils::TestAgent;
+use querymt_agent_runtime::test_utils::{TestAgent, call};
 use serde_json::value::RawValue;
-
-async fn call(agent: &TestAgent, method: &str) -> Result<serde_json::Value, Error> {
-    let params = RawValue::from_string("{}".into()).unwrap();
-    agent
-        .handle
-        .ext_method(ExtRequest::new(method, Arc::from(params)))
-        .await
-        .map(|response| serde_json::from_str(response.0.get()).unwrap())
-}
 
 /// The methods `ext_method_handler` matched and `get_capabilities` does
 /// not list are registered (`router_lists_what_the_report_lists` covers

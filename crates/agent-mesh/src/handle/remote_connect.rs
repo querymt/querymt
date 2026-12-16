@@ -3874,44 +3874,14 @@ mod tests {
         mesh.deregister_actor(&manager_name);
     }
 
-    /// Collects the fields of WARN events.
-    #[derive(Clone, Default)]
-    struct WarnEvents(Arc<parking_lot::Mutex<Vec<HashMap<String, String>>>>);
-
-    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarnEvents {
-        fn on_event(
-            &self,
-            event: &tracing::Event<'_>,
-            _ctx: tracing_subscriber::layer::Context<'_, S>,
-        ) {
-            struct Fields(HashMap<String, String>);
-            impl tracing::field::Visit for Fields {
-                fn record_debug(
-                    &mut self,
-                    field: &tracing::field::Field,
-                    value: &dyn std::fmt::Debug,
-                ) {
-                    self.0
-                        .insert(field.name().to_string(), format!("{value:?}"));
-                }
-            }
-            if *event.metadata().level() != tracing::Level::WARN {
-                return;
-            }
-            let mut fields = Fields(HashMap::new());
-            event.record(&mut fields);
-            self.0.lock().push(fields.0);
-        }
-    }
+    use querymt_agent_services::test_helpers::warn_capture::WarnEvents;
 
     #[tokio::test]
     async fn owner_unreachable_on_open() {
         use querymt_agent_runtime::send_agent::SendAgent;
-        use tracing_subscriber::layer::SubscriberExt;
 
         let warnings = WarnEvents::default();
-        let _subscriber =
-            tracing::subscriber::set_default(tracing_subscriber::registry().with(warnings.clone()));
+        let _subscriber = warnings.install();
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
         fixture.stop_owner_actor().await;
@@ -3932,7 +3902,7 @@ mod tests {
             .await
             .expect("the load is served from the local copy");
 
-        let recorded = warnings.0.lock().clone();
+        let recorded = warnings.events();
         let serving: Vec<_> = recorded
             .iter()
             .filter(|fields| {

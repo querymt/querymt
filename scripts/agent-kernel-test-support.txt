@@ -89,8 +89,6 @@ fixture modules | session/config_projection.rs: fn test_access::impl SessionConf
 fixture modules | session/provider.rs: fn mod fixtures::impl MockProvider::new
 fixture modules | session/provider.rs: fn mod fixtures::impl MockProvider::with_context_window
 fixture modules | session/provider.rs: fn mod fixtures::impl MockProvider::with_response
-fixture modules | session/provider.rs: fn test_access::impl SessionHandle::output_target_for_tests
-fixture modules | session/provider.rs: fn test_access::impl SessionHandle::resolve_model_for_tests
 fixture modules | session/provider.rs: struct mod fixtures::InvalidConfigFactory
 fixture modules | session/provider.rs: struct mod fixtures::MockProvider
 fixture modules | session/run_reconcile.rs: fn mod fixtures::fixture

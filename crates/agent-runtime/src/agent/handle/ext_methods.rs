@@ -704,19 +704,7 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::send_agent::SendAgent;
-    use crate::test_utils::TestAgent;
-    use serde_json::value::RawValue;
-
-    async fn call(agent: &TestAgent, method: &str) -> Result<serde_json::Value, Error> {
-        let params = RawValue::from_string("{}".into()).unwrap();
-        agent
-            .handle
-            .ext_method(ExtRequest::new(method, Arc::from(params)))
-            .await
-            .map(|response| serde_json::from_str(response.0.get()).unwrap())
-    }
+    use crate::test_utils::{TestAgent, call};
 
     /// Covers agent-extensions / Unknown method name.
     #[tokio::test]

@@ -4,14 +4,17 @@
 //! - [`TestStorage`] — raw storage only (fastest, no agent)
 //! - [`TestAgent`] — storage + KernelContext + AgentHandle
 
+use crate::acp::protocol::{Error, ExtRequest};
 use crate::agent::AgentRuntime as AgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::execution::turn::{Turn, TurnEnv};
+use crate::send_agent::SendAgent;
 use crate::session::backend::StorageBackend;
 use crate::session::sqlite_storage::SqliteStorage;
 use crate::test_utils::helpers::empty_plugin_registry;
 use querymt::LLMParams;
 pub use querymt_agent_sqlite::test_support::TestStorage;
+use serde_json::value::RawValue;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -228,6 +231,17 @@ impl TestAgent {
             .expect("create session")
             .public_id
     }
+}
+
+/// Sends the extension method `method` with empty params (`{}`) to the agent's handle and
+/// returns the decoded JSON result.
+pub async fn call(agent: &TestAgent, method: &str) -> Result<serde_json::Value, Error> {
+    let params = RawValue::from_string("{}".into()).unwrap();
+    agent
+        .handle
+        .ext_method(ExtRequest::new(method, Arc::from(params)))
+        .await
+        .map(|response| serde_json::from_str(response.0.get()).unwrap())
 }
 
 /// The read-only [`TurnEnv`] and mutable [`Turn`] of a run over `session_handle`,

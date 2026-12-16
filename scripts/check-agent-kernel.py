@@ -17,8 +17,12 @@ Fails when
     another feature package that the allowance file does not list as an edge
     (--verbose prints every reference with file and line);
   * a non-test `.rs` file of crates/agent-runtime/src is on neither the
-    kernel list nor DESTINATIONS (the package and task that move it), or a
-    DESTINATIONS entry matches no such file (deviations.md DEV-125);
+    kernel list nor DESTINATIONS (the package and task that move it) nor the
+    named list TEST_SUPPORT_STAYS ("test support that stays in the kernel",
+    deviations.md DEV-195), or a DESTINATIONS entry matches no such file
+    (deviations.md DEV-125); or a file of that list is reachable without
+    `any(test, feature = "test-support")` on its `mod` declaration, or an entry of
+    it matches no file;
   * the items that are `pub` only under `test-support` (scripts/agent-kernel-test-support.txt,
     one line per item, grouped as single items, macro entries, fixture modules and gated
     test files; --write-api regenerates it) differ from the list, or their number exceeds
@@ -116,6 +120,22 @@ KERNEL_EXCLUDE = [
     "agent/builtin_tools/use_remote_provider.rs",
 ]
 
+# Test support that stays in the kernel (deviations.md DEV-195, the user's answer
+# Q2 and Q3; no `querymt-agent-testkit` is built in this change). These files are
+# not on the kernel list, so their lines are not `production_lines`; their line
+# total is printed as a separate figure (task 10.2 records it). The check fails
+# when a file of the list is reachable without `any(test, feature = "test-support")`
+# on the `mod` declaration (of its root module, for a directory entry), and when an
+# entry matches no file. `test_support_items` does not read these files.
+TEST_SUPPORT_STAYS_NAME = "test support that stays in the kernel"
+TEST_SUPPORT_STAYS = [
+    "test_utils/",
+    "control/capabilities_fixtures.rs",
+    "control/capabilities_ownership.rs",
+    "mcp_auth/test_support.rs",
+]
+STAYS_GATE = 'any(test, feature = "test-support")'
+
 # Where the runtime files that are not on the kernel list go (design D1 rows),
 # with the task that moves them (deviations.md DEV-125, user decision (c),
 # points 4 and 5). Patterns as for KERNEL_INCLUDE; a file on the kernel list is
@@ -125,12 +145,6 @@ KERNEL_EXCLUDE = [
 DESTINATIONS = [
     # `KnowledgeMember` with `knowledge/` (deviations.md DEV-94 ruling)
     ("agent/member_installers.rs", "querymt-agent", "9.6"),
-    # querymt-agent-testkit (task 9.5, deferred by deviations.md DEV-60); the
-    # two capability fixtures are `test-support` code (DEV-125 point 4)
-    ("test_utils/", "querymt-agent-testkit", "9.5"),
-    ("mcp_auth/test_support.rs", "querymt-agent-testkit", "9.5"),
-    ("control/capabilities_fixtures.rs", "querymt-agent-testkit", "9.5"),
-    ("control/capabilities_ownership.rs", "querymt-agent-testkit", "9.5"),
     # querymt-agent, the composition root (task 9.6)
     *[
         (pattern, "querymt-agent", "9.6")
@@ -376,6 +390,8 @@ def destination_check(root: Path):
         rel = path.relative_to(src).as_posix()
         if rel in kernel or TEST_FILE.search(rel):
             continue
+        if matches(rel, TEST_SUPPORT_STAYS):
+            continue  # the named list, checked by stay_check
         hits = [pattern for pattern, _, _ in DESTINATIONS if matches(rel, [pattern])]
         for pattern in hits:
             used[pattern] += 1
@@ -392,6 +408,84 @@ def destination_check(root: Path):
                 f"remove it"
             )
     return errors
+
+
+def cfg_requires_gate(attribute: str) -> bool:
+    """True when `attribute` is `#[cfg(P)]` and P holds only where STAYS_GATE holds:
+    P is the gate itself or an `all(..)` with an argument that requires it. A gate
+    inside `not(..)` or beside other options in `any(..)` does not count."""
+    text = re.sub(r"\s+", "", attribute.strip())
+    if not (text.startswith("#[cfg(") and text.endswith(")]")):
+        return False
+    gate = re.sub(r"\s+", "", STAYS_GATE)
+
+    def requires(predicate: str) -> bool:
+        if predicate == gate:
+            return True
+        if not (predicate.startswith("all(") and predicate.endswith(")")):
+            return False
+        args, depth, start, inner = [], 0, 0, predicate[4:-1]
+        for index, char in enumerate(inner):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            elif char == "," and depth == 0:
+                args.append(inner[start:index])
+                start = index + 1
+        args.append(inner[start:])
+        return any(requires(arg) for arg in args)
+
+    return requires(text[len("#[cfg(") : -len(")]")])
+
+
+def stay_check(root: Path):
+    """(errors, line total) for the list "test support that stays in the kernel".
+
+    Every entry matches at least one `.rs` file of KERNEL_SRC. The `mod` declaration
+    of the entry's root module (the file itself, or the directory's module) is found
+    in lib.rs, `mod.rs` or `<parent>.rs`; one attribute line right above it must be a
+    `cfg` that requires `any(test, feature = "test-support")` (cfg_requires_gate), so
+    no build without the feature
+    compiles the files. The total counts every line of every matched file."""
+    src = root / KERNEL_SRC
+    errors, total = [], 0
+    for entry in TEST_SUPPORT_STAYS:
+        files = [p for p in sorted(src.rglob("*.rs")) if matches(p.relative_to(src).as_posix(), [entry])]
+        if not files:
+            errors.append(f"{TEST_SUPPORT_STAYS_NAME}: entry matches no file: {entry}")
+            continue
+        total += sum(len(p.read_text(encoding="utf-8").split("\n")) - 1 for p in files)
+        module = Path(entry.rstrip("/"))
+        name, parent = module.stem, module.parent
+        if parent == Path("."):
+            holders = [Path("lib.rs")]
+        else:
+            holders = [parent / "mod.rs", parent.with_suffix(".rs")]
+        declaration = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+" + re.escape(name) + r"\s*;")
+        found = False
+        for holder in holders:
+            path = src / holder
+            if not path.is_file():
+                continue
+            lines = path.read_text(encoding="utf-8").split("\n")
+            for number, line in enumerate(lines):
+                if not declaration.match(line):
+                    continue
+                found = True
+                attributes, j = [], number - 1
+                while j >= 0 and lines[j].strip().startswith(("#[", "//")):
+                    if lines[j].strip().startswith("#["):
+                        attributes.append(lines[j])
+                    j -= 1
+                if not any(cfg_requires_gate(a) for a in attributes):
+                    errors.append(
+                        f"{TEST_SUPPORT_STAYS_NAME}: {entry} is reachable without {STAYS_GATE} on "
+                        f"its mod declaration {KERNEL_SRC}/{holder.as_posix()}:{number + 1}"
+                    )
+        if not found:
+            errors.append(f"{TEST_SUPPORT_STAYS_NAME}: no mod declaration of {name} found for {entry}")
+    return errors, total
 
 
 def production_lines(rel: str, text: str):
@@ -632,8 +726,8 @@ def test_support_items(root: Path):
     struct field are not items (the module's items and the struct count). A gated
     `pub use` counts once per name it re-exports that a kernel file defines as a
     non-module item (it exposes that kernel item); a re-export of another package's item
-    or of a module whose items count is not an item. Files with a 9.5 destination are not
-    kernel files and are not read."""
+    or of a module whose items count is not an item. Files of the list "test support that
+    stays in the kernel" are not kernel files and are not read."""
     files = dict(kernel_files(root))
     groups = {group: [] for group in TEST_SUPPORT_GROUPS}
     whole = {}  # rel of a whole gated file -> the line that reaches it
@@ -645,7 +739,7 @@ def test_support_items(root: Path):
             if kind not in ("mod", "use", "field") and "impl " not in path and "trait " not in path:
                 defined.add(path.split("::")[-1])
     src = root / KERNEL_SRC
-    destinations = [pattern for pattern, _, _ in DESTINATIONS]
+    destinations = [pattern for pattern, _, _ in DESTINATIONS] + TEST_SUPPORT_STAYS
     for rel, lines in list(texts.items()):
         parent = Path(rel).parent
         base = parent if Path(rel).name in ("mod.rs", "lib.rs") else parent / Path(rel).stem
@@ -1113,6 +1207,8 @@ def main():
             errors.append(f"word `{word}`: {count} occurrences exceed the allowance {limit}")
     errors.extend(check_edges(root, allowance))
     errors.extend(destination_check(root))
+    stay_errors, stay_total = stay_check(root)
+    errors.extend(stay_errors)
     support_limit = allowance.get("test_support_items")
     if support_limit is None:
         errors.append("the allowance file has no `test_support_items`")
@@ -1201,6 +1297,7 @@ def main():
     )
     counts = ", ".join(f"{group} {len(support[group])}" for group in TEST_SUPPORT_GROUPS)
     print(f"test-support items (list {support_file.name}): {counts}; total {support_total} (allowance {support_limit})")
+    print(f"{TEST_SUPPORT_STAYS_NAME} (not in production_lines): {stay_total} lines in {len(TEST_SUPPORT_STAYS)} entries")
     return 0
 
 
