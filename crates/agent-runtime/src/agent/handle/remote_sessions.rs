@@ -99,8 +99,10 @@ impl LocalAgentHandle {
 
         // Listing also covers cold sessions that have no actor publication. A
         // hint is only used to address the normal access-checked connect path.
-        if let Some(node_id) = self.listed_session_owners.get(session_id) {
-            return Ok(Some(RemoteOpenOwner::Discovered { node_id }));
+        if let Some(listed) = self.listed_session_owners.get(session_id) {
+            return Ok(Some(RemoteOpenOwner::Discovered {
+                node_id: listed.node_id,
+            }));
         }
         let Some(mesh) = self.mesh() else {
             return Err(session_open_not_found(

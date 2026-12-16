@@ -1169,9 +1169,14 @@ impl AgentSessions {
                 .and_then(|lifecycles| lifecycles.get(&entry.session_id))
                 .cloned();
             if live && !bookmark_owners.contains_key(entry.session_id.as_str()) {
-                agent
-                    .listed_session_owners
-                    .insert(entry.session_id.clone(), node_id.clone());
+                agent.listed_session_owners.insert(
+                    entry.session_id.clone(),
+                    crate::agent::handle::ListedSessionOwner {
+                        node_id: node_id.clone(),
+                        cwd: entry.cwd.clone(),
+                        title: entry.title.clone(),
+                    },
+                );
             }
             let mut info = SessionInfo::new(
                 SessionId::from(entry.session_id),

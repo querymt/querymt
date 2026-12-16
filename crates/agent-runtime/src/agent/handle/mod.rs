@@ -118,6 +118,16 @@ impl RemoteNodeMetadataCache {
     }
 }
 
+/// The owner and the metadata an authorized live listing reported for a
+/// session. The metadata only fills a first bookmark's empty fields.
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone)]
+pub(crate) struct ListedSessionOwner {
+    pub(crate) node_id: String,
+    pub(crate) cwd: Option<String>,
+    pub(crate) title: Option<String>,
+}
+
 pub struct LocalAgentHandle {
     pub config: Arc<AgentConfig>,
     pub registry: Arc<Mutex<SessionRegistry>>,
@@ -167,7 +177,7 @@ pub struct LocalAgentHandle {
     /// Recent owners observed in authorized live session listings. These are
     /// routing hints, not bookmarks or proof that the peer still grants access.
     #[cfg(feature = "remote")]
-    pub(crate) listed_session_owners: moka::sync::Cache<String, String>,
+    pub(crate) listed_session_owners: moka::sync::Cache<String, ListedSessionOwner>,
 
     /// Per-session single-flight gates for the remote connection coordinator
     /// (`remote_connect`). Kept independent of the registry mutex so recovery

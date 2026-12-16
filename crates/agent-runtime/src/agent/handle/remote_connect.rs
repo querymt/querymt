@@ -1248,6 +1248,16 @@ impl LocalAgentHandle {
                 .await;
         }
 
+        // A first attach keeps what the owner's listing reported, so the
+        // bookmark still shows (and cwd-filters) the session while the owner
+        // is unreachable. Owner-confirmed metadata and an existing bookmark win.
+        let (listed_cwd, listed_title) = bookmark
+            .is_none()
+            .then(|| self.listed_session_owners.get(session_id))
+            .flatten()
+            .filter(|listed| listed.node_id == node_id)
+            .map_or((None, None), |listed| (listed.cwd, listed.title));
+
         // Stage 1: scoped DHT lookup.
         let lookup_span = tracing::info_span!(
             "remote.session.lookup",
@@ -1284,8 +1294,9 @@ impl LocalAgentHandle {
                 RemoteSessionBookmarkUpdate {
                     node_id: Some(node_id.clone()),
                     peer_label: Some(peer_label.clone()),
+                    cwd: listed_cwd.clone(),
+                    title: listed_title.clone(),
                     fork_origin: options.fork_origin.clone(),
-                    ..Default::default()
                 },
                 None,
             );
@@ -1397,8 +1408,8 @@ impl LocalAgentHandle {
             RemoteSessionBookmarkUpdate {
                 node_id: Some(node_id.clone()),
                 peer_label: Some(peer_label.clone()),
-                cwd: resumed.cwd,
-                title: resumed.title,
+                cwd: resumed.cwd.or(listed_cwd),
+                title: resumed.title.or(listed_title),
                 fork_origin: options.fork_origin.clone(),
             },
             Some(resumed.created_at),
@@ -3992,9 +4003,14 @@ mod tests {
             viewer.set_mesh(mesh.clone());
             // Same loopback peer as the owner in this fixture; the ACP list
             // feeds the hint in production (covered by the agent tests).
-            viewer
-                .listed_session_owners
-                .insert(session_id.clone(), node_id.clone());
+            viewer.listed_session_owners.insert(
+                session_id.clone(),
+                crate::agent::handle::ListedSessionOwner {
+                    node_id: node_id.clone(),
+                    cwd: Some("/listed/cwd".into()),
+                    title: Some("Listed title".into()),
+                },
+            );
             let store = storage.session_store();
             assert!(
                 store
@@ -4032,6 +4048,10 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(bookmark.node_id, node_id);
+            // The DHT attach confirms no metadata; the listed values fill it,
+            // so the bookmark fallback listing keeps cwd and title.
+            assert_eq!(bookmark.cwd.as_deref(), Some("/listed/cwd"));
+            assert_eq!(bookmark.title.as_deref(), Some("Listed title"));
             assert!(store.get_session(&session_id).await.unwrap().is_none());
             viewer
                 .detach_remote_session_attachment(&session_id, true)
@@ -4049,9 +4069,14 @@ mod tests {
         viewer.set_mesh(get_test_mesh().await.clone());
         let id = uuid::Uuid::now_v7().to_string();
         let node_id = random_node_id();
-        viewer
-            .listed_session_owners
-            .insert(id.clone(), node_id.clone());
+        viewer.listed_session_owners.insert(
+            id.clone(),
+            crate::agent::handle::ListedSessionOwner {
+                node_id: node_id.clone(),
+                cwd: None,
+                title: None,
+            },
+        );
         let request = LoadSessionRequest::new(id.clone(), temp.path().to_owned());
         let error = viewer.load_session(request.clone()).await.unwrap_err();
         assert_eq!(error.code, agent_client_protocol::ErrorCode::INTERNAL_ERROR);
@@ -4362,9 +4387,14 @@ mod tests {
             .await
             .unwrap();
         let session_id = &session.session().public_id;
-        handle
-            .listed_session_owners
-            .insert(session_id.clone(), advertised_owner.clone());
+        handle.listed_session_owners.insert(
+            session_id.clone(),
+            crate::agent::handle::ListedSessionOwner {
+                node_id: advertised_owner.clone(),
+                cwd: None,
+                title: None,
+            },
+        );
         let request = LoadSessionRequest::new(session_id.clone(), tmp.path().to_owned());
         let response = handle.load_session(request.clone()).await.unwrap();
         assert!(remote_attachment(&response).is_none());
