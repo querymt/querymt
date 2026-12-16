@@ -9,7 +9,7 @@
 #
 #   crates/querymt-gpui/scripts/hot-patch.sh --agent host:port --page sessions
 #
-# Needs the Dioxus CLI 0.7.10 (the version of gpui-pre's `subsecond`):
+# Needs the Dioxus CLI 0.7.10 (the version of gpui's `subsecond`):
 #   cargo binstall dioxus-cli@0.7.10
 #
 # QMT_DX overrides the CLI path. The default is $CARGO_HOME/bin/dx, never a bare

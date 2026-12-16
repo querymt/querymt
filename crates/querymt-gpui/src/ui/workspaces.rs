@@ -585,12 +585,9 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| crate::store::automations::schedule_ui_fixture());
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| crate::store::automations::schedule_ui_fixture()));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let dir = std::env::temp_dir()
             .to_string_lossy()

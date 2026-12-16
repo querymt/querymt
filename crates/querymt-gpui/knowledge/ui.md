@@ -557,8 +557,8 @@ Closed `mermaid` fences in transcript Markdown are drawn as diagrams (spec:
   `theme_only`, so author colours are ignored. It is applied at paint, so a theme switch
   recolours without re-laying out.
 - **Painter**: `src/ui/mermaid/paint.rs` and `svg.rs` are a port of `limu-gpui` 0.2.1 (MIT),
-  which does not build against the `gpui-pre` 0.3.15 that gpui-kit pins (no lyon path
-  options). Only `limu` is a dependency; all limu calls stay inside `src/ui/mermaid`. Revisit
+  which does not build against the GPUI that gpui-kit 0.12 pinned (a pre-release with no lyon path
+  options; not retried against the official `gpui` 0.3.0 that gpui-kit 1.0 uses). Only `limu` is a dependency; all limu calls stay inside `src/ui/mermaid`. Revisit
   when a limu-gpui release supports the pinned GPUI.
 - **Known limitation (wasm)**: rotated labels and halos are painted as SVG text shaped by
   usvg, which uses system fonts that the web build lacks, so they may be missing there

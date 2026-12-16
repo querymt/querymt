@@ -1087,8 +1087,8 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let command = command.to_owned();
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| {
+        let store = cx.update(|cx| {
+            cx.new(|_| {
                 let mut store = schedule_ui_fixture();
                 store.mesh_switch = MeshSwitch::new(true);
                 store.configs_mut()[0].endpoint = Endpoint::Process { command };
@@ -1097,11 +1097,10 @@ mod tests {
                     .connection
                     .capabilities = Some(json!({ "features": { "mesh": feature } }));
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| app.go(Page::Mesh, cx));

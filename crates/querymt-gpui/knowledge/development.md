@@ -64,7 +64,7 @@ credential store and hides the MCP items. Tests never touch the real store: they
 
 `web/build.sh` builds on stable Rust, then runs `wasm-bindgen` and, for release
 (`--profile release-gpui-web`), `wasm-opt`. The app runs single-threaded, so `Cargo.toml` lists
-gpui-kit's default features without `web-threads`; with it, `gpui-pre-web` would pull in
+gpui-kit's default features without `web-threads`; with it, GPUI's web platform would pull in
 `wasm_thread`, which needs a nightly feature gate (`RUSTC_BOOTSTRAP=1`). Keep
 `default-features = false` on both `gpui-kit` entries (dependency and dev-dependency), or the
 default turns the feature back on. The `wasm-bindgen` CLI in the root `flake.nix`
@@ -77,12 +77,12 @@ For trying out UI ideas without restarting: an edit to a render function under `
 shows up in the running window in about 2 to 3 seconds, and the open session, scroll
 position and connection stay. It is opt-in developer tooling for debug native builds. The
 `hot-patch` cargo feature switches on GPUI's `hot-reload` (an optional direct dependency
-on `gpui-pre`, which only carries the feature), and the Dioxus CLI (`dx serve --hot-patch`,
+on the official `gpui` crate, pinned `=0.3.0`, which only carries the feature), and the Dioxus CLI (`dx serve --hot-patch`,
 the `subsecond` runtime) builds each patch and sends it to the app. Default, CI, release and
 wasm builds do not include any of it.
 
-Install the Dioxus CLI, exactly version 0.7.10 (the version of `subsecond` that `gpui-pre`
-0.3.15 uses):
+Install the Dioxus CLI, exactly version 0.7.10 (the version of `subsecond` that `gpui`
+0.3.0 uses):
 
 ```bash
 cargo binstall dioxus-cli@0.7.10        # or: cargo install dioxus-cli@0.7.10 --locked
@@ -143,13 +143,47 @@ USER=hpqp crates/querymt-gpui/scripts/hot-patch.sh
 USER=hpqp target/dx/querymt-gpui/debug/macos/QuerymtGpui.app/Contents/MacOS/querymt-gpui --quick
 ```
 
-Keeping it working: `gpui-pre = "=0.3.15"` in `Cargo.toml` (and the macOS dev-dependency
-`gpui-pre-apple`) must equal the version gpui-kit builds, and the Dioxus CLI version in `scripts/hot-patch.sh` must equal that
-`gpui-pre`'s `subsecond`. When gpui-kit is bumped, run
+Keeping it working: `gpui = "=0.3.0"` in `Cargo.toml` (and the macOS dev-dependency
+`gpui_apple`, the `gpui_platform_apple` crate) must equal the version gpui-kit builds, and the Dioxus CLI version in
+`scripts/hot-patch.sh` must equal that `gpui`'s `subsecond`. When gpui-kit is bumped, run
 `cargo check -p querymt-gpui --features hot-patch`; a version conflict means both pins move.
 CI does not build with this feature. If gpui-kit gains its own `hot-reload` feature, use it
 instead of the direct dependency. Background: the archived OpenSpec change
 `openspec/changes/archive/2026-11-26-add-gpui-hot-patch/`.
+
+## Driving the app
+
+A person or a coding agent can drive the running desktop app: click, type, press keys and take
+screenshots, without moving the system pointer or (on macOS) bringing the window to the front.
+This is GPUI Kit's driver (the Kit guide "Driving an app" is in `.agents/skills/gpui-kit`). It
+is developer tooling and is never in a packaged build.
+
+It starts only when all three hold:
+
+- the `driver` cargo feature is enabled (`cargo d-gpui` does it: a debug build, arguments go to the app);
+- the build has debug assertions (a release build ignores the request, even with the feature);
+- `GPUI_KIT_DRIVER` is `stdin` or `socket:<path>`.
+
+It controls the windows opened through `gpui_kit::open_window`, which is the main window. The
+quick panel is opened with GPUI directly (it needs a transparent root), so it is not driven and
+does not appear in `windows`. With `--quick` there is no main window, so no driver starts.
+
+```bash
+# One command per line in, one JSON line out each.
+printf 'windows\nwait 1500\nclick id:Mesh\nwait 500\nscreenshot /tmp/mesh.png\n' | GPUI_KIT_DRIVER=stdin cargo d-gpui
+```
+
+Elements are found by id (`id:Mesh`), or by accessible label or role. Every sidebar entry has its
+label as its id (`click id:Mesh`), and the composer's send button the id `composer-send`. Other controls are found the same way
+once they have an id and `.test_support()` (inert unless the `test-support` feature is on, which
+the driver turns on). `GPUI_KIT_DRIVER_SIZE=1200x800` fixes the size of new windows;
+`GPUI_KIT_DRIVER_FOREGROUND=1` keeps macOS's normal activation. Screenshots need GPUI's offscreen
+renderer (Metal on macOS, WGPU on Linux; not available on Windows).
+
+The same tests run headless: `TestWindowExt::click("Mesh")` in a unit test finds the same entry
+(`go_to_a_page_by_its_sidebar_entry`, `send_a_prompt_by_id`). CI checks that the `driver,hot-patch`
+features compile (`test-gpui.yml`), and `packaged_app_builds_without_the_driver` fails if a
+release or web build line names the feature.
 
 ## Fonts
 

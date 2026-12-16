@@ -113,18 +113,17 @@ fn rig(
     let (_rpc, requests) = store.rpc_for_test("test-agent");
     // Before the view: its session is bound to the agent as set up here.
     setup(&mut store);
-    let (handle, app) = cx.update(|cx| {
-        let store = cx.new(|cx| {
+    let store = cx.update(|cx| {
+        cx.new(|cx| {
             let mut store = store;
             if let Some(view) = view {
                 store.install_main_for_test(view, cx);
             }
             store
-        });
-        gpui_kit::open_window(Default::default(), cx, |window, cx| {
-            cx.new(|cx| QmtApp::new(store, window, cx))
         })
-        .unwrap()
+    });
+    let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+        cx.new(|cx| QmtApp::new(store, window, cx))
     });
     cx.update_window(handle, |_, window, cx| {
         app.update(cx, |app, cx| app.go(page, cx));
@@ -2706,4 +2705,36 @@ fn invite_machine_is_hidden_with_mesh_off(cx: &mut TestAppContext) {
     );
     pick(cx, &on, PaletteTarget::InviteMachine);
     assert!(on.app.read_with(cx, |app, _| app.mesh.invite_form));
+}
+
+/// desktop-ui-driver / Go to a page by its sidebar entry: every sidebar
+/// entry is found by its label.
+#[gpui_kit::test]
+fn go_to_a_page_by_its_sidebar_entry(cx: &mut TestAppContext) {
+    let rig = rig(cx, Page::Start, None, |_| {});
+    cx.update_window(rig.handle, |_, window, cx| window.click("Mesh", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(rig.app.read_with(cx, |app, _| app.page == Page::Mesh));
+}
+
+/// desktop-ui-driver / Send a prompt by id: the send button is found by
+/// `composer-send`.
+#[gpui_kit::test]
+fn send_a_prompt_by_id(cx: &mut TestAppContext) {
+    let rig = rig(
+        cx,
+        Page::Session,
+        Some(session_with(two_commands())),
+        |_| {},
+    );
+    cx.update_window(rig.handle, |_, window, cx| {
+        let pane = rig.app.read(cx).pane.clone();
+        pane.update(cx, |pane, cx| pane.set_draft("hello driver", window, cx));
+        window.render_frame(cx);
+        window.click("composer-send", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(prompts(&sent(&rig)), ["hello driver"]);
 }

@@ -783,7 +783,9 @@ impl SessionPane {
                 .into_any_element()
         };
         div()
+            .id("composer-send")
             .debug_selector(|| "composer-send".into())
+            .test_support()
             .child(actions)
             .into_any_element()
     }

@@ -1014,18 +1014,16 @@ pub(super) fn open_pane_with_density_for_test(
     view: SessionView,
     density: Density,
 ) -> (AnyWindowHandle, Entity<SessionPane>) {
-    cx.update(|cx| {
+    let (store, session) = cx.update(|cx| {
         let store = cx.new(|_| store);
         let session = store.update(cx, |s, cx| s.adopt_for_test(view, cx));
-        let (handle, pane) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                SessionPane::with_density(store, SmoothScroll::default(), density, window, cx)
-            })
-        })
-        .unwrap();
-        pane.update(cx, |pane, cx| pane.show(session, cx));
-        (handle, pane)
-    })
+        (store, session)
+    });
+    let (handle, pane) = crate::ui::test_window::open(cx, None, |window, cx| {
+        cx.new(|cx| SessionPane::with_density(store, SmoothScroll::default(), density, window, cx))
+    });
+    pane.update(cx, |pane, cx| pane.show(session, cx));
+    (handle, pane)
 }
 
 #[cfg(test)]

@@ -340,16 +340,16 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
-        let (handle, app) = cx.update(|cx| {
+        let store = cx.update(|cx| {
             let store = cx.new(|_| schedule_ui_fixture());
             store.update(cx, |s, _| {
                 s.configure_updates_for_test(BuildChannel::Stable, kind);
                 s.updates.state = UpdateState::Available(offer());
             });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+            store
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -402,12 +402,9 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         // This test binary is a development build: no controls.
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| schedule_ui_fixture());
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| schedule_ui_fixture()));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

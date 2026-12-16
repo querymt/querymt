@@ -3,7 +3,7 @@
 //! header with a new-chat button, the session picker and "open in main
 //! window".
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -436,40 +436,80 @@ fn window_options(
 }
 
 /// Open the panel window centred on `display` (the main window's, else the
-/// primary one).
+/// primary one). The builder is `'static`: it owns clones of the store and the
+/// resume state, and hands the built entity out through an `Rc<RefCell<_>>`.
 pub(super) fn open_window(
     store: Entity<AgentsStore>,
     resume: Resume,
     display: Option<DisplayId>,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<QuickPanel>)> {
-    let mut last = None;
+) -> Task<Result<(AnyWindowHandle, Entity<QuickPanel>)>> {
     let height = initial_height(resume.session.is_some(), kit::rem_scale(cx));
-    for kind in window_kinds(cx.compositor_name()) {
-        let movable = movable(&kind);
-        let positions = store.read(cx).prefs().quick.positions.clone();
-        let options = window_options(kind, display, height, &positions, cx);
-        let (store, resume) = (store.clone(), resume.clone());
-        let mut built = None;
-        // Not `gpui_kit::open_window`: its `Root` is painted with the app
-        // theme's opaque background (gpui-component's root plugin), which
-        // would cover the material and every layer under GPUI's view. The
-        // root's own style is applied after the plugin's, so it can clear it.
-        match cx.open_window(options, |window, cx| {
-            let panel = cx.new(|cx| QuickPanel::new(store, resume, movable, window, cx));
-            built = Some(panel.clone());
-            cx.new(|cx| gpui_kit::base::Root::new(panel, window, cx).bg(transparent_black()))
-        }) {
-            Ok(handle) => {
-                return Ok((
-                    handle.into(),
-                    built.expect("open_window ran its build closure"),
-                ));
+    let kinds = window_kinds(cx.compositor_name());
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        first_to_open(kinds, |kind| {
+            let (opening, built) =
+                cx.update(|cx| open_kind(&store, &resume, kind, display, height, cx));
+            async move {
+                let handle = opening.await?;
+                let panel = built
+                    .borrow()
+                    .clone()
+                    .expect("open_window ran its build closure");
+                Ok((handle.into(), panel))
             }
+        })
+        .await
+    })
+}
+
+/// Try each window kind in order; return the first `Ok`, or the last error
+/// (design D5). A compositor may refuse a kind (no overlay surface), so the
+/// panel falls back to the next.
+pub(super) async fn first_to_open<T, F, Fut>(kinds: Vec<WindowKind>, mut open: F) -> Result<T>
+where
+    F: FnMut(WindowKind) -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let mut last = None;
+    for kind in kinds {
+        match open(kind).await {
+            Ok(value) => return Ok(value),
             Err(error) => last = Some(error),
         }
     }
     Err(last.expect("at least one window kind"))
+}
+
+type PanelBuilt = Rc<RefCell<Option<Entity<QuickPanel>>>>;
+
+/// Start opening one window of `kind`; the second value receives the panel
+/// entity once the (deferred) build closure has run.
+fn open_kind(
+    store: &Entity<AgentsStore>,
+    resume: &Resume,
+    kind: WindowKind,
+    display: Option<DisplayId>,
+    height: f32,
+    cx: &mut App,
+) -> (Task<Result<WindowHandle<gpui_kit::base::Root>>>, PanelBuilt) {
+    let movable = movable(&kind);
+    let positions = store.read(cx).prefs().quick.positions.clone();
+    let options = window_options(kind, display, height, &positions, cx);
+    let (store, resume) = (store.clone(), resume.clone());
+    let built: PanelBuilt = Rc::new(RefCell::new(None));
+    // Not `gpui_kit::open_window`: its `Root` is painted with the app
+    // theme's opaque background (gpui-component's root plugin), which
+    // would cover the material and every layer under GPUI's view. The
+    // root's own style is applied after the plugin's, so it can clear it.
+    let built_open = Rc::clone(&built);
+    let opening = cx.open_window(options, move |window, cx| {
+        let panel =
+            cx.new(|cx| QuickPanel::new(store.clone(), resume.clone(), movable, window, cx));
+        *built_open.borrow_mut() = Some(panel.clone());
+        cx.new(|cx| gpui_kit::base::Root::new(panel, window, cx).bg(transparent_black()))
+    });
+    (opening, built)
 }
 
 impl QuickPanel {
@@ -737,16 +777,35 @@ impl QuickPanel {
             return;
         }
         self.flush_position(cx);
-        let (session, draft) = {
-            let pane = self.pane.read(cx);
-            (pane.session().cloned(), pane.draft(cx))
-        };
+        let Resume {
+            session,
+            draft,
+            picks,
+        } = self.kept(cx);
         cx.emit(QuickPanelEvent::Closed {
             session,
             draft,
-            picks: self.picks.clone(),
+            picks,
         });
         window.remove_window();
+    }
+
+    /// What the host keeps of this panel once it is closed: the session,
+    /// the draft and the picks it shows now. After [`Self::close_handed_off`]
+    /// the session and the draft are empty. The host reads it when the panel
+    /// closed before the host was listening for [`QuickPanelEvent::Closed`].
+    pub(crate) fn kept(&self, cx: &App) -> Resume {
+        let pane = self.pane.read(cx);
+        Resume {
+            session: pane.session().cloned(),
+            draft: pane.draft(cx),
+            picks: self.picks.clone(),
+        }
+    }
+
+    /// The panel has closed its window (dismissed or handed off).
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
     }
 
     /// Close the window after its session moved to the main window: nothing
