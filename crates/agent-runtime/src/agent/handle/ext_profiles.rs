@@ -142,10 +142,16 @@ impl LocalAgentHandle {
 
         let parsed: DelegateModelsRequest = serde_json::from_str(req.params.get())
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;
+        let session_id = parsed.session_id.trim();
+        if session_id.is_empty() {
+            return Err(Error::invalid_params().data("session_id must be nonempty"));
+        }
         #[cfg(feature = "remote")]
-        if let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await? {
+        if let Some(node_id) = self.delegate_session_owner(session_id).await? {
             return ext_json_response(&self.remote_delegate_models(&node_id, parsed).await?);
         }
+        #[cfg(not(feature = "remote"))]
+        self.ensure_local_session_for_open(session_id).await?;
         ext_json_response(&Self::owner_delegate_models(self.profiles().as_ref(), parsed).await?)
     }
 
@@ -311,10 +317,16 @@ impl LocalAgentHandle {
                     "message": format!("invalid setDelegateModel params: {e}"),
                 }))
             })?;
+        let session_id = parsed.session_id.trim();
+        if session_id.is_empty() {
+            return Err(Error::invalid_params().data("session_id must be nonempty"));
+        }
         #[cfg(feature = "remote")]
-        if let Some(node_id) = self.delegate_session_owner(&parsed.session_id).await? {
+        if let Some(node_id) = self.delegate_session_owner(session_id).await? {
             return ext_json_response(&self.remote_set_delegate_model(&node_id, parsed).await?);
         }
+        #[cfg(not(feature = "remote"))]
+        self.ensure_local_session_for_open(session_id).await?;
         ext_json_response(
             &Self::owner_set_delegate_model(self.profiles().as_ref(), self.mesh_node_id(), parsed)
                 .await?,

@@ -313,6 +313,33 @@ async fn remote_delegate_child_reuses_session_listing_attach_and_bookmarked_load
             assert_eq!(meta["forkOrigin"], "delegation");
         }
     }
+    let store = viewer.storage.session_store();
+    assert!(
+        store
+            .get_remote_session_bookmark(&child_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let loaded = viewer
+        .handle
+        .load_session(LoadSessionRequest::new(
+            child_id.clone(),
+            std::path::PathBuf::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(loaded.meta.as_ref().unwrap()["nodeId"], node_id);
+    assert_eq!(
+        store
+            .get_remote_session_bookmark(&child_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .node_id,
+        node_id
+    );
+
     let attached = ext_method_json(
         &viewer.handle,
         "querymt/remote/attachSession",
@@ -374,15 +401,35 @@ async fn remote_delegate_controls_reach_owner_and_preserve_revision_errors() {
     let (owner, _dir) = owner_profiles_fixture("cdr").await;
     owner.handle.set_mesh(mesh.clone());
     let (node_id, _) = register_remote_node(mesh, &owner, "delegate-probe").await;
-    let created = ext_method_json(
-        &viewer.handle,
-        "querymt/remote/createSession",
-        serde_json::json!({
-            "node_id": node_id, "attach": true,
-        }),
-    )
-    .await;
-    let session_id = created["session_id"].as_str().unwrap();
+    let created = owner
+        .handle
+        .new_session(NewSessionRequest::new(std::path::PathBuf::new()))
+        .await
+        .unwrap();
+    let session_id: &str = created.session_id.0.as_ref();
+    owner.handle.stop_session(session_id).await.unwrap();
+    let listed = viewer
+        .handle
+        .list_sessions(
+            serde_json::from_value(serde_json::json!({"_meta": {"remoteNodeIds": [node_id]}}))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        listed
+            .sessions
+            .iter()
+            .any(|entry| entry.session_id == created.session_id)
+    );
+    let viewer_store = viewer.storage.session_store();
+    assert!(
+        viewer_store
+            .get_remote_session_bookmark(session_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let params = serde_json::json!({"session_id": session_id});
     let direct = ext_method_json(
         &owner.handle,
@@ -408,14 +455,50 @@ async fn remote_delegate_controls_reach_owner_and_preserve_revision_errors() {
     );
     let proxied: serde_json::Value = serde_json::from_str(result.unwrap().0.get()).unwrap();
     assert_eq!(proxied, direct);
+    assert_eq!(
+        viewer_store
+            .get_remote_session_bookmark(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .node_id,
+        node_id
+    );
+    let writer = RealStorageHandleFixture::new().await;
+    writer.handle.set_mesh(mesh.clone());
+    writer
+        .handle
+        .list_sessions(
+            serde_json::from_value(serde_json::json!({"_meta": {"remoteNodeIds": [node_id]}}))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let writer_store = writer.storage.session_store();
+    assert!(
+        writer_store
+            .get_remote_session_bookmark(session_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let mut events = viewer.handle.subscribe_events();
     let request = serde_json::json!({"session_id": session_id, "agent_id": "coder", "model_id": "mock/mock-model", "node_id": node_id, "reasoning_effort": "high", "expected_revision": direct["revision"]});
     let set = ext_method_json(
-        &viewer.handle,
+        &writer.handle,
         "querymt/session/setDelegateModel",
         request.clone(),
     )
     .await;
+    assert_eq!(
+        writer_store
+            .get_remote_session_bookmark(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .node_id,
+        node_id
+    );
     assert_eq!(set["model"]["node_id"], node_id);
     assert_eq!(set["reasoning_effort"], "high");
     let notified = tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -482,18 +565,40 @@ async fn remote_delegate_controls_reach_owner_and_preserve_revision_errors() {
             .is_none(),
         "A cannot persist shadow routing"
     );
-    viewer.handle.clear_mesh();
-    assert!(
-        viewer
-            .handle
-            .ext_method(crate::acp::protocol::ExtRequest::new(
-                "querymt/session/delegateModels",
-                raw_params(&params.to_string())
-            ))
-            .await
-            .is_err(),
-        "offline owner cannot fall back to A"
+    let mut stale = viewer_store
+        .get_remote_session_bookmark(session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    stale.session_id = uuid::Uuid::now_v7().to_string();
+    viewer_store
+        .save_remote_session_bookmark(&stale)
+        .await
+        .unwrap();
+    let missing = viewer
+        .handle
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            "querymt/session/delegateModels",
+            raw_params(&serde_json::json!({"session_id": stale.session_id}).to_string()),
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        missing.code,
+        agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND
     );
+    assert_eq!(missing.data.unwrap()["sessionId"], stale.session_id);
+
+    viewer.handle.clear_mesh();
+    let offline = viewer
+        .handle
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            "querymt/session/delegateModels",
+            raw_params(&params.to_string()),
+        ))
+        .await
+        .expect_err("offline owner cannot fall back to A");
+    assert_eq!(offline.data.unwrap()["sessionId"], session_id);
 }
 
 #[cfg(feature = "remote")]

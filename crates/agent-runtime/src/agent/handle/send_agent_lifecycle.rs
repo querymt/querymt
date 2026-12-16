@@ -172,10 +172,8 @@ impl LocalAgentHandle {
     ) -> Result<ResumeSessionResponse, Error> {
         let session_id = req.session_id.to_string();
 
-        // Resolve durable ownership before touching a local actor registry, just
-        // as load does. A second runtime would own a competing event counter.
         #[cfg(feature = "remote")]
-        if let Some(bookmark) = self.remote_owner_bookmark(&session_id).await? {
+        if let Some(owner) = self.remote_owner_for_open(&session_id).await? {
             // Client servers are not applied to a session another node owns:
             // the resume goes on as without them and each requested server is
             // reported as unsupported (design D4).
@@ -190,7 +188,7 @@ impl LocalAgentHandle {
                 })
                 .collect();
             let mut response = self
-                .resume_bookmarked_remote_session(&session_id, bookmark)
+                .resume_remote_loaded_session(&session_id, owner.node_id())
                 .await?;
             if let Some(meta) = super::core::with_skipped_list(response.meta.take(), &skipped) {
                 response = response.meta(meta);
@@ -198,6 +196,8 @@ impl LocalAgentHandle {
             return Ok(response);
         }
 
+        #[cfg(not(feature = "remote"))]
+        self.ensure_local_session_for_open(&session_id).await?;
         self.adopt_unbound_session_binding(&session_id).await?;
         let (session_ref, skipped) =
             if let Some((owner, binding)) = self.bound_session_handle(&session_id).await? {
@@ -523,21 +523,23 @@ impl LocalAgentHandle {
     /// configuration come from one owner control read, which is also the
     /// first call through a reused attachment (a dead one is replaced once).
     #[cfg(feature = "remote")]
-    fn resume_bookmarked_remote_session<'a>(
+    fn resume_remote_loaded_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: crate::session::store::RemoteSessionBookmark,
+        node_id: &'a str,
     ) -> futures_util::future::BoxFuture<'a, Result<ResumeSessionResponse, Error>> {
         use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
         Box::pin(async move {
             let connected = self
                 .ensure_remote_session_connected(
                     session_id,
-                    Some(&bookmark.node_id),
+                    Some(node_id),
                     super::remote_connect::RemoteConnectReason::Open,
                 )
                 .await
-                .map_err(|error| error.to_acp_error())?;
+                .map_err(|error| {
+                    super::utils::with_error_session_id(error.to_acp_error(), session_id)
+                })?;
             let (state, _) = self
                 .with_remote_attachment(
                     session_id,

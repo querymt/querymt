@@ -1847,6 +1847,39 @@ mod remote_impl {
         }
     }
 
+    impl RemoteNodeManagerState {
+        async fn ensure_delegate_session_owned(
+            &self,
+            session_id: &str,
+        ) -> Result<(), agent_client_protocol::Error> {
+            let session_id = session_id.trim();
+            // Let the delegate request handler report malformed params.
+            if session_id.is_empty() {
+                return Ok(());
+            }
+            let store = self.config.provider.history_store();
+            if store
+                .get_session(session_id)
+                .await
+                .map_err(agent_client_protocol::Error::into_internal_error)?
+                .is_some()
+            {
+                return Ok(());
+            }
+            let profiles = self.profiles.load_full();
+            if let Some(profiles) = profiles.as_ref().as_ref()
+                && profiles.session_binding(session_id).await.is_some()
+            {
+                return Ok(());
+            }
+            Err(agent_client_protocol::Error::new(
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+                "Session not found on its mesh owner",
+            )
+            .data(serde_json::json!({"sessionId": session_id})))
+        }
+    }
+
     impl Message<GetRemoteDelegateModels> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
             Result<
@@ -1859,8 +1892,12 @@ mod remote_impl {
             msg: GetRemoteDelegateModels,
             ctx: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            let profiles = self.shared_state.profiles.load_full();
+            let state = self.shared_state.clone();
             ctx.spawn(async move {
+                state
+                    .ensure_delegate_session_owned(&msg.0.session_id)
+                    .await?;
+                let profiles = state.profiles.load_full();
                 crate::LocalAgentHandle::owner_delegate_models(profiles.as_ref().as_ref(), msg.0)
                     .await
             })
@@ -1879,13 +1916,13 @@ mod remote_impl {
             msg: SetRemoteDelegateModel,
             ctx: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            let profiles = self.shared_state.profiles.load_full();
-            let node_id = self
-                .shared_state
-                .mesh
-                .as_ref()
-                .map(|mesh| mesh.peer_id().to_string());
+            let state = self.shared_state.clone();
             ctx.spawn(async move {
+                state
+                    .ensure_delegate_session_owned(&msg.0.session_id)
+                    .await?;
+                let profiles = state.profiles.load_full();
+                let node_id = state.mesh.as_ref().map(|mesh| mesh.peer_id().to_string());
                 crate::LocalAgentHandle::owner_set_delegate_model(
                     profiles.as_ref().as_ref(),
                     node_id,

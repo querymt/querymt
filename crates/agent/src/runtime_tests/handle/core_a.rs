@@ -1649,7 +1649,12 @@ async fn test_profile_handle_does_not_bind_unknown_session_ids() {
         ))
         .await
         .expect_err("unknown session must fail");
-    assert!(err.to_string().contains("profile binding"));
+    assert_eq!(
+        err.code,
+        agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND
+    );
+    assert!(err.message.contains("Session not found locally"));
+    assert_eq!(err.data.unwrap()["sessionId"], "does-not-exist");
     assert!(
         f.handle
             .profiles()
