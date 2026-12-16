@@ -4,7 +4,7 @@
 //! the ACP live translator. The rig is `test_utils::mcp_resume_rig`.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
-use crate::test_utils::mcp_resume_rig::*;
+use querymt_agent_runtime::test_utils::mcp_resume_rig::*;
 use querymt_agent_core::events::AgentEventKind;
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ fn tools_changed_for(
     events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
     session: &str,
 ) -> Vec<serde_json::Value> {
-    let mut translator = crate::acp::shared::AcpLiveEventTranslator::new();
+    let mut translator = crate::shared::AcpLiveEventTranslator::new();
     let mut notifications = Vec::new();
     while let Ok(event) = events.try_recv() {
         if event.session_id() == session && matches!(event.kind(), AgentEventKind::ToolsChanged) {
@@ -108,7 +108,7 @@ mod tools_changed {
             panic!("a local session");
         };
         actor
-            .ask(crate::agent::messages::SetDeniedTools {
+            .ask(querymt_agent_runtime::agent::messages::SetDeniedTools {
                 tools: vec!["shell".parse().unwrap()],
             })
             .await

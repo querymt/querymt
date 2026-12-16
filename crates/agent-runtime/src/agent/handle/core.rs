@@ -379,7 +379,7 @@ impl AgentRuntime {
         }
     }
 
-    pub(crate) async fn session_config_options(
+    pub async fn session_config_options(
         &self,
         session_id: Option<&str>,
         mode: AgentMode,
@@ -1168,7 +1168,7 @@ impl AgentRuntime {
         Ok(response)
     }
 
-    pub(crate) async fn persisted_session_title(
+    pub async fn persisted_session_title(
         &self,
         session_id: &str,
     ) -> Result<Option<querymt_agent_core::session::store::SessionTitle>, Error> {

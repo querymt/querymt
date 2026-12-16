@@ -204,7 +204,7 @@ struct RemoteDelegation {
     peer: NodeManagerFixture,
     parent: String,
     child: String,
-    owners: querymt_agent_runtime::acp::shared::SessionOwnerMap,
+    owners: querymt_agent_acp::shared::SessionOwnerMap,
     events:
         tokio::sync::broadcast::Receiver<std::sync::Arc<querymt_agent_core::events::EventEnvelope>>,
     _dir: tempfile::TempDir,
@@ -246,7 +246,7 @@ impl RemoteDelegation {
             .expect("the peer is reachable");
 
         // The client owns the parent session; the fork propagates ownership.
-        let owners = querymt_agent_runtime::acp::shared::SessionOwnerMap::default();
+        let owners = querymt_agent_acp::shared::SessionOwnerMap::default();
         owners
             .lock()
             .await
@@ -298,7 +298,7 @@ impl RemoteDelegation {
             // Every event goes through the ownership check: the parent's
             // `SessionForked` is what extends ownership to the child.
             let owned =
-                querymt_agent_runtime::acp::shared::is_event_owned(&self.owners, "conn-1", &event)
+                querymt_agent_acp::shared::is_event_owned(&self.owners, "conn-1", &event)
                     .await;
             if owned && event.session_id() == self.child && wanted(event.kind()) {
                 return std::sync::Arc::unwrap_or_clone(event);
@@ -487,7 +487,7 @@ async fn remote_member_activity_reaches_the_parents_client() {
 
     // A connection that does not own the parent gets nothing.
     assert!(
-        !querymt_agent_runtime::acp::shared::is_event_owned(
+        !querymt_agent_acp::shared::is_event_owned(
             &delegation.owners,
             "conn-2",
             &envelope

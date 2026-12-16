@@ -1,0 +1,54 @@
+[package]
+name = "querymt-agent-acp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ACP package of the querymt agent: the ACP translator and server, stdio transport, event delivery, plans announcement and the elicitation-recovery extension"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_acp"
+path = "src/lib.rs"
+
+[dependencies]
+querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-services = { path = "../agent-services" }
+querymt-agent-protocol-types = { path = "../agent-protocol-types" }
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+agent-client-protocol.workspace = true
+typeshare.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+futures-util = "0.3"
+hex = "0.4"
+log.workspace = true
+rand = "0.10"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+time.workspace = true
+tokio = { version = "1.0", features = ["full"] }
+tokio-util = { version = "0.7", features = ["compat", "rt"] }
+tracing = { version = "0.1", features = ["attributes", "release_max_level_debug"] }
+opentelemetry = "0.33"
+opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
+tracing-opentelemetry = "0.34"
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+querymt-agent-session-core = { path = "../agent-session-core", features = ["test-support"] }
+querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
+# The second doc example of `shutdown.rs` serves a router with `axum::serve`;
+# no production code of the package uses axum.
+axum = { version = "0.8", features = ["macros", "ws"] }
+kameo = "0.22"
+opentelemetry_sdk = { version = "0.33", features = ["trace", "metrics", "testing"] }
+rusqlite = { workspace = true, features = ["uuid", "time"] }
+tempfile = "3.0"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

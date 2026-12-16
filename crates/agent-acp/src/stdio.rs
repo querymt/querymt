@@ -21,22 +21,22 @@
 //!                                        └───────────────────────────┘
 //! ```
 
-use crate::acp::client_bridge::{
+use querymt_agent_runtime::acp::client_bridge::{
     ClientBridgeMessage, ClientBridgeSender, NotificationForwardingState,
 };
-use crate::acp::protocol::{
+use querymt_agent_runtime::acp::protocol::{
     AgentRequest, AuthenticateRequest, CancelNotification, ClientNotification, ClientRequest,
     CloseSessionRequest, DeleteSessionRequest, ExtRequest, ForkSessionRequest, InitializeRequest,
     ListSessionsRequest, LoadSessionRequest, LoadSessionResponse, NewSessionRequest, PromptRequest,
     ResumeSessionRequest, SessionId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, SetSessionModelRequest,
 };
-use crate::acp::shared::{
+use crate::shared::{
     AcpLiveEventTranslator, QMT_NOTIFICATION_DELEGATION_UPDATE, QMT_NOTIFICATION_INPUT_STATE,
     convert_elicitation_response, create_elicitation_request, input_state_from_event,
 };
-use crate::acp::shutdown;
-use crate::send_agent::SendAgent;
+use crate::shutdown;
+use querymt_agent_runtime::send_agent::SendAgent;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{self as acp, ByteStreams};
 use querymt_agent_services::event_fanout::EventFanout;
@@ -55,14 +55,14 @@ pub struct AcpSessionLoadOutcome {
     pub event_count: usize,
     /// The last event the answer (snapshot or replay) contains.
     #[doc(hidden)]
-    pub cut: Option<crate::acp::delivery::LoadCut>,
+    pub cut: Option<crate::delivery::LoadCut>,
     /// The response's snapshot, read once for the cut and the translator seed.
-    pub(crate) snapshot: Option<crate::acp::snapshot_view::LoadSnapshotView>,
+    pub(crate) snapshot: Option<crate::snapshot_view::LoadSnapshotView>,
 }
 
 fn stored_user_prompt_blocks(
-    records: Vec<crate::session::load_snapshot::UserPromptRecord>,
-) -> HashMap<String, Vec<crate::acp::protocol::ContentBlock>> {
+    records: Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>,
+) -> HashMap<String, Vec<querymt_agent_runtime::acp::protocol::ContentBlock>> {
     records
         .into_iter()
         .map(|record| (record.message_id, record.blocks))
@@ -80,7 +80,7 @@ fn session_load_span(req: &LoadSessionRequest) -> tracing::Span {
         session.load.replay_notification_count = tracing::field::Empty,
     );
     if let Some(meta) = req.meta.as_ref()
-        && let Some(parent) = crate::acp::trace_context::extract_acp_trace_context_from_meta(meta)
+        && let Some(parent) = querymt_agent_runtime::acp::trace_context::extract_acp_trace_context_from_meta(meta)
     {
         let _ = span.set_parent(parent);
     }
@@ -91,12 +91,12 @@ fn session_load_span(req: &LoadSessionRequest) -> tracing::Span {
 /// Journal events and stored prompt blocks of a local session that has no
 /// loaded actor. `None` when the session is not stored on this node.
 async fn actorless_replay_sources(
-    agent: &crate::agent::AgentRuntime,
+    agent: &querymt_agent_runtime::agent::AgentRuntime,
     session_id: &str,
 ) -> Result<
     Option<(
         Vec<querymt_agent_core::events::AgentEvent>,
-        HashMap<String, Vec<crate::acp::protocol::ContentBlock>>,
+        HashMap<String, Vec<querymt_agent_runtime::acp::protocol::ContentBlock>>,
     )>,
     acp::Error,
 > {
@@ -144,9 +144,9 @@ async fn actorless_replay_sources(
 
 #[doc(hidden)]
 pub async fn replay_loaded_session(
-    agent: &crate::agent::AgentRuntime,
+    agent: &querymt_agent_runtime::agent::AgentRuntime,
     session_id: &str,
-    capabilities: &crate::acp::shared::AcpSessionUpdateCapabilities,
+    capabilities: &crate::shared::AcpSessionUpdateCapabilities,
 ) -> Result<(Vec<SessionNotification>, usize), acp::Error> {
     replay_loaded_session_with_cut(agent, session_id, capabilities)
         .await
@@ -156,14 +156,14 @@ pub async fn replay_loaded_session(
 /// [`replay_loaded_session`] that also reports the last event it replays.
 #[doc(hidden)]
 pub async fn replay_loaded_session_with_cut(
-    agent: &crate::agent::AgentRuntime,
+    agent: &querymt_agent_runtime::agent::AgentRuntime,
     session_id: &str,
-    capabilities: &crate::acp::shared::AcpSessionUpdateCapabilities,
+    capabilities: &crate::shared::AcpSessionUpdateCapabilities,
 ) -> Result<
     (
         Vec<SessionNotification>,
         usize,
-        crate::acp::delivery::LoadCut,
+        crate::delivery::LoadCut,
     ),
     acp::Error,
 > {
@@ -172,7 +172,7 @@ pub async fn replay_loaded_session_with_cut(
     let session_ref_missing = session_ref.is_none();
     let (events, prompt_blocks) = match session_ref {
         Some(session_ref) => {
-            match crate::acp::shared::session_events(agent, session_id, &session_ref)
+            match crate::shared::session_events(agent, session_id, &session_ref)
                 .instrument(info_span!("session.event_stream.load", session.id = %session_id))
                 .await
             {
@@ -226,7 +226,7 @@ pub async fn replay_loaded_session_with_cut(
     };
     let actorless = session_ref_missing;
     let event_count = events.len();
-    let cut = crate::acp::delivery::LoadCut::from_events(&events);
+    let cut = crate::delivery::LoadCut::from_events(&events);
     let title = if events.iter().any(|event| {
         matches!(
             event.kind,
@@ -240,7 +240,7 @@ pub async fn replay_loaded_session_with_cut(
         None
     };
     let mut notifications = async {
-        crate::acp::shared::replay_agent_events_with_title(
+        crate::shared::replay_agent_events_with_title(
             session_id,
             events,
             &prompt_blocks,
@@ -257,7 +257,7 @@ pub async fn replay_loaded_session_with_cut(
     // Historical events do not carry profile selectors. Replay the owner's full
     // current configuration, not a partial historical replacement.
     let options = agent
-        .session_config_options(Some(session_id), crate::agent::core::AgentMode::Build, None)
+        .session_config_options(Some(session_id), querymt_agent_runtime::agent::core::AgentMode::Build, None)
         .await?;
     notifications.retain(|notification| {
         !matches!(notification.update, SessionUpdate::ConfigOptionUpdate(_))
@@ -270,7 +270,7 @@ pub async fn replay_loaded_session_with_cut(
         config_index,
         SessionNotification::new(
             SessionId::from(session_id.to_string()),
-            SessionUpdate::ConfigOptionUpdate(crate::acp::protocol::ConfigOptionUpdate::new(
+            SessionUpdate::ConfigOptionUpdate(querymt_agent_runtime::acp::protocol::ConfigOptionUpdate::new(
                 options,
             )),
         ),
@@ -279,10 +279,10 @@ pub async fn replay_loaded_session_with_cut(
 }
 
 async fn prepare_session_load(
-    agent: &Arc<crate::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     req: LoadSessionRequest,
-    capabilities: &crate::acp::shared::AcpSessionUpdateCapabilities,
-    preferences: &crate::acp::shared::AcpSessionLoadPreferences,
+    capabilities: &crate::shared::AcpSessionUpdateCapabilities,
+    preferences: &crate::shared::AcpSessionLoadPreferences,
 ) -> Result<AcpSessionLoadOutcome, acp::Error> {
     let session_id = req.session_id.to_string();
     let mut response = agent
@@ -291,8 +291,8 @@ async fn prepare_session_load(
         .await?;
     // The snapshot carries the session's cursors only for a client that
     // advertised them.
-    crate::acp::shared::scope_load_cursor_updates(response.meta.as_mut(), *capabilities);
-    let snapshot = crate::acp::snapshot_view::LoadSnapshotView::from_meta(response.meta.as_ref());
+    crate::shared::scope_load_cursor_updates(response.meta.as_mut(), *capabilities);
+    let snapshot = crate::snapshot_view::LoadSnapshotView::from_meta(response.meta.as_ref());
     // Snapshot-capable clients hydrate history from the load-response snapshot.
     // Skipping replay here also avoids the redundant event-stream and message
     // reads that only exist to produce historical notifications.
@@ -323,22 +323,22 @@ async fn prepare_session_load(
 
 /// Execute the same load and replay preparation used by the native ACP stdio route.
 pub async fn load_session_with_replay(
-    agent: &Arc<crate::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     req: LoadSessionRequest,
 ) -> Result<AcpSessionLoadOutcome, acp::Error> {
     let span = session_load_span(&req);
     prepare_session_load(
         agent,
         req,
-        &crate::acp::shared::AcpSessionUpdateCapabilities::default(),
-        &crate::acp::shared::AcpSessionLoadPreferences::default(),
+        &crate::shared::AcpSessionUpdateCapabilities::default(),
+        &crate::shared::AcpSessionLoadPreferences::default(),
     )
     .instrument(span)
     .await
 }
 
 async fn advertise_available_commands(
-    agent: &Arc<crate::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     bridge_sender: &ClientBridgeSender,
     session_id: &str,
 ) {
@@ -351,17 +351,17 @@ async fn advertise_available_commands(
 }
 
 async fn load_session_and_enqueue_replay(
-    agent: &Arc<crate::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     bridge_sender: &ClientBridgeSender,
     req: LoadSessionRequest,
-    translator: &std::sync::Arc<std::sync::Mutex<crate::acp::shared::AcpLiveEventTranslator>>,
-    session_load: &std::sync::Arc<std::sync::Mutex<crate::acp::shared::AcpSessionLoadPreferences>>,
-    delivery: &Arc<crate::acp::delivery::ConnectionDelivery>,
+    translator: &std::sync::Arc<std::sync::Mutex<crate::shared::AcpLiveEventTranslator>>,
+    session_load: &std::sync::Arc<std::sync::Mutex<crate::shared::AcpSessionLoadPreferences>>,
+    delivery: &Arc<crate::delivery::ConnectionDelivery>,
 ) -> Result<
     (
         LoadSessionResponse,
-        crate::acp::delivery::LoadHold,
-        Option<crate::acp::delivery::LoadCut>,
+        crate::delivery::LoadHold,
+        Option<crate::delivery::LoadCut>,
     ),
     acp::Error,
 > {
@@ -384,7 +384,7 @@ async fn load_session_and_enqueue_replay(
         // and the answer. The caller releases the hold after responding.
         let hold = delivery.begin_load(&session_id);
         let outcome = prepare_session_load(agent, req, &capabilities, &preferences).await?;
-        let recovered = crate::acp::shared::seed_translator_from_load(
+        let recovered = crate::shared::seed_translator_from_load(
             Some(agent.as_ref()),
             &session_id,
             &outcome.response,
@@ -401,7 +401,7 @@ async fn load_session_and_enqueue_replay(
             for notification in outcome.notifications {
                 bridge_sender.notify(notification).await?;
             }
-            crate::acp::shared::send_recovered_delegations(bridge_sender, recovered).await?;
+            crate::shared::send_recovered_delegations(bridge_sender, recovered).await?;
             bridge_sender
                 .flush()
                 .instrument(info_span!("acp.replay.flush"))
@@ -440,11 +440,11 @@ pub async fn call_ext_method<A: SendAgent + ?Sized>(
     agent: &A,
     req: ExtRequest,
 ) -> Result<serde_json::Value, acp::Error> {
-    use crate::control::elicitation_recovery::{
+    use crate::elicitation_recovery::{
         ELICITATION_RECOVERY_ATTACH_METHOD, ELICITATION_RECOVERY_LIST_PENDING_METHOD,
         ElicitationRecoveryDenialReason, elicitation_recovery_denied,
     };
-    let req = crate::acp::shared::normalize_querymt_ext_request(req);
+    let req = crate::shared::normalize_querymt_ext_request(req);
     if matches!(
         req.method.as_ref(),
         ELICITATION_RECOVERY_LIST_PENDING_METHOD | ELICITATION_RECOVERY_ATTACH_METHOD
@@ -638,14 +638,14 @@ async fn run_bridge_task(
 /// error, a client-side `cancelled` outcome or a malformed answer leaves it
 /// pending so it can be delivered again (never a grant, never a rejection).
 async fn deliver_stdio_permission(
-    agent: Arc<crate::agent::AgentRuntime>,
+    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
     bridge: ClientBridgeSender,
     session_id: String,
     permission_id: String,
-    request: crate::acp::protocol::RequestPermissionRequest,
+    request: querymt_agent_runtime::acp::protocol::RequestPermissionRequest,
 ) {
     const CONNECTION_ID: &str = "stdio";
-    let Some(claim) = crate::elicitation::claim_live_elicitation_delivery(
+    let Some(claim) = querymt_agent_runtime::elicitation::claim_live_elicitation_delivery(
         agent.as_ref(),
         &session_id,
         &permission_id,
@@ -665,8 +665,8 @@ async fn deliver_stdio_permission(
         }
     };
     let answer = match response.outcome {
-        crate::acp::protocol::RequestPermissionOutcome::Selected(selected) => {
-            crate::elicitation::ElicitationResponse::permission_selected(
+        querymt_agent_runtime::acp::protocol::RequestPermissionOutcome::Selected(selected) => {
+            querymt_agent_runtime::elicitation::ElicitationResponse::permission_selected(
                 selected.option_id.0.as_ref(),
             )
         }
@@ -675,7 +675,7 @@ async fn deliver_stdio_permission(
             return;
         }
     };
-    match crate::elicitation::resolve_claimed_elicitation(
+    match querymt_agent_runtime::elicitation::resolve_claimed_elicitation(
         agent.as_ref(),
         &session_id,
         &permission_id,
@@ -685,7 +685,7 @@ async fn deliver_stdio_permission(
     )
     .await
     {
-        Ok(crate::elicitation::ElicitationResolution::Resolved) => {}
+        Ok(querymt_agent_runtime::elicitation::ElicitationResolution::Resolved) => {}
         Ok(resolution) => log::warn!(
             "Permission answer not applied ({resolution:?}): session_id={session_id} permission_id={permission_id}"
         ),
@@ -709,15 +709,15 @@ enum StdioFlow {
 /// Send one `querymt/session/stateUpdate` notification.
 pub(crate) async fn notify_state_update(
     bridge: &ClientBridgeSender,
-    update: &crate::acp::shared::SessionStateUpdate,
+    update: &crate::shared::SessionStateUpdate,
 ) -> Result<(), acp::Error> {
     let params = serde_json::value::RawValue::from_string(
         serde_json::to_string(update).map_err(acp::Error::into_internal_error)?,
     )
     .map_err(acp::Error::into_internal_error)?;
     bridge
-        .notify_ext(crate::acp::protocol::ExtNotification::new(
-            crate::acp::shared::SESSION_STATE_UPDATE_METHOD,
+        .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+            crate::shared::SESSION_STATE_UPDATE_METHOD,
             Arc::from(params),
         ))
         .await
@@ -725,7 +725,7 @@ pub(crate) async fn notify_state_update(
 
 /// Handle one live event: elicitations, permissions and session updates.
 async fn forward_stdio_event(
-    agent: &Arc<crate::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
@@ -789,7 +789,7 @@ async fn forward_stdio_event(
                     }
                 };
 
-                match crate::elicitation::resolve_elicitation_from_connection(
+                match querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
                     &agent,
                     Some(&session_id),
                     &elicitation_id,
@@ -798,7 +798,7 @@ async fn forward_stdio_event(
                 )
                 .await
                 {
-                    Ok(crate::elicitation::ElicitationResolution::Resolved) => {
+                    Ok(querymt_agent_runtime::elicitation::ElicitationResolution::Resolved) => {
                         log::debug!(
                             "Elicitation response delivered: session_id={} elicitation_id={}",
                             session_id,
@@ -870,7 +870,7 @@ async fn forward_stdio_event(
         ) {
             Ok(params) => {
                 bridge
-                    .notify_ext(crate::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
                         querymt_agent_protocol_types::names::QMT_NOTIFICATION_RUNTIME_CHANGED,
                         Arc::from(params),
                     ))
@@ -882,13 +882,13 @@ async fn forward_stdio_event(
         event.kind()
     {
         let notification =
-            crate::acp::shared::delegate_models_changed_notification(event.session_id(), *revision);
+            crate::shared::delegate_models_changed_notification(event.session_id(), *revision);
         let params = serde_json::value::RawValue::from_string(notification["params"].to_string())
             .map(Arc::from)
             .map_err(acp::Error::into_internal_error);
         match params {
             Ok(params) => bridge
-                .notify_ext(crate::acp::protocol::ExtNotification::new(
+                .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
                     querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED,
                     params,
                 ))
@@ -902,7 +902,7 @@ async fn forward_stdio_event(
         kind,
     } = event.kind()
     {
-        let notification = crate::acp::shared::mcp_auth_required_notification(
+        let notification = crate::shared::mcp_auth_required_notification(
             event.session_id(),
             server_name,
             provider_id,
@@ -912,7 +912,7 @@ async fn forward_stdio_event(
         match serde_json::value::RawValue::from_string(notification["params"].to_string()) {
             Ok(params) => {
                 bridge
-                    .notify_ext(crate::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
                         querymt_agent_protocol_types::names::QMT_NOTIFICATION_MCP_AUTH_REQUIRED,
                         Arc::from(params),
                     ))
@@ -921,11 +921,11 @@ async fn forward_stdio_event(
             Err(error) => Err(acp::Error::into_internal_error(error)),
         }
     } else if let querymt_agent_core::events::AgentEventKind::ToolsChanged = event.kind() {
-        let notification = crate::acp::shared::tools_changed_notification(event.session_id());
+        let notification = crate::shared::tools_changed_notification(event.session_id());
         match serde_json::value::RawValue::from_string(notification["params"].to_string()) {
             Ok(params) => {
                 bridge
-                    .notify_ext(crate::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
                         querymt_agent_protocol_types::names::QMT_NOTIFICATION_TOOLS_CHANGED,
                         Arc::from(params),
                     ))
@@ -942,7 +942,7 @@ async fn forward_stdio_event(
         match params {
             Ok(params) => {
                 bridge
-                    .notify_ext(crate::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
                         QMT_NOTIFICATION_INPUT_STATE,
                         params,
                     ))
@@ -959,7 +959,7 @@ async fn forward_stdio_event(
         let mut result = match params {
             Ok(params) => {
                 bridge
-                    .notify_ext(crate::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
                         QMT_NOTIFICATION_DELEGATION_UPDATE,
                         params,
                     ))
@@ -1010,12 +1010,12 @@ async fn forward_stdio_event(
 /// Handle admitted events in order. The delivered position of each event
 /// advances once it was handled.
 async fn forward_stdio_admitted(
-    agent: &Arc<crate::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
-    delivery: &Arc<crate::acp::delivery::ConnectionDelivery>,
-    batch: Vec<crate::acp::delivery::Admitted>,
+    delivery: &Arc<crate::delivery::ConnectionDelivery>,
+    batch: Vec<crate::delivery::Admitted>,
     forwarded_count: &mut u64,
 ) -> bool {
     for admitted in batch {
@@ -1024,7 +1024,7 @@ async fn forward_stdio_admitted(
         let Some(admitted) = delivery.intercept(admitted) else {
             continue;
         };
-        let crate::acp::delivery::Admitted { event, guard } = admitted;
+        let crate::delivery::Admitted { event, guard } = admitted;
         let flow =
             forward_stdio_event(agent, bridge, forwarded_elicitations, translator, &event).await;
         drop(guard);
@@ -1048,11 +1048,11 @@ async fn forward_stdio_admitted(
 /// in-flight text first, then the held events the load's answer does not
 /// contain, in order.
 async fn forward_stdio_released(
-    agent: &Arc<crate::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
-    delivery: &Arc<crate::acp::delivery::ConnectionDelivery>,
+    delivery: &Arc<crate::delivery::ConnectionDelivery>,
     forwarded_count: &mut u64,
 ) -> bool {
     for released in delivery.take_released() {
@@ -1101,10 +1101,10 @@ async fn forward_stdio_released(
 fn spawn_event_bridge_forwarder(
     event_fanout: Arc<EventFanout>,
     bridge: ClientBridgeSender,
-    agent: Arc<crate::agent::AgentRuntime>,
+    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
     forwarded_elicitations: Arc<Mutex<HashSet<(String, String)>>>,
     translator: Arc<Mutex<AcpLiveEventTranslator>>,
-    delivery: Arc<crate::acp::delivery::ConnectionDelivery>,
+    delivery: Arc<crate::delivery::ConnectionDelivery>,
     shutdown_tx: tokio::sync::mpsc::Sender<()>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -1185,7 +1185,7 @@ fn spawn_event_bridge_forwarder(
                     }
                     let ids = delivery.observed_sessions();
                     let (mut notifications, updates) =
-                        crate::acp::shared::current_session_observations(
+                        crate::shared::current_session_observations(
                             &agent,
                             &ids,
                             agent.config.event_sink.fanout(),
@@ -1198,12 +1198,12 @@ fn spawn_event_bridge_forwarder(
                     notifications.extend(
                         updates
                             .into_iter()
-                            .map(crate::acp::shared::delegation_update_notification),
+                            .map(crate::shared::delegation_update_notification),
                     );
                     let mut closed = false;
                     for notification in notifications {
                         let Ok(notification) = serde_json::from_value::<
-                            crate::acp::protocol::ExtNotification,
+                            querymt_agent_runtime::acp::protocol::ExtNotification,
                         >(serde_json::json!({
                             "method": notification["method"], "params": notification["params"]
                         })) else {
@@ -1221,7 +1221,7 @@ fn spawn_event_bridge_forwarder(
                     // the stored plans say what the connection missed. The
                     // pre-child stages changed meanwhile go first.
                     let plans =
-                        crate::acp::shared::reconcile_session_plans(&agent, &ids, &translator)
+                        crate::shared::reconcile_session_plans(&agent, &ids, &translator)
                             .await;
                     for (session_id, update) in stage_updates.into_iter().chain(plans) {
                         if bridge
@@ -1253,7 +1253,7 @@ fn spawn_event_bridge_forwarder(
 }
 
 async fn forward_mesh_access_updates(
-    mut updates: tokio::sync::broadcast::Receiver<crate::acp::protocol::ExtNotification>,
+    mut updates: tokio::sync::broadcast::Receiver<querymt_agent_runtime::acp::protocol::ExtNotification>,
     bridge: ClientBridgeSender,
 ) {
     loop {
@@ -1300,7 +1300,7 @@ async fn forward_mesh_access_updates(
 ///
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Current operations are allowed to complete before exit.
-pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Result<()> {
+pub async fn serve_stdio(agent: Arc<querymt_agent_runtime::agent::AgentRuntime>) -> anyhow::Result<()> {
     log::info!("Starting ACP stdio server for QueryMTAgent");
 
     // 1. Create the channel for agent→client communication
@@ -1325,12 +1325,12 @@ pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Resu
     // One session-load preference per connection: parsed from the client's
     // advertised capabilities at initialize and consulted by session/load.
     let session_load = Arc::new(Mutex::new(
-        crate::acp::shared::AcpSessionLoadPreferences::default(),
+        crate::shared::AcpSessionLoadPreferences::default(),
     ));
     let session_load_forwarders = session_load.clone();
     // One delivery position per connection, shared by every forwarder: it
     // recovers lag/gaps from the journal and backs the prompt-response wait.
-    let delivery = crate::acp::delivery::ConnectionDelivery::new(
+    let delivery = crate::delivery::ConnectionDelivery::new(
         Some(agent.config.event_sink.journal().clone()),
         tokio_util::sync::CancellationToken::new(),
     );
@@ -1349,7 +1349,7 @@ pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Resu
         bridge_sender.clone(),
     ));
     // Plan changes of sessions this client does not follow (session list).
-    let plans_announcer = tokio::spawn(crate::acp::plans::announce_session_plans(
+    let plans_announcer = tokio::spawn(crate::plans::announce_session_plans(
         agent.config.event_sink.fanout().subscribe(),
         tokio_util::sync::CancellationToken::new(),
         agent.config.storage.view_store(),
@@ -1383,11 +1383,11 @@ pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Resu
                 let session_load = session_load.clone();
                 async move |req: InitializeRequest, responder, _cx| {
                     let capabilities =
-                        crate::acp::shared::AcpSessionUpdateCapabilities::from_client_capabilities(
+                        crate::shared::AcpSessionUpdateCapabilities::from_client_capabilities(
                             &req.client_capabilities,
                         );
                     let preferences =
-                        crate::acp::shared::AcpSessionLoadPreferences::from_client_capabilities(
+                        crate::shared::AcpSessionLoadPreferences::from_client_capabilities(
                             &req.client_capabilities,
                         );
                     let result = agent.initialize(req).await;
@@ -1450,7 +1450,7 @@ pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Resu
                     let session_id = req.session_id.to_string();
                     cx.spawn(async move {
                         let result = agent.prompt(req).await.map(|mut response| {
-                            let tip = crate::acp::delivery::take_event_tip(&mut response);
+                            let tip = crate::delivery::take_event_tip(&mut response);
                             (response, tip)
                         });
                         let result = match result {
@@ -1624,7 +1624,7 @@ pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Resu
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                                     .capabilities();
-                                crate::acp::shared::scope_ext_response_cursor_updates(
+                                crate::shared::scope_ext_response_cursor_updates(
                                     &method,
                                     value,
                                     capabilities,
@@ -1634,7 +1634,7 @@ pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Resu
                             // without session/new|load|resume, so advertise its
                             // slash-command catalog here, after the response.
                             let attached = ext_value.as_ref().ok().and_then(|value| {
-                                crate::acp::shared::remote_attached_session_id(
+                                crate::shared::remote_attached_session_id(
                                     &method, &params, value,
                                 )
                             });
@@ -1727,14 +1727,14 @@ mod stdio_tests {
         agent_ext_request, create_elicitation_request, run_bridge_task,
         spawn_event_bridge_forwarder, stored_user_prompt_blocks,
     };
-    use crate::acp::client_bridge::ClientBridgeSender;
-    use crate::acp::protocol::{
+    use querymt_agent_runtime::acp::client_bridge::ClientBridgeSender;
+    use querymt_agent_runtime::acp::protocol::{
         AgentRequest, ContentBlock, CreateElicitationRequest, ElicitationAcceptAction,
         ElicitationAction as AcpElicitationAction, ElicitationContentValue, ImageContent,
         PromptResponse, SessionId, SessionNotification, SessionUpdate, StopReason, TextContent,
     };
-    use crate::acp::shared::replay_agent_events_with_user_prompts;
-    use crate::elicitation::ElicitationAction;
+    use crate::shared::replay_agent_events_with_user_prompts;
+    use querymt_agent_runtime::elicitation::ElicitationAction;
     use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcMessage};
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -1745,7 +1745,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn stdio_forwards_mesh_invalidation_after_lag_without_forwarding_unrelated_updates() {
-        use crate::acp::protocol::ExtNotification;
+        use querymt_agent_runtime::acp::protocol::ExtNotification;
         use querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED;
         use serde_json::{json, value::to_raw_value};
 
@@ -1873,11 +1873,11 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn corrupt_tool_result_does_not_fail_session_update_replay() {
-        use crate::session::backend::StorageBackend;
+        use querymt_agent_runtime::session::backend::StorageBackend;
         use kameo::actor::Spawn;
         use querymt_agent_core::model::{AgentMessage, MessagePart};
 
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let store = fixture.storage.session_store();
         let message = |id: &str, part: MessagePart, created_at: i64| AgentMessage {
@@ -1947,20 +1947,20 @@ mod stdio_tests {
             .await
             .unwrap();
 
-        let runtime = crate::agent::core::SessionRuntime::new(
+        let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
             None,
             std::collections::HashMap::new(),
-            crate::agent::core::McpToolState::empty(),
+            querymt_agent_runtime::agent::core::McpToolState::empty(),
         );
-        let actor = crate::agent::session_actor::SessionActor::new(
+        let actor = querymt_agent_runtime::agent::session_actor::SessionActor::new(
             fixture.config.clone(),
             session_id.clone(),
             runtime,
         );
-        let actor_ref = crate::agent::session_actor::SessionActor::spawn(actor);
+        let actor_ref = querymt_agent_runtime::agent::session_actor::SessionActor::spawn(actor);
         fixture.handle.registry.lock().await.insert(
             session_id.clone(),
-            std::sync::Arc::new(crate::agent::local_session::LocalSession::new(
+            std::sync::Arc::new(querymt_agent_runtime::agent::local_session::LocalSession::new(
                 session_id.clone(),
                 actor_ref,
                 fixture.config.clone(),
@@ -1970,7 +1970,7 @@ mod stdio_tests {
         let (notifications, _count) = super::replay_loaded_session(
             &fixture.handle,
             &session_id,
-            &crate::acp::shared::AcpSessionUpdateCapabilities::default(),
+            &crate::shared::AcpSessionUpdateCapabilities::default(),
         )
         .await
         .expect("replay survives the corrupt tool result");
@@ -1987,7 +1987,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn delegate_assignment_invalidation_uses_typed_stdio_bridge() {
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(4);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -1996,7 +1996,7 @@ mod stdio_tests {
             fixture.handle.clone(),
             Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             Arc::new(std::sync::Mutex::new(AcpLiveEventTranslator::new())),
-            crate::acp::delivery::ConnectionDelivery::new(
+            crate::delivery::ConnectionDelivery::new(
                 Some(fixture.config.event_sink.journal().clone()),
                 tokio_util::sync::CancellationToken::new(),
             ),
@@ -2028,7 +2028,7 @@ mod stdio_tests {
         };
         assert_eq!(
             notification.method.as_ref(),
-            crate::acp::shared::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
+            crate::shared::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
         );
         let params: serde_json::Value = serde_json::from_str(notification.params.get()).unwrap();
         assert_eq!(
@@ -2040,7 +2040,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn input_state_uses_typed_ext_notification_bridge() {
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(4);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -2049,7 +2049,7 @@ mod stdio_tests {
             fixture.handle.clone(),
             Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             Arc::new(std::sync::Mutex::new(AcpLiveEventTranslator::new())),
-            crate::acp::delivery::ConnectionDelivery::new(
+            crate::delivery::ConnectionDelivery::new(
                 Some(fixture.config.event_sink.journal().clone()),
                 tokio_util::sync::CancellationToken::new(),
             ),
@@ -2084,7 +2084,7 @@ mod stdio_tests {
         };
         assert_eq!(
             notification.method.as_ref(),
-            crate::acp::shared::QMT_NOTIFICATION_INPUT_STATE
+            crate::shared::QMT_NOTIFICATION_INPUT_STATE
         );
         let params: serde_json::Value =
             serde_json::from_str(notification.params.get()).expect("valid params");
@@ -2095,7 +2095,7 @@ mod stdio_tests {
         fixture.config.event_sink.emit_ephemeral(
             "parent",
             querymt_agent_core::events::AgentEventKind::RuntimeChanged {
-                runtime: crate::agent::messages::SessionRuntimeStatus::Waiting,
+                runtime: querymt_agent_runtime::agent::messages::SessionRuntimeStatus::Waiting,
             },
         );
         let message = timeout(Duration::from_secs(2), bridge_rx.recv())
@@ -2107,7 +2107,7 @@ mod stdio_tests {
         };
         assert_eq!(
             notification.method.as_ref(),
-            crate::acp::shared::QMT_NOTIFICATION_RUNTIME_CHANGED
+            crate::shared::QMT_NOTIFICATION_RUNTIME_CHANGED
         );
         let params: serde_json::Value = serde_json::from_str(notification.params.get()).unwrap();
         assert_eq!(params["runtime"]["phase"], "waiting");
@@ -2119,24 +2119,24 @@ mod stdio_tests {
     /// A connection with a running forwarder, started after the events a
     /// load is meant to have missed.
     struct LoadRig {
-        fixture: crate::test_utils::TestAgent,
+        fixture: querymt_agent_runtime::test_utils::TestAgent,
         session_id: String,
         bridge: ClientBridgeSender,
         bridge_rx: mpsc::Receiver<ClientBridgeMessage>,
         /// Messages read while serving a load's flush barrier.
         stashed: std::collections::VecDeque<ClientBridgeMessage>,
         translator: Arc<std::sync::Mutex<AcpLiveEventTranslator>>,
-        session_load: Arc<std::sync::Mutex<crate::acp::shared::AcpSessionLoadPreferences>>,
-        delivery: Arc<crate::acp::delivery::ConnectionDelivery>,
+        session_load: Arc<std::sync::Mutex<crate::shared::AcpSessionLoadPreferences>>,
+        delivery: Arc<crate::delivery::ConnectionDelivery>,
         forwarder: Option<tokio::task::JoinHandle<()>>,
     }
 
     impl LoadRig {
         async fn new() -> Self {
-            let fixture = crate::test_utils::TestAgent::new().await;
+            let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
             let session_id = fixture.create_session().await;
             let (bridge_tx, bridge_rx) = mpsc::channel(256);
-            let delivery = crate::acp::delivery::ConnectionDelivery::new(
+            let delivery = crate::delivery::ConnectionDelivery::new(
                 Some(fixture.config.event_sink.journal().clone()),
                 tokio_util::sync::CancellationToken::new(),
             );
@@ -2226,7 +2226,7 @@ mod stdio_tests {
                 match message {
                     ClientBridgeMessage::ExtNotification(notification)
                         if notification.method.as_ref()
-                            == crate::acp::shared::SESSION_STATE_UPDATE_METHOD =>
+                            == crate::shared::SESSION_STATE_UPDATE_METHOD =>
                     {
                         let params: serde_json::Value =
                             serde_json::from_str(notification.params.get()).unwrap();
@@ -2245,7 +2245,7 @@ mod stdio_tests {
                         }
                         SessionUpdate::SessionInfoUpdate(info)
                             if info.title
-                                == crate::acp::protocol::MaybeUndefined::Value(
+                                == querymt_agent_runtime::acp::protocol::MaybeUndefined::Value(
                                     marker.to_string(),
                                 ) =>
                         {
@@ -2272,14 +2272,14 @@ mod stdio_tests {
         async fn load(
             &mut self,
         ) -> (
-            crate::acp::protocol::LoadSessionResponse,
-            crate::acp::delivery::LoadHold,
-            Option<crate::acp::delivery::LoadCut>,
+            querymt_agent_runtime::acp::protocol::LoadSessionResponse,
+            crate::delivery::LoadHold,
+            Option<crate::delivery::LoadCut>,
         ) {
             let load = super::load_session_and_enqueue_replay(
                 &self.fixture.handle,
                 &self.bridge,
-                crate::acp::protocol::LoadSessionRequest::new(
+                querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
                     self.session_id.clone(),
                     std::path::PathBuf::new(),
                 ),
@@ -2306,8 +2306,8 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn live_and_replayed_metadata_agree_with_persisted_titles() {
-        use crate::acp::protocol::{ListSessionsRequest, MaybeUndefined};
-        use crate::send_agent::SendAgent;
+        use querymt_agent_runtime::acp::protocol::{ListSessionsRequest, MaybeUndefined};
+        use querymt_agent_runtime::send_agent::SendAgent;
 
         for fallback in [None, Some("Build a scheduler")] {
             let mut rig = LoadRig::new().await;
@@ -2317,7 +2317,7 @@ mod stdio_tests {
             if let Some(summary) = fallback {
                 let session = store.get_session(&id).await.unwrap().unwrap();
                 store
-                    .create_intent_snapshot(crate::session::domain::IntentSnapshot {
+                    .create_intent_snapshot(querymt_agent_runtime::session::domain::IntentSnapshot {
                         id: 0,
                         session_id: session.id,
                         task_id: None,
@@ -2406,7 +2406,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn replay_corrects_stale_metadata_without_adding_patches() {
-        use crate::acp::protocol::MaybeUndefined;
+        use querymt_agent_runtime::acp::protocol::MaybeUndefined;
         use querymt_agent_core::events::AgentEventKind;
 
         let mut rig = LoadRig::new().await;
@@ -2603,7 +2603,7 @@ mod stdio_tests {
                 match message {
                     ClientBridgeMessage::ExtNotification(notification)
                         if notification.method.as_ref()
-                            == crate::acp::shared::SESSION_STATE_UPDATE_METHOD =>
+                            == crate::shared::SESSION_STATE_UPDATE_METHOD =>
                     {
                         let params: serde_json::Value =
                             serde_json::from_str(notification.params.get()).unwrap();
@@ -2635,7 +2635,7 @@ mod stdio_tests {
     /// the view must equal the one of a client that saw the whole stream.
     #[tokio::test]
     async fn load_during_a_run_continues_seamlessly() {
-        use crate::acp::session_core_conformance::{
+        use crate::session_core_conformance::{
             comparable, gpui_capabilities, journal, live_envelopes, live_stream,
         };
         use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
@@ -2719,7 +2719,7 @@ mod stdio_tests {
         let mut core = SessionCore::new(rig.session_id.clone());
         let report = core.apply(&inputs);
         assert!(report.errors.is_empty(), "{report:?}");
-        crate::acp::session_core_conformance::assert_same_view(
+        crate::session_core_conformance::assert_same_view(
             "load during a run",
             &comparable(&core),
             &reference,
@@ -2739,7 +2739,7 @@ mod stdio_tests {
             .unwrap()
             .seed_run_state(&rig.session_id, Some("run-7".into()), false);
         rig.delta(3, "m1", "live");
-        hold.release(crate::acp::delivery::LoadCut::default(), None);
+        hold.release(crate::delivery::LoadCut::default(), None);
         rig.marker(4, "after-load");
 
         let seen = rig.received_until("after-load").await;
@@ -2758,7 +2758,7 @@ mod stdio_tests {
         rig.delta(5, "m2", "after the cut");
         // The answer contains everything up to session_seq 3.
         hold.release(
-            crate::acp::delivery::LoadCut {
+            crate::delivery::LoadCut {
                 session_seq: 3,
                 local_stream_seq: 0,
             },
@@ -2775,7 +2775,7 @@ mod stdio_tests {
         use querymt_agent_core::events::{
             AgentEventKind, DurableEvent, EventEnvelope, EventOrigin,
         };
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(16);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -2784,7 +2784,7 @@ mod stdio_tests {
             fixture.handle.clone(),
             Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             Arc::new(std::sync::Mutex::new(AcpLiveEventTranslator::new())),
-            crate::acp::delivery::ConnectionDelivery::new(
+            crate::delivery::ConnectionDelivery::new(
                 Some(fixture.config.event_sink.journal().clone()),
                 tokio_util::sync::CancellationToken::new(),
             ),
@@ -2849,7 +2849,7 @@ mod stdio_tests {
             let ClientBridgeMessage::ExtNotification(notification) = message else {
                 continue;
             };
-            if notification.method.as_ref() != crate::acp::shared::SESSION_STATE_UPDATE_METHOD {
+            if notification.method.as_ref() != crate::shared::SESSION_STATE_UPDATE_METHOD {
                 continue;
             }
             let params: serde_json::Value =
@@ -2864,7 +2864,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn delegation_update_uses_typed_ext_notification_bridge() {
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(4);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -2873,14 +2873,14 @@ mod stdio_tests {
             fixture.handle.clone(),
             Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             Arc::new(std::sync::Mutex::new(AcpLiveEventTranslator::new())),
-            crate::acp::delivery::ConnectionDelivery::new(
+            crate::delivery::ConnectionDelivery::new(
                 Some(fixture.config.event_sink.journal().clone()),
                 tokio_util::sync::CancellationToken::new(),
             ),
             shutdown_tx,
         );
         tokio::task::yield_now().await;
-        let delegation = crate::session::domain::Delegation {
+        let delegation = querymt_agent_runtime::session::domain::Delegation {
             isolation: Default::default(),
             id: 0,
             public_id: "delegation-1".into(),
@@ -2894,7 +2894,7 @@ mod stdio_tests {
             expected_output: None,
             verification_spec: None,
             planning_summary: None,
-            status: crate::session::domain::DelegationStatus::Requested,
+            status: querymt_agent_runtime::session::domain::DelegationStatus::Requested,
             retry_count: 0,
             created_at: time::OffsetDateTime::UNIX_EPOCH,
             completed_at: None,
@@ -2928,7 +2928,7 @@ mod stdio_tests {
             ClientBridgeMessage::ExtNotification(notification) => {
                 assert_eq!(
                     notification.method.as_ref(),
-                    crate::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE
+                    crate::shared::QMT_NOTIFICATION_DELEGATION_UPDATE
                 );
                 let params: serde_json::Value =
                     serde_json::from_str(notification.params.get()).expect("valid params");
@@ -3009,11 +3009,11 @@ mod stdio_tests {
     #[test]
     fn native_elicitation_preserves_decline_and_cancel_actions() {
         let declined = super::convert_elicitation_response(
-            crate::acp::protocol::CreateElicitationResponse::new(AcpElicitationAction::Decline),
+            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(AcpElicitationAction::Decline),
         )
         .expect("decline response");
         let cancelled = super::convert_elicitation_response(
-            crate::acp::protocol::CreateElicitationResponse::new(AcpElicitationAction::Cancel),
+            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(AcpElicitationAction::Cancel),
         )
         .expect("cancel response");
 
@@ -3029,7 +3029,7 @@ mod stdio_tests {
     async fn stdio_forwarder_recovers_from_broadcast_lag_in_order() {
         const TOTAL: usize = 1_400; // more than the 1024-slot live buffer
 
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let session_id = "stdio-lagging-session";
         // A one-slot bridge that nobody drains yet stalls the forwarder while
         // the session keeps producing events.
@@ -3041,7 +3041,7 @@ mod stdio_tests {
             fixture.handle.clone(),
             Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             Arc::new(std::sync::Mutex::new(AcpLiveEventTranslator::new())),
-            crate::acp::delivery::ConnectionDelivery::new(
+            crate::delivery::ConnectionDelivery::new(
                 Some(fixture.config.event_sink.journal().clone()),
                 tokio_util::sync::CancellationToken::new(),
             ),
@@ -3111,11 +3111,11 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn stdio_transport_error_keeps_original_elicitation_waiter_pending() {
-        let fixture = crate::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let session_id = "stdio-recoverable-session";
         let elicitation_id = "stdio-recoverable-elicitation";
         let (waiter_tx, mut waiter_rx) = tokio::sync::oneshot::channel();
-        crate::elicitation::insert_pending_elicitation(
+        querymt_agent_runtime::elicitation::insert_pending_elicitation(
             &fixture.handle.pending_elicitations(),
             elicitation_id.to_string(),
             session_id.to_string(),
@@ -3131,7 +3131,7 @@ mod stdio_tests {
             fixture.handle.clone(),
             Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             Arc::new(std::sync::Mutex::new(AcpLiveEventTranslator::new())),
-            crate::acp::delivery::ConnectionDelivery::new(
+            crate::delivery::ConnectionDelivery::new(
                 Some(fixture.config.event_sink.journal().clone()),
                 tokio_util::sync::CancellationToken::new(),
             ),
@@ -3206,7 +3206,7 @@ mod stdio_tests {
                             "selection".to_string(),
                             ElicitationContentValue::String("Production".to_string()),
                         )]);
-                        responder.respond(crate::acp::protocol::CreateElicitationResponse::new(
+                        responder.respond(querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
                             AcpElicitationAction::Accept(
                                 ElicitationAcceptAction::new().content(content),
                             ),
@@ -3275,10 +3275,10 @@ mod stdio_tests {
             bridge
                 .notify(SessionNotification::new(
                     SessionId::from("s-2"),
-                    crate::acp::protocol::SessionUpdate::AgentMessageChunk(
-                        crate::acp::protocol::ContentChunk::new(
-                            crate::acp::protocol::ContentBlock::Text(
-                                crate::acp::protocol::TextContent::new("still alive"),
+                    querymt_agent_runtime::acp::protocol::SessionUpdate::AgentMessageChunk(
+                        querymt_agent_runtime::acp::protocol::ContentChunk::new(
+                            querymt_agent_runtime::acp::protocol::ContentBlock::Text(
+                                querymt_agent_runtime::acp::protocol::TextContent::new("still alive"),
                             ),
                         ),
                     ),

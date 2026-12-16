@@ -17,9 +17,9 @@
 //! prompt produced, and releases it (with a recorded reason) when delivery is
 //! lost, so a response is never withheld indefinitely.
 
-use crate::acp::protocol::{Meta, PromptResponse};
-use crate::acp::snapshot_view::LoadSnapshotView;
-use crate::session::projection::EventJournal;
+use querymt_agent_runtime::acp::protocol::{Meta, PromptResponse};
+use crate::snapshot_view::LoadSnapshotView;
+use querymt_agent_runtime::session::projection::EventJournal;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
 use querymt_agent_core::meta::EVENT_TIP_META_KEY;
 #[cfg(test)]
@@ -744,9 +744,9 @@ impl ConnectionDelivery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::backend::StorageBackend;
-    use crate::session::projection::NewDurableEvent;
-    use crate::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_runtime::session::backend::StorageBackend;
+    use querymt_agent_runtime::session::projection::NewDurableEvent;
+    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
     use querymt_agent_core::events::{AgentEventKind, EphemeralEvent, EventOrigin};
 
     async fn journal() -> Arc<dyn EventJournal> {
@@ -1139,7 +1139,7 @@ mod tests {
 
     #[test]
     fn event_tip_round_trips_through_prompt_response_meta() {
-        use crate::acp::protocol::StopReason;
+        use querymt_agent_runtime::acp::protocol::StopReason;
         let response = with_event_tip(PromptResponse::new(StopReason::EndTurn), 42);
         let wire = serde_json::to_value(&response).unwrap();
         assert_eq!(wire["_meta"]["querymt"]["eventTip"], 42);
@@ -1165,7 +1165,7 @@ mod tests {
             async fn append_durable(
                 &self,
                 _: &NewDurableEvent,
-            ) -> crate::session::error::SessionResult<querymt_agent_core::events::DurableEvent>
+            ) -> querymt_agent_runtime::session::error::SessionResult<querymt_agent_core::events::DurableEvent>
             {
                 unimplemented!()
             }
@@ -1174,15 +1174,15 @@ mod tests {
                 _: &str,
                 _: Option<i64>,
                 _: Option<usize>,
-            ) -> crate::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
+            ) -> querymt_agent_runtime::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
             {
-                Err(crate::session::error::SessionError::Other("boom".into()))
+                Err(querymt_agent_runtime::session::error::SessionError::Other("boom".into()))
             }
             async fn load_global_stream(
                 &self,
                 _: Option<i64>,
                 _: Option<usize>,
-            ) -> crate::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
+            ) -> querymt_agent_runtime::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
             {
                 unimplemented!()
             }
@@ -1191,13 +1191,13 @@ mod tests {
                 _: &str,
                 _: i64,
                 _: Option<i64>,
-            ) -> crate::session::error::SessionResult<usize> {
+            ) -> querymt_agent_runtime::session::error::SessionResult<usize> {
                 unimplemented!()
             }
             async fn append_durable_from_source(
                 &self,
                 _: &NewDurableEvent,
-            ) -> crate::session::error::SessionResult<
+            ) -> querymt_agent_runtime::session::error::SessionResult<
                 Option<querymt_agent_core::events::DurableEvent>,
             > {
                 unimplemented!()
@@ -1206,14 +1206,14 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
-            ) -> crate::session::error::SessionResult<Option<i64>> {
+            ) -> querymt_agent_runtime::session::error::SessionResult<Option<i64>> {
                 unimplemented!()
             }
             async fn remote_sync_cursor(
                 &self,
                 _: &str,
                 _: &str,
-            ) -> crate::session::error::SessionResult<Option<i64>> {
+            ) -> querymt_agent_runtime::session::error::SessionResult<Option<i64>> {
                 unimplemented!()
             }
             async fn advance_remote_sync_cursor(
@@ -1222,18 +1222,18 @@ mod tests {
                 _: &str,
                 _: i64,
                 _: bool,
-            ) -> crate::session::error::SessionResult<()> {
+            ) -> querymt_agent_runtime::session::error::SessionResult<()> {
                 unimplemented!()
             }
             async fn load_remote_session_stream(
                 &self,
                 _: &str,
                 _: &str,
-            ) -> crate::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
+            ) -> querymt_agent_runtime::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
             {
                 unimplemented!()
             }
-            async fn max_stream_seq(&self, _: &str) -> crate::session::error::SessionResult<i64> {
+            async fn max_stream_seq(&self, _: &str) -> querymt_agent_runtime::session::error::SessionResult<i64> {
                 unimplemented!()
             }
         }

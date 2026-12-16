@@ -6,9 +6,9 @@
 //! over the response's JSON. [`LoadSnapshotView`] reads them together, once,
 //! and borrows the snapshot instead of cloning pieces of it.
 
-use crate::acp::delivery::LoadCut;
-use crate::control::delegation_notifications::DelegationUpdateNotification;
-use crate::session::history_window::SessionHistorySummary;
+use crate::delivery::LoadCut;
+use querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification;
+use querymt_agent_runtime::session::history_window::SessionHistorySummary;
 use querymt_agent_core::delegation_update::DelegationStage;
 use querymt_agent_core::events::AgentEvent;
 use querymt_agent_core::replay::{

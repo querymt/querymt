@@ -59,6 +59,7 @@ querymt-agent-hooks = { path = "../agent-hooks" }
 querymt-agent-worktree = { path = "../agent-worktree" }
 querymt-agent-delegation = { path = "../agent-delegation" }
 querymt-agent-middleware = { path = "../agent-middleware" }
+querymt-agent-acp = { path = "../agent-acp" }
 querymt-agent-dotagents = { path = "../agent-dotagents" }
 querymt-agent-skills = { path = "../agent-skills" }
 querymt-agent-scheduler = { path = "../agent-scheduler" }

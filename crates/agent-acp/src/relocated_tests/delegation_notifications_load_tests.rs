@@ -3,8 +3,8 @@
 //! It needs `TestAgent` and the ACP transport, so it stays with the runtime
 //! while `delegation_notifications.rs` itself belongs to the services layer.
 
-use crate::control::delegation_notifications::*;
-use crate::session::domain::{Delegation, DelegationStatus, ForkOrigin, ForkPointType};
+use querymt_agent_runtime::control::delegation_notifications::*;
+use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus, ForkOrigin, ForkPointType};
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope, EventOrigin};
 use time::OffsetDateTime;
 
@@ -44,7 +44,7 @@ fn event(timestamp: i64, kind: AgentEventKind) -> AgentEvent {
 
 #[tokio::test]
 async fn load_delivers_completion_buffered_before_history_once() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
     let session_id = fixture.create_session().await;
     let stream = fixture.config.event_sink.session_stream(&session_id);
     stream.emit(AgentEventKind::DelegationRequested {
@@ -83,7 +83,7 @@ async fn load_delivers_completion_buffered_before_history_once() {
     // Load uses metadata; extension attachment uses the event-stream fallback.
     for method in ["session/load", "querymt/session/runtimeState"] {
         let translator = std::sync::Arc::new(std::sync::Mutex::new(
-            crate::acp::shared::AcpLiveEventTranslator::new(),
+            crate::shared::AcpLiveEventTranslator::new(),
         ));
         assert!(
             translator
@@ -92,23 +92,23 @@ async fn load_delivers_completion_buffered_before_history_once() {
                 .translate_notification(&EventEnvelope::from(completed.clone()))
                 .is_none()
         );
-        let owners = crate::acp::shared::SessionOwnerMap::default();
-        let pending = crate::acp::shared::PendingElicitationMap::default();
+        let owners = crate::shared::SessionOwnerMap::default();
+        let pending = crate::shared::PendingElicitationMap::default();
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
-        let context = crate::acp::shared::RpcDispatchContext {
+        let context = crate::shared::RpcDispatchContext {
             translator: Some(translator),
-            session_bridge: Some(crate::acp::client_bridge::ClientBridgeSender::new(tx)),
+            session_bridge: Some(querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::new(tx)),
             session_load: Some(std::sync::Arc::new(std::sync::Mutex::new(
-                crate::acp::shared::AcpSessionLoadPreferences {
+                crate::shared::AcpSessionLoadPreferences {
                     snapshot_history: true,
                 },
             ))),
             ..Default::default()
         };
         for expected_count in [1, 0] {
-            let output = crate::acp::shared::handle_rpc_message_with_context(
+            let output = crate::shared::handle_rpc_message_with_context(
                 fixture.handle.as_ref(), &owners, &pending, "connection-1",
-                crate::acp::shared::RpcMessage {
+                crate::shared::RpcMessage {
                     jsonrpc: "2.0".into(), id: Some(serde_json::json!(1)), method: method.into(),
                     params: if method == "session/load" {
                         serde_json::json!({"sessionId": session_id, "cwd": "/tmp", "mcpServers": []})
@@ -123,7 +123,7 @@ async fn load_delivers_completion_buffered_before_history_once() {
                 .map(|notification| notification["params"].clone())
                 .collect();
             while let Ok(message) = rx.try_recv() {
-                if let crate::acp::client_bridge::ClientBridgeMessage::ExtNotification(
+                if let querymt_agent_runtime::acp::client_bridge::ClientBridgeMessage::ExtNotification(
                     notification,
                 ) = message
                 {
@@ -155,13 +155,13 @@ fn live_translator_emits_camel_case_extension_notification() {
             handoff_from: None,
         },
     ));
-    let mut translator = crate::acp::shared::AcpLiveEventTranslator::new();
+    let mut translator = crate::shared::AcpLiveEventTranslator::new();
 
     let notification = translator.translate_notification(&envelope).unwrap();
 
     assert_eq!(
         notification["method"],
-        crate::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE
+        crate::shared::QMT_NOTIFICATION_DELEGATION_UPDATE
     );
     assert_eq!(notification["params"]["delegationId"], "delegation-1");
     assert_eq!(notification["params"]["toolCallId"], "call-1");
@@ -236,7 +236,7 @@ fn seeding_history_enriches_lifecycle_behind_live_stage_watermark() {
             DelegationUpdateState::Cancelled,
         ),
     ] {
-        let mut translator = crate::acp::shared::AcpLiveEventTranslator::new();
+        let mut translator = crate::shared::AcpLiveEventTranslator::new();
         assert!(
             translator
                 .translate_notification(&EventEnvelope::from(stage.clone()))
@@ -367,7 +367,7 @@ fn seeding_connection_history_preserves_live_delegation_completion() {
         },
     ));
     // Completion can arrive while history is being read, before the request is seeded.
-    let mut translator = crate::acp::shared::AcpLiveEventTranslator::new();
+    let mut translator = crate::shared::AcpLiveEventTranslator::new();
     assert!(translator.translate_notification(&completed).is_none());
     let recovered = translator
         .seed_history_from_meta("parent-1", Some(&meta))

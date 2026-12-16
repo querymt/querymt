@@ -2,9 +2,9 @@
 //! The two tests moved here from `session/load_snapshot.rs` in task 9.2: they name
 //! the ACP replay. The rig is `test_utils::load_snapshot_rig`.
 
-use crate::session::backend::StorageBackend;
-use crate::session::load_snapshot::{SessionLoadSnapshot, load_session_snapshot};
-use crate::test_utils::load_snapshot_rig::{session_with_runs, windowed};
+use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_runtime::session::load_snapshot::{SessionLoadSnapshot, load_session_snapshot};
+use querymt_agent_runtime::test_utils::load_snapshot_rig::{session_with_runs, windowed};
 
 fn cursor_ids(snapshot: &SessionLoadSnapshot) -> Vec<String> {
     snapshot
@@ -16,12 +16,12 @@ fn cursor_ids(snapshot: &SessionLoadSnapshot) -> Vec<String> {
 
 /// The cursor ids history replay announces for `events`.
 fn replayed_cursor_ids(events: &[querymt_agent_core::events::AgentEvent]) -> Vec<String> {
-    let capabilities = crate::acp::shared::AcpSessionUpdateCapabilities {
+    let capabilities = crate::shared::AcpSessionUpdateCapabilities {
         cursors: true,
         compaction: true,
         ..Default::default()
     };
-    crate::acp::shared::replay_agent_events_materialized(
+    crate::shared::replay_agent_events_materialized(
         "s",
         events.to_vec(),
         &Default::default(),
@@ -29,7 +29,7 @@ fn replayed_cursor_ids(events: &[querymt_agent_core::events::AgentEvent]) -> Vec
     )
     .into_iter()
     .filter_map(|notification| match notification.update {
-        crate::acp::protocol::SessionUpdate::CursorUpdate(update) => {
+        querymt_agent_runtime::acp::protocol::SessionUpdate::CursorUpdate(update) => {
             Some(update.cursor_id.to_string())
         }
         _ => None,
@@ -39,9 +39,9 @@ fn replayed_cursor_ids(events: &[querymt_agent_core::events::AgentEvent]) -> Vec
 
 #[tokio::test]
 async fn full_snapshot_carries_the_cursors_history_replay_announces() {
-    let f = crate::session::run_reconcile::fixtures::fixture().await;
+    let f = querymt_agent_runtime::session::run_reconcile::fixtures::fixture().await;
     let sid = session_with_runs(&f, 5, None).await;
-    let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
+    let agent = querymt_agent_runtime::agent::AgentRuntime::from_config(f.config.clone());
     let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
         .await
         .unwrap();
@@ -58,11 +58,11 @@ async fn full_snapshot_carries_the_cursors_history_replay_announces() {
 
 #[tokio::test]
 async fn snapshot_carries_the_windows_cursors() {
-    let f = crate::session::run_reconcile::fixtures::fixture().await;
+    let f = querymt_agent_runtime::session::run_reconcile::fixtures::fixture().await;
     let sid = session_with_runs(&f, 30, None).await;
     let snapshot = windowed(&f, &sid, 3).await;
     let in_window: Vec<String> =
-        crate::session::load_snapshot::prompt_message_ids(&snapshot.audit.events)
+        querymt_agent_runtime::session::load_snapshot::prompt_message_ids(&snapshot.audit.events)
             .into_iter()
             .map(|id| format!("m:{id}"))
             .collect();

@@ -7,13 +7,13 @@
 //! change to the agent's translation that the reducer cannot follow fails
 //! here, without a running agent.
 
-use super::shared::{
+use crate::shared::{
     AcpLiveEventTranslator, AcpSessionUpdateCapabilities, replay_agent_events_materialized,
 };
-use crate::session::backend::StorageBackend as _;
-use crate::session::history_window::LoadWindow;
-use crate::session::load_snapshot::{load_session_snapshot, load_session_snapshot_windowed};
-use crate::session::store::SessionStore as _;
+use querymt_agent_runtime::session::backend::StorageBackend as _;
+use querymt_agent_runtime::session::history_window::LoadWindow;
+use querymt_agent_runtime::session::load_snapshot::{load_session_snapshot, load_session_snapshot_windowed};
+use querymt_agent_runtime::session::store::SessionStore as _;
 use querymt_agent_core::events::{
     AgentEvent, AgentEventKind, Durability, EphemeralEvent, EventEnvelope, EventOrigin,
     classify_durability,
@@ -74,7 +74,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
     events: &[AgentEvent],
     live_from: Option<usize>,
 ) -> (String, Value, Value, Vec<AgentEvent>) {
-    let fixture = crate::session::run_reconcile::fixtures::fixture().await;
+    let fixture = querymt_agent_runtime::session::run_reconcile::fixtures::fixture().await;
     let sid = fixture
         .storage
         .create_session(None, None, None, None)
@@ -97,7 +97,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
         let mut kind = event.kind.clone();
         // Attempts are charged to the session that journals them.
         querymt_agent_session_core::testing::charge_to_session(&mut kind, &sid);
-        crate::session::run_reconcile::fixtures::seed(&fixture.storage, &sid, kind).await;
+        querymt_agent_runtime::session::run_reconcile::fixtures::seed(&fixture.storage, &sid, kind).await;
     }
     if let Some(from) = live_from {
         let tail = events.len().saturating_sub(from);
@@ -113,7 +113,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
         .await
         .expect("the agent observes the live tail");
     }
-    let agent = crate::agent::AgentRuntime::from_config(fixture.config.clone());
+    let agent = querymt_agent_runtime::agent::AgentRuntime::from_config(fixture.config.clone());
     let view_store = fixture.storage.view_store().expect("a view store");
     let windowed = load_session_snapshot_windowed(
         &agent,
@@ -134,15 +134,15 @@ pub(super) async fn agent_snapshots_with_live_tail(
         .await
         .expect("the snapshot builds");
     // What the transport sends: the snapshot scoped to gpui's capabilities.
-    let response = |snapshot: &crate::session::load_snapshot::SessionLoadSnapshot| {
+    let response = |snapshot: &querymt_agent_runtime::session::load_snapshot::SessionLoadSnapshot| {
         let mut response = json!({ "_meta": { "querymt/sessionLoadSnapshot.v1": snapshot } });
-        crate::acp::shared::scope_load_cursor_updates(
+        crate::shared::scope_load_cursor_updates(
             response["_meta"].as_object_mut(),
             gpui_capabilities(),
         );
         response
     };
-    let stored = crate::session::projection::EventJournal::load_session_stream(
+    let stored = querymt_agent_runtime::session::projection::EventJournal::load_session_stream(
         fixture.storage.as_ref(),
         &sid,
         None,

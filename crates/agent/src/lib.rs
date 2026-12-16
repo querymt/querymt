@@ -52,6 +52,7 @@ pub use querymt_agent_skills::slash_commands;
 pub mod control {
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh::control::{mesh, remote};
+    pub use querymt_agent_acp::elicitation_recovery;
     pub use querymt_agent_runtime::control::*;
 }
 pub use querymt_agent_providers::{auth, model_inventory, model_registry};
@@ -154,7 +155,7 @@ pub fn local_handle_with_workspace(
     let (mut extensions, schedules) = extensions_with_workspace(service);
     extensions.splice(0..0, first);
     // The ACP extension is first of the root's list: directly after `plugins`.
-    extensions.insert(0, querymt_agent_runtime::acp::extension::factory());
+    extensions.insert(0, querymt_agent_acp::extension::factory());
     let handle = querymt_agent_runtime::AgentRuntime::from_config_with(config, extensions);
     let schedules = schedules
         .get()

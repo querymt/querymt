@@ -11,14 +11,14 @@
 //! denial of a connection without recovery support comes before the
 //! invalid-params answer, as it did in the dispatcher.
 
-use crate::acp::protocol::Error;
-use crate::control::elicitation_recovery::{
+use querymt_agent_runtime::acp::protocol::Error;
+use crate::elicitation_recovery::{
     AttachPendingElicitationSessionRequest, ELICITATION_RECOVERY_ATTACH_METHOD,
     ELICITATION_RECOVERY_LIST_PENDING_METHOD, ElicitationRecoveryDenialReason,
     ElicitationRecoveryRegistry, ListPendingElicitationSessionsRequest,
     elicitation_recovery_denied,
 };
-use crate::extension::{
+use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
 };
 use querymt_agent_core::type_map::TypeMap;
@@ -47,7 +47,7 @@ macro_rules! recovery_notification {
     ($ty:ident, $name:expr) => {
         pub(crate) struct $ty;
 
-        impl crate::extension::Notification for $ty {
+        impl querymt_agent_runtime::extension::Notification for $ty {
             const NAME: &'static str = $name;
             type Payload = serde_json::Value;
         }
@@ -56,15 +56,15 @@ macro_rules! recovery_notification {
 
 recovery_notification!(
     RecoveryAuthority,
-    crate::control::elicitation_recovery::ELICITATION_RECOVERY_AUTHORITY_NOTIFICATION
+    crate::elicitation_recovery::ELICITATION_RECOVERY_AUTHORITY_NOTIFICATION
 );
 recovery_notification!(
     RecoveryValidationFailed,
-    crate::control::elicitation_recovery::ELICITATION_RECOVERY_VALIDATION_FAILED_NOTIFICATION
+    crate::elicitation_recovery::ELICITATION_RECOVERY_VALIDATION_FAILED_NOTIFICATION
 );
 recovery_notification!(
     RecoveryCompleted,
-    crate::control::elicitation_recovery::ELICITATION_RECOVERY_COMPLETED_NOTIFICATION
+    crate::elicitation_recovery::ELICITATION_RECOVERY_COMPLETED_NOTIFICATION
 );
 
 pub(crate) struct ListPendingElicitations;
@@ -145,7 +145,7 @@ impl Extension for Acp {
         let _ = b.notification::<RecoveryCompleted>();
         b.report(|parts, _| {
             parts.elicitation_recovery = Some(
-                crate::control::elicitation_recovery::ElicitationRecoveryCapability::default(),
+                crate::elicitation_recovery::ElicitationRecoveryCapability::default(),
             );
         });
         Ok(())

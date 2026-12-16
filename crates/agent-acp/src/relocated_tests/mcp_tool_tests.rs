@@ -2,10 +2,10 @@
 //! `agent/execution/tool_calls.rs` (module `mcp_tool_tests`) in task 9.2: it names
 //! the ACP replay translation. The fixture is `test_utils::mcp_tool_rig`.
 
-use crate::acp::protocol::{SessionUpdate, ToolCallStatus};
-use crate::agent::execution::tool_calls::execute_tool_call;
-use crate::test_utils::mcp_tool_rig::*;
-use crate::test_utils::mock_tool_call;
+use querymt_agent_runtime::acp::protocol::{SessionUpdate, ToolCallStatus};
+use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_runtime::test_utils::mcp_tool_rig::*;
+use querymt_agent_runtime::test_utils::mock_tool_call;
 use querymt_agent_core::events::AgentEventKind;
 use std::time::Duration;
 
@@ -35,7 +35,7 @@ async fn is_error_result_is_a_failed_tool_call_with_server_text() {
         AgentEventKind::ToolCallEnd { is_error: true, result, .. } if result == "quota exceeded"
     ));
     let Some(SessionUpdate::ToolCallUpdate(update)) =
-        crate::acp::shared::translate_replay_event_to_update(end)
+        crate::shared::translate_replay_event_to_update(end)
     else {
         panic!("expected tool call update");
     };

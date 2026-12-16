@@ -2,12 +2,12 @@
 //! `agent/history_consistency_tests.rs` in task 9.2: it names the ACP replay.
 //! The rig is `test_utils::history_rig`.
 
-use crate::test_utils::history_rig::*;
+use querymt_agent_runtime::test_utils::history_rig::*;
 use querymt_agent_core::session::backend::StorageBackend;
 
 #[tokio::test]
 async fn replay_keeps_the_id() {
-    use crate::acp::protocol::SessionUpdate;
+    use querymt_agent_runtime::acp::protocol::SessionUpdate;
     use querymt_agent_core::events::{AgentEvent, AgentEventKind};
 
     let run = Run::new(ScriptedProvider::new(false, |_| done(10)), Setup::default()).await;
@@ -37,7 +37,7 @@ async fn replay_keeps_the_id() {
         .collect();
     assert_eq!(stored, [&message_id], "the journal keeps the id");
 
-    let replay = crate::acp::shared::replay_agent_events_to_session_notifications(
+    let replay = crate::shared::replay_agent_events_to_session_notifications(
         &run.session,
         durable.into_iter().map(AgentEvent::from),
     );

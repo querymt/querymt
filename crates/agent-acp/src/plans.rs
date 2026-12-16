@@ -21,8 +21,8 @@ pub struct SessionPlansChangedNotification {
 /// (empty for an emptied list).
 pub(crate) fn session_plans_changed_notification(
     session_id: &str,
-    entries: Vec<crate::acp::protocol::PlanEntry>,
-) -> Option<crate::acp::protocol::ExtNotification> {
+    entries: Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
+) -> Option<querymt_agent_runtime::acp::protocol::ExtNotification> {
     let plans = match querymt_agent_core::replay::todo_plans_meta(entries) {
         Some(serde_json::Value::Array(plans)) => plans,
         _ => Vec::new(),
@@ -36,7 +36,7 @@ pub(crate) fn session_plans_changed_notification(
             tracing::error!(%error, "failed to serialize the plansChanged params");
         })
         .ok()?;
-    Some(crate::acp::protocol::ExtNotification::new(
+    Some(querymt_agent_runtime::acp::protocol::ExtNotification::new(
         querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PLANS_CHANGED,
         std::sync::Arc::from(raw),
     ))
@@ -72,15 +72,15 @@ pub async fn announce_session_plans<F, Fut>(
         std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
     >,
     cancel: tokio_util::sync::CancellationToken,
-    plan_source: Option<std::sync::Arc<dyn crate::session::projection::ViewStore>>,
+    plan_source: Option<std::sync::Arc<dyn querymt_agent_runtime::session::projection::ViewStore>>,
     mut deliver: F,
 ) where
-    F: FnMut(crate::acp::protocol::ExtNotification) -> Fut,
+    F: FnMut(querymt_agent_runtime::acp::protocol::ExtNotification) -> Fut,
     Fut: std::future::Future<Output = bool> + Send,
 {
     use tokio::sync::broadcast::error::RecvError;
 
-    let mut announced: std::collections::HashMap<String, Vec<crate::acp::protocol::PlanEntry>> =
+    let mut announced: std::collections::HashMap<String, Vec<querymt_agent_runtime::acp::protocol::PlanEntry>> =
         std::collections::HashMap::new();
     loop {
         let event = tokio::select! {
@@ -134,12 +134,12 @@ pub async fn announce_session_plans<F, Fut>(
 /// announced before that differ from the stored ones. Forgets the announced
 /// state when the store cannot answer. Returns `false` when `deliver` did.
 async fn reconcile_announced<F, Fut>(
-    plan_source: Option<&dyn crate::session::projection::ViewStore>,
-    announced: &mut std::collections::HashMap<String, Vec<crate::acp::protocol::PlanEntry>>,
+    plan_source: Option<&dyn querymt_agent_runtime::session::projection::ViewStore>,
+    announced: &mut std::collections::HashMap<String, Vec<querymt_agent_runtime::acp::protocol::PlanEntry>>,
     deliver: &mut F,
 ) -> bool
 where
-    F: FnMut(crate::acp::protocol::ExtNotification) -> Fut,
+    F: FnMut(querymt_agent_runtime::acp::protocol::ExtNotification) -> Fut,
     Fut: std::future::Future<Output = bool> + Send,
 {
     let session_ids: Vec<String> = announced.keys().cloned().collect();
@@ -172,7 +172,7 @@ where
 #[cfg(test)]
 mod plans_changed_tests {
     use super::*;
-    use crate::test_utils::TestAgent;
+    use querymt_agent_runtime::test_utils::TestAgent;
     use querymt_agent_core::events::AgentEventKind;
     use std::time::Duration;
     use tokio::sync::mpsc;
@@ -211,7 +211,7 @@ mod plans_changed_tests {
                 move |notification| {
                     assert_eq!(
                         notification.method.as_ref(),
-                        crate::acp::shared::QMT_NOTIFICATION_SESSION_PLANS_CHANGED
+                        crate::shared::QMT_NOTIFICATION_SESSION_PLANS_CHANGED
                     );
                     let params = serde_json::from_str(notification.params.get()).unwrap();
                     let delivered = tx.send(params).is_ok();
@@ -393,7 +393,7 @@ mod plans_changed_tests {
     /// released, so the event stream can overflow while it waits.
     fn start_held(
         fixture: &TestAgent,
-        plan_source: Option<std::sync::Arc<dyn crate::session::projection::ViewStore>>,
+        plan_source: Option<std::sync::Arc<dyn querymt_agent_runtime::session::projection::ViewStore>>,
     ) -> (Notifications, std::sync::Arc<tokio::sync::Notify>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let release = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -536,7 +536,7 @@ mod plans_changed_tests {
 
     #[tokio::test]
     async fn active_connection_patch_and_notification_carry_the_same_plans() {
-        use crate::acp::shared::{AcpLiveEventTranslator, AcpSessionUpdateCapabilities};
+        use crate::shared::{AcpLiveEventTranslator, AcpSessionUpdateCapabilities};
 
         let fixture = TestAgent::new().await;
         let mut events = fixture.handle.subscribe_events();
@@ -569,7 +569,7 @@ mod plans_changed_tests {
     #[tokio::test]
     async fn capability_is_advertised() {
         let fixture = TestAgent::new().await;
-        let capabilities = crate::control::capabilities::get_capabilities(&fixture.handle);
+        let capabilities = querymt_agent_runtime::control::capabilities::get_capabilities(&fixture.handle);
         assert!(
             capabilities
                 .notifications

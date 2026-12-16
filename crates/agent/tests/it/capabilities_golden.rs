@@ -192,7 +192,7 @@ async fn every_listed_method_is_served_with_the_acp_extension() {
             |config, _service| {
                 querymt_agent_runtime::AgentRuntime::from_config_with(
                     config,
-                    vec![querymt_agent_runtime::acp::extension::factory()],
+                    vec![querymt_agent_acp::extension::factory()],
                 )
             },
         )

@@ -8,6 +8,5 @@ pub mod capabilities_fixtures;
 pub mod capabilities_ownership;
 pub mod delegate_models;
 pub use querymt_agent_services::control::delegation_notifications;
-pub mod elicitation_recovery;
 pub mod notifications;
 pub mod tool_inventory;

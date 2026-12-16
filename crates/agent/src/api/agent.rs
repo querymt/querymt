@@ -1226,7 +1226,7 @@ impl AgentBuilder {
         // extension, ahead of everything the root lists (deviations.md
         // DEV-185): it goes in `leading`, which `build_root` lists ahead of
         // the delegation extension (DEV-187).
-        let leading = vec![querymt_agent_runtime::acp::extension::factory()];
+        let leading = vec![querymt_agent_acp::extension::factory()];
         // The mesh's part of delegation: the routing of delegates that run on
         // a peer (built only when delegation is on). The members join the
         // mesh through the mesh's member installer, when the root joins it.

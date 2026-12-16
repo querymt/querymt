@@ -6,8 +6,8 @@
 //! Runtime totals, cycle scopes, ACP replay metadata and the ATIF export must
 //! all agree with the recorded attempts.
 
-use crate::session::backend::StorageBackend;
-use crate::session::sqlite_storage::SqliteStorage;
+use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
 use querymt::providers::{ModelPricing, value_usage};
 use querymt::{CacheWriteTiers, Usage};
 use querymt_agent_core::accounting::samples::{sample_settlement, sample_start};
@@ -271,7 +271,7 @@ async fn mixed_scenario_agrees_across_runtime_restart_acp_and_export() {
     assert_eq!(from_journal, after_restart);
 
     // ACP replay carries the same accounting metadata.
-    let replay = crate::acp::shared::replay_agent_events_materialized(
+    let replay = crate::shared::replay_agent_events_materialized(
         SESSION,
         journal_events.clone(),
         &Default::default(),
@@ -288,7 +288,7 @@ async fn mixed_scenario_agrees_across_runtime_restart_acp_and_export() {
     // No context limit was ever reported, so no usage_update is fabricated.
     assert!(!replay.iter().any(|n| matches!(
         n.update,
-        crate::acp::protocol::SessionUpdate::UsageUpdate(_)
+        querymt_agent_runtime::acp::protocol::SessionUpdate::UsageUpdate(_)
     )));
 
     // The export's total and attempt list match the recorded attempts.

@@ -169,7 +169,7 @@ pub(super) struct MethodEntry {
 /// Where the session of a session-scoped call is and whether the session is
 /// attached before the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
+#[cfg_attr(not(feature = "test-support"), non_exhaustive)]
 pub struct MethodScope {
     /// The session the call is about.
     pub session_id: String,

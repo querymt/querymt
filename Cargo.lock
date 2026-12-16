@@ -14915,6 +14915,7 @@ dependencies = [
  "opentelemetry",
  "parking_lot 0.13.0",
  "querymt",
+ "querymt-agent-acp",
  "querymt-agent-core",
  "querymt-agent-delegation",
  "querymt-agent-dotagents",
@@ -14953,6 +14954,44 @@ dependencies = [
  "url",
  "uuid 1.29.3",
  "wasm-bindgen-cli-support",
+]
+
+[[package]]
+name = "querymt-agent-acp"
+version = "0.6.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "async-trait",
+ "axum",
+ "futures-util",
+ "hex",
+ "kameo",
+ "log",
+ "opentelemetry",
+ "opentelemetry-semantic-conventions",
+ "opentelemetry_sdk",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-protocol-types",
+ "querymt-agent-runtime",
+ "querymt-agent-services",
+ "querymt-agent-session-core",
+ "querymt-agent-sqlite",
+ "querymt-workspace-hack",
+ "rand 0.10.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "typeshare",
 ]
 
 [[package]]

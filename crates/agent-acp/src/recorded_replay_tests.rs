@@ -21,11 +21,11 @@
 //! cargo t-runtime --run-ignored only -E 'test(/record_the_replay_fixture/)'
 //! ```
 
-use crate::acp::shared::{
+use crate::shared::{
     AcpLiveEventTranslator, AcpSessionUpdateCapabilities, replay_agent_events_materialized,
     translate_replay_event_to_updates,
 };
-use crate::session::domain::{Delegation, DelegationStatus};
+use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus};
 use querymt_agent_core::events::{
     AgentEvent, AgentEventKind, Durability, DurableEvent, EphemeralEvent, EventEnvelope,
     EventOrigin, classify_durability,

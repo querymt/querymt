@@ -192,13 +192,12 @@ impl Extension for Core {
 extension_value!(Sessions, "sessions");
 
 /// The delivery barrier of the transport's prompt wait
-/// (`Sessions::session_delivery_barrier`), for the tests of `querymt-agent`
-/// that pin it; `test-support` only.
+/// (`Sessions::session_delivery_barrier`), called by the ACP package and by
+/// the tests of `querymt-agent` that pin it.
 ///
 /// # Errors
 ///
 /// Fails when the live owner of `session_id` cannot publish its marker.
-#[cfg(any(test, feature = "test-support"))]
 pub async fn session_delivery_barrier(
     runtime_of: &AgentRuntime,
     session_id: &str,

@@ -1,9 +1,9 @@
 //! Tests of the ACP extension (`acp/extension.rs`). The recovery test moved
 //! here from `agent/handle/ext_methods.rs` in task 9.2 (deviations.md DEV-185).
 
-use crate::acp::protocol::{Error, ExtRequest};
-use crate::send_agent::SendAgent;
-use crate::test_utils::TestAgent;
+use querymt_agent_runtime::acp::protocol::{Error, ExtRequest};
+use querymt_agent_runtime::send_agent::SendAgent;
+use querymt_agent_runtime::test_utils::TestAgent;
 use serde_json::value::RawValue;
 use std::sync::Arc;
 
@@ -24,14 +24,14 @@ async fn call(agent: &TestAgent, method: &str) -> Result<serde_json::Value, Erro
 /// not method-not-found.
 #[tokio::test]
 async fn recovery_method_called_outside_a_client_connection() {
-    use crate::control::elicitation_recovery::{
+    use crate::elicitation_recovery::{
         ELICITATION_RECOVERY_ATTACH_METHOD, ELICITATION_RECOVERY_DENIED_CODE,
         ELICITATION_RECOVERY_LIST_PENDING_METHOD, ElicitationRecoveryDenialReason,
         elicitation_recovery_denied,
     };
     let agent = TestAgent::new()
         .await
-        .with_extensions(vec![crate::acp::extension::factory()]);
+        .with_extensions(vec![crate::extension::factory()]);
     let denied = elicitation_recovery_denied(ElicitationRecoveryDenialReason::InsecureTransport);
     for method in [
         ELICITATION_RECOVERY_LIST_PENDING_METHOD,

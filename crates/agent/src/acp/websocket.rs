@@ -1615,7 +1615,7 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
 
     // Plan changes of sessions this connection does not follow (session list).
     let plans_tx = connection.tx.clone();
-    tokio::spawn(querymt_agent_runtime::acp::plans::announce_session_plans(
+    tokio::spawn(querymt_agent_acp::plans::announce_session_plans(
         state.agent.config.event_sink.fanout().subscribe(),
         connection.connection_cancel.clone(),
         state.agent.config.storage.view_store(),

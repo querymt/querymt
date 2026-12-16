@@ -2,8 +2,8 @@
 //! its ordering against child traffic, and the delegate tool call's session
 //! reference, for clients that advertise `subagents`.
 
-use crate::acp::shared::{AcpLiveEventTranslator, AcpSessionUpdateCapabilities};
-use crate::session::domain::{Delegation, DelegationStatus, ForkOrigin, ForkPointType};
+use crate::shared::{AcpLiveEventTranslator, AcpSessionUpdateCapabilities};
+use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus, ForkOrigin, ForkPointType};
 use querymt_agent_core::delegation_update::DelegationStage;
 use querymt_agent_core::events::{
     AgentEventKind, DurableEvent, EphemeralEvent, EventEnvelope, EventOrigin,
@@ -764,7 +764,7 @@ fn replayed(
     events: Vec<querymt_agent_core::events::AgentEvent>,
     capabilities: AcpSessionUpdateCapabilities,
 ) -> Vec<Value> {
-    crate::acp::shared::replay_agent_events_materialized(
+    crate::shared::replay_agent_events_materialized(
         PARENT,
         events,
         &std::collections::HashMap::new(),
@@ -869,7 +869,7 @@ fn replay_fails_the_tool_call_of_a_failed_or_cancelled_delegation() {
 
 #[tokio::test]
 async fn snapshot_shows_a_running_delegation() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
     let session_id = fixture.create_session().await;
     let stream = fixture.config.event_sink.session_stream(&session_id);
     stream.emit(AgentEventKind::DelegationRequested {
@@ -903,9 +903,9 @@ async fn snapshot_shows_a_running_delegation() {
     .await
     .expect("events are published");
 
-    let snapshot = crate::session::load_session_snapshot(
+    let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
         &session_id,
     )
     .await
@@ -928,7 +928,7 @@ async fn snapshot_shows_a_running_delegation() {
 
 #[tokio::test]
 async fn snapshot_shows_a_queued_delegation() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
     let session_id = fixture.create_session().await;
     let stream = fixture.config.event_sink.session_stream(&session_id);
     stream.emit(AgentEventKind::DelegationRequested {
@@ -951,9 +951,9 @@ async fn snapshot_shows_a_queued_delegation() {
     .await
     .expect("events are published");
 
-    let snapshot = crate::session::load_session_snapshot(
+    let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
         &session_id,
     )
     .await
@@ -974,7 +974,7 @@ async fn snapshot_shows_a_queued_delegation() {
 // agent-delegation / Snapshot omits a delegation that ended without a child
 #[tokio::test]
 async fn snapshot_omits_a_delegation_that_ended_without_a_child() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
     let session_id = fixture.create_session().await;
     let stream = fixture.config.event_sink.session_stream(&session_id);
     stream.emit(AgentEventKind::DelegationRequested {
@@ -1003,9 +1003,9 @@ async fn snapshot_omits_a_delegation_that_ended_without_a_child() {
     .await
     .expect("events are published");
 
-    let snapshot = crate::session::load_session_snapshot(
+    let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
         &session_id,
     )
     .await
@@ -1021,7 +1021,7 @@ async fn snapshot_omits_a_delegation_that_ended_without_a_child() {
 
 #[tokio::test]
 async fn snapshot_omits_delegations_that_have_a_child() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
     let session_id = fixture.create_session().await;
     let stream = fixture.config.event_sink.session_stream(&session_id);
     stream.emit(AgentEventKind::DelegationRequested {
@@ -1055,9 +1055,9 @@ async fn snapshot_omits_delegations_that_have_a_child() {
     .await
     .expect("events are published");
 
-    let snapshot = crate::session::load_session_snapshot(
+    let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
         &session_id,
     )
     .await
@@ -1075,7 +1075,7 @@ async fn snapshot_omits_delegations_that_have_a_child() {
 
 /// The state of `delegation-1` while it waits for a slot, as a load
 /// snapshot's `delegationUpdates` carries it.
-fn queued_observation() -> crate::control::delegation_notifications::DelegationUpdateNotification {
+fn queued_observation() -> querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification {
     let mut live = translator(subagents());
     live.translate_event(&requested());
     live.translate_event(&stage(3, Some(DelegationStage::Queued)))
@@ -1108,12 +1108,12 @@ async fn seed_from_load(
     translator: AcpLiveEventTranslator,
     meta: &serde_json::Map<String, Value>,
 ) -> AcpLiveEventTranslator {
-    let view = super::snapshot_view::LoadSnapshotView::from_meta(Some(meta)).expect("a snapshot");
+    let view = crate::snapshot_view::LoadSnapshotView::from_meta(Some(meta)).expect("a snapshot");
     let translator = std::sync::Arc::new(std::sync::Mutex::new(translator));
-    crate::acp::shared::seed_translator_from_load(
+    crate::shared::seed_translator_from_load(
         None,
         PARENT,
-        &crate::acp::protocol::LoadSessionResponse::new(),
+        &querymt_agent_runtime::acp::protocol::LoadSessionResponse::new(),
         Some(&view),
         &translator,
     )
@@ -1196,7 +1196,7 @@ fn lag_recovery_clears_the_stage_of_a_delegation_that_ended_meanwhile() {
 
     // The cancellation was lost in the lag; the recovery observes its end.
     let mut ended = queued_observation();
-    ended.state = crate::control::delegation_notifications::DelegationUpdateState::Cancelled;
+    ended.state = querymt_agent_runtime::control::delegation_notifications::DelegationUpdateState::Cancelled;
     ended.finished_at = Some(5);
     ended.stage = None;
     ended.session_seq = Some(5);
@@ -1229,7 +1229,7 @@ fn lag_recovery_without_the_subagents_capability_sends_no_stage() {
 #[tokio::test]
 async fn full_load_of_a_queued_delegation_then_cancel_clears_the_stage() {
     // End to end: the snapshot as the agent builds it.
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
     let session_id = fixture.create_session().await;
     let stream = fixture.config.event_sink.session_stream(&session_id);
     stream.emit(AgentEventKind::DelegationRequested {
@@ -1251,9 +1251,9 @@ async fn full_load_of_a_queued_delegation_then_cancel_clears_the_stage() {
     })
     .await
     .expect("events are published");
-    let snapshot = crate::session::load_session_snapshot(
+    let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
         &session_id,
     )
     .await
@@ -1262,15 +1262,15 @@ async fn full_load_of_a_queued_delegation_then_cancel_clears_the_stage() {
         querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_owned(),
         serde_json::to_value(&snapshot).unwrap(),
     )]);
-    let view = super::snapshot_view::LoadSnapshotView::from_meta(Some(&meta)).unwrap();
+    let view = crate::snapshot_view::LoadSnapshotView::from_meta(Some(&meta)).unwrap();
     assert_eq!(view.delegate_stages.len(), 1, "{:?}", view.delegate_stages);
     assert_eq!(view.delegate_stages[0].tool_call_id, "t2");
 
     let translator = std::sync::Arc::new(std::sync::Mutex::new(translator(subagents())));
-    crate::acp::shared::seed_translator_from_load(
+    crate::shared::seed_translator_from_load(
         None,
         &session_id,
-        &crate::acp::protocol::LoadSessionResponse::new(),
+        &querymt_agent_runtime::acp::protocol::LoadSessionResponse::new(),
         Some(&view),
         &translator,
     )

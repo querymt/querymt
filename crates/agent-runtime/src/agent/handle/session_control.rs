@@ -185,7 +185,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    pub(crate) async fn bound_session_handle(
+    pub async fn bound_session_handle(
         &self,
         session_id: &str,
     ) -> Result<
@@ -230,13 +230,8 @@ impl AgentRuntime {
     /// Live actor for a session, wherever it is registered: this handle or an
     /// already built profile runtime or delegate. `None` when no actor is
     /// materialized. Unlike [`Self::bound_session_handle`], never builds a
-    /// runtime or delegate. `pub` only under `test-support` (DEV-108).
-    #[cfg(any(test, feature = "test-support"))]
+    /// runtime or delegate. Called by the ACP package.
     pub async fn owned_session_ref(&self, id: &str) -> Option<Arc<dyn SessionEndpoint>> {
-        self.live_session_ref(id).await
-    }
-    #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) async fn owned_session_ref(&self, id: &str) -> Option<Arc<dyn SessionEndpoint>> {
         self.live_session_ref(id).await
     }
 

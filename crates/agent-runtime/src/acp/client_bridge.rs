@@ -110,12 +110,12 @@ pub enum ClientBridgeMessage {
 }
 
 #[derive(Default)]
-pub(crate) struct NotificationForwardingState {
+pub struct NotificationForwardingState {
     pending_error: Option<String>,
 }
 
 impl NotificationForwardingState {
-    pub(crate) fn record_result<E: std::fmt::Debug>(&mut self, result: Result<(), E>) {
+    pub fn record_result<E: std::fmt::Debug>(&mut self, result: Result<(), E>) {
         if let Err(error) = result
             && self.pending_error.is_none()
         {
@@ -123,7 +123,7 @@ impl NotificationForwardingState {
         }
     }
 
-    pub(crate) fn take_flush_result(&mut self) -> Result<(), String> {
+    pub fn take_flush_result(&mut self) -> Result<(), String> {
         match self.pending_error.take() {
             Some(error) => Err(error),
             None => Ok(()),

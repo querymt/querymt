@@ -12,7 +12,7 @@ use querymt_agent_core::events::AgentEventKind;
 /// The mode, reasoning-effort and model options a session's events last set.
 #[derive(Default)]
 pub struct SessionConfigProjection {
-    pub(crate) options: Vec<SessionConfigOption>,
+    pub options: Vec<SessionConfigOption>,
 }
 
 impl SessionConfigProjection {
