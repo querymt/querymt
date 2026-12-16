@@ -7,6 +7,9 @@
 //! `protocol`, `client_bridge`, `cwd`, `trace_context`); this package depends on
 //! the kernel and on no feature package.
 
+// Test helpers take owned values for brevity, as the kernel's tests do.
+#![cfg_attr(test, allow(clippy::needless_pass_by_value))]
+
 #[doc(hidden)]
 pub mod delivery;
 pub mod elicitation_recovery;
