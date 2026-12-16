@@ -15,6 +15,20 @@ pub(super) fn format_prefixed_error_chain(prefix: &str, err: &anyhow::Error) -> 
     format!("{prefix}: {}", format_error_chain(err))
 }
 
+#[cfg(feature = "remote")]
+pub(super) fn with_error_session_id(
+    mut error: agent_client_protocol::Error,
+    session_id: &str,
+) -> agent_client_protocol::Error {
+    let mut data = match error.data.take() {
+        Some(value @ serde_json::Value::Object(_)) => value,
+        Some(detail) => serde_json::json!({"message": detail}),
+        None => serde_json::json!({"message": error.message}),
+    };
+    data["sessionId"] = serde_json::json!(session_id);
+    error.data(data)
+}
+
 /// Helper to build an `ExtResponse` from a serializable value.
 pub(super) fn ext_json_response<T: serde::Serialize>(
     value: &T,

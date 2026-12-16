@@ -1,6 +1,132 @@
 use super::*;
+use crate::session::location::{SessionLocation, resolve_session_location};
+
+#[cfg(feature = "remote")]
+pub(super) enum RemoteOpenOwner {
+    Bookmarked(crate::session::store::RemoteSessionBookmark),
+    Discovered { node_id: String },
+}
+
+#[cfg(feature = "remote")]
+impl RemoteOpenOwner {
+    pub(super) fn node_id(&self) -> &str {
+        match self {
+            Self::Bookmarked(bookmark) => &bookmark.node_id,
+            Self::Discovered { node_id } => node_id,
+        }
+    }
+}
+
+fn session_open_not_found(session_id: &str, message: &str) -> Error {
+    Error::new(
+        agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+        message,
+    )
+    .data(serde_json::json!({
+        "message": message,
+        "sessionId": session_id,
+    }))
+}
 
 impl LocalAgentHandle {
+    async fn session_location_for_open(&self, session_id: &str) -> Result<SessionLocation, Error> {
+        let store = self.config.provider.history_store();
+        match resolve_session_location(store.as_ref(), session_id)
+            .await
+            .map_err(Error::into_internal_error)?
+        {
+            SessionLocation::Conflict { .. } => {
+                Err(Error::invalid_params().data(serde_json::json!({
+                    "message": "Session ID exists both locally and remotely",
+                    "sessionId": session_id,
+                })))
+            }
+            // Some callers register a local actor without a durable row.
+            SessionLocation::NotFound
+                if self
+                    .registry
+                    .lock()
+                    .await
+                    .get(session_id)
+                    .is_some_and(|actor| !actor.is_remote()) =>
+            {
+                Ok(SessionLocation::Local)
+            }
+            location => Ok(location),
+        }
+    }
+
+    #[cfg(not(feature = "remote"))]
+    pub(super) async fn ensure_local_session_for_open(
+        &self,
+        session_id: &str,
+    ) -> Result<(), Error> {
+        match self.session_location_for_open(session_id).await? {
+            SessionLocation::Local => Ok(()),
+            SessionLocation::Remote { .. } => Err(session_open_not_found(
+                session_id,
+                "Session is owned by a peer, but this build does not support mesh sessions",
+            )),
+            _ => Err(session_open_not_found(
+                session_id,
+                "Session not found locally",
+            )),
+        }
+    }
+
+    /// Check durable ownership before looking at mesh hints or doing network I/O.
+    #[cfg(feature = "remote")]
+    pub(super) async fn remote_owner_for_open(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<RemoteOpenOwner>, Error> {
+        match self.session_location_for_open(session_id).await? {
+            SessionLocation::Local => return Ok(None),
+            SessionLocation::Remote { bookmark } => {
+                return Ok(Some(RemoteOpenOwner::Bookmarked(bookmark)));
+            }
+            SessionLocation::NotFound => {}
+            SessionLocation::Conflict { .. } => unreachable!("location conflicts are rejected"),
+        }
+
+        // Listing also covers cold sessions that have no actor publication. A
+        // hint is only used to address the normal access-checked connect path.
+        if let Some(node_id) = self.listed_session_owners.get(session_id) {
+            return Ok(Some(RemoteOpenOwner::Discovered { node_id }));
+        }
+        let Some(mesh) = self.mesh() else {
+            return Err(session_open_not_found(
+                session_id,
+                "Session not found locally; mesh is not running",
+            ));
+        };
+        let budget = super::remote_connect::RemoteConnectReason::Open.connect_budget() / 3;
+        let lookup = tokio::time::timeout(
+            budget,
+            Self::lookup_remote_session_actor(&mesh, session_id, None),
+        )
+        .await;
+        let message = match lookup {
+            Ok(Ok(found)) => {
+                return found
+                    .and_then(|(actor, _)| actor.id().peer_id().map(ToString::to_string))
+                    .map(|node_id| Some(RemoteOpenOwner::Discovered { node_id }))
+                    .ok_or_else(|| {
+                        session_open_not_found(
+                            session_id,
+                            "Session not found locally or on any reachable mesh peer",
+                        )
+                    });
+            }
+            Ok(Err(reason)) => format!("Mesh session owner lookup failed: {reason}"),
+            Err(_) => "Mesh session owner lookup timed out".into(),
+        };
+        Err(Error::new(-32603, message.clone()).data(serde_json::json!({
+            "message": message,
+            "sessionId": session_id,
+        })))
+    }
+
     /// Ask a remote node manager over the protocol negotiated with its node.
     #[cfg(feature = "remote")]
     pub(super) async fn ask_node_manager<M, T>(
@@ -55,19 +181,25 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
     ) -> Result<Option<String>, Error> {
-        let store = self.config.provider.history_store();
-        match crate::session::location::resolve_session_location(store.as_ref(), session_id.trim())
-            .await
-            .map_err(Error::into_internal_error)?
-        {
-            crate::session::location::SessionLocation::Remote { bookmark } => {
-                Ok(Some(bookmark.node_id))
+        let Some(owner) = self.remote_owner_for_open(session_id).await? else {
+            return Ok(None);
+        };
+        let node_id = match owner {
+            RemoteOpenOwner::Bookmarked(bookmark) => bookmark.node_id,
+            RemoteOpenOwner::Discovered { node_id } => {
+                self.ensure_remote_session_connected(
+                    session_id,
+                    Some(&node_id),
+                    super::remote_connect::RemoteConnectReason::Open,
+                )
+                .await
+                .map_err(|error| {
+                    super::utils::with_error_session_id(error.to_acp_error(), session_id)
+                })?;
+                node_id
             }
-            crate::session::location::SessionLocation::Conflict { .. } => {
-                Err(Error::invalid_params().data("session location conflict"))
-            }
-            _ => Ok(None),
-        }
+        };
+        Ok(Some(node_id))
     }
 
     #[cfg(feature = "remote")]
@@ -89,13 +221,14 @@ impl LocalAgentHandle {
         node_id: &str,
         request: crate::control::delegate_models::DelegateModelsRequest,
     ) -> Result<crate::control::delegate_models::DelegateAssignmentsInfo, Error> {
-        let manager = self.find_node_manager(node_id).await?;
+        let manager = self.find_node_manager(node_id).await.map_err(|error| {
+            super::utils::with_error_session_id(error, request.session_id.trim())
+        })?;
+        let request = crate::agent::remote::node_manager::GetRemoteDelegateModels(request);
         let mut result = self
-            .ask_node_manager::<_, Error>(
-                &manager,
-                &crate::agent::remote::node_manager::GetRemoteDelegateModels(request),
-            )
-            .await?;
+            .ask_node_manager::<_, Error>(&manager, &request)
+            .await
+            .map_err(|error| Self::delegate_owner_call_error(error, &request.0.session_id))?;
         let viewer = self.mesh().map(|mesh| mesh.peer_id().to_string());
         for assignment in &mut result.assignments {
             Self::qualify_owner_model(&mut assignment.model.0, node_id, viewer.as_deref());
@@ -127,6 +260,9 @@ impl LocalAgentHandle {
         node_id: &str,
         mut request: crate::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<crate::control::delegate_models::SetDelegateModelResponse, Error> {
+        let manager = self.find_node_manager(node_id).await.map_err(|error| {
+            super::utils::with_error_session_id(error, request.session_id.trim())
+        })?;
         // In the client catalog an unqualified model is local to this viewer,
         // not to the owner receiving the forwarded request.
         if request.model_id.0.is_some() && request.node_id.is_none() {
@@ -137,13 +273,11 @@ impl LocalAgentHandle {
                     .to_string(),
             );
         }
-        let manager = self.find_node_manager(node_id).await?;
+        let request = crate::agent::remote::node_manager::SetRemoteDelegateModel(request);
         let mut result = self
-            .ask_node_manager::<_, Error>(
-                &manager,
-                &crate::agent::remote::node_manager::SetRemoteDelegateModel(request),
-            )
-            .await?;
+            .ask_node_manager::<_, Error>(&manager, &request)
+            .await
+            .map_err(|error| Self::delegate_owner_call_error(error, &request.0.session_id))?;
         Self::qualify_owner_model(
             &mut result.model.0,
             node_id,
@@ -152,6 +286,22 @@ impl LocalAgentHandle {
                 .as_deref(),
         );
         Ok(result)
+    }
+
+    #[cfg(feature = "remote")]
+    fn delegate_owner_call_error(error: Error, session_id: &str) -> Error {
+        // Preserve owner-side errors such as optimistic revision conflicts.
+        if crate::error::AgentError::is_acp_mesh_access_denied(&error)
+            || error
+                .data
+                .as_ref()
+                .and_then(|data| data.get("category"))
+                .is_some_and(|category| category == "remote_transport")
+        {
+            super::utils::with_error_session_id(error, session_id.trim())
+        } else {
+            error
+        }
     }
 
     /// Typed failure for the attachment health-check timeout: ReplyTimeout with

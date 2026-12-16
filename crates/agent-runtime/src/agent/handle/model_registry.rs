@@ -61,7 +61,7 @@ impl LocalAgentHandle {
                 let mesh = self.mesh().ok_or_else(|| {
                     agent_client_protocol::Error::from(AgentError::MeshNotBootstrapped)
                 })?;
-                match Self::lookup_remote_session_actor(&mesh, session_id, node_id).await {
+                match Self::lookup_remote_session_actor(&mesh, session_id, Some(node_id)).await {
                     Ok(Some((found, _))) => Ok(found),
                     Ok(None) => Err(agent_client_protocol::Error::from(
                         AgentError::RemoteSessionNotFound {

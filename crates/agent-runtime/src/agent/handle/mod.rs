@@ -164,6 +164,11 @@ pub struct LocalAgentHandle {
     #[cfg(feature = "remote")]
     pub remote_node_cache: Arc<RemoteNodeMetadataCache>,
 
+    /// Recent owners observed in authorized live session listings. These are
+    /// routing hints, not bookmarks or proof that the peer still grants access.
+    #[cfg(feature = "remote")]
+    pub(crate) listed_session_owners: moka::sync::Cache<String, String>,
+
     /// Per-session single-flight gates for the remote connection coordinator
     /// (`remote_connect`). Kept independent of the registry mutex so recovery
     /// never holds registry state across network work (plan §2).

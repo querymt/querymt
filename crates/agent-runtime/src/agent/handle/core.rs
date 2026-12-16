@@ -176,6 +176,11 @@ impl LocalAgentHandle {
             #[cfg(feature = "remote")]
             remote_node_cache: Arc::new(RemoteNodeMetadataCache::new()),
             #[cfg(feature = "remote")]
+            listed_session_owners: moka::sync::Cache::builder()
+                .max_capacity(8_192)
+                .time_to_live(std::time::Duration::from_secs(30 * 60))
+                .build(),
+            #[cfg(feature = "remote")]
             remote_connect_gates: Default::default(),
             #[cfg(feature = "remote")]
             remote_connect_cooldowns: Default::default(),
@@ -566,20 +571,21 @@ impl LocalAgentHandle {
 
     /// `session/load` of a session another node owns.
     #[cfg(feature = "remote")]
-    fn load_bookmarked_remote_session<'a>(
+    fn load_remote_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: crate::session::store::RemoteSessionBookmark,
+        owner: super::remote_sessions::RemoteOpenOwner,
         window: Option<crate::session::history_window::LoadWindow>,
     ) -> futures_util::future::BoxFuture<'a, Result<LoadSessionResponse, Error>> {
         use crate::agent::handle::remote_connect::{RemoteConnectOptions, RemoteConnectReason};
         Box::pin(async move {
+            let node_id = owner.node_id();
             let opened = self
                 .open_remote_session(
                     session_id,
-                    &bookmark.node_id,
+                    node_id,
                     RemoteConnectOptions {
-                        node_hint: Some(&bookmark.node_id),
+                        node_hint: Some(node_id),
                         peer_label: None,
                         preferred_scope: None,
                         reason: RemoteConnectReason::Open,
@@ -591,7 +597,20 @@ impl LocalAgentHandle {
                     window,
                     None,
                 )
-                .await?;
+                .await
+                .map_err(|error| super::utils::with_error_session_id(error, session_id))?;
+            let bookmark = match owner {
+                super::remote_sessions::RemoteOpenOwner::Bookmarked(bookmark) => bookmark,
+                super::remote_sessions::RemoteOpenOwner::Discovered { .. } => self
+                    .remote_owner_bookmark(session_id)
+                    .await?
+                    .ok_or_else(|| {
+                        Error::internal_error().data(serde_json::json!({
+                            "message": "Opened remote session has no bookmark",
+                            "sessionId": session_id,
+                        }))
+                    })?,
+            };
             let mut meta = serde_json::Map::new();
             meta.insert(
                 crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.into(),
@@ -1127,15 +1146,14 @@ impl LocalAgentHandle {
         let session_id = req.session_id.to_string();
         let load_window = crate::session::history_window::load_window_from_meta(req.meta.as_ref());
 
-        // Resolve durable remote ownership before profile routing or local
-        // materialization. A bookmark lookup is local I/O; mesh recovery is
-        // only attempted when this ID is actually remote.
         #[cfg(feature = "remote")]
-        if let Some(bookmark) = self.remote_owner_bookmark(&session_id).await? {
+        if let Some(owner) = self.remote_owner_for_open(&session_id).await? {
             return self
-                .load_bookmarked_remote_session(&session_id, bookmark, load_window)
+                .load_remote_session(&session_id, owner, load_window)
                 .await;
         }
+        #[cfg(not(feature = "remote"))]
+        self.ensure_local_session_for_open(&session_id).await?;
 
         // A read-only session (previous owner, archived workspace) replays its
         // history but never materializes: no actor, no lease, no cwd inside a
