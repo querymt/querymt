@@ -342,31 +342,83 @@ for f in \
   qmacp-1.2.3-x86_64-pc-windows-msvc.zip \
   qmcp-1.2.3-x86_64-unknown-freebsd.tar.gz \
   QueryMT-Desktop-1.2.3-macos-aarch64.app.tar.gz \
+  QueryMT-Desktop-1.2.3-macos-aarch64.dmg \
+  QueryMT-Desktop-1.2.3-linux-x86_64.AppImage \
   querymt-desktop-web-1.2.3.tar.gz \
   release.json release.json.minisig mystery.bin; do : > "$notes_dir/$f"; done
+head -c 5000000 /dev/zero > "$notes_dir/QueryMT-Desktop-1.2.3-macos-aarch64.dmg"
+head -c 2048 /dev/zero > "$notes_dir/qmcp-1.2.3-x86_64-unknown-freebsd.tar.gz"
 "$here/write-release-notes.sh" querymt/querymt v1.2.3 1.2.3 "$notes_dir" "$tmp/notes.md"
-expect_eq "notes: qmt label and link" \
-  "| macOS Intel | [qmt-1.2.3-x86_64-apple-darwin.tar.gz](https://github.com/querymt/querymt/releases/download/v1.2.3/qmt-1.2.3-x86_64-apple-darwin.tar.gz) |" \
+
+# Heading of the platform section a file is listed under.
+notes_section_of() { # file notes-file
+  awk -v f="$1" '/^### /{h=$0} index($0,f){print h; exit}' "$2"
+}
+notes_url="https://github.com/querymt/querymt/releases/download/v1.2.3"
+expect_eq "notes: qmt row (label, link, size)" \
+  "- [qmt]($notes_url/qmt-1.2.3-x86_64-apple-darwin.tar.gz) - 0 B" \
   "$(grep -F 'qmt-1.2.3-x86_64-apple-darwin.tar.gz' "$tmp/notes.md")"
 expect_eq "notes: qmtcode static label" \
-  "| Linux ARM64 (static) | [qmtcode-1.2.3-aarch64-unknown-linux-musl.tar.gz](https://github.com/querymt/querymt/releases/download/v1.2.3/qmtcode-1.2.3-aarch64-unknown-linux-musl.tar.gz) |" \
+  "- [qmtcode (static)]($notes_url/qmtcode-1.2.3-aarch64-unknown-linux-musl.tar.gz) - 0 B" \
   "$(grep -F 'qmtcode-1.2.3' "$tmp/notes.md")"
-for heading in "QueryMT (qmt)" "QueryMT Code (qmtcode)" "qmacp" "qmcp" \
-  "QueryMT Desktop" "QueryMT Desktop (web)" "Manifest" "Other assets"; do
-  if grep -qxF "### $heading" "$tmp/notes.md"; then pass "notes: section $heading"
-  else fail "notes: section $heading missing"; fi
+expect_eq "notes: desktop DMG row with MB size" \
+  "- [QueryMT Desktop (DMG)]($notes_url/QueryMT-Desktop-1.2.3-macos-aarch64.dmg) - 4.8 MB" \
+  "$(grep -F 'macos-aarch64.dmg' "$tmp/notes.md")"
+expect_eq "notes: KB size" "2 KB" \
+  "$(grep -F 'qmcp-1.2.3' "$tmp/notes.md" | sed 's/.* - //')"
+# Grouped by platform.
+expect_eq "notes: qmt under macOS Intel" "### macOS - Intel" \
+  "$(notes_section_of qmt-1.2.3-x86_64-apple-darwin "$tmp/notes.md")"
+expect_eq "notes: desktop dmg under macOS Apple Silicon" "### macOS - Apple Silicon" \
+  "$(notes_section_of macos-aarch64.dmg "$tmp/notes.md")"
+expect_eq "notes: desktop app bundle under macOS Apple Silicon" "### macOS - Apple Silicon" \
+  "$(notes_section_of macos-aarch64.app.tar.gz "$tmp/notes.md")"
+expect_eq "notes: qmtcode under Linux ARM64" "### Linux - ARM64" \
+  "$(notes_section_of qmtcode-1.2.3 "$tmp/notes.md")"
+expect_eq "notes: AppImage under Linux x86_64" "### Linux - x86_64" \
+  "$(notes_section_of linux-x86_64.AppImage "$tmp/notes.md")"
+expect_eq "notes: qmacp under Windows x64" "### Windows - x64" \
+  "$(notes_section_of qmacp-1.2.3 "$tmp/notes.md")"
+expect_eq "notes: qmcp under FreeBSD" "### FreeBSD - x86_64" \
+  "$(notes_section_of qmcp-1.2.3 "$tmp/notes.md")"
+for f in querymt-desktop-web-1.2.3.tar.gz release.json release.json.minisig mystery.bin; do
+  expect_eq "notes: $f under web/other" "### Web build & other files" \
+    "$(notes_section_of "$f" "$tmp/notes.md")"
 done
-if grep -q "mystery.bin" <(sed -n '/### Other assets/,$p' "$tmp/notes.md"); then
-  pass "notes: unknown file lands in Other assets"; else fail "notes: unknown file not in Other assets"; fi
+# Desktop leads its platform section.
+expect_eq "notes: desktop listed before tools" "- [QueryMT Desktop" \
+  "$(awk '/^### /{s=($0 ~ /macOS - Apple Silicon/)} s && /^- /{print substr($0,1,18); exit}' "$tmp/notes.md")"
+if grep -q '^|' "$tmp/notes.md"; then
+  fail "notes: no tables, link list only"; else pass "notes: no tables, link list only"; fi
 if grep -q 'gh attestation verify <file> --repo querymt/querymt' "$tmp/notes.md"; then
   pass "notes: verification note"; else fail "notes: verification note missing"; fi
-# Empty sections are omitted; the nightly tag is what URLs must use.
+if grep -q '^## Downloads' "$tmp/notes.md" && grep -q 'Pick your platform' "$tmp/notes.md"; then
+  pass "notes: intro"; else fail "notes: intro missing"; fi
+
+# Empty platforms are omitted; the nightly tag is what URLs must use.
 small="$tmp/notes-small"; mkdir -p "$small"; : > "$small/qmt-nightly-x86_64-apple-darwin.tar.gz"
 "$here/write-release-notes.sh" querymt/querymt nightly nightly "$small" "$tmp/notes-small.md"
-if grep -q '### qmacp' "$tmp/notes-small.md"; then
-  fail "notes: empty section omitted"; else pass "notes: empty section omitted"; fi
+if grep -q '### Windows' "$tmp/notes-small.md"; then
+  fail "notes: empty platform omitted"; else pass "notes: empty platform omitted"; fi
 expect_eq "notes: nightly tag in URLs" "1" \
   "$(grep -c 'releases/download/nightly/qmt-nightly-x86_64-apple-darwin.tar.gz' "$tmp/notes-small.md")"
+
+# Regression: populated first and last sections around empty ones must keep
+# every row under its own heading.
+gap="$tmp/notes-gap"; mkdir -p "$gap"
+: > "$gap/qmt-1.2.3-x86_64-apple-darwin.tar.gz"
+: > "$gap/qmt-1.2.3-x86_64-pc-windows-msvc.zip"
+: > "$gap/release.json"
+"$here/write-release-notes.sh" querymt/querymt v1.2.3 1.2.3 "$gap" "$tmp/notes-gap.md"
+expect_eq "notes: gap - macOS row" "### macOS - Intel" \
+  "$(notes_section_of qmt-1.2.3-x86_64-apple-darwin "$tmp/notes-gap.md")"
+expect_eq "notes: gap - Windows row" "### Windows - x64" \
+  "$(notes_section_of qmt-1.2.3-x86_64-pc-windows-msvc "$tmp/notes-gap.md")"
+expect_eq "notes: gap - manifest row" "### Web build & other files" \
+  "$(notes_section_of release.json "$tmp/notes-gap.md")"
+expect_eq "notes: gap - exactly three sections" "3" \
+  "$(grep -c '^### ' "$tmp/notes-gap.md")"
+
 empty="$tmp/notes-empty"; mkdir -p "$empty"
 if "$here/write-release-notes.sh" querymt/querymt v1.2.3 1.2.3 "$empty" "$tmp/x.md" 2>/dev/null; then
   fail "notes: empty artifacts dir fails"; else pass "notes: empty artifacts dir fails"; fi
