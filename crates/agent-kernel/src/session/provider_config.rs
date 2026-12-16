@@ -20,7 +20,6 @@ pub(crate) enum ProviderConfigMode<'a> {
 }
 
 pub(crate) struct ResolvedProviderConfig {
-    #[cfg(feature = "oauth")]
     pub builder_config: Value,
     pub pruned_config_str: String,
     pub generation_settings: crate::agent::utils::genai::GenerationSettings,
@@ -221,7 +220,6 @@ pub(crate) async fn resolve_provider_config(
     }
 
     let SharedResolvedProviderConfig {
-        #[cfg(feature = "oauth")]
         full_config,
         pruned_config,
         pruned_config_str,
@@ -253,7 +251,6 @@ pub(crate) async fn resolve_provider_config(
         .and_then(|value| serde_json::from_value(value.clone()).ok());
 
     Ok(ResolvedProviderConfig {
-        #[cfg(feature = "oauth")]
         builder_config: full_config,
         pruned_config_str,
         generation_settings,
@@ -424,7 +421,6 @@ mod tests {
                 .await
                 .expect("resolved config");
 
-        #[cfg(feature = "oauth")]
         {
             assert_eq!(
                 resolved.builder_config["base_url"],
@@ -448,7 +444,6 @@ mod tests {
             r#"{"properties":{"base_url":{},"api_key":{}}}"#,
         );
 
-        #[cfg(feature = "oauth")]
         {
             let binding = binding(&registry, factory.clone());
             let resolved =
@@ -460,14 +455,6 @@ mod tests {
                 resolved.builder_config["base_url"],
                 "https://override.invalid/v1"
             );
-        }
-
-        #[cfg(not(feature = "oauth"))]
-        {
-            let binding = binding(&registry, factory.clone());
-            let _ = resolve_provider_config(&binding, &initial, ProviderConfigMode::CatalogListing)
-                .await
-                .expect("resolved config");
         }
     }
 
@@ -637,7 +624,6 @@ mod tests {
         .await
         .expect("resolved config");
 
-        #[cfg(feature = "oauth")]
         {
             assert_eq!(resolved.builder_config["api_key"], "override-key");
             assert_eq!(resolved.builder_config["model"], "gpt-4o-mini");

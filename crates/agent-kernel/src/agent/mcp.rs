@@ -198,7 +198,7 @@ impl McpConnectContext {
     }
 
     /// Use a different credential backend (tests).
-    #[cfg(all(any(test, feature = "test-support"), feature = "oauth"))]
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[allow(dead_code)] // used with some feature sets only
     pub fn with_secret_backend(
@@ -210,7 +210,6 @@ impl McpConnectContext {
     }
 
     /// The credential backend for OAuth MCP servers.
-    #[cfg_attr(not(feature = "oauth"), allow(dead_code))]
     pub(crate) fn secret_backend(&self) -> std::sync::Arc<dyn crate::mcp_auth::SecretBackend> {
         self.secret_backend.clone()
     }
@@ -492,7 +491,6 @@ pub(crate) fn is_auth_required_error(err: &anyhow::Error) -> bool {
     };
     let mut current = Some(&*transport.error as &(dyn std::error::Error + 'static));
     while let Some(e) = current {
-        #[cfg(feature = "oauth")]
         if matches!(
             e.downcast_ref::<rmcp::transport::AuthError>(),
             Some(

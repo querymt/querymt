@@ -57,7 +57,6 @@
 set -euo pipefail
 
 AGENT_FEATURES="dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
-KERNEL_FEATURES="oauth,plugin-loaders,api"
 
 PKGS="protocol core index knowledge sqlite services config kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent"
 
@@ -145,7 +144,6 @@ done
 # `pkg/feature` keeps --features valid for a multi-package selection.
 features=""
 if hit agent; then features="$(qualify querymt-agent "$AGENT_FEATURES")"; fi
-if hit kernel; then features+="${features:+,}$(qualify querymt-agent-kernel "$KERNEL_FEATURES")"; fi
 if hit providers; then features+="${features:+,}$(qualify querymt-agent-providers "oauth,plugin-loaders")"; fi
 feature_flag=""
 if [[ -n $features ]]; then feature_flag="--features $features"; fi
@@ -179,8 +177,7 @@ sa knowledge lower "-p querymt-agent-knowledge --no-default-features"
 sa sqlite lower "-p querymt-agent-sqlite --no-default-features" "-p querymt-agent-sqlite --features test-support"
 sa services lower "-p querymt-agent-services --no-default-features" "-p querymt-agent-services --features test-support"
 sa config lower "-p querymt-agent-config"
-sa kernel upper "-p querymt-agent-kernel --no-default-features" "-p querymt-agent-kernel --features test-support" \
-  "-p querymt-agent-kernel --features $KERNEL_FEATURES"
+sa kernel upper "-p querymt-agent-kernel --no-default-features" "-p querymt-agent-kernel --features test-support"
 sa providers upper "-p querymt-agent-providers --no-default-features" "-p querymt-agent-providers --features oauth,plugin-loaders,test-support"
 sa mesh upper "-p querymt-agent-mesh" "-p querymt-agent-mesh --features test-support"
 sa scheduler upper "-p querymt-agent-scheduler"

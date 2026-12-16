@@ -5,7 +5,6 @@
 //! they were issued for: a server renamed onto another URL never receives
 //! another server's token.
 
-#[cfg(feature = "oauth")]
 use std::sync::Arc;
 
 /// Loopback redirect port used when a server configures none. Part of the
@@ -76,14 +75,12 @@ impl SecretBackend for KeyringBackend {
     }
 }
 
-#[cfg(feature = "oauth")]
 pub use store::*;
 
-#[cfg(all(feature = "oauth", any(test, feature = "test-support")))]
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
 
-#[cfg(feature = "oauth")]
 mod store {
     use super::*;
     use rmcp::transport::{AuthError, CredentialStore, StoredCredentials};

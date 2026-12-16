@@ -26,7 +26,7 @@ uuid.workspace = true
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-agent-index = { path = "../agent-index" }

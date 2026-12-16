@@ -46,7 +46,7 @@ impl ReportParts {
             transport: ControlTransportInfo {
                 acp: true,
                 stdio: true,
-                websocket: cfg!(feature = "api"),
+                websocket: false,
                 mesh: false,
                 mesh_transport: "none".to_string(),
             },

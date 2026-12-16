@@ -568,7 +568,7 @@ fn prepare_server(
 
 /// Start one MCP server: validate, then connect. Returns the server name, the
 /// connection and whether OAuth was applied.
-#[cfg(all(test, feature = "oauth"))]
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn start_mcp_server(
     server: &McpServer,
@@ -699,7 +699,6 @@ async fn start_prepared(
 ///
 /// Static headers go on `client` only; they are never sent to the
 /// authorization server, which uses rmcp's own HTTP client.
-#[cfg(feature = "oauth")]
 async fn oauth_transport(
     connect_ctx: &McpConnectContext,
     name: &str,
@@ -749,22 +748,6 @@ async fn oauth_transport(
         rmcp::transport::AuthClient::new(client, manager),
         config,
     ))
-}
-
-/// OAuth needs the `oauth` cargo feature.
-#[cfg(not(feature = "oauth"))]
-async fn oauth_transport(
-    _connect_ctx: &McpConnectContext,
-    _name: &str,
-    _url: &str,
-    _auth: &crate::config::McpAuth,
-    _client: reqwest::Client,
-    _config: StreamableHttpClientTransportConfig,
-) -> Result<StreamableHttpClientTransport<reqwest::Client>, Error> {
-    Err(Error::from(AgentError::McpServerFailed {
-        transport: "http".to_string(),
-        reason: "OAuth support is not enabled in this build".to_string(),
-    }))
 }
 
 /// Streamable HTTP over a Unix domain socket. `url` is used for request
@@ -994,7 +977,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[cfg(feature = "oauth")]
     use querymt_agent_core::events::SkippedMcpKind;
 
     /// The warning for a failed second listing hides a client-supplied
@@ -1053,7 +1035,6 @@ pub(crate) mod tests {
 
     /// OAuth connect (task 8.3) against a mock Streamable HTTP MCP server that
     /// requires a bearer token and serves a refresh-capable token endpoint.
-    #[cfg(feature = "oauth")]
     pub(crate) mod oauth_connect {
         use super::*;
         use crate::config::{McpAuth, McpServerConfig};
@@ -1632,7 +1613,7 @@ pub(crate) mod tests {
     /// Client-supplied servers that fail are skipped, with a time limit and
     /// without secrets in what is reported or logged (design D5, D11). Uses
     /// the mock HTTP MCP server of `oauth_connect` for the working server.
-    #[cfg(all(feature = "oauth", unix))]
+    #[cfg(unix)]
     mod client_connect {
         use super::oauth_connect::{Mock, seed_for, serve};
         use super::*;
@@ -1981,47 +1962,6 @@ done"#,
         }
     }
 
-    #[cfg(not(feature = "oauth"))]
-    #[tokio::test]
-    async fn oauth_without_the_feature_reports_it() {
-        use crate::config::{McpAuth, McpServerConfig};
-        use crate::session::backend::StorageBackend;
-        let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-            .await
-            .unwrap();
-        let sink = Arc::new(querymt_agent_services::event_sink::EventSink::new(
-            storage.event_journal(),
-            Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-        ));
-        let server = McpServerConfig::http("secured", "https://secured.test/mcp").with_auth(
-            McpAuth::OAuth {
-                client_id: None,
-                scopes: vec![],
-                redirect_port: None,
-                strict_scopes: false,
-            },
-        );
-        let ctx = McpConnectContext::from_config(std::slice::from_ref(&server));
-        let Err(err) = build_mcp_state(
-            &[server.to_acp()],
-            &ctx,
-            Default::default(),
-            sink,
-            "s1".into(),
-            &crate::agent::mcp::agent_implementation(),
-            McpToolState::empty(),
-            None,
-        )
-        .await
-        else {
-            panic!("must fail without the oauth feature");
-        };
-        assert!(
-            format!("{err:?}").contains("OAuth support is not enabled in this build"),
-            "{err:?}"
-        );
-    }
-
     #[test]
     fn unsupported_platform_error_names_the_server() {
         assert_eq!(
@@ -2163,7 +2103,7 @@ done"#,
 /// servers of `config_servers` with `backend` as the credential store; the context type
 /// stays crate-private. Forwarding only; fixed value: `pending_elicitations` is
 /// `Default::default()` (an empty map).
-#[cfg(all(any(test, feature = "test-support"), feature = "oauth"))]
+#[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::too_many_arguments)]
 // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
 #[allow(clippy::items_after_test_module)]

@@ -29,6 +29,8 @@ pub struct Extracted {
     /// Top-level keys of the report (outside `methods`, `notifications` and
     /// `features`) the package sets: the ACP extension's `elicitation_recovery`.
     pub parts: &'static [&'static str],
+    /// Keys of `transport` the package sets (the root's `websocket`).
+    pub transport: &'static [&'static str],
     /// The package lists its items only in some states of the runtime (the
     /// worktree methods need a workspace service), so the golden test of the
     /// plain composition does not compare them against every baseline state;
@@ -45,6 +47,7 @@ pub const EXTRACTED: &[Extracted] = &[
         notification_prefixes: &["querymt/schedules/"],
         flags: &["schedules", "remote_schedules"],
         parts: &[],
+        transport: &[],
         conditional: false,
     },
     Extracted {
@@ -53,6 +56,7 @@ pub const EXTRACTED: &[Extracted] = &[
         notification_prefixes: &["querymt/agents/", "querymt/session/delegationUpdate"],
         flags: &[],
         parts: &[],
+        transport: &[],
         conditional: false,
     },
     Extracted {
@@ -67,6 +71,7 @@ pub const EXTRACTED: &[Extracted] = &[
         notification_prefixes: &["querymt/models/changed", "querymt/recipes/"],
         flags: &["auth", "auth_account", "models"],
         parts: &[],
+        transport: &[],
         conditional: false,
     },
     Extracted {
@@ -75,6 +80,7 @@ pub const EXTRACTED: &[Extracted] = &[
         notification_prefixes: &[],
         flags: &[],
         parts: &[],
+        transport: &[],
         conditional: true,
     },
     // The ACP extension (task 9.2, deviations.md DEV-185): the two recovery
@@ -86,6 +92,7 @@ pub const EXTRACTED: &[Extracted] = &[
         notification_prefixes: &["querymt/elicitation/"],
         flags: &[],
         parts: &["elicitation_recovery"],
+        transport: &[],
         conditional: false,
     },
     // The root's profiles extension (task 9.6, deviations.md DEV-199 Q5):
@@ -102,6 +109,23 @@ pub const EXTRACTED: &[Extracted] = &[
         notification_prefixes: &["querymt/session/delegateModelsChanged"],
         flags: &["profiles"],
         parts: &[],
+        transport: &[],
+        conditional: true,
+    },
+    // The root's WebSocket transport flag (task 9.7, deviations.md DEV-212, the
+    // user's "9.7 api flag" point 4): the kernel reports `websocket: false`; the
+    // root's report contribution sets it from its `api` feature. The row owns
+    // no method, so the loop of the golden test over the unconditional rows
+    // (which asserts every such row owns a method) does not apply to it:
+    // `conditional`, with the test `websocket_transport_is_reported_only_with_the_api_feature`
+    // of the root as its own test.
+    Extracted {
+        package: "querymt-agent (api)",
+        method_prefixes: &[],
+        notification_prefixes: &[],
+        flags: &[],
+        parts: &[],
+        transport: &["websocket"],
         conditional: true,
     },
 ];
@@ -163,6 +187,11 @@ pub fn without_extracted(baseline: &mut Value) {
         if let Some(features) = baseline.get_mut("features").and_then(Value::as_object_mut) {
             for flag in extracted.flags {
                 features.insert((*flag).to_owned(), false.into());
+            }
+        }
+        if let Some(transport) = baseline.get_mut("transport").and_then(Value::as_object_mut) {
+            for key in extracted.transport {
+                transport.insert((*key).to_owned(), false.into());
             }
         }
         if let Some(report) = baseline.as_object_mut() {

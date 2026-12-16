@@ -197,6 +197,9 @@ impl Extension for Profiles {
             .session_scoped(|p| p.session_id());
         let _ = b.notification_when::<DelegateModelsChanged>(with_profiles_or_mesh);
         b.report(|parts, rt| parts.features.profiles = rt.profiles().is_some());
+        // The WebSocket API server is the root's (`api` feature); the kernel
+        // reports `websocket: false` for a composition without the root.
+        b.report(|parts, _rt| parts.transport.websocket = cfg!(feature = "api"));
         Ok(())
     }
 }

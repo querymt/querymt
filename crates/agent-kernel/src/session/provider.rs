@@ -699,7 +699,6 @@ impl SessionProvider {
         let output_caps = resolved_cfg.output_caps;
         let reasoning_effort = resolved_cfg.reasoning_effort;
 
-        #[cfg(feature = "oauth")]
         let builder_config = resolved_cfg.builder_config;
         let HintedConfig {
             config: pruned_config_str,
@@ -743,7 +742,6 @@ impl SessionProvider {
         // inner HTTP provider in Arc before we can set the resolver, so we
         // fall back to the HTTPLLMProviderFactory path to set it on the inner
         // provider before wrapping.
-        #[cfg(feature = "oauth")]
         if _use_oauth_resolver {
             let initial_key = builder_config
                 .get("api_key")
@@ -1643,7 +1641,6 @@ pub(crate) async fn resolve_api_key_with_preference(
     resolve_credential_chain(preferred, use_oauth_resolver, |method| async move {
         match method {
             AuthMethod::OAuth => {
-                #[cfg(feature = "oauth")]
                 {
                     use querymt_utils::oauth::get_or_refresh_token;
                     match get_or_refresh_token(provider_name).await {
@@ -2703,7 +2700,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "oauth")]
     #[tokio::test]
     async fn resolve_oauth_after_preference_error() {
         let mut use_oauth = false;

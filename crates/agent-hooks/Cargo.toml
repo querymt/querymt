@@ -33,7 +33,7 @@ querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3.0"
-querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 env_logger = "0.11"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

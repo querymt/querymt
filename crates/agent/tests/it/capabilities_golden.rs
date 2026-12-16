@@ -273,6 +273,29 @@ async fn profile_methods_without_profiles_and_without_a_mesh() {
     );
 }
 
+/// The WebSocket transport flag of a runtime the root composes follows the
+/// root's `api` feature (task 9.7, deviations.md DEV-212, "9.7 api flag"
+/// points 2 and 5): the kernel reports `false`, the root's report
+/// contribution sets it. No `cfg` attribute: both arms run in the builds with
+/// and without `api`.
+#[tokio::test]
+async fn websocket_transport_is_reported_only_with_the_api_feature() {
+    use querymt_agent_kernel::control::capabilities_fixtures::State;
+    for profiles in [false, true] {
+        let case = root_case(State {
+            workspace: false,
+            profiles,
+        })
+        .await;
+        let report = case.report().await;
+        assert_eq!(
+            report["transport"]["websocket"],
+            serde_json::json!(cfg!(feature = "api")),
+            "profiles: {profiles}"
+        );
+    }
+}
+
 /// A runtime composed with the worktree extension only, in `state`: what
 /// the kernel's `Case` was before the extension left it (task 8.1).
 async fn worktree_case(

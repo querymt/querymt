@@ -5367,7 +5367,6 @@ mod mcp_tool_tests {
 
     /// Task 8.8: no access or refresh token string reaches events or results,
     /// including on the path that reports a login requirement.
-    #[cfg(feature = "oauth")]
     #[tokio::test]
     async fn oauth_tokens_never_reach_events_or_results() {
         use crate::agent::protocol::tests::oauth_connect as oc;

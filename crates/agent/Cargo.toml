@@ -13,12 +13,12 @@ description = "Agent and Session management for querymt"
 [features]
 default = ["plugin-loaders"]
 # Enables the ACP WebSocket and SFT export API server without dashboard assets.
-api = ["querymt-agent-kernel/api"]
+api = []
 # QueryMT core runtime is always enabled; this remains as a compatibility alias
 # for embedders that want the agent without dynamic plugin loading.
 plugin-host-only = ["agent-mcp", "agent-tracing"]
 # Desktop/plugin-loading support. Mobile embedders should use plugin-host-only.
-plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-kernel/plugin-loaders", "querymt-agent-providers/plugin-loaders"]
+plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-providers/plugin-loaders"]
 agent-mcp = ["querymt/mcp"]
 agent-tracing = ["querymt/tracing"]
 # The dashboard server without the UI: dashboard routes, the same-origin ACP guard,
@@ -33,7 +33,7 @@ dashboard-server = ["api", "plugin-loaders", "dep:flate2"]
 # (release artifact).
 dashboard = ["dashboard-server", "dep:wasm-bindgen-cli-support"]
 # Enables OAuth token support for authentication (reads tokens from system keyring)
-oauth = ["querymt-utils/oauth", "querymt-agent-kernel/oauth", "querymt-agent-providers/oauth"]
+oauth = ["querymt-utils/oauth", "querymt-agent-providers/oauth"]
 
 zbus-secret-service = ["querymt-utils/zbus-secret-service"]
 systemd-credentials = ["querymt-utils/systemd-credentials"]
