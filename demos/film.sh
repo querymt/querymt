@@ -117,6 +117,7 @@ for clip in "${clips[@]}"; do
     --output "$DEMOS_OUT/$clip.mp4" \
     --quality delivery \
     --crf "$MASTER_CRF" \
+    --video-frame-format png \
     || die "rendering $clip failed"
 
   echo "==> $DEMOS_OUT/$clip.mp4"

@@ -42,7 +42,8 @@ Per clip, `film.sh`:
 1. films `demos/clips/<clip>/scene.toml` with the `film::film_scene` test;
 2. runs `node demos/build.mjs <clip>`, which writes the HyperFrames project to `target/demos/<clip>/`;
 3. lints it (`hyperframes lint`; errors stop the clip);
-4. renders it (`hyperframes render`, `--quality delivery --crf 12`) to `target/demos/<clip>.mp4`.
+4. renders it (`hyperframes render`, `--quality delivery --crf 12 --video-frame-format png`) to
+   `target/demos/<clip>.mp4`.
 
 That MP4 is the master: near-lossless (`MASTER_CRF`, default 12), for `web.sh` and `webp.sh` to start
 from. It is not what a page serves; see "Serving on the web".
@@ -71,23 +72,43 @@ For the GitHub README, which cannot play a video from another host. Pages use `<
 on the web").
 
 ```bash
-demos/film.sh readme-ask      # the master first
+demos/film.sh readme-ask      # the project first
 demos/webp.sh readme-ask      # target/demos/readme-ask.webp
 demos/webp.sh --width 800 --fps 12 readme-ask   # smaller
 demos/webp.sh --var cursor=false readme-ask     # with a composition variable changed
+demos/webp.sh --from-master readme-ask          # frames from the master MP4: quicker, softer
 ```
 
-`webp.sh` cuts the title and end cards (or the frames held in their place), scales the master to
-960 px wide at 15 fps and encodes lossy WebP at quality 75 (`WEBP_Q`) with a key frame every 5 frames
-(`WEBP_KMAX`). With fewer key frames, faint ghosts of earlier frames stay behind in the dark UI, since
-each frame is blended over the last; every 5 frames costs about a quarter more and removes them.
+`webp.sh` has HyperFrames render the footage (the title and end cards, or the frames held in their
+place, are cut) as PNG frames at 15 fps, scales them to 960 px wide in RGB with a box filter, and
+encodes **near-lossless** WebP. It does not go back through the master's H.264, which adds noise that
+the WebP then has to store.
 
-`--var name=value` renders the clip once more for the WebP with that composition variable changed;
+Why near-lossless and not lossy: lossy WebP (VP8) rings around small text, and each frame is blended
+over the last, keeping pixels that are "close enough", which piles up as ghosts and blotches in the
+dark UI. Near-lossless uses the lossless coder with slightly smoothed pixel values, so there is no VP8
+and no ghosting. Measured on `readme-ask` at 960 px (lossy q75 was the old default):
+
+| Encode | Size | PSNR |
+| --- | --- | --- |
+| lossy q75 (old) | 1.15 MB | 42.8 dB, visible ghosts and halos |
+| lossy q90, exact | 1.5 MB | 46.6 dB, faint dirt around text |
+| **near-lossless 40 (default)** | **1.7 to 1.9 MB** | **51 dB, clean** |
+| near-lossless 60 | 2.1 MB | 58 dB |
+| lossless | 2.7 MB | exact |
+
+At 1280 px the default is 2.9 MB, which is too close to the GIF it replaced; stay at 960 for the
+README.
+
+Environment: `WEBP_MODE` (`near`, `lossless`, `lossy`, `mixed`), `WEBP_NEAR` (0 to 100; libwebp
+acts on it in steps of 20, so 40 and 50 are the same), `WEBP_Q` (lossy and mixed, default 90),
+`WEBP_KMAX` (default 30) and `WEBP_METHOD` (default 6).
+
+`--var name=value` renders the clip with that composition variable changed on top of its `clip.json`;
 the master is left as it is. Animated images pay for camera movement: WebP has no motion prediction,
-so while the view moves most of every frame is stored again. `readme-ask` is 1.2 MB with its two moves
-(the GIF this replaced was 3.4 MB; H.264 at the same size and rate would be 0.35 MB). `drift=false`
-skips a clip's `drift@` shots, if it has any. Aim for under about 2 MB; if a clip is larger, lower
-`--width` or `--fps`. For a README clip set `show_title_card` and `show_end_card` to `false` in
+so while the view moves most of every frame is stored again. `readme-ask` is about 1.7 MB with its
+two moves (the GIF this replaced was 3.4 MB; H.264 at the same size and rate would be 0.35 MB).
+`drift=false` skips a clip's `drift@` shots, if it has any. Aim for under 2 MB, and never near the\nGIF's 3 MB; if a clip is larger, lower `--width` or `--fps`, or `WEBP_NEAR`. For a README clip set `show_title_card` and `show_end_card` to `false` in
 `clip.json` (nothing needs a title card there) and leave captions out of the scene, so the page text
 explains the clip.
 
