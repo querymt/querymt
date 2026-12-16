@@ -4,7 +4,7 @@ title: Agent execution loop
 description: The execution stages, tool-call lifecycle, parallel waves, LLM retry and compaction trigger behind one prompt turn.
 tags: execution, stages, tool-calls, retry, compaction
 knowledge_paths: ["crates/agent-runtime/src/agent/execution/**"]
-knowledge_sources: ["crates/agent-runtime/src/agent/execution/stage.rs", "crates/agent-runtime/src/agent/execution/turn.rs", "crates/agent-runtime/src/agent/execution/transitions.rs", "crates/agent-runtime/src/agent/execution/tool_calls.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/agent/execution/error.rs", "crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/src/agent/execution/llm_retry.rs", "crates/agent-runtime/src/agent/execution/maintenance.rs", "crates/agent-runtime/src/session/provider.rs"]
+knowledge_sources: ["crates/agent-runtime/src/agent/execution/stage.rs", "crates/agent-runtime/src/agent/execution/turn.rs", "crates/agent-runtime/src/agent/execution/transitions.rs", "crates/agent-runtime/src/agent/execution/tool_calls.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/agent/execution/error.rs", "crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/src/agent/execution/llm_retry.rs", "crates/agent-runtime/src/agent/execution/maintenance.rs", "crates/agent-runtime/src/session/provider.rs", "crates/agent-runtime/src/session/context_budget.rs", "crates/agent-runtime/src/session/summary_fit.rs"]
 ---
 
 # Agent execution loop
@@ -30,8 +30,9 @@ no placeholder value, and cancellation is checked at the top of each iteration e
 stateDiagram-v2
   [*] --> BeforeRequest
   BeforeRequest --> CallModel: request prepared
-  BeforeRequest --> Stopping: middleware stop / request too large
+  BeforeRequest --> Stopping: middleware stop / request over the compaction ceiling
   CallModel --> AfterReply
+  CallModel --> Stopping: provider refused the request as too long (once per run)
   AfterReply --> BeforeRequest: middleware retry
   AfterReply --> ToolCalls: reply has calls
   AfterReply --> Ending: reply ended the turn
@@ -91,14 +92,49 @@ actor classifies a failed run by matching on it (`provider_failure_from_executio
 `transition_before_llm_call` measures the request against the context window from
 `AgentConfig::context_window(&env.model.profile, ..)`: the window the built provider reports in
 its capabilities, else the model catalog's limit (`ModelProfile::context_window`,
-`middleware/state.rs`). The `context` hook receives that window, and a request estimated at or
-above it is stopped before it is sent (`Stopping` with `StopType::ContextThreshold`).
+`middleware/state.rs`). The `context` hook receives that window. The request that is about to go
+out is sized by `RequestFit::assess` (`transitions.rs`) with the pure functions of
+`session/context_budget.rs`, not from the usage the previous reply reported, because that leaves out
+the tool results appended since:
+
+- **Prompt**: `PromptSize` is the provider's own count of the run's last request
+  (`Turn::prompt_basis`: input plus cache reads and writes, set after each counted reply, `None` before the
+  first one and after a compaction) plus an estimate of only what was appended after it. The estimated part is
+  scaled by the session's margin (`Calibration`, `SessionRuntime::token_calibration`, so it outlives a run): at least 1.15 and at most
+  1.5, learned from each counted request (up at once, down slowly) and raised a step by a refused request. A
+  request that shrank below the counted one (a context hook dropped messages) is all estimated.
+- **Output reservation**: `output_reserve` is the per-request `max_tokens` the provider honours, else the
+  session's initial output cap.
+- **Ceiling**: `ceiling` is the prompt size at which the request is compacted first. It is at most the usable
+  window (99%) less the reply room (at least `OUTPUT_MIN`, and a reservation that cannot be fitted down). When the
+  run can compact (`compaction.auto`, not a restricted mesh turn) it is also at most the context middleware's
+  `compact_at_percent` share of the window and the window less `output_headroom` (at least 16,000 tokens on a
+  window that can spare them). Otherwise only the hard limit stops a request. A window set by hand or published by
+  the model is real; the middleware's fallback window (0 is none) is planned with but the output is never fitted
+  to it.
+
+A request at or above the ceiling is stopped before it is sent (`Stopping` with `StopType::ContextThreshold`);
+the message names the counted and estimated parts, the margin, the reserve and the ceiling. Otherwise
+`fitted_options` lowers the output cap (the request override, else the session's initial cap) to the room the
+prompt leaves (`fit_output`), never raising it and only for a provider that takes a per-request `max_tokens`;
+with no known cap the provider keeps choosing its own.
+
+A request the provider refuses as too long (`LLMError::is_context_overflow`, also when it arrives as a stream error
+or when a replacement stream fails to open, as long as no attempt of the request committed output) is answered once
+per run (`TurnBudgets::take_overflow_recovery`) by raising the margin
+(`note_overflow`) and stopping with `ContextThreshold`, so the run compacts and sends a smaller request
+(`fail_llm_call`, `fail_stream`). That needs `compaction.auto` and no restricted mesh turn; a second refusal in the
+same run, a refusal after output reached the client and every other failure map to their usual error
+(`map_failed_llm_call`). Output counts as reached the client once any attempt of the logical request streamed it
+(`request_output_seen`, not only the attempt that failed); response metadata alone (`response.created`,
+`message_start`) only opens the response and does not (`stream_chunk_commits_output`). Usage that metadata
+carries is still charged to the attempt, even when the accumulator rejects the chunk.
 
 The labels that events and hooks carry are enums deriving `strum::IntoStaticStr`:
 `SteeringBoundary`, `ContextTrigger`, `StopHookKind` and `ExecutionOrigin`.
 
 Source: `crates/agent-runtime/src/agent/execution/stage.rs`, `crates/agent-runtime/src/agent/execution/error.rs`,
-`crates/agent-runtime/src/agent/execution/transitions.rs`.
+`crates/agent-runtime/src/agent/execution/transitions.rs`, `crates/agent-runtime/src/session/context_budget.rs`.
 
 ## Run slot
 
@@ -149,7 +185,8 @@ The state of a run is split by mutability in `crates/agent-runtime/src/agent/exe
   snapshot (`PreTurnSnapshot`: `None`, `Pending(task)`, `Ready(snapshot)`) and
   `TurnBudgets`, the counters that bound the run (Stop-hook continuations per reason,
   completion-guard and stop-recovery counts, model requests, the last compaction and
-  progress-review positions). It has one owner, the loop, and is borrowed `&mut` by the
+  progress-review positions, the one overflow recovery) and `prompt_basis`, the provider's count of the last
+  request. It has one owner, the loop, and is borrowed `&mut` by the
   steps that change it. It holds no lock, atomic or cell, so a new run starts from
   `Turn::new` and nothing run-scoped is reachable from another session or a later run.
 - The model is not run state: it never changes. It is `TurnEnv::model`, resolved by
@@ -159,7 +196,7 @@ The state of a run is split by mutability in `crates/agent-runtime/src/agent/exe
   for a model load); `Run` holds only the middleware stack and the event receiver. Capabilities are
   read from `env.model.profile` at every place in the run loop, never from the provider.
 - `SessionRuntime` keeps only session-scoped caches and grants (session grants, MCP tool
-  state, accounting, cache prefix) behind short synchronous locks.
+  state, accounting, cache prefix, the token-estimate calibration) behind short synchronous locks.
 
 A tool wave shares `&TurnEnv` and `&Turn`: `execute_prepared_tool_call` only reads the
 run's `RuntimeContext` store and active task, and writes (progress entries, artifacts,
@@ -296,7 +333,25 @@ is not a restricted mesh turn; a failure is only logged. **AI compaction**
 at `BeforeRequest`, and a failure falls through to stop recovery. Automatic compaction is
 allowed once between two main model requests (`TurnBudgets::mark_automatic_compaction`);
 a second attempt without progress fails the run with an explicit message instead of
-looping. Post-compaction hooks may add context for the new window.
+looping. Post-compaction hooks may add context for the new window. A boundary clears
+`Turn::prompt_basis`, so the next request is sized from scratch, and queued notices that the compaction made stale
+are not carried over: the agent-mode reminder and the compaction continuation (stored again as needed) and a
+context-usage warning (it described the context just emptied).
+
+The summary request has to fit the window of the model that writes it, which may not be the session's.
+`summarize_history` builds a `SummaryFit` (`summary_fit()` in `maintenance.rs`) from that model's window (the provider's
+capabilities, else the catalog's; none known sends the history as it is), the session's margin when the summary model
+is the session's own (else the uncalibrated minimum), and the least of the catalog's output limit and the configured
+`max_tokens` (`CompactionModel::output_caps`). `CompactionService::process_fitted` (`session/compaction.rs`) then
+shortens the history only as far as needed (`session/summary_fit.rs`): long tool outputs cut to head and tail, every
+tool output replaced by the pruning placeholder, then whole oldest exchanges dropped (never splitting a call from its
+result; the newest exchange and a leading summary stay). For a provider that takes a per-request `max_tokens` it caps
+the reply (up to 16,000 tokens) to the room left (`reply_cap`), so the reserve may be clipped to keep room for the
+history. A provider that does not sets aside its whole configured cap, so `prompt_target` reserves all of it (the
+`output_limit`, else the summary's own cap) and a cap that fills the window leaves no room for history. A provider
+that still refuses the request as too long gets one at 85%, 70%, 50% and 35% of the size it refused. A
+summary written from a shortened history carries a `<summary_coverage>` note saying what its writer did not see and
+that the session it was written in still stores it (`session_history`, in that session).
 
 The compaction request goes where `[execution.compaction]` `provider` / `model` say, resolved by
 `SessionHandle::compaction_target` / `build_compaction_model` (`session/provider.rs`): neither set is the session's own provider;
@@ -316,7 +371,8 @@ compaction events and the boundary commit; the handoff summary (`summarize_in_ru
 one fresh `turn_id` for both hooks, the owner's stored active task and a maintenance-cycle ledger, and emits no
 compaction events. A `pre_compaction` block ends the handoff with `summary_blocked`; an owner whose latest
 compaction summary is current (`request_follows(..).answered` is `CompactionSummary`) has that summary seeded with
-no hook and no request. It registers with `LocalAgentHandle::admin_cancels` (`handle/admin_cancel.rs`) for the owner
+no hook and no request. A delegation handoff seeds a summary the same way and adds a `<handoff_coverage>` block when
+it is a shortened one (see [delegation.md](delegation.md)). It registers with `LocalAgentHandle::admin_cancels` (`handle/admin_cancel.rs`) for the owner
 session, because the owner's actor is unloaded and `session/cancel` finds none: `cancel` stops the step (token plus
 a `select!` against provider building and against the request) and the handoff ends with `summary_cancelled`.
 
