@@ -21,7 +21,7 @@ pub(crate) trait SessionActorMeshExt: Sized {
 }
 
 #[cfg(test)]
-impl SessionActorMeshExt for querymt_agent_runtime::agent::session_actor::SessionActor {
+impl SessionActorMeshExt for querymt_agent_kernel::agent::session_actor::SessionActor {
     fn with_mesh(self, mesh: Option<crate::MeshHandle>) -> Self {
         if mesh.is_some() {
             self.config.provider.set_mesh(mesh);
@@ -34,14 +34,14 @@ impl SessionActorMeshExt for querymt_agent_runtime::agent::session_actor::Sessio
 /// prompt arrived over the mesh.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) async fn seed_peer_run(
-    session: &querymt_agent_runtime::agent::local_session::LocalSession,
+    session: &querymt_agent_kernel::agent::local_session::LocalSession,
     run_id: querymt_agent_core::model::TurnId,
     peer: std::sync::Arc<crate::peer_turn::PeerTurn>,
 ) {
     session
         .seed_run(
             run_id,
-            querymt_agent_runtime::agent::session_actor::TurnAuthority::External(peer),
+            querymt_agent_kernel::agent::session_actor::TurnAuthority::External(peer),
         )
         .await;
 }
@@ -53,8 +53,8 @@ pub(crate) async fn seed_peer_run(
 /// registers its interactions under the returned run id.
 #[cfg(any(test, feature = "test-support"))]
 pub async fn seed_loopback_peer_run(
-    actor: &kameo::actor::ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
-    context: &std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+    actor: &kameo::actor::ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
+    context: &std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
     mesh: &querymt_remote::MeshHandle,
 ) -> String {
     use crate::peer_turn::PeerTurn;
@@ -73,7 +73,7 @@ pub async fn seed_loopback_peer_run(
     let run_id = querymt_agent_core::model::TurnId::new();
     let id = run_id.to_string();
     // The seed does not read the session id; the actor alone names the session.
-    let session = querymt_agent_runtime::agent::local_session::LocalSession::new(
+    let session = querymt_agent_kernel::agent::local_session::LocalSession::new(
         String::new(),
         actor.clone(),
         context.clone(),
@@ -88,10 +88,10 @@ pub async fn seed_loopback_peer_run(
 /// the local sessions of `registry`, now and later, on `mesh`, as the mesh
 /// extension of a handle does. A handle sets its mesh through its extension.
 pub fn set_registry_mesh(
-    registry: &mut querymt_agent_runtime::agent::session_registry::SessionRegistry,
+    registry: &mut querymt_agent_kernel::agent::session_registry::SessionRegistry,
     mesh: Option<crate::MeshHandle>,
 ) {
-    use querymt_agent_runtime::extension::SessionObserver;
+    use querymt_agent_kernel::extension::SessionObserver;
     let exports = std::sync::Arc::new(crate::session_exports::ExportedSessions::default());
     exports.lock().set_mesh(mesh);
     for session in registry.local_sessions() {
@@ -112,10 +112,10 @@ pub mod fixtures {
     use querymt::embedding::EmbeddingProvider;
     use querymt::error::LLMError;
     use querymt::plugin::host::PluginRegistry;
-    use querymt_agent_runtime::agent::agent_config::KernelContext;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::agent::agent_config::KernelContext;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
     use querymt_remote::ProviderHostActor;
     use std::path::PathBuf;
     use std::sync::{Arc, OnceLock};
@@ -173,13 +173,13 @@ pub mod fixtures {
     /// Returns `(Arc<KernelContext>, TempDir)` — the `TempDir` must be kept alive for
     /// the duration of the test.
     pub async fn test_agent_config() -> (Arc<KernelContext>, TempDir) {
-        use querymt_agent_runtime::test_utils::{
+        use querymt_agent_kernel::test_utils::{
             MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
         };
         let mut provider = MockLlmProvider::new();
         provider.expect_chat_with_tools().returning(|_, _| {
             Ok(
-                querymt_agent_runtime::test_utils::MockChatResponse::text_only(
+                querymt_agent_kernel::test_utils::MockChatResponse::text_only(
                     "scheduled fixture reply",
                 )
                 .into(),
@@ -398,20 +398,20 @@ pub mod fixtures {
         Vec<(
             kameo::actor::ActorId,
             ActorRef<crate::session_gateway::SessionGateway>,
-            querymt_agent_runtime::agent::local_session::WeakLocalSession,
+            querymt_agent_kernel::agent::local_session::WeakLocalSession,
         )>,
     > = std::sync::Mutex::new(Vec::new());
 
     /// The gateway of the session `session_id` served by `actor`, made on first
     /// use and reused after. It has no routes until a fixture registers some.
     fn fixture_gateway(
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         context: &Arc<KernelContext>,
         session_id: &str,
         events: Option<std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>>,
     ) -> (
         ActorRef<crate::session_gateway::SessionGateway>,
-        querymt_agent_runtime::agent::local_session::WeakLocalSession,
+        querymt_agent_kernel::agent::local_session::WeakLocalSession,
     ) {
         let mut gateways = GATEWAYS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, gateway, session)) = gateways
@@ -432,13 +432,13 @@ pub mod fixtures {
             return (gateway.clone(), session.clone());
         }
         let session = match events {
-            Some(events) => querymt_agent_runtime::agent::local_session::LocalSession::with_events(
+            Some(events) => querymt_agent_kernel::agent::local_session::LocalSession::with_events(
                 session_id,
                 actor.clone(),
                 context.clone(),
                 events,
             ),
-            None => querymt_agent_runtime::agent::local_session::LocalSession::new(
+            None => querymt_agent_kernel::agent::local_session::LocalSession::new(
                 session_id,
                 actor.clone(),
                 context.clone(),
@@ -456,7 +456,7 @@ pub mod fixtures {
     /// again returns the same gateway.
     pub fn serve_session(
         mesh: &MeshHandle,
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
@@ -468,7 +468,7 @@ pub mod fixtures {
     /// event sink). It takes effect when the gateway is made.
     pub fn serve_session_with_events(
         mesh: &MeshHandle,
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         context: &Arc<KernelContext>,
         session_id: &str,
         events: Option<std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>>,
@@ -499,7 +499,7 @@ pub mod fixtures {
     /// A reference to the session of `actor` as a peer holds it: served through
     /// a gateway on the test mesh, whose events are published on `events`.
     pub async fn remote_session_over_test_mesh(
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         session_id: &str,
         context: &Arc<KernelContext>,
         events: std::sync::Arc<querymt_agent_services::event_fanout::EventFanout>,
@@ -523,7 +523,7 @@ pub mod fixtures {
     ///
     /// When no fixture served `actor`.
     pub fn gateway_id(
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
     ) -> kameo::actor::ActorId {
         gateway_of(actor).id()
     }
@@ -534,7 +534,7 @@ pub mod fixtures {
     ///
     /// When no fixture served `actor`.
     pub fn gateway_of(
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
         GATEWAYS
             .lock()
@@ -547,14 +547,14 @@ pub mod fixtures {
 
     /// A remote reference to the gateway that serves `actor` (a fixture served it).
     pub async fn gateway_ref(
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
     ) -> kameo::actor::RemoteActorRef<crate::session_gateway::SessionGateway> {
         gateway_of(actor).into_remote_ref().await
     }
 
     /// A remote reference to the gateway that serves `actor` on the test mesh.
     pub async fn served_ref(
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         context: &Arc<KernelContext>,
         session_id: &str,
     ) -> kameo::actor::RemoteActorRef<crate::session_gateway::SessionGateway> {
@@ -568,7 +568,7 @@ pub mod fixtures {
     /// session's gateway.
     pub fn register_session_history(
         router: &querymt_remote::mesh_ingress::InboundRouter,
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
@@ -588,7 +588,7 @@ pub mod fixtures {
     pub fn register_session_turns(
         router: &querymt_remote::mesh_ingress::InboundRouter,
         store: Arc<dyn querymt_remote::peer_access::GrantStore>,
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
@@ -608,7 +608,7 @@ pub mod fixtures {
     /// the session's gateway.
     pub fn register_file_proxy(
         router: &querymt_remote::mesh_ingress::InboundRouter,
-        actor: &ActorRef<querymt_agent_runtime::agent::session_actor::SessionActor>,
+        actor: &ActorRef<querymt_agent_kernel::agent::session_actor::SessionActor>,
         context: &Arc<KernelContext>,
         session_id: &str,
     ) -> ActorRef<crate::session_gateway::SessionGateway> {
@@ -850,7 +850,7 @@ pub mod fixtures {
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
                 registry.clone(),
-                std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+                std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                     f.config.clone(),
                 )),
                 None,
@@ -874,7 +874,7 @@ pub mod fixtures {
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
                 registry.clone(),
-                std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+                std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                     f.config.clone(),
                 )),
                 Some(mesh.clone()),
@@ -921,7 +921,7 @@ pub mod fixtures {
             let nm = RemoteNodeManager::new(
                 f.config.clone(),
                 registry.clone(),
-                std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+                std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                     f.config.clone(),
                 )),
                 Some(mesh.clone()),

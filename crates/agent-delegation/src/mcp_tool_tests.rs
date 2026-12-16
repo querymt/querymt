@@ -4,9 +4,9 @@
 //! (`mcp_tool_tests`) with the extraction of delegation (task 8.3).
 
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
-use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness};
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_kernel::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+use querymt_agent_kernel::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
 };
 use serde_json::json;
@@ -35,8 +35,8 @@ async fn collect(
 /// as `build_root` wires them. The target is in the root's roster.
 struct ProtocolTargetFixture {
     agent: TestAgent,
-    root: querymt_agent_runtime::agent::AgentRuntime,
-    target: Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    root: querymt_agent_kernel::agent::AgentRuntime,
+    target: Arc<querymt_agent_kernel::agent::AgentRuntime>,
     _harness: McpHarness,
     _dir: tempfile::TempDir,
 }
@@ -45,8 +45,8 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     use crate::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
     use crate::roster::{Member, MemberAgent, MemberOrigin, test_roster_on};
     use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
-    use querymt_agent_runtime::config::{DotagentsSubAgentPlan, SkillsConfig};
-    use querymt_agent_runtime::test_utils::mcp_harness::ScriptedSkill;
+    use querymt_agent_kernel::config::{DotagentsSubAgentPlan, SkillsConfig};
+    use querymt_agent_kernel::test_utils::mcp_harness::ScriptedSkill;
 
     let harness = McpHarness::start(HarnessOptions {
         skills: Some(vec![ScriptedSkill::new("a", "A")]),
@@ -56,7 +56,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     let agent =
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
     let (plugins, dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     let plugins = Arc::new(plugins);
 
     let plan = DotagentsSubAgentPlan {
@@ -74,7 +74,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     let ctx = MemberContext::new(
         DelegateBuildParams {
             plugin_registry: plugins.clone(),
-            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },
@@ -97,7 +97,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
         ))
         .unwrap();
     let root_config = agent.config.as_ref().clone();
-    let root = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
+    let root = querymt_agent_kernel::agent::AgentRuntime::from_config_with(
         Arc::new(root_config),
         vec![crate::members::members_factory(roster)],
     );
@@ -114,11 +114,11 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
 /// reaches the user.
 #[tokio::test]
 async fn protocol_target_tool_permission_request_reaches_the_user() {
-    use querymt_agent_runtime::elicitation::ElicitationResponse;
+    use querymt_agent_kernel::elicitation::ElicitationResponse;
 
     let fx = protocol_target_fixture().await;
     let mut config = fx.target.config.as_ref().clone();
-    config.permissions = querymt_agent_runtime::config::Permissions::new()
+    config.permissions = querymt_agent_kernel::config::Permissions::new()
         .always_ask(["read_tool".parse().unwrap()])
         .timeout(Duration::from_secs(10));
     let dir = tempfile::tempdir().unwrap();
@@ -149,7 +149,7 @@ async fn protocol_target_tool_permission_request_reaches_the_user() {
                 break permission_id.clone();
             }
         };
-        let resolution = querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
+        let resolution = querymt_agent_kernel::elicitation::resolve_elicitation_from_connection(
             &fx.root,
             Some(&exec.session_id),
             &id,
@@ -160,7 +160,7 @@ async fn protocol_target_tool_permission_request_reaches_the_user() {
         .expect("answer accepted");
         assert_eq!(
             resolution,
-            querymt_agent_runtime::elicitation::ElicitationResolution::Resolved
+            querymt_agent_kernel::elicitation::ElicitationResolution::Resolved
         );
         id
     };

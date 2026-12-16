@@ -23,14 +23,14 @@ use kameo_actors::scheduler::{Scheduler as TimerScheduler, SetTimeout};
 use log::{debug, info, warn};
 use messages::*;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::agent::messages::ScheduledPrompt;
-use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-use querymt_agent_runtime::extension::{EndpointResolver, ScheduleAction, TurnPrincipal};
-use querymt_agent_runtime::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
-use querymt_agent_runtime::session::error::SessionResult;
-use querymt_agent_runtime::session::repository::ScheduleRepository;
-use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::agent::messages::ScheduledPrompt;
+use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+use querymt_agent_kernel::extension::{EndpointResolver, ScheduleAction, TurnPrincipal};
+use querymt_agent_kernel::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
+use querymt_agent_kernel::session::error::SessionResult;
+use querymt_agent_kernel::session::repository::ScheduleRepository;
+use querymt_agent_kernel::session::store::SessionStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -134,7 +134,7 @@ impl SchedulerHandle {
             })
             .await
             .map_err(|e| {
-                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+                querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
             })?;
         Ok(())
     }
@@ -142,7 +142,7 @@ impl SchedulerHandle {
     /// Run reconciliation.
     pub async fn reconcile(&self) -> SessionResult<()> {
         self.actor_ref.tell(Reconcile).await.map_err(|e| {
-            querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+            querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
         })?;
         Ok(())
     }
@@ -155,7 +155,7 @@ impl SchedulerHandle {
             })
             .await
             .map_err(|e| {
-                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+                querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
             })?;
         Ok(())
     }
@@ -167,7 +167,7 @@ impl SchedulerHandle {
             .send()
             .await
             .map_err(|e| {
-                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+                querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
             })?;
         Ok(())
     }
@@ -180,7 +180,7 @@ impl SchedulerHandle {
             })
             .send()
             .await
-            .map_err(|e| querymt_agent_runtime::session::error::SessionError::Other(e.to_string()))
+            .map_err(|e| querymt_agent_kernel::session::error::SessionError::Other(e.to_string()))
     }
 
     /// Pause a schedule.
@@ -191,7 +191,7 @@ impl SchedulerHandle {
             })
             .await
             .map_err(|e| {
-                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+                querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
             })?;
         Ok(())
     }
@@ -204,7 +204,7 @@ impl SchedulerHandle {
             })
             .await
             .map_err(|e| {
-                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+                querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
             })?;
         Ok(())
     }
@@ -223,7 +223,7 @@ impl SchedulerHandle {
             .send()
             .await
             .map_err(|e| {
-                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+                querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
             })?;
         Ok(schedules)
     }
@@ -232,7 +232,7 @@ impl SchedulerHandle {
         &self,
         peer: Arc<dyn TurnPrincipal>,
         mutation: PeerScheduleMutation,
-    ) -> Result<(), kameo::error::SendError<(), querymt_agent_runtime::error::AgentError>> {
+    ) -> Result<(), kameo::error::SendError<(), querymt_agent_kernel::error::AgentError>> {
         self.actor_ref
             .ask(ApplyPeerScheduleMutation { peer, mutation })
             .mailbox_timeout(Self::CONTROL_TIMEOUT)
@@ -266,7 +266,7 @@ impl SchedulerHandle {
             .send()
             .await
             .map_err(|e| {
-                querymt_agent_runtime::session::error::SessionError::Other(e.to_string())
+                querymt_agent_kernel::session::error::SessionError::Other(e.to_string())
             })?;
         Ok(schedule)
     }
@@ -453,7 +453,7 @@ impl Message<TriggerNow> for SchedulerActor {
 // ── AddSchedule (control) ────────────────────────────────────────────────
 
 impl Message<AddSchedule> for SchedulerActor {
-    type Reply = Result<(), querymt_agent_runtime::session::error::SessionError>;
+    type Reply = Result<(), querymt_agent_kernel::session::error::SessionError>;
 
     async fn handle(
         &mut self,
@@ -467,7 +467,7 @@ impl Message<AddSchedule> for SchedulerActor {
 // ── RemoveSchedule (control) ─────────────────────────────────────────────
 
 impl Message<RemoveSchedule> for SchedulerActor {
-    type Reply = Result<(), querymt_agent_runtime::session::error::SessionError>;
+    type Reply = Result<(), querymt_agent_kernel::session::error::SessionError>;
 
     async fn handle(
         &mut self,
@@ -559,21 +559,21 @@ struct ApplyPeerScheduleMutation {
 }
 
 impl Message<ApplyPeerScheduleMutation> for SchedulerActor {
-    type Reply = Result<(), querymt_agent_runtime::error::AgentError>;
+    type Reply = Result<(), querymt_agent_kernel::error::AgentError>;
 
     async fn handle(
         &mut self,
         msg: ApplyPeerScheduleMutation,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
-        let storage_error = |error: querymt_agent_runtime::session::error::SessionError| {
+        let storage_error = |error: querymt_agent_kernel::session::error::SessionError| {
             AgentError::Internal(error.to_string())
         };
         match msg.mutation {
             PeerScheduleMutation::Add(schedule) => {
-                if querymt_agent_runtime::extension::OriginId::of(&schedule.config.origin)
+                if querymt_agent_kernel::extension::OriginId::of(&schedule.config.origin)
                     != msg.peer.origin()
                 {
                     return Err(AgentError::MeshAccessDenied);
@@ -590,7 +590,7 @@ impl Message<ApplyPeerScheduleMutation> for SchedulerActor {
                     .await
                     .map_err(storage_error)?
                     .ok_or(AgentError::MeshAccessDenied)?;
-                if querymt_agent_runtime::extension::OriginId::of(&schedule.config.origin)
+                if querymt_agent_kernel::extension::OriginId::of(&schedule.config.origin)
                     != msg.peer.origin()
                 {
                     return Err(AgentError::MeshAccessDenied);
@@ -1169,7 +1169,7 @@ impl SchedulerActor {
         if schedule.state == ScheduleState::Armed
             && matches!(
                 schedule.config.origin,
-                querymt_agent_runtime::session::domain_schedule::ScheduleOrigin::Peer { .. }
+                querymt_agent_kernel::session::domain_schedule::ScheduleOrigin::Peer { .. }
             )
             && self.endpoints.as_ref().is_some_and(|e| !e.mesh_active())
         {
@@ -1285,7 +1285,7 @@ impl SchedulerActor {
                     "SchedulerActor: schedule {} names session {}, which another node hosts",
                     schedule_public_id, schedule.session_public_id
                 );
-                Err(querymt_agent_runtime::error::AgentError::Internal(
+                Err(querymt_agent_kernel::error::AgentError::Internal(
                     "ScheduledPrompt cannot be sent to remote sessions".to_string(),
                 ))
             }
@@ -1694,7 +1694,7 @@ impl SchedulerActor {
             };
             match peer.check_mutation().await {
                 Ok(()) => {}
-                Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied) => {
+                Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied) => {
                     self.pending_peer_deletes.remove(id);
                     self.update_pending_delete_metrics();
                     return;
@@ -2127,13 +2127,13 @@ fn event_kind_name(kind: &AgentEventKind) -> String {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use querymt_agent_runtime::agent::AgentRuntime;
-    use querymt_agent_runtime::error::AgentError;
-    use querymt_agent_runtime::extension::{
+    use querymt_agent_kernel::agent::AgentRuntime;
+    use querymt_agent_kernel::error::AgentError;
+    use querymt_agent_kernel::extension::{
         ConnectedRemoteSession, InstalledEndpoint, NewRemoteSchedule, RemoteSessionConnectError,
         SessionEndpoint,
     };
-    use querymt_agent_runtime::session::store::RemoteSessionBookmark;
+    use querymt_agent_kernel::session::store::RemoteSessionBookmark;
 
     /// A resolver whose mesh is never active, with no change to report. The
     /// kernel's own resolver is the mesh's; the scheduler does not know it.
@@ -2199,7 +2199,7 @@ mod unit_tests {
             _runtime: &AgentRuntime,
             _session_id: &str,
             _bookmark: RemoteSessionBookmark,
-            _window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+            _window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         ) -> Result<querymt_agent_core::protocol::LoadSessionResponse, agent_client_protocol::Error>
         {
             Err(agent_client_protocol::Error::internal_error().data("no mesh"))
@@ -2236,17 +2236,17 @@ mod unit_tests {
         async fn list_remote_acp(
             &self,
             _runtime: &AgentRuntime,
-            _query: querymt_agent_runtime::extension::AcpRemoteQuery,
+            _query: querymt_agent_kernel::extension::AcpRemoteQuery,
             local: futures_util::future::BoxFuture<
                 'static,
                 Result<
-                    querymt_agent_runtime::session::acp_listing::AcpSessionListPage,
-                    querymt_agent_runtime::session::acp_listing::AcpSessionListError,
+                    querymt_agent_kernel::session::acp_listing::AcpSessionListPage,
+                    querymt_agent_kernel::session::acp_listing::AcpSessionListError,
                 >,
             >,
         ) -> Result<
-            querymt_agent_runtime::session::acp_listing::AcpSessionListPage,
-            querymt_agent_runtime::session::acp_listing::AcpSessionListError,
+            querymt_agent_kernel::session::acp_listing::AcpSessionListPage,
+            querymt_agent_kernel::session::acp_listing::AcpSessionListError,
         > {
             local.await
         }
@@ -2257,7 +2257,7 @@ mod unit_tests {
             _summaries: &[querymt_agent_protocol_types::session::listing::SessionSummary],
         ) -> std::collections::HashMap<
             String,
-            Option<querymt_agent_runtime::session::lifecycle::SessionLifecycle>,
+            Option<querymt_agent_kernel::session::lifecycle::SessionLifecycle>,
         > {
             std::collections::HashMap::new()
         }
@@ -2265,7 +2265,7 @@ mod unit_tests {
         async fn merge_remote_bookmarks(
             &self,
             _runtime: &AgentRuntime,
-            _session_store: &Arc<dyn querymt_agent_runtime::session::store::SessionStore>,
+            _session_store: &Arc<dyn querymt_agent_kernel::session::store::SessionStore>,
             _groups: &mut Vec<querymt_agent_protocol_types::session::listing::SessionGroup>,
         ) {
         }
@@ -2283,11 +2283,11 @@ mod unit_tests {
             _node_id: &str,
             _session_id: &str,
         ) -> Result<
-            querymt_agent_runtime::session::lifecycle::SessionLifecycle,
-            querymt_agent_runtime::session::error::SessionError,
+            querymt_agent_kernel::session::lifecycle::SessionLifecycle,
+            querymt_agent_kernel::session::error::SessionError,
         > {
             Err(
-                querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                querymt_agent_kernel::session::error::SessionError::InvalidOperation(
                     "no mesh".into(),
                 ),
             )
@@ -2298,13 +2298,13 @@ mod unit_tests {
             _runtime: &AgentRuntime,
             _node_id: &str,
             _session_id: &str,
-            _patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+            _patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
         ) -> Result<
-            querymt_agent_runtime::session::lifecycle::SessionLifecycle,
-            querymt_agent_runtime::session::error::SessionError,
+            querymt_agent_kernel::session::lifecycle::SessionLifecycle,
+            querymt_agent_kernel::session::error::SessionError,
         > {
             Err(
-                querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                querymt_agent_kernel::session::error::SessionError::InvalidOperation(
                     "no mesh".into(),
                 ),
             )
@@ -2342,7 +2342,7 @@ mod unit_tests {
             &self,
             _runtime: &AgentRuntime,
             _session_id: &str,
-        ) -> Box<dyn querymt_agent_runtime::extension::DeleteHold> {
+        ) -> Box<dyn querymt_agent_kernel::extension::DeleteHold> {
             Box::new(NoHold)
         }
 
@@ -2360,13 +2360,13 @@ mod unit_tests {
             _runtime: &AgentRuntime,
             _member: &querymt_agent_core::delegation::roster::RemoteMember,
             _session_id: &str,
-            _patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+            _patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
         ) -> Result<
-            querymt_agent_runtime::session::lifecycle::SessionLifecycle,
-            querymt_agent_runtime::session::error::SessionError,
+            querymt_agent_kernel::session::lifecycle::SessionLifecycle,
+            querymt_agent_kernel::session::error::SessionError,
         > {
             Err(
-                querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                querymt_agent_kernel::session::error::SessionError::InvalidOperation(
                     "no mesh".into(),
                 ),
             )
@@ -2384,9 +2384,9 @@ mod unit_tests {
             &self,
             _runtime: &AgentRuntime,
             _node_id: &str,
-            _request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
+            _request: querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
         ) -> Result<
-            querymt_agent_runtime::control::delegate_models::DelegateAssignmentsInfo,
+            querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo,
             agent_client_protocol::Error,
         > {
             Err(agent_client_protocol::Error::method_not_found())
@@ -2396,9 +2396,9 @@ mod unit_tests {
             &self,
             _runtime: &AgentRuntime,
             _node_id: &str,
-            _request: querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
+            _request: querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
         ) -> Result<
-            querymt_agent_runtime::control::delegate_models::SetDelegateModelResponse,
+            querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse,
             agent_client_protocol::Error,
         > {
             Err(agent_client_protocol::Error::method_not_found())
@@ -2410,7 +2410,7 @@ mod unit_tests {
             _id: &str,
             _owner_node_id: &str,
         ) -> Result<
-            Option<querymt_agent_runtime::extension::SessionGlance>,
+            Option<querymt_agent_kernel::extension::SessionGlance>,
             agent_client_protocol::Error,
         > {
             Ok(None)
@@ -2421,13 +2421,13 @@ mod unit_tests {
             _runtime: &AgentRuntime,
             _session_id: &str,
             _bookmark: &RemoteSessionBookmark,
-            _source: &querymt_agent_runtime::agent::handle::HistorySource,
+            _source: &querymt_agent_kernel::agent::handle::HistorySource,
             _position: i64,
             _epoch: u64,
-            _window: &querymt_agent_runtime::session::history_window::LoadWindow,
+            _window: &querymt_agent_kernel::session::history_window::LoadWindow,
         ) -> Result<
             (
-                querymt_agent_runtime::session::history_window::WindowRead,
+                querymt_agent_kernel::session::history_window::WindowRead,
                 Option<tokio::time::Instant>,
             ),
             agent_client_protocol::Error,
@@ -2450,7 +2450,7 @@ mod unit_tests {
             _session_id: &str,
             _events: &[querymt_agent_core::events::AgentEvent],
             _deadline: tokio::time::Instant,
-        ) -> Result<Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>, AgentError>
+        ) -> Result<Vec<querymt_agent_kernel::session::load_snapshot::UserPromptRecord>, AgentError>
         {
             Ok(Vec::new())
         }
@@ -2473,10 +2473,10 @@ mod unit_tests {
     struct NoHold;
 
     #[async_trait::async_trait]
-    impl querymt_agent_runtime::extension::DeleteHold for NoHold {
+    impl querymt_agent_kernel::extension::DeleteHold for NoHold {
         fn remove(
             &mut self,
-            registry: &mut querymt_agent_runtime::agent::SessionRegistry,
+            registry: &mut querymt_agent_kernel::agent::SessionRegistry,
             session_id: &str,
         ) {
             registry.remove(session_id);
@@ -2564,9 +2564,9 @@ mod unit_tests {
     #[tokio::test]
     async fn shutdown_token_is_cancelled_on_abort() {
         use querymt::LLMParams;
-        use querymt_agent_runtime::session::repo_schedule::SqliteScheduleRepository;
-        use querymt_agent_runtime::session::schema;
-        use querymt_agent_runtime::test_utils::{
+        use querymt_agent_kernel::session::repo_schedule::SqliteScheduleRepository;
+        use querymt_agent_kernel::session::schema;
+        use querymt_agent_kernel::test_utils::{
             MockSessionStore, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
         };
 
@@ -2575,18 +2575,18 @@ mod unit_tests {
         schema::init_schema(&mut conn).unwrap();
         let db = std::sync::Arc::new(parking_lot::Mutex::new(conn));
         let schedule_store = Arc::new(SqliteScheduleRepository::new(db))
-            as Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>;
+            as Arc<dyn querymt_agent_kernel::session::repository::ScheduleRepository>;
 
         let mut store = MockSessionStore::new();
         store
             .expect_list_sessions()
             .returning(|| Ok(vec![]))
             .times(0..);
-        let session_store: Arc<dyn querymt_agent_runtime::session::store::SessionStore> =
+        let session_store: Arc<dyn querymt_agent_kernel::session::store::SessionStore> =
             Arc::new(store);
 
         let provider = Arc::new(tokio::sync::Mutex::new(
-            querymt_agent_runtime::test_utils::MockLlmProvider::new(),
+            querymt_agent_kernel::test_utils::MockLlmProvider::new(),
         ));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -2595,14 +2595,14 @@ mod unit_tests {
         let factory = Arc::new(TestProviderFactory::new(shared));
         let (plugin_registry, _temp_dir) = mock_plugin_registry(factory).unwrap();
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await
             .expect("create storage"),
         );
         let config = Arc::new(
-            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::new(
+            querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder::new(
                 Arc::new(plugin_registry),
                 storage,
                 LLMParams::new().provider("mock").model("mock-model"),
@@ -2611,7 +2611,7 @@ mod unit_tests {
         );
 
         let registry = Arc::new(tokio::sync::Mutex::new(
-            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(config.clone()),
+            querymt_agent_kernel::agent::session_registry::SessionRegistry::new(config.clone()),
         ));
 
         let mut actor = SchedulerActor::new(
@@ -2695,10 +2695,10 @@ mod unit_tests {
         Arc<parking_lot::Mutex<rusqlite::Connection>>,
     ) {
         use querymt::LLMParams;
-        use querymt_agent_runtime::session::domain_schedule::ScheduleConfig;
-        use querymt_agent_runtime::session::repo_schedule::SqliteScheduleRepository;
-        use querymt_agent_runtime::session::schema;
-        use querymt_agent_runtime::test_utils::{
+        use querymt_agent_kernel::session::domain_schedule::ScheduleConfig;
+        use querymt_agent_kernel::session::repo_schedule::SqliteScheduleRepository;
+        use querymt_agent_kernel::session::schema;
+        use querymt_agent_kernel::test_utils::{
             MockSessionStore, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
         };
 
@@ -2723,7 +2723,7 @@ mod unit_tests {
         };
         let db = Arc::new(parking_lot::Mutex::new(conn));
         let schedule_store = Arc::new(SqliteScheduleRepository::new(db.clone()))
-            as Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>;
+            as Arc<dyn querymt_agent_kernel::session::repository::ScheduleRepository>;
         schedule_store
             .create_schedule(Schedule {
                 id: 0,
@@ -2745,10 +2745,10 @@ mod unit_tests {
             .await
             .unwrap();
 
-        let session_store: Arc<dyn querymt_agent_runtime::session::store::SessionStore> =
+        let session_store: Arc<dyn querymt_agent_kernel::session::store::SessionStore> =
             Arc::new(MockSessionStore::new());
         let provider = Arc::new(tokio::sync::Mutex::new(
-            querymt_agent_runtime::test_utils::MockLlmProvider::new(),
+            querymt_agent_kernel::test_utils::MockLlmProvider::new(),
         ));
         let shared = SharedLlmProvider {
             inner: provider,
@@ -2757,14 +2757,14 @@ mod unit_tests {
         let factory = Arc::new(TestProviderFactory::new(shared));
         let (plugin_registry, _temp_dir) = mock_plugin_registry(factory).unwrap();
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await
             .expect("create storage"),
         );
         let config = Arc::new(
-            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::new(
+            querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder::new(
                 Arc::new(plugin_registry),
                 storage,
                 LLMParams::new().provider("mock").model("mock-model"),
@@ -2772,7 +2772,7 @@ mod unit_tests {
             .build(),
         );
         let registry = Arc::new(tokio::sync::Mutex::new(
-            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(config.clone()),
+            querymt_agent_kernel::agent::session_registry::SessionRegistry::new(config.clone()),
         ));
         let actor = SchedulerActor::new(
             schedule_store.clone(),
@@ -2805,13 +2805,13 @@ mod unit_tests {
     /// and a check that may fail (the mesh's `PeerTurn` is one).
     #[derive(Debug)]
     struct TestPeer {
-        origin: querymt_agent_runtime::session::domain_schedule::ScheduleOrigin,
+        origin: querymt_agent_kernel::session::domain_schedule::ScheduleOrigin,
         grants: Arc<ScheduleGrants>,
     }
 
     impl TestPeer {
         fn new(
-            origin: querymt_agent_runtime::session::domain_schedule::ScheduleOrigin,
+            origin: querymt_agent_kernel::session::domain_schedule::ScheduleOrigin,
         ) -> (Arc<Self>, Arc<ScheduleGrants>) {
             let grants = Arc::new(ScheduleGrants {
                 revoked: false.into(),
@@ -2827,8 +2827,8 @@ mod unit_tests {
 
     #[async_trait::async_trait]
     impl TurnPrincipal for TestPeer {
-        fn origin(&self) -> querymt_agent_runtime::extension::OriginId {
-            querymt_agent_runtime::extension::OriginId::of(&self.origin)
+        fn origin(&self) -> querymt_agent_kernel::extension::OriginId {
+            querymt_agent_kernel::extension::OriginId::of(&self.origin)
         }
 
         fn origin_label(&self) -> &'static str {
@@ -2838,25 +2838,25 @@ mod unit_tests {
         async fn check(
             &self,
             _binding: Option<(&str, &str)>,
-        ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+        ) -> Result<(), querymt_agent_kernel::error::AgentError> {
             self.check_mutation().await
         }
 
         async fn check_session_mutation(
             &self,
-        ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+        ) -> Result<(), querymt_agent_kernel::error::AgentError> {
             self.check_mutation().await
         }
 
         async fn revoked(
             &self,
             _binding: Option<(&str, &str)>,
-        ) -> querymt_agent_runtime::error::AgentError {
+        ) -> querymt_agent_kernel::error::AgentError {
             std::future::pending().await
         }
 
-        fn policy(&self) -> querymt_agent_runtime::extension::TurnPolicy {
-            querymt_agent_runtime::extension::TurnPolicy::UNRESTRICTED
+        fn policy(&self) -> querymt_agent_kernel::extension::TurnPolicy {
+            querymt_agent_kernel::extension::TurnPolicy::UNRESTRICTED
         }
 
         fn allows_tool(&self, _name: &str) -> bool {
@@ -2865,18 +2865,18 @@ mod unit_tests {
 
         fn host_binding<'a>(
             &self,
-            _session: &'a querymt_agent_runtime::session::provider::SessionHandle,
+            _session: &'a querymt_agent_kernel::session::provider::SessionHandle,
         ) -> Option<(&'a str, &'a str)> {
             None
         }
 
         fn admit_session(
             self: Arc<Self>,
-            _session: querymt_agent_runtime::session::provider::SessionHandle,
+            _session: querymt_agent_kernel::session::provider::SessionHandle,
             _context_fallback: Option<usize>,
         ) -> Result<
-            querymt_agent_runtime::session::provider::SessionHandle,
-            querymt_agent_runtime::error::AgentError,
+            querymt_agent_kernel::session::provider::SessionHandle,
+            querymt_agent_kernel::error::AgentError,
         > {
             unreachable!("a scheduler test peer runs no turn")
         }
@@ -2887,25 +2887,25 @@ mod unit_tests {
 
         fn request_for<'a>(
             &self,
-            request: querymt_agent_runtime::session::provider::ProviderRequest<'a>,
-        ) -> querymt_agent_runtime::session::provider::ProviderRequest<'a> {
+            request: querymt_agent_kernel::session::provider::ProviderRequest<'a>,
+        ) -> querymt_agent_kernel::session::provider::ProviderRequest<'a> {
             request
         }
 
         fn wrap_provider(
             &self,
-            built: querymt_agent_runtime::session::provider::ProviderSnapshot,
+            built: querymt_agent_kernel::session::provider::ProviderSnapshot,
             _binding: (&str, &str),
             _context_fallback: Option<usize>,
         ) -> Result<
-            querymt_agent_runtime::session::provider::ProviderSnapshot,
-            querymt_agent_runtime::session::SessionError,
+            querymt_agent_kernel::session::provider::ProviderSnapshot,
+            querymt_agent_kernel::session::SessionError,
         > {
             Ok(built)
         }
 
-        fn interaction_scope(&self) -> querymt_agent_runtime::extension::InteractionScope {
-            querymt_agent_runtime::extension::InteractionScope {
+        fn interaction_scope(&self) -> querymt_agent_kernel::extension::InteractionScope {
+            querymt_agent_kernel::extension::InteractionScope {
                 prefix: "test:".into(),
             }
         }
@@ -2913,22 +2913,22 @@ mod unit_tests {
         async fn open_interaction(
             &self,
         ) -> Result<
-            Box<dyn querymt_agent_runtime::extension::InteractionCheck>,
-            querymt_agent_runtime::error::AgentError,
+            Box<dyn querymt_agent_kernel::extension::InteractionCheck>,
+            querymt_agent_kernel::error::AgentError,
         > {
             unreachable!("a scheduler test peer has no interactions")
         }
 
-        fn reach(&self) -> querymt_agent_runtime::extension::PrincipalReach {
-            querymt_agent_runtime::extension::PrincipalReach::default()
+        fn reach(&self) -> querymt_agent_kernel::extension::PrincipalReach {
+            querymt_agent_kernel::extension::PrincipalReach::default()
         }
 
-        fn can_control(&self, _turn: querymt_agent_runtime::extension::PrincipalReach) -> bool {
+        fn can_control(&self, _turn: querymt_agent_kernel::extension::PrincipalReach) -> bool {
             true
         }
 
-        async fn check_mutation(&self) -> Result<(), querymt_agent_runtime::error::AgentError> {
-            use querymt_agent_runtime::error::AgentError;
+        async fn check_mutation(&self) -> Result<(), querymt_agent_kernel::error::AgentError> {
+            use querymt_agent_kernel::error::AgentError;
             if self.grants.unavailable.load(Relaxed) {
                 return Err(AgentError::Internal("test policy outage".into()));
             }
@@ -2943,7 +2943,7 @@ mod unit_tests {
         store: &dyn ScheduleRepository,
     ) -> (Arc<TestPeer>, Arc<ScheduleGrants>) {
         let (peer, grants) = TestPeer::new(
-            querymt_agent_runtime::session::domain_schedule::ScheduleOrigin::Peer {
+            querymt_agent_kernel::session::domain_schedule::ScheduleOrigin::Peer {
                 host: "host-node".into(),
                 peer: "peer-node".into(),
             },
@@ -2957,7 +2957,7 @@ mod unit_tests {
     #[tokio::test]
     async fn queued_peer_schedule_mutation_rechecks_authority_and_preserves_storage_errors() {
         use kameo::error::SendError;
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         let (actor, store, db) = scheduler_with_db().await;
         let (admitted, grant_store) = grant_schedule(store.as_ref()).await;
@@ -3113,7 +3113,7 @@ mod unit_tests {
     #[tokio::test]
     async fn peer_pause_and_resume_report_write_errors_without_treating_noops_as_errors() {
         use kameo::error::SendError;
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         let (actor, store, db) = scheduler_with_db().await;
         let (peer, _) = grant_schedule(store.as_ref()).await;

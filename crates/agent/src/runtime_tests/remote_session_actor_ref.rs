@@ -23,7 +23,7 @@ mod session_actor_ref_remote_tests {
     use crate::agent::core::{AgentMode, SessionRuntime};
     use crate::agent::remote::test_helpers::fixtures::{AgentConfigFixture, get_test_mesh};
     use crate::agent::session_actor::SessionActor;
-    use querymt_agent_runtime::extension::SessionEndpoint;
+    use querymt_agent_kernel::extension::SessionEndpoint;
 
     /// Set up a remote `std::sync::Arc<crate::agent::remote::RemoteSession>` for one test.
     ///
@@ -153,7 +153,7 @@ mod session_actor_ref_remote_tests {
     /// fixture registers interactions under the returned run id.
     async fn seed_peer_run(
         local: &kameo::actor::ActorRef<SessionActor>,
-        context: &std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+        context: &std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
     ) -> String {
         crate::agent::remote::test_helpers::seed_loopback_peer_run(
             local,
@@ -1811,7 +1811,7 @@ mod session_actor_ref_remote_tests {
             .await
             .with_extensions(querymt_agent_mesh::extension::factories());
         // This node's own provider of commands holds `deploy`.
-        querymt_agent_runtime::extension::scripted_commands_tests::ScriptedCommands::new(&[(
+        querymt_agent_kernel::extension::scripted_commands_tests::ScriptedCommands::new(&[(
             "deploy", "Deploy",
         )])
         .install_on(&alpha.config);

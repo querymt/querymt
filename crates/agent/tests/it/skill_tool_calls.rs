@@ -6,19 +6,19 @@
 
 use opentelemetry::Value;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_runtime::agent::core::McpToolState;
-use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
-use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
-use querymt_agent_runtime::extension::hook_stages::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::agent::core::McpToolState;
+use querymt_agent_kernel::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_kernel::agent::execution::turn::{Turn, TurnEnv};
+use querymt_agent_kernel::extension::hook_stages::{
     PreToolPermissionDecision, PreToolUseRequest, PreToolUseResult,
 };
-use querymt_agent_runtime::extension::scripted_stage_tests::{Scripted, Stages};
-use querymt_agent_runtime::session::backend::StorageBackend;
-use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::extension::scripted_stage_tests::{Scripted, Stages};
+use querymt_agent_kernel::session::backend::StorageBackend;
+use querymt_agent_kernel::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
+use querymt_agent_kernel::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
 };
 use querymt_agent_services::tools::trace_support::genai_trace::{assert_private, attr};
@@ -50,12 +50,12 @@ async fn collect(
 /// Returns the tool result and the approval requests the call raised.
 async fn run_skill_call(
     config: &KernelContext,
-    handle: &querymt_agent_runtime::agent::AgentRuntime,
+    handle: &querymt_agent_kernel::agent::AgentRuntime,
     exec: &TurnEnv,
     turn: &Turn,
     answer: Option<&str>,
-) -> (querymt_agent_runtime::middleware::ToolResult, Vec<String>) {
-    use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
+) -> (querymt_agent_kernel::middleware::ToolResult, Vec<String>) {
+    use querymt_agent_kernel::elicitation::{ElicitationAction, ElicitationResponse};
 
     let mut events = config.event_sink.fanout().subscribe();
     // Separate receiver so answering the request does not consume the
@@ -76,7 +76,7 @@ async fn run_skill_call(
                 break elicitation_id.clone();
             }
         };
-        querymt_agent_runtime::elicitation::take_pending_elicitation_sender(handle, &id)
+        querymt_agent_kernel::elicitation::take_pending_elicitation_sender(handle, &id)
             .await
             .expect("pending approval")
             .send(ElicitationResponse {
@@ -157,8 +157,8 @@ async fn session_allow_does_not_reach_another_session() {
 /// the turn's existing tool span, after the hooks.
 #[tokio::test]
 async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span() {
-    use querymt_agent_runtime::config::{PermissionLevel, SkillPermissions};
-    use querymt_agent_runtime::tools::{Tool, ToolContext, ToolError, ToolRegistry};
+    use querymt_agent_kernel::config::{PermissionLevel, SkillPermissions};
+    use querymt_agent_kernel::tools::{Tool, ToolContext, ToolError, ToolRegistry};
     use querymt_agent_services::tools::trace_support::genai_trace::capture_info;
     use querymt_agent_skills::{SkillCatalog, registry::SkillRegistry, types::SkillSource};
 
@@ -242,7 +242,7 @@ async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span(
         });
         if mode == "rewrite" {
             Stages::new(|b| {
-                querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(
+                querymt_agent_kernel::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(
                     b,
                 );
                 b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::with(|| {

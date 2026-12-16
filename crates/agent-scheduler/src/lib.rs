@@ -16,7 +16,7 @@ pub use ext::{Schedules, SchedulesCell, factory};
 /// with `querymt_agent_scheduler` since task 3.11, so a bare `querymt_agent=debug`
 /// filter keeps matching them (`env_logger` and `tracing_subscriber::EnvFilter`
 /// match targets by string prefix), while a filter written against the old
-/// `querymt_agent_runtime::scheduler` path no longer does.
+/// `querymt_agent_kernel::scheduler` path no longer does.
 #[cfg(test)]
 mod log_target_tests {
     use tracing_subscriber::EnvFilter;
@@ -77,7 +77,7 @@ mod log_target_tests {
         ));
         // A filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::scheduler=debug",
+            "querymt_agent_kernel::scheduler=debug",
             &target
         ));
         assert!(!env_logger_enables("libp2p=debug", &target));
@@ -87,7 +87,7 @@ mod log_target_tests {
     fn tracing_env_filters_match_scheduler_targets() {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_scheduler=debug"));
-        assert!(!tracing_enables!("querymt_agent_runtime::scheduler=debug"));
+        assert!(!tracing_enables!("querymt_agent_kernel::scheduler=debug"));
         assert!(!tracing_enables!("libp2p=debug"));
     }
 }

@@ -3,9 +3,9 @@
 
 use crate::{LimitsConfig, LimitsMiddleware};
 use querymt_agent_core::events::StopType;
-use querymt_agent_runtime::agent::execution::{Stage, Step};
-use querymt_agent_runtime::middleware::Stop;
-use querymt_agent_runtime::test_utils::HookRig;
+use querymt_agent_kernel::agent::execution::{Stage, Step};
+use querymt_agent_kernel::middleware::Stop;
+use querymt_agent_kernel::test_utils::HookRig;
 
 /// One step of `middleware` over the run `rig` holds, as the loop would take it.
 async fn step(middleware: &LimitsMiddleware, mut rig: HookRig) -> Step {

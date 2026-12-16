@@ -530,7 +530,7 @@ impl MiddlewareFactory for MyMiddlewareFactory {
 }
 ```
 
-The built-in middleware live in the package `querymt-agent-middleware` (`crates/agent-middleware`); the trait, the driver and the state stay in the runtime kernel (`querymt_agent_runtime::middleware`), and `querymt_agent::middleware` lists both. The table `querymt_agent_middleware::middleware_table()` (also `querymt_agent::middleware::middleware_table()`) holds the factories of the built-in middleware types and the three default drivers (context, output-limit recovery, parallel edit guard). `AgentBuilder::build` builds it once and gives the same value to the root and to its members; a runtime built with an empty `MiddlewareRegistry` has no named factory and no default, and every `[[middleware]]` entry fails with `unknown middleware type`. Middleware of your own is added in code with `AgentBuilder::middleware`.
+The built-in middleware live in the package `querymt-agent-middleware` (`crates/agent-middleware`); the trait, the driver and the state stay in the runtime kernel (`querymt_agent_kernel::middleware`), and `querymt_agent::middleware` lists both. The table `querymt_agent_middleware::middleware_table()` (also `querymt_agent::middleware::middleware_table()`) holds the factories of the built-in middleware types and the three default drivers (context, output-limit recovery, parallel edit guard). `AgentBuilder::build` builds it once and gives the same value to the root and to its members; a runtime built with an empty `MiddlewareRegistry` has no named factory and no default, and every `[[middleware]]` entry fails with `unknown middleware type`. Middleware of your own is added in code with `AgentBuilder::middleware`.
 
 ## Middleware Execution Order
 

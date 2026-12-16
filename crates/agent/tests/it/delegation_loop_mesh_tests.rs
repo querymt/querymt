@@ -9,7 +9,7 @@ use querymt_agent_delegation::delegation_loop_fixtures::{
     VerifyingScenario, managed_verification_cancel_scenario,
 };
 use querymt_agent_delegation::test_utils::{DelegateBehavior, TestHarness};
-use querymt_agent_runtime::control::delegation_notifications::DelegationStage;
+use querymt_agent_kernel::control::delegation_notifications::DelegationStage;
 
 use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 
@@ -17,7 +17,7 @@ use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 /// with a restricted grant and waits for its end: `Ok` with the result of the
 /// delegation, `Err` with the error it failed with.
 async fn peer_delegation(harness: &TestHarness) -> Result<Option<String>, String> {
-    use querymt_agent_runtime::agent::session_actor::TurnAuthority;
+    use querymt_agent_kernel::agent::session_actor::TurnAuthority;
     use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
     use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig, NodeId};
     use std::time::Duration;
@@ -154,7 +154,7 @@ async fn peer_delegation_is_refused_when_the_member_runs_hooks() {
 /// The same where the delegating root runs hooks.
 #[tokio::test]
 async fn peer_delegation_is_refused_when_the_root_runs_hooks() {
-    use querymt_agent_runtime::extension::scripted_stage_tests::{
+    use querymt_agent_kernel::extension::scripted_stage_tests::{
         Stages, state_owner_rules_and_workspace_changes,
     };
     let stages = Stages::new(state_owner_rules_and_workspace_changes);
@@ -184,8 +184,8 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
             let activity = activity.to_vec();
 
             use kameo::actor::Spawn;
-            use querymt_agent_runtime::send_agent::SendAgent;
-            use querymt_agent_runtime::session::backend::StorageBackend;
+            use querymt_agent_kernel::send_agent::SendAgent;
+            use querymt_agent_kernel::session::backend::StorageBackend;
             let mesh = querymt_agent_mesh::test_helpers::fixtures::get_test_mesh().await;
             let owner = querymt_agent_mesh::extension::handle_with_mesh(config.clone());
             owner.set_mesh(mesh.clone());
@@ -203,7 +203,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                 .unwrap();
             assert_eq!(
                 expected.phase,
-                querymt_agent_runtime::agent::messages::SessionRuntimePhase::Idle
+                querymt_agent_kernel::agent::messages::SessionRuntimePhase::Idle
             );
             assert_eq!(
                 expected.delegation_activity[0].stage,
@@ -213,7 +213,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                 querymt_agent_mesh::RemoteNodeManager::new(
                     config.clone(),
                     owner.registry.clone(),
-                    std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+                    std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                         config.clone(),
                     )),
                     Some(mesh.clone()),
@@ -230,7 +230,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                 ),
             )
             .await;
-            let mut viewer = querymt_agent_runtime::test_utils::TestAgent::new().await;
+            let mut viewer = querymt_agent_kernel::test_utils::TestAgent::new().await;
             viewer.handle = Arc::new(querymt_agent_mesh::extension::handle_with_mesh(
                 viewer.config.clone(),
             ));
@@ -240,7 +240,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                 .storage
                 .session_store()
                 .save_remote_session_bookmark(
-                    &querymt_agent_runtime::session::store::RemoteSessionBookmark {
+                    &querymt_agent_kernel::session::store::RemoteSessionBookmark {
                         session_id: parent_id.clone(),
                         node_id: node.clone(),
                         peer_label: "verifier-owner".into(),
@@ -300,7 +300,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct_
                     serde_json::from_value(snapshot["audit"]["events"].clone()).unwrap();
                 assert_eq!(
                     snapshot["cursor"],
-                    serde_json::to_value(querymt_agent_runtime::session::cursor_from_events(
+                    serde_json::to_value(querymt_agent_kernel::session::cursor_from_events(
                         &events
                     ))
                     .unwrap()

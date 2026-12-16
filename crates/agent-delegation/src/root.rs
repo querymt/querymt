@@ -16,16 +16,16 @@ use crate::wait::DelegationWaiter;
 use anyhow::Result;
 use querymt::plugin::host::PluginRegistry;
 use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_runtime::agent::core::ToolConfig;
-use querymt_agent_runtime::config::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::agent::core::ToolConfig;
+use querymt_agent_kernel::config::{
     DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
     SkillsConfig, ToolRef,
 };
-use querymt_agent_runtime::middleware::{FactoryCx, Middleware, MiddlewareRegistry};
-use querymt_agent_runtime::session::provider::SessionProvider;
-use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_kernel::middleware::{FactoryCx, Middleware, MiddlewareRegistry};
+use querymt_agent_kernel::session::provider::SessionProvider;
+use querymt_agent_kernel::session::store::SessionStore;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -62,12 +62,12 @@ pub struct RootParts {
     pub middleware_table: Arc<MiddlewareRegistry>,
     /// The root's extensions listed ahead of the delegation extension: they
     /// start before it and stop after it.
-    pub leading: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    pub leading: Vec<querymt_agent_kernel::extension::ExtensionFactory>,
     /// The extensions the composition root adds to the root's runtime.
-    pub extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    pub extensions: Vec<querymt_agent_kernel::extension::ExtensionFactory>,
     /// The routing of delegates that run on a peer: its table and tools. Used
     /// only when delegation is enabled.
-    pub peer_routing: Option<querymt_agent_runtime::extension::PeerRouting>,
+    pub peer_routing: Option<querymt_agent_kernel::extension::PeerRouting>,
 }
 
 /// The one rule for whether a runtime delegates: the flag is on and the root's
@@ -182,7 +182,7 @@ pub async fn build_root(
     // entries is reported after they are built (below), so that a bad
     // delegate is reported first, as when the delegates were built before the
     // root's middleware. Without delegates no handle is built for it.
-    let root_assembly = match querymt_agent_runtime::middleware::build_from_entries(
+    let root_assembly = match querymt_agent_kernel::middleware::build_from_entries(
         &delegation.middleware_entries,
         &middleware_drivers,
         &initial_config,

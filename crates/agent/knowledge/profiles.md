@@ -3,8 +3,8 @@ id: agent-profiles
 title: Agent profiles
 description: How named agent profiles are cataloged, validated, materialized into runtimes, hot-reloaded and bound to sessions, including provider-locked profiles.
 tags: profiles, catalog, runtime, session-binding, providers, reload
-knowledge_paths: ["crates/agent/src/profiles.rs", "crates/agent-runtime/src/profile_host.rs"]
-knowledge_sources: ["crates/agent/src/profiles.rs", "crates/agent-runtime/src/profile_host.rs"]
+knowledge_paths: ["crates/agent/src/profiles.rs", "crates/agent-kernel/src/profile_host.rs"]
+knowledge_sources: ["crates/agent/src/profiles.rs", "crates/agent-kernel/src/profile_host.rs"]
 ---
 
 # Agent profiles
@@ -17,7 +17,7 @@ is about the profile layer only. User-facing usage is in `docs/docs/agent/profil
 ## Where the code lives
 
 The data types, the `ProfileCatalog` trait and the object-safe `ProfileRuntimeHost` trait are
-in `crates/agent-runtime/src/profile_host.rs`. The catalog implementation
+in `crates/agent-kernel/src/profile_host.rs`. The catalog implementation
 (`LocalProfileCatalog`, `ProfileCatalogBuilder`) and the manager (`ProfileRuntimeManager`) are
 in `crates/agent/src/profiles.rs`, because materializing a profile builds an `api::Agent`,
 which the runtime crate cannot depend on. Runtime code sees a materialized profile only as a
@@ -154,5 +154,5 @@ to the embedded `default` profile if it is listed, else to the active profile.
 - A session is never resumed under a different provider lock than it was created with.
 - A reload shuts down only runtimes whose fingerprint changed.
 
-Source: `crates/agent/src/profiles.rs`, `crates/agent-runtime/src/profile_host.rs`,
+Source: `crates/agent/src/profiles.rs`, `crates/agent-kernel/src/profile_host.rs`,
 `crates/agent-config/src/config/loader.rs`.

@@ -12,8 +12,8 @@ use crate::schedules::{
 };
 use agent_client_protocol::Error;
 use parking_lot::Mutex as ParkingMutex;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::extension::{
     After, AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
     ExtensionId, InstallError, Method, Notifier, PortId, WeakAgentRuntime,
 };
@@ -31,13 +31,13 @@ pub struct Schedules {
     /// The schedule repository; `None` when the storage has none, and then
     /// no scheduler is started.
     pub(crate) repository:
-        Option<Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>>,
-    pub(crate) config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+        Option<Arc<dyn querymt_agent_kernel::session::repository::ScheduleRepository>>,
+    pub(crate) config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
     pub(crate) registry:
-        Arc<Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>>,
+        Arc<Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>>,
     /// Whether a mesh is active, for a peer's schedule that is due; `None`
     /// in a build without the mesh.
-    pub(crate) endpoints: Option<Arc<dyn querymt_agent_runtime::extension::EndpointResolver>>,
+    pub(crate) endpoints: Option<Arc<dyn querymt_agent_kernel::extension::EndpointResolver>>,
     /// Sends `querymt/schedules/changed`; set when the extension installs.
     notifier: std::sync::OnceLock<Notifier<SchedulesChanged>>,
     /// Set by `Extension::stop`: no scheduler is started again, so the port
@@ -51,10 +51,10 @@ impl Schedules {
     /// The scheduler extension over a schedule repository (design D5). The
     /// scheduler it starts runs the sessions of `registry`.
     pub(crate) fn new(
-        repository: Option<Arc<dyn querymt_agent_runtime::session::repository::ScheduleRepository>>,
-        config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
-        registry: Arc<Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>>,
-        endpoints: Option<Arc<dyn querymt_agent_runtime::extension::EndpointResolver>>,
+        repository: Option<Arc<dyn querymt_agent_kernel::session::repository::ScheduleRepository>>,
+        config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
+        registry: Arc<Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>>,
+        endpoints: Option<Arc<dyn querymt_agent_kernel::extension::EndpointResolver>>,
     ) -> Self {
         Self {
             slot: Arc::new(ParkingMutex::new(None)),
@@ -80,7 +80,7 @@ impl Schedules {
     /// `test-support`).
     #[cfg(feature = "test-support")]
     #[must_use]
-    pub fn endpoints(&self) -> Option<Arc<dyn querymt_agent_runtime::extension::EndpointResolver>> {
+    pub fn endpoints(&self) -> Option<Arc<dyn querymt_agent_kernel::extension::EndpointResolver>> {
         self.endpoints.clone()
     }
 
@@ -145,7 +145,7 @@ pub fn factory() -> (ExtensionFactory, SchedulesCell) {
 /// `querymt/schedules/changed`.
 pub(crate) struct SchedulesChanged;
 
-impl querymt_agent_runtime::extension::Notification for SchedulesChanged {
+impl querymt_agent_kernel::extension::Notification for SchedulesChanged {
     const NAME: &'static str =
         querymt_agent_protocol_types::names::QMT_NOTIFICATION_SCHEDULES_CHANGED;
     type Payload = crate::schedules::SchedulesChangedNotification;

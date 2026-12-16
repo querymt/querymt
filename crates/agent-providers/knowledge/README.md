@@ -11,4 +11,4 @@ tags: map, orientation, providers
 |------|---------|
 | [providers.md](providers.md) | How the providers package plugs into the runtime as the auth, models and recipes extensions, what the package owns and what stays in the kernel (`crates/agent-providers/src`). |
 
-The runtime's notes are in [`crates/agent-runtime/knowledge`](../../agent-runtime/knowledge/README.md).
+The runtime's notes are in [`crates/agent-kernel/knowledge`](../../agent-kernel/knowledge/README.md).

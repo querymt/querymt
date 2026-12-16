@@ -3,7 +3,7 @@
 //! plans announcement, the elicitation-recovery methods and the extension that
 //! registers them.
 //!
-//! The kernel keeps the ACP vocabulary it speaks (`querymt_agent_runtime::acp`:
+//! The kernel keeps the ACP vocabulary it speaks (`querymt_agent_kernel::acp`:
 //! `protocol`, `client_bridge`, `cwd`, `trace_context`); this package depends on
 //! the kernel and on no feature package.
 
@@ -46,7 +46,7 @@ pub use transport::AcpTransport;
 /// start with `querymt_agent_acp` since task 9.3, so a bare `querymt_agent=debug`
 /// filter keeps matching them (`env_logger` and
 /// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
-/// filter written against the old `querymt_agent_runtime::acp::<module>` path
+/// filter written against the old `querymt_agent_kernel::acp::<module>` path
 /// of a moved module no longer does.
 #[cfg(test)]
 mod log_target_tests {
@@ -90,7 +90,7 @@ mod log_target_tests {
             &target
         ));
         // A filter written against the old runtime path no longer matches.
-        let old_path = format!("querymt_agent_runtime::acp::{}=debug", "stdio");
+        let old_path = format!("querymt_agent_kernel::acp::{}=debug", "stdio");
         assert!(!env_logger_enables(&old_path, &target));
         assert!(!env_logger_enables("libp2p=debug", &target));
     }

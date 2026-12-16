@@ -322,13 +322,13 @@ fn an_anchor_is_announced_once() {
     let first = translator.translate_updates(&stored);
     let second = translator.translate_updates(&stored);
 
-    let count = |updates: &[querymt_agent_runtime::acp::protocol::SessionUpdate]| {
+    let count = |updates: &[querymt_agent_kernel::acp::protocol::SessionUpdate]| {
         updates
             .iter()
             .filter(|update| {
                 matches!(
                     update,
-                    querymt_agent_runtime::acp::protocol::SessionUpdate::CursorUpdate(_)
+                    querymt_agent_kernel::acp::protocol::SessionUpdate::CursorUpdate(_)
                 )
             })
             .count()
@@ -339,8 +339,8 @@ fn an_anchor_is_announced_once() {
 
 #[tokio::test]
 async fn cursor_ids_survive_an_agent_restart() {
-    use querymt_agent_runtime::session::backend::StorageBackend;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
     use querymt_agent_services::event_fanout::EventFanout;
     use querymt_agent_services::session_event_stream::SessionEventStream;
     use std::sync::Arc;
@@ -417,13 +417,13 @@ fn announced_cursor_memory_is_bounded() {
             },
         ))
     };
-    let count = |updates: Vec<querymt_agent_runtime::acp::protocol::SessionUpdate>| {
+    let count = |updates: Vec<querymt_agent_kernel::acp::protocol::SessionUpdate>| {
         updates
             .iter()
             .filter(|u| {
                 matches!(
                     u,
-                    querymt_agent_runtime::acp::protocol::SessionUpdate::CursorUpdate(_)
+                    querymt_agent_kernel::acp::protocol::SessionUpdate::CursorUpdate(_)
                 )
             })
             .count()
@@ -449,7 +449,7 @@ fn announced_cursor_memory_is_bounded() {
 /// cursor follows the last of them, once, at `PromptReceived`.
 #[test]
 fn structured_prompt_cursor_follows_all_of_its_blocks() {
-    use querymt_agent_runtime::acp::protocol::{ContentBlock, TextContent};
+    use querymt_agent_kernel::acp::protocol::{ContentBlock, TextContent};
 
     let block = |text: &str| {
         agent_event(

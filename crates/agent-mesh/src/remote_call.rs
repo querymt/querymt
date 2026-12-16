@@ -8,15 +8,15 @@ use kameo::actor::RemoteActorRef;
 use kameo::message::Message;
 use kameo::remote::{RemoteActor, RemoteMessage};
 use kameo::reply::Reply;
-use querymt_agent_runtime::agent::file_proxy::FileProxyError;
-use querymt_agent_runtime::agent::undo::UndoError;
-use querymt_agent_runtime::error::AgentError;
+use querymt_agent_kernel::agent::file_proxy::FileProxyError;
+use querymt_agent_kernel::agent::undo::UndoError;
+use querymt_agent_kernel::error::AgentError;
 use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError, ask};
 use querymt_remote::{MeshHandle, RemoteTransportFailure, RemoteTransportFailureKind};
 
 /// Mailbox and reply bounds of one ask: the kernel's own type, so that a
 /// remote ask and a local call (`LocalSession::call`) are bounded the same way.
-pub(crate) use querymt_agent_runtime::agent::local_session::CallTimeouts;
+pub(crate) use querymt_agent_kernel::agent::local_session::CallTimeouts;
 
 /// An error type that can report a failed remote ask.
 pub(crate) trait RemoteCallError: Sized {

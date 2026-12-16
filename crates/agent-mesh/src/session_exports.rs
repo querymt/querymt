@@ -10,8 +10,8 @@
 use crate::MeshHandle;
 use crate::scope::MeshScopeId;
 use crate::session_gateway::{GatewaySlot, ServedSession, SessionGateway};
-use querymt_agent_runtime::agent::local_session::{LocalSession, WeakLocalSession};
-use querymt_agent_runtime::extension::SessionObserver;
+use querymt_agent_kernel::agent::local_session::{LocalSession, WeakLocalSession};
+use querymt_agent_kernel::extension::SessionObserver;
 use querymt_remote::MeshRuntimeHandle;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -162,16 +162,16 @@ mod tests {
     use crate::scope::scoped_session;
     use crate::test_helpers::fixtures::{AgentConfigFixture, get_test_mesh};
     use kameo::actor::{ActorRef, Spawn};
-    use querymt_agent_runtime::agent::session_actor::SessionActor;
-    use querymt_agent_runtime::agent::session_registry::register_prepared_session;
+    use querymt_agent_kernel::agent::session_actor::SessionActor;
+    use querymt_agent_kernel::agent::session_registry::register_prepared_session;
 
     fn spawn_actor(
-        config: &std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+        config: &std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
     ) -> ActorRef<SessionActor> {
-        let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
+        let runtime = querymt_agent_kernel::agent::core::SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
         SessionActor::spawn(SessionActor::new(
             config.clone(),

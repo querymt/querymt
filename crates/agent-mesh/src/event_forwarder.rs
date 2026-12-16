@@ -86,7 +86,7 @@ where
 {
     use querymt_remote::request_timeout::{SharingAskError, ask};
     let timeout = std::time::Duration::from_secs(3);
-    ask::<_, _, (), querymt_agent_runtime::error::AgentError>(
+    ask::<_, _, (), querymt_agent_kernel::error::AgentError>(
         egress, relay, message, timeout, timeout,
     )
     .await

@@ -32,7 +32,7 @@ use super::manifest::{
     DotagentsMcpServer,
 };
 use querymt_agent_core::delegation::roster::AgentInfo;
-use querymt_agent_runtime::config::McpServerConfig;
+use querymt_agent_kernel::config::McpServerConfig;
 
 /// Fields honored in an agent's adjacent `config.json`.
 ///
@@ -43,7 +43,7 @@ const SUPPORTED_AGENT_CONFIG_FIELDS: &[&str] =
 
 // The plan types are in `config/` (`dotagents_plan.rs`), below delegation,
 // which reads them (design D1, task 8.3).
-pub use querymt_agent_runtime::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
+pub use querymt_agent_kernel::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 
 /// Convert every enabled, supported protocol agent profile.
 ///

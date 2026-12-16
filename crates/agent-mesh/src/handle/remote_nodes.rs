@@ -21,7 +21,7 @@ pub(super) struct NodeInfoProbe {
     /// Node info whose identity matches the peer that answered. `Ok(None)`
     /// when the peer answered with a different identity: it was reached, so
     /// it is not marked unreachable, but its reply is discarded.
-    pub(super) result: Result<Option<crate::NodeInfo>, querymt_agent_runtime::error::AgentError>,
+    pub(super) result: Result<Option<crate::NodeInfo>, querymt_agent_kernel::error::AgentError>,
 }
 
 impl NodeInfoProbes {
@@ -42,7 +42,7 @@ impl NodeInfoProbes {
         cache_key: String,
     ) {
         use crate::remote_call::{CallTimeouts, ask_remote};
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         let mesh = self.mesh.clone();
         let semaphore = Arc::clone(&self.semaphore);

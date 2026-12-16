@@ -10,8 +10,8 @@ use querymt::providers::{ModelPricing, value_usage};
 use querymt::{CacheWriteTiers, Usage};
 use querymt_agent_core::accounting::samples::{sample_settlement, sample_start};
 use querymt_agent_core::events::AgentEvent;
-use querymt_agent_runtime::session::backend::StorageBackend;
-use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+use querymt_agent_kernel::session::backend::StorageBackend;
+use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 use querymt_agent_services::accounting::{
     AttemptOutcome, AttemptPurpose, AttemptRecorder, CycleAccounting, SessionAccounting,
 };
@@ -288,7 +288,7 @@ async fn mixed_scenario_agrees_across_runtime_restart_acp_and_export() {
     // No context limit was ever reported, so no usage_update is fabricated.
     assert!(!replay.iter().any(|n| matches!(
         n.update,
-        querymt_agent_runtime::acp::protocol::SessionUpdate::UsageUpdate(_)
+        querymt_agent_kernel::acp::protocol::SessionUpdate::UsageUpdate(_)
     )));
 
     // The export's total and attempt list match the recorded attempts.

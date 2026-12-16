@@ -4,7 +4,7 @@
 
 use querymt_agent_core::delegation::roster::MemberOrigin;
 use querymt_agent_delegation::roster::{Member, MemberAgent};
-use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
+use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
 
 pub fn remote_members_from_config(
     remotes: &[RemoteAgentConfig],

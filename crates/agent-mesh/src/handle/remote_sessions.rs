@@ -77,8 +77,8 @@ pub trait RemoteSessionsExt {
         preferred_scope: Option<crate::scope::MeshScopeId>,
         remote_node_id: Option<String>,
     ) -> Result<
-        std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
-        querymt_agent_runtime::error::AgentError,
+        std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
+        querymt_agent_kernel::error::AgentError,
     >;
     /// Re-materialize a persisted session on its owner. Failures stay typed so
     /// recovery can decide from the transport failure.
@@ -86,7 +86,7 @@ pub trait RemoteSessionsExt {
         &self,
         node_manager_ref: &kameo::actor::RemoteActorRef<crate::RemoteNodeManager>,
         session_id: String,
-    ) -> Result<crate::CreateRemoteSessionResponse, querymt_agent_runtime::error::AgentError>;
+    ) -> Result<crate::CreateRemoteSessionResponse, querymt_agent_kernel::error::AgentError>;
     async fn create_remote_schedule(
         &self,
         node_manager_ref: &kameo::actor::RemoteActorRef<crate::RemoteNodeManager>,
@@ -128,7 +128,7 @@ impl RemoteSessionsExt for AgentRuntime {
         use crate::RemoteNodeManager;
         use futures_util::StreamExt;
 
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         let mesh = self
             .mesh()
             .ok_or_else(|| agent_client_protocol::Error::from(AgentError::MeshNotBootstrapped))?;
@@ -279,13 +279,13 @@ impl RemoteSessionsExt for AgentRuntime {
         preferred_scope: Option<crate::scope::MeshScopeId>,
         remote_node_id: Option<String>,
     ) -> Result<
-        std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
-        querymt_agent_runtime::error::AgentError,
+        std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
+        querymt_agent_kernel::error::AgentError,
     > {
         let node_id = remote_node_id
             .or_else(|| remote_ref.id().peer_id().map(|peer| peer.to_string()))
             .ok_or_else(|| {
-                querymt_agent_runtime::error::AgentError::Internal(
+                querymt_agent_kernel::error::AgentError::Internal(
                     "remote actor has no peer identity".into(),
                 )
             })?;
@@ -306,14 +306,14 @@ impl RemoteSessionsExt for AgentRuntime {
         )
         .await
         .map(|connected| connected.session_ref)
-        .map_err(|error| querymt_agent_runtime::error::AgentError::RemoteActor(error.to_string()))
+        .map_err(|error| querymt_agent_kernel::error::AgentError::RemoteActor(error.to_string()))
     }
 
     async fn resume_remote_session(
         &self,
         node_manager_ref: &kameo::actor::RemoteActorRef<crate::RemoteNodeManager>,
         session_id: String,
-    ) -> Result<crate::CreateRemoteSessionResponse, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<crate::CreateRemoteSessionResponse, querymt_agent_kernel::error::AgentError> {
         use crate::ResumeRemoteSession;
 
         self.ask_node_manager(node_manager_ref, &ResumeRemoteSession { session_id })
@@ -403,7 +403,7 @@ pub(crate) trait RemoteSessionsInternalExt {
     fn resume_bookmarked_remote_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
+        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
     ) -> futures_util::future::BoxFuture<
         'a,
         Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>,
@@ -425,7 +425,7 @@ pub(crate) trait RemoteSessionsInternalExt {
             serde::de::DeserializeOwned,
         <<crate::RemoteNodeManager as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
             serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
-        T: crate::remote_call::RemoteCallError + From<querymt_agent_runtime::error::AgentError>,;
+        T: crate::remote_call::RemoteCallError + From<querymt_agent_kernel::error::AgentError>,;
     /// Create a session for a delegation. The owner records it with fork
     /// origin `delegation`.
     async fn create_remote_delegation_session(
@@ -437,8 +437,8 @@ pub(crate) trait RemoteSessionsInternalExt {
     async fn remote_delegate_models(
         &self,
         node_id: &str,
-        request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
-    ) -> Result<querymt_agent_runtime::control::delegate_models::DelegateAssignmentsInfo, Error>;
+        request: querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
+    ) -> Result<querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo, Error>;
     fn qualify_owner_model(
         model: &mut Option<querymt_agent_core::delegation::model_overrides::DelegateModelOverride>,
         node_id: &str,
@@ -447,14 +447,14 @@ pub(crate) trait RemoteSessionsInternalExt {
     async fn remote_set_delegate_model(
         &self,
         node_id: &str,
-        request: querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
-    ) -> Result<querymt_agent_runtime::control::delegate_models::SetDelegateModelResponse, Error>;
+        request: querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
+    ) -> Result<querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse, Error>;
     /// Typed failure for the attachment health-check timeout: ReplyTimeout with
     /// Unknown delivery, so recovery decisions can consult `transport_failure()`
     /// instead of parsing error strings.
     fn remote_health_check_timeout_error(
         health_timeout: std::time::Duration,
-    ) -> querymt_agent_runtime::error::AgentError;
+    ) -> querymt_agent_kernel::error::AgentError;
     /// List a filtered owner page and its authoritative lifecycle metadata.
     async fn list_remote_sessions_with_lifecycle(
         &self,
@@ -462,8 +462,8 @@ pub(crate) trait RemoteSessionsInternalExt {
         offset: Option<u32>,
         limit: Option<u32>,
         cwd: Option<String>,
-        scope: querymt_agent_runtime::session::projection::SessionScope,
-        lifecycle: querymt_agent_runtime::session::lifecycle::SessionLifecycleFilter,
+        scope: querymt_agent_kernel::session::projection::SessionScope,
+        lifecycle: querymt_agent_kernel::session::lifecycle::SessionLifecycleFilter,
     ) -> Result<
         crate::node_manager::ListRemoteSessionsWithLifecycleResponse,
         agent_client_protocol::Error,
@@ -474,7 +474,7 @@ pub(crate) trait RemoteSessionsInternalExt {
         node_manager_ref: &kameo::actor::RemoteActorRef<crate::RemoteNodeManager>,
         session_id: String,
     ) -> Result<
-        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+        querymt_agent_kernel::session::lifecycle::SessionLifecycle,
         agent_client_protocol::Error,
     >;
     /// Patch lifecycle state on the authoritative owner without attaching an actor.
@@ -482,9 +482,9 @@ pub(crate) trait RemoteSessionsInternalExt {
         &self,
         node_manager_ref: &kameo::actor::RemoteActorRef<crate::RemoteNodeManager>,
         session_id: String,
-        patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+        patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
     ) -> Result<
-        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+        querymt_agent_kernel::session::lifecycle::SessionLifecycle,
         agent_client_protocol::Error,
     >;
     /// Read display-only profile identity from the session's owning node,
@@ -530,7 +530,7 @@ pub(crate) trait RemoteSessionsInternalExt {
         &self,
         session_id: &str,
         notify_remote: bool,
-    ) -> Option<std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>>;
+    ) -> Option<std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>>;
     /// Finds the node manager of a remote member's peer. The node is resolved
     /// now, not when the member was listed; a failure names the peer.
     async fn remote_member_node(
@@ -554,7 +554,7 @@ pub(crate) trait RemoteSessionsInternalExt {
     ) -> Result<
         (
             String,
-            std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+            std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
         ),
         agent_client_protocol::Error,
     >;
@@ -563,9 +563,9 @@ pub(crate) trait RemoteSessionsInternalExt {
         &self,
         member: &querymt_agent_core::delegation::roster::RemoteMember,
         session_id: &str,
-        patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
-    ) -> querymt_agent_runtime::session::error::SessionResult<
-        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+        patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
+    ) -> querymt_agent_kernel::session::error::SessionResult<
+        querymt_agent_kernel::session::lifecycle::SessionLifecycle,
     >;
 }
 
@@ -573,12 +573,12 @@ impl RemoteSessionsInternalExt for AgentRuntime {
     fn resume_bookmarked_remote_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
+        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
     ) -> futures_util::future::BoxFuture<
         'a,
         Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>,
     > {
-        use querymt_agent_runtime::agent::handle::session_operation::{
+        use querymt_agent_kernel::agent::handle::session_operation::{
             ReplayRule, SessionOperation, SessionOperationError,
         };
         Box::pin(async move {
@@ -603,7 +603,7 @@ impl RemoteSessionsInternalExt for AgentRuntime {
                 .map_err(SessionOperationError::into_acp_error)?;
             let mode = state.active_mode;
             Ok(ResumeSessionResponse::new()
-                .modes(querymt_agent_runtime::agent::session_registry::mode_state(
+                .modes(querymt_agent_kernel::agent::session_registry::mode_state(
                     mode,
                 ))
                 .config_options(self.remote_config_options(&state)))
@@ -626,12 +626,12 @@ impl RemoteSessionsInternalExt for AgentRuntime {
             serde::de::DeserializeOwned,
         <<crate::RemoteNodeManager as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
             serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
-        T: crate::remote_call::RemoteCallError + From<querymt_agent_runtime::error::AgentError>,
+        T: crate::remote_call::RemoteCallError + From<querymt_agent_kernel::error::AgentError>,
 {
         use crate::remote_call::{CallTimeouts, ask_remote};
         let mesh = self
             .mesh()
-            .ok_or(querymt_agent_runtime::error::AgentError::MeshNotBootstrapped)?;
+            .ok_or(querymt_agent_kernel::error::AgentError::MeshNotBootstrapped)?;
         ask_remote(
             Some(&mesh),
             node,
@@ -665,8 +665,8 @@ impl RemoteSessionsInternalExt for AgentRuntime {
     async fn remote_delegate_models(
         &self,
         node_id: &str,
-        request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
-    ) -> Result<querymt_agent_runtime::control::delegate_models::DelegateAssignmentsInfo, Error>
+        request: querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
+    ) -> Result<querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo, Error>
     {
         let manager = self.find_node_manager(node_id).await?;
         let mut result = self
@@ -702,8 +702,8 @@ impl RemoteSessionsInternalExt for AgentRuntime {
     async fn remote_set_delegate_model(
         &self,
         node_id: &str,
-        mut request: querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
-    ) -> Result<querymt_agent_runtime::control::delegate_models::SetDelegateModelResponse, Error>
+        mut request: querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
+    ) -> Result<querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse, Error>
     {
         // In the client catalog an unqualified model is local to this viewer,
         // not to the owner receiving the forwarded request.
@@ -734,8 +734,8 @@ impl RemoteSessionsInternalExt for AgentRuntime {
 
     fn remote_health_check_timeout_error(
         health_timeout: std::time::Duration,
-    ) -> querymt_agent_runtime::error::AgentError {
-        querymt_agent_runtime::error::AgentError::RemoteTransport(
+    ) -> querymt_agent_kernel::error::AgentError {
+        querymt_agent_kernel::error::AgentError::RemoteTransport(
             querymt_remote::RemoteTransportFailure::new(
                 querymt_remote::RemoteTransportFailureKind::ReplyTimeout,
                 querymt_remote::DeliveryCertainty::Unknown,
@@ -753,8 +753,8 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         offset: Option<u32>,
         limit: Option<u32>,
         cwd: Option<String>,
-        scope: querymt_agent_runtime::session::projection::SessionScope,
-        lifecycle: querymt_agent_runtime::session::lifecycle::SessionLifecycleFilter,
+        scope: querymt_agent_kernel::session::projection::SessionScope,
+        lifecycle: querymt_agent_kernel::session::lifecycle::SessionLifecycleFilter,
     ) -> Result<
         crate::node_manager::ListRemoteSessionsWithLifecycleResponse,
         agent_client_protocol::Error,
@@ -777,7 +777,7 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         node_manager_ref: &kameo::actor::RemoteActorRef<crate::RemoteNodeManager>,
         session_id: String,
     ) -> Result<
-        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+        querymt_agent_kernel::session::lifecycle::SessionLifecycle,
         agent_client_protocol::Error,
     > {
         self.ask_node_manager(
@@ -791,9 +791,9 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         &self,
         node_manager_ref: &kameo::actor::RemoteActorRef<crate::RemoteNodeManager>,
         session_id: String,
-        patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+        patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
     ) -> Result<
-        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+        querymt_agent_kernel::session::lifecycle::SessionLifecycle,
         agent_client_protocol::Error,
     > {
         self.ask_node_manager(
@@ -816,7 +816,7 @@ impl RemoteSessionsInternalExt for AgentRuntime {
                 Some(manager) => manager,
                 None => self.find_node_manager(node_id).await.ok()?,
             };
-            self.ask_node_manager::<_, querymt_agent_runtime::error::AgentError>(
+            self.ask_node_manager::<_, querymt_agent_kernel::error::AgentError>(
                 &manager,
                 &GetRemoteSessionProfile {
                     session_id: session_id.to_string(),
@@ -847,17 +847,17 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         use super::remote_connect::{
             RemoteConnectOptions, RemoteConnectReason, RemoteReplacePolicy,
         };
-        use querymt_agent_runtime::agent::session_materializer::{
+        use querymt_agent_kernel::agent::session_materializer::{
             fork_message_id_from_meta, forkable_cursor_message_id,
         };
-        use querymt_agent_runtime::session::domain::ForkOrigin;
-        use querymt_agent_runtime::session::store::RemoteSessionBookmark;
+        use querymt_agent_kernel::session::domain::ForkOrigin;
+        use querymt_agent_kernel::session::store::RemoteSessionBookmark;
 
         let cursor_id = req.cursor_id.as_ref().map(|cursor| cursor.0.to_string());
         if let Some(cursor_id) = &cursor_id {
             forkable_cursor_message_id(cursor_id)?;
         }
-        if querymt_agent_runtime::worktree::fork_creation_options_from_meta(req.meta.as_ref())
+        if querymt_agent_kernel::worktree::fork_creation_options_from_meta(req.meta.as_ref())
             .map_err(|message| {
                 agent_client_protocol::Error::invalid_params().data(serde_json::json!({
                     "code": "invalid_options",
@@ -985,14 +985,14 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         &self,
         session_id: &str,
         notify_remote: bool,
-    ) -> Option<std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>> {
+    ) -> Option<std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>> {
         let attachment = {
             let mut registry = self.registry.lock().await;
             self.remote_state()
                 .attachments()
                 .take(&mut registry, session_id)
         }?;
-        let session_ref: std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint> =
+        let session_ref: std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint> =
             attachment.remote.clone();
         crate::attachments::cleanup_installed_remote_attachment(attachment, notify_remote).await;
         Some(session_ref)
@@ -1042,7 +1042,7 @@ impl RemoteSessionsInternalExt for AgentRuntime {
     ) -> Result<
         (
             String,
-            std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+            std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
         ),
         agent_client_protocol::Error,
     > {
@@ -1067,7 +1067,7 @@ impl RemoteSessionsInternalExt for AgentRuntime {
                     handoff: Some(response.handoff),
                     windowed: false,
                     fork_origin: Some(
-                        querymt_agent_runtime::session::domain::ForkOrigin::Delegation,
+                        querymt_agent_kernel::session::domain::ForkOrigin::Delegation,
                     ),
                 },
             )
@@ -1080,11 +1080,11 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         &self,
         member: &querymt_agent_core::delegation::roster::RemoteMember,
         session_id: &str,
-        patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
-    ) -> querymt_agent_runtime::session::error::SessionResult<
-        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+        patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
+    ) -> querymt_agent_kernel::session::error::SessionResult<
+        querymt_agent_kernel::session::lifecycle::SessionLifecycle,
     > {
-        use querymt_agent_runtime::session::error::SessionError;
+        use querymt_agent_kernel::session::error::SessionError;
 
         patch.validate()?;
         if session_id.is_empty() {

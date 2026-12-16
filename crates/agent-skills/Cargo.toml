@@ -15,13 +15,13 @@ path = "src/lib.rs"
 [features]
 # The kernel's fixtures that the tests of the packages that name skills use.
 test-support = [
-    "querymt-agent-runtime/test-support",
+    "querymt-agent-kernel/test-support",
     "querymt-agent-core/test-support",
 ]
 
 [dependencies]
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
-querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-index = { path = "../agent-index" }
@@ -46,7 +46,7 @@ tempfile = "3.0"
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support", "api", "plugin-loaders", "oauth"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 env_logger = "0.11"

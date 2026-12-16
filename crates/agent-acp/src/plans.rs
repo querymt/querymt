@@ -21,8 +21,8 @@ pub struct SessionPlansChangedNotification {
 /// (empty for an emptied list).
 pub(crate) fn session_plans_changed_notification(
     session_id: &str,
-    entries: Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
-) -> Option<querymt_agent_runtime::acp::protocol::ExtNotification> {
+    entries: Vec<querymt_agent_kernel::acp::protocol::PlanEntry>,
+) -> Option<querymt_agent_kernel::acp::protocol::ExtNotification> {
     let plans = match querymt_agent_core::replay::todo_plans_meta(entries) {
         Some(serde_json::Value::Array(plans)) => plans,
         _ => Vec::new(),
@@ -36,7 +36,7 @@ pub(crate) fn session_plans_changed_notification(
             tracing::error!(%error, "failed to serialize the plansChanged params");
         })
         .ok()?;
-    Some(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+    Some(querymt_agent_kernel::acp::protocol::ExtNotification::new(
         querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PLANS_CHANGED,
         std::sync::Arc::from(raw),
     ))
@@ -72,17 +72,17 @@ pub async fn announce_session_plans<F, Fut>(
         std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
     >,
     cancel: tokio_util::sync::CancellationToken,
-    plan_source: Option<std::sync::Arc<dyn querymt_agent_runtime::session::projection::ViewStore>>,
+    plan_source: Option<std::sync::Arc<dyn querymt_agent_kernel::session::projection::ViewStore>>,
     mut deliver: F,
 ) where
-    F: FnMut(querymt_agent_runtime::acp::protocol::ExtNotification) -> Fut,
+    F: FnMut(querymt_agent_kernel::acp::protocol::ExtNotification) -> Fut,
     Fut: std::future::Future<Output = bool> + Send,
 {
     use tokio::sync::broadcast::error::RecvError;
 
     let mut announced: std::collections::HashMap<
         String,
-        Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
+        Vec<querymt_agent_kernel::acp::protocol::PlanEntry>,
     > = std::collections::HashMap::new();
     loop {
         let event = tokio::select! {
@@ -136,15 +136,15 @@ pub async fn announce_session_plans<F, Fut>(
 /// announced before that differ from the stored ones. Forgets the announced
 /// state when the store cannot answer. Returns `false` when `deliver` did.
 async fn reconcile_announced<F, Fut>(
-    plan_source: Option<&dyn querymt_agent_runtime::session::projection::ViewStore>,
+    plan_source: Option<&dyn querymt_agent_kernel::session::projection::ViewStore>,
     announced: &mut std::collections::HashMap<
         String,
-        Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
+        Vec<querymt_agent_kernel::acp::protocol::PlanEntry>,
     >,
     deliver: &mut F,
 ) -> bool
 where
-    F: FnMut(querymt_agent_runtime::acp::protocol::ExtNotification) -> Fut,
+    F: FnMut(querymt_agent_kernel::acp::protocol::ExtNotification) -> Fut,
     Fut: std::future::Future<Output = bool> + Send,
 {
     let session_ids: Vec<String> = announced.keys().cloned().collect();
@@ -178,7 +178,7 @@ where
 mod plans_changed_tests {
     use super::*;
     use querymt_agent_core::events::AgentEventKind;
-    use querymt_agent_runtime::test_utils::TestAgent;
+    use querymt_agent_kernel::test_utils::TestAgent;
     use std::time::Duration;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
@@ -399,7 +399,7 @@ mod plans_changed_tests {
     fn start_held(
         fixture: &TestAgent,
         plan_source: Option<
-            std::sync::Arc<dyn querymt_agent_runtime::session::projection::ViewStore>,
+            std::sync::Arc<dyn querymt_agent_kernel::session::projection::ViewStore>,
         >,
     ) -> (Notifications, std::sync::Arc<tokio::sync::Notify>) {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -577,7 +577,7 @@ mod plans_changed_tests {
     async fn capability_is_advertised() {
         let fixture = TestAgent::new().await;
         let capabilities =
-            querymt_agent_runtime::control::capabilities::get_capabilities(&fixture.handle);
+            querymt_agent_kernel::control::capabilities::get_capabilities(&fixture.handle);
         assert!(
             capabilities
                 .notifications

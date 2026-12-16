@@ -29,13 +29,13 @@ use kameo::actor::{ActorRef, WeakActorRef};
 use kameo::message::Message;
 use kameo::remote::{RemoteActor, RemoteMessage};
 use kameo::reply::Reply;
-use querymt_agent_runtime::agent::file_proxy::FileProxyError;
-use querymt_agent_runtime::agent::local_session::{
+use querymt_agent_kernel::agent::file_proxy::FileProxyError;
+use querymt_agent_kernel::agent::local_session::{
     LocalCallError, UnknownOutcome, WeakLocalSession, ask_with_timeouts,
 };
-use querymt_agent_runtime::agent::session_actor::SessionActor;
-use querymt_agent_runtime::agent::undo::UndoError;
-use querymt_agent_runtime::error::AgentError;
+use querymt_agent_kernel::agent::session_actor::SessionActor;
+use querymt_agent_kernel::agent::undo::UndoError;
+use querymt_agent_kernel::error::AgentError;
 use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
 use querymt_remote::{DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind};
 use std::time::Duration;

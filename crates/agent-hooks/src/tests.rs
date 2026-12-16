@@ -8,7 +8,7 @@ use crate::schema::{
     PreDelegationCommandOutputWire, PreToolUseCommandInput, StopCommandOutputWire,
 };
 use crate::{HookCommandConfig, HookEventConfig, HookMcpToolConfig};
-use querymt_agent_runtime::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+use querymt_agent_kernel::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -46,7 +46,7 @@ async fn delegation_hooks_disclose_parent_and_execute_in_allocated_child() {
             context: None,
             constraints: None,
             expected_output: None,
-            isolation: querymt_agent_runtime::worktree::DelegationIsolation::Isolated,
+            isolation: querymt_agent_kernel::worktree::DelegationIsolation::Isolated,
             handoff_from: Some("earlier-delegation".into()),
         })
         .await
@@ -1311,7 +1311,7 @@ async fn ask_decision_carries_the_hook_reason() {
 /// the scripted handler, so the registration itself is checked here.
 #[tokio::test]
 async fn the_hooks_extension_states_both_facts_while_the_engine_is_enabled() {
-    use querymt_agent_runtime::test_utils::TestAgent;
+    use querymt_agent_kernel::test_utils::TestAgent;
 
     let installed = |hooks: Hooks| async move {
         TestAgent::new()

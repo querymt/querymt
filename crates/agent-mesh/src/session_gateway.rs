@@ -31,15 +31,15 @@ use kameo::actor::{ActorId, ActorRef, Spawn, WeakActorRef};
 use kameo::message::{Context, Message};
 use kameo::remote::RemoteMessage;
 use kameo::reply::Reply;
-use querymt_agent_runtime::agent::file_proxy::{
+use querymt_agent_kernel::agent::file_proxy::{
     FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse, is_shareable_path,
 };
-use querymt_agent_runtime::agent::local_session::{
+use querymt_agent_kernel::agent::local_session::{
     LocalCallError, LocalSession, UnknownOutcome, WeakLocalSession,
 };
-use querymt_agent_runtime::agent::messages;
-use querymt_agent_runtime::agent::session_actor::{PeerInteraction, SessionActor, TurnAuthority};
-use querymt_agent_runtime::error::AgentError;
+use querymt_agent_kernel::agent::messages;
+use querymt_agent_kernel::agent::session_actor::{PeerInteraction, SessionActor, TurnAuthority};
+use querymt_agent_kernel::error::AgentError;
 use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
 use querymt_remote::peer_access::GrantStore;
 use querymt_remote::{DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind};
@@ -101,7 +101,7 @@ impl SessionGateway {
     #[cfg(test)]
     pub(crate) fn for_test(
         session: &kameo::actor::ActorRef<SessionActor>,
-        context: &Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+        context: &Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
     ) -> Self {
         let session = LocalSession::new("for-test", session.clone(), context.clone());
         Self::new(session.downgrade())
@@ -577,7 +577,7 @@ fn register_session_controls(router: &InboundRouter, scope: SessionScope<'_>) {
 /// Whether `selection` pins the session's model to a node other than this host.
 fn selects_remote_node(
     origin: &PeerRequest,
-    selection: &querymt_agent_runtime::agent::session_control::SessionModelSelection,
+    selection: &querymt_agent_kernel::agent::session_control::SessionModelSelection,
 ) -> bool {
     selection
         .provider_node_id
@@ -740,7 +740,7 @@ pub(crate) async fn peer_llm_config(
     session: &LocalSession,
     full: bool,
     timeouts: CallTimeouts,
-) -> Result<Option<querymt_agent_runtime::session::store::LLMConfig>, LocalCallError<AgentError>> {
+) -> Result<Option<querymt_agent_kernel::session::store::LLMConfig>, LocalCallError<AgentError>> {
     let config = session.call(messages::GetLlmConfig, timeouts).await?;
     Ok(config.map(|mut config| {
         if !full {
@@ -771,7 +771,7 @@ async fn peer_file_index(
                 .as_deref()
                 .ok_or(LocalCallError::Handler(FileProxyError::NoWorkingDirectory))?;
             let files =
-                querymt_agent_runtime::tools::builtins::read_shared::list_confined_workspace(root)
+                querymt_agent_kernel::tools::builtins::read_shared::list_confined_workspace(root)
                     .await
                     .map_err(|error| LocalCallError::Handler(FileProxyError::ReadError(error)))?;
             Ok(GetFileIndexResponse {
@@ -791,7 +791,7 @@ async fn peer_file_index(
 async fn session_runtime<E>(
     session: &LocalSession,
     timeouts: CallTimeouts,
-) -> Result<Arc<querymt_agent_runtime::agent::core::SessionRuntime>, LocalCallError<E>> {
+) -> Result<Arc<querymt_agent_kernel::agent::core::SessionRuntime>, LocalCallError<E>> {
     let reply = session
         .call(messages::GetRuntime, timeouts)
         .await
@@ -808,7 +808,7 @@ async fn read_peer_file(
     request: messages::ReadRemoteFile,
     timeouts: CallTimeouts,
 ) -> Result<ReadRemoteFileResponse, LocalCallError<FileProxyError>> {
-    use querymt_agent_runtime::tools::builtins::read_shared::{
+    use querymt_agent_kernel::tools::builtins::read_shared::{
         DEFAULT_READ_LIMIT, render_confined_file,
     };
     use std::path::Path;

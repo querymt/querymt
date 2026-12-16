@@ -1,13 +1,13 @@
 //! `session/resume` of a session another node hosts (task 6.6), over the
-//! shared test mesh; the rig is `querymt_agent_runtime::agent::handle::mcp_resume_tests`.
+//! shared test mesh; the rig is `querymt_agent_kernel::agent::handle::mcp_resume_tests`.
 
 use std::sync::Arc;
 
-use querymt_agent_runtime::send_agent::SendAgent as _;
+use querymt_agent_kernel::send_agent::SendAgent as _;
 
 use querymt_agent_core::protocol::ResumeSessionResponse;
-use querymt_agent_runtime::agent::handle::mcp_resume_tests::{skipped, tools_request};
-use querymt_agent_runtime::test_utils::mcp_resume_rig::{Rig, pids, stdio};
+use querymt_agent_kernel::agent::handle::mcp_resume_tests::{skipped, tools_request};
+use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, pids, stdio};
 
 use crate::RemoteNodeManager;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
@@ -30,7 +30,7 @@ async fn attached_remote_session() -> (Rig, Rig, String) {
         RemoteNodeManager::new(
             owner.config.clone(),
             owner.handle.registry.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                 owner.config.clone(),
             )),
             Some(mesh.clone()),
@@ -99,7 +99,7 @@ async fn remote_hosted_session() {
             .is_none(),
         "the session was not started locally"
     );
-    let owned = querymt_agent_runtime::agent::session_registry::live_session(
+    let owned = querymt_agent_kernel::agent::session_registry::live_session(
         &owner.handle.registry,
         &session,
     )

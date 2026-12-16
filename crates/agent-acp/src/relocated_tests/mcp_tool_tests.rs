@@ -3,10 +3,10 @@
 //! the ACP replay translation. The fixture is `test_utils::mcp_tool_rig`.
 
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_runtime::acp::protocol::{SessionUpdate, ToolCallStatus};
-use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
-use querymt_agent_runtime::test_utils::mcp_tool_rig::*;
-use querymt_agent_runtime::test_utils::mock_tool_call;
+use querymt_agent_kernel::acp::protocol::{SessionUpdate, ToolCallStatus};
+use querymt_agent_kernel::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_kernel::test_utils::mcp_tool_rig::*;
+use querymt_agent_kernel::test_utils::mock_tool_call;
 use std::time::Duration;
 
 #[tokio::test]

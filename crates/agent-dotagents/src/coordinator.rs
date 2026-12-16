@@ -20,8 +20,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use querymt_agent_core::knowledge::KnowledgeStore;
-use querymt_agent_runtime::session::repository::ScheduleRepository;
-use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_kernel::session::repository::ScheduleRepository;
+use querymt_agent_kernel::session::store::SessionStore;
 
 use super::automation::{DotagentsAutomationIdentity, DotagentsAutomationRepository};
 use super::diagnostics::{DotagentsDiagnostic, DotagentsDiagnosticCode};
@@ -35,7 +35,7 @@ use super::tasks::{
     DotagentsTaskStateRepository, DotagentsTaskTrustOutcome, decide_task_reconciliation,
     evaluate_task_trust, plan_startup_fire, plan_task_activation, plan_task_retirement,
 };
-use querymt_agent_runtime::config::DotagentsTaskTrustPolicy;
+use querymt_agent_kernel::config::DotagentsTaskTrustPolicy;
 
 /// A binding used only to plan activation; the real binding is supplied once a
 /// task is known to be trusted, so an untrusted task never provisions a session.
@@ -510,7 +510,7 @@ impl DotagentsRuntimeCoordinator {
         task: &super::manifest::DotagentsTask,
         identity: &DotagentsTaskIdentity,
         policy: DotagentsTaskTrustPolicy,
-        strictness: querymt_agent_runtime::config::DotagentsStrictness,
+        strictness: querymt_agent_kernel::config::DotagentsStrictness,
         report: &mut DotagentsActivationReport,
     ) -> PreparedTask {
         let activation = {
@@ -700,7 +700,7 @@ impl DotagentsRuntimeCoordinator {
         task: &super::manifest::DotagentsTask,
         identity: &DotagentsTaskIdentity,
         policy: DotagentsTaskTrustPolicy,
-        strictness: querymt_agent_runtime::config::DotagentsStrictness,
+        strictness: querymt_agent_kernel::config::DotagentsStrictness,
         report: &mut DotagentsActivationReport,
     ) -> Option<bool> {
         if !matches!(task.source.layer, super::layer::DotagentsLayer::Workspace) {

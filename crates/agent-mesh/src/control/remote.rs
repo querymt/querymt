@@ -3,7 +3,7 @@ use crate::handle::remote_nodes::RemoteNodesExt as _;
 use crate::handle::remote_sessions::RemoteSessionsExt as _;
 use crate::handle::remote_sessions::RemoteSessionsInternalExt as _;
 use agent_client_protocol::Error;
-use querymt_agent_runtime::AgentRuntime;
+use querymt_agent_kernel::AgentRuntime;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
@@ -83,8 +83,8 @@ pub struct AttachRemoteSessionRequest {
 impl AttachRemoteSessionRequest {
     pub fn load_window(
         &self,
-    ) -> Option<querymt_agent_runtime::session::history_window::LoadWindow> {
-        querymt_agent_runtime::session::history_window::load_window_from_meta(self.meta.as_ref())
+    ) -> Option<querymt_agent_kernel::session::history_window::LoadWindow> {
+        querymt_agent_kernel::session::history_window::load_window_from_meta(self.meta.as_ref())
     }
 }
 
@@ -190,7 +190,7 @@ pub async fn list_remote_nodes(agent: &AgentRuntime) -> Vec<RemoteNodeInfo> {
                 label: node.hostname,
                 capabilities: node.capabilities,
                 active_sessions: node.active_sessions.map(|count| {
-                    querymt_agent_runtime::agent::utils::u32_from_usize(
+                    querymt_agent_kernel::agent::utils::u32_from_usize(
                         count,
                         "active_sessions",
                         None,
@@ -302,11 +302,11 @@ pub async fn dismiss_remote_session(
         // Under the remote-sync lock, held by one task through the bookmark
         // transaction and the cache update: the cached sync state is dropped
         // unless that transaction kept a local session with the same id.
-        querymt_agent_runtime::session::local_copy::remove_stored_copy(
+        querymt_agent_kernel::session::local_copy::remove_stored_copy(
             agent.config.event_sink.clone(),
             agent.config.provider.history_store(),
             request.session_id.clone(),
-            querymt_agent_runtime::session::local_copy::StoredCopy::Bookmark,
+            querymt_agent_kernel::session::local_copy::StoredCopy::Bookmark,
         )
         .await
         .map_err(|e| Error::internal_error().data(serde_json::json!({"error": e.to_string()})))?;

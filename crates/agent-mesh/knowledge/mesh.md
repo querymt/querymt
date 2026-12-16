@@ -11,7 +11,7 @@ knowledge_sources: ["crates/agent-mesh/src/lib.rs", "crates/agent-mesh/src/exten
 
 `querymt-agent-mesh` (lib `querymt_agent_mesh`) holds everything that lets agents on several
 nodes use each other's sessions, providers and models. It was `agent/remote/` and a set of
-`agent/handle/`, `control/` and `api/` files of `querymt-agent-runtime`; the runtime has no
+`agent/handle/`, `control/` and `api/` files of `querymt-agent-kernel`; the runtime has no
 `remote` feature and no `libp2p` dependency any more. Log and tracing targets start with
 `querymt_agent_mesh::`.
 
@@ -28,7 +28,7 @@ nodes use each other's sessions, providers and models. It was `agent/remote/` an
 - The mesh is reached from a handle through the kernel's `RuntimeState`
   (`Mesh::of(handle)`), a type-keyed map shared by the handle and the extension environment.
   Tests build a handle with `handle_with_mesh(config)`.
-- The runtime talks to the mesh only through ports in `crates/agent-runtime/src/extension/`
+- The runtime talks to the mesh only through ports in `crates/agent-kernel/src/extension/`
   (`EndpointResolver`, `SessionEndpoint`, `ProviderRoute`, `ModelSource`, `TurnPrincipal`,
   `DelegationPeers`, `SessionObserver`). The mesh's inherent methods on kernel types are
   extension traits (`RemoteMeshExt`, `ExtMeshInternalExt`, `SessionProviderMeshExt`, ...): import the

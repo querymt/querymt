@@ -4,7 +4,7 @@
 # with CI's flags. Keep the feature lists below in sync with that file.
 #
 #   AGENT_FEATURES   = dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote
-#   RUNTIME_FEATURES = oauth,plugin-loaders,api
+#   KERNEL_FEATURES = oauth,plugin-loaders,api
 #
 # Every `t-*` alias (except `t-gpui`, which runs the bin target) passes `--lib --tests`
 # like CI. Without it Cargo's test build also compiles the plain library for doctests,
@@ -17,12 +17,12 @@
 # t-agent/cl-agent never build the wasm UI and need no QMT_UI_DIST. The real
 # `dashboard` feature (embedded QueryMT Desktop web) is built by
 # .github/workflows/test-gpui.yml (dashboard-embed). Extra arguments are appended, for example
-#   cargo t-runtime -E 'test(/compaction/)'
+#   cargo t-kernel -E 'test(/compaction/)'
 #   cargo t-agent --no-run
 
 [alias]
 t-agent = "nextest run -p querymt-agent --lib --tests --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
-t-runtime = "nextest run -p querymt-agent-runtime --lib --tests --features oauth,plugin-loaders,api"
+t-kernel = "nextest run -p querymt-agent-kernel --lib --tests --features oauth,plugin-loaders,api"
 t-mesh = "nextest run -p querymt-agent-mesh --lib --tests"
 t-scheduler = "nextest run -p querymt-agent-scheduler --lib --tests"
 t-hooks = "nextest run -p querymt-agent-hooks --lib --tests"
@@ -48,7 +48,7 @@ t-gpui = "nextest run -p querymt-gpui --bins"
 r-gpui = "run -p querymt-gpui --release --"
 
 cl-agent = "clippy -p querymt-agent --all-targets --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote -- -D warnings"
-cl-runtime = "clippy -p querymt-agent-runtime --all-targets --features oauth,plugin-loaders,api -- -D warnings"
+cl-kernel = "clippy -p querymt-agent-kernel --all-targets --features oauth,plugin-loaders,api -- -D warnings"
 cl-mesh = "clippy -p querymt-agent-mesh --all-targets -- -D warnings"
 cl-scheduler = "clippy -p querymt-agent-scheduler --all-targets -- -D warnings"
 cl-hooks = "clippy -p querymt-agent-hooks --all-targets -- -D warnings"

@@ -21,8 +21,8 @@ pub(crate) fn middleware_parts() -> MiddlewareParts {
 
 #[tokio::test]
 async fn runtime_added_member_with_a_delivery_override() {
-    use querymt_agent_runtime::config::RepositoryKnowledgeSettings;
-    use querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry;
+    use querymt_agent_kernel::config::RepositoryKnowledgeSettings;
+    use querymt_agent_kernel::knowledge::repository::RepositoryKnowledgeRegistry;
 
     let repo = tempfile::tempdir().unwrap();
     for (path, body) in [
@@ -52,7 +52,7 @@ async fn runtime_added_member_with_a_delivery_override() {
         None,
         vec![],
         false,
-        querymt_agent_runtime::template::TemplateVars::default(),
+        querymt_agent_kernel::template::TemplateVars::default(),
         knowledge,
         vec![crate::delivery::Delivery::factory()],
         middleware_parts(),
@@ -77,29 +77,29 @@ async fn runtime_added_member_with_a_delivery_override() {
     assert!(scout.config.repository_delivery().unwrap().orientation);
     assert!(!root.config.repository_delivery().unwrap().orientation);
 
-    let orient = |config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>| {
+    let orient = |config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>| {
         let cwd = repo.path().to_path_buf();
         async move {
             let store = config.storage.session_store();
             let session = store.create_session(None, None, None, None).await.unwrap();
-            let state = querymt_agent_runtime::session::runtime::RuntimeContext::new(
+            let state = querymt_agent_kernel::session::runtime::RuntimeContext::new(
                 store,
                 session.public_id.clone(),
             )
             .await
             .unwrap();
-            let mut turn = querymt_agent_runtime::agent::execution::turn::Turn::new(state);
-            let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
+            let mut turn = querymt_agent_kernel::agent::execution::turn::Turn::new(state);
+            let runtime = querymt_agent_kernel::agent::core::SessionRuntime::new(
                 Some(cwd.clone()),
                 std::collections::HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
+                querymt_agent_kernel::agent::core::McpToolState::empty(),
             );
-            querymt_agent_runtime::agent::repository_delivery::raise_prompt_submit(
+            querymt_agent_kernel::agent::repository_delivery::raise_prompt_submit(
                 &config,
                 &runtime,
                 &config.tool_config,
                 &mut turn,
-                querymt_agent_runtime::extension::hook_stages::UserPromptSubmitRequest {
+                querymt_agent_kernel::extension::hook_stages::UserPromptSubmitRequest {
                     session_id: session.public_id.clone(),
                     turn_id: "turn-1".to_string(),
                     cwd: Some(cwd),

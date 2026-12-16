@@ -11,15 +11,15 @@ mod tests {
     use querymt::ToolCall;
     use querymt::chat::{ChatMessage, FinishReason, StreamChunk};
     use querymt_agent_core::events::StopType;
-    use querymt_agent_runtime::agent::agent_config::KernelContext;
-    use querymt_agent_runtime::agent::core::McpToolState;
-    use querymt_agent_runtime::agent::execution::output_limit_fixtures_tests::{
+    use querymt_agent_kernel::agent::agent_config::KernelContext;
+    use querymt_agent_kernel::agent::core::McpToolState;
+    use querymt_agent_kernel::agent::execution::output_limit_fixtures_tests::{
         TimedChunks, after_llm, before_llm_call, call_llm, set_model_profile,
         store_pending_notices, timed_fixture,
     };
-    use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
-    use querymt_agent_runtime::agent::execution::{Stage, Step};
-    use querymt_agent_runtime::middleware::{PreparedModelRequest, Stop};
+    use querymt_agent_kernel::agent::execution::turn::{Turn, TurnEnv};
+    use querymt_agent_kernel::agent::execution::{Stage, Step};
+    use querymt_agent_kernel::middleware::{PreparedModelRequest, Stop};
 
     fn request() -> Box<PreparedModelRequest> {
         Box::new(PreparedModelRequest {
@@ -65,8 +65,8 @@ mod tests {
     fn profile_with(
         support: querymt::chat::GenerationOptionSupport,
         caps: Option<querymt_agent_services::model_heuristics::OutputCaps>,
-    ) -> Arc<querymt_agent_runtime::middleware::ModelProfile> {
-        Arc::new(querymt_agent_runtime::middleware::ModelProfile {
+    ) -> Arc<querymt_agent_kernel::middleware::ModelProfile> {
+        Arc::new(querymt_agent_kernel::middleware::ModelProfile {
             caps,
             capabilities: querymt::chat::ChatCapabilities::NONE
                 .with_streaming(true)
@@ -84,8 +84,8 @@ mod tests {
 
     #[tokio::test]
     async fn escalated_request_uses_the_ceiling_and_history_keeps_only_the_second_reply() {
-        use querymt_agent_runtime::test_utils::HookRig;
-        use querymt_agent_runtime::test_utils::hook_rig::in_run;
+        use querymt_agent_kernel::test_utils::HookRig;
+        use querymt_agent_kernel::test_utils::hook_rig::in_run;
 
         let (fixture, factory) = timed_fixture(
             true,
@@ -193,8 +193,8 @@ mod tests {
     #[tokio::test]
     async fn thinking_only_cutoff_escalates_then_continues_then_succeeds() {
         use querymt::chat::{GenerationOptions, ReasoningEffort};
-        use querymt_agent_runtime::test_utils::HookRig;
-        use querymt_agent_runtime::test_utils::hook_rig::in_run;
+        use querymt_agent_kernel::test_utils::HookRig;
+        use querymt_agent_kernel::test_utils::hook_rig::in_run;
 
         let (fixture, factory) = timed_fixture(
             true,
@@ -358,11 +358,11 @@ mod tests {
         config: &Arc<KernelContext>,
         exec: &TurnEnv,
         turn: &mut Turn,
-        middleware: &mut querymt_agent_runtime::middleware::TurnStack,
+        middleware: &mut querymt_agent_kernel::middleware::TurnStack,
         tools: &Arc<[querymt::chat::Tool]>,
     ) -> Step {
         let state =
-            querymt_agent_runtime::test_utils::hook_rig::in_run::step_start(middleware, exec, turn)
+            querymt_agent_kernel::test_utils::hook_rig::in_run::step_start(middleware, exec, turn)
                 .await
                 .unwrap();
         assert!(matches!(state, Step::Continue(Stage::BeforeRequest)));
@@ -383,7 +383,7 @@ mod tests {
         let state = call_llm(config, &Arc::new(request), exec, turn)
             .await
             .expect("call llm");
-        querymt_agent_runtime::test_utils::hook_rig::in_run::after_llm(
+        querymt_agent_kernel::test_utils::hook_rig::in_run::after_llm(
             middleware, exec, turn, state,
         )
         .await
@@ -396,8 +396,8 @@ mod tests {
     #[tokio::test]
     async fn later_cutoff_in_an_escalated_turn_keeps_the_cap_and_answers_the_call() {
         use querymt::chat::GenerationOptions;
-        use querymt_agent_runtime::test_utils::HookRig;
-        use querymt_agent_runtime::test_utils::hook_rig::in_run;
+        use querymt_agent_kernel::test_utils::HookRig;
+        use querymt_agent_kernel::test_utils::hook_rig::in_run;
 
         let (fixture, factory) = timed_fixture(
             true,

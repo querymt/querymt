@@ -7,15 +7,15 @@
 
 use std::sync::Arc;
 
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_runtime::config::{
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::config::{
     MemberBuildSpec, MiddlewareEntry, RuntimeExecutionPolicy, RuntimeScope,
 };
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, Extension, ExtensionFactory, ExtensionId, InstallError, MemberBuilder,
     MemberInstaller,
 };
-use querymt_agent_runtime::middleware::{MiddlewareRegistry, build_from_entries};
+use querymt_agent_kernel::middleware::{MiddlewareRegistry, build_from_entries};
 
 use crate::{
     ContextConfig, ContextMiddleware, LimitsConfig, LimitsMiddleware,

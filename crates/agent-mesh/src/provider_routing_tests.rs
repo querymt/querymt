@@ -25,7 +25,7 @@ mod provider_routing_integration_tests {
     };
     use querymt::chat::ChatProvider;
     use querymt::error::LLMError;
-    use querymt_agent_runtime::session::provider::ProviderRequest;
+    use querymt_agent_kernel::session::provider::ProviderRequest;
     use querymt_remote::MeshChatProvider;
     use uuid::Uuid;
 

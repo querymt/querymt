@@ -21,8 +21,8 @@ flag_management:
       paths: [crates/agent-config/]
     - name: agent-services
       paths: [crates/agent-services/]
-    - name: agent-runtime
-      paths: [crates/agent-runtime/]
+    - name: agent-kernel
+      paths: [crates/agent-kernel/]
     - name: agent-mesh
       paths: [crates/agent-mesh/]
     - name: agent-scheduler

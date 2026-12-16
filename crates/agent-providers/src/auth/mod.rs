@@ -38,7 +38,7 @@ pub mod service;
 
 // Re-export AuthMethod from session::provider (the canonical definition)
 // so auth and ACP control code can access it via `crate::auth::AuthMethod`.
-pub use querymt_agent_runtime::session::provider::AuthMethod;
+pub use querymt_agent_kernel::session::provider::AuthMethod;
 
 // Re-export SecretStore unconditionally (used for plain API-key storage too).
 pub use querymt_utils::secret_store::SecretStore;

@@ -1,7 +1,7 @@
 //! The two mode-reminder tests of the kernel's `agent/history_consistency_tests.rs`, moved
 //! with `AgentModeMiddleware` (task 8.8; DEV-150 point 1; names and assertions are
 //! unchanged). They run the real loop over the kernel's `Run`/`Setup`/`ScriptedProvider`
-//! rig (`querymt_agent_runtime::test_utils::history_rig`); the copy this file held is
+//! rig (`querymt_agent_kernel::test_utils::history_rig`); the copy this file held is
 //! deleted (task 9.5, deviations.md DEV-195, the user's answer Q4).
 
 use std::sync::Arc;
@@ -9,15 +9,15 @@ use std::sync::Arc;
 use querymt::chat::{ChatMessage, ChatOutput, FinishReason};
 use querymt_agent_core::history::filter_to_effective_history;
 use querymt_agent_core::model::{AgentMessage, MessagePart, NoticeSource};
-use querymt_agent_runtime::extension::AgentRuntimeBuilder;
-use querymt_agent_runtime::extension::hook_stages::PreCompactionRequest;
-use querymt_agent_runtime::extension::hook_stages::PreCompactionResult;
-use querymt_agent_runtime::extension::scripted_stage_tests::{
+use querymt_agent_kernel::extension::AgentRuntimeBuilder;
+use querymt_agent_kernel::extension::hook_stages::PreCompactionRequest;
+use querymt_agent_kernel::extension::hook_stages::PreCompactionResult;
+use querymt_agent_kernel::extension::scripted_stage_tests::{
     Scripted, Stages, state_owner_rules_and_workspace_changes,
 };
-use querymt_agent_runtime::middleware::Middleware;
-use querymt_agent_runtime::test_utils::history_rig::{Run, ScriptedProvider, Setup, done, usage};
-use querymt_agent_runtime::test_utils::{CompactionTrigger, mock_querymt_tool_call};
+use querymt_agent_kernel::middleware::Middleware;
+use querymt_agent_kernel::test_utils::history_rig::{Run, ScriptedProvider, Setup, done, usage};
+use querymt_agent_kernel::test_utils::{CompactionTrigger, mock_querymt_tool_call};
 
 use crate::AgentModeMiddleware;
 
@@ -94,7 +94,7 @@ fn notice_sources(message: &AgentMessage) -> Vec<NoticeSource> {
 /// run-history-consistency / Continuation and mode reminder share one message.
 #[tokio::test]
 async fn continuation_and_mode_reminder_share_one_message() {
-    use querymt_agent_runtime::agent::core::AgentMode;
+    use querymt_agent_kernel::agent::core::AgentMode;
 
     let provider = ScriptedProvider::new(false, |index| match index {
         0 => write_call(0, 900),
@@ -162,7 +162,7 @@ fn count_parts(
 /// run-history-consistency / Mode reminder compacted away is stored again.
 #[tokio::test]
 async fn mode_reminder_compacted_away_is_stored_again() {
-    use querymt_agent_runtime::agent::core::AgentMode;
+    use querymt_agent_kernel::agent::core::AgentMode;
 
     let provider = ScriptedProvider::new(false, |index| match index {
         0 => write_call(0, 900),

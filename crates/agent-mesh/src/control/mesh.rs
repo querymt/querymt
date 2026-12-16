@@ -1,7 +1,7 @@
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use agent_client_protocol::Error;
-use querymt_agent_runtime::AgentRuntime;
+use querymt_agent_kernel::AgentRuntime;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
@@ -306,7 +306,7 @@ pub async fn status(agent: &AgentRuntime) -> MeshStatusInfo {
                 peer_id: Some(mesh.peer_id().to_string()),
                 hostname: Some(mesh.local_hostname().to_string()),
                 transport: Some(transport.to_string()),
-                known_peer_count: querymt_agent_runtime::agent::utils::u32_from_usize(
+                known_peer_count: querymt_agent_kernel::agent::utils::u32_from_usize(
                     mesh.known_peer_ids().len(),
                     "known_peer_count",
                     None,

@@ -15,8 +15,8 @@ use querymt_agent::session::sqlite_storage::SqliteStorage;
 use querymt_agent_delegation::members::roster_of;
 use querymt_agent_delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_mesh::test_helpers::fixtures::get_test_mesh;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::test_utils::MockLlmProvider;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::test_utils::MockLlmProvider;
 use std::sync::Arc;
 
 /// A root composed with the mesh's extensions, as the composition root

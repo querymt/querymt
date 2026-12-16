@@ -1,8 +1,8 @@
 # Repository-knowledge pilot (M5)
 
 Controlled, opt-in pilot of concept-first repository knowledge for three
-subtrees of the agent crates: `agent-runtime` `agent/execution`, the `session/` modules in
-`agent-core`, `agent-runtime`, `agent-services` and `agent-sqlite`, and `agent-services` `tools`,
+subtrees of the agent crates: `agent-kernel` `agent/execution`, the `session/` modules in
+`agent-core`, `agent-kernel`, `agent-services` and `agent-sqlite`, and `agent-services` `tools`,
 plus the repository-knowledge delivery code that hooks into them. It does not enable
 anything by default and does not add per-directory inventories.
 
@@ -11,7 +11,7 @@ anything by default and does not add per-directory inventories.
 | Arm | What is indexed | Status |
 |-----|-----------------|--------|
 | `baseline` | Nothing (current source-navigation workflow). | Defined; only a model-backed trial can score it. |
-| `curated` | Five reviewed notes kept next to their crates (`crates/agent-runtime/knowledge/` map and `execution.md`, `crates/agent-services/knowledge/` `tools.md` and `sessions.md`, `crates/agent-knowledge/knowledge/repository-knowledge.md`) plus source records for the pilot subtrees, selected by `.qmt/knowledge.toml`. | Replayed offline (below). |
+| `curated` | Five reviewed notes kept next to their crates (`crates/agent-kernel/knowledge/` map and `execution.md`, `crates/agent-services/knowledge/` `tools.md` and `sessions.md`, `crates/agent-knowledge/knowledge/repository-knowledge.md`) plus source records for the pilot subtrees, selected by `.qmt/knowledge.toml`. | Replayed offline (below). |
 | `exhaustive` | The curated corpus plus a File/Purpose row for every file. | **Not built.** Scaffolding only creates empty purpose cells (`scaffold crates/agent-services/src/tools` previews 8 empty rows, nothing applied); the purposes must be written and reviewed by a person. Root `AGENTS.md` is unchanged. |
 
 Maps are generated on demand (`map --path <dir>`) and not exported: the default
@@ -66,7 +66,7 @@ the question expectations and the evidence file moved:
   selects `crates/*/knowledge/*.md` for those three crates, and the map is the
   orientation entrypoint.
 - `[code]` selects only the files the notes explain (narrow on purpose), in
-  `agent-runtime`, `agent-core`, `agent-services`, `agent-sqlite` and
+  `agent-kernel`, `agent-core`, `agent-services`, `agent-sqlite` and
   `agent-knowledge`.
 - The corpus fingerprint changed (`8173a8ad...` to `029288a8...`) because paths and
   note text changed; the gate did not (`985e6fcb...`, v1).

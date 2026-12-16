@@ -16,8 +16,8 @@ pub mod template;
 /// start with `querymt_agent_config` since task 9.4, so a bare
 /// `querymt_agent=debug` filter keeps matching them (`env_logger` and
 /// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
-/// filter written against the old `querymt_agent_runtime::config` or
-/// `querymt_agent_runtime::template` path no longer does.
+/// filter written against the old `querymt_agent_kernel::config` or
+/// `querymt_agent_kernel::template` path no longer does.
 #[cfg(test)]
 mod log_target_tests {
     const CONFIG_PATH: &str = module_path!();
@@ -66,11 +66,11 @@ mod log_target_tests {
             assert!(env_logger_enables("querymt_agent_config=debug", &target));
             // A filter written against the old runtime path no longer matches.
             assert!(!env_logger_enables(
-                "querymt_agent_runtime::config=debug",
+                "querymt_agent_kernel::config=debug",
                 &target
             ));
             assert!(!env_logger_enables(
-                "querymt_agent_runtime::template=debug",
+                "querymt_agent_kernel::template=debug",
                 &target
             ));
             assert!(!env_logger_enables("libp2p=debug", &target));

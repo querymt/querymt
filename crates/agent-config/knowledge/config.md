@@ -132,7 +132,7 @@ the known built-in names include the four `repo_knowledge_*` tools (`available_l
 via `to_permissions`. `Permissions::need(tool)` returns `ApprovalNeed::EveryCall` if the tool
 is in `always_ask`, else `Session` if in `ask`, else `None`; hook decisions are merged by the
 caller with `ApprovalNeed::stricter`. The kernel's `unmatched_permissions`
-(`crates/agent-runtime/src/agent/mcp.rs`) reports `server.tool` entries whose server is
+(`crates/agent-kernel/src/agent/mcp.rs`) reports `server.tool` entries whose server is
 connected but exposes no such tool (typos).
 
 ## Delegates and delegation settings

@@ -6,7 +6,7 @@
 //! the clock. Nothing is sent to any model.
 
 use querymt_agent_core::events::EventEnvelope;
-use querymt_agent_runtime::elicitation::{
+use querymt_agent_kernel::elicitation::{
     PendingElicitationMap, has_pending_elicitation_for_session,
 };
 use std::fmt;
@@ -113,7 +113,7 @@ pub(crate) async fn stalled(
 mod tests {
     use super::*;
     use querymt_agent_core::events::{AgentEventKind, EphemeralEvent, EventOrigin};
-    use querymt_agent_runtime::elicitation::PendingElicitation;
+    use querymt_agent_kernel::elicitation::PendingElicitation;
     use tokio::sync::oneshot;
 
     const LIMIT: Duration = Duration::from_secs(2);

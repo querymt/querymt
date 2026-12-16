@@ -1031,7 +1031,7 @@ mod tests {
         use std::sync::Arc;
 
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_kernel::session::schema::init_schema(&mut conn).unwrap();
         let store: Arc<dyn querymt_agent_core::knowledge::KnowledgeStore> =
             Arc::new(SqliteKnowledgeStore::new(Arc::new(Mutex::new(conn))));
 
@@ -1057,7 +1057,7 @@ mod tests {
         use std::sync::Arc;
 
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_kernel::session::schema::init_schema(&mut conn).unwrap();
         let store: Arc<dyn querymt_agent_core::knowledge::KnowledgeStore> =
             Arc::new(SqliteKnowledgeStore::new(Arc::new(Mutex::new(conn))));
 

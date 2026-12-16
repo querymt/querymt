@@ -1,7 +1,7 @@
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 //! Delegation of the querymt agent: the orchestrator, the roster and its
 //! members, the `delegate` tool, the roster methods of `querymt/agents/*` and
-//! the root builder. An extension of the runtime kernel (`querymt-agent-runtime`):
+//! the root builder. An extension of the runtime kernel (`querymt-agent-kernel`):
 //! the composition root lists it, and the kernel does not name it.
 mod core;
 pub mod delegate;
@@ -76,7 +76,7 @@ mod wait_turn_tests;
 /// with `querymt_agent_delegation` since task 8.3, so a bare `querymt_agent=debug`
 /// filter keeps matching them (`env_logger` and `tracing_subscriber::EnvFilter`
 /// match targets by string prefix), while a filter written against the old
-/// `querymt_agent_runtime::delegation` path no longer does.
+/// `querymt_agent_kernel::delegation` path no longer does.
 #[cfg(test)]
 mod log_target_tests {
     use tracing_subscriber::EnvFilter;
@@ -140,7 +140,7 @@ mod log_target_tests {
         ));
         // A filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::delegation=debug",
+            "querymt_agent_kernel::delegation=debug",
             &target
         ));
         assert!(!env_logger_enables("libp2p=debug", &target));
@@ -150,7 +150,7 @@ mod log_target_tests {
     fn tracing_env_filters_match_delegation_targets() {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_delegation=debug"));
-        assert!(!tracing_enables!("querymt_agent_runtime::delegation=debug"));
+        assert!(!tracing_enables!("querymt_agent_kernel::delegation=debug"));
         assert!(!tracing_enables!("libp2p=debug"));
     }
 }

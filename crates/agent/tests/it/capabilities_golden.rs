@@ -1,7 +1,7 @@
 //! The items of the `querymt/capabilities` report that packages outside the
 //! kernel own, checked against `baseline/capabilities/*.json` over the full
 //! composition (task 3.15, design D4). The kernel's own golden test
-//! (`querymt-agent-runtime`, `report_is_otherwise_unchanged_*`) compares the
+//! (`querymt-agent-kernel`, `report_is_otherwise_unchanged_*`) compares the
 //! rest of the report; both read the same table, `EXTRACTED`, so an extracted
 //! package adds one row and no test.
 
@@ -10,8 +10,8 @@ use querymt_agent::acp::protocol::ExtRequest;
 use querymt_agent::api::{Agent, AgentInfra};
 use querymt_agent::send_agent::SendAgent;
 use querymt_agent::session::sqlite_storage::SqliteStorage;
-use querymt_agent_runtime::control::capabilities_fixtures::WORKTREE_METHODS;
-use querymt_agent_runtime::control::capabilities_ownership::EXTRACTED;
+use querymt_agent_kernel::control::capabilities_fixtures::WORKTREE_METHODS;
+use querymt_agent_kernel::control::capabilities_ownership::EXTRACTED;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -137,9 +137,9 @@ async fn runtime_without_worktree_management() {
 
 /// A runtime composed as the root composes it (`local_handle`), in `state`.
 async fn root_case(
-    state: querymt_agent_runtime::control::capabilities_fixtures::State,
-) -> querymt_agent_runtime::control::capabilities_fixtures::Case {
-    querymt_agent_runtime::control::capabilities_fixtures::Case::new_with(state, |config, _| {
+    state: querymt_agent_kernel::control::capabilities_fixtures::State,
+) -> querymt_agent_kernel::control::capabilities_fixtures::Case {
+    querymt_agent_kernel::control::capabilities_fixtures::Case::new_with(state, |config, _| {
         querymt_agent::local_handle(config)
     })
     .await
@@ -151,7 +151,7 @@ async fn root_case(
 /// in `querymt-agent-acp`, are registered without the root).
 #[tokio::test]
 async fn delegate_assignment_methods_of_the_root_register_session_ownership() {
-    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    use querymt_agent_kernel::control::capabilities_fixtures::State;
     let case = root_case(State {
         workspace: false,
         profiles: false,
@@ -182,14 +182,14 @@ async fn delegate_assignment_methods_of_the_root_register_session_ownership() {
 /// kernel's `ext_methods` tests, task 9.6: the plugins extension is the root's).
 #[tokio::test]
 async fn plugin_update_method_is_listed() {
-    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    use querymt_agent_kernel::control::capabilities_fixtures::State;
     let agent = root_case(State {
         workspace: false,
         profiles: false,
     })
     .await;
     let listed = agent.handle.listed_extension_methods();
-    let report = querymt_agent_runtime::control::capabilities::get_capabilities(&agent.handle);
+    let report = querymt_agent_kernel::control::capabilities::get_capabilities(&agent.handle);
     let expected = cfg!(feature = "plugin-loaders");
     assert_eq!(listed.contains(&"querymt/updatePlugins"), expected);
     assert_eq!(
@@ -203,7 +203,7 @@ async fn plugin_update_method_is_listed() {
 /// call answers method-not-found, the handler's own answer (task 9.6).
 #[tokio::test]
 async fn update_plugins_is_listed_and_served_only_with_plugin_loaders() {
-    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    use querymt_agent_kernel::control::capabilities_fixtures::State;
     let case = root_case(State {
         workspace: false,
         profiles: false,
@@ -234,7 +234,7 @@ async fn update_plugins_is_listed_and_served_only_with_plugin_loaders() {
 /// methods are the root's).
 #[tokio::test]
 async fn profile_methods_with_profiles_or_a_mesh() {
-    use querymt_agent_runtime::control::capabilities_fixtures::{PROFILE_METHODS, State, names};
+    use querymt_agent_kernel::control::capabilities_fixtures::{PROFILE_METHODS, State, names};
     let case = root_case(State {
         workspace: false,
         profiles: true,
@@ -255,7 +255,7 @@ async fn profile_methods_with_profiles_or_a_mesh() {
 /// Covers agent-extensions / Profile methods without profiles and without a mesh.
 #[tokio::test]
 async fn profile_methods_without_profiles_and_without_a_mesh() {
-    use querymt_agent_runtime::control::capabilities_fixtures::{PROFILE_METHODS, State, names};
+    use querymt_agent_kernel::control::capabilities_fixtures::{PROFILE_METHODS, State, names};
     let case = root_case(State {
         workspace: false,
         profiles: false,
@@ -276,12 +276,12 @@ async fn profile_methods_without_profiles_and_without_a_mesh() {
 /// A runtime composed with the worktree extension only, in `state`: what
 /// the kernel's `Case` was before the extension left it (task 8.1).
 async fn worktree_case(
-    state: querymt_agent_runtime::control::capabilities_fixtures::State,
-) -> querymt_agent_runtime::control::capabilities_fixtures::Case {
-    querymt_agent_runtime::control::capabilities_fixtures::Case::new_with(
+    state: querymt_agent_kernel::control::capabilities_fixtures::State,
+) -> querymt_agent_kernel::control::capabilities_fixtures::Case {
+    querymt_agent_kernel::control::capabilities_fixtures::Case::new_with(
         state,
         |config, service| {
-            querymt_agent_runtime::AgentRuntime::from_config_with(
+            querymt_agent_kernel::AgentRuntime::from_config_with(
                 config,
                 vec![querymt_agent_worktree::WorktreeExtension::factory(service)],
             )
@@ -296,7 +296,7 @@ async fn worktree_case(
 /// worktree package (task 8.1).
 #[tokio::test]
 async fn every_listed_method_is_served_with_the_worktree_extension() {
-    use querymt_agent_runtime::control::capabilities_fixtures::{
+    use querymt_agent_kernel::control::capabilities_fixtures::{
         State, assert_every_listed_method_is_served,
     };
     let case = worktree_case(State {
@@ -318,7 +318,7 @@ async fn every_listed_method_is_served_with_the_worktree_extension() {
 /// the kernel's own composition with task 9.2 (deviations.md DEV-185).
 #[tokio::test]
 async fn every_listed_method_is_served_with_the_acp_extension() {
-    use querymt_agent_runtime::control::capabilities_fixtures::{
+    use querymt_agent_kernel::control::capabilities_fixtures::{
         Case, State, assert_every_listed_method_is_served,
     };
     for workspace in [false, true] {
@@ -328,7 +328,7 @@ async fn every_listed_method_is_served_with_the_acp_extension() {
                 profiles: true,
             },
             |config, _service| {
-                querymt_agent_runtime::AgentRuntime::from_config_with(
+                querymt_agent_kernel::AgentRuntime::from_config_with(
                     config,
                     vec![querymt_agent_acp::extension::factory()],
                 )
@@ -349,7 +349,7 @@ async fn every_listed_method_is_served_with_the_acp_extension() {
 /// The row of the root's profile items (`querymt-agent (profiles)`, conditional,
 /// so the test above leaves it out).
 pub(crate) fn profiles_row()
--> &'static querymt_agent_runtime::control::capabilities_ownership::Extracted {
+-> &'static querymt_agent_kernel::control::capabilities_ownership::Extracted {
     EXTRACTED
         .iter()
         .find(|extracted| extracted.package == "querymt-agent (profiles)")
@@ -365,7 +365,7 @@ pub(crate) fn profiles_row()
 #[tokio::test]
 async fn profiles_row_of_the_composition_equals_the_baseline_in_the_profiles_and_plain_states_of_builds_a_and_c()
  {
-    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    use querymt_agent_kernel::control::capabilities_fixtures::State;
     let build = if cfg!(feature = "remote") { "a" } else { "c" };
     for (name, profiles) in [("plain", false), ("profiles", true)] {
         let case = root_case(State {
@@ -391,7 +391,7 @@ async fn profiles_row_of_the_composition_equals_the_baseline_in_the_profiles_and
 /// kernel's `listed_method_is_served` for the methods that left with task 9.6.
 #[tokio::test]
 async fn every_listed_method_is_served_over_the_profiles_and_plugins_extensions() {
-    use querymt_agent_runtime::control::capabilities_fixtures::{
+    use querymt_agent_kernel::control::capabilities_fixtures::{
         PROFILE_METHODS, State, assert_every_listed_method_is_served,
     };
     for workspace in [false, true] {
@@ -419,7 +419,7 @@ async fn every_listed_method_is_served_over_the_profiles_and_plugins_extensions(
 /// worktree package (task 8.1).
 #[tokio::test]
 async fn every_served_worktree_method_is_registered() {
-    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    use querymt_agent_kernel::control::capabilities_fixtures::State;
     let case = worktree_case(State {
         workspace: false,
         profiles: false,

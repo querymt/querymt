@@ -20,12 +20,12 @@ use querymt_agent_core::meta::with_event_tip;
 use querymt_agent_core::protocol::{
     Error, ExtRequest, ExtResponse, NewSessionRequest, PromptRequest, PromptResponse, StopReason,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::handle::SessionHost;
-use querymt_agent_runtime::agent::handle::utils::ext_json_response;
-use querymt_agent_runtime::agent::session_materializer::ReadOnlyReason;
-use querymt_agent_runtime::config::{MemberBuildSpec, RuntimeScope};
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::handle::SessionHost;
+use querymt_agent_kernel::agent::handle::utils::ext_json_response;
+use querymt_agent_kernel::agent::session_materializer::ReadOnlyReason;
+use querymt_agent_kernel::config::{MemberBuildSpec, RuntimeScope};
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
     ExtensionId, InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
     WeakAgentRuntime,
@@ -387,7 +387,7 @@ impl NativeCommand {
 pub(crate) struct WorktreeCommands;
 
 #[async_trait::async_trait]
-impl querymt_agent_runtime::extension::BuiltinCommandHandler for WorktreeCommands {
+impl querymt_agent_kernel::extension::BuiltinCommandHandler for WorktreeCommands {
     async fn handle(
         &self,
         runtime: &AgentRuntime,
@@ -1715,7 +1715,7 @@ mod native_command_tests {
 
 /// Log targets: the worktree code logs under the crate's own module path,
 /// which keeps the `querymt_agent` prefix that `querymt_agent=debug` filters
-/// match; the old `querymt_agent_runtime::agent::handle::ext_worktree_ops`
+/// match; the old `querymt_agent_kernel::agent::handle::ext_worktree_ops`
 /// path no longer does.
 #[cfg(test)]
 mod log_target_tests {

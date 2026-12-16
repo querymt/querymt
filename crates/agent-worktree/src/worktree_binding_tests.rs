@@ -8,32 +8,32 @@
 
 use crate::WorktreeExtension;
 use querymt::LLMParams;
-use querymt_agent_runtime::acp::protocol::{
+use querymt_agent_kernel::acp::protocol::{
     ForkSessionRequest, LoadSessionRequest, McpServer, NewSessionRequest, ResumeSessionRequest,
     SessionId,
 };
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_runtime::agent::core::ToolPolicy;
-use querymt_agent_runtime::agent::session_materializer::{
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::agent::core::ToolPolicy;
+use querymt_agent_kernel::agent::session_materializer::{
     PreallocatedWorkspace, PreparedSession, PreparedSessionResult, SessionMaterializer,
 };
-use querymt_agent_runtime::agent::{AgentRuntime, KernelContext};
-use querymt_agent_runtime::session::backend::StorageBackend;
-use querymt_agent_runtime::session::provider::SessionProvider;
-use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-use querymt_agent_runtime::session::store::SessionStore as _;
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::agent::{AgentRuntime, KernelContext};
+use querymt_agent_kernel::session::backend::StorageBackend;
+use querymt_agent_kernel::session::provider::SessionProvider;
+use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+use querymt_agent_kernel::session::store::SessionStore as _;
+use querymt_agent_kernel::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
-use querymt_agent_runtime::tools::context::ToolContext as _;
-use querymt_agent_runtime::worktree::test_support::{commit_files, init_repo, materialize};
-use querymt_agent_runtime::worktree::{GixRepoOps, WorkspaceService};
+use querymt_agent_kernel::tools::context::ToolContext as _;
+use querymt_agent_kernel::worktree::test_support::{commit_files, init_repo, materialize};
+use querymt_agent_kernel::worktree::{GixRepoOps, WorkspaceService};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
 // The old module's `crate::` paths.
-use querymt_agent_runtime as rt;
+use querymt_agent_kernel as rt;
 
 struct WorktreeFixture {
     materializer: SessionMaterializer,

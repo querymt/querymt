@@ -5,10 +5,10 @@ use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 use querymt_agent_mesh::remote_setup::spawn_and_register_local_mesh_actors_with_name;
 use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
 use querymt_agent_mesh::{MeshRuntimeHandle, MeshScopeId, NodeId};
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
+use querymt_agent_kernel::test_utils::{
     SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
 use std::sync::Arc;
@@ -23,7 +23,7 @@ fn random_peer_id() -> libp2p::PeerId {
 #[tokio::test]
 async fn mesh_publication_triggers_local_only_model_refresh() {
     let provider = Arc::new(Mutex::new(
-        querymt_agent_runtime::test_utils::MockLlmProvider::new(),
+        querymt_agent_kernel::test_utils::MockLlmProvider::new(),
     ));
     let shared = SharedLlmProvider {
         inner: provider,
@@ -32,7 +32,7 @@ async fn mesh_publication_triggers_local_only_model_refresh() {
     let factory = Arc::new(TestProviderFactory::new(shared));
     let (plugin_registry, _temp_dir) = mock_plugin_registry(factory).expect("plugin registry");
     let storage = Arc::new(
-        querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .expect("create storage"),
     );
@@ -268,10 +268,10 @@ async fn peer_node_resolver_precedes_configured_address_fallback() {
 /// A root runtime on `mesh` that delegations are opened from.
 async fn root_handle(mesh: &querymt_agent_mesh::MeshHandle) -> Arc<AgentRuntime> {
     let (plugins, _dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     std::mem::forget(_dir);
     let storage = Arc::new(
-        querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap(),
     );

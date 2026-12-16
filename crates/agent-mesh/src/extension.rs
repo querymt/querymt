@@ -10,9 +10,9 @@ use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::mesh_provider::SessionProviderMeshInternalExt as _;
 use crate::session_exports::ExportedSessions;
 use querymt_agent_core::protocol::Error;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::config::MemberBuildSpec;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::config::MemberBuildSpec;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
     ExtensionId, InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,
     WeakAgentRuntime,
@@ -44,7 +44,7 @@ macro_rules! announced {
     ($ty:ident, $name:expr) => {
         pub(crate) struct $ty;
 
-        impl querymt_agent_runtime::extension::Notification for $ty {
+        impl querymt_agent_kernel::extension::Notification for $ty {
             const NAME: &'static str = $name;
             type Payload = serde_json::Value;
         }
@@ -146,7 +146,7 @@ pub struct Mesh {
     remote: Arc<crate::attachments::RemoteState>,
     /// The route to providers on other nodes, which the provider shares
     /// with its clones.
-    route: Option<Arc<dyn querymt_agent_runtime::extension::ProviderRoute>>,
+    route: Option<Arc<dyn querymt_agent_kernel::extension::ProviderRoute>>,
     /// The models of the peers, which the model inventory asks.
     models: Arc<crate::model_source::MeshModelSource>,
     /// Whether the runtime derives members, which the mesh composes with its
@@ -160,7 +160,7 @@ impl Mesh {
     const ID: ExtensionId = ExtensionId::new("mesh");
 
     fn new(
-        config: &querymt_agent_runtime::agent::agent_config::KernelContext,
+        config: &querymt_agent_kernel::agent::agent_config::KernelContext,
         installs_members: bool,
     ) -> Self {
         let mesh = config.provider.mesh_state().mesh.clone();
@@ -452,7 +452,7 @@ impl Extension for RemoteSessions {
 /// a composition root that lists only the mesh builds.
 #[must_use]
 pub fn handle_with_mesh(
-    config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+    config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
 ) -> AgentRuntime {
     AgentRuntime::from_config_with(config, factories())
 }
@@ -471,7 +471,7 @@ mod with_models_tests {
     use super::*;
 
     pub(crate) fn handle_with_mesh_and_models(
-        config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+        config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
     ) -> AgentRuntime {
         let mut extensions = querymt_agent_providers::extensions();
         extensions.extend(factories());

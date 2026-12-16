@@ -16,7 +16,7 @@ path = "src/lib.rs"
 # The SQLite repositories of protocol tasks and automations, for the tests of
 # the packages above.
 test-support = [
-    "querymt-agent-runtime/test-support",
+    "querymt-agent-kernel/test-support",
     "querymt-agent-core/test-support",
     "dep:querymt-agent-sqlite",
 ]
@@ -24,7 +24,7 @@ test-support = [
 [dependencies]
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-agent-skills = { path = "../agent-skills" }
-querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-sqlite = { path = "../agent-sqlite", optional = true }
 async-trait.workspace = true
@@ -39,7 +39,7 @@ dirs.workspace = true
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support", "api", "plugin-loaders", "oauth"] }
 querymt-agent-skills = { path = "../agent-skills", features = ["test-support"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }

@@ -14,19 +14,19 @@ path = "src/lib.rs"
 
 [features]
 # OAuth token support (keyring) and rmcp's OAuth client.
-oauth = ["querymt-agent-runtime/oauth", "querymt-utils/oauth", "rmcp/auth"]
+oauth = ["querymt-agent-kernel/oauth", "querymt-utils/oauth", "rmcp/auth"]
 # Dynamic provider plugin loading.
-plugin-loaders = ["querymt-agent-runtime/plugin-loaders", "querymt/dynamic-plugins"]
+plugin-loaders = ["querymt-agent-kernel/plugin-loaders", "querymt/dynamic-plugins"]
 # The kernel's fixtures that the tests of the packages that name the providers use.
 test-support = [
-    "querymt-agent-runtime/test-support",
+    "querymt-agent-kernel/test-support",
     "querymt-agent-core/test-support",
     "querymt-agent-services/test-support",
 ]
 
 [dependencies]
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
-querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }
@@ -68,7 +68,7 @@ querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 querymt-recipes = { path = "../recipes", features = ["test-support"] }
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support", "api", "plugin-loaders", "oauth"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }

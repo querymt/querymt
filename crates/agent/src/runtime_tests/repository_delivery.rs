@@ -20,11 +20,11 @@ use crate::knowledge::repository::adapters::{INDEX_CONTEXT_HANDLER_ID, ORIENTATI
 use crate::tools::{Tool as AgentTool, ToolRegistry};
 use querymt_agent_core::HookContextContribution;
 use querymt_agent_core::model::MessagePart;
-use querymt_agent_runtime::extension::hook_stages::{
+use querymt_agent_kernel::extension::hook_stages::{
     PostToolUseRequest, PostToolUseResult, PreToolUseRequest, PreToolUseResult,
 };
-use querymt_agent_runtime::extension::scripted_stage_tests::{Scripted, Stages};
-use querymt_agent_runtime::test_utils::{MockChatResponse, mock_querymt_tool_call};
+use querymt_agent_kernel::extension::scripted_stage_tests::{Scripted, Stages};
+use querymt_agent_kernel::test_utils::{MockChatResponse, mock_querymt_tool_call};
 
 struct Kb {
     repo: TempDir,
@@ -655,7 +655,7 @@ async fn a_redacting_post_tool_hook_prevents_enrichment() {
 #[tokio::test]
 async fn prompt_blocked_by_a_hook() {
     use crate::knowledge::repository::DeliveryStage;
-    use querymt_agent_runtime::extension::hook_stages::{
+    use querymt_agent_kernel::extension::hook_stages::{
         UserPromptSubmitRequest, UserPromptSubmitResult,
     };
     let kb = kb();
@@ -696,14 +696,14 @@ async fn prompt_blocked_by_a_hook() {
 }
 
 /// Registers the repository delivery extension, as every runtime does.
-fn register_delivery(b: &mut querymt_agent_runtime::extension::AgentRuntimeBuilder) {
+fn register_delivery(b: &mut querymt_agent_kernel::extension::AgentRuntimeBuilder) {
     crate::delivery::register(b);
 }
 
 /// A `post_tool_use` handler that answers `result` to calls of `index`.
 fn post_index_hooks(result: PostToolUseResult) -> Stages {
     Stages::new(move |b| {
-        querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+        querymt_agent_kernel::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
         register_delivery(b);
         b.handler::<PostToolUseRequest>(Scripted::<PostToolUseRequest>::answering(
             move |request| {
@@ -742,7 +742,7 @@ async fn a_card_a_pre_tool_hook_attached_is_not_delivered_again_by_the_index_sta
 
     let attached = card.clone();
     let hooks = Stages::new(move |b| {
-        querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+        querymt_agent_kernel::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
         register_delivery(b);
         b.handler::<PreToolUseRequest>(Scripted::<PreToolUseRequest>::answering(move |_request| {
             Ok(PreToolUseResult {
@@ -1143,9 +1143,9 @@ async fn submit_request(
     tool_config: &crate::agent::core::ToolConfig,
     harness: &mut TestHarness,
     prompt: &str,
-) -> querymt_agent_runtime::extension::hook_stages::UserPromptSubmitResult {
+) -> querymt_agent_kernel::extension::hook_stages::UserPromptSubmitResult {
     let env = &harness.env;
-    let request = querymt_agent_runtime::extension::hook_stages::UserPromptSubmitRequest {
+    let request = querymt_agent_kernel::extension::hook_stages::UserPromptSubmitRequest {
         session_id: env.session_id.clone(),
         turn_id: env.turn_id.to_string(),
         cwd: env.cwd().map(|path| path.to_path_buf()),
@@ -1154,13 +1154,13 @@ async fn submit_request(
             .llm_config()
             .map(|cfg| cfg.model.clone())
             .unwrap_or_default(),
-        permission_mode: querymt_agent_runtime::extension::hook_stages::permission_mode_label(
+        permission_mode: querymt_agent_kernel::extension::hook_stages::permission_mode_label(
             env.turn_mode,
         )
         .to_string(),
         prompt: prompt.to_string(),
     };
-    querymt_agent_runtime::agent::repository_delivery::raise_prompt_submit(
+    querymt_agent_kernel::agent::repository_delivery::raise_prompt_submit(
         config,
         &env.runtime,
         tool_config,

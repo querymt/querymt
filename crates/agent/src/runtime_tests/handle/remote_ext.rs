@@ -2285,7 +2285,7 @@ async fn owner_and_viewer_with_image_prompts(
     viewer.handle.registry.lock().await.insert(
         session_id.clone(),
         std::sync::Arc::new(
-            querymt_agent_runtime::agent::local_session::LocalSession::new(
+            querymt_agent_kernel::agent::local_session::LocalSession::new(
                 session_id.clone(),
                 actor,
                 owner.handle.config.clone(),
@@ -2957,7 +2957,7 @@ mod peer_delegate_models {
     struct PeerModel;
 
     #[async_trait::async_trait]
-    impl querymt_agent_runtime::extension::ModelSource for PeerModel {
+    impl querymt_agent_kernel::extension::ModelSource for PeerModel {
         fn epoch(&self) -> u64 {
             0
         }
@@ -2967,11 +2967,11 @@ mod peer_delegate_models {
         fn force_refresh(&self) {}
         async fn refresh(
             &self,
-            _: querymt_agent_runtime::extension::RefreshBudget,
-        ) -> Option<querymt_agent_runtime::extension::SourceRefresh> {
-            let mut model = querymt_agent_runtime::extension::SourcedModel::local("peer", "big");
+            _: querymt_agent_kernel::extension::RefreshBudget,
+        ) -> Option<querymt_agent_kernel::extension::SourceRefresh> {
+            let mut model = querymt_agent_kernel::extension::SourcedModel::local("peer", "big");
             model.node_id = Some("peer-node".to_string());
-            Some(querymt_agent_runtime::extension::SourceRefresh::of(
+            Some(querymt_agent_kernel::extension::SourceRefresh::of(
                 0,
                 vec![model],
             ))

@@ -4,7 +4,7 @@
 //! members' extension; here the agent lists it itself.
 
 use crate::members::members_factory;
-use querymt_agent_runtime::test_utils::TestAgent;
+use querymt_agent_kernel::test_utils::TestAgent;
 
 async fn agent_with_members() -> (TestAgent, tempfile::TempDir) {
     let (roster, dir) = crate::roster::test_roster().await;

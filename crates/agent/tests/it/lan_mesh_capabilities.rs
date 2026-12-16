@@ -403,9 +403,9 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
 /// Joins a LAN mesh with an access store to `case`'s handle (the fixture the
 /// mesh's `capabilities_mesh_tests.rs` has).
 async fn with_lan_mesh(
-    case: querymt_agent_runtime::control::capabilities_fixtures::Case,
+    case: querymt_agent_kernel::control::capabilities_fixtures::Case,
 ) -> (
-    querymt_agent_runtime::control::capabilities_fixtures::Case,
+    querymt_agent_kernel::control::capabilities_fixtures::Case,
     querymt_remote::MeshRuntimeHandle,
 ) {
     use querymt_agent::agent::remote::handle::remote_mesh::RemoteMeshExt as _;
@@ -447,7 +447,7 @@ async fn with_lan_mesh(
 /// Runs under `remote` only: build "b" is the build with a running mesh.
 #[tokio::test]
 async fn profiles_row_of_a_running_mesh_equals_the_baseline_of_build_b() {
-    use querymt_agent_runtime::control::capabilities_fixtures::{Case, State};
+    use querymt_agent_kernel::control::capabilities_fixtures::{Case, State};
     let case = Case::new_with(
         State {
             workspace: false,
@@ -472,7 +472,7 @@ async fn profiles_row_of_a_running_mesh_equals_the_baseline_of_build_b() {
 /// methods are the root's).
 #[tokio::test]
 async fn profile_methods_with_a_mesh() {
-    use querymt_agent_runtime::control::capabilities_fixtures::{
+    use querymt_agent_kernel::control::capabilities_fixtures::{
         Case, PROFILE_METHODS, State, names,
     };
     let case = Case::new_with(

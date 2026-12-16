@@ -4,7 +4,7 @@
 //! [`middleware_table`] that a runtime is built with.
 //!
 //! The trait, the driver and the state stay in the kernel
-//! (`querymt_agent_runtime::middleware`); this package only implements them.
+//! (`querymt_agent_kernel::middleware`); this package only implements them.
 
 // Test helpers take owned values for brevity, as the kernel's tests do.
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
@@ -58,7 +58,7 @@ mod output_limit_loop_tests;
 /// paths start with `querymt_agent_middleware` since task 8.8, so a bare
 /// `querymt_agent=debug` filter keeps matching them (`env_logger` and
 /// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
-/// filter written against the old `querymt_agent_runtime::middleware::<name>`
+/// filter written against the old `querymt_agent_kernel::middleware::<name>`
 /// path of a moved middleware no longer does.
 #[cfg(test)]
 mod log_target_tests {
@@ -112,7 +112,7 @@ mod log_target_tests {
         ));
         // A filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::middleware::dedup_check=debug",
+            "querymt_agent_kernel::middleware::dedup_check=debug",
             &target
         ));
         assert!(!env_logger_enables("libp2p=debug", &target));

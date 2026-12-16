@@ -14,9 +14,9 @@ use crate::event_relay::RemoteSessionDisconnect;
 use crate::handle::remote_connect::{RemoteConnectCooldownMap, RemoteConnectGateMap};
 use crate::scope::{MeshScopeId, scoped_event_relay};
 use kameo::actor::{ActorRef, Spawn};
-use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::extension::SessionEndpoint;
+use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::extension::SessionEndpoint;
 use querymt_remote::MeshRuntimeHandle;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -731,7 +731,7 @@ async fn cleanup_attachment_parts(parts: RemoteAttachmentCleanupParts<'_>, notif
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::agent::session_registry::fixtures::RegistryFixture;
+    use querymt_agent_kernel::agent::session_registry::fixtures::RegistryFixture;
 
     #[test]
     fn select_relay_scope_uses_preferred_scope_when_present() {

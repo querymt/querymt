@@ -5,7 +5,7 @@
 //! kernel MCP code in `agent::mcp_skills`, whose [`McpSkill`] this reads.
 
 use base64::Engine as _;
-use querymt_agent_runtime::agent::mcp_skills::{McpSkill, sanitize_description};
+use querymt_agent_kernel::agent::mcp_skills::{McpSkill, sanitize_description};
 use rmcp::{
     RoleClient,
     model::{
@@ -429,7 +429,7 @@ mod tests {
 
     #[tokio::test]
     async fn advertised_files_are_the_ones_load_mcp_file_accepts() {
-        use querymt_agent_runtime::test_utils::mcp_harness::{
+        use querymt_agent_kernel::test_utils::mcp_harness::{
             HarnessOptions, McpHarness, ScriptedSkill,
         };
         let base = || ScriptedSkill::new("a", "A").with_file("x.md", b"X");

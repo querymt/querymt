@@ -65,7 +65,7 @@ impl ElicitationRecoveryRegistry {
     pub async fn remove_connection(
         &self,
         connection_id: &str,
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
     ) {
         let session_ids = {
             let mut state = self.inner.lock().await;
@@ -98,7 +98,7 @@ impl ElicitationRecoveryRegistry {
         owners: &crate::shared::SessionOwnerMap,
         connection_id: &str,
         session_id: &str,
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
     ) {
         let session_lock = self.session_lock(session_id).await;
         let _guard = session_lock.lock().await;
@@ -112,7 +112,7 @@ impl ElicitationRecoveryRegistry {
             return;
         };
         if !supports_forms
-            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+            && !querymt_agent_kernel::elicitation::session_pending_is_permission_only(
                 agent, session_id,
             )
             .await
@@ -146,7 +146,7 @@ impl ElicitationRecoveryRegistry {
         &self,
         connection_id: &str,
         session_id: &str,
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
     ) -> Option<String> {
         // Registration and waiter binding form one lifecycle operation. Keep
         // other sessions and connection teardown independent of actor awaits.
@@ -170,7 +170,7 @@ impl ElicitationRecoveryRegistry {
         // requests, so it may recover a session whose pending items are all
         // permissions (and only such a session).
         if !supports_forms
-            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+            && !querymt_agent_kernel::elicitation::session_pending_is_permission_only(
                 agent, session_id,
             )
             .await
@@ -180,7 +180,7 @@ impl ElicitationRecoveryRegistry {
 
         let still_scoped = if let Some(verifier) = existing_verifier {
             let verifier_hex = hex::encode(verifier);
-            querymt_agent_runtime::elicitation::pending_sessions_for_authority(agent, &verifier_hex)
+            querymt_agent_kernel::elicitation::pending_sessions_for_authority(agent, &verifier_hex)
                 .await
                 .iter()
                 .any(|pending_session_id| pending_session_id == session_id)
@@ -225,7 +225,7 @@ impl ElicitationRecoveryRegistry {
         };
         drop(state);
 
-        querymt_agent_runtime::elicitation::assign_pending_elicitation_authority(
+        querymt_agent_kernel::elicitation::assign_pending_elicitation_authority(
             agent,
             session_id,
             &hex::encode(verifier),
@@ -240,8 +240,8 @@ impl ElicitationRecoveryRegistry {
         connection_id: &str,
         session_id: &str,
         elicitation_id: &str,
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
-    ) -> Option<querymt_agent_runtime::elicitation::ClaimedElicitationDelivery> {
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
+    ) -> Option<querymt_agent_kernel::elicitation::ClaimedElicitationDelivery> {
         let session_lock = self.session_lock(session_id).await;
         let _guard = session_lock.lock().await;
         let authority = {
@@ -256,11 +256,11 @@ impl ElicitationRecoveryRegistry {
         match authority {
             Some((_, false)) => None,
             Some((verifier, true)) => {
-                querymt_agent_runtime::elicitation::assign_pending_elicitation_authority(
+                querymt_agent_kernel::elicitation::assign_pending_elicitation_authority(
                     agent, session_id, &verifier,
                 )
                 .await;
-                querymt_agent_runtime::elicitation::claim_pending_elicitation_deliveries(
+                querymt_agent_kernel::elicitation::claim_pending_elicitation_deliveries(
                     agent,
                     session_id,
                     Some(elicitation_id),
@@ -272,7 +272,7 @@ impl ElicitationRecoveryRegistry {
                 .next()
             }
             None => {
-                querymt_agent_runtime::elicitation::claim_live_elicitation_delivery(
+                querymt_agent_kernel::elicitation::claim_live_elicitation_delivery(
                     agent,
                     session_id,
                     elicitation_id,
@@ -287,7 +287,7 @@ impl ElicitationRecoveryRegistry {
         &self,
         connection_id: &str,
         request: &ListPendingElicitationSessionsRequest,
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
     ) -> Result<ListPendingElicitationSessionsResponse, Error> {
         let supports_forms = self
             .verify_connection(connection_id, request.version)
@@ -308,7 +308,7 @@ impl ElicitationRecoveryRegistry {
         for session_id in candidates {
             let session_lock = self.session_lock(&session_id).await;
             let _guard = session_lock.lock().await;
-            let pending = querymt_agent_runtime::elicitation::pending_sessions_for_authority(
+            let pending = querymt_agent_kernel::elicitation::pending_sessions_for_authority(
                 agent,
                 &verifier_hex,
             )
@@ -327,7 +327,7 @@ impl ElicitationRecoveryRegistry {
             }
             drop(state);
             if !supports_forms
-                && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+                && !querymt_agent_kernel::elicitation::session_pending_is_permission_only(
                     agent,
                     &session_id,
                 )
@@ -356,7 +356,7 @@ impl ElicitationRecoveryRegistry {
         &self,
         connection_id: &str,
         request: &AttachPendingElicitationSessionRequest,
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
     ) -> Result<AttachPendingElicitationSessionResponse, Error> {
         let session_lock = self.session_lock(&request.session_id).await;
         let _guard = session_lock.lock().await;
@@ -378,7 +378,7 @@ impl ElicitationRecoveryRegistry {
             ));
         }
         if !supports_forms
-            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+            && !querymt_agent_kernel::elicitation::session_pending_is_permission_only(
                 agent,
                 &request.session_id,
             )
@@ -401,7 +401,7 @@ impl ElicitationRecoveryRegistry {
         }
 
         let mut elicitation_ids =
-            querymt_agent_runtime::elicitation::claim_pending_elicitation_deliveries(
+            querymt_agent_kernel::elicitation::claim_pending_elicitation_deliveries(
                 agent,
                 &request.session_id,
                 None,
@@ -430,7 +430,7 @@ impl ElicitationRecoveryRegistry {
     pub async fn retire_session_if_idle(
         &self,
         session_id: &str,
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
     ) {
         let session_lock = self.session_lock(session_id).await;
         let _guard = session_lock.lock().await;
@@ -444,7 +444,7 @@ impl ElicitationRecoveryRegistry {
         let Some(verifier) = verifier else {
             return;
         };
-        if querymt_agent_runtime::elicitation::has_pending_elicitation_for_agent_session(
+        if querymt_agent_kernel::elicitation::has_pending_elicitation_for_agent_session(
             agent, session_id,
         )
         .await
@@ -641,10 +641,10 @@ mod tests {
     async fn pending_fixture(
         session_id: &str,
         elicitation_id: &str,
-    ) -> querymt_agent_runtime::test_utils::TestAgent {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+    ) -> querymt_agent_kernel::test_utils::TestAgent {
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let (sender, _receiver) = tokio::sync::oneshot::channel();
-        querymt_agent_runtime::elicitation::insert_pending_elicitation(
+        querymt_agent_kernel::elicitation::insert_pending_elicitation(
             &fixture.handle.pending_elicitations(),
             elicitation_id.to_string(),
             session_id.to_string(),
@@ -659,7 +659,7 @@ mod tests {
         elicitation_id: &str,
     ) -> (
         ElicitationRecoveryRegistry,
-        querymt_agent_runtime::test_utils::TestAgent,
+        querymt_agent_kernel::test_utils::TestAgent,
         String,
     ) {
         let registry = ElicitationRecoveryRegistry::default();
@@ -745,7 +745,7 @@ mod tests {
     async fn guessed_or_stolen_session_id_is_denied() {
         let (registry, fixture, secret_a) = authorized_fixture("session-a", "elicitation-a").await;
         let (sender, _receiver) = tokio::sync::oneshot::channel();
-        querymt_agent_runtime::elicitation::insert_pending_elicitation(
+        querymt_agent_kernel::elicitation::insert_pending_elicitation(
             &fixture.handle.pending_elicitations(),
             "elicitation-b".to_string(),
             "session-b".to_string(),
@@ -867,7 +867,7 @@ mod tests {
             .await;
 
         let (sender, _receiver) = tokio::sync::oneshot::channel();
-        querymt_agent_runtime::elicitation::insert_pending_elicitation(
+        querymt_agent_kernel::elicitation::insert_pending_elicitation(
             &fixture.handle.pending_elicitations(),
             "elicitation-b".to_string(),
             "session-a".to_string(),
@@ -981,7 +981,7 @@ mod tests {
             .claim_live_delivery("first", "session-a", "elicitation-a", &fixture.handle)
             .await
             .expect("the original question remains deliverable");
-        let pending = querymt_agent_runtime::elicitation::snapshot_pending_elicitations(
+        let pending = querymt_agent_kernel::elicitation::snapshot_pending_elicitations(
             &fixture.handle.pending_elicitations(),
         )
         .await;
@@ -1001,7 +1001,7 @@ mod tests {
         let (registry, fixture, secret) = authorized_fixture("session-a", "old").await;
         let map = fixture.handle.pending_elicitations();
         let (sender, _receiver) = tokio::sync::oneshot::channel();
-        querymt_agent_runtime::elicitation::insert_pending_elicitation(
+        querymt_agent_kernel::elicitation::insert_pending_elicitation(
             &map,
             "new".into(),
             "session-a".into(),
@@ -1105,12 +1105,12 @@ mod tests {
 
     async fn permission_only_fixture(
         session_id: &str,
-    ) -> querymt_agent_runtime::test_utils::TestAgent {
-        use querymt_agent_runtime::acp::protocol::{
+    ) -> querymt_agent_kernel::test_utils::TestAgent {
+        use querymt_agent_kernel::acp::protocol::{
             PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionRequest,
             ToolCallId, ToolCallUpdate, ToolCallUpdateFields,
         };
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let (sender, _receiver) = tokio::sync::oneshot::channel();
         let request = RequestPermissionRequest::new(
             session_id.to_string(),
@@ -1124,7 +1124,7 @@ mod tests {
                 PermissionOptionKind::AllowOnce,
             )],
         );
-        querymt_agent_runtime::elicitation::register_pending_permission(
+        querymt_agent_kernel::elicitation::register_pending_permission(
             &fixture.handle.pending_elicitations(),
             "perm-1".to_string(),
             session_id.to_string(),
@@ -1207,15 +1207,15 @@ mod tests {
         let permission_fixture_map = fixture.handle.pending_elicitations();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         std::mem::forget(receiver);
-        querymt_agent_runtime::elicitation::register_pending_permission(
+        querymt_agent_kernel::elicitation::register_pending_permission(
             &permission_fixture_map,
             "perm-m".to_string(),
             "session-m".to_string(),
-            querymt_agent_runtime::acp::protocol::RequestPermissionRequest::new(
+            querymt_agent_kernel::acp::protocol::RequestPermissionRequest::new(
                 "session-m".to_string(),
-                querymt_agent_runtime::acp::protocol::ToolCallUpdate::new(
-                    querymt_agent_runtime::acp::protocol::ToolCallId::from("call-m".to_string()),
-                    querymt_agent_runtime::acp::protocol::ToolCallUpdateFields::new(),
+                querymt_agent_kernel::acp::protocol::ToolCallUpdate::new(
+                    querymt_agent_kernel::acp::protocol::ToolCallId::from("call-m".to_string()),
+                    querymt_agent_kernel::acp::protocol::ToolCallUpdateFields::new(),
                 ),
                 vec![],
             ),

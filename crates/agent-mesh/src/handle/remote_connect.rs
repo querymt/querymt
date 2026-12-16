@@ -27,8 +27,8 @@ use crate::handle::remote_session_load::RemoteSessionLoadInternalExt as _;
 use crate::handle::remote_sessions::RemoteSessionsExt as _;
 use crate::handle::remote_sessions::RemoteSessionsInternalExt as _;
 
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::session::store::{RemoteSessionBookmark, RemoteSessionBookmarkUpdate};
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::session::store::{RemoteSessionBookmark, RemoteSessionBookmarkUpdate};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tracing::Instrument;
@@ -171,7 +171,7 @@ pub(crate) enum RemoteReplacePolicy {
     ReplaceIfMatches(u64),
 }
 
-pub(crate) use querymt_agent_runtime::extension::{
+pub(crate) use querymt_agent_kernel::extension::{
     ConnectedRemoteSession, RemoteConnectOutcome, RemoteSessionConnectError,
 };
 
@@ -204,7 +204,7 @@ pub(crate) struct RemoteConnectOptions<'a> {
     pub(crate) windowed: bool,
     /// Recorded on the bookmark when the attach is confirmed. `Delegation`
     /// marks a session a delegation opened.
-    pub(crate) fork_origin: Option<querymt_agent_runtime::session::domain::ForkOrigin>,
+    pub(crate) fork_origin: Option<querymt_agent_kernel::session::domain::ForkOrigin>,
 }
 
 // ── Per-session failure cooldown ────────────────────────────────────────
@@ -528,7 +528,7 @@ pub(crate) trait RemoteConnectCoordinatorInternalExt {
     /// so it can run detached from the handle.
     async fn commit_verified_attachment(
         registry: std::sync::Arc<
-            tokio::sync::Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>,
+            tokio::sync::Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>,
         >,
         remote: std::sync::Arc<crate::attachments::RemoteState>,
         session_id: String,
@@ -537,7 +537,7 @@ pub(crate) trait RemoteConnectCoordinatorInternalExt {
     ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError>;
     async fn install_verified_attachment(
         registry: std::sync::Arc<
-            tokio::sync::Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>,
+            tokio::sync::Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>,
         >,
         remote: &crate::attachments::RemoteState,
         session_id: &str,
@@ -555,11 +555,11 @@ pub(crate) trait RemoteConnectCoordinatorInternalExt {
         session_id: &str,
         connected: &ConnectedRemoteSession,
         windowed: bool,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError>;
+    ) -> Result<(), querymt_agent_kernel::error::AgentError>;
     async fn authorize_remote_history(
-        state: &querymt_agent_runtime::session::remote_sync::RemoteSyncState,
-        session_ref: &std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError>;
+        state: &querymt_agent_kernel::session::remote_sync::RemoteSyncState,
+        session_ref: &std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
+    ) -> Result<(), querymt_agent_kernel::error::AgentError>;
     /// Build candidate metadata without mutating durable state, from the
     /// bookmark the coordinator read under its gate. Persistence is performed
     /// only after attachment health validation, and before the attachment is
@@ -786,7 +786,7 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
         cap: Option<tokio::time::Instant>,
         scope: &mut Option<ConnectScope>,
     ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
-        use querymt_agent_runtime::session::location::{SessionLocation, resolve_session_location};
+        use querymt_agent_kernel::session::location::{SessionLocation, resolve_session_location};
         let store = self.config.provider.history_store();
         let bookmark = match resolve_session_location(store.as_ref(), session_id)
             .await
@@ -1520,7 +1520,7 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
 
     async fn commit_verified_attachment(
         registry: std::sync::Arc<
-            tokio::sync::Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>,
+            tokio::sync::Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>,
         >,
         remote: std::sync::Arc<crate::attachments::RemoteState>,
         session_id: String,
@@ -1540,7 +1540,7 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
 
     async fn install_verified_attachment(
         registry: std::sync::Arc<
-            tokio::sync::Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>,
+            tokio::sync::Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>,
         >,
         remote: &crate::attachments::RemoteState,
         session_id: &str,
@@ -1643,14 +1643,14 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
         session_id: &str,
         connected: &ConnectedRemoteSession,
         windowed: bool,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+    ) -> Result<(), querymt_agent_kernel::error::AgentError> {
         #[cfg(test)]
         if FAIL_HISTORY_SYNC
             .try_with(|attempts| attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
             .is_ok()
         {
             return Err(
-                querymt_agent_runtime::error::AgentError::from_transport_failure(
+                querymt_agent_kernel::error::AgentError::from_transport_failure(
                     querymt_remote::RemoteTransportFailure::new(
                         querymt_remote::RemoteTransportFailureKind::ConnectionClosed,
                         querymt_remote::DeliveryCertainty::NotDelivered,
@@ -1678,7 +1678,7 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
             sync.open(windowed).await?;
             state.note_history_authorization(generation);
             if state.history_denied() {
-                return Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied);
+                return Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied);
             }
             // The fill outlives this load: a root span of its own, linked to
             // the load that started it instead of keeping the load's span open.
@@ -1702,17 +1702,17 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
         // A fresh attachment passed the access check moments ago; a denial its
         // backfill met since then is recorded in `state`.
         if state.history_denied() {
-            Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied)
+            Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied)
         } else {
             Ok(())
         }
     }
 
     async fn authorize_remote_history(
-        state: &querymt_agent_runtime::session::remote_sync::RemoteSyncState,
-        session_ref: &std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
-        use querymt_agent_runtime::error::AgentError;
+        state: &querymt_agent_kernel::session::remote_sync::RemoteSyncState,
+        session_ref: &std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
+    ) -> Result<(), querymt_agent_kernel::error::AgentError> {
+        use querymt_agent_kernel::error::AgentError;
 
         let generation = state.denial_generation();
         let result = session_ref.check_history_access().await;
@@ -1861,13 +1861,13 @@ mod tests {
     use crate::test_helpers::SessionActorMeshExt as _;
     use kameo::actor::Spawn;
     use querymt::LLMParams;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::agent::core::{SessionRuntime, ToolPolicy};
-    use querymt_agent_runtime::agent::session_actor::SessionActor;
-    use querymt_agent_runtime::send_agent::SendAgent as _;
-    use querymt_agent_runtime::session::backend::StorageBackend;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_runtime::test_utils::{
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::agent::core::{SessionRuntime, ToolPolicy};
+    use querymt_agent_kernel::agent::session_actor::SessionActor;
+    use querymt_agent_kernel::send_agent::SendAgent as _;
+    use querymt_agent_kernel::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::test_utils::{
         MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
     };
 
@@ -2236,11 +2236,11 @@ mod tests {
             SessionRuntime::new(
                 None,
                 std::collections::HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
+                querymt_agent_kernel::agent::core::McpToolState::empty(),
             ),
         ));
         let mut result = Ok(ConnectedRemoteSession {
-            session_ref: querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+            session_ref: querymt_agent_kernel::agent::local_endpoint::test_endpoint(
                 actor.clone(),
                 &handle.config,
             ),
@@ -2295,14 +2295,14 @@ mod tests {
 
         // A successful outcome removes the failure streak entirely.
         let ok = Ok(ConnectedRemoteSession {
-            session_ref: querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+            session_ref: querymt_agent_kernel::agent::local_endpoint::test_endpoint(
                 SessionActor::spawn(SessionActor::new(
                     handle.config.clone(),
                     "s1".to_string(),
                     SessionRuntime::new(
                         None,
                         std::collections::HashMap::new(),
-                        querymt_agent_runtime::agent::core::McpToolState::empty(),
+                        querymt_agent_kernel::agent::core::McpToolState::empty(),
                     ),
                 )),
                 &handle.config,
@@ -2428,7 +2428,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn attach_and_subscription_transfer_each_event_once_and_replay_matches() {
-        use querymt_agent_runtime::session::projection::NewDurableEvent;
+        use querymt_agent_kernel::session::projection::NewDurableEvent;
         let mesh = crate::test_helpers::fixtures::get_test_mesh().await.clone();
         let (owner, _owner_storage, _t1) = handle_with_real_storage().await;
         let (viewer, viewer_storage, _t2) = handle_with_real_storage().await;
@@ -2486,7 +2486,7 @@ mod tests {
         assert_eq!(inserted, 40);
 
         // Connection subscription / replay: read the journal, no new transfer.
-        let endpoint: std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint> =
+        let endpoint: std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint> =
             session_ref.clone();
         let first = viewer
             .remote_session_events_from_journal(session_id, &endpoint)
@@ -2680,7 +2680,7 @@ mod tests {
     /// request sent before then finds no route and fails as "actor not
     /// running".
     async fn spawn_on_mesh(
-        config: &Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+        config: &Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
         mesh: &crate::MeshHandle,
         session_id: &str,
     ) -> kameo::actor::ActorRef<SessionActor> {
@@ -2691,7 +2691,7 @@ mod tests {
                 SessionRuntime::new(
                     None,
                     Default::default(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_mesh(Some(mesh.clone())),
@@ -3073,7 +3073,7 @@ mod tests {
     async fn session_load_after_the_owner_restarted() {
         use crate::scope::{MeshScopeId, scoped_session};
         use crate::test_helpers::fixtures::get_test_mesh;
-        use querymt_agent_runtime::session::projection::NewDurableEvent;
+        use querymt_agent_kernel::session::projection::NewDurableEvent;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         // The owner's session is found through its DHT publication only, so
@@ -3213,7 +3213,7 @@ mod tests {
     impl RestartingOwner {
         async fn attached() -> Self {
             use crate::scope::{MeshScopeId, scoped_session};
-            use querymt_agent_runtime::session::projection::NewDurableEvent;
+            use querymt_agent_kernel::session::projection::NewDurableEvent;
 
             let mesh = crate::test_helpers::fixtures::get_test_mesh().await.clone();
             let (owner, _owner_storage, owner_dir) = handle_with_real_storage().await;
@@ -3345,8 +3345,8 @@ mod tests {
 
     #[tokio::test]
     async fn mode_change_after_the_owner_restarted() {
-        use querymt_agent_runtime::agent::core::AgentMode;
-        use querymt_agent_runtime::agent::handle::session_operation::SessionOperation;
+        use querymt_agent_kernel::agent::core::AgentMode;
+        use querymt_agent_kernel::agent::handle::session_operation::SessionOperation;
 
         let mut fixture = RestartingOwner::attached().await;
         fixture.restart_owner().await;
@@ -3364,7 +3364,7 @@ mod tests {
         assert_eq!(
             fixture
                 .actor
-                .ask(querymt_agent_runtime::agent::messages::GetMode)
+                .ask(querymt_agent_kernel::agent::messages::GetMode)
                 .await
                 .unwrap(),
             AgentMode::Plan
@@ -3428,7 +3428,7 @@ mod tests {
     /// connected by the change itself instead of failing as "unknown session".
     #[tokio::test]
     async fn reasoning_effort_change_on_an_unattached_session() {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
@@ -3448,7 +3448,7 @@ mod tests {
         assert_eq!(
             fixture
                 .actor
-                .ask(querymt_agent_runtime::agent::messages::GetSessionControl)
+                .ask(querymt_agent_kernel::agent::messages::GetSessionControl)
                 .await
                 .unwrap()
                 .reasoning_effort,
@@ -3462,7 +3462,7 @@ mod tests {
     async fn owner_model_id(fixture: &RestartingOwner) -> String {
         fixture
             .actor
-            .ask(querymt_agent_runtime::agent::messages::GetSessionControl)
+            .ask(querymt_agent_kernel::agent::messages::GetSessionControl)
             .await
             .unwrap()
             .effective_model
@@ -3472,7 +3472,7 @@ mod tests {
     /// Through `session/set_config_option`, as the app sends it.
     #[tokio::test]
     async fn model_change_on_a_session_opened_while_its_owner_was_unreachable() {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
@@ -3495,7 +3495,7 @@ mod tests {
     /// `session/set_model` shares the connecting path.
     #[tokio::test]
     async fn model_selection_through_session_set_model_on_an_unattached_session() {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
@@ -3518,12 +3518,12 @@ mod tests {
     /// set and the owner's reasoning effort, read back from no one else.
     #[tokio::test]
     async fn mode_change_answer_reflects_the_owner() {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         fixture
             .actor
-            .ask(querymt_agent_runtime::agent::messages::SetReasoningEffort {
+            .ask(querymt_agent_kernel::agent::messages::SetReasoningEffort {
                 effort: Some(querymt::chat::ReasoningEffort::High),
             })
             .await
@@ -3549,7 +3549,7 @@ mod tests {
     /// as invalid params, not routed anywhere.
     #[tokio::test]
     async fn configuration_change_for_an_unknown_session() {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         let error = SendAgent::set_session_config_option(
@@ -3591,7 +3591,7 @@ mod tests {
 
         let config = fixture
             .actor
-            .ask(querymt_agent_runtime::agent::messages::GetLlmConfig)
+            .ask(querymt_agent_kernel::agent::messages::GetLlmConfig)
             .await
             .unwrap()
             .expect("the owner stored a configuration");
@@ -3606,7 +3606,7 @@ mod tests {
         method: &str,
         params: serde_json::Value,
     ) -> serde_json::Value {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let raw = serde_json::value::RawValue::from_string(params.to_string()).unwrap();
         let response = SendAgent::ext_method(
@@ -3673,7 +3673,7 @@ mod tests {
     #[tokio::test]
     async fn steering_through_the_agent_api_on_an_unattached_session() {
         use querymt_agent_core::events::AgentEventKind;
-        use querymt_agent_runtime::agent::handle::session_operation::SessionOperation;
+        use querymt_agent_kernel::agent::handle::session_operation::SessionOperation;
 
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
@@ -3688,8 +3688,8 @@ mod tests {
                 SessionOperation::SubmitInput { has_key: false },
                 |session| {
                     let session_id = fixture.session_id.clone();
-                    let prompt = vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
-                        querymt_agent_runtime::acp::protocol::TextContent::new("steer me"),
+                    let prompt = vec![querymt_agent_kernel::acp::protocol::ContentBlock::Text(
+                        querymt_agent_kernel::acp::protocol::TextContent::new("steer me"),
                     )];
                     Box::pin(async move {
                         session
@@ -3715,8 +3715,8 @@ mod tests {
                 SessionOperation::SubmitInput { has_key: false },
                 |session| {
                     let session_id = fixture.session_id.clone();
-                    let prompt = vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
-                        querymt_agent_runtime::acp::protocol::TextContent::new(
+                    let prompt = vec![querymt_agent_kernel::acp::protocol::ContentBlock::Text(
+                        querymt_agent_kernel::acp::protocol::TextContent::new(
                             "queued through the api",
                         ),
                     )];
@@ -3747,7 +3747,7 @@ mod tests {
 
     #[tokio::test]
     async fn owner_still_offline_when_the_model_is_changed() {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
@@ -3804,7 +3804,7 @@ mod tests {
     /// registry, loaded from its folder at startup, holds `explain`.
     #[tokio::test]
     async fn remote_session_opened_while_its_owner_was_unreachable() {
-        use querymt_agent_runtime::extension::scripted_commands_tests::ScriptedCommands;
+        use querymt_agent_kernel::extension::scripted_commands_tests::ScriptedCommands;
 
         fn catalog_names(
             notification: &querymt_agent_core::protocol::SessionNotification,
@@ -3911,7 +3911,7 @@ mod tests {
 
     #[tokio::test]
     async fn owner_unreachable_on_open() {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         let warnings = WarnEvents::default();
         let _subscriber = warnings.install();
@@ -3967,7 +3967,7 @@ mod tests {
     async fn load_response(
         fixture: &RestartingOwner,
     ) -> querymt_agent_core::protocol::LoadSessionResponse {
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::send_agent::SendAgent;
         SendAgent::load_session(
             &*fixture.viewer,
             querymt_agent_core::protocol::LoadSessionRequest::new(
@@ -4044,7 +4044,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_session_has_no_attachment_state() {
-        use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+        use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
 
         let (handle, _storage, tmp) = handle_with_real_storage().await;
         let session = handle
@@ -4076,7 +4076,7 @@ mod tests {
         async fn record_owner_config(&self) {
             for kind in [
                 AgentEventKind::SessionConfigChanged {
-                    mode: querymt_agent_runtime::agent::core::AgentMode::Plan,
+                    mode: querymt_agent_kernel::agent::core::AgentMode::Plan,
                     reasoning_effort: Some("high".into()),
                 },
                 AgentEventKind::ProviderChanged {
@@ -4254,8 +4254,8 @@ mod tests {
     /// covered with the resume stage.
     #[tokio::test]
     async fn failed_replacement_is_returned_without_a_repeat() {
-        use querymt_agent_runtime::agent::core::AgentMode;
-        use querymt_agent_runtime::agent::handle::session_operation::{
+        use querymt_agent_kernel::agent::core::AgentMode;
+        use querymt_agent_kernel::agent::handle::session_operation::{
             SessionOperation, SessionOperationError,
         };
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -4387,7 +4387,7 @@ mod tests {
         owner: &AgentRuntime,
         session_id: &str,
     ) -> kameo::actor::ActorRef<SessionActor> {
-        use querymt_agent_runtime::agent::session_materializer::PreparedSessionResult;
+        use querymt_agent_kernel::agent::session_materializer::PreparedSessionResult;
         let PreparedSessionResult::Prepared(prepared) = owner
             .session_materializer
             .prepare_resume_session(
@@ -4402,7 +4402,7 @@ mod tests {
         else {
             panic!("the session is prepared on its owner");
         };
-        querymt_agent_runtime::agent::session_registry::register_prepared_session(
+        querymt_agent_kernel::agent::session_registry::register_prepared_session(
             &owner.registry,
             &prepared,
         )
@@ -4577,7 +4577,7 @@ mod tests {
     async fn connection_lost_while_the_owner_kept_running() {
         let fixture = RestartingOwner::attached().await;
         fixture.mark_unverified().await;
-        let probe = querymt_agent_runtime::agent::load_telemetry::LoadProbe::start();
+        let probe = querymt_agent_kernel::agent::load_telemetry::LoadProbe::start();
 
         let connected = fixture
             .viewer
@@ -4762,7 +4762,7 @@ mod tests {
 
     #[tokio::test]
     async fn owner_acp_loads_cold_peer_session_with_local_cwd() {
-        use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+        use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
 
         let (handle, storage, tmp) = handle_with_real_storage().await;
         let origin = ScheduleOrigin::Peer {
@@ -4849,13 +4849,13 @@ mod tests {
             SessionRuntime::new(
                 None,
                 std::collections::HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
+                querymt_agent_kernel::agent::core::McpToolState::empty(),
             ),
         );
         let actor_ref = SessionActor::spawn(actor);
         handle.registry.lock().await.insert(
             session_id.to_string(),
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref, &handle.config),
+            querymt_agent_kernel::agent::local_endpoint::test_endpoint(actor_ref, &handle.config),
         );
 
         let err = handle

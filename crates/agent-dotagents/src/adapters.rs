@@ -11,7 +11,7 @@
 //!
 //! Secret handling: `${VAR}` / `${VAR:-default}` environment references in MCP
 //! environment and header values are interpolated **at activation time** using
-//! QueryMT's existing rules (`[querymt_agent_runtime::config::interpolate_env_vars]`). The
+//! QueryMT's existing rules (`[querymt_agent_kernel::config::interpolate_env_vars]`). The
 //! manifest keeps unresolved values, diagnostics name missing references
 //! without resolved values, and [`redacted_view`](DotagentsMcpServer::redacted_view)
 //! / [`redacted_view`](DotagentsModelPreset::redacted_view) expose public/debug
@@ -21,7 +21,7 @@ use super::diagnostics::{DotagentsDiagnostic, DotagentsDiagnosticCode};
 use super::manifest::{
     DotagentsManifest, DotagentsMcpServer, DotagentsMcpTransport, DotagentsModelPreset,
 };
-use querymt_agent_runtime::config::McpServerConfig;
+use querymt_agent_kernel::config::McpServerConfig;
 use std::collections::{BTreeMap, HashMap};
 
 /// Outcome of converting the resolved manifest's MCP entries.
@@ -74,7 +74,7 @@ pub(crate) fn interpolate_activation_string(
     value: &str,
     source: &super::layer::DotagentsSource,
 ) -> Result<String, DotagentsDiagnostic> {
-    querymt_agent_runtime::config::interpolate_env_vars(value).map_err(|err| {
+    querymt_agent_kernel::config::interpolate_env_vars(value).map_err(|err| {
         DotagentsDiagnostic::error(
             DotagentsDiagnosticCode::MissingEnvironment,
             format!("{context}: {err}"),
@@ -190,7 +190,7 @@ pub(crate) fn convert_server_with_diagnostics(
                 .find(|(key, _)| key.eq_ignore_ascii_case("auth"))
                 .map(|(_, value)| value)
             {
-                let auth: querymt_agent_runtime::config::McpAuth = serde_json::from_value(auth.clone())
+                let auth: querymt_agent_kernel::config::McpAuth = serde_json::from_value(auth.clone())
                     .map_err(|error| {
                         DotagentsDiagnostic::error(
                             DotagentsDiagnosticCode::ParseError,
@@ -199,7 +199,7 @@ pub(crate) fn convert_server_with_diagnostics(
                         .with_source(server.source.clone())
                     })?;
                 config = config.with_auth(auth);
-                querymt_agent_runtime::agent::mcp::validate_mcp_server(&config).map_err(|error| {
+                querymt_agent_kernel::agent::mcp::validate_mcp_server(&config).map_err(|error| {
                     DotagentsDiagnostic::error(
                         DotagentsDiagnosticCode::ConflictingFields,
                         error.to_string(),
@@ -401,7 +401,7 @@ impl DotagentsModelPreset {
 
 // `DotagentsLlmOverlay` is in `config/` (`dotagents_plan.rs`), below
 // delegation, which applies it to a member's parameters.
-pub use querymt_agent_runtime::config::DotagentsLlmOverlay;
+pub use querymt_agent_kernel::config::DotagentsLlmOverlay;
 
 fn unknown_preset_diagnostic(preset_name: &str) -> DotagentsDiagnostic {
     DotagentsDiagnostic::error(

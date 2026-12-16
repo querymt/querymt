@@ -33,9 +33,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use querymt_agent_core::model::NoticeSource;
-use querymt_agent_runtime::agent::core::AgentMode;
-use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
-use querymt_agent_runtime::middleware::{
+use querymt_agent_kernel::agent::core::AgentMode;
+use querymt_agent_kernel::middleware::factory::MiddlewareFactory;
+use querymt_agent_kernel::middleware::{
     HookCx, Middleware, Result, StepVerdict, TurnInfo, TurnMiddleware,
 };
 use serde::Deserialize;
@@ -184,7 +184,7 @@ impl MiddlewareFactory for AgentModeFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
+        _cx: &querymt_agent_kernel::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let cfg: AgentModeFactoryConfig = serde_json::from_value(config.clone())?;
 
@@ -228,7 +228,7 @@ impl MiddlewareFactory for PlanModeCompatFactory {
     fn create(
         &self,
         config: &serde_json::Value,
-        _cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
+        _cx: &querymt_agent_kernel::middleware::factory::FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         // Parse the old plan_mode config format
         #[derive(Debug, Deserialize)]
@@ -270,8 +270,8 @@ impl MiddlewareFactory for PlanModeCompatFactory {
 mod tests {
     use super::*;
     use querymt_agent_core::model::{AgentMessage, MessagePart};
-    use querymt_agent_runtime::middleware::PendingNotice;
-    use querymt_agent_runtime::test_utils::HookRig;
+    use querymt_agent_kernel::middleware::PendingNotice;
+    use querymt_agent_kernel::test_utils::HookRig;
 
     fn middleware() -> AgentModeMiddleware {
         let mut reminders = HashMap::new();

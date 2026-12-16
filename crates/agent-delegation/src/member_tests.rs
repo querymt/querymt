@@ -3,15 +3,15 @@
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
 use crate::AgentInfo;
 use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::config::DotagentsSubAgentPlan;
-use querymt_agent_runtime::config::SkillsConfig;
-use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::config::DotagentsSubAgentPlan;
+use querymt_agent_kernel::config::SkillsConfig;
+use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 use std::sync::Arc;
 
 /// The middleware package's member installer over its real table (the
 /// dev-dependency of DEV-160).
-fn real_member_installer() -> querymt_agent_runtime::extension::ExtensionFactory {
+fn real_member_installer() -> querymt_agent_kernel::extension::ExtensionFactory {
     crate::root_middleware_tests::real_middleware().member_installer
 }
 
@@ -40,12 +40,12 @@ async fn ctx_for(
     skills: Option<SkillsConfig>,
 ) -> (MemberContext, Option<SkillsConfig>, tempfile::TempDir) {
     let (registry, dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
     let ctx = MemberContext::new(
         DelegateBuildParams {
             plugin_registry: Arc::new(registry),
-            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },
@@ -73,15 +73,15 @@ fn plan_with_servers(tools: Vec<&str>, servers: &[&str]) -> DotagentsSubAgentPla
     let mut p = plan("t", Some(tools));
     p.mcp_servers = servers
         .iter()
-        .map(|name| querymt_agent_runtime::config::McpServerConfig::stdio(*name, "cmd"))
+        .map(|name| querymt_agent_kernel::config::McpServerConfig::stdio(*name, "cmd"))
         .collect();
     p
 }
 
 #[tokio::test]
 async fn restricted_target_with_mcp_servers_keeps_only_listed_tools() {
-    use querymt_agent_runtime::agent::core::ToolPolicy;
-    use querymt_agent_runtime::config::ToolRef;
+    use querymt_agent_kernel::agent::core::ToolPolicy;
+    use querymt_agent_kernel::config::ToolRef;
     let f = ctx_for(None).await;
     let h = handle_of(
         &f,
@@ -97,8 +97,8 @@ async fn restricted_target_with_mcp_servers_keeps_only_listed_tools() {
 
 #[tokio::test]
 async fn restricted_target_without_servers_is_builtin_only() {
-    use querymt_agent_runtime::agent::core::ToolPolicy;
-    use querymt_agent_runtime::config::ToolRef;
+    use querymt_agent_kernel::agent::core::ToolPolicy;
+    use querymt_agent_kernel::config::ToolRef;
     let f = ctx_for(None).await;
     let h = handle_of(&f, &plan_with_servers(vec!["read_tool"], &[]));
     let config = &h.config.tool_config;
@@ -116,7 +116,7 @@ async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
     // The middleware installer is the parent runtime's: a roster of a
     // runtime derives its members with it.
     let (registry, _dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
     let parent = super::member::parent_for_tests(
         DelegateBuildParams::for_tests(Arc::new(registry)),
@@ -128,7 +128,7 @@ async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
     let roster = crate::members::roster_of(&parent).expect("roster");
     let mut spec = MemberBuildSpec::new(crate::roster::AgentId::try_from("m").unwrap());
     spec.llm_config = Some(querymt::LLMParams::new().provider("p").model("m"));
-    spec.middleware = vec![querymt_agent_runtime::config::MiddlewareEntry {
+    spec.middleware = vec![querymt_agent_kernel::config::MiddlewareEntry {
         middleware_type: "limits".into(),
         config: serde_json::json!({"cache_write_cost_per_million": -2.0}),
     }];
@@ -234,11 +234,11 @@ mod member_spec {
 mod repository_knowledge {
     use super::*;
     use crate::member::{available_local_tool_names, build_member_for_tests};
-    use querymt_agent_runtime::config::{
+    use querymt_agent_kernel::config::{
         DelegateConfig, RepositoryKnowledgeDeliverySettings, RepositoryKnowledgeSettings, ToolRef,
     };
-    use querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry;
-    use querymt_agent_runtime::tools::builtins::REPOSITORY_TOOL_NAMES;
+    use querymt_agent_kernel::knowledge::repository::RepositoryKnowledgeRegistry;
+    use querymt_agent_kernel::tools::builtins::REPOSITORY_TOOL_NAMES;
     use serde::Deserialize;
 
     pub(super) fn delegate(toml: &str) -> DelegateConfig {
@@ -262,7 +262,7 @@ mod repository_knowledge {
         registry: Option<Arc<RepositoryKnowledgeRegistry>>,
     ) -> (Arc<AgentRuntime>, tempfile::TempDir) {
         let (plugins, dir) =
-            querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+            querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let mut params = DelegateBuildParams::for_tests(Arc::new(plugins));
         params.repository_knowledge = registry;
@@ -331,7 +331,7 @@ mod repository_knowledge {
 
     #[tokio::test]
     async fn delegate_answers_a_repository_query_from_its_own_checkout() {
-        use querymt_agent_runtime::tools::{ToolContext, ToolError};
+        use querymt_agent_kernel::tools::{ToolContext, ToolError};
         struct Ctx {
             cwd: std::path::PathBuf,
             registry: Arc<RepositoryKnowledgeRegistry>,

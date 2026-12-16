@@ -15,18 +15,18 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use querymt_agent_runtime::agent::execution::CycleOutcome;
-    use querymt_agent_runtime::agent::execution::turn_harness_tests::{
+    use querymt_agent_kernel::agent::execution::CycleOutcome;
+    use querymt_agent_kernel::agent::execution::turn_harness_tests::{
         TestHarness, stored_tool_results,
     };
-    use querymt_agent_runtime::extension::hook_stages::{
+    use querymt_agent_kernel::extension::hook_stages::{
         PreToolPermissionDecision, PreToolUseRequest, PreToolUseResult,
     };
-    use querymt_agent_runtime::extension::scripted_stage_tests::{
+    use querymt_agent_kernel::extension::scripted_stage_tests::{
         Scripted, Stages, state_owner_rules_and_workspace_changes,
     };
-    use querymt_agent_runtime::test_utils::{MockChatResponse, mock_querymt_tool_call};
-    use querymt_agent_runtime::tools::{
+    use querymt_agent_kernel::test_utils::{MockChatResponse, mock_querymt_tool_call};
+    use querymt_agent_kernel::tools::{
         Tool as AgentTool, ToolContext, ToolError, ToolExecutionClass,
     };
 
@@ -73,14 +73,14 @@ mod tests {
             &self,
             args: &serde_json::Value,
             _cwd: Option<&std::path::Path>,
-        ) -> querymt_agent_runtime::tools::FileAccess {
+        ) -> querymt_agent_kernel::tools::FileAccess {
             match args.get("path").and_then(|path| path.as_str()) {
                 Some(path) => {
-                    querymt_agent_runtime::tools::FileAccess::writes([std::path::PathBuf::from(
+                    querymt_agent_kernel::tools::FileAccess::writes([std::path::PathBuf::from(
                         path,
                     )])
                 }
-                None => querymt_agent_runtime::tools::FileAccess::None,
+                None => querymt_agent_kernel::tools::FileAccess::None,
             }
         }
 
@@ -208,7 +208,7 @@ mod tests {
         std::fs::write(&path, "alpha\nbeta\n").unwrap();
 
         harness.with_builtin_tools(vec![Arc::new(
-            querymt_agent_runtime::tools::builtins::EditTool::new(),
+            querymt_agent_kernel::tools::builtins::EditTool::new(),
         )]);
         let guard = Arc::new(crate::ParallelEditGuard::new(
             harness.config().tool_registry.clone(),

@@ -5,7 +5,7 @@
 
 mod elicitation_tests {
     use crate::test_utils::DelegateTestFixture;
-    use querymt_agent_runtime::elicitation::*;
+    use querymt_agent_kernel::elicitation::*;
     use tokio::sync::oneshot;
 
     #[tokio::test]

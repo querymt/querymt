@@ -7,7 +7,7 @@
 use querymt_agent_delegation::root_fixtures::{
     MiddlewareParts, Seen, plain_root_over, root_with_member_and_plans_over,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
+use querymt_agent_kernel::agent::AgentRuntime;
 use std::sync::Arc;
 
 /// The built-in middleware's table and member installer for the roots of these
@@ -28,7 +28,7 @@ pub(crate) async fn plain_root() -> (Arc<AgentRuntime>, tempfile::TempDir, Seen)
 /// A root with one member `helper`, whose `tools` selection is `tools`.
 pub(crate) async fn root_with_member_and_plans(
     tools: &[&str],
-    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_kernel::config::DotagentsSubAgentPlans>,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     root_with_member_and_plans_over(tools, protocol_plans, middleware_parts()).await
 }

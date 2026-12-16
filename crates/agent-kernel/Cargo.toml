@@ -1,5 +1,5 @@
 [package]
-name = "querymt-agent-runtime"
+name = "querymt-agent-kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ description = "Runtime layer of the querymt agent: agent handle, sessions, ACP, 
 workspace = true
 
 [lib]
-name = "querymt_agent_runtime"
+name = "querymt_agent_kernel"
 path = "src/lib.rs"
 
 [features]

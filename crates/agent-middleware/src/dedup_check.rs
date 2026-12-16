@@ -38,9 +38,9 @@ use querymt_agent_core::model::NoticeSource;
 use querymt_agent_index::workspace_actor::{FindSimilarToCode, RemoveFile, UpdateFile};
 use querymt_agent_index::{DiffPaths, IndexedFunctionEntry, SimilarFunctionMatch, WorkspaceHandle};
 #[cfg(test)]
-use querymt_agent_runtime::middleware::ToolResult;
-use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
-use querymt_agent_runtime::middleware::{
+use querymt_agent_kernel::middleware::ToolResult;
+use querymt_agent_kernel::middleware::factory::MiddlewareFactory;
+use querymt_agent_kernel::middleware::{
     EndVerdict, HookCx, Middleware, Result, TurnInfo, TurnMiddleware,
 };
 use querymt_agent_services::event_sink::EventSink;
@@ -755,10 +755,10 @@ impl MiddlewareFactory for DedupCheckFactory {
     fn create(
         &self,
         config: &Value,
-        cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
+        cx: &querymt_agent_kernel::middleware::factory::FactoryCx<'_>,
     ) -> AnyhowResult<Option<Arc<dyn Middleware>>> {
         // Check if explicitly disabled
-        if !querymt_agent_runtime::middleware::enabled_flag(config)? {
+        if !querymt_agent_kernel::middleware::enabled_flag(config)? {
             return Ok(None);
         }
 
@@ -972,14 +972,14 @@ mod tests {
 
     #[test]
     fn factory_rejects_a_non_boolean_enabled() {
-        let err = querymt_agent_runtime::middleware::enabled_flag(
+        let err = querymt_agent_kernel::middleware::enabled_flag(
             &serde_json::json!({"enabled": "false"}),
         )
         .unwrap_err();
         assert!(err.to_string().contains("enabled"), "{err}");
-        assert!(querymt_agent_runtime::middleware::enabled_flag(&serde_json::json!({})).unwrap());
+        assert!(querymt_agent_kernel::middleware::enabled_flag(&serde_json::json!({})).unwrap());
         assert!(
-            !querymt_agent_runtime::middleware::enabled_flag(
+            !querymt_agent_kernel::middleware::enabled_flag(
                 &serde_json::json!({"enabled": false})
             )
             .unwrap()

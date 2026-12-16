@@ -4,13 +4,13 @@ title: Delegation lifecycle
 description: How the root agent's delegation request is claimed, run in a child session (optionally in an isolated worktree), summarized, verified, completed, cancelled or stopped as stalled, and how the parent waits for it.
 tags: delegation, roster, orchestrator, worktree, isolation, cancellation, watchdog, stall
 knowledge_paths: ["crates/agent-delegation/src/*.rs", "crates/agent-core/src/delegation/*.rs"]
-knowledge_sources: ["crates/agent-delegation/src/core.rs", "crates/agent-delegation/src/roster.rs", "crates/agent-delegation/src/watchdog.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-config/src/config/delegates.rs"]
+knowledge_sources: ["crates/agent-delegation/src/core.rs", "crates/agent-delegation/src/roster.rs", "crates/agent-delegation/src/watchdog.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-kernel/src/agent/execution/wait.rs", "crates/agent-config/src/config/delegates.rs"]
 ---
 
 # Delegation lifecycle
 
 The root agent hands work to a delegate through the `delegate` tool. The execution loop
-(`crates/agent-runtime/src/agent/execution/tool_calls.rs`) resolves the delegation's
+(`crates/agent-kernel/src/agent/execution/tool_calls.rs`) resolves the delegation's
 isolation (`inherit` becomes `isolated` or `shared`, using the tool call, then the delegate's
 configured value, then the parent's execution mode), records the delegation and emits
 `DelegationRequested`. Everything after that is done by the `DelegationOrchestrator` in
@@ -245,7 +245,7 @@ the prompt is sent, so queue time is not charged. The reason reaches the parent 
 
 ## How the parent waits
 
-The parent's execution loop (`crates/agent-runtime/src/agent/execution/wait.rs`) enters a
+The parent's execution loop (`crates/agent-kernel/src/agent/execution/wait.rs`) enters a
 delegation wait after the tool call. With `delegation_wait_policy = any` it resumes on the
 first delegation outcome (completion, failure or cancellation); with `all` it waits for every
 outstanding delegation. The wait has no timer of its own: it ends on outcomes, steering or
@@ -277,4 +277,4 @@ a delegate's summary or failure enters the parent's history.
 
 Source: `crates/agent-delegation/src/core.rs`, `watchdog.rs`, `summarizer.rs`,
 `crates/agent-core/src/delegation/model_overrides.rs`,
-`crates/agent-runtime/src/agent/execution/wait.rs`.
+`crates/agent-kernel/src/agent/execution/wait.rs`.

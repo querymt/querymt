@@ -13,7 +13,7 @@ name = "querymt_agent_middleware"
 path = "src/lib.rs"
 
 [dependencies]
-querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-index = { path = "../agent-index" }
 querymt-agent-services = { path = "../agent-services" }
@@ -30,7 +30,7 @@ tracing = "0.1"
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support", "api", "plugin-loaders", "oauth"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }

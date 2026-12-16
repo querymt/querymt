@@ -5,12 +5,12 @@
 use super::Hooks;
 use async_trait::async_trait;
 use querymt_agent_core::stage::{Stage, StageError};
-use querymt_agent_runtime::extension::hook_stages::{
+use querymt_agent_kernel::extension::hook_stages::{
     ContextHookRequest, PermissionRequestRequest, PostCompactionRequest, PostToolUseRequest,
     PreCompactionRequest, PreToolUseRequest, SessionEndRequest, SessionStartRequest, StopRequest,
     UserPromptSubmitRequest,
 };
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx,
 };
 use querymt_agent_services::control::delegation_stages::{
@@ -37,7 +37,7 @@ impl HooksExtension {
 
 /// The hooks extension for `hooks`, as the composition root lists it
 /// (`AgentRuntime::from_config_with`).
-pub fn factory(hooks: Hooks) -> querymt_agent_runtime::extension::ExtensionFactory {
+pub fn factory(hooks: Hooks) -> querymt_agent_kernel::extension::ExtensionFactory {
     Box::new(move |_env| Arc::new(HooksExtension::new(hooks)))
 }
 

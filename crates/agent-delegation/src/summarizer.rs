@@ -12,10 +12,10 @@ use querymt::chat::{
     FinishReason, StreamChunk,
 };
 use querymt_agent_core::model::{AgentMessage, MessagePart};
-use querymt_agent_runtime::agent::utils::{genai, render_prompt_for_display};
-use querymt_agent_runtime::config::DelegationSummaryConfig;
-use querymt_agent_runtime::session::error::{SessionError, SessionResult};
-use querymt_agent_runtime::session::provider::{ProviderRequest, SessionProvider};
+use querymt_agent_kernel::agent::utils::{genai, render_prompt_for_display};
+use querymt_agent_kernel::config::DelegationSummaryConfig;
+use querymt_agent_kernel::session::error::{SessionError, SessionResult};
+use querymt_agent_kernel::session::provider::{ProviderRequest, SessionProvider};
 use querymt_agent_services::accounting::BillingBasis;
 use querymt_agent_services::accounting::{
     AccountingError, AttemptOperation, AttemptPurpose, AttemptRecorder, CycleAccounting,
@@ -201,7 +201,7 @@ impl DelegationSummarizer {
         // Check token threshold — below threshold, inject raw formatted history
         // directly into the delegate context (no LLM summarization needed)
         // A history that cannot be projected is too large to inline.
-        let estimated_tokens = querymt_agent_runtime::session::pruning::estimate_history_tokens(
+        let estimated_tokens = querymt_agent_kernel::session::pruning::estimate_history_tokens(
             parent_history,
             None,
             false,
@@ -703,8 +703,8 @@ mod tests {
         AttemptOperation,
         Arc<querymt_agent_services::accounting::SessionAccounting>,
     ) {
-        use querymt_agent_runtime::session::backend::StorageBackend;
-        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+        use querymt_agent_kernel::session::backend::StorageBackend;
+        let storage = querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
             ":memory:".into(),
         )
         .await
@@ -760,7 +760,7 @@ mod tests {
 
         fn non_streaming(result: Result<String, LLMError>) -> Self {
             Self::output(result.map(|text| {
-                querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(&text).into()
+                querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only(&text).into()
             }))
         }
 
@@ -889,7 +889,7 @@ mod tests {
             assert_private, attr, capture,
         };
         let mut output: ChatOutput =
-            querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(
+            querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only(
                 "SECRET_RESPONSE",
             )
             .into();
@@ -1025,7 +1025,7 @@ mod tests {
         finish: FinishReason,
     ) -> ChatOutput {
         let mut output: ChatOutput =
-            querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(
+            querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only(
                 "SECRET_RESPONSE",
             )
             .into();
@@ -1247,7 +1247,7 @@ mod tests {
             };
             let mut chunks = if structured {
                 let output: ChatOutput =
-                    querymt_agent_runtime::test_utils::mocks::MockChatResponse::text_only(
+                    querymt_agent_kernel::test_utils::mocks::MockChatResponse::text_only(
                         "SECRET_RESPONSE",
                     )
                     .into();
@@ -1433,7 +1433,7 @@ mod tests {
             capture(summarizer.summarize(&history, "SECRET_ARGUMENT", &test_op().await)).await;
         summarizer.min_history_tokens = 0;
         let (request, summary) =
-            querymt_agent_runtime::session::compaction::SessionCompaction::create_compaction_messages(
+            querymt_agent_kernel::session::compaction::SessionCompaction::create_compaction_messages(
                 "s1",
                 "SECRET_RESPONSE",
                 100,
@@ -1608,7 +1608,7 @@ mod tests {
     /// testing format_conversation / prepare_llm_input which don't call the LLM).
     fn test_summarizer() -> DelegationSummarizer {
         let provider: Arc<dyn LLMProvider> =
-            Arc::new(querymt_agent_runtime::test_utils::mocks::MockLlmProvider::new());
+            Arc::new(querymt_agent_kernel::test_utils::mocks::MockLlmProvider::new());
         summarizer_with_provider(provider, Duration::from_secs(30))
     }
 
@@ -2015,7 +2015,7 @@ mod tests {
             let summarizer = summarizer_with_provider(provider.clone(), Duration::from_secs(5));
             let (op, accounting) = test_op_with().await;
             let (request, summary) =
-                querymt_agent_runtime::session::compaction::SessionCompaction::create_compaction_messages(
+                querymt_agent_kernel::session::compaction::SessionCompaction::create_compaction_messages(
                     "s",
                     "already summarized",
                     10,
@@ -2056,7 +2056,7 @@ mod tests {
 
         fn compaction_pair() -> Vec<AgentMessage> {
             let (request, summary) =
-                querymt_agent_runtime::session::compaction::SessionCompaction::create_compaction_messages(
+                querymt_agent_kernel::session::compaction::SessionCompaction::create_compaction_messages(
                     "s",
                     "already summarized",
                     10,
@@ -2179,8 +2179,8 @@ mod tests {
             let (good, accounting) = test_op_with().await;
             drop(good);
             let storage = {
-                use querymt_agent_runtime::session::backend::StorageBackend;
-                querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                use querymt_agent_kernel::session::backend::StorageBackend;
+                querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                     ":memory:".into(),
                 )
                 .await

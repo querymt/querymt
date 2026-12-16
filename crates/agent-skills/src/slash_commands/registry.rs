@@ -52,7 +52,7 @@ impl SlashCommandRegistry {
     /// and configured-path includes follow the same discovery config as
     /// agent startup.
     pub fn registry_for_workspace(
-        config: &querymt_agent_runtime::config::SlashCommandsConfig,
+        config: &querymt_agent_kernel::config::SlashCommandsConfig,
         workspace_root: &Path,
     ) -> Self {
         let sources = discovery::search_paths_with_global(
@@ -71,7 +71,7 @@ impl SlashCommandRegistry {
     /// a Git repository (or the repository cannot be read). Folders above
     /// that root are never searched.
     pub fn project_root_for_cwd(cwd: &Path) -> PathBuf {
-        querymt_agent_runtime::worktree::resolve_repository(cwd)
+        querymt_agent_kernel::worktree::resolve_repository(cwd)
             .map(|repo| repo.checkout.root)
             .unwrap_or_else(|_| cwd.to_path_buf())
     }
@@ -83,7 +83,7 @@ impl SlashCommandRegistry {
     /// follow the agent's `slash_commands` config. Materialization, the idle
     /// catalog and reloads all use this one rule.
     pub fn registry_for_session_cwd(
-        config: &querymt_agent_runtime::config::SlashCommandsConfig,
+        config: &querymt_agent_kernel::config::SlashCommandsConfig,
         cwd: &Path,
     ) -> Self {
         Self::registry_with_root_for_session_cwd(config, cwd).1
@@ -93,7 +93,7 @@ impl SlashCommandRegistry {
     /// root the registry was built from, for callers that must watch or
     /// reload that same root.
     pub fn registry_with_root_for_session_cwd(
-        config: &querymt_agent_runtime::config::SlashCommandsConfig,
+        config: &querymt_agent_kernel::config::SlashCommandsConfig,
         cwd: &Path,
     ) -> (PathBuf, Self) {
         let root = Self::project_root_for_cwd(cwd);
@@ -293,7 +293,7 @@ mod tests {
         )
         .unwrap();
 
-        let config = querymt_agent_runtime::config::SlashCommandsConfig {
+        let config = querymt_agent_kernel::config::SlashCommandsConfig {
             enabled: true,
             include_global: false,
             include_project: true,
@@ -310,8 +310,8 @@ mod tests {
         assert!(other_registry.get("deploy").is_none());
     }
 
-    fn project_only_config() -> querymt_agent_runtime::config::SlashCommandsConfig {
-        querymt_agent_runtime::config::SlashCommandsConfig {
+    fn project_only_config() -> querymt_agent_kernel::config::SlashCommandsConfig {
+        querymt_agent_kernel::config::SlashCommandsConfig {
             enabled: true,
             include_global: false,
             include_project: true,
@@ -390,7 +390,7 @@ mod tests {
         )
         .unwrap();
 
-        let config = querymt_agent_runtime::config::SlashCommandsConfig {
+        let config = querymt_agent_kernel::config::SlashCommandsConfig {
             enabled: true,
             include_global: false,
             include_project: true,

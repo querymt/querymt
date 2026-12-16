@@ -383,7 +383,7 @@ fn approved_workspace_mcp_stdio_conversion_uses_existing_process_config() {
 
     let config = adapters::convert_server_with_workspace_stdio_approval(&server, true)
         .expect("approved conversion succeeds");
-    let Some(querymt_agent_runtime::config::McpServerConfig::Stdio {
+    let Some(querymt_agent_kernel::config::McpServerConfig::Stdio {
         name,
         command,
         args,
@@ -408,9 +408,9 @@ fn http_mcp_conversion_carries_oauth_auth_extension() {
         serde_json::json!({"type": "oauth", "scopes": ["read"], "strict_scopes": true}),
     );
     let config = adapters::convert_server(&server).expect("conversion succeeds");
-    let Some(querymt_agent_runtime::config::McpServerConfig::Http {
+    let Some(querymt_agent_kernel::config::McpServerConfig::Http {
         auth:
-            Some(querymt_agent_runtime::config::McpAuth::OAuth {
+            Some(querymt_agent_kernel::config::McpAuth::OAuth {
                 scopes,
                 strict_scopes,
                 ..
@@ -468,7 +468,7 @@ fn mcp_streamable_http_conversion_uses_existing_http_config() {
         .insert("Authorization".to_string(), "Bearer x".to_string());
 
     let config = adapters::convert_server(&server).expect("conversion succeeds");
-    let Some(querymt_agent_runtime::config::McpServerConfig::Http {
+    let Some(querymt_agent_kernel::config::McpServerConfig::Http {
         name, url, headers, ..
     }) = config
     else {
@@ -586,11 +586,11 @@ fn mcp_plan_converts_enabled_servers_and_orders_by_name() {
     assert_eq!(names, vec!["alpha", "zulu"]);
     assert!(matches!(
         &plan.servers[0],
-        querymt_agent_runtime::config::McpServerConfig::Http { .. }
+        querymt_agent_kernel::config::McpServerConfig::Http { .. }
     ));
     assert!(matches!(
         &plan.servers[1],
-        querymt_agent_runtime::config::McpServerConfig::Stdio { .. }
+        querymt_agent_kernel::config::McpServerConfig::Stdio { .. }
     ));
 }
 
@@ -619,7 +619,7 @@ fn mcp_activation_interpolates_env_and_headers() {
     let stdio_config = adapters::convert_server_with_workspace_stdio_approval(&stdio, true)
         .expect("converts")
         .unwrap();
-    let querymt_agent_runtime::config::McpServerConfig::Stdio { env, .. } = &stdio_config else {
+    let querymt_agent_kernel::config::McpServerConfig::Stdio { env, .. } = &stdio_config else {
         panic!("expected stdio config");
     };
     assert_eq!(
@@ -628,7 +628,7 @@ fn mcp_activation_interpolates_env_and_headers() {
     );
 
     let http_config = adapters::convert_server(&http).expect("converts").unwrap();
-    let querymt_agent_runtime::config::McpServerConfig::Http { headers, .. } = &http_config else {
+    let querymt_agent_kernel::config::McpServerConfig::Http { headers, .. } = &http_config else {
         panic!("expected http config");
     };
     assert_eq!(
@@ -653,7 +653,7 @@ fn mcp_activation_supports_default_fallback() {
     let config = adapters::convert_server_with_workspace_stdio_approval(&server, true)
         .expect("converts")
         .unwrap();
-    let querymt_agent_runtime::config::McpServerConfig::Stdio { env, .. } = &config else {
+    let querymt_agent_kernel::config::McpServerConfig::Stdio { env, .. } = &config else {
         panic!("expected stdio config");
     };
     assert_eq!(env.get("TOKEN").map(String::as_str), Some("fallback-value"));
@@ -1265,7 +1265,7 @@ fn subagent_plan_is_isolated_per_target() {
 async fn model_preset_provider_availability_is_validated() {
     // Unavailable provider: models.json does not install providers.
     let (empty_registry, _dir) =
-        querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
     let manifest = preset_manifest("not-installed", None);
     let err = adapters::validate_preset_provider(&empty_registry, &manifest, "fast")
         .await
@@ -1276,8 +1276,8 @@ async fn model_preset_provider_availability_is_validated() {
 
     // Available provider validates successfully.
     let (mock_registry, _dir2) =
-        querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
-    querymt_agent_runtime::test_utils::register_mock_provider(&mock_registry);
+        querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
+    querymt_agent_kernel::test_utils::register_mock_provider(&mock_registry);
     let manifest = preset_manifest("mock", None);
     adapters::validate_preset_provider(&mock_registry, &manifest, "fast")
         .await

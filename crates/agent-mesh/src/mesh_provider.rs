@@ -5,9 +5,9 @@
 use crate::{MeshHandle, NodeId};
 use async_trait::async_trait;
 use querymt::error::LLMError;
-use querymt_agent_runtime::extension::ProviderRoute;
-use querymt_agent_runtime::session::error::{SessionError, SessionResult};
-use querymt_agent_runtime::session::provider::{
+use querymt_agent_kernel::extension::ProviderRoute;
+use querymt_agent_kernel::session::error::{SessionError, SessionResult};
+use querymt_agent_kernel::session::provider::{
     ProviderRequest, ProviderSnapshot, SessionProvider,
 };
 use querymt_agent_services::model_heuristics::OutputCaps;
@@ -237,8 +237,8 @@ impl ProviderRoute for MeshRoute {
         host: &str,
         peer: &str,
     ) -> Result<
-        std::sync::Arc<dyn querymt_agent_runtime::extension::TurnPrincipal>,
-        querymt_agent_runtime::error::AgentError,
+        std::sync::Arc<dyn querymt_agent_kernel::extension::TurnPrincipal>,
+        querymt_agent_kernel::error::AgentError,
     > {
         let mesh = self.state.handle();
         crate::peer_turn::stored_principal(host, peer, mesh.as_deref()).await
@@ -359,7 +359,7 @@ mod tests {
     use super::*;
     use querymt::LLMParams;
     use querymt::plugin::host::PluginRegistry;
-    use querymt_agent_runtime::session::provider::fixtures::{InvalidConfigFactory, MockProvider};
+    use querymt_agent_kernel::session::provider::fixtures::{InvalidConfigFactory, MockProvider};
 
     fn snapshot_of(provider: MockProvider) -> ProviderSnapshot {
         ProviderSnapshot {
@@ -397,7 +397,7 @@ mod tests {
 
         // The client-side provider reports the negotiated contract's
         // capabilities, which the run copies onto its profile.
-        let profile = querymt_agent_runtime::middleware::ModelProfile {
+        let profile = querymt_agent_kernel::middleware::ModelProfile {
             capabilities: contract.capabilities,
             ..Default::default()
         };
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(contract.capabilities.context_window, None);
 
         // No window on the contract: the catalog's limit is the window.
-        let window = querymt_agent_runtime::middleware::state::first_known_window(
+        let window = querymt_agent_kernel::middleware::state::first_known_window(
             contract.capabilities.context_window,
             || Some(200_000),
         );
@@ -455,7 +455,7 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_owner_node_uses_local_factory_not_mesh() {
-        use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+        use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
         let mesh = crate::test_helpers::fixtures::get_test_mesh().await;
         let registry = Arc::new(PluginRegistry::empty());
         registry.register_static(Arc::new(InvalidConfigFactory));

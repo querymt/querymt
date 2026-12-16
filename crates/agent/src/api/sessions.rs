@@ -1,18 +1,18 @@
 use super::session::AgentSession;
 use anyhow::{Result, anyhow};
-use querymt_agent_runtime::acp::protocol::{
+use querymt_agent_kernel::acp::protocol::{
     ListSessionsRequest as AcpListSessionsRequest, ListSessionsResponse as AcpListSessionsResponse,
     LoadSessionRequest, NewSessionRequest, SessionId,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::session::acp_listing;
-pub use querymt_agent_runtime::session::lifecycle::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::session::acp_listing;
+pub use querymt_agent_kernel::session::lifecycle::{
     ArchiveFilter, ResolutionFilter, SessionLifecycle, SessionLifecycleFilter,
     SessionLifecyclePatch,
 };
-use querymt_agent_runtime::session::load_snapshot::{SessionLoadSnapshot, load_session_snapshot};
-use querymt_agent_runtime::session::projection::{SessionScope, ViewStore};
-use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_kernel::session::load_snapshot::{SessionLoadSnapshot, load_session_snapshot};
+use querymt_agent_kernel::session::projection::{SessionScope, ViewStore};
+use querymt_agent_kernel::session::store::SessionStore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -57,7 +57,7 @@ pub struct ListSessionsOptions {
 pub use querymt_agent_protocol_types::session::listing::{
     RemoteSessionConnectionState, SessionGroup, SessionSummary,
 };
-pub use querymt_agent_runtime::session::acp_listing::{
+pub use querymt_agent_kernel::session::acp_listing::{
     ACP_GLOBAL_PAGE_SIZE, AcpSessionListError, AcpSessionListPage, AcpSessionSource, SessionMeta,
     insert_acp_lifecycle_meta, normalize_group_cwd,
 };
@@ -402,7 +402,7 @@ impl AgentSessions {
     pub async fn set_session_lifecycle(
         &self,
         session_id: impl AsRef<str>,
-        patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+        patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
     ) -> Result<SessionLifecycle> {
         self.agent
             .patch_session_lifecycle_unloaded(session_id.as_ref(), &patch)
@@ -469,16 +469,16 @@ impl AgentSessions {
                 continue;
             };
             match location {
-                querymt_agent_runtime::session::location::SessionLocation::Local => {
+                querymt_agent_kernel::session::location::SessionLocation::Local => {
                     local_ids.push(session_id.clone());
                 }
-                querymt_agent_runtime::session::location::SessionLocation::Conflict { .. } => {
+                querymt_agent_kernel::session::location::SessionLocation::Conflict { .. } => {
                     return Err(anyhow!(
                         "Session location conflict: {session_id} exists locally and as a remote bookmark"
                     ));
                 }
-                querymt_agent_runtime::session::location::SessionLocation::Remote { .. }
-                | querymt_agent_runtime::session::location::SessionLocation::NotFound => {}
+                querymt_agent_kernel::session::location::SessionLocation::Remote { .. }
+                | querymt_agent_kernel::session::location::SessionLocation::NotFound => {}
             }
         }
 
@@ -648,7 +648,7 @@ impl AgentSessions {
             .map_err(|e| {
                 anyhow!(
                     "failed to resolve workspace binding: {}",
-                    querymt_agent_runtime::agent::handle::utils::error_message_of(&e)
+                    querymt_agent_kernel::agent::handle::utils::error_message_of(&e)
                 )
             })?;
         Ok(bound

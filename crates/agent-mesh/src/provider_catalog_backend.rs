@@ -1,5 +1,5 @@
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::extension::LocalModels;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::extension::LocalModels;
 use querymt_remote::{
     ProviderCatalogBackend, ProviderCatalogEntry, ProviderCatalogNodeInfo, ProviderCatalogSnapshot,
 };

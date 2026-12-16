@@ -22,7 +22,7 @@ typeshare \
   "$REPO_ROOT/crates/agent-knowledge" \
   "$REPO_ROOT/crates/agent-config" \
   "$REPO_ROOT/crates/agent-services" \
-  "$REPO_ROOT/crates/agent-runtime" \
+  "$REPO_ROOT/crates/agent-kernel" \
   "$REPO_ROOT/crates/agent-providers" \
   "$REPO_ROOT/crates/agent-acp" \
   "$REPO_ROOT/crates/agent-mesh" \

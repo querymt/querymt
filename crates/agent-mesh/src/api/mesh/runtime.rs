@@ -6,7 +6,7 @@ use tokio::sync::OnceCell;
 
 use super::runtime_config::{MeshRuntimeConfig, from_toml_config};
 use crate::MeshRuntimeHandle;
-use querymt_agent_runtime::config::MeshTomlConfig;
+use querymt_agent_kernel::config::MeshTomlConfig;
 
 use super::types::MeshSpec;
 

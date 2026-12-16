@@ -9,14 +9,14 @@
 
 use crate::acp::protocol::{Error, ExtRequest, ExtResponse};
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_runtime::AgentRuntime;
-use querymt_agent_runtime::agent::handle::utils::{ext_json_response, format_prefixed_error_chain};
-use querymt_agent_runtime::config::MemberBuildSpec;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::AgentRuntime;
+use querymt_agent_kernel::agent::handle::utils::{ext_json_response, format_prefixed_error_chain};
+use querymt_agent_kernel::config::MemberBuildSpec;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError,
     MemberBuilder, MemberInstaller, Method, NoForward, RawParams, RawReply,
 };
-use querymt_agent_runtime::profile_host::ProfileRuntimeHandle as ProfileRuntime;
+use querymt_agent_kernel::profile_host::ProfileRuntimeHandle as ProfileRuntime;
 use std::sync::Arc;
 
 /// A [`Method`] type and the function that serves it.
@@ -61,7 +61,7 @@ macro_rules! served {
 /// what lists it.
 pub(crate) struct DelegateModelsChanged;
 
-impl querymt_agent_runtime::extension::Notification for DelegateModelsChanged {
+impl querymt_agent_kernel::extension::Notification for DelegateModelsChanged {
     const NAME: &'static str =
         querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED;
     type Payload = serde_json::Value;

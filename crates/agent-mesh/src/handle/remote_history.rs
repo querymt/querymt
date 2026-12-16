@@ -8,11 +8,11 @@ use super::*;
 use crate::handle::remote_connect::RemoteConnectCoordinatorInternalExt as _;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_sessions::RemoteSessionsInternalExt as _;
-use querymt_agent_runtime::agent::handle::ext_session_history::{
+use querymt_agent_kernel::agent::handle::ext_session_history::{
     HistorySource, history_changed, internal,
 };
-use querymt_agent_runtime::session::history_window::{LoadWindow, read_window};
-use querymt_agent_runtime::session::store::RemoteSessionBookmark;
+use querymt_agent_kernel::session::history_window::{LoadWindow, read_window};
+use querymt_agent_kernel::session::store::RemoteSessionBookmark;
 
 pub(crate) trait RemoteHistoryInternalExt {
     /// The glance of `id`, which the node `owner_node_id` owns, when that node
@@ -34,7 +34,7 @@ pub(crate) trait RemoteHistoryInternalExt {
         window: &LoadWindow,
     ) -> Result<
         (
-            querymt_agent_runtime::session::history_window::WindowRead,
+            querymt_agent_kernel::session::history_window::WindowRead,
             Option<tokio::time::Instant>,
         ),
         Error,
@@ -118,7 +118,7 @@ impl RemoteHistoryInternalExt for AgentRuntime {
         window: &LoadWindow,
     ) -> Result<
         (
-            querymt_agent_runtime::session::history_window::WindowRead,
+            querymt_agent_kernel::session::history_window::WindowRead,
             Option<tokio::time::Instant>,
         ),
         Error,
@@ -146,7 +146,7 @@ impl RemoteHistoryInternalExt for AgentRuntime {
             };
             if end < 1 || needed_start > end || state.is_covered(needed_start, end) {
                 if state.history_denied() {
-                    return Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied.into());
+                    return Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied.into());
                 }
                 return Ok((read, Some(deadline)));
             }
@@ -154,9 +154,9 @@ impl RemoteHistoryInternalExt for AgentRuntime {
             let fetched = tokio::time::timeout_at(deadline, sync.ensure_covered(start, end)).await;
             match fetched {
                 Ok(Ok(())) => {}
-                Ok(Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied)) => {
+                Ok(Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied)) => {
                     state.note_history_denial();
-                    return Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied.into());
+                    return Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied.into());
                 }
                 Ok(Err(error)) => {
                     if source.epoch_of(session_id).await? != epoch {
@@ -200,7 +200,7 @@ impl RemoteHistoryInternalExt for AgentRuntime {
         // The authorization is the first call through a reused attachment;
         // a dead one is replaced once (within the same budget).
         let authorize = async move {
-            use querymt_agent_runtime::agent::handle::session_operation::{
+            use querymt_agent_kernel::agent::handle::session_operation::{
                 ReplayRule, SessionOperation, SessionOperationError,
             };
             self.with_remote_attachment(
@@ -252,14 +252,14 @@ impl RemoteHistoryInternalExt for AgentRuntime {
             if tip > 0 {
                 sync.ensure_covered(1, tip).await?;
             }
-            Ok::<(), querymt_agent_runtime::error::AgentError>(())
+            Ok::<(), querymt_agent_kernel::error::AgentError>(())
         };
         match tokio::time::timeout_at(deadline, work).await {
             Ok(Ok(())) if !state.history_denied() => Ok(()),
-            Ok(Ok(())) => Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied.into()),
-            Ok(Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied)) => {
+            Ok(Ok(())) => Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied.into()),
+            Ok(Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied)) => {
                 state.note_history_denial();
-                Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied.into())
+                Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied.into())
             }
             Ok(Err(error)) => Err(transfer_failed(session_id, error.to_string())),
             Err(_) => Err(transfer_failed(
@@ -308,7 +308,7 @@ async fn history_transfer_deadline_includes_authorization_time() {
 
 fn transfer_failed(session_id: &str, message: String) -> Error {
     Error::from(
-        querymt_agent_runtime::error::AgentError::RemoteTransferFailed {
+        querymt_agent_kernel::error::AgentError::RemoteTransferFailed {
             session_id: session_id.to_string(),
             message,
         },

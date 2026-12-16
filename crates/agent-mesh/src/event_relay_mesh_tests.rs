@@ -12,10 +12,10 @@ mod event_relay_mesh_tests {
     use crate::test_helpers::fixtures::{AgentConfigFixture, get_test_mesh};
     use kameo::actor::Spawn;
     use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope, EventOrigin};
-    use querymt_agent_runtime::agent::core::SessionRuntime;
-    use querymt_agent_runtime::agent::session_actor::SessionActor;
-    use querymt_agent_runtime::session::backend::StorageBackend;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::agent::core::SessionRuntime;
+    use querymt_agent_kernel::agent::session_actor::SessionActor;
+    use querymt_agent_kernel::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
     use querymt_agent_services::event_fanout::EventFanout;
     use querymt_agent_services::event_sink::EventSink;
     use std::collections::HashMap;
@@ -395,7 +395,7 @@ mod event_relay_mesh_tests {
         let runtime = SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
@@ -675,7 +675,7 @@ mod event_relay_mesh_tests {
         let runtime = SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
@@ -744,7 +744,7 @@ mod event_relay_mesh_tests {
             SessionRuntime::new(
                 None,
                 HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
+                querymt_agent_kernel::agent::core::McpToolState::empty(),
             ),
         )
         .with_mesh(Some(mesh.clone()));
@@ -770,7 +770,7 @@ mod event_relay_mesh_tests {
             .expect("remote session");
 
         let mut registry =
-            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(fixture.config);
+            querymt_agent_kernel::agent::session_registry::SessionRegistry::new(fixture.config);
         let state = crate::attachments::RemoteState::default();
         let first = crate::attachments::prepare_remote_attachment(
             state.prepare_context(&registry),
@@ -864,7 +864,7 @@ mod event_relay_mesh_tests {
                 SessionRuntime::new(
                     None,
                     HashMap::new(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_mesh(Some(mesh.clone())),
@@ -890,10 +890,10 @@ mod event_relay_mesh_tests {
             .expect("remote session");
 
         let mut registry =
-            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(fixture.config);
+            querymt_agent_kernel::agent::session_registry::SessionRegistry::new(fixture.config);
         let state = crate::attachments::RemoteState::default();
         let prepare =
-            |registry: &querymt_agent_runtime::agent::session_registry::SessionRegistry| {
+            |registry: &querymt_agent_kernel::agent::session_registry::SessionRegistry| {
                 crate::attachments::prepare_remote_attachment(
                     state.prepare_context(registry),
                     session_id.clone(),
@@ -972,7 +972,7 @@ mod event_relay_mesh_tests {
         let runtime = SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
@@ -1008,7 +1008,7 @@ mod event_relay_mesh_tests {
         // --- local side: attach via registry ---
         let state = crate::attachments::RemoteState::default();
         let mut registry =
-            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(f.config.clone());
+            querymt_agent_kernel::agent::session_registry::SessionRegistry::new(f.config.clone());
         let context = state.prepare_context(&registry);
         let prepared = crate::attachments::prepare_remote_attachment(
             context,

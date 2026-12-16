@@ -407,7 +407,7 @@ mod access {
 
     type Catalog = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
-    fn local_catalog(inventory: &dyn querymt_agent_runtime::extension::LocalModels) -> Catalog {
+    fn local_catalog(inventory: &dyn querymt_agent_kernel::extension::LocalModels) -> Catalog {
         let mut catalog = Catalog::new();
         for entry in inventory.local_snapshot_entries_blocking() {
             catalog
@@ -478,7 +478,7 @@ mod access {
         mesh: &querymt_remote::MeshHandle,
     ) {
         use crate::node_manager::{GetPeerSharing, PeerAccessInvalidated};
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         use querymt_remote::mesh_ingress::{InboundAccess, PeerRequest};
 
         let notifications = handle.ext_notifications.clone();
@@ -576,7 +576,7 @@ mod access {
             let timeout = std::time::Duration::from_secs(3);
             let _ = tokio::time::timeout(timeout, async {
                 if let Some(manager) = lookup_peer_node_manager(&mesh, peer.as_peer_id()).await {
-                    let _ = ask::<_, _, (), querymt_agent_runtime::error::AgentError>(
+                    let _ = ask::<_, _, (), querymt_agent_kernel::error::AgentError>(
                         &mesh, &manager, &reason, timeout, timeout,
                     )
                     .await;
@@ -607,7 +607,7 @@ mod access {
         use crate::node_manager::GetPeerSharing;
         use MeshPeerIncomingAccess::{Incompatible, Unavailable};
         use kameo::error::RemoteSendError;
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         use querymt_remote::request_timeout::{SharingAskError, ask};
 
         let timeout = AgentRuntime::remote_node_info_timeout();
@@ -673,7 +673,7 @@ mod access {
     ) -> bool {
         use crate::handle::remote_nodes::lookup_peer_node_manager;
         use crate::node_manager::GetPeerSharing;
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         use querymt_remote::request_timeout::ask;
 
         let timeout = std::time::Duration::from_secs(3);
@@ -928,7 +928,7 @@ mod access {
             messaging::{SwarmRequest, SwarmResponse},
         };
         use querymt_agent_providers::model_inventory::catalog_fixture::CatalogFixture;
-        use querymt_agent_runtime::send_agent::SendAgent as _;
+        use querymt_agent_kernel::send_agent::SendAgent as _;
         use querymt_remote::{
             LanDiscovery, LanMeshConfig, MeshRuntimeConfig,
             mesh_ingress::{InboundRouter, MeshIngress},

@@ -29,8 +29,8 @@ mod provider_host_tests {
     async fn test_session_provider_initial_params_exposed() {
         use querymt::LLMParams;
         use querymt::plugin::host::PluginRegistry;
-        use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-        use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+        use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+        use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
         use std::sync::Arc;
         use tempfile::TempDir;
 
@@ -86,8 +86,8 @@ mod provider_host_tests {
         use kameo::error::SendError;
         use querymt::LLMParams;
         use querymt::plugin::host::PluginRegistry;
-        use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-        use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+        use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+        use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
         use querymt_remote::ProviderHostActor;
         use std::sync::Arc;
         use tempfile::TempDir;

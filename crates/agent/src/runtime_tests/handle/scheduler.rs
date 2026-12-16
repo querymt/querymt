@@ -437,7 +437,7 @@ async fn schedule_control_is_provided_by_the_scheduler_extension() {
 /// refused, and the lease stays free for another runtime.
 #[tokio::test]
 async fn schedule_control_after_stop_refuses_without_starting_a_scheduler() {
-    use querymt_agent_runtime::extension::{Extension, WeakAgentRuntime};
+    use querymt_agent_kernel::extension::{Extension, WeakAgentRuntime};
 
     let f = HandleFixture::new().await;
     let control = f

@@ -3,13 +3,13 @@ id: pilot-execution
 title: Agent execution loop
 description: The execution stages, tool-call lifecycle, parallel waves, LLM retry and compaction trigger behind one prompt turn.
 tags: execution, stages, tool-calls, retry, compaction
-knowledge_paths: ["crates/agent-runtime/src/agent/execution/**"]
-knowledge_sources: ["crates/agent-runtime/src/agent/execution/stage.rs", "crates/agent-runtime/src/agent/execution/turn.rs", "crates/agent-runtime/src/agent/execution/transitions.rs", "crates/agent-runtime/src/agent/execution/tool_calls.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/agent/execution/error.rs", "crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/src/agent/execution/llm_retry.rs", "crates/agent-runtime/src/agent/execution/maintenance.rs", "crates/agent-runtime/src/session/provider.rs"]
+knowledge_paths: ["crates/agent-kernel/src/agent/execution/**"]
+knowledge_sources: ["crates/agent-kernel/src/agent/execution/stage.rs", "crates/agent-kernel/src/agent/execution/turn.rs", "crates/agent-kernel/src/agent/execution/transitions.rs", "crates/agent-kernel/src/agent/execution/tool_calls.rs", "crates/agent-kernel/src/agent/execution/wait.rs", "crates/agent-kernel/src/agent/execution/error.rs", "crates/agent-kernel/src/agent/execution/wave_plan.rs", "crates/agent-kernel/src/agent/execution/llm_retry.rs", "crates/agent-kernel/src/agent/execution/maintenance.rs", "crates/agent-kernel/src/session/provider.rs"]
 ---
 
 # Agent execution loop
 
-A prompt turn is driven by `run_turn` in `crates/agent-runtime/src/agent/execution/stage.rs`,
+A prompt turn is driven by `run_turn` in `crates/agent-kernel/src/agent/execution/stage.rs`,
 started by the session actor (`SessionActor::start_run`) in a task of its own so the actor
 stays responsive to cancel and mode changes while a turn runs.
 
@@ -77,8 +77,8 @@ above it is stopped before it is sent (`Stopping` with `StopType::ContextThresho
 The labels that events and hooks carry are enums deriving `strum::IntoStaticStr`:
 `SteeringBoundary`, `ContextTrigger`, `StopHookKind` and `ExecutionOrigin`.
 
-Source: `crates/agent-runtime/src/agent/execution/stage.rs`, `crates/agent-runtime/src/agent/execution/error.rs`,
-`crates/agent-runtime/src/agent/execution/transitions.rs`.
+Source: `crates/agent-kernel/src/agent/execution/stage.rs`, `crates/agent-kernel/src/agent/execution/error.rs`,
+`crates/agent-kernel/src/agent/execution/transitions.rs`.
 
 ## Run slot
 
@@ -97,11 +97,11 @@ the execution returns, so a panic that escaped would leave the slot, the lease a
 prompts waiting for a run that is gone. This relies on `panic = "unwind"`. The run reports through a `watch` channel carrying a `RunSignal`
 (phase and a revision), so a burst of changes reaches the actor as the latest phase.
 
-Source: `crates/agent-runtime/src/agent/session_actor.rs`, `crates/agent-runtime/src/agent/turn_control.rs`.
+Source: `crates/agent-kernel/src/agent/session_actor.rs`, `crates/agent-kernel/src/agent/turn_control.rs`.
 
 ## Run state: one owner per lifetime
 
-The state of a run is split by mutability in `crates/agent-runtime/src/agent/execution/turn.rs`:
+The state of a run is split by mutability in `crates/agent-kernel/src/agent/execution/turn.rs`:
 
 - `TurnEnv` is everything fixed for the run: session id, run id, the turn-pinned
   `SessionHandle`, the resolved model (`ResolvedModel`: the provider and its profile of
@@ -148,7 +148,7 @@ delegations) go to the session store, not to `Turn`. Anything a wave produces fo
 the wave. `Turn` must stay `Sync` for that; `DelegationRecovery` wraps its future in a
 `SyncWrapper` for this reason.
 
-Source: `crates/agent-runtime/src/agent/execution/turn.rs`, `crates/agent-runtime/src/agent/session_actor.rs`.
+Source: `crates/agent-kernel/src/agent/execution/turn.rs`, `crates/agent-kernel/src/agent/session_actor.rs`.
 
 ## History: one writer, one projection
 
@@ -195,12 +195,12 @@ publishes no prompt blocks. The run does not reload its history when it complete
 load would give it. `TurnStack::stopped` drops what the middleware queued while consulted
 when none of them recovers, so the loop and the test rigs share that rule.
 
-Source: `crates/agent-runtime/src/agent/execution/turn.rs`, `crates/agent-core/src/projection.rs`,
-`crates/agent-runtime/src/agent/execution/cache_hints.rs`.
+Source: `crates/agent-kernel/src/agent/execution/turn.rs`, `crates/agent-core/src/projection.rs`,
+`crates/agent-kernel/src/agent/execution/cache_hints.rs`.
 
 ## Tool-call lifecycle
 
-Each call is prepared, then executed (`crates/agent-runtime/src/agent/execution/tool_calls.rs`).
+Each call is prepared, then executed (`crates/agent-kernel/src/agent/execution/tool_calls.rs`).
 
 1. Preparation rejects invalid outer JSON before any hook or permission check; it never
    degrades to empty arguments.
@@ -226,7 +226,7 @@ through later enrichment.
 ## Parallel waves
 
 All calls of one model response are planned by `plan_waves`
-(`crates/agent-runtime/src/agent/execution/wave_plan.rs`), a pure function. Calls in one wave never conflict
+(`crates/agent-kernel/src/agent/execution/wave_plan.rs`), a pure function. Calls in one wave never conflict
 on file access and may run concurrently; waves run one after another. A call that is not
 `ParallelSafe` is a barrier and runs alone; no call moves across a barrier. Of two
 conflicting calls the earlier one in model order lands in the earlier wave.
@@ -235,7 +235,7 @@ conflicting calls the earlier one in model order lands in the earlier wave.
 
 Two retry paths, non-streaming request retry and stream recreation, share one
 attempt budget, one backoff calculation and one set of events. Both live in
-`crates/agent-runtime/src/agent/execution/llm_retry.rs`. Which errors are transient is decided by
+`crates/agent-kernel/src/agent/execution/llm_retry.rs`. Which errors are transient is decided by
 `LLMError::is_retryable()` in the `querymt` crate; read it there rather than from this
 note.
 
@@ -267,7 +267,7 @@ note.
 
 ## Compaction
 
-`crates/agent-runtime/src/agent/execution/maintenance.rs` holds both history maintenance
+`crates/agent-kernel/src/agent/execution/maintenance.rs` holds both history maintenance
 steps; the stages call them at different points (`stage.rs`). **Pruning**
 (`run_pruning`) runs when a run completes in `Ending`, when `pruning.enabled` and the run
 is not a restricted mesh turn; a failure is only logged. **AI compaction**

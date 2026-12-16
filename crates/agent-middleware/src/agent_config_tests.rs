@@ -5,9 +5,9 @@ mod tests {
     use std::sync::Arc;
 
     use querymt::LLMParams;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::test_utils::helpers::empty_plugin_registry;
 
     use crate::middleware_table;
 

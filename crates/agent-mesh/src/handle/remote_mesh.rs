@@ -842,7 +842,7 @@ async fn forget_left_mesh_peers(
 pub(super) async fn watch_attachments(
     mut rx: tokio::sync::broadcast::Receiver<crate::mesh::PeerEvent>,
     registry: Arc<
-        tokio::sync::Mutex<querymt_agent_runtime::agent::session_registry::SessionRegistry>,
+        tokio::sync::Mutex<querymt_agent_kernel::agent::session_registry::SessionRegistry>,
     >,
     state: Arc<crate::attachments::RemoteState>,
 ) {

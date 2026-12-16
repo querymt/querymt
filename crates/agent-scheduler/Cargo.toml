@@ -17,7 +17,7 @@ path = "src/lib.rs"
 test-support = []
 
 [dependencies]
-querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 agent-client-protocol.workspace = true
@@ -43,6 +43,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 tempfile = "3.0"
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support", "api", "plugin-loaders", "oauth"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support", "api", "plugin-loaders", "oauth"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }

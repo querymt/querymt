@@ -4,7 +4,7 @@
 //! `mcp_auth.rs` because the kernel does not use them (deviations.md DEV-131
 //! point 4, DEV-132); the kernel keeps the credential store.
 
-use querymt_agent_runtime::mcp_auth::MCP_PROVIDER_PREFIX;
+use querymt_agent_kernel::mcp_auth::MCP_PROVIDER_PREFIX;
 
 /// Server name of an `mcp:<server>` provider id.
 pub fn server_of_provider(provider: &str) -> Option<&str> {

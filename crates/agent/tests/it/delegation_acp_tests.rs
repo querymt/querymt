@@ -8,8 +8,8 @@ use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_delegation::RosterHandle as _;
 use querymt_agent_delegation::root_fixtures::{protocol_plans, spec};
 use querymt_agent_delegation::test_utils::{DelegateBehavior, TestHarness};
-use querymt_agent_runtime::agent::execution::CycleOutcome;
-use querymt_agent_runtime::session::domain::DelegationStatus;
+use querymt_agent_kernel::agent::execution::CycleOutcome;
+use querymt_agent_kernel::session::domain::DelegationStatus;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 async fn protocol_target_activity_reaches_the_parents_client() {
     use querymt_agent::acp::shared::{SessionOwnerMap, is_event_owned};
     use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-    use querymt_agent_runtime::session::domain::ForkOrigin;
+    use querymt_agent_kernel::session::domain::ForkOrigin;
 
     let (root, _dir) = root_with_member_and_plans(&[], Some(protocol_plans("writer"))).await;
 
@@ -67,7 +67,7 @@ async fn protocol_target_activity_reaches_the_parents_client() {
                 target_agent_id: "writer".into(),
                 origin: ForkOrigin::Delegation,
                 fork_point_type:
-                    querymt_agent_runtime::session::domain::ForkPointType::ProgressEntry,
+                    querymt_agent_kernel::session::domain::ForkPointType::ProgressEntry,
                 fork_point_ref: "1".into(),
                 instructions: None,
                 selected_model_id: None,
@@ -144,7 +144,7 @@ mod roster_changes {
     #[tokio::test]
     async fn activity_of_a_member_added_after_connect_reaches_the_client() {
         use querymt_agent::acp::shared::{SessionOwnerMap, is_event_owned};
-        use querymt_agent_runtime::session::domain::{ForkOrigin, ForkPointType};
+        use querymt_agent_kernel::session::domain::{ForkOrigin, ForkPointType};
 
         let (root, _dir, _seen) = plain_root().await;
         // The client subscribes first, the way every ACP transport does.
@@ -235,7 +235,7 @@ mod roster_changes {
 async fn client_cancels_a_running_child() {
     use querymt_agent::acp::protocol::MaybeUndefined;
     use querymt_agent::acp::protocol::{CancelNotification, StateUpdate};
-    use querymt_agent_runtime::send_agent::SendAgent as _;
+    use querymt_agent_kernel::send_agent::SendAgent as _;
 
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -288,7 +288,7 @@ async fn client_cancels_a_running_child() {
     assert!(matches!(running.capabilities, MaybeUndefined::Value(_)));
 
     // The client cancels the child session, not the parent.
-    let client_handle = querymt_agent_runtime::agent::AgentRuntime::from_config(config.clone());
+    let client_handle = querymt_agent_kernel::agent::AgentRuntime::from_config(config.clone());
     client_handle
         .cancel(CancelNotification::new(child_session_id.clone()))
         .await
@@ -401,7 +401,7 @@ async fn client_cancels_a_running_child() {
 mod acp_shared_tests {
     use querymt_agent::acp::shared::*;
     use querymt_agent_delegation::test_utils::DelegateTestFixture;
-    use querymt_agent_runtime::elicitation::ElicitationAction;
+    use querymt_agent_kernel::elicitation::ElicitationAction;
     use std::collections::HashMap;
     use std::sync::Arc;
     use tokio::sync::{Mutex, oneshot};
@@ -469,7 +469,7 @@ mod acp_shared_tests {
         let (tx, rx) = oneshot::channel();
         fixture.delegate.pending_elicitations().lock().await.insert(
             elicitation_id.clone(),
-            querymt_agent_runtime::elicitation::PendingElicitation::for_test(
+            querymt_agent_kernel::elicitation::PendingElicitation::for_test(
                 "delegate-session",
                 tx,
             ),

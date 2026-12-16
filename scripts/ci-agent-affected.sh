@@ -16,7 +16,7 @@
 #   F_SQLITE         crates/agent-sqlite
 #   F_SERVICES       crates/agent-services
 #   F_CONFIG         crates/agent-config
-#   F_RUNTIME        crates/agent-runtime
+#   F_KERNEL        crates/agent-kernel
 #   F_MESH           crates/agent-mesh
 #   F_SCHEDULER      crates/agent-scheduler
 #   F_HOOKS          crates/agent-hooks
@@ -28,19 +28,19 @@
 #   F_DOTAGENTS      crates/agent-dotagents
 #   F_PROVIDERS      crates/agent-providers
 #   F_AGENT          crates/agent (anything)
-#   F_AGENT_READ     crates/agent/{src,examples}, which runtime tests read by path
+#   F_AGENT_READ     crates/agent/{src,examples}, which kernel tests read by path
 #   F_CORPUS         the repository knowledge corpus (.qmt, crates/*/knowledge, specs)
-#   F_DOCS           docs and test data that services/runtime tests read by path
+#   F_DOCS           docs and test data that services/kernel tests read by path
 #
 # Dependency edges (Cargo.toml, dev-dependencies included):
 #   protocol  <- everything (core re-exports it)
 #   core      <- everything
-#   index     <- knowledge, services, config, runtime, mesh, scheduler, agent
-#   knowledge <- services, config, runtime, mesh, scheduler, agent
-#   sqlite    <- services (dev), config (via services), runtime (dev), mesh (dev), scheduler (dev), agent
-#   services  <- config, runtime, mesh, scheduler, agent
-#   config    <- runtime, agent
-#   runtime   <- mesh, scheduler, hooks, worktree, delegation, skills, dotagents, providers, middleware, acp, agent
+#   index     <- knowledge, services, config, kernel, mesh, scheduler, agent
+#   knowledge <- services, config, kernel, mesh, scheduler, agent
+#   sqlite    <- services (dev), config (via services), kernel (dev), mesh (dev), scheduler (dev), agent
+#   services  <- config, kernel, mesh, scheduler, agent
+#   config    <- kernel, agent
+#   kernel   <- mesh, scheduler, hooks, worktree, delegation, skills, dotagents, providers, middleware, acp, agent
 #   providers <- mesh (dev), agent
 #   mesh      <- agent
 #   scheduler <- agent
@@ -53,13 +53,13 @@
 #   dotagents <- agent
 #
 # Portable to bash 3.2 (macOS) so it can be tested locally.
-# Keep the feature lists in sync with .cargo/config.toml (t-agent, t-runtime).
+# Keep the feature lists in sync with .cargo/config.toml (t-agent, t-kernel).
 set -euo pipefail
 
 AGENT_FEATURES="dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
-RUNTIME_FEATURES="oauth,plugin-loaders,api"
+KERNEL_FEATURES="oauth,plugin-loaders,api"
 
-PKGS="protocol core index knowledge sqlite services config runtime acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent"
+PKGS="protocol core index knowledge sqlite services config kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent"
 
 # flag NAME -> true when the F_NAME input is "true"
 flag() {
@@ -77,7 +77,7 @@ mark() {
 
 event="${EVENT_NAME:-pull_request}"
 anything=false
-for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES CONFIG RUNTIME ACP MESH SCHEDULER HOOKS WORKTREE DELEGATION MIDDLEWARE SKILLS DOTAGENTS PROVIDERS AGENT AGENT_READ CORPUS DOCS; do
+for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES CONFIG KERNEL ACP MESH SCHEDULER HOOKS WORKTREE DELEGATION MIDDLEWARE SKILLS DOTAGENTS PROVIDERS AGENT AGENT_READ CORPUS DOCS; do
   if flag "$n"; then anything=true; fi
 done
 everything=false
@@ -88,12 +88,12 @@ if [[ $everything == true ]]; then
   # shellcheck disable=SC2086
   mark $PKGS
 fi
-if flag INDEX; then mark index knowledge services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag KNOWLEDGE; then mark knowledge services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SQLITE; then mark sqlite services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SERVICES; then mark services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag CONFIG; then mark config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag RUNTIME; then mark runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag INDEX; then mark index knowledge services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag KNOWLEDGE; then mark knowledge services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag SQLITE; then mark sqlite services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag SERVICES; then mark services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag CONFIG; then mark config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag KERNEL; then mark kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
 if flag PROVIDERS; then mark providers mesh agent; fi
 if flag MESH; then mark mesh agent; fi
 if flag SCHEDULER; then mark scheduler agent; fi
@@ -105,9 +105,9 @@ if flag MIDDLEWARE; then mark middleware delegation agent; fi
 if flag SKILLS; then mark skills dotagents agent; fi
 if flag DOTAGENTS; then mark dotagents agent; fi
 if flag AGENT; then mark agent; fi
-if flag AGENT_READ; then mark config runtime hooks agent; fi
+if flag AGENT_READ; then mark config kernel hooks agent; fi
 if flag CORPUS; then mark agent; fi
-if flag DOCS; then mark services config runtime delegation skills dotagents agent; fi
+if flag DOCS; then mark services config kernel delegation skills dotagents agent; fi
 
 pkg_name() {
   case $1 in
@@ -145,7 +145,7 @@ done
 # `pkg/feature` keeps --features valid for a multi-package selection.
 features=""
 if hit agent; then features="$(qualify querymt-agent "$AGENT_FEATURES")"; fi
-if hit runtime; then features+="${features:+,}$(qualify querymt-agent-runtime "$RUNTIME_FEATURES")"; fi
+if hit kernel; then features+="${features:+,}$(qualify querymt-agent-kernel "$KERNEL_FEATURES")"; fi
 if hit providers; then features+="${features:+,}$(qualify querymt-agent-providers "oauth,plugin-loaders")"; fi
 feature_flag=""
 if [[ -n $features ]]; then feature_flag="--features $features"; fi
@@ -154,7 +154,7 @@ if [[ -n $features ]]; then feature_flag="--features $features"; fi
 # it declares itself (run with the workspace-hack disabled, which would otherwise
 # unify them). Packages are grouped into a few jobs (one runner slot and one
 # `cargo hakari disable` per group instead of per package): `lower` for the
-# packages below the runtime, `upper` for runtime, scheduler and agent. `checks` is a JSON
+# packages below the kernel, `upper` for kernel, scheduler and agent. `checks` is a JSON
 # array of `cargo check` argument strings joined with "|".
 standalone='[]'
 add_group() { # group checks...
@@ -179,8 +179,8 @@ sa knowledge lower "-p querymt-agent-knowledge --no-default-features"
 sa sqlite lower "-p querymt-agent-sqlite --no-default-features" "-p querymt-agent-sqlite --features test-support"
 sa services lower "-p querymt-agent-services --no-default-features" "-p querymt-agent-services --features test-support"
 sa config lower "-p querymt-agent-config"
-sa runtime upper "-p querymt-agent-runtime --no-default-features" "-p querymt-agent-runtime --features test-support" \
-  "-p querymt-agent-runtime --features $RUNTIME_FEATURES"
+sa kernel upper "-p querymt-agent-kernel --no-default-features" "-p querymt-agent-kernel --features test-support" \
+  "-p querymt-agent-kernel --features $KERNEL_FEATURES"
 sa providers upper "-p querymt-agent-providers --no-default-features" "-p querymt-agent-providers --features oauth,plugin-loaders,test-support"
 sa mesh upper "-p querymt-agent-mesh" "-p querymt-agent-mesh --features test-support"
 sa scheduler upper "-p querymt-agent-scheduler"

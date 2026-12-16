@@ -56,7 +56,7 @@ pub struct ListRemoteSessionsResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteSessionLifecycleSnapshot {
     pub session: RemoteSessionSnapshot,
-    pub lifecycle: querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+    pub lifecycle: querymt_agent_kernel::session::lifecycle::SessionLifecycle,
 }
 
 /// Lifecycle-filtered page returned by the authoritative remote owner.
@@ -121,12 +121,12 @@ mod remote_impl {
     use futures_util::FutureExt;
     use kameo::Actor;
     use kameo::message::{Context, Message};
-    use querymt_agent_runtime::agent::agent_config::KernelContext;
-    use querymt_agent_runtime::agent::session_actor::{SessionActor, TurnAuthority};
-    use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-    use querymt_agent_runtime::error::AgentError;
-    use querymt_agent_runtime::extension::TurnPrincipal as _;
-    use querymt_agent_runtime::session::domain_schedule::{
+    use querymt_agent_kernel::agent::agent_config::KernelContext;
+    use querymt_agent_kernel::agent::session_actor::{SessionActor, TurnAuthority};
+    use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+    use querymt_agent_kernel::error::AgentError;
+    use querymt_agent_kernel::extension::TurnPrincipal as _;
+    use querymt_agent_kernel::session::domain_schedule::{
         Schedule, ScheduleExecutionLimits, ScheduleTrigger,
     };
     use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
@@ -198,12 +198,12 @@ mod remote_impl {
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct GetRemoteDelegateModels(
-        pub querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
+        pub querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
     );
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct SetRemoteDelegateModel(
-        pub querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
+        pub querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
     );
 
     /// Wire-safe handoff returned from remote create/fork lifecycle RPCs.
@@ -317,9 +317,9 @@ mod remote_impl {
         #[serde(default)]
         pub cwd: Option<String>,
         #[serde(default)]
-        pub scope: querymt_agent_runtime::session::projection::SessionScope,
+        pub scope: querymt_agent_kernel::session::projection::SessionScope,
         #[serde(default)]
-        pub lifecycle: querymt_agent_runtime::session::lifecycle::SessionLifecycleFilter,
+        pub lifecycle: querymt_agent_kernel::session::lifecycle::SessionLifecycleFilter,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -335,7 +335,7 @@ mod remote_impl {
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct SetRemoteSessionLifecycle {
         pub session_id: String,
-        pub patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
+        pub patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
     }
 
     /// Create a new schedule owned by this node.
@@ -385,7 +385,7 @@ mod remote_impl {
         #[must_use]
         pub fn schedule_origin(
             &self,
-        ) -> querymt_agent_runtime::session::domain_schedule::ScheduleOrigin {
+        ) -> querymt_agent_kernel::session::domain_schedule::ScheduleOrigin {
             self.0.schedule_origin()
         }
 
@@ -461,7 +461,7 @@ mod remote_impl {
         pub schedule_public_id: String,
     }
 
-    use querymt_agent_runtime::extension::{ScheduleAction, ScheduleControl};
+    use querymt_agent_kernel::extension::{ScheduleAction, ScheduleControl};
 
     trait RemoteScheduleAction: Send + 'static {
         const ACTION: ScheduleAction;
@@ -589,9 +589,9 @@ mod remote_impl {
         /// Configuration and provider access.
         pub config: Arc<KernelContext>,
         /// The runtime's `SessionHost` list: says which runtime owns a session.
-        pub(crate) session_hosts: Arc<[Arc<dyn querymt_agent_runtime::extension::SessionHost>]>,
+        pub(crate) session_hosts: Arc<[Arc<dyn querymt_agent_kernel::extension::SessionHost>]>,
         /// The runtime's `ProfileHost` port (what its profiles answer), if it has one.
-        pub(crate) profile_host: Option<Arc<dyn querymt_agent_runtime::extension::ProfileHost>>,
+        pub(crate) profile_host: Option<Arc<dyn querymt_agent_kernel::extension::ProfileHost>>,
         /// The runtime this node manager answers for, which serves the
         /// delegate-model requests of peers through its method table.
         pub(crate) runtime: OwnerRuntime,
@@ -600,7 +600,7 @@ mod remote_impl {
         /// Session materializer for heavy async work (DB, MCP, actor spawn).
         /// Separates expensive operations from registry lock to keep control plane fast.
         pub session_materializer:
-            Arc<querymt_agent_runtime::agent::session_materializer::SessionMaterializer>,
+            Arc<querymt_agent_kernel::agent::session_materializer::SessionMaterializer>,
         /// Tracks created_at timestamps and cwds per session_id.
         pub session_meta: SessionMetaMap,
         /// Mesh handle for DHT registration of newly created sessions.
@@ -644,7 +644,7 @@ mod remote_impl {
             config: Arc<KernelContext>,
             registry: Arc<Mutex<SessionRegistry>>,
             session_materializer: Arc<
-                querymt_agent_runtime::agent::session_materializer::SessionMaterializer,
+                querymt_agent_kernel::agent::session_materializer::SessionMaterializer,
             >,
             mesh: Option<MeshHandle>,
             schedules: Option<Arc<dyn ScheduleControl>>,
@@ -673,7 +673,7 @@ mod remote_impl {
         #[must_use]
         pub fn with_session_hosts(
             mut self,
-            hosts: impl Into<Arc<[Arc<dyn querymt_agent_runtime::extension::SessionHost>]>>,
+            hosts: impl Into<Arc<[Arc<dyn querymt_agent_kernel::extension::SessionHost>]>>,
         ) -> Self {
             self.shared_state.session_hosts = hosts.into();
             self
@@ -693,7 +693,7 @@ mod remote_impl {
         #[must_use]
         pub fn with_profile_host(
             mut self,
-            host: Option<Arc<dyn querymt_agent_runtime::extension::ProfileHost>>,
+            host: Option<Arc<dyn querymt_agent_kernel::extension::ProfileHost>>,
         ) -> Self {
             self.shared_state.profile_host = host;
             self
@@ -886,13 +886,13 @@ mod remote_impl {
     #[derive(Clone, Default)]
     pub struct OwnerRuntime(
         pub(crate)  Arc<
-            std::sync::Mutex<Option<std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>>>,
+            std::sync::Mutex<Option<std::sync::Weak<querymt_agent_kernel::agent::AgentRuntime>>>,
         >,
     );
 
     impl OwnerRuntime {
         /// Sets the runtime.
-        pub fn set(&self, runtime: std::sync::Weak<querymt_agent_runtime::agent::AgentRuntime>) {
+        pub fn set(&self, runtime: std::sync::Weak<querymt_agent_kernel::agent::AgentRuntime>) {
             *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime);
         }
 
@@ -901,7 +901,7 @@ mod remote_impl {
             *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
 
-        fn get(&self) -> Option<Arc<querymt_agent_runtime::agent::AgentRuntime>> {
+        fn get(&self) -> Option<Arc<querymt_agent_kernel::agent::AgentRuntime>> {
             self.0
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -928,7 +928,7 @@ mod remote_impl {
                 agent_client_protocol::Error::internal_error().data(error.to_string())
             })?;
             let mut extras = querymt_agent_core::type_map::TypeMap::new();
-            extras.insert(querymt_agent_runtime::extension::NoForward);
+            extras.insert(querymt_agent_kernel::extension::NoForward);
             let value = runtime
                 .call_extension_method(method, &params, &extras)
                 .await?;
@@ -944,7 +944,7 @@ mod remote_impl {
         /// manager asks about profiles: no profile host is named here.
         pub(crate) fn profile_host(
             &self,
-        ) -> Option<Arc<dyn querymt_agent_runtime::extension::ProfileHost>> {
+        ) -> Option<Arc<dyn querymt_agent_kernel::extension::ProfileHost>> {
             self.profile_host
                 .as_ref()
                 .filter(|host| host.configured())
@@ -980,7 +980,7 @@ mod remote_impl {
         ) -> Result<
             Option<(
                 Arc<Mutex<SessionRegistry>>,
-                Arc<querymt_agent_runtime::agent::session_materializer::SessionMaterializer>,
+                Arc<querymt_agent_kernel::agent::session_materializer::SessionMaterializer>,
             )>,
             AgentError,
         > {
@@ -1025,7 +1025,7 @@ mod remote_impl {
         async fn live_session(
             &self,
             session_id: &str,
-        ) -> Option<std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>> {
+        ) -> Option<std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>> {
             for host in self.session_hosts.iter() {
                 if let Some(hosted) = host.resolve_loaded(session_id).await {
                     return hosted
@@ -1055,7 +1055,7 @@ mod remote_impl {
             request: CreateRemoteSchedule,
             origin: Arc<PeerTurn>,
         ) -> Result<CreateRemoteScheduleResponse, AgentError> {
-            use querymt_agent_runtime::session::domain::{Task, TaskKind, TaskStatus};
+            use querymt_agent_kernel::session::domain::{Task, TaskKind, TaskStatus};
             let CreateRemoteSchedule {
                 session_id: session_public_id,
                 prompt,
@@ -1236,7 +1236,7 @@ mod remote_impl {
             // After acquiring the per-session lock, check whether another
             // caller already materialized this session.
             if let Some(existing) =
-                querymt_agent_runtime::agent::session_registry::live_session(&registry, &session_id)
+                querymt_agent_kernel::agent::session_registry::live_session(&registry, &session_id)
                     .await
                     .and_then(|session| session.local().map(|local| local.actor().clone()))
             {
@@ -1266,11 +1266,11 @@ mod remote_impl {
                 .await
                 .map_err(|e| AgentError::Internal(e.to_string()))?
             {
-                querymt_agent_runtime::agent::session_materializer::PreparedSessionResult::Prepared(prepared) => {
+                querymt_agent_kernel::agent::session_materializer::PreparedSessionResult::Prepared(prepared) => {
                     let actor_ref = prepared.actor_ref.clone();
                     (Some(prepared), actor_ref)
                 }
-                querymt_agent_runtime::agent::session_materializer::PreparedSessionResult::AlreadyRegistered(
+                querymt_agent_kernel::agent::session_materializer::PreparedSessionResult::AlreadyRegistered(
                     session_ref,
                 ) => (
                     None,
@@ -1294,7 +1294,7 @@ mod remote_impl {
 
             if let Some(prepared) = prepared.as_ref() {
                 // ── Phase 2: Register (lock held for microseconds) ──────────────
-                querymt_agent_runtime::agent::session_registry::register_prepared_session(
+                querymt_agent_kernel::agent::session_registry::register_prepared_session(
                     &registry, prepared,
                 )
                 .await;
@@ -1429,7 +1429,7 @@ mod remote_impl {
             &self,
             cwd: Option<String>,
             profile_id: Option<String>,
-            fork_origin: Option<querymt_agent_runtime::session::domain::ForkOrigin>,
+            fork_origin: Option<querymt_agent_kernel::session::domain::ForkOrigin>,
             peer: Option<&PeerTurn>,
         ) -> Result<CreateRemoteSessionResponse, AgentError> {
             let restricted = match peer {
@@ -1604,7 +1604,7 @@ mod remote_impl {
                     .create_session(
                         msg.cwd,
                         None,
-                        Some(querymt_agent_runtime::session::domain::ForkOrigin::Delegation),
+                        Some(querymt_agent_kernel::session::domain::ForkOrigin::Delegation),
                         None,
                     )
                     .await
@@ -1736,7 +1736,7 @@ mod remote_impl {
                             .await
                             .map_err(|e| AgentError::Internal(e.to_string()))?;
                         let target_message_id =
-                            querymt_agent_runtime::agent::session_materializer::resolve_fork_target(
+                            querymt_agent_kernel::agent::session_materializer::resolve_fork_target(
                                 msg.cursor_id.as_deref(),
                                 meta.as_ref(),
                                 &history,
@@ -1956,7 +1956,7 @@ mod remote_impl {
     impl Message<GetRemoteDelegateModels> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
             Result<
-                querymt_agent_runtime::control::delegate_models::DelegateAssignmentsInfo,
+                querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo,
                 agent_client_protocol::Error,
             >,
         >;
@@ -1985,7 +1985,7 @@ mod remote_impl {
     impl Message<SetRemoteDelegateModel> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
             Result<
-                querymt_agent_runtime::control::delegate_models::SetDelegateModelResponse,
+                querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse,
                 agent_client_protocol::Error,
             >,
         >;
@@ -2144,13 +2144,13 @@ mod remote_impl {
                                 .await
                             {
                                 Ok(status) => match status.phase {
-                                    querymt_agent_runtime::agent::messages::SessionRuntimePhase::Idle => {
+                                    querymt_agent_kernel::agent::messages::SessionRuntimePhase::Idle => {
                                         "idle".to_string()
                                     }
-                                    querymt_agent_runtime::agent::messages::SessionRuntimePhase::Waiting => {
+                                    querymt_agent_kernel::agent::messages::SessionRuntimePhase::Waiting => {
                                         "waiting".to_string()
                                     }
-                                    querymt_agent_runtime::agent::messages::SessionRuntimePhase::CancelRequested => {
+                                    querymt_agent_kernel::agent::messages::SessionRuntimePhase::CancelRequested => {
                                         "cancel_requested".to_string()
                                     }
                                     _ => "running".to_string(),
@@ -2240,7 +2240,7 @@ mod remote_impl {
 
     impl Message<GetRemoteSessionLifecycle> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
-            Result<querymt_agent_runtime::session::lifecycle::SessionLifecycle, AgentError>,
+            Result<querymt_agent_kernel::session::lifecycle::SessionLifecycle, AgentError>,
         >;
 
         async fn handle(
@@ -2250,7 +2250,7 @@ mod remote_impl {
         ) -> Self::Reply {
             let store = self.shared_state.config.provider.history_store();
             ctx.spawn(async move {
-                querymt_agent_runtime::agent::handle::session_lifecycle::read_stored_session_lifecycle(
+                querymt_agent_kernel::agent::handle::session_lifecycle::read_stored_session_lifecycle(
                     store.as_ref(),
                     &msg.session_id,
                 )
@@ -2262,7 +2262,7 @@ mod remote_impl {
 
     impl Message<SetRemoteSessionLifecycle> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
-            Result<querymt_agent_runtime::session::lifecycle::SessionLifecycle, AgentError>,
+            Result<querymt_agent_kernel::session::lifecycle::SessionLifecycle, AgentError>,
         >;
 
         async fn handle(
@@ -2277,7 +2277,7 @@ mod remote_impl {
 
     impl Message<PeerNodeRequest<SetRemoteSessionLifecycle>> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
-            Result<querymt_agent_runtime::session::lifecycle::SessionLifecycle, AgentError>,
+            Result<querymt_agent_kernel::session::lifecycle::SessionLifecycle, AgentError>,
         >;
 
         async fn handle(
@@ -2299,12 +2299,12 @@ mod remote_impl {
             &self,
             msg: SetRemoteSessionLifecycle,
             peer: Option<&PeerTurn>,
-        ) -> Result<querymt_agent_runtime::session::lifecycle::SessionLifecycle, AgentError>
+        ) -> Result<querymt_agent_kernel::session::lifecycle::SessionLifecycle, AgentError>
         {
             if let Some(peer) = peer {
                 peer.check_session_mutation().await?;
             }
-            querymt_agent_runtime::agent::handle::session_lifecycle::patch_stored_session_lifecycle(
+            querymt_agent_kernel::agent::handle::session_lifecycle::patch_stored_session_lifecycle(
                 self.config.provider.history_store().as_ref(),
                 &msg.session_id,
                 &msg.patch,
@@ -2327,8 +2327,8 @@ mod remote_impl {
             let shared_state = self.shared_state.clone();
             let hostname = self.node_name.clone().unwrap_or_else(get_hostname);
             ctx.spawn(async move {
-                use querymt_agent_runtime::session::lifecycle::{ArchiveFilter, ResolutionFilter};
-                use querymt_agent_runtime::session::projection::SessionScope;
+                use querymt_agent_kernel::session::lifecycle::{ArchiveFilter, ResolutionFilter};
+                use querymt_agent_kernel::session::projection::SessionScope;
 
                 let store = shared_state.config.provider.history_store();
                 if !store.supports_session_lifecycle() {
@@ -2380,10 +2380,10 @@ mod remote_impl {
                         SessionScope::All => true,
                         SessionScope::Root => {
                             !has_parent
-                                && session.fork_origin != Some(querymt_agent_runtime::session::domain::ForkOrigin::Delegation)
+                                && session.fork_origin != Some(querymt_agent_kernel::session::domain::ForkOrigin::Delegation)
                         }
-                        SessionScope::Forks => session.fork_origin == Some(querymt_agent_runtime::session::domain::ForkOrigin::User),
-                        SessionScope::Delegates => session.fork_origin == Some(querymt_agent_runtime::session::domain::ForkOrigin::Delegation),
+                        SessionScope::Forks => session.fork_origin == Some(querymt_agent_kernel::session::domain::ForkOrigin::User),
+                        SessionScope::Delegates => session.fork_origin == Some(querymt_agent_kernel::session::domain::ForkOrigin::Delegation),
                         SessionScope::Children => has_parent,
                     };
                     if resolution_matches && archive_matches && cwd_matches && scope_matches {
@@ -2430,9 +2430,9 @@ mod remote_impl {
                                 .await
                             {
                                 Ok(status) => match status.phase {
-                                    querymt_agent_runtime::agent::messages::SessionRuntimePhase::Idle => "idle",
-                                    querymt_agent_runtime::agent::messages::SessionRuntimePhase::Waiting => "waiting",
-                                    querymt_agent_runtime::agent::messages::SessionRuntimePhase::CancelRequested => {
+                                    querymt_agent_kernel::agent::messages::SessionRuntimePhase::Idle => "idle",
+                                    querymt_agent_kernel::agent::messages::SessionRuntimePhase::Waiting => "waiting",
+                                    querymt_agent_kernel::agent::messages::SessionRuntimePhase::CancelRequested => {
                                         "cancel_requested"
                                     }
                                     _ => "running",
@@ -2563,8 +2563,8 @@ mod remote_impl {
     #[tokio::test]
     async fn peer_stop_keeps_a_session_running_an_owner_turn() {
         use kameo::actor::Spawn;
-        use querymt_agent_runtime::agent::session_actor::RunSlot;
-        use querymt_agent_runtime::agent::turn_control::ActiveRun;
+        use querymt_agent_kernel::agent::session_actor::RunSlot;
+        use querymt_agent_kernel::agent::turn_control::ActiveRun;
         use querymt_remote::{
             MeshAccessStore, MeshStateStore,
             peer_access::{GrantStore, PeerGrant, PeerGrantKey},
@@ -2582,7 +2582,7 @@ mod remote_impl {
         let manager = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.clone(),
             registry.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                 config.clone(),
             )),
             None,
@@ -2591,10 +2591,10 @@ mod remote_impl {
         let mut session = SessionActor::new(
             config.clone(),
             session_id.clone(),
-            querymt_agent_runtime::agent::core::SessionRuntime::new(
+            querymt_agent_kernel::agent::core::SessionRuntime::new(
                 None,
                 HashMap::new(),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
+                querymt_agent_kernel::agent::core::McpToolState::empty(),
             ),
         );
         session.run = RunSlot::Running(
@@ -2609,7 +2609,7 @@ mod remote_impl {
         registry.lock().await.insert(
             session_id.clone(),
             std::sync::Arc::new(
-                querymt_agent_runtime::agent::local_session::LocalSession::new(
+                querymt_agent_kernel::agent::local_session::LocalSession::new(
                     session_id.clone(),
                     session.clone(),
                     config.clone(),
@@ -2787,22 +2787,22 @@ mod remote_impl {
                 // the handler that stops it.
                 Some(peer) => session
                     .shutdown(
-                        querymt_agent_runtime::agent::session_actor::TurnAuthority::External(
+                        querymt_agent_kernel::agent::session_actor::TurnAuthority::External(
                             peer.clone(),
                         ),
-                        querymt_agent_runtime::agent::local_session::CallTimeouts::uniform(
+                        querymt_agent_kernel::agent::local_session::CallTimeouts::uniform(
                             SHUTDOWN_TIMEOUT,
                         ),
                     )
                     .await
                     .map_err(|error| match error {
-                        querymt_agent_runtime::agent::local_session::LocalCallError::Handler(
+                        querymt_agent_kernel::agent::local_session::LocalCallError::Handler(
                             error,
                         ) => Err(error),
                         other => Ok(other.to_string()),
                     }),
                 None => actor
-                    .tell(querymt_agent_runtime::agent::messages::Shutdown)
+                    .tell(querymt_agent_kernel::agent::messages::Shutdown)
                     .mailbox_timeout(SHUTDOWN_TIMEOUT)
                     .send()
                     .await
@@ -2965,8 +2965,8 @@ mod remote_impl {
             let config = &self.shared_state.config;
             let mut capabilities = vec!["filesystem".to_owned()];
             if config.tool_config.policy
-                != querymt_agent_runtime::agent::core::ToolPolicy::ProviderOnly
-                && config.is_tool_allowed(querymt_agent_runtime::config::ToolRef::builtin("shell"))
+                != querymt_agent_kernel::agent::core::ToolPolicy::ProviderOnly
+                && config.is_tool_allowed(querymt_agent_kernel::config::ToolRef::builtin("shell"))
             {
                 capabilities.insert(0, "shell".to_owned());
             }

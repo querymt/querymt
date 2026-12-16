@@ -14,7 +14,7 @@ use crate::slash_commands::SlashCommandRegistry;
 use querymt_agent_core::protocol::AvailableCommand;
 use querymt_agent_core::slash::builtin::Builtin;
 use querymt_agent_index::{FileChangeKind, FileChangeSet};
-use querymt_agent_runtime::extension::{SessionEmitter, SessionToolsCx};
+use querymt_agent_kernel::extension::{SessionEmitter, SessionToolsCx};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use tokio::sync::broadcast::error::RecvError;
@@ -52,11 +52,11 @@ pub(crate) struct SlashCore {
     /// Replaceable and shared, so a reload of the global command folder
     /// reaches every session.
     pub(crate) registry: Arc<arc_swap::ArcSwap<SlashCommandRegistry>>,
-    pub(crate) config: Option<querymt_agent_runtime::config::SlashCommandsConfig>,
+    pub(crate) config: Option<querymt_agent_kernel::config::SlashCommandsConfig>,
 }
 
 impl SlashCore {
-    fn enabled_config(&self) -> Option<&querymt_agent_runtime::config::SlashCommandsConfig> {
+    fn enabled_config(&self) -> Option<&querymt_agent_kernel::config::SlashCommandsConfig> {
         self.config.as_ref().filter(|config| config.enabled)
     }
 }
@@ -241,7 +241,7 @@ async fn watch_session(
 /// The folder must exist: it is not created, and one created later is read
 /// at the next start.
 pub(crate) async fn watch_global_commands<F>(
-    handle: Weak<querymt_agent_runtime::agent::handle::AgentRuntime>,
+    handle: Weak<querymt_agent_kernel::agent::handle::AgentRuntime>,
     registry: Arc<arc_swap::ArcSwap<SlashCommandRegistry>>,
     dir: PathBuf,
     rebuild: F,

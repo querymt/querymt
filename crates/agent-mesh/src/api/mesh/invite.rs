@@ -299,14 +299,14 @@ mod tests {
         let mesh = get_test_mesh().await.clone();
         let config = AgentConfigFixture::new().await;
         let registry = Arc::new(tokio::sync::Mutex::new(
-            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(
+            querymt_agent_kernel::agent::session_registry::SessionRegistry::new(
                 config.config.clone(),
             ),
         ));
         let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.config.clone(),
             registry.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                 config.config.clone(),
             )),
             Some(mesh.clone()),
@@ -382,14 +382,14 @@ mod tests {
         let mesh = get_test_mesh().await.clone();
         let config = AgentConfigFixture::new().await;
         let registry = Arc::new(tokio::sync::Mutex::new(
-            querymt_agent_runtime::agent::session_registry::SessionRegistry::new(
+            querymt_agent_kernel::agent::session_registry::SessionRegistry::new(
                 config.config.clone(),
             ),
         ));
         let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.config.clone(),
             registry.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                 config.config.clone(),
             )),
             Some(mesh.clone()),

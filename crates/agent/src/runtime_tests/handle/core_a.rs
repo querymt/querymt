@@ -13,7 +13,7 @@ async fn delivery_barrier(
     session_id: &str,
     runtime: crate::agent::messages::SessionRuntimeStatus,
 ) -> Result<crate::agent::messages::SessionDeliveryObservation, crate::acp::protocol::Error> {
-    querymt_agent_runtime::agent::handle::ext_methods::session_delivery_barrier(
+    querymt_agent_kernel::agent::handle::ext_methods::session_delivery_barrier(
         handle, session_id, runtime,
     )
     .await
@@ -1319,7 +1319,7 @@ async fn register_profile_bound_delegate_session(
     session_id: &str,
 ) -> (
     Arc<AgentRuntime>,
-    std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+    std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
 ) {
     let delegate_handle = runtime.delegate("coder").expect("coder delegate");
     let local_handle = &*delegate_handle;
@@ -1332,7 +1332,7 @@ async fn register_profile_bound_delegate_session(
             crate::agent::core::McpToolState::empty(),
         ),
     );
-    let actor_ref = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+    let actor_ref = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
         SessionActor::spawn(actor),
         &local_handle.config,
     );

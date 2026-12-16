@@ -16,7 +16,7 @@ Fails when
     querymt-agent-scheduler), or a feature package names such an item of
     another feature package that the allowance file does not list as an edge
     (--verbose prints every reference with file and line);
-  * a non-test `.rs` file of crates/agent-runtime/src is on neither the
+  * a non-test `.rs` file of crates/agent-kernel/src is on neither the
     kernel list nor DESTINATIONS (the package and task that move it) nor the
     named list TEST_SUPPORT_STAYS ("test support that stays in the kernel",
     deviations.md DEV-195), or a DESTINATIONS entry matches no such file
@@ -34,7 +34,7 @@ Fails when
 
 While everything is one crate (phases 2 to 8 of the change) Cargo cannot see
 the boundary, so the kernel is the file list KERNEL_INCLUDE minus
-KERNEL_EXCLUDE (design D1) inside crates/agent-runtime/src. The word count is
+KERNEL_EXCLUDE (design D1) inside crates/agent-kernel/src. The word count is
 a progress meter and not the boundary: it cannot tell a seam from a renamed
 dependency.
 
@@ -45,7 +45,7 @@ Usage:
   scripts/check-agent-kernel.py --verbose    also print every counted word
   scripts/check-agent-kernel.py --measure-file REL[:START-END]
                                              production lines and words of one file
-                                             of crates/agent-runtime/src (or of a
+                                             of crates/agent-kernel/src (or of a
                                              line range of its production part), as
                                              the line budget and word count read them
   scripts/check-agent-kernel.py --root DIR   check a checkout other than this one
@@ -60,8 +60,8 @@ import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
-KERNEL_SRC = "crates/agent-runtime/src"
-KERNEL_PACKAGE = "querymt-agent-runtime"  # becomes querymt-agent-kernel in task 9.x
+KERNEL_SRC = "crates/agent-kernel/src"
+KERNEL_PACKAGE = "querymt-agent-kernel"
 
 # The kernel file list of design D1, relative to KERNEL_SRC. A pattern that
 # ends in "/" is a directory (every .rs file below it), anything else is a file.
@@ -202,7 +202,7 @@ MOVED_FILES = {
     ],
     "querymt-agent-delegation": [
         r"\bcrate::delegation\b",
-        r"\bquerymt_agent_runtime::delegation\b",
+        r"\bquerymt_agent_kernel::delegation\b",
         r"\bagent::delegation_loop_(?:fixtures|tests)\b",
         r"\bbuiltin_tools::delegate\b",
         r"\bhandle::(?:ext_roster|roster_changes)\b",
@@ -212,9 +212,9 @@ MOVED_FILES = {
     ],
     "querymt-agent-skills": [
         r"\bcrate::skills\b",
-        r"\bquerymt_agent_runtime::skills\b",
+        r"\bquerymt_agent_kernel::skills\b",
         r"\bcrate::slash_commands\b",
-        r"\bquerymt_agent_runtime::slash_commands\b",
+        r"\bquerymt_agent_kernel::slash_commands\b",
         r"\bagent::slash_reload\b",
         r"src/skills/",
         r"src/slash_commands/",
@@ -222,13 +222,13 @@ MOVED_FILES = {
     ],
     "querymt-agent-dotagents": [
         r"\bcrate::dotagents\b",
-        r"\bquerymt_agent_runtime::dotagents\b",
+        r"\bquerymt_agent_kernel::dotagents\b",
         r"src/dotagents/",
     ],
     "querymt-agent-providers": [
         r"\bcrate::auth\b",
-        r"\bquerymt_agent_runtime::auth\b",
-        r"\b(?:crate|querymt_agent_runtime)::(?:model_inventory|model_registry)\b",
+        r"\bquerymt_agent_kernel::auth\b",
+        r"\b(?:crate|querymt_agent_kernel)::(?:model_inventory|model_registry)\b",
         r"\bhandle::ext_(?:providers|auth|models|recipes)\b",
         r"\bsession::recipes\b",
         r"\bagent::recipe_downloads\b",

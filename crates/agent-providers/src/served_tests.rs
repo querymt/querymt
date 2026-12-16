@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use querymt_agent_runtime::acp::protocol::{Error, ExtRequest};
-use querymt_agent_runtime::send_agent::SendAgent;
-use querymt_agent_runtime::test_utils::{TestAgent, call};
+use querymt_agent_kernel::acp::protocol::{Error, ExtRequest};
+use querymt_agent_kernel::send_agent::SendAgent;
+use querymt_agent_kernel::test_utils::{TestAgent, call};
 use serde_json::value::RawValue;
 
 /// The methods `ext_method_handler` matched and `get_capabilities` does
@@ -81,7 +81,7 @@ async fn moved_methods_keep_their_invalid_params_answer() {
     }
 
     let error = send("querymt/modelInfo", "5").await.expect_err("modelInfo");
-    let expected = Error::from(querymt_agent_runtime::error::AgentError::Serialization(
+    let expected = Error::from(querymt_agent_kernel::error::AgentError::Serialization(
         "invalid type: integer `5`, expected struct ModelInfoRequest at line 1 column 1".into(),
     ));
     assert_eq!(error.code, expected.code);
@@ -101,7 +101,7 @@ async fn moved_methods_keep_their_invalid_params_answer() {
 async fn capabilities_list_the_recipe_methods() {
     let agent = TestAgent::new().await.with_extensions(crate::extensions());
     let capabilities =
-        querymt_agent_runtime::control::capabilities::get_capabilities(&agent.handle);
+        querymt_agent_kernel::control::capabilities::get_capabilities(&agent.handle);
     for method in [
         "preview",
         "add",

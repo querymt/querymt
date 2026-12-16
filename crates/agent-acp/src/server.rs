@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 pub struct AcpServer {
-    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
     pending_elicitations: PendingElicitationMap,
     event_source: Arc<EventFanout>,
     session_owners: SessionOwnerMap,
@@ -18,7 +18,7 @@ pub struct AcpServer {
 
 #[derive(Clone)]
 struct ServerState {
-    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
     pending_elicitations: PendingElicitationMap,
     event_source: Arc<EventFanout>,
     session_owners: SessionOwnerMap,
@@ -48,7 +48,7 @@ fn spawn_event_forwarders(state: &ServerState, conn_id: String, tx: mpsc::Sender
 }
 
 impl AcpServer {
-    pub fn new(agent: Arc<querymt_agent_runtime::agent::AgentRuntime>) -> Self {
+    pub fn new(agent: Arc<querymt_agent_kernel::agent::AgentRuntime>) -> Self {
         let event_source = agent.config.event_sink.fanout().clone();
         let pending_elicitations = agent.pending_elicitations();
         let session_owners = SessionOwnerMap::default();

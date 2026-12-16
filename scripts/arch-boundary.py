@@ -12,7 +12,7 @@ this tool: a runtime file belongs to the package that D1 gives it (PACKAGE_RULES
 
 Produce one index per crate (about 4 minutes each, they can run in parallel):
 
-    rust-analyzer scip crates/agent-runtime   --output target/scip/runtime.scip
+    rust-analyzer scip crates/agent-kernel   --output target/scip/kernel.scip
     rust-analyzer scip crates/agent-mesh      --output target/scip/mesh.scip
     rust-analyzer scip crates/agent-scheduler --output target/scip/scheduler.scip
     rust-analyzer scip crates/agent-testkit   --output target/scip/testkit.scip   # when it exists
@@ -24,7 +24,7 @@ generated from sourcegraph/scip's scip.proto with `protoc --python_out=scripts`)
     uv run --with protobuf scripts/arch-boundary.py --dir target/scip --verbose
     uv run --with protobuf scripts/arch-boundary.py --dir target/scip --expect-zero 'mesh->*' --expect-zero 'scheduler->*'
 
-`--dir` loads `runtime`, `mesh`, `scheduler`, `testkit`, `agent` (the
+`--dir` loads `kernel`, `mesh`, `scheduler`, `testkit`, `agent` (the
 composition root) `.scip` files that exist; `--index crates/x=file` adds one by
 hand. A definition in a crate that has no index is attributed by crate name
 only when the referencing crate is indexed too, so index every package that
@@ -69,9 +69,9 @@ CRATE_PACKAGE = {
     "crates/agent-middleware": "middleware",
     "crates/agent-acp": "acp",
 }
-RUNTIME_CRATE = "crates/agent-runtime"
+KERNEL_CRATE = "crates/agent-kernel"
 DEFAULT_INDEXES = {
-    "runtime": RUNTIME_CRATE,
+    "kernel": KERNEL_CRATE,
     "config": "crates/agent-config",
     "mesh": "crates/agent-mesh",
     "scheduler": "crates/agent-scheduler",
@@ -87,7 +87,7 @@ DEFAULT_INDEXES = {
     "agent": "crates/agent",
 }
 
-# D1 file-to-package map of the files that are still in crates/agent-runtime/src
+# D1 file-to-package map of the files that are still in crates/agent-kernel/src
 # (paths relative to it; "x/" is a directory, a glob has `*`). The first match
 # wins; what matches nothing is the kernel (see --show-map).
 PACKAGE_RULES = [
@@ -148,8 +148,8 @@ class PackageMap:
 
     def of(self, path: str) -> str:
         """Package of a repo-relative path."""
-        if path.startswith(RUNTIME_CRATE + "/src/"):
-            rel = path[len(RUNTIME_CRATE + "/src/"):]
+        if path.startswith(KERNEL_CRATE + "/src/"):
+            rel = path[len(KERNEL_CRATE + "/src/"):]
             for name, patterns in PACKAGE_RULES:
                 if matches(rel, patterns):
                     return name
@@ -226,7 +226,7 @@ def occ_line(occ) -> int:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dir", help="directory with runtime.scip, mesh.scip, scheduler.scip, testkit.scip, agent.scip")
+    ap.add_argument("--dir", help="directory with kernel.scip, mesh.scip, scheduler.scip, testkit.scip, agent.scip")
     ap.add_argument("--index", action="append", default=[], metavar="CRATE_DIR=FILE")
     ap.add_argument("--include-tests", action="store_true")
     ap.add_argument("--verbose", action="store_true", help="print every reference")
@@ -268,8 +268,8 @@ def main():
                 pkg = pm.of(path)
                 # A runtime file that falls to the kernel by default without
                 # being on the kernel list of check-agent-kernel.py is marked.
-                if pkg == "kernel" and path.startswith(RUNTIME_CRATE + "/src/"):
-                    if not pm.explicit_kernel(path[len(RUNTIME_CRATE + "/src/"):]):
+                if pkg == "kernel" and path.startswith(KERNEL_CRATE + "/src/"):
+                    if not pm.explicit_kernel(path[len(KERNEL_CRATE + "/src/"):]):
                         pkg = "kernel?"
                 print(f"{pkg:12} {path}")
         return 0

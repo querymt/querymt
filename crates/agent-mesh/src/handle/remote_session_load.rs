@@ -16,8 +16,8 @@ pub trait RemoteSessionLoadExt {
     async fn build_remote_attach_snapshot_with_budget(
         &self,
         session_id: &str,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
-        sync: Result<(), querymt_agent_runtime::error::AgentError>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
+        sync: Result<(), querymt_agent_kernel::error::AgentError>,
         budget: std::time::Duration,
     ) -> Result<serde_json::Value, agent_client_protocol::Error>;
 }
@@ -26,8 +26,8 @@ impl RemoteSessionLoadExt for AgentRuntime {
     async fn build_remote_attach_snapshot_with_budget(
         &self,
         session_id: &str,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
-        sync: Result<(), querymt_agent_runtime::error::AgentError>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
+        sync: Result<(), querymt_agent_kernel::error::AgentError>,
         budget: std::time::Duration,
     ) -> Result<serde_json::Value, agent_client_protocol::Error> {
         let bookmark = self
@@ -44,7 +44,7 @@ impl RemoteSessionLoadExt for AgentRuntime {
             })?
             .ok_or_else(|| {
                 agent_client_protocol::Error::from(
-                    querymt_agent_runtime::error::AgentError::SessionNotFound {
+                    querymt_agent_kernel::error::AgentError::SessionNotFound {
                         session_id: session_id.to_string(),
                     },
                 )
@@ -88,7 +88,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
         &self,
         session_id: &str,
         connected: super::remote_connect::ConnectedRemoteSession,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         profile: impl FnOnce() -> Pf,
         config: impl FnOnce() -> Cf,
     ) -> Result<(serde_json::Value, P, C), RemoteLoadError>
@@ -115,7 +115,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
         session_id: &'a str,
         node_id: &'a str,
         options: super::remote_connect::RemoteConnectOptions<'a>,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         node_manager: Option<NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<
         'a,
@@ -129,7 +129,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
         session_id: &'a str,
         node_id: &'a str,
         connected: super::remote_connect::ConnectedRemoteSession,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         node_manager: Option<NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<'a, Result<OpenedRemoteLoad, RemoteLoadError>>;
     /// Make a connected remote session's history local, then build its load
@@ -147,7 +147,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
         &self,
         session_id: &str,
         connected: &super::remote_connect::ConnectedRemoteSession,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> Result<serde_json::Value, RemoteLoadError>;
     /// The full event history of an attached remote session, read from the
     /// local journal in the owner's order (`seq` = owner position).
@@ -159,10 +159,10 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     async fn remote_session_events_from_journal(
         &self,
         session_id: &str,
-        session_ref: &std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+        session_ref: &std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
     ) -> Result<
         Option<Vec<querymt_agent_core::events::AgentEvent>>,
-        querymt_agent_runtime::error::AgentError,
+        querymt_agent_kernel::error::AgentError,
     >;
     /// Structured prompt records for the prompts among `events` of a remote
     /// session, fetched from the owner (attached and reachable before
@@ -174,8 +174,8 @@ pub(crate) trait RemoteSessionLoadInternalExt {
         events: &[querymt_agent_core::events::AgentEvent],
         deadline: tokio::time::Instant,
     ) -> Result<
-        Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>,
-        querymt_agent_runtime::error::AgentError,
+        Vec<querymt_agent_kernel::session::load_snapshot::UserPromptRecord>,
+        querymt_agent_kernel::error::AgentError,
     >;
     /// A snapshot served purely from the local copy when the owner cannot be
     /// reached at all, with the configuration options the local copy last
@@ -184,7 +184,7 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     async fn stale_remote_snapshot(
         &self,
         session_id: &str,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> Result<
         Option<(
             serde_json::Value,
@@ -204,9 +204,9 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     async fn build_remote_snapshot(
         &self,
         session_id: &str,
-        bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
-        sync: Result<(), querymt_agent_runtime::error::AgentError>,
+        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
+        sync: Result<(), querymt_agent_kernel::error::AgentError>,
         budget: std::time::Duration,
     ) -> Result<serde_json::Value, agent_client_protocol::Error>;
     /// Configuration is read from the attached owner, never this node's profile.
@@ -227,8 +227,8 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     fn load_bookmarked_remote_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> futures_util::future::BoxFuture<'a, Result<LoadSessionResponse, Error>>;
 }
 
@@ -242,7 +242,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         kameo::actor::RemoteActorRef<crate::session_gateway::SessionGateway>,
         agent_client_protocol::Error,
     > {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         match handoff {
             crate::node_manager::SessionHandoff::DirectRemote { session_ref } => Ok(session_ref),
@@ -283,7 +283,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         &self,
         session_id: &str,
         connected: super::remote_connect::ConnectedRemoteSession,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         profile: impl FnOnce() -> Pf,
         config: impl FnOnce() -> Cf,
     ) -> Result<(serde_json::Value, P, C), RemoteLoadError>
@@ -306,7 +306,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         session_id: &'a str,
         node_id: &'a str,
         options: super::remote_connect::RemoteConnectOptions<'a>,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         node_manager: Option<NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<
         'a,
@@ -385,7 +385,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         session_id: &'a str,
         node_id: &'a str,
         connected: super::remote_connect::ConnectedRemoteSession,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         node_manager: Option<NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<'a, Result<OpenedRemoteLoad, RemoteLoadError>> {
         // The configuration read starts from the snapshot's attachment.
@@ -406,9 +406,9 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         &self,
         session_id: &str,
         connected: &super::remote_connect::ConnectedRemoteSession,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> Result<serde_json::Value, RemoteLoadError> {
-        use querymt_agent_runtime::agent::handle::session_operation::{
+        use querymt_agent_kernel::agent::handle::session_operation::{
             ReplayRule, SessionOperation, SessionOperationError,
         };
         // One deadline for the sync and the snapshot's own backfill.
@@ -437,7 +437,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
                     {
                         Ok(result) => result,
                         Err(_) => Err(
-                            querymt_agent_runtime::error::AgentError::RemoteTransferFailed {
+                            querymt_agent_kernel::error::AgentError::RemoteTransferFailed {
                                 session_id: session_id.to_owned(),
                                 message: "history transfer timed out".into(),
                             },
@@ -480,10 +480,10 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
     async fn remote_session_events_from_journal(
         &self,
         session_id: &str,
-        session_ref: &std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+        session_ref: &std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
     ) -> Result<
         Option<Vec<querymt_agent_core::events::AgentEvent>>,
-        querymt_agent_runtime::error::AgentError,
+        querymt_agent_kernel::error::AgentError,
     > {
         if !session_ref.is_remote() {
             return Ok(None);
@@ -495,7 +495,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
             .get_remote_session_bookmark(session_id)
             .await
             .map_err(|error| {
-                querymt_agent_runtime::error::AgentError::Internal(error.to_string())
+                querymt_agent_kernel::error::AgentError::Internal(error.to_string())
             })?
         else {
             return Ok(None);
@@ -503,10 +503,10 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         let sink = self.config.event_sink.clone();
         let state = sink.remote_sync(session_id, &bookmark.node_id);
         if state.history_denied() {
-            return Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied);
+            return Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied);
         }
-        let internal = |error: querymt_agent_runtime::session::error::SessionError| {
-            querymt_agent_runtime::error::AgentError::Internal(error.to_string())
+        let internal = |error: querymt_agent_kernel::session::error::SessionError| {
+            querymt_agent_kernel::error::AgentError::Internal(error.to_string())
         };
         state.hydrate().await.map_err(internal)?;
         let deadline = tokio::time::Instant::now() + remote_transfer_budget();
@@ -522,7 +522,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
             match tokio::time::timeout_at(deadline, fetch.ensure_covered(1, tip)).await {
                 Ok(result) => result?,
                 Err(_) => {
-                    return Err(querymt_agent_runtime::error::AgentError::Internal(
+                    return Err(querymt_agent_kernel::error::AgentError::Internal(
                         "history transfer timed out".into(),
                     ));
                 }
@@ -534,7 +534,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         let history = {
             let _apply = state.lock_apply().await;
             if state.is_superseded() {
-                return Err(querymt_agent_runtime::error::AgentError::Internal(
+                return Err(querymt_agent_kernel::error::AgentError::Internal(
                     "the local copy of the remote session was replaced while loading".into(),
                 ));
             }
@@ -544,7 +544,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
                 .map_err(internal)?
         };
         if state.history_denied() {
-            return Err(querymt_agent_runtime::error::AgentError::MeshAccessDenied);
+            return Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied);
         }
         // Nothing synced and nothing local: let the caller use its own source.
         if tip == 0 && history.is_empty() {
@@ -568,11 +568,11 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         events: &[querymt_agent_core::events::AgentEvent],
         deadline: tokio::time::Instant,
     ) -> Result<
-        Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>,
-        querymt_agent_runtime::error::AgentError,
+        Vec<querymt_agent_kernel::session::load_snapshot::UserPromptRecord>,
+        querymt_agent_kernel::error::AgentError,
     > {
-        use querymt_agent_runtime::error::AgentError;
-        let ids = querymt_agent_runtime::session::load_snapshot::prompt_message_ids(events);
+        use querymt_agent_kernel::error::AgentError;
+        let ids = querymt_agent_kernel::session::load_snapshot::prompt_message_ids(events);
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -609,7 +609,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
     async fn stale_remote_snapshot(
         &self,
         session_id: &str,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> Result<
         Option<(
             serde_json::Value,
@@ -617,7 +617,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         )>,
         agent_client_protocol::Error,
     > {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         let offline =
             AgentError::from_transport_failure(querymt_remote::RemoteTransportFailure::new(
                 querymt_remote::RemoteTransportFailureKind::DialFailure,
@@ -646,7 +646,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         &self,
         session_id: &str,
     ) -> Vec<querymt_agent_core::protocol::SessionConfigOption> {
-        use querymt_agent_runtime::session::config_projection::SessionConfigProjection;
+        use querymt_agent_kernel::session::config_projection::SessionConfigProjection;
         let bookmark = match self
             .config
             .provider
@@ -690,12 +690,12 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
     async fn build_remote_snapshot(
         &self,
         session_id: &str,
-        bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
-        sync: Result<(), querymt_agent_runtime::error::AgentError>,
+        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
+        sync: Result<(), querymt_agent_kernel::error::AgentError>,
         budget: std::time::Duration,
     ) -> Result<serde_json::Value, agent_client_protocol::Error> {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         let transfer_failed = |message: String| {
             agent_client_protocol::Error::from(AgentError::RemoteTransferFailed {
                 session_id: session_id.to_string(),
@@ -751,12 +751,12 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
             return Err(transfer_failed("history transfer timed out".into()));
         }
 
-        let probe = querymt_agent_runtime::agent::load_telemetry::LoadProbe::start();
+        let probe = querymt_agent_kernel::agent::load_telemetry::LoadProbe::start();
         // Each pass moves the window's lower edge down by one chunk; the
         // absolute deadline is the only bound on the transfer.
         let mut snapshot = loop {
             let built =
-                querymt_agent_runtime::session::load_snapshot::load_session_snapshot_with_bookmark(
+                querymt_agent_kernel::session::load_snapshot::load_session_snapshot_with_bookmark(
                     self,
                     view_store.clone(),
                     session_id,
@@ -831,7 +831,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
                     deadline.max(tokio::time::Instant::now() + REMOTE_PROMPT_FETCH_MIN_BUDGET),
                 )
                 .await?;
-            querymt_agent_runtime::session::load_snapshot::merge_prompt_records(
+            querymt_agent_kernel::session::load_snapshot::merge_prompt_records(
                 snapshot.user_prompts.get_or_insert_with(Vec::new),
                 prompts,
             );
@@ -844,7 +844,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
                 Some(history) => history.stale = Some(true),
                 None => {
                     snapshot.history = Some(
-                        querymt_agent_runtime::session::history_window::HistoryInfo {
+                        querymt_agent_kernel::session::history_window::HistoryInfo {
                             complete: true,
                             before: None,
                             stale: Some(true),
@@ -864,7 +864,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         connected: Option<super::remote_connect::ConnectedRemoteSession>,
         windowed: bool,
     ) -> Result<Vec<SessionConfigOption>, Error> {
-        use querymt_agent_runtime::agent::handle::session_operation::{
+        use querymt_agent_kernel::agent::handle::session_operation::{
             ReplayRule, SessionOperation, SessionOperationError,
         };
         let (state, _) = self
@@ -884,8 +884,8 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
     fn load_bookmarked_remote_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_runtime::session::store::RemoteSessionBookmark,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> futures_util::future::BoxFuture<'a, Result<LoadSessionResponse, Error>> {
         use crate::handle::remote_connect::{RemoteConnectOptions, RemoteConnectReason};
         Box::pin(async move {
@@ -1082,8 +1082,8 @@ pub(crate) fn remote_transfer_budget() -> std::time::Duration {
 /// valid, if any: a window must not span an uncovered gap nor claim to start
 /// the history while older events are not local.
 fn missing_older_range(
-    state: &querymt_agent_runtime::session::remote_sync::RemoteSyncState,
-    snapshot: &querymt_agent_runtime::session::SessionLoadSnapshot,
+    state: &querymt_agent_kernel::session::remote_sync::RemoteSyncState,
+    snapshot: &querymt_agent_kernel::session::SessionLoadSnapshot,
     windowed: bool,
 ) -> Option<(i64, i64)> {
     let tip = state.tip();

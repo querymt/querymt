@@ -9,8 +9,8 @@ use crate::roster::{
     AgentId, AgentRoster, Member, MemberAgent, MemberOrigin, RosterChange, RosterChangeKind,
     RosterError, RosterGeneration,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::config::{DelegateConfig, RemoteAgentConfig};
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::config::{DelegateConfig, RemoteAgentConfig};
 use std::sync::Arc;
 
 /// The payload of `querymt/agents/changed` and of the replies to
@@ -279,7 +279,7 @@ pub(crate) async fn run_subagent_change_hooks(
         Err(error) => log::warn!(
             "{label} hook for '{}' failed: {}",
             change.id,
-            querymt_agent_runtime::extension::handler_cause(error)
+            querymt_agent_kernel::extension::handler_cause(error)
         ),
     }
 }

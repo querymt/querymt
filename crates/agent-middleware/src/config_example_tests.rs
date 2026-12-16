@@ -1,7 +1,7 @@
 //! The shipped middleware example (moved with `OutputLimitConfig` from the kernel's
 //! `config/tests.rs`, task 8.8; the example path is relative to this file).
 
-use querymt_agent_runtime::config::{Config, ConfigSource, load_config};
+use querymt_agent_kernel::config::{Config, ConfigSource, load_config};
 
 /// The shipped `output_limit_recovery` example loads, and its middleware entry
 /// decodes into the middleware's own config with the documented defaults.

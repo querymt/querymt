@@ -1,7 +1,7 @@
 //! The ACP answer for a mesh quota denial (task 6.6).
 
 use agent_client_protocol::{Error as AcpError, ErrorCode};
-use querymt_agent_runtime::AgentError;
+use querymt_agent_kernel::AgentError;
 
 #[test]
 fn quota_denial_identifies_the_relevant_reset_time() {

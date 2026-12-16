@@ -205,7 +205,7 @@ pub fn baseline_path(build: &str, state: &str) -> std::path::PathBuf {
 }
 
 /// Writes the answer of one case. Run it with
-/// `cargo nextest run -p querymt-agent-runtime --lib --features <set>
+/// `cargo nextest run -p querymt-agent-kernel --lib --features <set>
 /// --run-ignored only -E 'test(/capabilities_baseline_tests::generate_/)'`
 /// (tasks.md 1.4); only `#[ignore]` keeps other runs from writing.
 pub fn write(build: &str, state: &str, report: &serde_json::Value) {

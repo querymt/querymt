@@ -10,8 +10,8 @@
 //! them for sessions that connect afterwards.
 
 use super::*;
-use querymt_agent_runtime::config::{McpAuth, McpServerConfig};
-use querymt_agent_runtime::mcp_auth::{self, SecretStoreCredentialStore};
+use querymt_agent_kernel::config::{McpAuth, McpServerConfig};
+use querymt_agent_kernel::mcp_auth::{self, SecretStoreCredentialStore};
 use rmcp::transport::{
     AuthError, AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,
 };
@@ -629,7 +629,7 @@ pub mod fixtures {
         extract::State,
         routing::{get, post},
     };
-    pub use querymt_agent_runtime::mcp_auth::test_support::MemoryBackend;
+    pub use querymt_agent_kernel::mcp_auth::test_support::MemoryBackend;
 
     #[derive(Default)]
     pub struct AuthServer {
@@ -754,7 +754,7 @@ pub mod fixtures {
         backend: &Arc<MemoryBackend>,
         port: u16,
     ) -> (OAuthService, String) {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let url = format!("{}/mcp", server.base);
         let mut config = (*fixture.config).clone();
         config.mcp_servers = vec![
@@ -1050,17 +1050,17 @@ mod tests {
         backend: &Arc<MemoryBackend>,
         session_id: &str,
     ) -> (
-        Arc<querymt_agent_runtime::agent::core::McpToolState>,
+        Arc<querymt_agent_kernel::agent::core::McpToolState>,
         HashMap<
             String,
             rmcp::service::RunningService<
                 rmcp::RoleClient,
-                querymt_agent_runtime::elicitation::McpClientHandler,
+                querymt_agent_kernel::elicitation::McpClientHandler,
             >,
         >,
     ) {
-        use querymt_agent_runtime::session::backend::StorageBackend;
-        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+        use querymt_agent_kernel::session::backend::StorageBackend;
+        let storage = querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
             ":memory:".into(),
         )
         .await
@@ -1077,16 +1077,16 @@ mod tests {
             .filter(|s| s.name() == "linear")
             .map(|s| s.to_acp())
             .collect();
-        let tool_state = querymt_agent_runtime::agent::core::McpToolState::empty();
+        let tool_state = querymt_agent_kernel::agent::core::McpToolState::empty();
         let clients = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            querymt_agent_runtime::agent::protocol::build_mcp_state_for_tests(
+            querymt_agent_kernel::agent::protocol::build_mcp_state_for_tests(
                 &servers,
                 &svc.config.mcp_servers,
                 backend.clone(),
                 sink,
                 session_id.into(),
-                &querymt_agent_runtime::agent::mcp::agent_implementation(),
+                &querymt_agent_kernel::agent::mcp::agent_implementation(),
                 tool_state.clone(),
                 None,
             ),

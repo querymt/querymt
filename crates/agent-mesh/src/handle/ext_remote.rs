@@ -21,7 +21,7 @@ pub(crate) trait ExtRemoteInternalExt {
         node_id: &'a str,
         session_id: &'a str,
         handoff: Option<crate::node_manager::SessionHandoff>,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         node_manager: Option<super::remote_session_load::NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<
         'a,
@@ -72,7 +72,7 @@ impl ExtRemoteInternalExt for AgentRuntime {
         node_id: &'a str,
         session_id: &'a str,
         handoff: Option<crate::node_manager::SessionHandoff>,
-        window: Option<querymt_agent_runtime::session::history_window::LoadWindow>,
+        window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         node_manager: Option<super::remote_session_load::NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<
         'a,

@@ -4,8 +4,8 @@
 //! while `delegation_notifications.rs` itself belongs to the services layer.
 
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope, EventOrigin};
-use querymt_agent_runtime::control::delegation_notifications::*;
-use querymt_agent_runtime::session::domain::{
+use querymt_agent_kernel::control::delegation_notifications::*;
+use querymt_agent_kernel::session::domain::{
     Delegation, DelegationStatus, ForkOrigin, ForkPointType,
 };
 use time::OffsetDateTime;
@@ -46,7 +46,7 @@ fn event(timestamp: i64, kind: AgentEventKind) -> AgentEvent {
 
 #[tokio::test]
 async fn load_delivers_completion_buffered_before_history_once() {
-    let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+    let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
     let session_id = fixture.create_session().await;
     let stream = fixture.config.event_sink.session_stream(&session_id);
     stream.emit(AgentEventKind::DelegationRequested {
@@ -100,7 +100,7 @@ async fn load_delivers_completion_buffered_before_history_once() {
         let context = crate::shared::RpcDispatchContext {
             translator: Some(translator),
             session_bridge: Some(
-                querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::new(tx),
+                querymt_agent_kernel::acp::client_bridge::ClientBridgeSender::new(tx),
             ),
             session_load: Some(std::sync::Arc::new(std::sync::Mutex::new(
                 crate::shared::AcpSessionLoadPreferences {
@@ -127,7 +127,7 @@ async fn load_delivers_completion_buffered_before_history_once() {
                 .map(|notification| notification["params"].clone())
                 .collect();
             while let Ok(message) = rx.try_recv() {
-                if let querymt_agent_runtime::acp::client_bridge::ClientBridgeMessage::ExtNotification(
+                if let querymt_agent_kernel::acp::client_bridge::ClientBridgeMessage::ExtNotification(
                     notification,
                 ) = message
                 {

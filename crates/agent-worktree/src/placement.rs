@@ -5,11 +5,11 @@
 
 use async_trait::async_trait;
 use querymt_agent_core::protocol::Error;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::extension::{
     ForkPlan, ForkSource, LoadedSession, NewSession, Placement, SessionPlacement,
 };
-use querymt_agent_runtime::session::SessionProvider;
-use querymt_agent_runtime::session::store::PendingForkIsolation;
+use querymt_agent_kernel::session::SessionProvider;
+use querymt_agent_kernel::session::store::PendingForkIsolation;
 use querymt_agent_services::snapshot::SnapshotBackend;
 use querymt_agent_services::worktree::gate::CheckoutActivityLease;
 use querymt_agent_services::worktree::identity::resolve_repository;
@@ -75,7 +75,7 @@ impl WorktreePlacement {
     /// member, and the tests, build it here.
     pub(crate) fn new(
         service: Arc<WorkspaceService>,
-        config: &querymt_agent_runtime::agent::agent_config::KernelContext,
+        config: &querymt_agent_kernel::agent::agent_config::KernelContext,
     ) -> Arc<Self> {
         Arc::new(Self {
             service,

@@ -15,20 +15,20 @@ use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, SessionLimits};
 use querymt_agent_core::model::AgentMessage;
 use querymt_agent_core::protocol::{Error as AcpError, PromptRequest, PromptResponse};
-use querymt_agent_runtime::agent::core::AgentMode;
-use querymt_agent_runtime::agent::file_proxy::{
+use querymt_agent_kernel::agent::core::AgentMode;
+use querymt_agent_kernel::agent::file_proxy::{
     FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse,
 };
-use querymt_agent_runtime::agent::local_session::LocalSession;
-use querymt_agent_runtime::agent::messages;
-use querymt_agent_runtime::agent::session_actor::SessionActor;
-use querymt_agent_runtime::agent::session_control::{
+use querymt_agent_kernel::agent::local_session::LocalSession;
+use querymt_agent_kernel::agent::messages;
+use querymt_agent_kernel::agent::session_actor::SessionActor;
+use querymt_agent_kernel::agent::session_control::{
     SessionControlState, SessionControlTransition, SessionModelSelection,
 };
-use querymt_agent_runtime::agent::undo::{RedoResult, UndoError, UndoResult};
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::extension::{RemoteActorKey, SessionEndpoint};
-use querymt_agent_runtime::session::store::LLMConfig;
+use querymt_agent_kernel::agent::undo::{RedoResult, UndoError, UndoResult};
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::extension::{RemoteActorKey, SessionEndpoint};
+use querymt_agent_kernel::session::store::LLMConfig;
 use std::time::Duration;
 
 /// The error type a session route returns on the wire for message `M`: what
@@ -515,7 +515,7 @@ impl SessionEndpoint for RemoteSession {
     async fn list_pending_interactions(
         &self,
         assign_authority: Option<String>,
-    ) -> Result<Vec<querymt_agent_runtime::elicitation::PendingElicitationSnapshot>, AgentError>
+    ) -> Result<Vec<querymt_agent_kernel::elicitation::PendingElicitationSnapshot>, AgentError>
     {
         self.ask(
             messages::ListPendingInteractions { assign_authority },
@@ -529,7 +529,7 @@ impl SessionEndpoint for RemoteSession {
         interaction_id: Option<String>,
         connection_id: String,
         authority: Option<String>,
-    ) -> Result<Vec<querymt_agent_runtime::elicitation::ClaimedElicitationDelivery>, AgentError>
+    ) -> Result<Vec<querymt_agent_kernel::elicitation::ClaimedElicitationDelivery>, AgentError>
     {
         self.ask(
             messages::ClaimInteractionDelivery {
@@ -547,8 +547,8 @@ impl SessionEndpoint for RemoteSession {
         interaction_id: String,
         connection_id: String,
         delivery_generation: Option<u64>,
-        response: querymt_agent_runtime::elicitation::ElicitationResponse,
-    ) -> Result<querymt_agent_runtime::elicitation::ElicitationResolution, AgentError> {
+        response: querymt_agent_kernel::elicitation::ElicitationResponse,
+    ) -> Result<querymt_agent_kernel::elicitation::ElicitationResolution, AgentError> {
         self.ask(
             messages::ResolveInteraction {
                 interaction_id,
@@ -639,7 +639,7 @@ impl SessionEndpoint for RemoteSession {
     async fn get_user_prompts(
         &self,
         message_ids: Option<Vec<String>>,
-    ) -> Result<Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>, AgentError>
+    ) -> Result<Vec<querymt_agent_kernel::session::load_snapshot::UserPromptRecord>, AgentError>
     {
         self.ask_read::<_, _, AgentError, _>(
             messages::GetUserPrompts { message_ids },
@@ -710,7 +710,7 @@ impl SessionEndpoint for RemoteSession {
         let chunk: messages::EventStreamChunk = self
             .ask_read::<_, _, AgentError, AgentError>(request, Self::HISTORY)
             .await?;
-        querymt_agent_runtime::agent::load_telemetry::record_mesh_history_request(
+        querymt_agent_kernel::agent::load_telemetry::record_mesh_history_request(
             chunk.events.len(),
         );
         Ok(chunk)

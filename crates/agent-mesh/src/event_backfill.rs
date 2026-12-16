@@ -17,14 +17,14 @@ use std::time::Duration;
 use tracing::Instrument;
 
 use querymt_agent_core::events::{AgentEventKind, EventOrigin};
-use querymt_agent_runtime::agent::messages::{
+use querymt_agent_kernel::agent::messages::{
     EventStreamChunk, GetEventStreamChunk, MAX_EVENT_STREAM_CHUNK_BYTES,
     MAX_EVENT_STREAM_CHUNK_EVENTS,
 };
-use querymt_agent_runtime::session::remote_sync::{Claim, EpochCheck, RemoteSyncState, SyncGuard};
+use querymt_agent_kernel::session::remote_sync::{Claim, EpochCheck, RemoteSyncState, SyncGuard};
 use querymt_agent_services::event_sink::EventSink;
 
-use querymt_agent_runtime::extension::SessionEndpoint;
+use querymt_agent_kernel::extension::SessionEndpoint;
 
 /// Fetch durable events the live relay missed (a gap in the host's
 /// `session_seq`) from the host and persist/publish them in host order.
@@ -50,7 +50,7 @@ pub(crate) async fn recover_source_gap(
     peer_label: &str,
     after_source_seq: i64,
     before_session_seq: Option<i64>,
-) -> Result<i64, querymt_agent_runtime::error::AgentError> {
+) -> Result<i64, querymt_agent_kernel::error::AgentError> {
     let session_id = state.session_id();
     let mut after = after_source_seq;
     loop {
@@ -65,7 +65,7 @@ pub(crate) async fn recover_source_gap(
         let mut previous = after;
         for event in chunk.events {
             if event.seq <= previous || event.session_id != session_id {
-                return Err(querymt_agent_runtime::error::AgentError::Internal(
+                return Err(querymt_agent_kernel::error::AgentError::Internal(
                     "invalid gap recovery chunk".into(),
                 ));
             }
@@ -85,7 +85,7 @@ pub(crate) async fn recover_source_gap(
                 )
                 .await
                 .map_err(|error| {
-                    querymt_agent_runtime::error::AgentError::Internal(error.to_string())
+                    querymt_agent_kernel::error::AgentError::Internal(error.to_string())
                 })?;
         }
         if previous == after || !chunk.has_more {
@@ -101,8 +101,8 @@ pub(crate) const WINDOW_CHUNK_EVENTS: usize = MAX_EVENT_STREAM_CHUNK_EVENTS;
 /// Longest wait for another fetcher that holds a range before re-checking.
 const BUSY_RECHECK: Duration = Duration::from_secs(5);
 
-fn invalid_chunk() -> querymt_agent_runtime::error::AgentError {
-    querymt_agent_runtime::error::AgentError::Internal("invalid history chunk".into())
+fn invalid_chunk() -> querymt_agent_kernel::error::AgentError {
+    querymt_agent_kernel::error::AgentError::Internal("invalid history chunk".into())
 }
 
 fn chunk_request(
@@ -255,8 +255,8 @@ impl RemoteSync {
         &self,
         request: GetEventStreamChunk,
     ) -> Result<
-        querymt_agent_runtime::agent::messages::EventStreamChunk,
-        querymt_agent_runtime::error::AgentError,
+        querymt_agent_kernel::agent::messages::EventStreamChunk,
+        querymt_agent_kernel::error::AgentError,
     > {
         self.session_ref
             .get_event_stream_chunk(request)
@@ -264,7 +264,7 @@ impl RemoteSync {
             .inspect_err(|error| {
                 if matches!(
                     error,
-                    querymt_agent_runtime::error::AgentError::MeshAccessDenied
+                    querymt_agent_kernel::error::AgentError::MeshAccessDenied
                 ) {
                     self.state.note_history_denial();
                 }
@@ -278,7 +278,7 @@ impl RemoteSync {
         self,
         req: GetEventStreamChunk,
         chunk: EventStreamChunk,
-    ) -> Result<ChunkApply, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<ChunkApply, querymt_agent_kernel::error::AgentError> {
         let _apply = self.state.lock_apply().await;
         match self.state.check_epoch(chunk.history_epoch).await? {
             EpochCheck::Stale => return Ok(ChunkApply::Stale),
@@ -330,7 +330,7 @@ impl RemoteSync {
     async fn request_apply(
         &self,
         req: GetEventStreamChunk,
-    ) -> Result<Option<Applied>, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<Option<Applied>, querymt_agent_kernel::error::AgentError> {
         for _ in 0..3 {
             let chunk = self.request_history_chunk(req.clone()).await?;
             self.state.record_request(chunk.events.len());
@@ -340,7 +340,7 @@ impl RemoteSync {
             // guard next always commits after that write.
             let apply = tokio::spawn(self.clone().apply_chunk(req.clone(), chunk));
             match apply.await.map_err(|err| {
-                querymt_agent_runtime::error::AgentError::Internal(format!(
+                querymt_agent_kernel::error::AgentError::Internal(format!(
                     "history chunk apply task failed: {err}"
                 ))
             })?? {
@@ -349,7 +349,7 @@ impl RemoteSync {
                 ChunkApply::Applied(applied) => return Ok(Some(applied)),
             }
         }
-        Err(querymt_agent_runtime::error::AgentError::Internal(
+        Err(querymt_agent_kernel::error::AgentError::Internal(
             "owner reported a stale history epoch".into(),
         ))
     }
@@ -358,7 +358,7 @@ impl RemoteSync {
     async fn forward_until_tip(
         &self,
         mut after: i64,
-    ) -> Result<Option<usize>, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<Option<usize>, querymt_agent_kernel::error::AgentError> {
         let mut total = 0;
         loop {
             let req = chunk_request(Some(after), None, false, MAX_EVENT_STREAM_CHUNK_EVENTS);
@@ -381,7 +381,7 @@ impl RemoteSync {
         &self,
         start: i64,
         end: i64,
-    ) -> Result<Option<usize>, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<Option<usize>, querymt_agent_kernel::error::AgentError> {
         let mut after = start - 1;
         let mut total = 0;
         loop {
@@ -410,7 +410,7 @@ impl RemoteSync {
         &self,
         start: i64,
         end: i64,
-    ) -> Result<Option<usize>, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<Option<usize>, querymt_agent_kernel::error::AgentError> {
         let mut before = end.saturating_add(1);
         let mut total = 0;
         loop {
@@ -441,7 +441,7 @@ impl RemoteSync {
     pub(crate) async fn open(
         &self,
         windowed: bool,
-    ) -> Result<usize, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<usize, querymt_agent_kernel::error::AgentError> {
         self.state.hydrate().await?;
         let _sync = self.state.begin_sync();
         let _open = self.state.lock_open().await;
@@ -457,14 +457,14 @@ impl RemoteSync {
                 return Ok(inserted);
             }
         }
-        Err(querymt_agent_runtime::error::AgentError::Internal(
+        Err(querymt_agent_kernel::error::AgentError::Internal(
             "remote history kept changing during sync".into(),
         ))
     }
 
     /// Fill every uncovered range below the owner's tip, oldest first,
     /// yielding to on-demand requests. A second concurrent fill is a no-op.
-    pub(crate) async fn fill(&self) -> Result<Fill, querymt_agent_runtime::error::AgentError> {
+    pub(crate) async fn fill(&self) -> Result<Fill, querymt_agent_kernel::error::AgentError> {
         self.state.hydrate().await?;
         if !self.state.try_start_fill() {
             return Ok(Fill::Done(0));
@@ -474,7 +474,7 @@ impl RemoteSync {
         result
     }
 
-    async fn fill_inner(&self) -> Result<Fill, querymt_agent_runtime::error::AgentError> {
+    async fn fill_inner(&self) -> Result<Fill, querymt_agent_kernel::error::AgentError> {
         let mut total = 0;
         loop {
             let mut rx = self.state.subscribe();
@@ -505,7 +505,7 @@ impl RemoteSync {
         &self,
         windowed: bool,
         pre_guard: Option<SyncGuard>,
-    ) -> Result<Option<usize>, querymt_agent_runtime::error::AgentError> {
+    ) -> Result<Option<usize>, querymt_agent_kernel::error::AgentError> {
         let mut total = 0;
         let mut pre_guard = pre_guard;
         for _ in 0..3 {
@@ -518,7 +518,7 @@ impl RemoteSync {
                 Fill::Reset => {}
             }
         }
-        Err(querymt_agent_runtime::error::AgentError::Internal(
+        Err(querymt_agent_kernel::error::AgentError::Internal(
             "remote history kept changing during sync".into(),
         ))
     }
@@ -529,7 +529,7 @@ impl RemoteSync {
         &self,
         start: i64,
         end: i64,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+    ) -> Result<(), querymt_agent_kernel::error::AgentError> {
         self.state.hydrate().await?;
         let _demand = self.state.demand_guard();
         loop {
@@ -537,7 +537,7 @@ impl RemoteSync {
             match self.state.claim(start, end) {
                 Claim::Covered => return Ok(()),
                 Claim::Cancelled => {
-                    return Err(querymt_agent_runtime::error::AgentError::Internal(
+                    return Err(querymt_agent_kernel::error::AgentError::Internal(
                         "remote history sync was cancelled".into(),
                     ));
                 }
@@ -549,7 +549,7 @@ impl RemoteSync {
                     let result = self.backward_part(a, b).await;
                     drop(reserved);
                     if result?.is_none() {
-                        return Err(querymt_agent_runtime::error::AgentError::Internal(
+                        return Err(querymt_agent_kernel::error::AgentError::Internal(
                             "remote history changed".into(),
                         ));
                     }
@@ -572,7 +572,7 @@ impl RemoteSync {
         cursor: Option<i64>,
         tail_first: bool,
         pre_guard: Option<SyncGuard>,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+    ) -> Result<(), querymt_agent_kernel::error::AgentError> {
         let span = tracing::info_span!(
             "remote.session.sync",
             session_id = %self.session_id,
@@ -615,8 +615,8 @@ impl RemoteSync {
 #[cfg(test)]
 mod reservation_tests {
     use super::*;
-    use querymt_agent_runtime::session::SqliteStorage;
-    use querymt_agent_runtime::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::SqliteStorage;
+    use querymt_agent_kernel::session::backend::StorageBackend;
     use querymt_agent_services::event_fanout::EventFanout;
 
     /// A fetch cancelled while it holds a range (a load that timed out)

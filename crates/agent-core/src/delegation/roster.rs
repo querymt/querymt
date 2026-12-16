@@ -1,6 +1,6 @@
 //! The plain data of the roster: identifiers, origins, locations and the
 //! description of a member. The roster itself (snapshots, members that hold
-//! agents) is in `querymt-agent-runtime`.
+//! agents) is in `querymt-agent-kernel`.
 
 use super::capability::CapabilityRequirement;
 use querymt_agent_protocol_types::worktree::DelegationIsolation;

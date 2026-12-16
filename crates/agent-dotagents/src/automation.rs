@@ -18,14 +18,14 @@
 pub use querymt_agent_core::dotagents_automation::{
     AUTOMATION_SESSION_KIND, DotagentsAutomationIdentity, DotagentsAutomationRepository,
 };
-use querymt_agent_runtime::session::error::SessionResult;
+use querymt_agent_kernel::session::error::SessionResult;
 #[cfg(any(test, feature = "test-support"))]
 pub use querymt_agent_sqlite::repo_dotagents_automation::SqliteDotagentsAutomationRepository;
 
 /// Bind the persisted automation session to a profile so scheduler execution
 /// routes through the profile runtime rather than the root agent.
 pub async fn bind_automation_session_profile(
-    store: &dyn querymt_agent_runtime::session::store::SessionStore,
+    store: &dyn querymt_agent_kernel::session::store::SessionStore,
     session_public_id: &str,
     profile_id: &str,
 ) -> SessionResult<()> {
@@ -38,8 +38,8 @@ pub async fn bind_automation_session_profile(
 mod tests {
     use super::*;
     use querymt_agent_core::dotagents::layer::DotagentsLayer;
-    use querymt_agent_runtime::session::backend::StorageBackend;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
     use std::path::{Path, PathBuf};
 
     async fn storage() -> (SqliteStorage, tempfile::TempDir) {

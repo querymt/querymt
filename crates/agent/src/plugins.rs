@@ -1,8 +1,8 @@
 //! The plugin-update extension: `querymt/updatePlugins`.
 
 use crate::acp::protocol::Error;
-use querymt_agent_runtime::AgentRuntime;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::AgentRuntime;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
 };
 use std::sync::Arc;
@@ -37,7 +37,7 @@ impl Method for UpdatePlugins {
 #[cfg(feature = "plugin-loaders")]
 fn reply_value<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, Error> {
     serde_json::to_value(value).map_err(|e| {
-        Error::from(querymt_agent_runtime::error::AgentError::Serialization(
+        Error::from(querymt_agent_kernel::error::AgentError::Serialization(
             e.to_string(),
         ))
     })

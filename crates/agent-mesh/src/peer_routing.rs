@@ -11,8 +11,8 @@ use crate::routing::{
 use crate::{GetNodeInfo, MeshHandle, NodeInfo, PeerEvent, RemoteNodeManager};
 use kameo::actor::{ActorRef, Spawn};
 use querymt_agent_core::delegation::roster::AgentId;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::extension::{MeshAttach, PeerRouting, RoutingTable};
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::extension::{MeshAttach, PeerRouting, RoutingTable};
 use std::sync::Arc;
 
 /// A delegate whose LLM calls run on a mesh peer.
@@ -106,9 +106,9 @@ pub async fn setup_peer_routing(
         table: Arc::new(SnapshotTable(snapshot)),
         tools: vec![
             Arc::new(RouteDelegationToPeerTool::new(actor.clone()))
-                as Arc<dyn querymt_agent_runtime::tools::Tool>,
+                as Arc<dyn querymt_agent_kernel::tools::Tool>,
             Arc::new(UseRemoteProviderTool::new(actor))
-                as Arc<dyn querymt_agent_runtime::tools::Tool>,
+                as Arc<dyn querymt_agent_kernel::tools::Tool>,
         ],
     })
 }
@@ -155,7 +155,7 @@ fn spawn_peer_event_resolver(
                         _,
                         _,
                         NodeInfo,
-                        querymt_agent_runtime::error::AgentError,
+                        querymt_agent_kernel::error::AgentError,
                     >(
                         &mesh,
                         &node_manager,

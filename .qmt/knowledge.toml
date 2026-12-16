@@ -12,7 +12,7 @@ version = 1
 
 [documents]
 include = [
-  "crates/agent-runtime/knowledge/*.md",
+  "crates/agent-kernel/knowledge/*.md",
   "crates/agent-config/knowledge/*.md",
   "crates/agent-mesh/knowledge/*.md",
   "crates/agent-providers/knowledge/*.md",
@@ -27,10 +27,10 @@ exclude = []
 
 [code]
 include = [
-  "crates/agent-runtime/src/agent/execution/*.rs",
-  "crates/agent-runtime/src/agent/repository_delivery.rs",
-  "crates/agent-runtime/src/knowledge/*.rs",
-  "crates/agent-runtime/src/session/*.rs",
+  "crates/agent-kernel/src/agent/execution/*.rs",
+  "crates/agent-kernel/src/agent/repository_delivery.rs",
+  "crates/agent-kernel/src/knowledge/*.rs",
+  "crates/agent-kernel/src/session/*.rs",
   "crates/agent-core/src/session/*.rs",
   "crates/agent-services/src/session/*.rs",
   "crates/agent-services/src/tools/*.rs",
@@ -38,7 +38,7 @@ include = [
   "crates/agent-sqlite/src/session/sqlite_storage/*.rs",
   "crates/agent-knowledge/src/*.rs",
   "crates/agent/src/profiles.rs",
-  "crates/agent-runtime/src/profile_host.rs",
+  "crates/agent-kernel/src/profile_host.rs",
   "crates/agent-core/src/config/*.rs",
   "crates/agent-config/src/config/*.rs",
   "crates/agent-core/src/delegation/*.rs",
@@ -117,7 +117,7 @@ exclude = [
 ]
 
 [orientation]
-entrypoints = ["crates/agent-runtime/knowledge/README.md", "crates/querymt-gpui/knowledge/README.md"]
+entrypoints = ["crates/agent-kernel/knowledge/README.md", "crates/querymt-gpui/knowledge/README.md"]
 # Specs stay searchable but are never attached unasked: their normative
 # wording matches ordinary requests and produced false cards.
 retrieval_only = ["openspec/specs/**"]

@@ -42,7 +42,7 @@ jobs:
       sqlite: ${{ steps.affected.outputs.sqlite }}
       services: ${{ steps.affected.outputs.services }}
       config: ${{ steps.affected.outputs.config }}
-      runtime: ${{ steps.affected.outputs.runtime }}
+      kernel: ${{ steps.affected.outputs.kernel }}
       mesh: ${{ steps.affected.outputs.mesh }}
       scheduler: ${{ steps.affected.outputs.scheduler }}
       hooks: ${{ steps.affected.outputs.hooks }}
@@ -97,8 +97,8 @@ jobs:
               - 'crates/agent-config/**'
               # config depends on querymt-remote (config/mesh.rs)
               - 'crates/querymt-remote/**'
-            runtime:
-              - 'crates/agent-runtime/**'
+            kernel:
+              - 'crates/agent-kernel/**'
               - 'crates/querymt-remote/**'
               - 'crates/provider-common/**'
             mesh:
@@ -124,7 +124,7 @@ jobs:
             agent:
               - 'crates/agent/**'
             agent_read:
-              # runtime tests read these by relative path
+              # kernel tests read these by relative path
               - 'crates/agent/src/**'
               - 'crates/agent/examples/**'
             corpus:
@@ -132,7 +132,7 @@ jobs:
               - 'crates/*/knowledge/**'
               - 'openspec/specs/**'
             docs:
-              # doc-sync tests in services/runtime read these by relative path
+              # doc-sync tests in services/kernel read these by relative path
               - 'docs/docs/agent/**'
               - 'scripts/testdata/**'
 
@@ -148,7 +148,7 @@ jobs:
           F_SQLITE: ${{ steps.filter.outputs.sqlite }}
           F_SERVICES: ${{ steps.filter.outputs.services }}
           F_CONFIG: ${{ steps.filter.outputs.config }}
-          F_RUNTIME: ${{ steps.filter.outputs.runtime }}
+          F_KERNEL: ${{ steps.filter.outputs.kernel }}
           F_MESH: ${{ steps.filter.outputs.mesh }}
           F_SCHEDULER: ${{ steps.filter.outputs.scheduler }}
           F_HOOKS: ${{ steps.filter.outputs.hooks }}
@@ -209,7 +209,7 @@ jobs:
   # workspace-hack crate unifies third-party features across the stack and would
   # hide a missing feature, so it is disabled here (only in this job's checkout).
   # Packages are grouped into two jobs (`lower`: protocol..config, `upper`:
-  # runtime, scheduler and agent; see scripts/ci-agent-affected.sh) so the setup and the
+  # kernel, scheduler and agent; see scripts/ci-agent-affected.sh) so the setup and the
   # `cargo hakari disable` are paid twice, not once per package.
   standalone:
     name: Standalone (${{ matrix.name }})
@@ -229,7 +229,7 @@ jobs:
         with:
           cache-key: agent-standalone
           # Both groups share this entry and whichever finishes first would save
-          # it. `upper` (runtime + agent) builds most of the shared dependencies,
+          # it. `upper` (kernel + agent) builds most of the shared dependencies,
           # and on main pushes every group runs, so let only `upper` write it.
           save-cache: ${{ matrix.name == 'upper' }}
 
@@ -436,13 +436,13 @@ jobs:
           flags: agent-config
           fail_ci_if_error: false
 
-      - name: Upload coverage (runtime)
-        if: ${{ needs.detect.outputs.runtime == 'true' }}
+      - name: Upload coverage (kernel)
+        if: ${{ needs.detect.outputs.kernel == 'true' }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-runtime.json
-          flags: agent-runtime
+          files: ./coverage/codecov-querymt-agent-kernel.json
+          flags: agent-kernel
           fail_ci_if_error: false
 
       - name: Upload coverage (mesh)

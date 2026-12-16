@@ -1,7 +1,7 @@
 use agent_client_protocol::ErrorCode;
 use querymt::error::LLMErrorPayload;
-use querymt_agent_runtime::agent::messages;
-use querymt_agent_runtime::error::AgentError;
+use querymt_agent_kernel::agent::messages;
+use querymt_agent_kernel::error::AgentError;
 
 #[test]
 fn local_prompt_handler_error_preserves_structured_provider_data() {
@@ -16,7 +16,7 @@ fn local_prompt_handler_error_preserves_structured_provider_data() {
         }),
     });
 
-    let acp = querymt_agent_runtime::agent::local_endpoint::map_local_prompt_send_error(error);
+    let acp = querymt_agent_kernel::agent::local_endpoint::map_local_prompt_send_error(error);
 
     assert_eq!(acp.code, ErrorCode::new(-32010));
     assert_eq!(
@@ -40,7 +40,7 @@ fn local_prompt_handler_error_preserves_structured_provider_data() {
 fn local_prompt_transport_error_remains_internal() {
     let error = kameo::error::SendError::<messages::Prompt, AgentError>::ActorStopped;
 
-    let acp = querymt_agent_runtime::agent::local_endpoint::map_local_prompt_send_error(error);
+    let acp = querymt_agent_kernel::agent::local_endpoint::map_local_prompt_send_error(error);
 
     assert_eq!(acp.code, ErrorCode::INTERNAL_ERROR);
     assert!(acp.message.contains("actor stopped"));
@@ -59,13 +59,13 @@ mod remote_paths {
         },
     };
     use querymt_agent_index::{WorkspaceIndexManagerActor, get_or_create_workspace_with_timeout};
-    use querymt_agent_runtime::agent::{
+    use querymt_agent_kernel::agent::{
         core::{AgentMode, McpToolState, SessionRuntime},
         file_proxy::{FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse},
         messages,
         session_actor::SessionActor,
     };
-    use querymt_agent_runtime::extension::SessionEndpoint;
+    use querymt_agent_kernel::extension::SessionEndpoint;
     use querymt_remote::{
         DeliveryCertainty, NodeId, RemoteTransportFailureKind,
         mesh_ingress::{InboundRouter, MeshIngress, SharingRejection},
@@ -192,7 +192,7 @@ mod remote_paths {
             Err(FileProxyError::ReadError(_))
         ));
 
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(local, &fixture.config)
+        querymt_agent_kernel::agent::local_endpoint::test_endpoint(local, &fixture.config)
             .shutdown_with_timeout(TIMEOUT, TIMEOUT)
             .await
             .expect("owner stops the session");
@@ -208,12 +208,12 @@ mod remote_paths {
     #[tokio::test]
     async fn a_node_issues_no_pass_for_a_peers_turn() {
         use crate::peer_turn::PeerTurn;
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         let mesh = get_test_mesh().await;
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
-        let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        let local = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
             workspace_session(&fixture, &workspace).await,
             &fixture.config,
         );
@@ -236,7 +236,7 @@ mod remote_paths {
         let authority =
             PeerTurn::test_authority(querymt_remote::peer_access::PeerGrant::Full, store);
         let session_id = actor.id().to_string();
-        let error = querymt_agent_runtime::agent::local_endpoint::prompt_with_authority(
+        let error = querymt_agent_kernel::agent::local_endpoint::prompt_with_authority(
             reference.as_ref(),
             querymt_agent_core::protocol::PromptRequest::new(session_id, vec![]),
             &authority,
@@ -257,9 +257,9 @@ mod remote_paths {
         let workspace = tempfile::tempdir().unwrap();
         let (actor, session_id) = workspace_session_with_id(&fixture, &workspace).await;
         // The session's own id: the local stream read below uses it.
-        let local: std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint> =
+        let local: std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint> =
             std::sync::Arc::new(
-                querymt_agent_runtime::agent::local_session::LocalSession::new(
+                querymt_agent_kernel::agent::local_session::LocalSession::new(
                     session_id.clone(),
                     actor,
                     fixture.config.clone(),
@@ -449,7 +449,7 @@ mod remote_paths {
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
         let actor = workspace_session(&fixture, &workspace).await;
-        let local = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+        let local = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
             actor.clone(),
             &fixture.config,
         );

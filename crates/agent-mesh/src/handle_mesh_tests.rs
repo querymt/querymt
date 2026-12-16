@@ -5,16 +5,16 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::test_utils::UndoTestFixture;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::test_utils::UndoTestFixture;
 
 mod confined_delegation {
     use super::*;
-    use querymt_agent_runtime::agent::AgentRuntime;
+    use querymt_agent_kernel::agent::AgentRuntime;
 
     use crate::peer_turn::PeerTurn;
-    use querymt_agent_runtime::agent::session_actor::TurnAuthority;
-    use querymt_agent_runtime::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent};
+    use querymt_agent_kernel::agent::session_actor::TurnAuthority;
+    use querymt_agent_kernel::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent};
     use querymt_remote::{
         NodeId,
         peer_access::{GrantStore, PeerGrant, PeerGrantKey},
@@ -23,16 +23,16 @@ mod confined_delegation {
     #[tokio::test]
     async fn confined_child_finalization_failure_rolls_back_before_export() {
         let (plugins, _plugins_dir) =
-            querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
+            querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
         let storage_dir = tempfile::tempdir().unwrap();
         let path = storage_dir.path().join("test.sqlite");
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(path.clone())
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(path.clone())
                 .await
                 .unwrap(),
         );
         let config = Arc::new(
-            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::new(
+            querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder::new(
                 Arc::new(plugins),
                 storage,
                 querymt::LLMParams::new().provider("mock").model("mock"),
@@ -144,13 +144,13 @@ mod restricted_turns_and_owner_hooks {
     use crate::peer_turn::PeerTurn;
     use kameo::actor::Spawn;
     use querymt_agent_core::protocol::PromptRequest;
-    use querymt_agent_runtime::agent::agent_config::KernelContext;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::agent::core::{McpToolState, SessionRuntime};
-    use querymt_agent_runtime::agent::messages::Prompt;
-    use querymt_agent_runtime::agent::session_actor::{SessionActor, TurnAuthority};
-    use querymt_agent_runtime::error::AgentError;
-    use querymt_agent_runtime::extension::scripted_stage_tests::{
+    use querymt_agent_kernel::agent::agent_config::KernelContext;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::agent::core::{McpToolState, SessionRuntime};
+    use querymt_agent_kernel::agent::messages::Prompt;
+    use querymt_agent_kernel::agent::session_actor::{SessionActor, TurnAuthority};
+    use querymt_agent_kernel::error::AgentError;
+    use querymt_agent_kernel::extension::scripted_stage_tests::{
         Stages, state_owner_rules_and_workspace_changes,
     };
     use querymt_remote::{
@@ -204,9 +204,9 @@ mod restricted_turns_and_owner_hooks {
     }
 
     async fn config() -> (KernelContext, tempfile::TempDir) {
-        let (plugins, dir) = querymt_agent_runtime::test_utils::empty_plugin_registry().unwrap();
+        let (plugins, dir) = querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await
@@ -297,7 +297,7 @@ mod restricted_turns_and_owner_hooks {
 #[tokio::test]
 async fn undo_on_a_session_owned_by_another_node() -> Result<()> {
     use crate::test_helpers::fixtures::remote_session_over_test_mesh;
-    use querymt_agent_runtime::extension::SessionEndpoint;
+    use querymt_agent_kernel::extension::SessionEndpoint;
 
     // The owner: a session with a recorded turn, one file changed by it.
     let owner = UndoTestFixture::new().await?;

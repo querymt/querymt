@@ -50,10 +50,10 @@ async fn test_owner_profile_identity_is_listed_and_available_by_session_id() {
         None,
     )
     .with_session_hosts(vec![
-        host.clone() as Arc<dyn querymt_agent_runtime::extension::SessionHost>
+        host.clone() as Arc<dyn querymt_agent_kernel::extension::SessionHost>
     ])
     .with_profile_host(Some(
-        host as Arc<dyn querymt_agent_runtime::extension::ProfileHost>,
+        host as Arc<dyn querymt_agent_kernel::extension::ProfileHost>,
     ));
     let node = RemoteNodeManager::spawn(manager);
     let session = node
@@ -120,11 +120,11 @@ struct ManagerHost(
 );
 
 #[async_trait::async_trait]
-impl querymt_agent_runtime::extension::SessionHost for ManagerHost {
+impl querymt_agent_kernel::extension::SessionHost for ManagerHost {
     async fn resolve(
         &self,
         _session_id: &str,
-    ) -> Result<Option<querymt_agent_runtime::extension::HostedSession>, crate::acp::protocol::Error>
+    ) -> Result<Option<querymt_agent_kernel::extension::HostedSession>, crate::acp::protocol::Error>
     {
         Ok(None)
     }
@@ -132,7 +132,7 @@ impl querymt_agent_runtime::extension::SessionHost for ManagerHost {
     async fn resolve_loaded(
         &self,
         _session_id: &str,
-    ) -> Option<querymt_agent_runtime::extension::HostedSession> {
+    ) -> Option<querymt_agent_kernel::extension::HostedSession> {
         None
     }
 
@@ -145,7 +145,7 @@ impl querymt_agent_runtime::extension::SessionHost for ManagerHost {
 }
 
 #[async_trait::async_trait]
-impl querymt_agent_runtime::extension::ProfileHost for ManagerHost {
+impl querymt_agent_kernel::extension::ProfileHost for ManagerHost {
     fn configured(&self) -> bool {
         self.1.load(std::sync::atomic::Ordering::SeqCst)
     }

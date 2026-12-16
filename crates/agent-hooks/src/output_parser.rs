@@ -29,7 +29,7 @@ pub struct ParsedUpdatedDelegation {
     pub context: Option<String>,
     pub constraints: Option<String>,
     pub expected_output: Option<String>,
-    pub isolation: Option<querymt_agent_runtime::worktree::DelegationIsolation>,
+    pub isolation: Option<querymt_agent_kernel::worktree::DelegationIsolation>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -399,7 +399,7 @@ fn parsed_updated_delegation(wire: &UpdatedDelegationWire) -> ParsedUpdatedDeleg
         expected_output: wire.expected_output.clone(),
         isolation: wire
             .isolation
-            .map(querymt_agent_runtime::worktree::DelegationIsolation::from),
+            .map(querymt_agent_kernel::worktree::DelegationIsolation::from),
     }
 }
 

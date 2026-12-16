@@ -19,9 +19,9 @@ use crate::session_gateway::SessionGateway;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::protocol::PromptRequest;
-use querymt_agent_runtime::agent::core::AgentMode;
-use querymt_agent_runtime::agent::messages;
-use querymt_agent_runtime::agent::session_control::SessionModelSelection;
+use querymt_agent_kernel::agent::core::AgentMode;
+use querymt_agent_kernel::agent::messages;
+use querymt_agent_kernel::agent::session_control::SessionModelSelection;
 use serde::{Deserialize, Serialize};
 
 /// A message of the session wire.
@@ -161,7 +161,7 @@ plain!(ResolveInteraction {
     interaction_id: String,
     connection_id: String,
     delivery_generation: Option<u64>,
-    response: querymt_agent_runtime::elicitation::ElicitationResponse,
+    response: querymt_agent_kernel::elicitation::ElicitationResponse,
 });
 
 // ── Turns ───────────────────────────────────────────────────────────────
@@ -195,7 +195,7 @@ impl ToWire for messages::Prompt {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubmitInput {
     pub session_id: String,
-    pub input: querymt_agent_runtime::agent::turn_control::SubmitInput,
+    pub input: querymt_agent_kernel::agent::turn_control::SubmitInput,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass: Option<querymt_remote::ModelPass>,
 }
@@ -598,10 +598,10 @@ mod tests {
     #[test]
     fn malformed_selector_fails_to_decode() {
         assert!(
-            serde_json::from_str::<querymt_agent_runtime::config::ToolSpec>(r#""a.""#).is_err()
+            serde_json::from_str::<querymt_agent_kernel::config::ToolSpec>(r#""a.""#).is_err()
         );
         assert!(
-            serde_json::from_str::<querymt_agent_runtime::config::ToolSpec>(r#""a.*.b""#).is_err()
+            serde_json::from_str::<querymt_agent_kernel::config::ToolSpec>(r#""a.*.b""#).is_err()
         );
     }
 

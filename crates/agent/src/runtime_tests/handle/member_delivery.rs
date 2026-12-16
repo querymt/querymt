@@ -7,13 +7,13 @@ use querymt_agent_core::HookContextContribution;
 use querymt_agent_delegation::RosterHandle as _;
 use querymt_agent_delegation::member::MemberSpec;
 use querymt_agent_delegation::root_fixtures::{Seen, root_over_parts_with, scripted};
-use querymt_agent_runtime::extension::ExtensionFactory;
+use querymt_agent_kernel::extension::ExtensionFactory;
 
 /// The cards the prompt stage selects for a member `scout`, added to a root
 /// composed with `extensions`; the member's own settings turn orientation on.
 async fn cards_of_a_member(extensions: Vec<ExtensionFactory>) -> Vec<HookContextContribution> {
-    use querymt_agent_runtime::config::RepositoryKnowledgeSettings;
-    use querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry;
+    use querymt_agent_kernel::config::RepositoryKnowledgeSettings;
+    use querymt_agent_kernel::knowledge::repository::RepositoryKnowledgeRegistry;
 
     let repo = tempfile::tempdir().unwrap();
     for (path, body) in [
@@ -42,7 +42,7 @@ async fn cards_of_a_member(extensions: Vec<ExtensionFactory>) -> Vec<HookContext
         None,
         vec![],
         false,
-        querymt_agent_runtime::template::TemplateVars::default(),
+        querymt_agent_kernel::template::TemplateVars::default(),
         knowledge,
         extensions,
         middleware_parts(),
@@ -68,24 +68,24 @@ async fn cards_of_a_member(extensions: Vec<ExtensionFactory>) -> Vec<HookContext
     let cwd = repo.path().to_path_buf();
     let store = config.storage.session_store();
     let session = store.create_session(None, None, None, None).await.unwrap();
-    let state = querymt_agent_runtime::session::runtime::RuntimeContext::new(
+    let state = querymt_agent_kernel::session::runtime::RuntimeContext::new(
         store,
         session.public_id.clone(),
     )
     .await
     .unwrap();
-    let mut turn = querymt_agent_runtime::agent::execution::turn::Turn::new(state);
-    let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
+    let mut turn = querymt_agent_kernel::agent::execution::turn::Turn::new(state);
+    let runtime = querymt_agent_kernel::agent::core::SessionRuntime::new(
         Some(cwd.clone()),
         std::collections::HashMap::new(),
-        querymt_agent_runtime::agent::core::McpToolState::empty(),
+        querymt_agent_kernel::agent::core::McpToolState::empty(),
     );
-    let cards = querymt_agent_runtime::agent::repository_delivery::raise_prompt_submit(
+    let cards = querymt_agent_kernel::agent::repository_delivery::raise_prompt_submit(
         &config,
         &runtime,
         &config.tool_config,
         &mut turn,
-        querymt_agent_runtime::extension::hook_stages::UserPromptSubmitRequest {
+        querymt_agent_kernel::extension::hook_stages::UserPromptSubmitRequest {
             session_id: session.public_id.clone(),
             turn_id: "turn-1".to_string(),
             cwd: Some(cwd),

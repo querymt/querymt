@@ -912,7 +912,7 @@ mod tests {
     #[tokio::test]
     async fn sqlite_state_is_fingerprint_bound_and_separate_from_user_records() {
         let mut conn = Connection::open_in_memory().unwrap();
-        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_kernel::session::schema::init_schema(&mut conn).unwrap();
         let repository = SqliteDotagentsTaskStateRepository::new(Arc::new(Mutex::new(conn)));
         let identity =
             DotagentsTaskIdentity::new(DotagentsLayer::Workspace, Some("/workspace"), "nightly");
@@ -1081,7 +1081,7 @@ mod tests {
         // A state repository is deliberately never involved in trust
         // evaluation: previewing or prompting must not create records.
         let mut conn = Connection::open_in_memory().unwrap();
-        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_kernel::session::schema::init_schema(&mut conn).unwrap();
         let repository = SqliteDotagentsTaskStateRepository::new(Arc::new(Mutex::new(conn)));
 
         let approver = FixedApprover(DotagentsTaskApprovalDecision::Approve);
@@ -1366,7 +1366,7 @@ mod tests {
         // Exercises the persisted ownership round trip that drives restart
         // idempotency: one Create, then Unchanged on every subsequent startup.
         let mut conn = Connection::open_in_memory().unwrap();
-        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_kernel::session::schema::init_schema(&mut conn).unwrap();
         let repository = SqliteDotagentsTaskStateRepository::new(Arc::new(Mutex::new(conn)));
         let activation = activation();
 
@@ -1531,7 +1531,7 @@ mod tests {
         // The ownership table is the only source of retire/pause candidates, so
         // user-created tasks and schedules are structurally unreachable.
         let mut conn = Connection::open_in_memory().unwrap();
-        querymt_agent_runtime::session::schema::init_schema(&mut conn).unwrap();
+        querymt_agent_kernel::session::schema::init_schema(&mut conn).unwrap();
         let conn = Arc::new(Mutex::new(conn));
 
         // A user-created session, task, and schedule with no protocol key.

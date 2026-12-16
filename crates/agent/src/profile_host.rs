@@ -2,12 +2,12 @@
 //!
 //! The kernel's part (`ProfileRuntimeHost`, `ProfileRuntimeHandle` and the data
 //! types of `extension/profile_binding.rs`) is re-exported from
-//! `querymt_agent_runtime::profile_host`; the catalog types are the root's.
+//! `querymt_agent_kernel::profile_host`; the catalog types are the root's.
 
 use crate::config::Config;
 use anyhow::Result;
 use async_trait::async_trait;
-pub use querymt_agent_runtime::profile_host::*;
+pub use querymt_agent_kernel::profile_host::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

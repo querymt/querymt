@@ -8,8 +8,8 @@
 //! defaults and rejects malformed ones, as it did.
 
 use crate::{always, reply_value};
-use querymt_agent_runtime::acp::protocol::Error;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::acp::protocol::Error;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method,
 };
 use serde::Deserialize;

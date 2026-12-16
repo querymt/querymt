@@ -4,9 +4,9 @@ use super::root_fixtures::*;
 use super::root_middleware_tests::real_middleware;
 use crate::DelegationHandle as _;
 use crate::RosterHandle as _;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::config::ToolRef;
-use querymt_agent_runtime::test_utils::MockLlmProvider;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::config::ToolRef;
+use querymt_agent_kernel::test_utils::MockLlmProvider;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -111,7 +111,7 @@ async fn agent_whose_tools_exclude_delegate_cannot_delegate() {
 /// registry, not the root's.
 #[tokio::test]
 async fn tool_inventory_of_a_member_hosted_session() {
-    use querymt_agent_runtime::send_agent::SendAgent;
+    use querymt_agent_kernel::send_agent::SendAgent;
     let (root, dir) = root_with_member(&[]).await;
     let helper = crate::members::roster_of(&root)
         .expect("roster")
@@ -128,13 +128,13 @@ async fn tool_inventory_of_a_member_hosted_session() {
 
     let params = serde_json::json!({ "sessionId": session_id });
     let response = root
-        .ext_method(querymt_agent_runtime::acp::protocol::ExtRequest::new(
+        .ext_method(querymt_agent_kernel::acp::protocol::ExtRequest::new(
             "querymt/session/tools",
             Arc::from(serde_json::value::RawValue::from_string(params.to_string()).unwrap()),
         ))
         .await
         .expect("the inventory of the member's session");
-    let inventory: querymt_agent_runtime::control::tool_inventory::ToolInventoryResponse =
+    let inventory: querymt_agent_kernel::control::tool_inventory::ToolInventoryResponse =
         serde_json::from_str(response.0.get()).unwrap();
     assert_eq!(inventory.session_id, session_id);
     assert!(!inventory.tools.is_empty());
@@ -198,12 +198,12 @@ mod roster_changes {
     use crate::roster::{MemberOrigin, RosterError};
     use async_trait::async_trait;
     use querymt_agent_core::events::AgentEventKind;
-    use querymt_agent_runtime::acp::protocol::{
+    use querymt_agent_kernel::acp::protocol::{
         ContentBlock, NewSessionRequest, PromptRequest, TextContent,
     };
-    use querymt_agent_runtime::send_agent::SendAgent as _;
-    use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus};
-    use querymt_agent_runtime::tools::{ToolContext, ToolError};
+    use querymt_agent_kernel::send_agent::SendAgent as _;
+    use querymt_agent_kernel::session::domain::{Delegation, DelegationStatus};
+    use querymt_agent_kernel::tools::{ToolContext, ToolError};
 
     struct NoContext;
 
@@ -561,14 +561,14 @@ mod stage_table {
     use super::*;
     use async_trait::async_trait;
     use querymt_agent_core::stage::{Stage, StageError, StageOutcome};
-    use querymt_agent_runtime::acp::protocol::{
+    use querymt_agent_kernel::acp::protocol::{
         ContentBlock, NewSessionRequest, PromptRequest, TextContent,
     };
-    use querymt_agent_runtime::extension::{
+    use querymt_agent_kernel::extension::{
         AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx,
     };
-    use querymt_agent_runtime::send_agent::SendAgent as _;
-    use querymt_agent_runtime::test_utils::MockChatResponse;
+    use querymt_agent_kernel::send_agent::SendAgent as _;
+    use querymt_agent_kernel::test_utils::MockChatResponse;
 
     struct Ping;
 
@@ -632,7 +632,7 @@ mod stage_table {
 
     #[tokio::test]
     async fn root_member_and_lazy_handles_raise_through_the_table_of_their_config() {
-        let factory: querymt_agent_runtime::extension::ExtensionFactory =
+        let factory: querymt_agent_kernel::extension::ExtensionFactory =
             Box::new(|_env| Arc::new(PingExtension) as Arc<dyn Extension>);
         let (root, _dir, _storage) = root_over_with_extensions(
             vec![factory],
@@ -720,7 +720,7 @@ mod stage_table {
         assert!(
             !bare
                 .config
-                .handles::<querymt_agent_runtime::extension::hook_stages::ContextHookRequest>()
+                .handles::<querymt_agent_kernel::extension::hook_stages::ContextHookRequest>()
         );
         let session = bare
             .new_session(NewSessionRequest::new(std::env::temp_dir()))
@@ -748,12 +748,12 @@ mod stage_table {
     /// `build_root`: the turn raises through the table its config holds.
     #[tokio::test]
     async fn a_blocking_hook_blocks_the_prompt_of_a_root_built_by_build_root() {
-        use querymt_agent_runtime::extension::hook_stages::{
+        use querymt_agent_kernel::extension::hook_stages::{
             UserPromptSubmitRequest, UserPromptSubmitResult,
         };
-        use querymt_agent_runtime::extension::scripted_stage_tests::{Scripted, Stages};
+        use querymt_agent_kernel::extension::scripted_stage_tests::{Scripted, Stages};
         let hooks = Stages::new(|b| {
-            querymt_agent_runtime::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
+            querymt_agent_kernel::extension::scripted_stage_tests::state_owner_rules_and_workspace_changes(b);
             b.handler::<UserPromptSubmitRequest>(Scripted::<UserPromptSubmitRequest>::with(|| {
                 UserPromptSubmitResult {
                     should_block: true,
@@ -768,7 +768,7 @@ mod stage_table {
             None,
             vec![],
             false,
-            querymt_agent_runtime::template::TemplateVars::default(),
+            querymt_agent_kernel::template::TemplateVars::default(),
             None,
             vec![],
             hooks,
@@ -800,8 +800,8 @@ mod stage_table {
 /// of the in-place extensions (design D3, task 7.8, deviations.md DEV-92).
 mod installer_registered_on_the_port {
     use super::*;
-    use querymt_agent_runtime::config::MemberBuildSpec;
-    use querymt_agent_runtime::extension::{
+    use querymt_agent_kernel::config::MemberBuildSpec;
+    use querymt_agent_kernel::extension::{
         AgentRuntimeBuilder, Extension, ExtensionId, InstallError, MemberBuilder, MemberInstaller,
     };
 
@@ -837,7 +837,7 @@ mod installer_registered_on_the_port {
     #[tokio::test]
     async fn is_run_for_a_configured_member_and_for_one_built_on_first_use() {
         let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let factory: querymt_agent_runtime::extension::ExtensionFactory = {
+        let factory: querymt_agent_kernel::extension::ExtensionFactory = {
             let seen = seen.clone();
             Box::new(move |_env| Arc::new(Registers(seen)) as Arc<dyn Extension>)
         };
@@ -873,7 +873,7 @@ mod installer_registered_on_the_port {
 mod service_lifecycle {
     use super::*;
     use async_trait::async_trait;
-    use querymt_agent_runtime::tools::{ToolContext, ToolError};
+    use querymt_agent_kernel::tools::{ToolContext, ToolError};
 
     struct NoContext;
 
@@ -904,10 +904,10 @@ mod service_lifecycle {
             None,
             vec![],
             true,
-            querymt_agent_runtime::template::TemplateVars::default(),
+            querymt_agent_kernel::template::TemplateVars::default(),
             None,
             vec![],
-            querymt_agent_runtime::extension::scripted_stage_tests::Stages::none(),
+            querymt_agent_kernel::extension::scripted_stage_tests::Stages::none(),
             real_middleware(),
         )
         .await;

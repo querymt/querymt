@@ -32,12 +32,12 @@
 use anyhow::Result as AnyhowResult;
 use arc_swap::{ArcSwap, ArcSwapOption};
 use async_trait::async_trait;
-use querymt_agent_runtime::middleware::factory::MiddlewareFactory;
-use querymt_agent_runtime::middleware::{
+use querymt_agent_kernel::middleware::factory::MiddlewareFactory;
+use querymt_agent_kernel::middleware::{
     HookCx, Middleware, PreparedBatch, PreparedCallVerdict, Result, ToolCall, ToolResult, TurnInfo,
     TurnMiddleware,
 };
-use querymt_agent_runtime::tools::{FileAccess, ToolRegistry};
+use querymt_agent_kernel::tools::{FileAccess, ToolRegistry};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -334,9 +334,9 @@ impl MiddlewareFactory for ParallelEditGuardFactory {
     fn create(
         &self,
         config: &Value,
-        cx: &querymt_agent_runtime::middleware::factory::FactoryCx<'_>,
+        cx: &querymt_agent_kernel::middleware::factory::FactoryCx<'_>,
     ) -> AnyhowResult<Option<Arc<dyn Middleware>>> {
-        if !querymt_agent_runtime::middleware::enabled_flag(config)? {
+        if !querymt_agent_kernel::middleware::enabled_flag(config)? {
             return Ok(None);
         }
 
@@ -362,9 +362,9 @@ impl MiddlewareFactory for ParallelEditGuardFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::middleware::{ToolFunction, TurnInfo};
-    use querymt_agent_runtime::test_utils::HookRig;
-    use querymt_agent_runtime::tools::builtins::{EditTool, MultiEditTool, ReadTool, ShellTool};
+    use querymt_agent_kernel::middleware::{ToolFunction, TurnInfo};
+    use querymt_agent_kernel::test_utils::HookRig;
+    use querymt_agent_kernel::tools::builtins::{EditTool, MultiEditTool, ReadTool, ShellTool};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -392,7 +392,7 @@ mod tests {
             Self {
                 turn: middleware.begin_turn(&TurnInfo::new(
                     "s1",
-                    querymt_agent_runtime::agent::core::AgentMode::Build,
+                    querymt_agent_kernel::agent::core::AgentMode::Build,
                 )),
                 rig: HookRig::at_step("s1", 0),
             }
@@ -450,12 +450,12 @@ mod tests {
                 None,
             )
             .await;
-        let views: Vec<querymt_agent_runtime::middleware::PreparedToolCall<'_>> = calls
+        let views: Vec<querymt_agent_kernel::middleware::PreparedToolCall<'_>> = calls
             .iter()
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                |((call, args), access)| querymt_agent_kernel::middleware::PreparedToolCall {
                     call,
                     args,
                     access,
@@ -571,12 +571,12 @@ mod tests {
                 None,
             )
             .await;
-        let views: Vec<querymt_agent_runtime::middleware::PreparedToolCall<'_>> = calls
+        let views: Vec<querymt_agent_kernel::middleware::PreparedToolCall<'_>> = calls
             .iter()
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                |((call, args), access)| querymt_agent_kernel::middleware::PreparedToolCall {
                     call,
                     args,
                     access,
@@ -640,12 +640,12 @@ mod tests {
             .iter()
             .map(|path| FileAccess::writes([path.to_path_buf()]))
             .collect();
-        let views: Vec<querymt_agent_runtime::middleware::PreparedToolCall<'_>> = calls
+        let views: Vec<querymt_agent_kernel::middleware::PreparedToolCall<'_>> = calls
             .iter()
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                |((call, args), access)| querymt_agent_kernel::middleware::PreparedToolCall {
                     call,
                     args,
                     access,
@@ -700,14 +700,14 @@ mod tests {
         let calls = vec![edit("1", &root.join("a.md")), edit("2", &root.join("a.md"))];
         assert!(detect_in(&guard, &calls).await.is_empty());
 
-        let agent = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let agent = querymt_agent_kernel::test_utils::TestAgent::new().await;
         guard.bind_agent(&Arc::new(registry()), &agent.config.event_sink);
         assert_eq!(detect_in(&guard, &calls).await.len(), 1);
     }
 
     #[tokio::test]
     async fn bind_agent_shares_the_configs_registry_arc() {
-        let agent = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let agent = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let guard = ParallelEditGuard::new(ToolRegistry::new(), ParallelEditMode::Warn);
         guard.bind_agent(&agent.config.tool_registry, &agent.config.event_sink);
         assert!(Arc::ptr_eq(&guard.registry(), &agent.config.tool_registry));
@@ -715,7 +715,7 @@ mod tests {
 
     #[tokio::test]
     async fn builder_binds_the_same_registry_arc_into_the_guard() {
-        let agent = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let agent = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let guard = Arc::new(ParallelEditGuard::new(
             ToolRegistry::new(),
             ParallelEditMode::Warn,
@@ -730,7 +730,7 @@ mod tests {
     /// return the `parallel_edit_guard` notice published for the session.
     async fn flagged_notice(mode: ParallelEditMode) -> String {
         let (_dir, root) = temp_root();
-        let agent = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let agent = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = agent.create_session().await;
         let mut rx = agent.config.event_sink.fanout().subscribe();
 
@@ -829,10 +829,10 @@ mod tests {
     }
 
     async fn run_factory(config: Value) -> AnyhowResult<Option<Arc<dyn Middleware>>> {
-        let agent = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let agent = querymt_agent_kernel::test_utils::TestAgent::new().await;
         ParallelEditGuardFactory.create(
             &config,
-            &querymt_agent_runtime::middleware::factory::FactoryCx::of(&agent.config),
+            &querymt_agent_kernel::middleware::factory::FactoryCx::of(&agent.config),
         )
     }
 
@@ -851,12 +851,12 @@ mod tests {
                 None,
             )
             .await;
-        let views: Vec<querymt_agent_runtime::middleware::PreparedToolCall<'_>> = calls
+        let views: Vec<querymt_agent_kernel::middleware::PreparedToolCall<'_>> = calls
             .iter()
             .zip(&args)
             .zip(&accesses)
             .map(
-                |((call, args), access)| querymt_agent_runtime::middleware::PreparedToolCall {
+                |((call, args), access)| querymt_agent_kernel::middleware::PreparedToolCall {
                     call,
                     args,
                     access,

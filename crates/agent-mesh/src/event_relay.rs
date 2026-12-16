@@ -12,7 +12,7 @@ use kameo::message::{Context, Message};
 use querymt_agent_core::events::{
     AgentEvent, AgentEventKind, Durability, EventOrigin, classify_durability,
 };
-use querymt_agent_runtime::session::remote_sync::RemoteSyncState;
+use querymt_agent_kernel::session::remote_sync::RemoteSyncState;
 use querymt_agent_services::event_sink::EventSink;
 use serde::{Deserialize, Serialize};
 use std::ops::ControlFlow;
@@ -54,7 +54,7 @@ pub struct EventRelayActor {
     /// Running count of RelayedEvent messages received — used for loop diagnosis.
     received: u64,
     /// Host session used to fetch events the live relay missed.
-    gap_source: Option<std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>>,
+    gap_source: Option<std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>>,
     /// Highest host `session_seq` relayed so far (`0` = none yet).
     last_session_seq: i64,
     /// Highest host journal sequence persisted through this relay (`0` = unknown).
@@ -149,7 +149,7 @@ impl EventRelayActor {
     /// in the host's `session_seq`.
     pub(crate) fn with_gap_source(
         mut self,
-        session_ref: std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+        session_ref: std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
     ) -> Self {
         self.gap_source = Some(session_ref);
         self
@@ -391,8 +391,8 @@ impl Message<RelayedEvent> for EventRelayActor {
 mod tests {
     use super::*;
     use querymt_agent_core::events::{AgentEventKind, EventEnvelope, EventOrigin};
-    use querymt_agent_runtime::session::backend::StorageBackend;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
     use querymt_agent_services::event_fanout::EventFanout;
     use querymt_agent_services::event_sink::EventSink;
     use tokio::sync::mpsc;
@@ -401,7 +401,7 @@ mod tests {
         _label: &str,
     ) -> (
         Arc<EventSink>,
-        Arc<dyn querymt_agent_runtime::session::projection::EventJournal>,
+        Arc<dyn querymt_agent_kernel::session::projection::EventJournal>,
     ) {
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
         let journal = storage.event_journal();

@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-pub use querymt_agent_runtime::extension::RemoteModelAvailability;
-use querymt_agent_runtime::extension::{ModelSource, RefreshBudget, SourcedModel};
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+pub use querymt_agent_kernel::extension::RemoteModelAvailability;
+use querymt_agent_kernel::extension::{ModelSource, RefreshBudget, SourcedModel};
 
 /// Metadata about the current snapshot
 #[derive(Debug, Clone)]
@@ -815,9 +815,9 @@ pub mod catalog_fixture {
         error::LLMError,
         plugin::{Fut, LLMProviderFactory},
     };
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::test_utils::helpers::empty_plugin_registry;
     use tokio::sync::oneshot;
 
     type ListingGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
@@ -899,9 +899,9 @@ mod tests {
     use super::*;
     use futures_util::future::join_all;
     use querymt::LLMParams;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::test_utils::helpers::empty_plugin_registry;
 
     async fn make_test_config() -> Arc<KernelContext> {
         let (registry, _temp_dir) = empty_plugin_registry().unwrap();
@@ -953,8 +953,8 @@ mod tests {
         async fn refresh(
             &self,
             _: RefreshBudget,
-        ) -> Option<querymt_agent_runtime::extension::SourceRefresh> {
-            Some(querymt_agent_runtime::extension::SourceRefresh::empty(0))
+        ) -> Option<querymt_agent_kernel::extension::SourceRefresh> {
+            Some(querymt_agent_kernel::extension::SourceRefresh::empty(0))
         }
     }
 
@@ -983,8 +983,8 @@ mod tests {
 
     #[tokio::test]
     async fn model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh() {
-        use querymt_agent_runtime::send_agent::SendAgent;
-        let handle = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
+        use querymt_agent_kernel::send_agent::SendAgent;
+        let handle = querymt_agent_kernel::agent::AgentRuntime::from_config_with(
             make_test_config().await,
             crate::extensions(),
         );
@@ -1003,7 +1003,7 @@ mod tests {
         for method in ["querymt/models", "querymt/refreshModels"] {
             let params = serde_json::value::RawValue::from_string("{}".into()).unwrap();
             let response = handle
-                .ext_method(querymt_agent_runtime::acp::protocol::ExtRequest::new(
+                .ext_method(querymt_agent_kernel::acp::protocol::ExtRequest::new(
                     method,
                     Arc::from(params),
                 ))

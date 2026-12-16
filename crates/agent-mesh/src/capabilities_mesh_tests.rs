@@ -2,7 +2,7 @@
 //! build "a" is the mesh's extensions with no mesh running, build "b" a LAN
 //! mesh with an access store. The kernel's own golden test compares build
 //! "c" (no mesh) against the same files; the cases are
-//! `querymt_agent_runtime::control::capabilities_baseline_tests`.
+//! `querymt_agent_kernel::control::capabilities_baseline_tests`.
 //!
 //! One process holds one mesh (kameo has one global swarm), so every case is
 //! its own test; run the ignored generators with nextest, which starts a
@@ -11,11 +11,11 @@
 use std::sync::Arc;
 
 use querymt_agent_core::protocol::ExtRequest;
-use querymt_agent_runtime::control::capabilities_fixtures::{
+use querymt_agent_kernel::control::capabilities_fixtures::{
     Case, State, assert_case_report_is_otherwise_unchanged, assert_every_listed_method_is_served,
     names, write,
 };
-use querymt_agent_runtime::send_agent::SendAgent as _;
+use querymt_agent_kernel::send_agent::SendAgent as _;
 
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 
@@ -107,7 +107,7 @@ async fn mesh_access_methods_follow_the_access_store() {
 /// Covers agent-extensions / Mesh method while no mesh is running: the answer
 /// of `querymt/mesh/nodes` is the text the code before task 3.1 gave
 /// (recorded on 2026-12-11 from `37cca0586`, the tree before group 3, with the
-/// same fixture: no mesh, `RUNTIME_FEATURES`).
+/// same fixture: no mesh, `KERNEL_FEATURES`).
 #[tokio::test]
 async fn mesh_method_while_no_mesh_is_running() {
     let case = mesh_case(NO_FEATURES).await;

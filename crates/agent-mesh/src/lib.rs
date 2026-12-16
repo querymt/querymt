@@ -172,7 +172,7 @@ pub use handle::{
 pub use mesh_provider::SessionProviderMeshExt;
 
 /// Log and tracing targets come from module paths. The mesh's paths start
-/// with `querymt_agent_mesh` (they were `querymt_agent_runtime::agent::remote`
+/// with `querymt_agent_mesh` (they were `querymt_agent_kernel::agent::remote`
 /// before the mesh package existed), so a bare `querymt_agent=debug` filter
 /// keeps matching every agent crate (both `env_logger` and
 /// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
@@ -232,7 +232,7 @@ mod log_target_tests {
         assert!(env_logger_enables("querymt_agent_mesh=debug", &target));
         // A deep filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::agent::remote=debug",
+            "querymt_agent_kernel::agent::remote=debug",
             &target
         ));
         // Unrelated filters stay off.
@@ -244,7 +244,7 @@ mod log_target_tests {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_mesh=debug"));
         assert!(!tracing_enables!(
-            "querymt_agent_runtime::agent::remote=debug"
+            "querymt_agent_kernel::agent::remote=debug"
         ));
         assert!(!tracing_enables!("libp2p=debug"));
     }

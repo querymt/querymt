@@ -412,7 +412,7 @@ async fn worktree_fixture_composed(
     default_baseline: crate::worktree::BaselineMode,
     reject_announcements: bool,
     factory_override: Option<Arc<dyn querymt::plugin::LLMProviderFactory>>,
-    first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    first: Vec<querymt_agent_kernel::extension::ExtensionFactory>,
     tweak: impl FnOnce(&mut KernelContext),
 ) -> WorktreeExtFixture {
     let provider = Arc::new(Mutex::new(MockLlmProvider::new()));

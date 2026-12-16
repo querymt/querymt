@@ -14,21 +14,21 @@ use tempfile::TempDir;
 use tokio::sync::{Mutex, oneshot};
 
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_runtime::acp::protocol::ContentBlock;
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::agent::core::ToolPolicy;
-use querymt_agent_runtime::agent::execution::CycleOutcome;
-use querymt_agent_runtime::agent::execution::turn::{Turn, TurnEnv};
-use querymt_agent_runtime::session::backend::StorageBackend;
-use querymt_agent_runtime::session::provider::SessionHandle;
-use querymt_agent_runtime::session::runtime::RuntimeContext;
-use querymt_agent_runtime::session::store::SessionStore;
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::acp::protocol::ContentBlock;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::agent::core::ToolPolicy;
+use querymt_agent_kernel::agent::execution::CycleOutcome;
+use querymt_agent_kernel::agent::execution::turn::{Turn, TurnEnv};
+use querymt_agent_kernel::session::backend::StorageBackend;
+use querymt_agent_kernel::session::provider::SessionHandle;
+use querymt_agent_kernel::session::runtime::RuntimeContext;
+use querymt_agent_kernel::session::store::SessionStore;
+use querymt_agent_kernel::test_utils::{
     MockChatResponse, MockLlmProvider, MockSessionStore, SharedLlmProvider, TestProviderFactory,
     mock_llm_config, mock_plugin_registry, mock_querymt_tool_call, mock_session,
 };
 
-// Mock implementations moved to querymt_agent_runtime::test_utils::mocks
+// Mock implementations moved to querymt_agent_kernel::test_utils::mocks
 
 struct TestHarness {
     config: Arc<KernelContext>,
@@ -128,7 +128,7 @@ impl TestHarness {
                 if fail_for_mock.load(Ordering::SeqCst)
                     && message.role == querymt::chat::ChatRole::Assistant
                 {
-                    return Err(querymt_agent_runtime::session::error::SessionError::Other(
+                    return Err(querymt_agent_kernel::session::error::SessionError::Other(
                         "disk full".into(),
                     ));
                 }
@@ -177,7 +177,7 @@ impl TestHarness {
             .times(0..);
 
         let store: Arc<dyn SessionStore> = Arc::new(store);
-        let provider_context = querymt_agent_runtime::session::provider::SessionProvider::new(
+        let provider_context = querymt_agent_kernel::session::provider::SessionProvider::new(
             registry,
             store.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
@@ -197,7 +197,7 @@ impl TestHarness {
             .expect("load context");
 
         let event_journal_storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await
@@ -205,7 +205,7 @@ impl TestHarness {
         );
 
         let mut builder =
-            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+            querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder::from_provider(
                 event_journal_storage.clone(),
                 provider_context,
                 event_journal_storage.event_journal(),
@@ -225,13 +225,13 @@ impl TestHarness {
         let config = Arc::new(builder.build());
 
         // Create a SessionRuntime for the execution context
-        let session_runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
+        let session_runtime = querymt_agent_kernel::agent::core::SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
 
-        let (mut env, turn) = querymt_agent_runtime::test_utils::turn_parts(
+        let (mut env, turn) = querymt_agent_kernel::test_utils::turn_parts(
             &config,
             context,
             session_runtime,
@@ -279,17 +279,17 @@ impl TestHarness {
 
     async fn run_result(
         &mut self,
-    ) -> Result<CycleOutcome, querymt_agent_runtime::agent::execution::TurnError> {
+    ) -> Result<CycleOutcome, querymt_agent_kernel::agent::execution::TurnError> {
         self.refresh_env().await;
         self.turn.history =
-            querymt_agent_runtime::agent::execution::turn::History::load(&self.env.session_handle)
+            querymt_agent_kernel::agent::execution::turn::History::load(&self.env.session_handle)
                 .await
                 .expect("history loads");
-        querymt_agent_runtime::agent::execution::run_turn(
+        querymt_agent_kernel::agent::execution::run_turn(
             &self.config,
             &self.env,
             &mut self.turn,
-            querymt_agent_runtime::agent::core::AgentMode::Build,
+            querymt_agent_kernel::agent::core::AgentMode::Build,
         )
         .await
     }
@@ -367,7 +367,7 @@ async fn a_run_ending_after_a_steer_waits_for_its_suspended_delegation() {
     let (delegation_tx, delegation_rx) = oneshot::channel();
     let mut harness = TestHarness::new(vec![], Some(delegation_tx)).await;
     let inbox = Arc::new(
-        querymt_agent_runtime::agent::turn_control::SteeringInbox::new(
+        querymt_agent_kernel::agent::turn_control::SteeringInbox::new(
             querymt_agent_core::model::TurnId::new(),
         ),
     );
@@ -440,7 +440,7 @@ async fn a_run_ending_after_a_steer_waits_for_its_suspended_delegation() {
                 "steer-1".to_string(),
                 None,
                 vec![ContentBlock::Text(
-                    querymt_agent_runtime::acp::protocol::TextContent::new("how is it going?"),
+                    querymt_agent_kernel::acp::protocol::TextContent::new("how is it going?"),
                 )],
             )
             .await

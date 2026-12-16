@@ -6,11 +6,11 @@ pub use querymt_agent_acp::*;
 // the surface of this module is unchanged). The private import shadows it.
 #[allow(unused_imports, hidden_glob_reexports)]
 use querymt_agent_acp::elicitation_recovery;
-// The ACP vocabulary the kernel keeps (`querymt_agent_runtime::acp`); the two
+// The ACP vocabulary the kernel keeps (`querymt_agent_kernel::acp`); the two
 // hidden modules keep the attribute they have there.
 #[doc(hidden)]
-pub use querymt_agent_runtime::acp::{client_bridge, trace_context};
-pub use querymt_agent_runtime::acp::{cwd, protocol};
+pub use querymt_agent_kernel::acp::{client_bridge, trace_context};
+pub use querymt_agent_kernel::acp::{cwd, protocol};
 
 pub mod websocket;
 pub use websocket::serve_websocket;

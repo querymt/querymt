@@ -1,8 +1,8 @@
 use crate::ext::Schedules;
 use agent_client_protocol::Error;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::extension::{NewRemoteSchedule, ScheduleAction};
-use querymt_agent_runtime::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::extension::{NewRemoteSchedule, ScheduleAction};
+use querymt_agent_kernel::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
@@ -250,7 +250,7 @@ pub async fn get_schedule(
             .into_iter()
             .find(|schedule| schedule.public_id == request.schedule_public_id)
             .ok_or_else(|| {
-                Error::from(querymt_agent_runtime::error::AgentError::ScheduleNotFound {
+                Error::from(querymt_agent_kernel::error::AgentError::ScheduleNotFound {
                     schedule_public_id: request.schedule_public_id.clone(),
                 })
             })?;
@@ -261,7 +261,7 @@ pub async fn get_schedule(
         .get_schedule(&request.schedule_public_id)
         .await?
         .ok_or_else(|| {
-            Error::from(querymt_agent_runtime::error::AgentError::ScheduleNotFound {
+            Error::from(querymt_agent_kernel::error::AgentError::ScheduleNotFound {
                 schedule_public_id: request.schedule_public_id.clone(),
             })
         })?;
@@ -380,7 +380,7 @@ pub async fn schedule_action(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::session::domain_schedule::{ScheduleConfig, ScheduleState};
+    use querymt_agent_kernel::session::domain_schedule::{ScheduleConfig, ScheduleState};
     use time::OffsetDateTime;
 
     #[test]

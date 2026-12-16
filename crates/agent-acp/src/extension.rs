@@ -18,8 +18,8 @@ use crate::elicitation_recovery::{
     elicitation_recovery_denied,
 };
 use querymt_agent_core::type_map::TypeMap;
-use querymt_agent_runtime::acp::protocol::Error;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::acp::protocol::Error;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
 };
 use std::sync::Arc;
@@ -47,7 +47,7 @@ macro_rules! recovery_notification {
     ($ty:ident, $name:expr) => {
         pub(crate) struct $ty;
 
-        impl querymt_agent_runtime::extension::Notification for $ty {
+        impl querymt_agent_kernel::extension::Notification for $ty {
             const NAME: &'static str = $name;
             type Payload = serde_json::Value;
         }

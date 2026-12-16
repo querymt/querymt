@@ -677,7 +677,7 @@ async fn subagent_change_hook_failure_does_not_undo_the_change() {
 const REFUSAL: &str = r#"{"decision":"block","reason":"no prompts today"}"#;
 
 /// A hooks extension whose `user_prompt_submit` hook refuses every prompt.
-fn refusing_hooks(dir: &Path) -> querymt_agent_runtime::extension::ExtensionFactory {
+fn refusing_hooks(dir: &Path) -> querymt_agent_kernel::extension::ExtensionFactory {
     let hooks = crate::hooks::Hooks::new(enabled(|config| {
         config.user_prompt_submit = recording(dir, "prompt", REFUSAL);
     }))
@@ -781,35 +781,35 @@ async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
     // The members are composed with the hooks extension by an installer on
     // the root's port, as the mesh's installer composes them with its own.
     struct HooksForMembers(std::path::PathBuf);
-    impl querymt_agent_runtime::extension::MemberInstaller for HooksForMembers {
+    impl querymt_agent_kernel::extension::MemberInstaller for HooksForMembers {
         fn install_member(
             &self,
             _member: &crate::config::MemberBuildSpec,
-            builder: &mut querymt_agent_runtime::extension::MemberBuilder,
-        ) -> Result<(), querymt_agent_runtime::extension::InstallError> {
+            builder: &mut querymt_agent_kernel::extension::MemberBuilder,
+        ) -> Result<(), querymt_agent_kernel::extension::InstallError> {
             builder.extension(refusing_hooks(&self.0));
             Ok(())
         }
     }
     struct InstallsHooksForMembers(std::path::PathBuf);
-    impl querymt_agent_runtime::extension::Extension for InstallsHooksForMembers {
-        fn id(&self) -> querymt_agent_runtime::extension::ExtensionId {
-            querymt_agent_runtime::extension::ExtensionId::new("hooks for members")
+    impl querymt_agent_kernel::extension::Extension for InstallsHooksForMembers {
+        fn id(&self) -> querymt_agent_kernel::extension::ExtensionId {
+            querymt_agent_kernel::extension::ExtensionId::new("hooks for members")
         }
         fn install(
             self: Arc<Self>,
-            b: &mut querymt_agent_runtime::extension::AgentRuntimeBuilder,
-        ) -> Result<(), querymt_agent_runtime::extension::InstallError> {
+            b: &mut querymt_agent_kernel::extension::AgentRuntimeBuilder,
+        ) -> Result<(), querymt_agent_kernel::extension::InstallError> {
             b.ports()
                 .member_installer(Arc::new(HooksForMembers(self.0.clone())));
             Ok(())
         }
     }
-    let members_get_hooks: querymt_agent_runtime::extension::ExtensionFactory = {
+    let members_get_hooks: querymt_agent_kernel::extension::ExtensionFactory = {
         let hooks_dir = hooks_dir.clone();
         Box::new(move |_env| {
             Arc::new(InstallsHooksForMembers(hooks_dir))
-                as Arc<dyn querymt_agent_runtime::extension::Extension>
+                as Arc<dyn querymt_agent_kernel::extension::Extension>
         })
     };
     let mut member = crate::delegation::member::MemberBuildSpec::new(

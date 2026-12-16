@@ -15,12 +15,12 @@ use querymt_agent_core::events::{
     classify_durability,
 };
 use querymt_agent_core::protocol::{ContentBlock, TextContent};
-use querymt_agent_runtime::session::backend::StorageBackend as _;
-use querymt_agent_runtime::session::history_window::LoadWindow;
-use querymt_agent_runtime::session::load_snapshot::{
+use querymt_agent_kernel::session::backend::StorageBackend as _;
+use querymt_agent_kernel::session::history_window::LoadWindow;
+use querymt_agent_kernel::session::load_snapshot::{
     load_session_snapshot, load_session_snapshot_windowed,
 };
-use querymt_agent_runtime::session::store::SessionStore as _;
+use querymt_agent_kernel::session::store::SessionStore as _;
 use querymt_agent_session_core::SessionCore;
 use querymt_agent_session_core::input::SessionInput;
 use querymt_agent_session_core::testing::{TraceSpec, generate};
@@ -76,7 +76,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
     events: &[AgentEvent],
     live_from: Option<usize>,
 ) -> (String, Value, Value, Vec<AgentEvent>) {
-    let fixture = querymt_agent_runtime::session::run_reconcile::fixtures::fixture().await;
+    let fixture = querymt_agent_kernel::session::run_reconcile::fixtures::fixture().await;
     let sid = fixture
         .storage
         .create_session(None, None, None, None)
@@ -99,7 +99,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
         let mut kind = event.kind.clone();
         // Attempts are charged to the session that journals them.
         querymt_agent_session_core::testing::charge_to_session(&mut kind, &sid);
-        querymt_agent_runtime::session::run_reconcile::fixtures::seed(&fixture.storage, &sid, kind)
+        querymt_agent_kernel::session::run_reconcile::fixtures::seed(&fixture.storage, &sid, kind)
             .await;
     }
     if let Some(from) = live_from {
@@ -116,7 +116,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
         .await
         .expect("the agent observes the live tail");
     }
-    let agent = querymt_agent_runtime::agent::AgentRuntime::from_config(fixture.config.clone());
+    let agent = querymt_agent_kernel::agent::AgentRuntime::from_config(fixture.config.clone());
     let view_store = fixture.storage.view_store().expect("a view store");
     let windowed = load_session_snapshot_windowed(
         &agent,
@@ -138,7 +138,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
         .expect("the snapshot builds");
     // What the transport sends: the snapshot scoped to gpui's capabilities.
     let response =
-        |snapshot: &querymt_agent_runtime::session::load_snapshot::SessionLoadSnapshot| {
+        |snapshot: &querymt_agent_kernel::session::load_snapshot::SessionLoadSnapshot| {
             let mut response = json!({ "_meta": { "querymt/sessionLoadSnapshot.v1": snapshot } });
             crate::shared::scope_load_cursor_updates(
                 response["_meta"].as_object_mut(),
@@ -146,7 +146,7 @@ pub(super) async fn agent_snapshots_with_live_tail(
             );
             response
         };
-    let stored = querymt_agent_runtime::session::projection::EventJournal::load_session_stream(
+    let stored = querymt_agent_kernel::session::projection::EventJournal::load_session_stream(
         fixture.storage.as_ref(),
         &sid,
         None,

@@ -16,7 +16,7 @@ use crate::ext_recipes::recipe_service_of;
 pub use querymt_agent_protocol_types::models::{
     ModelEntry, RecipeDownloadState, RecipePin, RecipeSummary, RecipeVariantRef,
 };
-use querymt_agent_runtime::agent::agent_config::KernelContext;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
 
 /// TTL for local provider model listings (relatively stable).
 const LOCAL_TTL: Duration = Duration::from_secs(300); // 5 min
@@ -24,7 +24,7 @@ const LOCAL_TTL: Duration = Duration::from_secs(300); // 5 min
 /// TTL for remote mesh model listings (dynamic topology).
 const REMOTE_TTL: Duration = Duration::from_secs(60); // 1 min
 
-pub use querymt_agent_runtime::extension::RemoteModelEnumerator;
+pub use querymt_agent_kernel::extension::RemoteModelEnumerator;
 
 /// Shared model registry with dual moka caches.
 ///

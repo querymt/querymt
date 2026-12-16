@@ -25,14 +25,14 @@ use crate::ext_auth::Auth;
 use crate::ext_models::{LocalModelsPort, Models};
 use crate::ext_recipes::{RecipeState, Recipes};
 use crate::model_inventory::ModelInventory;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::extension::{
     ExtensionEnv, ExtensionFactory, InstallError, LocalModels, MemberBuilder, MemberInstaller,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The condition of a method every runtime serves.
-pub(crate) fn always(_: &querymt_agent_runtime::agent::AgentRuntime) -> bool {
+pub(crate) fn always(_: &querymt_agent_kernel::agent::AgentRuntime) -> bool {
     true
 }
 
@@ -42,7 +42,7 @@ pub(crate) fn reply_value<T: serde::Serialize>(
     value: &T,
 ) -> Result<serde_json::Value, agent_client_protocol::Error> {
     serde_json::to_value(value).map_err(|e| {
-        agent_client_protocol::Error::from(querymt_agent_runtime::error::AgentError::Serialization(
+        agent_client_protocol::Error::from(querymt_agent_kernel::error::AgentError::Serialization(
             e.to_string(),
         ))
     })
@@ -60,7 +60,7 @@ impl ProvidersState {
     /// Gives the inventory the runtime's model sources and starts the
     /// announcer of catalog changes, once: when the runtime starts its
     /// extensions, or when a derived member (never started) is built.
-    pub(crate) fn start_models(&self, runtime: &Arc<querymt_agent_runtime::agent::AgentRuntime>) {
+    pub(crate) fn start_models(&self, runtime: &Arc<querymt_agent_kernel::agent::AgentRuntime>) {
         if !self.models_started.swap(true, Ordering::AcqRel) {
             crate::ext_models::start_models(&self.inventory, runtime);
         }
@@ -72,7 +72,7 @@ impl ProvidersState {
         #[cfg(feature = "oauth")]
         let profiles = env
             .state
-            .get::<querymt_agent_runtime::agent::handle::ProfileRuntimeSlot>();
+            .get::<querymt_agent_kernel::agent::handle::ProfileRuntimeSlot>();
         env.state.get_or_init(|| {
             let inventory = ModelInventory::new(env.config.clone());
             let oauth = OAuthService::new(
@@ -100,7 +100,7 @@ impl ModelInventory {
     /// The model inventory of `runtime`, when the models extension is
     /// installed in it.
     #[must_use]
-    pub fn of(runtime: &querymt_agent_runtime::agent::AgentRuntime) -> Option<ModelInventory> {
+    pub fn of(runtime: &querymt_agent_kernel::agent::AgentRuntime) -> Option<ModelInventory> {
         runtime
             .runtime_state()
             .get::<ProvidersState>()
@@ -112,7 +112,7 @@ impl ModelInventory {
 /// when there are none, and the local models enumerated from config when that
 /// is still empty; `None` gives an empty list.
 pub async fn models_or_enumerate_local(
-    config: &querymt_agent_runtime::agent::agent_config::KernelContext,
+    config: &querymt_agent_kernel::agent::agent_config::KernelContext,
     inventory: Option<&ModelInventory>,
 ) -> Vec<crate::model_registry::ModelEntry> {
     let Some(inventory) = inventory else {
@@ -171,7 +171,7 @@ pub(crate) struct ProvidersMember {
 impl MemberInstaller for ProvidersMember {
     fn install_member(
         &self,
-        _member: &querymt_agent_runtime::config::MemberBuildSpec,
+        _member: &querymt_agent_kernel::config::MemberBuildSpec,
         builder: &mut MemberBuilder,
     ) -> Result<(), InstallError> {
         if let Some(service) = self.parent.service() {
@@ -196,7 +196,7 @@ impl MemberInstaller for ProvidersMember {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::extension::{
+    use querymt_agent_kernel::extension::{
         AgentRuntimeBuilder, Extension, ExtensionId, ModelSource, RefreshBudget, SourceRefresh,
         SourcedModel,
     };
@@ -232,7 +232,7 @@ mod tests {
     impl MemberInstaller for SourcedMember {
         fn install_member(
             &self,
-            _member: &querymt_agent_runtime::config::MemberBuildSpec,
+            _member: &querymt_agent_kernel::config::MemberBuildSpec,
             builder: &mut MemberBuilder,
         ) -> Result<(), InstallError> {
             builder.extension(Box::new(|_| {
@@ -263,7 +263,7 @@ mod tests {
     /// the inventory its sources at construction.
     #[tokio::test]
     async fn a_derived_member_lists_the_models_of_its_sources() {
-        use querymt_agent_runtime::agent::derive_member::{MemberBase, derive_member};
+        use querymt_agent_kernel::agent::derive_member::{MemberBase, derive_member};
 
         let mut extensions = extensions();
         extensions.push(Box::new(|_| {
@@ -271,23 +271,23 @@ mod tests {
                 gives_members: true,
             })
         }));
-        let agent = querymt_agent_runtime::test_utils::TestAgent::new()
+        let agent = querymt_agent_kernel::test_utils::TestAgent::new()
             .await
             .with_extensions(extensions);
         let base = MemberBase {
             plugin_registry: agent.config.provider.plugin_registry(),
             storage: Arc::new(
-                querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                     ":memory:".into(),
                 )
                 .await
                 .unwrap(),
             ),
             event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
         };
         let mut spec =
-            querymt_agent_runtime::config::MemberBuildSpec::new("coder".try_into().unwrap());
+            querymt_agent_kernel::config::MemberBuildSpec::new("coder".try_into().unwrap());
         spec.llm_config = Some(querymt::LLMParams::new().provider("mock").model("mock"));
         let member = derive_member(&spec, &base, agent.handle.ports().member_installers()).unwrap();
 
@@ -305,7 +305,7 @@ mod tests {
 /// Log and tracing targets come from module paths. The providers' paths start with
 /// `querymt_agent_providers` since task 8.7, so a bare `querymt_agent=debug` filter keeps
 /// matching them (`env_logger` and `tracing_subscriber::EnvFilter` match targets by string
-/// prefix), while a filter written against the old `querymt_agent_runtime::model_inventory`
+/// prefix), while a filter written against the old `querymt_agent_kernel::model_inventory`
 /// (or `::auth`, `::session::recipes`) path no longer does.
 #[cfg(test)]
 mod log_target_tests {
@@ -367,7 +367,7 @@ mod log_target_tests {
         ));
         // A filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::model_inventory=debug",
+            "querymt_agent_kernel::model_inventory=debug",
             &target
         ));
         assert!(!env_logger_enables("libp2p=debug", &target));
@@ -378,7 +378,7 @@ mod log_target_tests {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_providers=debug"));
         assert!(!tracing_enables!(
-            "querymt_agent_runtime::model_inventory=debug"
+            "querymt_agent_kernel::model_inventory=debug"
         ));
         assert!(!tracing_enables!("libp2p=debug"));
     }

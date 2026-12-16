@@ -25,7 +25,7 @@ use crate::test_utils::{
     mock_plugin_registry_in, mock_querymt_tool_call,
 };
 use querymt_agent_delegation::RosterHandle as _;
-use querymt_agent_runtime::extension::PortId;
+use querymt_agent_kernel::extension::PortId;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -209,7 +209,7 @@ fn differences(
         )*};
     }
     {
-        use querymt_agent_runtime::extension::hook_stages::*;
+        use querymt_agent_kernel::extension::hook_stages::*;
         use querymt_agent_services::control::delegation_stages::*;
         stages!(
             SessionEndRequest,

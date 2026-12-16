@@ -31,7 +31,7 @@ use querymt_agent::model::{AgentMessage, MessagePart};
 use querymt_agent::send_agent::SendAgent;
 use querymt_agent::session::SqliteStorage;
 use querymt_agent::session::store::SessionStore;
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory,
     mock_plugin_registry, mock_querymt_tool_call,
 };

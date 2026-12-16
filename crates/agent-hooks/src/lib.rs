@@ -20,18 +20,18 @@ pub use engine::{
     UserPromptSubmitRequest, UserPromptSubmitResult,
 };
 pub use error::HookError;
-pub use querymt_agent_runtime::config::{
+pub use querymt_agent_kernel::config::{
     HookCommandConfig, HookConfigError, HookEventConfig, HookHandlerConfig, HookMcpToolConfig,
     HooksConfig, MatcherGroupConfig,
 };
 
-pub use querymt_agent_runtime::extension::hook_stages::permission_mode_label;
+pub use querymt_agent_kernel::extension::hook_stages::permission_mode_label;
 
 /// Log and tracing targets come from module paths. The hook engine's paths
 /// start with `querymt_agent_hooks` since task 8.2, so a bare `querymt_agent=debug`
 /// filter keeps matching them (`env_logger` and `tracing_subscriber::EnvFilter`
 /// match targets by string prefix), while a filter written against the old
-/// `querymt_agent_runtime::hooks` path no longer does.
+/// `querymt_agent_kernel::hooks` path no longer does.
 #[cfg(test)]
 mod log_target_tests {
     use tracing_subscriber::EnvFilter;
@@ -89,7 +89,7 @@ mod log_target_tests {
         ));
         // A filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::hooks=debug",
+            "querymt_agent_kernel::hooks=debug",
             &target
         ));
         assert!(!env_logger_enables("libp2p=debug", &target));
@@ -99,7 +99,7 @@ mod log_target_tests {
     fn tracing_env_filters_match_hook_targets() {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_hooks=debug"));
-        assert!(!tracing_enables!("querymt_agent_runtime::hooks=debug"));
+        assert!(!tracing_enables!("querymt_agent_kernel::hooks=debug"));
         assert!(!tracing_enables!("libp2p=debug"));
     }
 }

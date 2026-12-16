@@ -1,6 +1,6 @@
 //! Load options for `.agents` Protocol discovery.
 
-use querymt_agent_runtime::config::{DotagentsStrictness, DotagentsTaskTrustPolicy};
+use querymt_agent_kernel::config::{DotagentsStrictness, DotagentsTaskTrustPolicy};
 
 use std::path::PathBuf;
 
@@ -30,7 +30,7 @@ pub enum DotagentsSkillScan {
 
 impl DotagentsSkillScan {
     /// The scan an agent's skills configuration selects.
-    pub fn from_config(skills: &querymt_agent_runtime::config::SkillsConfig) -> Self {
+    pub fn from_config(skills: &querymt_agent_kernel::config::SkillsConfig) -> Self {
         Self::Configured {
             include_external: skills.include_external,
             paths: skills.paths.clone(),

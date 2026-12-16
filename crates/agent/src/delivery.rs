@@ -18,12 +18,12 @@ use crate::knowledge::repository::delivery::{DELIVERY_TIMEOUT, run_bounded};
 use crate::knowledge::repository::policy::GET_TOOL;
 use querymt_agent_core::HookContextContribution;
 use querymt_agent_core::stage::StageError;
-use querymt_agent_runtime::config::MemberBuildSpec;
-use querymt_agent_runtime::extension::hook_stages::{
+use querymt_agent_kernel::config::MemberBuildSpec;
+use querymt_agent_kernel::extension::hook_stages::{
     PostToolUseRequest, PostToolUseResult, SessionPrepared, SessionPreparedOutcome,
     UserPromptSubmitRequest, UserPromptSubmitResult,
 };
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, Extension, ExtensionFactory, ExtensionId, Handles, InstallError,
     MemberBuilder, MemberInstaller, Phase, StageCx,
 };

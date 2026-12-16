@@ -8,10 +8,10 @@
 use crate::roster::AgentRoster;
 use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
 use querymt_agent_core::delegation::roster::AgentInfo;
-use querymt_agent_runtime::acp::protocol::Error;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::acp::protocol::Error;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, Extension, ExtensionEnv, ExtensionId, HostedSession, InstallError,
     MemberRuntimes, SessionHost,
 };
@@ -184,7 +184,7 @@ impl DelegationMembers {
 #[cfg(any(test, feature = "test-support"))]
 pub fn members_factory(
     roster: Arc<AgentRoster>,
-) -> querymt_agent_runtime::extension::ExtensionFactory {
+) -> querymt_agent_kernel::extension::ExtensionFactory {
     members_factory_with(roster, DelegateModelOverrideStore::default())
 }
 
@@ -194,7 +194,7 @@ pub fn members_factory(
 #[cfg(any(test, feature = "test-support"))]
 pub fn members_factory_without_root_roster(
     roster: Arc<AgentRoster>,
-) -> querymt_agent_runtime::extension::ExtensionFactory {
+) -> querymt_agent_kernel::extension::ExtensionFactory {
     Box::new(move |env| {
         Arc::new(DelegationMembers::with_slot(
             env,
@@ -211,7 +211,7 @@ pub fn members_factory_without_root_roster(
 pub fn members_factory_with(
     roster: Arc<AgentRoster>,
     overrides: DelegateModelOverrideStore,
-) -> querymt_agent_runtime::extension::ExtensionFactory {
+) -> querymt_agent_kernel::extension::ExtensionFactory {
     Box::new(move |env| {
         Arc::new(DelegationMembers::of(
             env,
@@ -246,15 +246,15 @@ impl Extension for DelegationMembers {
 mod tests {
     use super::*;
     use querymt::LLMParams;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::test_utils::helpers::empty_plugin_registry;
 
     /// A handle over a configuration, with the given factories.
     async fn handle_with(
         factories: impl FnOnce(
             Arc<AgentRoster>,
-        ) -> Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+        ) -> Vec<querymt_agent_kernel::extension::ExtensionFactory>,
     ) -> (Arc<AgentRuntime>, tempfile::TempDir) {
         let (registry, dir) = empty_plugin_registry().expect("empty plugin registry");
         let registry = Arc::new(registry);
@@ -326,7 +326,7 @@ mod tests {
         let overrides = DelegateModelOverrideStore::default();
         let (handle, _dir) = handle_with(|roster| {
             let spec = |id: &str| {
-                querymt_agent_runtime::config::MemberBuildSpec::new(
+                querymt_agent_kernel::config::MemberBuildSpec::new(
                     crate::roster::AgentId::try_from(id).unwrap(),
                 )
             };

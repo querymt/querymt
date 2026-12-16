@@ -16,9 +16,9 @@ use querymt_agent_core::protocol::{
     Error, ExtNotification, ExtRequest, ExtResponse, LoadSessionResponse, ResumeSessionResponse,
     SessionConfigOption,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-pub(crate) use querymt_agent_runtime::agent::handle::utils;
-use querymt_agent_runtime::extension::SessionEndpoint;
+use querymt_agent_kernel::agent::AgentRuntime;
+pub(crate) use querymt_agent_kernel::agent::handle::utils;
+use querymt_agent_kernel::extension::SessionEndpoint;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 

@@ -2,14 +2,14 @@
 //! The two tests moved here from `agent/prompt_usage_tests.rs` in task 9.2: they
 //! name the ACP translation. The rig is `test_utils::prompt_usage_rig`.
 
-use querymt_agent_runtime::test_utils::prompt_usage_rig::*;
+use querymt_agent_kernel::test_utils::prompt_usage_rig::*;
 
 /// The `usage_update`s a client replaying `events` receives, as `(used, size)`.
 fn replayed_usage(
     session: &str,
     events: Vec<querymt_agent_core::events::AgentEvent>,
 ) -> Vec<(u64, u64)> {
-    use querymt_agent_runtime::acp::protocol::SessionUpdate;
+    use querymt_agent_kernel::acp::protocol::SessionUpdate;
     crate::shared::replay_agent_events_to_session_notifications(session, events)
         .into_iter()
         .filter_map(|notification| match notification.update {

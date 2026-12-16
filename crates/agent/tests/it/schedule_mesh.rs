@@ -19,12 +19,12 @@ use querymt_agent_mesh::node_manager::{
     PauseRemoteSchedule, RemoteNodeManager, ResumeRemoteSchedule, ResumeRemoteSession, TestPeer,
 };
 use querymt_agent_mesh::test_helpers::fixtures::{self, get_test_mesh, test_agent_config};
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::agent::core::SessionRuntime;
-use querymt_agent_runtime::agent::session_actor::SessionActor;
-use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-use querymt_agent_runtime::extension::ExtensionEnv;
-use querymt_agent_runtime::session::domain_schedule::ScheduleTrigger;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::agent::core::SessionRuntime;
+use querymt_agent_kernel::agent::session_actor::SessionActor;
+use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+use querymt_agent_kernel::extension::ExtensionEnv;
+use querymt_agent_kernel::session::domain_schedule::ScheduleTrigger;
 use querymt_agent_scheduler::Schedules;
 use querymt_remote::NodeId;
 use std::collections::HashMap;
@@ -130,7 +130,7 @@ async fn spawn_test_node_manager_with_mesh()
     let nm = RemoteNodeManager::new(
         config.clone(),
         registry.clone(),
-        std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+        std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
             config.clone(),
         )),
         Some(mesh.clone()),
@@ -152,7 +152,7 @@ async fn local_schedule_fires_after_scheduler_restart_without_mesh() {
 }
 
 async fn verify_schedule_after_scheduler_restart(peer_origin: bool) {
-    use querymt_agent_runtime::session::domain_schedule::{ScheduleOrigin, ScheduleState};
+    use querymt_agent_kernel::session::domain_schedule::{ScheduleOrigin, ScheduleState};
     use querymt_agent_scheduler::scheduler::{SchedulerActor, SchedulerConfig};
     use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 
@@ -172,7 +172,7 @@ async fn verify_schedule_after_scheduler_restart(peer_origin: bool) {
         .create_scheduled_task(
             &session_id,
             "scheduled restart fixture",
-            querymt_agent_runtime::session::domain_schedule::ScheduleTrigger::Interval {
+            querymt_agent_kernel::session::domain_schedule::ScheduleTrigger::Interval {
                 seconds: 3600,
             },
             None,
@@ -272,7 +272,7 @@ async fn verify_schedule_after_scheduler_restart(peer_origin: bool) {
 #[tokio::test]
 async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_scheduler() {
     use kameo::actor::Spawn;
-    use querymt_agent_runtime::session::domain_schedule::ScheduleState;
+    use querymt_agent_kernel::session::domain_schedule::ScheduleState;
     use querymt_agent_scheduler::scheduler::{SchedulerActor, SchedulerHandle};
     use querymt_remote::{
         MeshAccessStore, MeshStateStore,
@@ -296,7 +296,7 @@ async fn sessions_grant_creates_schedule_and_peer_actions_recover_stopped_schedu
     let manager = RemoteNodeManager::spawn(RemoteNodeManager::new(
         config.clone(),
         registry.clone(),
-        std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+        std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
             config.clone(),
         )),
         None,
@@ -418,7 +418,7 @@ async fn sessions_off_blocks_an_existing_reference() {
     let runtime = SessionRuntime::new(
         Some(workspace.path().canonicalize().unwrap()),
         HashMap::new(),
-        querymt_agent_runtime::agent::core::McpToolState::empty(),
+        querymt_agent_kernel::agent::core::McpToolState::empty(),
     );
     let stored = config
         .provider
@@ -506,7 +506,7 @@ async fn sessions_off_blocks_an_existing_reference() {
         session_ask_for(
             actor,
             &session_id,
-            &querymt_agent_runtime::agent::messages::GetHistory,
+            &querymt_agent_kernel::agent::messages::GetHistory,
         )
     };
     let preview = || {
@@ -552,7 +552,7 @@ async fn sessions_off_blocks_an_existing_reference() {
         session_ask_for(
             actor,
             &session_id,
-            &querymt_agent_runtime::agent::messages::ReadRemoteFile {
+            &querymt_agent_kernel::agent::messages::ReadRemoteFile {
                 path: path.to_owned(),
                 offset: 0,
                 limit: 10,
@@ -570,7 +570,7 @@ async fn sessions_off_blocks_an_existing_reference() {
                 session_ask_for(
                     actor,
                     &session_id,
-                    &querymt_agent_runtime::agent::messages::GetFileIndex
+                    &querymt_agent_kernel::agent::messages::GetFileIndex
                 )
             )
             .await,
@@ -578,7 +578,7 @@ async fn sessions_off_blocks_an_existing_reference() {
     ));
     #[cfg(target_os = "linux")]
     {
-        use querymt_agent_runtime::agent::file_proxy::ReadRemoteFileResponse;
+        use querymt_agent_kernel::agent::file_proxy::ReadRemoteFileResponse;
         std::fs::write(workspace.path().join("example.txt"), "from workspace\n").unwrap();
         let external = tempfile::NamedTempFile::new().unwrap();
         std::os::unix::fs::symlink(external.path(), workspace.path().join("external.txt")).unwrap();
@@ -695,7 +695,7 @@ async fn sessions_off_blocks_an_existing_reference() {
             .len(),
         1
     );
-    use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+    use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
     for id in [&created.session_id, &forked.session_id] {
         assert_eq!(
             history_store.get_session(id).await.unwrap().unwrap().cwd,
@@ -716,7 +716,7 @@ async fn sessions_off_blocks_an_existing_reference() {
                 session_id: session_id.clone(),
                 prompt: "inert scheduled work".into(),
                 trigger:
-                    querymt_agent_runtime::session::domain_schedule::ScheduleTrigger::Interval {
+                    querymt_agent_kernel::session::domain_schedule::ScheduleTrigger::Interval {
                         seconds: 3600,
                     },
                 max_steps: None,
@@ -821,7 +821,7 @@ async fn sessions_off_blocks_an_existing_reference() {
     assert_eq!(denied.active_sessions, None);
     assert!(denied.capabilities.is_empty());
     assert!(
-        querymt_agent_runtime::agent::local_session::LocalSession::new(
+        querymt_agent_kernel::agent::local_session::LocalSession::new(
             session_id.clone(),
             session.clone(),
             config.clone()
@@ -869,7 +869,7 @@ async fn test_remote_schedule_lifecycle() {
     let request = CreateRemoteSchedule {
         session_id: session.session_id.clone(),
         prompt: "run every minute".into(),
-        trigger: querymt_agent_runtime::session::domain_schedule::ScheduleTrigger::Interval {
+        trigger: querymt_agent_kernel::session::domain_schedule::ScheduleTrigger::Interval {
             seconds: 60,
         },
         max_steps: Some(5),

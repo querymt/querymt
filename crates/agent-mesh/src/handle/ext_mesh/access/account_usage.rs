@@ -2,8 +2,8 @@
 use super::*;
 use crate::RemoteNodeManager;
 use querymt_agent_protocol_types::models::{ProviderAccountState, ProviderAccountStatus};
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::extension::LocalModels;
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::extension::LocalModels;
 use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
 use querymt_remote::peer_access::quota::QuotaStore;
 use std::time::Duration;

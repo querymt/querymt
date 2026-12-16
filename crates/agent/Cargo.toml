@@ -13,12 +13,12 @@ description = "Agent and Session management for querymt"
 [features]
 default = ["plugin-loaders"]
 # Enables the ACP WebSocket and SFT export API server without dashboard assets.
-api = ["querymt-agent-runtime/api"]
+api = ["querymt-agent-kernel/api"]
 # QueryMT core runtime is always enabled; this remains as a compatibility alias
 # for embedders that want the agent without dynamic plugin loading.
 plugin-host-only = ["agent-mcp", "agent-tracing"]
 # Desktop/plugin-loading support. Mobile embedders should use plugin-host-only.
-plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-runtime/plugin-loaders", "querymt-agent-providers/plugin-loaders"]
+plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-kernel/plugin-loaders", "querymt-agent-providers/plugin-loaders"]
 agent-mcp = ["querymt/mcp"]
 agent-tracing = ["querymt/tracing"]
 # The dashboard server without the UI: dashboard routes, the same-origin ACP guard,
@@ -33,7 +33,7 @@ dashboard-server = ["api", "plugin-loaders", "dep:flate2"]
 # (release artifact).
 dashboard = ["dashboard-server", "dep:wasm-bindgen-cli-support"]
 # Enables OAuth token support for authentication (reads tokens from system keyring)
-oauth = ["querymt-utils/oauth", "querymt-agent-runtime/oauth", "querymt-agent-providers/oauth"]
+oauth = ["querymt-utils/oauth", "querymt-agent-kernel/oauth", "querymt-agent-providers/oauth"]
 
 zbus-secret-service = ["querymt-utils/zbus-secret-service"]
 systemd-credentials = ["querymt-utils/systemd-credentials"]
@@ -54,7 +54,7 @@ querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 querymt-agent-index = { path = "../agent-index" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
-querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-providers = { path = "../agent-providers" }
 querymt-agent-hooks = { path = "../agent-hooks" }
 querymt-agent-worktree = { path = "../agent-worktree" }
@@ -134,7 +134,7 @@ wasm-bindgen-cli-support = { version = "=0.2.130", optional = true }
 flate2 = { version = "1", optional = true }
 
 [dev-dependencies]
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
 querymt-agent-providers = { path = "../agent-providers", features = ["test-support"] }
 querymt-agent-mesh = { path = "../agent-mesh", features = ["test-support"] }
 querymt-agent-delegation = { path = "../agent-delegation", features = ["test-support"] }

@@ -1,6 +1,6 @@
 //! Typed errors for hook configuration and execution.
 
-use querymt_agent_runtime::config::HookConfigError;
+use querymt_agent_kernel::config::HookConfigError;
 use thiserror::Error;
 
 /// A hook handler that could not be run or that reported failure.

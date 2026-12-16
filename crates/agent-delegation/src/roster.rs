@@ -9,9 +9,9 @@ use super::member::{MemberBuildSpec, MemberContext, build_local_member};
 use arc_swap::ArcSwap;
 use once_cell::sync::OnceCell;
 use querymt::LLMParams;
-use querymt_agent_runtime::acp::protocol::Error as AcpError;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::extension::SessionEndpoint;
+use querymt_agent_kernel::acp::protocol::Error as AcpError;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::extension::SessionEndpoint;
 // The plain data lives in `querymt-agent-core` (design D1); the runtime's own
 // paths and the facade keep resolving. The mesh and the scheduler import from
 // core.
@@ -93,7 +93,7 @@ impl MemberAgent {
     /// Opens a session bound to a preallocated isolated workspace.
     pub async fn create_isolated_delegation_session(
         &self,
-        workspace: querymt_agent_runtime::worktree::WorkspaceBinding,
+        workspace: querymt_agent_kernel::worktree::WorkspaceBinding,
         parent_session_id: String,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
@@ -112,9 +112,9 @@ impl MemberAgent {
     /// checkout on this node.
     pub async fn create_handoff_delegation_session(
         &self,
-        workspace: querymt_agent_runtime::worktree::WorkspaceBinding,
+        workspace: querymt_agent_kernel::worktree::WorkspaceBinding,
         parent_session_id: String,
-        pending: querymt_agent_runtime::worktree::PendingHandoff,
+        pending: querymt_agent_kernel::worktree::PendingHandoff,
         seed: Option<String>,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
@@ -133,9 +133,9 @@ impl MemberAgent {
         &self,
         root: &AgentRuntime,
         session_id: &str,
-        patch: querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch,
-    ) -> querymt_agent_runtime::session::error::SessionResult<
-        querymt_agent_runtime::session::lifecycle::SessionLifecycle,
+        patch: querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch,
+    ) -> querymt_agent_kernel::session::error::SessionResult<
+        querymt_agent_kernel::session::lifecycle::SessionLifecycle,
     > {
         match self {
             Self::Local(handle) => handle.set_session_lifecycle(session_id, patch).await,
@@ -146,7 +146,7 @@ impl MemberAgent {
                         .await
                 }
                 None => Err(
-                    querymt_agent_runtime::session::error::SessionError::InvalidOperation(
+                    querymt_agent_kernel::session::error::SessionError::InvalidOperation(
                         "remote delegation requires a mesh".into(),
                     ),
                 ),
@@ -522,7 +522,7 @@ impl AgentRoster {
 #[doc(hidden)]
 pub fn test_roster_on(
     plugin_registry: Arc<querymt::plugin::host::PluginRegistry>,
-    storage: Arc<dyn querymt_agent_runtime::session::backend::StorageBackend>,
+    storage: Arc<dyn querymt_agent_kernel::session::backend::StorageBackend>,
 ) -> Arc<AgentRoster> {
     Arc::new(AgentRoster::new(
         MemberContext::for_tests(plugin_registry, storage),
@@ -536,9 +536,9 @@ pub fn test_roster_on(
 #[doc(hidden)]
 pub async fn test_roster() -> (Arc<AgentRoster>, tempfile::TempDir) {
     let (registry, dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     let storage = Arc::new(
-        querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap(),
     );

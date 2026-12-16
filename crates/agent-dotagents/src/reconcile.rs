@@ -21,11 +21,11 @@
 
 use std::sync::Arc;
 
-use querymt_agent_runtime::session::domain::{Task, TaskKind, TaskStatus};
-use querymt_agent_runtime::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
-use querymt_agent_runtime::session::error::{SessionError, SessionResult};
-use querymt_agent_runtime::session::repository::ScheduleRepository;
-use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_kernel::session::domain::{Task, TaskKind, TaskStatus};
+use querymt_agent_kernel::session::domain_schedule::{Schedule, ScheduleState, ScheduleTrigger};
+use querymt_agent_kernel::session::error::{SessionError, SessionResult};
+use querymt_agent_kernel::session::repository::ScheduleRepository;
+use querymt_agent_kernel::session::store::SessionStore;
 
 use super::tasks::{
     DotagentsAutomationBinding, DotagentsTaskActivation, DotagentsTaskOwnership,

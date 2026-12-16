@@ -13,7 +13,7 @@ knowledge_sources: ["crates/agent-providers/src/lib.rs", "crates/agent-providers
 which `querymt-agent` forwards) holds the provider accounts and their OAuth flows, the model
 inventory and the catalog, and the model recipes with their downloads. It was `auth/`,
 `model_inventory.rs`, `model_registry.rs`, `session/recipes*` and the `ext_auth`, `ext_models`,
-`ext_recipes`, `ext_providers` and `recipe_downloads` files of `querymt-agent-runtime`; the
+`ext_recipes`, `ext_providers` and `recipe_downloads` files of `querymt-agent-kernel`; the
 runtime has no `querymt-recipes` dependency any more. Log and tracing targets start with
 `querymt_agent_providers::`.
 
@@ -37,7 +37,7 @@ runtime has no `querymt-recipes` dependency any more. Log and tracing targets st
 
 `mcp_auth.rs` (the MCP credential store and its helpers), `session/oauth_key_resolver.rs`, the
 `ModelSelection`, `LocalModels` and `ModelSource` ports and `SessionProvider` stay in
-`querymt-agent-runtime`. The package calls two `SessionProvider` items (`provider_resolver`,
+`querymt-agent-kernel`. The package calls two `SessionProvider` items (`provider_resolver`,
 `catalog_listing_config`) and a few `test-support` items (`ModelSelectionRequest::new`,
 `SessionConfigProjection::options`, the `*_for_tests` functions).
 

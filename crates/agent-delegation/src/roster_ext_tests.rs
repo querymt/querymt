@@ -3,10 +3,10 @@
 use crate::root_fixtures::root_over;
 use crate::root_middleware_tests::real_middleware;
 use crate::roster::AgentId;
-use querymt_agent_runtime::acp::protocol::{Error, ExtRequest};
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::send_agent::SendAgent as _;
-use querymt_agent_runtime::test_utils::MockLlmProvider;
+use querymt_agent_kernel::acp::protocol::{Error, ExtRequest};
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::send_agent::SendAgent as _;
+use querymt_agent_kernel::test_utils::MockLlmProvider;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -69,7 +69,7 @@ async fn plain_agent_has_an_empty_roster() {
 #[tokio::test]
 async fn roster_methods_are_advertised() {
     let (root, _dir) = plain_root().await;
-    let capabilities = querymt_agent_runtime::control::capabilities::get_capabilities(&root);
+    let capabilities = querymt_agent_kernel::control::capabilities::get_capabilities(&root);
     for method in [
         "querymt/agents/list",
         "querymt/agents/add",
@@ -228,7 +228,7 @@ async fn client_added_agent_with_vars_is_refused() {
 /// A root that declares `token = { env = ... }` and a `.agents` / client-added
 /// member whose prompt reads it. Returns the env var's value.
 fn root_vars_with_token() -> (
-    querymt_agent_runtime::template::TemplateVars,
+    querymt_agent_kernel::template::TemplateVars,
     &'static str,
     &'static str,
 ) {
@@ -236,10 +236,10 @@ fn root_vars_with_token() -> (
     let value = "s3cr3t-token-value";
     // SAFETY: nextest runs each test in its own process.
     unsafe { std::env::set_var(name, value) };
-    let vars = querymt_agent_runtime::template::TemplateVars::new(
+    let vars = querymt_agent_kernel::template::TemplateVars::new(
         std::collections::BTreeMap::from([(
             "token".to_string(),
-            querymt_agent_runtime::config::VarSource::Env {
+            querymt_agent_kernel::config::VarSource::Env {
                 env: name.to_string(),
                 default: None,
             },

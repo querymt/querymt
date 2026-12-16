@@ -16,10 +16,10 @@ use serde_json::{Value, json};
 use crate::recipe_downloads::DownloadContext;
 use crate::recipes::{RecipeService, SelectError, TrustOutcome, confirmation_data};
 use crate::{always, reply_value};
-use querymt_agent_runtime::acp::protocol::Error;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::acp::protocol::Error;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method, ModelBinding,
     ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
 };
@@ -129,12 +129,12 @@ pub(crate) struct RecipeState {
     service: arc_swap::ArcSwapOption<RecipeService>,
     /// What sends `querymt/recipes/downloadProgress`: given by the install, which registered
     /// the notification.
-    progress: arc_swap::ArcSwapOption<querymt_agent_runtime::extension::Notifier<DownloadProgress>>,
+    progress: arc_swap::ArcSwapOption<querymt_agent_kernel::extension::Notifier<DownloadProgress>>,
 }
 
 impl RecipeState {
     pub(crate) fn of(
-        provider: &querymt_agent_runtime::session::provider::SessionProvider,
+        provider: &querymt_agent_kernel::session::provider::SessionProvider,
     ) -> Arc<Self> {
         provider.extension_state(|| Arc::new(Self::default()))
     }
@@ -142,7 +142,7 @@ impl RecipeState {
     /// What sends the download progress, once the extension is installed.
     pub(crate) fn progress(
         &self,
-    ) -> Option<querymt_agent_runtime::extension::Notifier<DownloadProgress>> {
+    ) -> Option<querymt_agent_kernel::extension::Notifier<DownloadProgress>> {
         self.progress
             .load_full()
             .map(|notifier| (*notifier).clone())
@@ -167,7 +167,7 @@ impl RecipeState {
 
 /// The recipe service of the agent whose provider this is, when it has one.
 pub(crate) fn recipe_service_of(
-    provider: &querymt_agent_runtime::session::provider::SessionProvider,
+    provider: &querymt_agent_kernel::session::provider::SessionProvider,
 ) -> Option<Arc<RecipeService>> {
     RecipeState::of(provider).service()
 }
@@ -181,7 +181,7 @@ pub struct Recipes {
     /// The provider whose model-selection slot this extension fills at install. Weak: the
     /// slot holds this extension, so a strong reference would keep both alive after the
     /// runtime is dropped (with the provider's cached model).
-    provider: std::sync::Weak<querymt_agent_runtime::session::provider::SessionProvider>,
+    provider: std::sync::Weak<querymt_agent_kernel::session::provider::SessionProvider>,
     /// Whether the extension registers the installer that gives the members of
     /// its runtime the providers package (a member derives none).
     gives_members: bool,
@@ -195,7 +195,7 @@ impl Recipes {
     /// and the user's catalogs) unless the provider has one already; without a locatable
     /// config directory the agent has none.
     pub(crate) fn new(
-        provider: &Arc<querymt_agent_runtime::session::provider::SessionProvider>,
+        provider: &Arc<querymt_agent_kernel::session::provider::SessionProvider>,
     ) -> Self {
         let state = RecipeState::of(provider);
         if state.service().is_none()
@@ -302,7 +302,7 @@ impl ModelSelection for Recipes {
 /// `querymt/recipes/downloadProgress`: the state of the running download.
 pub(crate) struct DownloadProgress;
 
-impl querymt_agent_runtime::extension::Notification for DownloadProgress {
+impl querymt_agent_kernel::extension::Notification for DownloadProgress {
     const NAME: &'static str = crate::recipe_downloads::DOWNLOAD_PROGRESS_METHOD;
     type Payload = crate::recipe_downloads::RecipeDownloadProgress;
 }
@@ -677,9 +677,9 @@ mod tests {
     use crate::recipes::RecipeService;
     use crate::recipes::select_tests::Recording;
     use crate::recipes::test_support::{self, REPO, document, llama};
-    use querymt_agent_runtime::acp::protocol::{Error, ExtNotification, ExtRequest};
-    use querymt_agent_runtime::send_agent::SendAgent;
-    use querymt_agent_runtime::test_utils::TestAgent;
+    use querymt_agent_kernel::acp::protocol::{Error, ExtNotification, ExtRequest};
+    use querymt_agent_kernel::send_agent::SendAgent;
+    use querymt_agent_kernel::test_utils::TestAgent;
 
     const URL: &str = "https://example.com/qwen4.toml";
 
@@ -1226,21 +1226,21 @@ mod tests {
     #[tokio::test]
     async fn installed_extension_does_not_keep_its_provider_alive() {
         let (registry, _dir) =
-            querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
-        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
+        let storage = querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
             ":memory:".into(),
         )
         .await
         .unwrap();
         let provider = Arc::new(
-            querymt_agent_runtime::session::provider::SessionProvider::new(
+            querymt_agent_kernel::session::provider::SessionProvider::new(
                 Arc::new(registry),
-                querymt_agent_runtime::session::backend::StorageBackend::session_store(&storage),
+                querymt_agent_kernel::session::backend::StorageBackend::session_store(&storage),
                 querymt::LLMParams::new().provider("mock").model("mock"),
             ),
         );
         let weak = Arc::downgrade(&provider);
-        let mut builder = querymt_agent_runtime::extension::AgentRuntimeBuilder::new();
+        let mut builder = querymt_agent_kernel::extension::AgentRuntimeBuilder::new();
         builder
             .extension(Arc::new(super::Recipes::new(&provider)))
             .unwrap();

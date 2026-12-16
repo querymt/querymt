@@ -174,7 +174,7 @@ fn scan_skills(
     let (include_external, paths, nested_depth) = match options.skill_scan() {
         DotagentsSkillScan::Disabled => return Default::default(),
         DotagentsSkillScan::Defaults => {
-            defaults = querymt_agent_runtime::config::SkillsConfig::default();
+            defaults = querymt_agent_kernel::config::SkillsConfig::default();
             (
                 defaults.include_external,
                 defaults.paths.as_slice(),

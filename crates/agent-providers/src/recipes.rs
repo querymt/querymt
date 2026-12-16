@@ -17,7 +17,7 @@ use querymt_recipes::store::{Found, Source, Store};
 use serde_json::{Map, Value, json};
 
 use crate::model_registry::{ModelEntry, RecipeDownloadState, RecipeSummary, RecipeVariantRef};
-use querymt_agent_runtime::error::AgentError;
+use querymt_agent_kernel::error::AgentError;
 
 #[cfg(test)]
 mod pin_tests;
@@ -861,7 +861,7 @@ pub(crate) mod test_support {
     /// An agent configuration over a registry with the given `(name, type, schema)` providers,
     /// and a recipe fixture, for listing models.
     pub struct Listing {
-        pub config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+        pub config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
         pub registry: Arc<querymt::plugin::host::PluginRegistry>,
         pub f: Fixture,
     }
@@ -872,14 +872,14 @@ pub(crate) mod test_support {
             registry.register_static_as(name, Arc::new(Typed::new(kind, schema)));
         }
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await
             .unwrap(),
         );
         let config = Arc::new(
-            querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder::new(
+            querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder::new(
                 registry.clone(),
                 storage,
                 LLMParams::new().provider("other").model("m"),
@@ -1203,13 +1203,13 @@ pub(crate) mod select_tests {
 
     use super::test_support::*;
     use super::*;
-    use querymt_agent_runtime::agent::agent_config::KernelContext;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::agent::core::{McpToolState, SessionRuntime};
-    use querymt_agent_runtime::agent::messages::{GetSessionControl, SetSessionModel};
-    use querymt_agent_runtime::agent::session_actor::SessionActor;
-    use querymt_agent_runtime::agent::session_control::SessionModelSelection;
-    use querymt_agent_runtime::session::backend::StorageBackend;
+    use querymt_agent_kernel::agent::agent_config::KernelContext;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::agent::core::{McpToolState, SessionRuntime};
+    use querymt_agent_kernel::agent::messages::{GetSessionControl, SetSessionModel};
+    use querymt_agent_kernel::agent::session_actor::SessionActor;
+    use querymt_agent_kernel::agent::session_control::SessionModelSelection;
+    use querymt_agent_kernel::session::backend::StorageBackend;
 
     /// A `llama_cpp` factory that records the configurations it is asked to build from.
     pub(crate) struct Recording {
@@ -1245,7 +1245,7 @@ pub(crate) mod select_tests {
     pub(crate) struct Fx {
         pub config: Arc<KernelContext>,
         /// The runtime that installed the recipes extension on `config`.
-        pub runtime: querymt_agent_runtime::agent::AgentRuntime,
+        pub runtime: querymt_agent_kernel::agent::AgentRuntime,
         pub actor: ActorRef<SessionActor>,
         pub session_id: String,
         pub fixture: Fixture,
@@ -1270,7 +1270,7 @@ pub(crate) mod select_tests {
                 captured: captured.clone(),
             }));
             let storage = Arc::new(
-                querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+                querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                     ":memory:".into(),
                 )
                 .await
@@ -1284,7 +1284,7 @@ pub(crate) mod select_tests {
                 .set(fixture.service.clone(), &config.provider.plugin_registry());
             // The selection port the recipes extension provides in a runtime: the runtime
             // installs it on `config` (the turn ports and the provider's slot).
-            let recipes_runtime = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
+            let recipes_runtime = querymt_agent_kernel::agent::AgentRuntime::from_config_with(
                 config.clone(),
                 vec![crate::recipes_factory(false)],
             );
@@ -1314,7 +1314,7 @@ pub(crate) mod select_tests {
             &self,
             binding: &'a querymt_agent_core::session_control::SessionModelBinding,
         ) -> Option<&'a str> {
-            querymt_agent_runtime::extension::scripted_commands_tests::reported_model_id_for_tests(
+            querymt_agent_kernel::extension::scripted_commands_tests::reported_model_id_for_tests(
                 self.runtime.ports().model_selection(),
                 binding,
             )
@@ -1342,7 +1342,7 @@ pub(crate) mod select_tests {
 
         pub(crate) async fn bound(
             &self,
-        ) -> querymt_agent_runtime::agent::session_control::SessionControlState {
+        ) -> querymt_agent_kernel::agent::session_control::SessionControlState {
             self.actor.ask(GetSessionControl).await.unwrap()
         }
 
@@ -1421,14 +1421,14 @@ pub(crate) mod select_tests {
     struct MembersMarker;
 
     #[async_trait::async_trait]
-    impl querymt_agent_runtime::extension::Extension for MembersMarker {
-        fn id(&self) -> querymt_agent_runtime::extension::ExtensionId {
-            querymt_agent_runtime::extension::ExtensionId::new("members")
+    impl querymt_agent_kernel::extension::Extension for MembersMarker {
+        fn id(&self) -> querymt_agent_kernel::extension::ExtensionId {
+            querymt_agent_kernel::extension::ExtensionId::new("members")
         }
         fn install(
             self: Arc<Self>,
-            _: &mut querymt_agent_runtime::extension::AgentRuntimeBuilder,
-        ) -> Result<(), querymt_agent_runtime::extension::InstallError> {
+            _: &mut querymt_agent_kernel::extension::AgentRuntimeBuilder,
+        ) -> Result<(), querymt_agent_kernel::extension::InstallError> {
             Ok(())
         }
     }
@@ -1438,9 +1438,9 @@ pub(crate) mod select_tests {
     /// model files with the same options as the parent's session on that recipe.
     #[tokio::test]
     async fn delegate_whose_model_is_a_recipe() {
-        use querymt_agent_runtime::agent::derive_member::{MemberBase, derive_member};
-        use querymt_agent_runtime::config::MemberBuildSpec;
-        use querymt_agent_runtime::extension::{ModelSelectionRequest, SelectionAnswer};
+        use querymt_agent_kernel::agent::derive_member::{MemberBase, derive_member};
+        use querymt_agent_kernel::config::MemberBuildSpec;
+        use querymt_agent_kernel::extension::{ModelSelectionRequest, SelectionAnswer};
 
         let f = Fx::new().await;
         ready(
@@ -1450,12 +1450,12 @@ pub(crate) mod select_tests {
         );
         let mut extensions = crate::extensions();
         extensions.push(Box::new(|_| Arc::new(MembersMarker)));
-        let parent = querymt_agent_runtime::agent::AgentRuntime::from_config_with(
+        let parent = querymt_agent_kernel::agent::AgentRuntime::from_config_with(
             f.config.clone(),
             extensions,
         );
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await
@@ -1465,7 +1465,7 @@ pub(crate) mod select_tests {
             plugin_registry: f.config.provider.plugin_registry(),
             storage,
             event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
         };
         let mut spec = MemberBuildSpec::new("coder".try_into().unwrap());
         spec.llm_config = Some(LLMParams::new().provider("llama_cpp").model("recipe:r"));
@@ -1480,7 +1480,7 @@ pub(crate) mod select_tests {
         assert!(Arc::ptr_eq(&parent_service, &f.fixture.service));
 
         // Selecting the delegate's model on its own runtime binds what the parent binds.
-        let answer = |runtime: &querymt_agent_runtime::agent::AgentRuntime| {
+        let answer = |runtime: &querymt_agent_kernel::agent::AgentRuntime| {
             let port = runtime.ports().model_selection().cloned().expect("a port");
             let request = ModelSelectionRequest::new(
                 "llama_cpp",
@@ -1528,7 +1528,7 @@ pub(crate) mod select_tests {
             static_config: json!({"n_threads": 8, "n_ctx": 8192}),
             implementation_id: None,
         };
-        let pruned = querymt_agent_runtime::session::provider_config::runtime_config_for_tests(
+        let pruned = querymt_agent_kernel::session::provider_config::runtime_config_for_tests(
             &binding,
             f.config.provider.initial_config(),
             &format!("hf:{REPO}:m.gguf"),
@@ -1571,7 +1571,7 @@ pub(crate) mod select_tests {
         let state = f.bound().await;
         let _ = state;
         f.actor
-            .ask(querymt_agent_runtime::agent::messages::SetReasoningEffort {
+            .ask(querymt_agent_kernel::agent::messages::SetReasoningEffort {
                 effort: Some(querymt::chat::ReasoningEffort::High),
             })
             .await
@@ -1729,7 +1729,7 @@ pub(crate) mod select_tests {
             .await
             .unwrap();
         let binding = f.bound().await.effective_model;
-        let option = querymt_agent_runtime::agent::session_registry::model_config_option_for_tests(
+        let option = querymt_agent_kernel::agent::session_registry::model_config_option_for_tests(
             &binding.provider,
             &binding.model,
             None,
@@ -1760,7 +1760,7 @@ pub(crate) mod select_tests {
             model_id: f.reported(&stored).map(str::to_string),
         };
         let mut projection =
-            querymt_agent_runtime::session::config_projection::SessionConfigProjection::default();
+            querymt_agent_kernel::session::config_projection::SessionConfigProjection::default();
         projection.observe(&event);
         let again: querymt_agent_core::events::AgentEventKind =
             serde_json::from_value(serde_json::to_value(&event).unwrap()).unwrap();
@@ -1769,7 +1769,7 @@ pub(crate) mod select_tests {
             panic!("not a provider change");
         };
         assert_eq!(model_id.as_deref(), Some("llama_cpp/recipe:r"));
-        let option = querymt_agent_runtime::agent::session_registry::model_config_option_for_tests(
+        let option = querymt_agent_kernel::agent::session_registry::model_config_option_for_tests(
             &stored.provider,
             &stored.model,
             None,
@@ -1796,12 +1796,12 @@ pub(crate) mod select_tests {
             .with_session(&f.session_id)
             .await
             .expect("pinned handle");
-        let profile = querymt_agent_runtime::middleware::ModelProfile {
+        let profile = querymt_agent_kernel::middleware::ModelProfile {
             capabilities: querymt::chat::ChatCapabilities::NONE
                 .with_context_window(std::num::NonZeroU64::new(131_072).unwrap()),
             ..Default::default()
         };
-        querymt_agent_runtime::agent::session_actor::announce_reported_window_for_tests(
+        querymt_agent_kernel::agent::session_actor::announce_reported_window_for_tests(
             &f.config,
             &f.session_id,
             &pinned,
@@ -1837,7 +1837,7 @@ pub(crate) mod select_tests {
             .expect("the window was announced");
         assert_eq!(window.1.as_deref(), Some("llama_cpp/recipe:r"));
         let mut projection =
-            querymt_agent_runtime::session::config_projection::SessionConfigProjection::default();
+            querymt_agent_kernel::session::config_projection::SessionConfigProjection::default();
         for (_, model_id) in &announced {
             projection.observe(&AgentEventKind::ProviderChanged {
                 provider: "llama_cpp".into(),

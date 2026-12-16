@@ -3,26 +3,26 @@
 
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_sessions::RemoteSessionsExt as _;
-use querymt_agent_runtime::agent::core::SessionRuntime;
-use querymt_agent_runtime::agent::handle::session_operation::fixtures::{
+use querymt_agent_kernel::agent::core::SessionRuntime;
+use querymt_agent_kernel::agent::handle::session_operation::fixtures::{
     bookmark, failure, handle_with_real_storage_and,
 };
 
 async fn handle_with_real_storage() -> (
-    querymt_agent_runtime::AgentRuntime,
-    std::sync::Arc<querymt_agent_runtime::session::sqlite_storage::SqliteStorage>,
+    querymt_agent_kernel::AgentRuntime,
+    std::sync::Arc<querymt_agent_kernel::session::sqlite_storage::SqliteStorage>,
     tempfile::TempDir,
 ) {
     handle_with_real_storage_and(crate::extension::factories()).await
 }
 use crate::test_helpers::SessionActorMeshExt as _;
 use kameo::actor::Spawn;
-use querymt_agent_runtime::agent::handle::session_operation::{
+use querymt_agent_kernel::agent::handle::session_operation::{
     SessionOperation, SessionOperationError,
 };
-use querymt_agent_runtime::agent::session_actor::SessionActor;
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_kernel::agent::session_actor::SessionActor;
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::session::backend::StorageBackend;
 use querymt_remote::{DeliveryCertainty, RemoteTransportFailureKind};
 use std::sync::Arc;
 
@@ -103,7 +103,7 @@ async fn assert_actor_replacement_retry(
                 SessionRuntime::new(
                     None,
                     Default::default(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_mesh(Some(mesh.clone())),

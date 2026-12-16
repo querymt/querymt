@@ -18,8 +18,8 @@ use typeshare::typeshare;
 
 use crate::model_inventory::ModelInventory;
 use crate::recipes::{ActiveDownload, RecipeService, SelectError};
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::extension::Notifier;
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::extension::Notifier;
 
 /// The notification a client gets while a recipe downloads.
 pub const DOWNLOAD_PROGRESS_METHOD: &str = "querymt/recipes/downloadProgress";
@@ -390,8 +390,8 @@ mod tests {
 
     use super::*;
     use crate::recipes::test_support::*;
-    use querymt_agent_runtime::acp::protocol::ExtNotification;
-    use querymt_agent_runtime::test_utils::TestAgent;
+    use querymt_agent_kernel::acp::protocol::ExtNotification;
+    use querymt_agent_kernel::test_utils::TestAgent;
 
     /// Emits scripted `(bytes_done, bytes_total)` events, then waits for `gate` when there is
     /// one, then writes the files (when `write`) and returns `result`.

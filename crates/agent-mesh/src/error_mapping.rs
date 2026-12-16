@@ -2,7 +2,7 @@
 //! kernel's `AgentError` does not need to know.
 
 use querymt_agent_core::protocol::Error as AcpError;
-use querymt_agent_runtime::error::AgentError;
+use querymt_agent_kernel::error::AgentError;
 
 /// Whether an owner refused a request because of the caller's mesh access.
 pub(crate) fn is_acp_mesh_access_denied(error: &AcpError) -> bool {
@@ -40,7 +40,7 @@ mod tests {
 
     #[test]
     fn owner_fork_errors_keep_their_code_unless_internal() {
-        use querymt_agent_runtime::agent::session_materializer::ReadOnlyReason;
+        use querymt_agent_kernel::agent::session_materializer::ReadOnlyReason;
 
         for reason in [
             ReadOnlyReason::OwnerTransferred {

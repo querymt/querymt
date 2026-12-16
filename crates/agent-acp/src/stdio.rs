@@ -28,17 +28,17 @@ use crate::shared::{
 use crate::shutdown;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{self as acp, ByteStreams};
-use querymt_agent_runtime::acp::client_bridge::{
+use querymt_agent_kernel::acp::client_bridge::{
     ClientBridgeMessage, ClientBridgeSender, NotificationForwardingState,
 };
-use querymt_agent_runtime::acp::protocol::{
+use querymt_agent_kernel::acp::protocol::{
     AgentRequest, AuthenticateRequest, CancelNotification, ClientNotification, ClientRequest,
     CloseSessionRequest, DeleteSessionRequest, ExtRequest, ForkSessionRequest, InitializeRequest,
     ListSessionsRequest, LoadSessionRequest, LoadSessionResponse, NewSessionRequest, PromptRequest,
     ResumeSessionRequest, SessionId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, SetSessionModelRequest,
 };
-use querymt_agent_runtime::send_agent::SendAgent;
+use querymt_agent_kernel::send_agent::SendAgent;
 use querymt_agent_services::event_fanout::EventFanout;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -61,8 +61,8 @@ pub struct AcpSessionLoadOutcome {
 }
 
 fn stored_user_prompt_blocks(
-    records: Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>,
-) -> HashMap<String, Vec<querymt_agent_runtime::acp::protocol::ContentBlock>> {
+    records: Vec<querymt_agent_kernel::session::load_snapshot::UserPromptRecord>,
+) -> HashMap<String, Vec<querymt_agent_kernel::acp::protocol::ContentBlock>> {
     records
         .into_iter()
         .map(|record| (record.message_id, record.blocks))
@@ -81,7 +81,7 @@ fn session_load_span(req: &LoadSessionRequest) -> tracing::Span {
     );
     if let Some(meta) = req.meta.as_ref()
         && let Some(parent) =
-            querymt_agent_runtime::acp::trace_context::extract_acp_trace_context_from_meta(meta)
+            querymt_agent_kernel::acp::trace_context::extract_acp_trace_context_from_meta(meta)
     {
         let _ = span.set_parent(parent);
     }
@@ -92,12 +92,12 @@ fn session_load_span(req: &LoadSessionRequest) -> tracing::Span {
 /// Journal events and stored prompt blocks of a local session that has no
 /// loaded actor. `None` when the session is not stored on this node.
 async fn actorless_replay_sources(
-    agent: &querymt_agent_runtime::agent::AgentRuntime,
+    agent: &querymt_agent_kernel::agent::AgentRuntime,
     session_id: &str,
 ) -> Result<
     Option<(
         Vec<querymt_agent_core::events::AgentEvent>,
-        HashMap<String, Vec<querymt_agent_runtime::acp::protocol::ContentBlock>>,
+        HashMap<String, Vec<querymt_agent_kernel::acp::protocol::ContentBlock>>,
     )>,
     acp::Error,
 > {
@@ -145,7 +145,7 @@ async fn actorless_replay_sources(
 
 #[doc(hidden)]
 pub async fn replay_loaded_session(
-    agent: &querymt_agent_runtime::agent::AgentRuntime,
+    agent: &querymt_agent_kernel::agent::AgentRuntime,
     session_id: &str,
     capabilities: &crate::shared::AcpSessionUpdateCapabilities,
 ) -> Result<(Vec<SessionNotification>, usize), acp::Error> {
@@ -157,7 +157,7 @@ pub async fn replay_loaded_session(
 /// [`replay_loaded_session`] that also reports the last event it replays.
 #[doc(hidden)]
 pub async fn replay_loaded_session_with_cut(
-    agent: &querymt_agent_runtime::agent::AgentRuntime,
+    agent: &querymt_agent_kernel::agent::AgentRuntime,
     session_id: &str,
     capabilities: &crate::shared::AcpSessionUpdateCapabilities,
 ) -> Result<(Vec<SessionNotification>, usize, crate::delivery::LoadCut), acp::Error> {
@@ -253,7 +253,7 @@ pub async fn replay_loaded_session_with_cut(
     let options = agent
         .session_config_options(
             Some(session_id),
-            querymt_agent_runtime::agent::core::AgentMode::Build,
+            querymt_agent_kernel::agent::core::AgentMode::Build,
             None,
         )
         .await?;
@@ -269,7 +269,7 @@ pub async fn replay_loaded_session_with_cut(
         SessionNotification::new(
             SessionId::from(session_id.to_string()),
             SessionUpdate::ConfigOptionUpdate(
-                querymt_agent_runtime::acp::protocol::ConfigOptionUpdate::new(options),
+                querymt_agent_kernel::acp::protocol::ConfigOptionUpdate::new(options),
             ),
         ),
     );
@@ -277,7 +277,7 @@ pub async fn replay_loaded_session_with_cut(
 }
 
 async fn prepare_session_load(
-    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     req: LoadSessionRequest,
     capabilities: &crate::shared::AcpSessionUpdateCapabilities,
     preferences: &crate::shared::AcpSessionLoadPreferences,
@@ -321,7 +321,7 @@ async fn prepare_session_load(
 
 /// Execute the same load and replay preparation used by the native ACP stdio route.
 pub async fn load_session_with_replay(
-    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     req: LoadSessionRequest,
 ) -> Result<AcpSessionLoadOutcome, acp::Error> {
     let span = session_load_span(&req);
@@ -336,7 +336,7 @@ pub async fn load_session_with_replay(
 }
 
 async fn advertise_available_commands(
-    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge_sender: &ClientBridgeSender,
     session_id: &str,
 ) {
@@ -349,7 +349,7 @@ async fn advertise_available_commands(
 }
 
 async fn load_session_and_enqueue_replay(
-    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge_sender: &ClientBridgeSender,
     req: LoadSessionRequest,
     translator: &std::sync::Arc<std::sync::Mutex<crate::shared::AcpLiveEventTranslator>>,
@@ -636,14 +636,14 @@ async fn run_bridge_task(
 /// error, a client-side `cancelled` outcome or a malformed answer leaves it
 /// pending so it can be delivered again (never a grant, never a rejection).
 async fn deliver_stdio_permission(
-    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge: ClientBridgeSender,
     session_id: String,
     permission_id: String,
-    request: querymt_agent_runtime::acp::protocol::RequestPermissionRequest,
+    request: querymt_agent_kernel::acp::protocol::RequestPermissionRequest,
 ) {
     const CONNECTION_ID: &str = "stdio";
-    let Some(claim) = querymt_agent_runtime::elicitation::claim_live_elicitation_delivery(
+    let Some(claim) = querymt_agent_kernel::elicitation::claim_live_elicitation_delivery(
         agent.as_ref(),
         &session_id,
         &permission_id,
@@ -663,8 +663,8 @@ async fn deliver_stdio_permission(
         }
     };
     let answer = match response.outcome {
-        querymt_agent_runtime::acp::protocol::RequestPermissionOutcome::Selected(selected) => {
-            querymt_agent_runtime::elicitation::ElicitationResponse::permission_selected(
+        querymt_agent_kernel::acp::protocol::RequestPermissionOutcome::Selected(selected) => {
+            querymt_agent_kernel::elicitation::ElicitationResponse::permission_selected(
                 selected.option_id.0.as_ref(),
             )
         }
@@ -673,7 +673,7 @@ async fn deliver_stdio_permission(
             return;
         }
     };
-    match querymt_agent_runtime::elicitation::resolve_claimed_elicitation(
+    match querymt_agent_kernel::elicitation::resolve_claimed_elicitation(
         agent.as_ref(),
         &session_id,
         &permission_id,
@@ -683,7 +683,7 @@ async fn deliver_stdio_permission(
     )
     .await
     {
-        Ok(querymt_agent_runtime::elicitation::ElicitationResolution::Resolved) => {}
+        Ok(querymt_agent_kernel::elicitation::ElicitationResolution::Resolved) => {}
         Ok(resolution) => log::warn!(
             "Permission answer not applied ({resolution:?}): session_id={session_id} permission_id={permission_id}"
         ),
@@ -714,7 +714,7 @@ pub(crate) async fn notify_state_update(
     )
     .map_err(acp::Error::into_internal_error)?;
     bridge
-        .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+        .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
             crate::shared::SESSION_STATE_UPDATE_METHOD,
             Arc::from(params),
         ))
@@ -723,7 +723,7 @@ pub(crate) async fn notify_state_update(
 
 /// Handle one live event: elicitations, permissions and session updates.
 async fn forward_stdio_event(
-    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
@@ -787,7 +787,7 @@ async fn forward_stdio_event(
                     }
                 };
 
-                match querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
+                match querymt_agent_kernel::elicitation::resolve_elicitation_from_connection(
                     &agent,
                     Some(&session_id),
                     &elicitation_id,
@@ -796,7 +796,7 @@ async fn forward_stdio_event(
                 )
                 .await
                 {
-                    Ok(querymt_agent_runtime::elicitation::ElicitationResolution::Resolved) => {
+                    Ok(querymt_agent_kernel::elicitation::ElicitationResolution::Resolved) => {
                         log::debug!(
                             "Elicitation response delivered: session_id={} elicitation_id={}",
                             session_id,
@@ -868,7 +868,7 @@ async fn forward_stdio_event(
         ) {
             Ok(params) => {
                 bridge
-                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
                         querymt_agent_protocol_types::names::QMT_NOTIFICATION_RUNTIME_CHANGED,
                         Arc::from(params),
                     ))
@@ -886,7 +886,7 @@ async fn forward_stdio_event(
             .map_err(acp::Error::into_internal_error);
         match params {
             Ok(params) => bridge
-                .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+                .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
                     querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED,
                     params,
                 ))
@@ -910,7 +910,7 @@ async fn forward_stdio_event(
         match serde_json::value::RawValue::from_string(notification["params"].to_string()) {
             Ok(params) => {
                 bridge
-                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
                         querymt_agent_protocol_types::names::QMT_NOTIFICATION_MCP_AUTH_REQUIRED,
                         Arc::from(params),
                     ))
@@ -923,7 +923,7 @@ async fn forward_stdio_event(
         match serde_json::value::RawValue::from_string(notification["params"].to_string()) {
             Ok(params) => {
                 bridge
-                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
                         querymt_agent_protocol_types::names::QMT_NOTIFICATION_TOOLS_CHANGED,
                         Arc::from(params),
                     ))
@@ -940,7 +940,7 @@ async fn forward_stdio_event(
         match params {
             Ok(params) => {
                 bridge
-                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
                         QMT_NOTIFICATION_INPUT_STATE,
                         params,
                     ))
@@ -957,7 +957,7 @@ async fn forward_stdio_event(
         let mut result = match params {
             Ok(params) => {
                 bridge
-                    .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+                    .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
                         QMT_NOTIFICATION_DELEGATION_UPDATE,
                         params,
                     ))
@@ -1008,7 +1008,7 @@ async fn forward_stdio_event(
 /// Handle admitted events in order. The delivered position of each event
 /// advances once it was handled.
 async fn forward_stdio_admitted(
-    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
@@ -1046,7 +1046,7 @@ async fn forward_stdio_admitted(
 /// in-flight text first, then the held events the load's answer does not
 /// contain, in order.
 async fn forward_stdio_released(
-    agent: &Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
     forwarded_elicitations: &Arc<Mutex<HashSet<(String, String)>>>,
     translator: &Arc<Mutex<AcpLiveEventTranslator>>,
@@ -1099,7 +1099,7 @@ async fn forward_stdio_released(
 fn spawn_event_bridge_forwarder(
     event_fanout: Arc<EventFanout>,
     bridge: ClientBridgeSender,
-    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
     forwarded_elicitations: Arc<Mutex<HashSet<(String, String)>>>,
     translator: Arc<Mutex<AcpLiveEventTranslator>>,
     delivery: Arc<crate::delivery::ConnectionDelivery>,
@@ -1200,7 +1200,7 @@ fn spawn_event_bridge_forwarder(
                     let mut closed = false;
                     for notification in notifications {
                         let Ok(notification) = serde_json::from_value::<
-                            querymt_agent_runtime::acp::protocol::ExtNotification,
+                            querymt_agent_kernel::acp::protocol::ExtNotification,
                         >(serde_json::json!({
                             "method": notification["method"], "params": notification["params"]
                         })) else {
@@ -1250,7 +1250,7 @@ fn spawn_event_bridge_forwarder(
 
 async fn forward_mesh_access_updates(
     mut updates: tokio::sync::broadcast::Receiver<
-        querymt_agent_runtime::acp::protocol::ExtNotification,
+        querymt_agent_kernel::acp::protocol::ExtNotification,
     >,
     bridge: ClientBridgeSender,
 ) {
@@ -1299,7 +1299,7 @@ async fn forward_mesh_access_updates(
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Current operations are allowed to complete before exit.
 pub async fn serve_stdio(
-    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
+    agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
 ) -> anyhow::Result<()> {
     log::info!("Starting ACP stdio server for QueryMTAgent");
 
@@ -1729,13 +1729,13 @@ mod stdio_tests {
     };
     use crate::shared::replay_agent_events_with_user_prompts;
     use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcMessage};
-    use querymt_agent_runtime::acp::client_bridge::ClientBridgeSender;
-    use querymt_agent_runtime::acp::protocol::{
+    use querymt_agent_kernel::acp::client_bridge::ClientBridgeSender;
+    use querymt_agent_kernel::acp::protocol::{
         AgentRequest, ContentBlock, CreateElicitationRequest, ElicitationAcceptAction,
         ElicitationAction as AcpElicitationAction, ElicitationContentValue, ImageContent,
         PromptResponse, SessionId, SessionNotification, SessionUpdate, StopReason, TextContent,
     };
-    use querymt_agent_runtime::elicitation::ElicitationAction;
+    use querymt_agent_kernel::elicitation::ElicitationAction;
     use std::collections::BTreeMap;
     use std::sync::Arc;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, split};
@@ -1746,7 +1746,7 @@ mod stdio_tests {
     #[tokio::test]
     async fn stdio_forwards_mesh_invalidation_after_lag_without_forwarding_unrelated_updates() {
         use querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED;
-        use querymt_agent_runtime::acp::protocol::ExtNotification;
+        use querymt_agent_kernel::acp::protocol::ExtNotification;
         use serde_json::{json, value::to_raw_value};
 
         let (updates, subscription) = tokio::sync::broadcast::channel(2);
@@ -1875,9 +1875,9 @@ mod stdio_tests {
     async fn corrupt_tool_result_does_not_fail_session_update_replay() {
         use kameo::actor::Spawn;
         use querymt_agent_core::model::{AgentMessage, MessagePart};
-        use querymt_agent_runtime::session::backend::StorageBackend;
+        use querymt_agent_kernel::session::backend::StorageBackend;
 
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let store = fixture.storage.session_store();
         let message = |id: &str, part: MessagePart, created_at: i64| AgentMessage {
@@ -1947,21 +1947,21 @@ mod stdio_tests {
             .await
             .unwrap();
 
-        let runtime = querymt_agent_runtime::agent::core::SessionRuntime::new(
+        let runtime = querymt_agent_kernel::agent::core::SessionRuntime::new(
             None,
             std::collections::HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
-        let actor = querymt_agent_runtime::agent::session_actor::SessionActor::new(
+        let actor = querymt_agent_kernel::agent::session_actor::SessionActor::new(
             fixture.config.clone(),
             session_id.clone(),
             runtime,
         );
-        let actor_ref = querymt_agent_runtime::agent::session_actor::SessionActor::spawn(actor);
+        let actor_ref = querymt_agent_kernel::agent::session_actor::SessionActor::spawn(actor);
         fixture.handle.registry.lock().await.insert(
             session_id.clone(),
             std::sync::Arc::new(
-                querymt_agent_runtime::agent::local_session::LocalSession::new(
+                querymt_agent_kernel::agent::local_session::LocalSession::new(
                     session_id.clone(),
                     actor_ref,
                     fixture.config.clone(),
@@ -1989,7 +1989,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn delegate_assignment_invalidation_uses_typed_stdio_bridge() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(4);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -2042,7 +2042,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn input_state_uses_typed_ext_notification_bridge() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(4);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -2097,7 +2097,7 @@ mod stdio_tests {
         fixture.config.event_sink.emit_ephemeral(
             "parent",
             querymt_agent_core::events::AgentEventKind::RuntimeChanged {
-                runtime: querymt_agent_runtime::agent::messages::SessionRuntimeStatus::Waiting,
+                runtime: querymt_agent_kernel::agent::messages::SessionRuntimeStatus::Waiting,
             },
         );
         let message = timeout(Duration::from_secs(2), bridge_rx.recv())
@@ -2121,7 +2121,7 @@ mod stdio_tests {
     /// A connection with a running forwarder, started after the events a
     /// load is meant to have missed.
     struct LoadRig {
-        fixture: querymt_agent_runtime::test_utils::TestAgent,
+        fixture: querymt_agent_kernel::test_utils::TestAgent,
         session_id: String,
         bridge: ClientBridgeSender,
         bridge_rx: mpsc::Receiver<ClientBridgeMessage>,
@@ -2135,7 +2135,7 @@ mod stdio_tests {
 
     impl LoadRig {
         async fn new() -> Self {
-            let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+            let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
             let session_id = fixture.create_session().await;
             let (bridge_tx, bridge_rx) = mpsc::channel(256);
             let delivery = crate::delivery::ConnectionDelivery::new(
@@ -2247,7 +2247,7 @@ mod stdio_tests {
                         }
                         SessionUpdate::SessionInfoUpdate(info)
                             if info.title
-                                == querymt_agent_runtime::acp::protocol::MaybeUndefined::Value(
+                                == querymt_agent_kernel::acp::protocol::MaybeUndefined::Value(
                                     marker.to_string(),
                                 ) =>
                         {
@@ -2274,14 +2274,14 @@ mod stdio_tests {
         async fn load(
             &mut self,
         ) -> (
-            querymt_agent_runtime::acp::protocol::LoadSessionResponse,
+            querymt_agent_kernel::acp::protocol::LoadSessionResponse,
             crate::delivery::LoadHold,
             Option<crate::delivery::LoadCut>,
         ) {
             let load = super::load_session_and_enqueue_replay(
                 &self.fixture.handle,
                 &self.bridge,
-                querymt_agent_runtime::acp::protocol::LoadSessionRequest::new(
+                querymt_agent_kernel::acp::protocol::LoadSessionRequest::new(
                     self.session_id.clone(),
                     std::path::PathBuf::new(),
                 ),
@@ -2308,8 +2308,8 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn live_and_replayed_metadata_agree_with_persisted_titles() {
-        use querymt_agent_runtime::acp::protocol::{ListSessionsRequest, MaybeUndefined};
-        use querymt_agent_runtime::send_agent::SendAgent;
+        use querymt_agent_kernel::acp::protocol::{ListSessionsRequest, MaybeUndefined};
+        use querymt_agent_kernel::send_agent::SendAgent;
 
         for fallback in [None, Some("Build a scheduler")] {
             let mut rig = LoadRig::new().await;
@@ -2320,7 +2320,7 @@ mod stdio_tests {
                 let session = store.get_session(&id).await.unwrap().unwrap();
                 store
                     .create_intent_snapshot(
-                        querymt_agent_runtime::session::domain::IntentSnapshot {
+                        querymt_agent_kernel::session::domain::IntentSnapshot {
                             id: 0,
                             session_id: session.id,
                             task_id: None,
@@ -2411,7 +2411,7 @@ mod stdio_tests {
     #[tokio::test]
     async fn replay_corrects_stale_metadata_without_adding_patches() {
         use querymt_agent_core::events::AgentEventKind;
-        use querymt_agent_runtime::acp::protocol::MaybeUndefined;
+        use querymt_agent_kernel::acp::protocol::MaybeUndefined;
 
         let mut rig = LoadRig::new().await;
         let store = rig.fixture.config.provider.history_store();
@@ -2779,7 +2779,7 @@ mod stdio_tests {
         use querymt_agent_core::events::{
             AgentEventKind, DurableEvent, EventEnvelope, EventOrigin,
         };
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(16);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -2868,7 +2868,7 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn delegation_update_uses_typed_ext_notification_bridge() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let (bridge_tx, mut bridge_rx) = mpsc::channel(4);
         let (shutdown_tx, _shutdown_rx) = mpsc::channel(1);
         let forwarder = spawn_event_bridge_forwarder(
@@ -2884,7 +2884,7 @@ mod stdio_tests {
             shutdown_tx,
         );
         tokio::task::yield_now().await;
-        let delegation = querymt_agent_runtime::session::domain::Delegation {
+        let delegation = querymt_agent_kernel::session::domain::Delegation {
             isolation: Default::default(),
             id: 0,
             public_id: "delegation-1".into(),
@@ -2898,7 +2898,7 @@ mod stdio_tests {
             expected_output: None,
             verification_spec: None,
             planning_summary: None,
-            status: querymt_agent_runtime::session::domain::DelegationStatus::Requested,
+            status: querymt_agent_kernel::session::domain::DelegationStatus::Requested,
             retry_count: 0,
             created_at: time::OffsetDateTime::UNIX_EPOCH,
             completed_at: None,
@@ -3013,13 +3013,13 @@ mod stdio_tests {
     #[test]
     fn native_elicitation_preserves_decline_and_cancel_actions() {
         let declined = super::convert_elicitation_response(
-            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
+            querymt_agent_kernel::acp::protocol::CreateElicitationResponse::new(
                 AcpElicitationAction::Decline,
             ),
         )
         .expect("decline response");
         let cancelled = super::convert_elicitation_response(
-            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
+            querymt_agent_kernel::acp::protocol::CreateElicitationResponse::new(
                 AcpElicitationAction::Cancel,
             ),
         )
@@ -3037,7 +3037,7 @@ mod stdio_tests {
     async fn stdio_forwarder_recovers_from_broadcast_lag_in_order() {
         const TOTAL: usize = 1_400; // more than the 1024-slot live buffer
 
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = "stdio-lagging-session";
         // A one-slot bridge that nobody drains yet stalls the forwarder while
         // the session keeps producing events.
@@ -3119,11 +3119,11 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn stdio_transport_error_keeps_original_elicitation_waiter_pending() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = "stdio-recoverable-session";
         let elicitation_id = "stdio-recoverable-elicitation";
         let (waiter_tx, mut waiter_rx) = tokio::sync::oneshot::channel();
-        querymt_agent_runtime::elicitation::insert_pending_elicitation(
+        querymt_agent_kernel::elicitation::insert_pending_elicitation(
             &fixture.handle.pending_elicitations(),
             elicitation_id.to_string(),
             session_id.to_string(),
@@ -3215,7 +3215,7 @@ mod stdio_tests {
                             ElicitationContentValue::String("Production".to_string()),
                         )]);
                         responder.respond(
-                            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
+                            querymt_agent_kernel::acp::protocol::CreateElicitationResponse::new(
                                 AcpElicitationAction::Accept(
                                     ElicitationAcceptAction::new().content(content),
                                 ),
@@ -3285,10 +3285,10 @@ mod stdio_tests {
             bridge
                 .notify(SessionNotification::new(
                     SessionId::from("s-2"),
-                    querymt_agent_runtime::acp::protocol::SessionUpdate::AgentMessageChunk(
-                        querymt_agent_runtime::acp::protocol::ContentChunk::new(
-                            querymt_agent_runtime::acp::protocol::ContentBlock::Text(
-                                querymt_agent_runtime::acp::protocol::TextContent::new(
+                    querymt_agent_kernel::acp::protocol::SessionUpdate::AgentMessageChunk(
+                        querymt_agent_kernel::acp::protocol::ContentChunk::new(
+                            querymt_agent_kernel::acp::protocol::ContentBlock::Text(
+                                querymt_agent_kernel::acp::protocol::TextContent::new(
                                     "still alive",
                                 ),
                             ),

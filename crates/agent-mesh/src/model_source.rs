@@ -5,7 +5,7 @@
 
 use async_trait::async_trait;
 use futures_util::stream::StreamExt;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::extension::{
     ModelSource, RefreshBudget, RemoteModelAvailability, SourceRefresh, SourcedModel,
 };
 use querymt_remote::MeshRuntimeHandle;
@@ -444,10 +444,10 @@ mod tests {
     use super::*;
     use futures_util::future::join_all;
     use querymt::LLMParams;
-    use querymt_agent_runtime::agent::agent_config::KernelContext;
-    use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_runtime::test_utils::helpers::empty_plugin_registry;
+    use querymt_agent_kernel::agent::agent_config::KernelContext;
+    use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::test_utils::helpers::empty_plugin_registry;
 
     async fn make_test_config() -> Arc<KernelContext> {
         let (registry, _temp_dir) = empty_plugin_registry().unwrap();

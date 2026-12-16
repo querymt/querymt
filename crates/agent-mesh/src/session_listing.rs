@@ -15,16 +15,16 @@ use querymt_agent_core::protocol::{Meta, SessionId, SessionInfo};
 use querymt_agent_protocol_types::session::listing::{
     RemoteSessionConnectionState, SessionGroup, SessionSummary,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::extension::AcpRemoteQuery;
-use querymt_agent_runtime::session::acp_listing::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::extension::AcpRemoteQuery;
+use querymt_agent_kernel::session::acp_listing::{
     AcpSessionListError, AcpSessionListPage, AcpSessionSource, insert_acp_lifecycle_meta,
     normalize_group_cwd,
 };
-use querymt_agent_runtime::session::domain::ForkOrigin;
-use querymt_agent_runtime::session::lifecycle::{SessionLifecycle, SessionLifecycleFilter};
-use querymt_agent_runtime::session::projection::SessionScope;
-use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_kernel::session::domain::ForkOrigin;
+use querymt_agent_kernel::session::lifecycle::{SessionLifecycle, SessionLifecycleFilter};
+use querymt_agent_kernel::session::projection::SessionScope;
+use querymt_agent_kernel::session::store::SessionStore;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
@@ -406,8 +406,8 @@ async fn list_acp_remote_page(
         .filter(|(_, location)| {
             matches!(
                 location,
-                querymt_agent_runtime::session::location::SessionLocation::Local
-                    | querymt_agent_runtime::session::location::SessionLocation::Conflict { .. }
+                querymt_agent_kernel::session::location::SessionLocation::Local
+                    | querymt_agent_kernel::session::location::SessionLocation::Conflict { .. }
             )
         })
         .map(|(id, _)| id)
@@ -433,7 +433,7 @@ async fn list_acp_remote_page(
             SessionScope::Forks => entry
                 .fork_origin
                 .as_deref()
-                .is_some_and(querymt_agent_runtime::session::domain::ForkOrigin::is_visible_fork),
+                .is_some_and(querymt_agent_kernel::session::domain::ForkOrigin::is_visible_fork),
             SessionScope::Delegates => entry.fork_origin.as_deref() == Some("delegation"),
             SessionScope::Children => entry.parent_session_id.is_some(),
         };

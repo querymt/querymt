@@ -776,7 +776,7 @@ pub struct ProfileRuntimeManager<C = Arc<dyn ProfileCatalog>> {
     /// an older read can neither put back a profile a newer one dropped nor
     /// publish its list over a newer one.
     mcp_read: Mutex<()>,
-    mesh: StdMutex<Option<Arc<dyn querymt_agent_runtime::extension::MeshAttach>>>,
+    mesh: StdMutex<Option<Arc<dyn querymt_agent_kernel::extension::MeshAttach>>>,
 }
 
 impl<C> ProfileRuntimeManager<C>
@@ -1364,11 +1364,11 @@ where
     }
 
     #[cfg(feature = "remote")]
-    fn set_mesh_attach(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
+    fn set_mesh_attach(&self, mesh: Arc<dyn querymt_agent_kernel::extension::MeshAttach>) {
         *self.mesh.lock().expect("profile mesh mutex poisoned") = Some(mesh);
     }
 
-    fn mesh_handle(&self) -> Option<Arc<dyn querymt_agent_runtime::extension::MeshAttach>> {
+    fn mesh_handle(&self) -> Option<Arc<dyn querymt_agent_kernel::extension::MeshAttach>> {
         self.mesh
             .lock()
             .expect("profile mesh mutex poisoned")
@@ -1384,7 +1384,7 @@ where
     }
 
     #[cfg(feature = "remote")]
-    async fn set_mesh_attached(&self, mesh: Arc<dyn querymt_agent_runtime::extension::MeshAttach>) {
+    async fn set_mesh_attached(&self, mesh: Arc<dyn querymt_agent_kernel::extension::MeshAttach>) {
         self.set_mesh_attach(mesh.clone());
         for runtime in self.runtimes.lock().await.values() {
             mesh.attach(&runtime.agent().handle());

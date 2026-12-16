@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::delegation_fixtures::middleware_parts;
 use querymt_agent_delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::test_utils::MockLlmProvider;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::test_utils::MockLlmProvider;
 
 async fn root_with_members(
     tools: &[&str],
@@ -25,7 +25,7 @@ async fn root_with_members_and_storage(
 ) -> (
     Arc<AgentRuntime>,
     tempfile::TempDir,
-    Arc<querymt_agent_runtime::session::sqlite_storage::SqliteStorage>,
+    Arc<querymt_agent_kernel::session::sqlite_storage::SqliteStorage>,
 ) {
     root_over_with_extensions(
         querymt_agent_mesh::extension::factories(),
@@ -46,7 +46,7 @@ use querymt_agent_mesh::scope::{MeshScopeId, scoped_node_manager_for_peer};
 use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
 use querymt_agent_mesh::test_helpers::seed_loopback_peer_run;
 use querymt_agent_mesh::{MeshRuntimeHandle, NodeId};
-use querymt_agent_runtime::config::{MeshPeerConfig, RemoteAgentConfig};
+use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
 
 fn random_peer_id() -> libp2p::PeerId {
     libp2p::identity::Keypair::generate_ed25519()
@@ -91,7 +91,7 @@ async fn open_session(
 ) -> Result<
     (
         String,
-        std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+        std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
     ),
     querymt_agent_core::protocol::Error,
 > {
@@ -213,7 +213,7 @@ struct RemoteDelegation {
 impl RemoteDelegation {
     async fn start() -> Self {
         use querymt_agent_core::events::AgentEventKind;
-        use querymt_agent_runtime::session::domain::ForkOrigin;
+        use querymt_agent_kernel::session::domain::ForkOrigin;
 
         let (remotes, peers, node_id) = gpu_config(*get_test_mesh().await.peer_id());
         let (root, dir) = root_with_remote(&remotes, &peers).await;
@@ -263,7 +263,7 @@ impl RemoteDelegation {
                     target_agent_id: "gpu".into(),
                     origin: ForkOrigin::Delegation,
                     fork_point_type:
-                        querymt_agent_runtime::session::domain::ForkPointType::ProgressEntry,
+                        querymt_agent_kernel::session::domain::ForkPointType::ProgressEntry,
                     fork_point_ref: "1".into(),
                     instructions: None,
                     selected_model_id: None,
@@ -337,7 +337,7 @@ async fn delegated_remote_session_is_not_listed_as_a_user_session() {
             .iter()
             .any(|(id, _, _)| *id == child)
     );
-    use querymt_agent_runtime::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::backend::StorageBackend;
     let sessions = AgentSessions::new(
         root.clone(),
         storage.view_store().expect("view store"),
@@ -402,7 +402,7 @@ async fn delegated_remote_session_is_not_listed_as_a_user_session() {
             offset: None,
             limit: None,
             cwd: None,
-            scope: querymt_agent_runtime::session::projection::SessionScope::Root,
+            scope: querymt_agent_kernel::session::projection::SessionScope::Root,
             lifecycle: Default::default(),
         })
         .await
@@ -424,7 +424,7 @@ async fn delegated_remote_session_is_not_listed_as_a_user_session() {
         .expect("the delegated session is bookmarked");
     assert_eq!(
         bookmark.fork_origin,
-        Some(querymt_agent_runtime::session::domain::ForkOrigin::Delegation)
+        Some(querymt_agent_kernel::session::domain::ForkOrigin::Delegation)
     );
     let resolver = root
         .ports()
@@ -498,7 +498,7 @@ async fn remote_member_interaction_reaches_the_user() {
         PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionRequest,
         ToolCallId, ToolCallUpdate, ToolCallUpdateFields,
     };
-    use querymt_agent_runtime::elicitation::{
+    use querymt_agent_kernel::elicitation::{
         ElicitationResolution, ElicitationResponse, claim_live_elicitation_delivery,
         register_pending_permission, resolve_claimed_elicitation,
     };
@@ -600,7 +600,7 @@ async fn remote_member_interaction_reaches_the_user() {
 async fn member_created_after_the_mesh_was_joined_joins_it() {
     use querymt_agent_delegation::RosterHandle as _;
     use querymt_agent_delegation::roster::AgentId;
-    use querymt_agent_runtime::config::MemberBuildSpec;
+    use querymt_agent_kernel::config::MemberBuildSpec;
 
     let (root, _dir) = root_with_members(&["delegate"], None, vec![]).await;
     root.set_mesh(get_test_mesh().await.clone());

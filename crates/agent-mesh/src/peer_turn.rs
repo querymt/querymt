@@ -4,12 +4,12 @@
 use crate::mesh_provider::ProviderSnapshotMeshInternalExt as _;
 use crate::mesh_provider::SessionProviderMeshInternalExt as _;
 use async_trait::async_trait;
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::extension::{
     InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,
 };
-use querymt_agent_runtime::session::SessionError;
-use querymt_agent_runtime::session::provider::{ProviderRequest, ProviderSnapshot, SessionHandle};
+use querymt_agent_kernel::session::SessionError;
+use querymt_agent_kernel::session::provider::{ProviderRequest, ProviderSnapshot, SessionHandle};
 use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 use std::sync::Arc;
 
@@ -214,8 +214,8 @@ impl PeerTurn {
 
     pub(crate) fn schedule_origin(
         &self,
-    ) -> querymt_agent_runtime::session::domain_schedule::ScheduleOrigin {
-        use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+    ) -> querymt_agent_kernel::session::domain_schedule::ScheduleOrigin {
+        use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
         ScheduleOrigin::Peer {
             host: self.key.host.to_string(),
             peer: self.key.peer.to_string(),
@@ -268,9 +268,9 @@ impl PeerTurn {
     pub(crate) fn test_authority(
         pinned: PeerGrant,
         store: Arc<dyn querymt_remote::peer_access::GrantStore>,
-    ) -> querymt_agent_runtime::agent::session_actor::TurnAuthority {
+    ) -> querymt_agent_kernel::agent::session_actor::TurnAuthority {
         use querymt_remote::NodeId;
-        querymt_agent_runtime::agent::session_actor::TurnAuthority::External(Arc::new(Self {
+        querymt_agent_kernel::agent::session_actor::TurnAuthority::External(Arc::new(Self {
             key: PeerGrantKey {
                 host: NodeId::from_peer_id(libp2p::PeerId::random()),
                 peer: NodeId::from_peer_id(libp2p::PeerId::random()),
@@ -305,11 +305,11 @@ pub(crate) async fn stored_principal(
 /// whose mesh is not the provider's.
 #[cfg(test)]
 pub(crate) async fn stored_authority(
-    origin: querymt_agent_runtime::session::domain_schedule::ScheduleOrigin,
+    origin: querymt_agent_kernel::session::domain_schedule::ScheduleOrigin,
     mesh: Option<&querymt_remote::MeshHandle>,
-) -> Result<querymt_agent_runtime::agent::session_actor::TurnAuthority, AgentError> {
-    use querymt_agent_runtime::agent::session_actor::TurnAuthority;
-    use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+) -> Result<querymt_agent_kernel::agent::session_actor::TurnAuthority, AgentError> {
+    use querymt_agent_kernel::agent::session_actor::TurnAuthority;
+    use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
     match origin {
         ScheduleOrigin::Local => Ok(TurnAuthority::Local),
         ScheduleOrigin::Peer { host, peer } => Ok(TurnAuthority::External(

@@ -12,7 +12,7 @@ use crate::scope::{
 };
 use anyhow::Result;
 use querymt_agent_core::delegation::roster::{AgentId, AgentInfo, RemoteMember};
-use querymt_agent_runtime::config::RemoteAgentConfig;
+use querymt_agent_kernel::config::RemoteAgentConfig;
 use querymt_remote::{MeshRuntimeHandle, ProviderShare};
 use std::sync::Arc;
 
@@ -75,7 +75,7 @@ pub async fn register_local_mesh_actor_scope(
 /// `AgentRuntime` with mesh attached and wants to advertise local session and
 /// provider services to peers.
 pub async fn spawn_and_register_local_mesh_actors(
-    handle: &querymt_agent_runtime::agent::AgentRuntime,
+    handle: &querymt_agent_kernel::agent::AgentRuntime,
     mesh: &crate::MeshHandle,
 ) -> LocalMeshActorRefs {
     spawn_and_register_local_mesh_actors_with_name(handle, mesh, None).await
@@ -84,7 +84,7 @@ pub async fn spawn_and_register_local_mesh_actors(
 /// Like [`spawn_and_register_local_mesh_actors`] but overrides the node name
 /// advertised to mesh peers (useful on mobile where OS hostname is "unknown").
 pub async fn spawn_and_register_local_mesh_actors_with_name(
-    handle: &querymt_agent_runtime::agent::AgentRuntime,
+    handle: &querymt_agent_kernel::agent::AgentRuntime,
     mesh: &crate::MeshHandle,
     node_name: Option<String>,
 ) -> LocalMeshActorRefs {
@@ -99,7 +99,7 @@ pub async fn spawn_and_register_local_mesh_actors_with_name(
 /// Spawn the local mesh-facing actors without publishing them in any scope:
 /// the agent publishes each scope under that mesh's gate.
 pub(crate) async fn spawn_local_mesh_actors_with_name(
-    handle: &querymt_agent_runtime::agent::AgentRuntime,
+    handle: &querymt_agent_kernel::agent::AgentRuntime,
     mesh: &crate::MeshHandle,
     node_name: Option<String>,
 ) -> LocalMeshActorRefs {
@@ -154,7 +154,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
 /// MemberAgent::Remote(remote))`), in this order.
 pub fn remote_members_from_config(
     remotes: &[RemoteAgentConfig],
-    peers: &[querymt_agent_runtime::config::MeshPeerConfig],
+    peers: &[querymt_agent_kernel::config::MeshPeerConfig],
 ) -> Result<Vec<(AgentInfo, RemoteMember)>> {
     use libp2p::multiaddr::Protocol;
 

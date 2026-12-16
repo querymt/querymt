@@ -9,21 +9,21 @@ tags: map, orientation, agent
 
 Reviewed concept notes for selected subsystems of the agent crates (`querymt-agent` was
 split into `agent-protocol-types`, `agent-session-core`, `agent-core`, `agent-index`,
-`agent-knowledge`, `agent-sqlite`, `agent-services` and `agent-runtime`; `crates/agent` is
+`agent-knowledge`, `agent-sqlite`, `agent-services` and `agent-kernel`; `crates/agent` is
 the public `querymt-agent` facade). Each note explains how the subsystem works and
 which invariants matter, then points at source. Read the note first, then open only the
 files it names.
 
 | File | Purpose |
 |------|---------|
-| [execution.md](execution.md) | How one prompt turns into model requests, tool calls, compaction and a final stop (`crates/agent-runtime/src/agent/execution`). |
+| [execution.md](execution.md) | How one prompt turns into model requests, tool calls, compaction and a final stop (`crates/agent-kernel/src/agent/execution`). |
 | [tools.md](../../agent-services/knowledge/tools.md) | How tools are defined, normalized, validated, scheduled and permitted (`crates/agent-services/src/tools`). |
-| [sessions.md](../../agent-services/knowledge/sessions.md) | How sessions, events and history are stored (including the shared content store), deleted with their remote copy, pruned, compacted and leased (`session/` in `agent-core`, `agent-runtime`, `agent-services` and `agent-sqlite`). |
+| [sessions.md](../../agent-services/knowledge/sessions.md) | How sessions, events and history are stored (including the shared content store), deleted with their remote copy, pruned, compacted and leased (`session/` in `agent-core`, `agent-kernel`, `agent-services` and `agent-sqlite`). |
 | [config.md](../../agent-config/knowledge/config.md) | How an agent TOML config is loaded, interpolated, validated and anchored; tool selectors, permissions, `[[delegates]]` / `[agent.delegation]` and the deprecated quorum shape (`crates/agent-config/src/config`, `crates/agent-core/src/config`). |
 | [delegation.md](../../agent-delegation/knowledge/delegation.md) | How a delegation is claimed, run in a child session or isolated worktree, summarized, verified, completed or cancelled, including the stall watchdog that cancels silent delegates and what becomes of an isolated worktree when a delegation is cancelled or fails (`crates/agent-delegation/src`). |
-| [profiles.md](../../agent/knowledge/profiles.md) | How named agent profiles are cataloged, validated, materialized into runtimes, hot-reloaded and bound to sessions (`crates/agent/src/profiles.rs`, `crates/agent-runtime/src/profile_host.rs`). |
+| [profiles.md](../../agent/knowledge/profiles.md) | How named agent profiles are cataloged, validated, materialized into runtimes, hot-reloaded and bound to sessions (`crates/agent/src/profiles.rs`, `crates/agent-kernel/src/profile_host.rs`). |
 | [providers.md](../../agent-providers/knowledge/providers.md) | How the providers package plugs in as the auth, models and recipes extensions and what stays in the kernel (`crates/agent-providers/src`). |
-| [repository-knowledge.md](../../agent-knowledge/knowledge/repository-knowledge.md) | How repository knowledge is wired into prompts and `index` results (`crates/agent-knowledge`, `crates/agent-runtime/src/agent/repository_delivery.rs`). |
+| [repository-knowledge.md](../../agent-knowledge/knowledge/repository-knowledge.md) | How repository knowledge is wired into prompts and `index` results (`crates/agent-knowledge`, `crates/agent-kernel/src/agent/repository_delivery.rs`). |
 
 Conventions used by the notes:
 

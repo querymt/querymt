@@ -243,8 +243,8 @@ fn withdrawn_text() -> String {
 #[tokio::test]
 async fn session_on_a_pin_without_trust_fails_with_the_explanation() {
     use querymt::error::LLMError;
-    use querymt_agent_runtime::session::error::SessionError;
-    use querymt_agent_runtime::session::provider::ProviderRequest;
+    use querymt_agent_kernel::session::error::SessionError;
+    use querymt_agent_kernel::session::provider::ProviderRequest;
 
     let f = session_whose_pin_lost_its_trust().await;
     let error = f
@@ -280,7 +280,7 @@ struct AnsweringRoute {
 }
 
 #[async_trait::async_trait]
-impl querymt_agent_runtime::extension::ProviderRoute for AnsweringRoute {
+impl querymt_agent_kernel::extension::ProviderRoute for AnsweringRoute {
     fn is_local_node(&self, node: Option<&str>) -> bool {
         node == Some("local")
     }
@@ -292,29 +292,29 @@ impl querymt_agent_runtime::extension::ProviderRoute for AnsweringRoute {
     }
     async fn build_on_node(
         &self,
-        _request: &querymt_agent_runtime::session::provider::ProviderRequest<'_>,
+        _request: &querymt_agent_kernel::session::provider::ProviderRequest<'_>,
     ) -> Option<
-        querymt_agent_runtime::session::error::SessionResult<
-            querymt_agent_runtime::session::provider::ProviderSnapshot,
+        querymt_agent_kernel::session::error::SessionResult<
+            querymt_agent_kernel::session::provider::ProviderSnapshot,
         >,
     > {
         None
     }
     async fn fallback(
         &self,
-        _request: &querymt_agent_runtime::session::provider::ProviderRequest<'_>,
+        _request: &querymt_agent_kernel::session::provider::ProviderRequest<'_>,
         _local_error: &querymt::error::LLMError,
     ) -> Option<
-        querymt_agent_runtime::session::error::SessionResult<
-            querymt_agent_runtime::session::provider::ProviderSnapshot,
+        querymt_agent_kernel::session::error::SessionResult<
+            querymt_agent_kernel::session::provider::ProviderSnapshot,
         >,
     > {
         self.fallbacks
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Some(Ok(
-            querymt_agent_runtime::session::provider::ProviderSnapshot {
+            querymt_agent_kernel::session::provider::ProviderSnapshot {
                 provider: Arc::new(
-                    querymt_agent_runtime::session::provider::fixtures::MockProvider::new(),
+                    querymt_agent_kernel::session::provider::fixtures::MockProvider::new(),
                 ),
                 system_prompt: None,
                 settings: Default::default(),
@@ -327,7 +327,7 @@ impl querymt_agent_runtime::extension::ProviderRoute for AnsweringRoute {
         &self,
         _host: &str,
         _peer: &str,
-    ) -> Result<Arc<dyn querymt_agent_runtime::extension::TurnPrincipal>, AgentError> {
+    ) -> Result<Arc<dyn querymt_agent_kernel::extension::TurnPrincipal>, AgentError> {
         Err(AgentError::MeshAccessDenied)
     }
 }
@@ -335,8 +335,8 @@ impl querymt_agent_runtime::extension::ProviderRoute for AnsweringRoute {
 #[tokio::test]
 async fn pin_without_trust_is_not_handed_to_the_mesh_fallback() {
     use querymt::error::LLMError;
-    use querymt_agent_runtime::session::error::SessionError;
-    use querymt_agent_runtime::session::provider::ProviderRequest;
+    use querymt_agent_kernel::session::error::SessionError;
+    use querymt_agent_kernel::session::provider::ProviderRequest;
     use std::sync::atomic::Ordering;
 
     let f = session_whose_pin_lost_its_trust().await;

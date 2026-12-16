@@ -27,12 +27,12 @@
 //! ```
 //! use async_trait::async_trait;
 //! use querymt_agent_core::stage::{Stage, StageError, StageOutcome};
-//! use querymt_agent_runtime::acp::protocol::Error;
-//! use querymt_agent_runtime::extension::{
+//! use querymt_agent_kernel::acp::protocol::Error;
+//! use querymt_agent_kernel::extension::{
 //!     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, Handles, InstallError, Method,
 //!     ModelSource, Phase, RefreshBudget, SourceRefresh, SourcedModel, StageCx,
 //! };
-//! use querymt_agent_runtime::AgentRuntime;
+//! use querymt_agent_kernel::AgentRuntime;
 //! use std::sync::Arc;
 //!
 //! // A method: its name, parameters and reply are written once.
@@ -112,7 +112,7 @@
 //! assert_eq!(installed.start_order(), [ExtensionId::new("example")]);
 //!
 //! // A runtime takes the composition once. Calls then go through it.
-//! async fn serve(runtime: &Arc<AgentRuntime>, installed: querymt_agent_runtime::extension::InstalledExtensions)
+//! async fn serve(runtime: &Arc<AgentRuntime>, installed: querymt_agent_kernel::extension::InstalledExtensions)
 //!     -> Result<(), Box<dyn std::error::Error>>
 //! {
 //!     runtime.install_extensions(installed)?;

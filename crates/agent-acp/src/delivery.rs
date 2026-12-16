@@ -22,8 +22,8 @@ use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
 use querymt_agent_core::meta::EVENT_TIP_META_KEY;
 #[cfg(test)]
 use querymt_agent_core::meta::with_event_tip;
-use querymt_agent_runtime::acp::protocol::{Meta, PromptResponse};
-use querymt_agent_runtime::session::projection::EventJournal;
+use querymt_agent_kernel::acp::protocol::{Meta, PromptResponse};
+use querymt_agent_kernel::session::projection::EventJournal;
 use querymt_agent_services::event_fanout::{InflightText, LIVE_EVENT_CAPACITY};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -745,9 +745,9 @@ impl ConnectionDelivery {
 mod tests {
     use super::*;
     use querymt_agent_core::events::{AgentEventKind, EphemeralEvent, EventOrigin};
-    use querymt_agent_runtime::session::backend::StorageBackend;
-    use querymt_agent_runtime::session::projection::NewDurableEvent;
-    use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+    use querymt_agent_kernel::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::projection::NewDurableEvent;
+    use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 
     async fn journal() -> Arc<dyn EventJournal> {
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
@@ -1139,7 +1139,7 @@ mod tests {
 
     #[test]
     fn event_tip_round_trips_through_prompt_response_meta() {
-        use querymt_agent_runtime::acp::protocol::StopReason;
+        use querymt_agent_kernel::acp::protocol::StopReason;
         let response = with_event_tip(PromptResponse::new(StopReason::EndTurn), 42);
         let wire = serde_json::to_value(&response).unwrap();
         assert_eq!(wire["_meta"]["querymt"]["eventTip"], 42);
@@ -1165,7 +1165,7 @@ mod tests {
             async fn append_durable(
                 &self,
                 _: &NewDurableEvent,
-            ) -> querymt_agent_runtime::session::error::SessionResult<
+            ) -> querymt_agent_kernel::session::error::SessionResult<
                 querymt_agent_core::events::DurableEvent,
             > {
                 unimplemented!()
@@ -1175,10 +1175,10 @@ mod tests {
                 _: &str,
                 _: Option<i64>,
                 _: Option<usize>,
-            ) -> querymt_agent_runtime::session::error::SessionResult<
+            ) -> querymt_agent_kernel::session::error::SessionResult<
                 Vec<querymt_agent_core::events::DurableEvent>,
             > {
-                Err(querymt_agent_runtime::session::error::SessionError::Other(
+                Err(querymt_agent_kernel::session::error::SessionError::Other(
                     "boom".into(),
                 ))
             }
@@ -1186,7 +1186,7 @@ mod tests {
                 &self,
                 _: Option<i64>,
                 _: Option<usize>,
-            ) -> querymt_agent_runtime::session::error::SessionResult<
+            ) -> querymt_agent_kernel::session::error::SessionResult<
                 Vec<querymt_agent_core::events::DurableEvent>,
             > {
                 unimplemented!()
@@ -1196,13 +1196,13 @@ mod tests {
                 _: &str,
                 _: i64,
                 _: Option<i64>,
-            ) -> querymt_agent_runtime::session::error::SessionResult<usize> {
+            ) -> querymt_agent_kernel::session::error::SessionResult<usize> {
                 unimplemented!()
             }
             async fn append_durable_from_source(
                 &self,
                 _: &NewDurableEvent,
-            ) -> querymt_agent_runtime::session::error::SessionResult<
+            ) -> querymt_agent_kernel::session::error::SessionResult<
                 Option<querymt_agent_core::events::DurableEvent>,
             > {
                 unimplemented!()
@@ -1211,14 +1211,14 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
-            ) -> querymt_agent_runtime::session::error::SessionResult<Option<i64>> {
+            ) -> querymt_agent_kernel::session::error::SessionResult<Option<i64>> {
                 unimplemented!()
             }
             async fn remote_sync_cursor(
                 &self,
                 _: &str,
                 _: &str,
-            ) -> querymt_agent_runtime::session::error::SessionResult<Option<i64>> {
+            ) -> querymt_agent_kernel::session::error::SessionResult<Option<i64>> {
                 unimplemented!()
             }
             async fn advance_remote_sync_cursor(
@@ -1227,14 +1227,14 @@ mod tests {
                 _: &str,
                 _: i64,
                 _: bool,
-            ) -> querymt_agent_runtime::session::error::SessionResult<()> {
+            ) -> querymt_agent_kernel::session::error::SessionResult<()> {
                 unimplemented!()
             }
             async fn load_remote_session_stream(
                 &self,
                 _: &str,
                 _: &str,
-            ) -> querymt_agent_runtime::session::error::SessionResult<
+            ) -> querymt_agent_kernel::session::error::SessionResult<
                 Vec<querymt_agent_core::events::DurableEvent>,
             > {
                 unimplemented!()
@@ -1242,7 +1242,7 @@ mod tests {
             async fn max_stream_seq(
                 &self,
                 _: &str,
-            ) -> querymt_agent_runtime::session::error::SessionResult<i64> {
+            ) -> querymt_agent_kernel::session::error::SessionResult<i64> {
                 unimplemented!()
             }
         }

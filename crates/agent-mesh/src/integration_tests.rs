@@ -225,8 +225,8 @@ mod remote_session_lifecycle_integration_tests {
     use crate::test_helpers::fixtures::{TwoNodeFixture, get_test_mesh};
     use querymt::chat::ChatRole;
     use querymt_agent_core::model::{AgentMessage, MessagePart};
-    use querymt_agent_runtime::agent::core::AgentMode;
-    use querymt_agent_runtime::extension::SessionEndpoint;
+    use querymt_agent_kernel::agent::core::AgentMode;
+    use querymt_agent_kernel::extension::SessionEndpoint;
     use std::future::Future;
     use std::time::Duration;
     use uuid::Uuid;
@@ -1002,7 +1002,7 @@ mod remote_session_lifecycle_integration_tests {
 
         use crate::event_relay::EventRelayActor;
         use kameo::actor::Spawn;
-        use querymt_agent_runtime::session::backend::StorageBackend;
+        use querymt_agent_kernel::session::backend::StorageBackend;
         use querymt_agent_services::event_fanout::EventFanout;
         use querymt_agent_services::event_sink::EventSink;
         use std::sync::Arc;
@@ -1024,7 +1024,7 @@ mod remote_session_lifecycle_integration_tests {
 
         // Alpha creates a relay but deliberately does not publish it in DHT.
         let alpha_storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await

@@ -12,8 +12,8 @@ use std::time::Duration;
 )]
 pub fn from_toml_config(
     enabled: bool,
-    transport: querymt_agent_runtime::config::MeshTransportConfig,
-    discovery: querymt_agent_runtime::config::MeshDiscoveryConfig,
+    transport: querymt_agent_kernel::config::MeshTransportConfig,
+    discovery: querymt_agent_kernel::config::MeshDiscoveryConfig,
     listen: Option<String>,
     peers: Vec<String>,
     request_timeout_secs: u64,
@@ -22,8 +22,8 @@ pub fn from_toml_config(
     invite: Option<String>,
     node_name: Option<String>,
     auto_fallback: bool,
-    lan: Option<querymt_agent_runtime::config::LanMeshTomlConfig>,
-    iroh: Vec<querymt_agent_runtime::config::IrohMeshTomlConfig>,
+    lan: Option<querymt_agent_kernel::config::LanMeshTomlConfig>,
+    iroh: Vec<querymt_agent_kernel::config::IrohMeshTomlConfig>,
     iroh_gso: bool,
     iroh_dns: Option<querymt_remote::IrohDnsConfig>,
     access: querymt_remote::peer_access::MeshAccessConfig,
@@ -38,11 +38,11 @@ pub fn from_toml_config(
         let lan_config = match lan {
             Some(l) if l.enabled => {
                 let disc = match l.discovery {
-                    querymt_agent_runtime::config::MeshDiscoveryConfig::Mdns => LanDiscovery::Mdns,
-                    querymt_agent_runtime::config::MeshDiscoveryConfig::Kademlia => {
+                    querymt_agent_kernel::config::MeshDiscoveryConfig::Mdns => LanDiscovery::Mdns,
+                    querymt_agent_kernel::config::MeshDiscoveryConfig::Kademlia => {
                         LanDiscovery::Mdns
                     }
-                    querymt_agent_runtime::config::MeshDiscoveryConfig::None => LanDiscovery::None,
+                    querymt_agent_kernel::config::MeshDiscoveryConfig::None => LanDiscovery::None,
                 };
                 Some(LanMeshConfig {
                     listen: l.listen.or(listen),
@@ -84,20 +84,20 @@ pub fn from_toml_config(
 
         (
             lan_config,
-            transport == querymt_agent_runtime::config::MeshTransportConfig::Iroh
+            transport == querymt_agent_kernel::config::MeshTransportConfig::Iroh
                 || invite.is_some()
                 || !iroh_configs.is_empty(),
             iroh_configs,
         )
     } else {
         match transport {
-            querymt_agent_runtime::config::MeshTransportConfig::Lan => {
+            querymt_agent_kernel::config::MeshTransportConfig::Lan => {
                 let disc = match discovery {
-                    querymt_agent_runtime::config::MeshDiscoveryConfig::Mdns => LanDiscovery::Mdns,
-                    querymt_agent_runtime::config::MeshDiscoveryConfig::Kademlia => {
+                    querymt_agent_kernel::config::MeshDiscoveryConfig::Mdns => LanDiscovery::Mdns,
+                    querymt_agent_kernel::config::MeshDiscoveryConfig::Kademlia => {
                         LanDiscovery::Mdns
                     }
-                    querymt_agent_runtime::config::MeshDiscoveryConfig::None => LanDiscovery::None,
+                    querymt_agent_kernel::config::MeshDiscoveryConfig::None => LanDiscovery::None,
                 };
                 let lan_config = LanMeshConfig {
                     listen,
@@ -106,7 +106,7 @@ pub fn from_toml_config(
                 };
                 (Some(lan_config), false, Vec::new())
             }
-            querymt_agent_runtime::config::MeshTransportConfig::Iroh => {
+            querymt_agent_kernel::config::MeshTransportConfig::Iroh => {
                 let mesh_id = invite
                     .as_ref()
                     .and_then(|inv| {

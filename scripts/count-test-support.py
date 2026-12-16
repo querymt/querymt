@@ -9,7 +9,7 @@ violation of the rule "a file with tests is never a `pub mod` under
 test-support"; the exit status is 1 when there is one. Items gated one by one
 (a `#[cfg(..)] fn`) are counted separately as `item lines`, by their braces.
 
-    scripts/count-test-support.py crates/agent-runtime/src [crates/agent-mesh/src ...]
+    scripts/count-test-support.py crates/agent-kernel/src [crates/agent-mesh/src ...]
 
 Read-only; standard library only. Braces inside strings and comments are
 skipped with a simple scanner, which is exact for this code base's gated
@@ -114,7 +114,7 @@ def feature_lines(lines):
 
 
 def main():
-    roots = [Path(a) for a in sys.argv[1:]] or [Path("crates/agent-runtime/src")]
+    roots = [Path(a) for a in sys.argv[1:]] or [Path("crates/agent-kernel/src")]
     violations = 0
     exceptions = 0
     module_lines = 0

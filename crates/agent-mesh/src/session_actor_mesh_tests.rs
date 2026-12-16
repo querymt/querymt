@@ -1,6 +1,6 @@
 //! Mesh behaviour of the session actor: history transfer, relay, peer-turn
 //! authority and stream release, driven against a real actor of the runtime
-//! (task 6.6; the fixtures are `querymt_agent_runtime::agent::session_actor::fixtures`).
+//! (task 6.6; the fixtures are `querymt_agent_kernel::agent::session_actor::fixtures`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,10 +9,10 @@ use std::sync::Arc;
 /// (its reads use the session's id).
 fn owner_endpoint(
     actor: kameo::actor::ActorRef<SessionActor>,
-    config: &Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
-) -> Arc<dyn querymt_agent_runtime::extension::SessionEndpoint> {
+    config: &Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
+) -> Arc<dyn querymt_agent_kernel::extension::SessionEndpoint> {
     Arc::new(
-        querymt_agent_runtime::agent::local_session::LocalSession::new(
+        querymt_agent_kernel::agent::local_session::LocalSession::new(
             "test-session",
             actor,
             config.clone(),
@@ -22,14 +22,14 @@ fn owner_endpoint(
 
 use kameo::actor::Spawn;
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_runtime::AgentError;
-use querymt_agent_runtime::agent::core::SessionRuntime;
-use querymt_agent_runtime::agent::messages::{ListPendingInteractions, ScheduledPrompt};
-use querymt_agent_runtime::agent::session_actor::fixtures::*;
-use querymt_agent_runtime::agent::session_actor::*;
-use querymt_agent_runtime::agent::turn_control::ActiveRun;
-use querymt_agent_runtime::session::backend::StorageBackend;
-use querymt_agent_runtime::session::projection::{EventJournal, NewDurableEvent};
+use querymt_agent_kernel::AgentError;
+use querymt_agent_kernel::agent::core::SessionRuntime;
+use querymt_agent_kernel::agent::messages::{ListPendingInteractions, ScheduledPrompt};
+use querymt_agent_kernel::agent::session_actor::fixtures::*;
+use querymt_agent_kernel::agent::session_actor::*;
+use querymt_agent_kernel::agent::turn_control::ActiveRun;
+use querymt_agent_kernel::session::backend::StorageBackend;
+use querymt_agent_kernel::session::projection::{EventJournal, NewDurableEvent};
 use querymt_remote::{
     NodeId,
     peer_access::{
@@ -67,7 +67,7 @@ impl SyncRig {
     async fn new(owner_events: usize) -> Self {
         let owner = actor_fixture().await;
         append_owner_events(&owner, owner_events).await;
-        let storage = querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+        let storage = querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
             ":memory:".into(),
         )
         .await
@@ -392,7 +392,7 @@ async fn backfill_recovers_missed_events_and_dedups_overlap() {
             .unwrap();
     }
     let storage =
-        querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap();
     let journal = storage.event_journal();
@@ -536,7 +536,7 @@ async fn relay_lag_signal_fetches_missed_tail_without_a_later_event() {
         .collect();
 
     let storage =
-        querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap();
     let journal = storage.event_journal();
@@ -626,7 +626,7 @@ async fn relayed_sequence_gap_is_fetched_from_host_before_later_events() {
     );
 
     let storage =
-        querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+        querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
             .await
             .unwrap();
     let journal = storage.event_journal();
@@ -729,7 +729,7 @@ async fn peer_interaction_policy_reads_leave_map_free_and_revocation_blocks_use(
         SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         ),
     );
     let run_id = querymt_agent_core::model::TurnId::new();
@@ -870,7 +870,7 @@ async fn peer_shutdown_refuses_a_run_the_peer_cannot_cancel() {
     assert!(matches!(
         stopped,
         Err(
-            querymt_agent_runtime::agent::local_session::LocalCallError::Handler(
+            querymt_agent_kernel::agent::local_session::LocalCallError::Handler(
                 AgentError::MeshAccessDenied
             )
         )
@@ -913,7 +913,7 @@ async fn peer_shutdown_rechecks_the_grant_before_stopping() {
     assert!(matches!(
         stopped,
         Err(
-            querymt_agent_runtime::agent::local_session::LocalCallError::Handler(
+            querymt_agent_kernel::agent::local_session::LocalCallError::Handler(
                 AgentError::MeshAccessDenied
             )
         )
@@ -926,7 +926,7 @@ async fn peer_shutdown_rechecks_the_grant_before_stopping() {
 /// run, and the failure is reported.
 #[tokio::test]
 async fn schedule_of_a_peer_that_lost_access() {
-    use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+    use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
 
     let mesh = crate::test_helpers::fixtures::get_test_mesh().await.clone();
     let f = SelectionFixture::build(|actor| actor.with_mesh(Some(mesh.clone()))).await;

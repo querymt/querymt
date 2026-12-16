@@ -2,7 +2,7 @@
 
 use crate::MeshHandle;
 use querymt_agent_protocol_types::models::ModelEntry;
-use querymt_agent_runtime::extension::RemoteModelEnumerator;
+use querymt_agent_kernel::extension::RemoteModelEnumerator;
 
 // ── Remote enumerator ─────────────────────────────────────────────────────────
 

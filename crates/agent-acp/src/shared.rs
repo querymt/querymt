@@ -14,8 +14,8 @@ use querymt_agent_protocol_types::session::state_update::stop_reason_for_outcome
 pub use querymt_agent_protocol_types::session::state_update::{
     SESSION_STATE_UPDATE_METHOD, SessionStateUpdate,
 };
-use querymt_agent_runtime::acp::protocol::AGENT_METHOD_NAMES;
-use querymt_agent_runtime::acp::protocol::{
+use querymt_agent_kernel::acp::protocol::AGENT_METHOD_NAMES;
+use querymt_agent_kernel::acp::protocol::{
     ClientCapabilities, CompactionId, CompactionStatus, CompactionSummaryChunk, CompactionUpdate,
     ConfigOptionUpdate, Content, ContentBlock, ContentChunk, CreateElicitationRequest,
     CreateElicitationResponse, CurrentModeUpdate, ElicitationAction as AcpElicitationAction,
@@ -25,11 +25,11 @@ use querymt_agent_runtime::acp::protocol::{
     TextContent, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
     UsageUpdate,
 };
-use querymt_agent_runtime::agent::AgentRuntime as AgentHandle;
-use querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification;
-use querymt_agent_runtime::send_agent::SendAgent;
-use querymt_agent_runtime::session::config_projection::SessionConfigProjection;
-use querymt_agent_runtime::session::domain::ForkOrigin;
+use querymt_agent_kernel::agent::AgentRuntime as AgentHandle;
+use querymt_agent_kernel::control::delegation_notifications::DelegationUpdateNotification;
+use querymt_agent_kernel::send_agent::SendAgent;
+use querymt_agent_kernel::session::config_projection::SessionConfigProjection;
+use querymt_agent_kernel::session::domain::ForkOrigin;
 use querymt_agent_services::event_fanout::EventFanout;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -149,7 +149,7 @@ async fn unsubscribe_connection(session_owners: &SessionOwnerMap, session_id: &s
 }
 
 /// Type alias for pending elicitation requests (elicitation_id -> response sender)
-pub type PendingElicitationMap = querymt_agent_runtime::elicitation::PendingElicitationMap;
+pub type PendingElicitationMap = querymt_agent_kernel::elicitation::PendingElicitationMap;
 
 #[doc(hidden)]
 pub fn create_elicitation_request(
@@ -164,7 +164,7 @@ pub fn create_elicitation_request(
     })?;
 
     for (name, property) in &schema.properties {
-        if let querymt_agent_runtime::acp::protocol::ElicitationPropertySchema::Other(other) =
+        if let querymt_agent_kernel::acp::protocol::ElicitationPropertySchema::Other(other) =
             property
         {
             return Err(Error::invalid_params().data(format!(
@@ -190,7 +190,7 @@ pub fn create_elicitation_request(
 
 pub(crate) fn convert_elicitation_response(
     response: CreateElicitationResponse,
-) -> Result<querymt_agent_runtime::elicitation::ElicitationResponse, Error> {
+) -> Result<querymt_agent_kernel::elicitation::ElicitationResponse, Error> {
     let (action, content) = match response.action {
         AcpElicitationAction::Accept(accepted) => {
             let content = accepted
@@ -199,16 +199,16 @@ pub(crate) fn convert_elicitation_response(
                 .transpose()
                 .map_err(Error::into_internal_error)?;
             (
-                querymt_agent_runtime::elicitation::ElicitationAction::Accept,
+                querymt_agent_kernel::elicitation::ElicitationAction::Accept,
                 content,
             )
         }
         AcpElicitationAction::Decline => (
-            querymt_agent_runtime::elicitation::ElicitationAction::Decline,
+            querymt_agent_kernel::elicitation::ElicitationAction::Decline,
             None,
         ),
         AcpElicitationAction::Cancel => (
-            querymt_agent_runtime::elicitation::ElicitationAction::Cancel,
+            querymt_agent_kernel::elicitation::ElicitationAction::Cancel,
             None,
         ),
         _ => {
@@ -216,7 +216,7 @@ pub(crate) fn convert_elicitation_response(
         }
     };
 
-    Ok(querymt_agent_runtime::elicitation::ElicitationResponse { action, content })
+    Ok(querymt_agent_kernel::elicitation::ElicitationResponse { action, content })
 }
 
 /// Convert a client's `session/request_permission` response into the answer
@@ -228,14 +228,14 @@ pub(crate) fn convert_elicitation_response(
 #[doc(hidden)]
 pub fn convert_permission_response_value(
     value: serde_json::Value,
-) -> Result<Option<querymt_agent_runtime::elicitation::ElicitationResponse>, Error> {
-    let response: querymt_agent_runtime::acp::protocol::RequestPermissionResponse =
+) -> Result<Option<querymt_agent_kernel::elicitation::ElicitationResponse>, Error> {
+    let response: querymt_agent_kernel::acp::protocol::RequestPermissionResponse =
         serde_json::from_value(value).map_err(|err| {
             Error::invalid_params().data(format!("Invalid permission response: {err}"))
         })?;
     match response.outcome {
         RequestPermissionOutcome::Selected(selected) => Ok(Some(
-            querymt_agent_runtime::elicitation::ElicitationResponse::permission_selected(
+            querymt_agent_kernel::elicitation::ElicitationResponse::permission_selected(
                 selected.option_id.0.as_ref(),
             ),
         )),
@@ -247,7 +247,7 @@ pub fn convert_permission_response_value(
 #[doc(hidden)]
 pub fn convert_elicitation_response_value(
     value: serde_json::Value,
-) -> Result<querymt_agent_runtime::elicitation::ElicitationResponse, Error> {
+) -> Result<querymt_agent_kernel::elicitation::ElicitationResponse, Error> {
     let response = serde_json::from_value(value).map_err(|err| {
         Error::invalid_params().data(format!("Invalid elicitation response: {err}"))
     })?;
@@ -417,7 +417,7 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
 #[derive(Clone, Default)]
 pub struct RpcDispatchContext {
     pub session_hooks: Option<Arc<dyn AcpSessionHooks>>,
-    pub session_bridge: Option<querymt_agent_runtime::acp::client_bridge::ClientBridgeSender>,
+    pub session_bridge: Option<querymt_agent_kernel::acp::client_bridge::ClientBridgeSender>,
     pub elicitation_recovery: Option<crate::elicitation_recovery::ElicitationRecoveryRegistry>,
     /// The connection's live translator. On successful initialization the
     /// negotiated client capabilities are parsed into it so Preview session
@@ -509,7 +509,7 @@ async fn attach_rpc_session_locked<S: SendAgent>(
     let connection_state = context
         .session_bridge
         .as_ref()
-        .and_then(querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::connection_state);
+        .and_then(querymt_agent_kernel::acp::client_bridge::ClientBridgeSender::connection_state);
     let _attachment_guard = match connection_state.as_ref() {
         Some(state) => Some(state.lock_attachment().await),
         None => None,
@@ -520,7 +520,7 @@ async fn attach_rpc_session_locked<S: SendAgent>(
     {
         return if bridge_required {
             Err(Error::from(
-                querymt_agent_runtime::error::AgentError::ClientBridgeClosed,
+                querymt_agent_kernel::error::AgentError::ClientBridgeClosed,
             ))
         } else {
             Ok(false)
@@ -589,14 +589,14 @@ async fn attach_rpc_session_locked<S: SendAgent>(
 }
 
 pub(crate) async fn send_recovered_delegations(
-    bridge: &querymt_agent_runtime::acp::client_bridge::ClientBridgeSender,
+    bridge: &querymt_agent_kernel::acp::client_bridge::ClientBridgeSender,
     updates: Vec<DelegationUpdateNotification>,
 ) -> Result<(), Error> {
     for update in updates {
         let params =
             serde_json::value::to_raw_value(&update).map_err(Error::into_internal_error)?;
         bridge
-            .notify_ext(querymt_agent_runtime::acp::protocol::ExtNotification::new(
+            .notify_ext(querymt_agent_kernel::acp::protocol::ExtNotification::new(
                 QMT_NOTIFICATION_DELEGATION_UPDATE,
                 Arc::from(params),
             ))
@@ -611,7 +611,7 @@ pub(crate) async fn send_recovered_delegations(
 pub(crate) async fn session_events(
     agent: &AgentHandle,
     session_id: &str,
-    session_ref: &std::sync::Arc<dyn querymt_agent_runtime::extension::SessionEndpoint>,
+    session_ref: &std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
 ) -> Result<Vec<AgentEvent>, Error> {
     if let Some(endpoints) = agent.ports().endpoint_resolver()
         && let Some(events) = endpoints
@@ -677,7 +677,7 @@ pub(crate) async fn seed_loaded_run_state(
 pub(crate) async fn seed_translator_from_load(
     local_agent: Option<&AgentHandle>,
     session_id: &str,
-    response: &querymt_agent_runtime::acp::protocol::LoadSessionResponse,
+    response: &querymt_agent_kernel::acp::protocol::LoadSessionResponse,
     snapshot: Option<&LoadSnapshotView>,
     translator: &Arc<std::sync::Mutex<AcpLiveEventTranslator>>,
 ) -> Vec<DelegationUpdateNotification> {
@@ -724,7 +724,7 @@ pub(crate) async fn restore_session_history(
         match agent
             .session_config_options(
                 Some(session_id),
-                querymt_agent_runtime::agent::core::AgentMode::Build,
+                querymt_agent_kernel::agent::core::AgentMode::Build,
                 None,
             )
             .await
@@ -876,8 +876,8 @@ pub fn mcp_auth_required_notification(
     error: Option<&str>,
     kind: querymt_agent_core::events::SkippedMcpKind,
 ) -> serde_json::Value {
-    let params = querymt_agent_runtime::control::notifications::McpAuthRequiredNotification {
-        version: querymt_agent_runtime::control::notifications::MCP_AUTH_REQUIRED_VERSION,
+    let params = querymt_agent_kernel::control::notifications::McpAuthRequiredNotification {
+        version: querymt_agent_kernel::control::notifications::MCP_AUTH_REQUIRED_VERSION,
         session_id: session_id.to_string(),
         server_name: server_name.to_string(),
         provider_id: provider_id.to_string(),
@@ -895,7 +895,7 @@ pub fn tools_changed_notification(session_id: &str) -> serde_json::Value {
     ext_notification(
         QMT_NOTIFICATION_TOOLS_CHANGED,
         serde_json::to_value(
-            querymt_agent_runtime::control::tool_inventory::ToolsChangedNotification {
+            querymt_agent_kernel::control::tool_inventory::ToolsChangedNotification {
                 session_id: session_id.to_string(),
             },
         )
@@ -910,8 +910,8 @@ pub fn delegate_models_changed_notification(
     ext_notification(
         QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED,
         serde_json::to_value(
-            querymt_agent_runtime::control::delegate_models::DelegateModelsChangedNotification {
-                version: querymt_agent_runtime::control::delegate_models::DELEGATE_MODELS_VERSION,
+            querymt_agent_kernel::control::delegate_models::DelegateModelsChangedNotification {
+                version: querymt_agent_kernel::control::delegate_models::DELEGATE_MODELS_VERSION,
                 session_id: session_id.to_owned(),
                 revision: revision.into(),
             },
@@ -975,7 +975,7 @@ pub async fn reconcile_session_plans(
 }
 
 pub fn delegation_update_notification(
-    payload: querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification,
+    payload: querymt_agent_kernel::control::delegation_notifications::DelegationUpdateNotification,
 ) -> serde_json::Value {
     ext_notification(
         QMT_NOTIFICATION_DELEGATION_UPDATE,
@@ -985,8 +985,8 @@ pub fn delegation_update_notification(
 
 pub fn input_state_from_event(
     event: &EventEnvelope,
-) -> Option<querymt_agent_runtime::control::notifications::SessionInputStateNotification> {
-    use querymt_agent_runtime::control::notifications::{
+) -> Option<querymt_agent_kernel::control::notifications::SessionInputStateNotification> {
+    use querymt_agent_kernel::control::notifications::{
         SESSION_INPUT_STATE_VERSION, SessionInputDelivery, SessionInputState,
         SessionInputStateNotification,
     };
@@ -1082,8 +1082,8 @@ pub(crate) fn normalize_querymt_ext_method(method: &str) -> &str {
 /// `req` with a `_querymt/...` method renamed to the name the agent's
 /// `ext_method` handler matches. Other extension namespaces pass through.
 pub(crate) fn normalize_querymt_ext_request(
-    mut req: querymt_agent_runtime::acp::protocol::ExtRequest,
-) -> querymt_agent_runtime::acp::protocol::ExtRequest {
+    mut req: querymt_agent_kernel::acp::protocol::ExtRequest,
+) -> querymt_agent_kernel::acp::protocol::ExtRequest {
     let normalized = normalize_querymt_ext_method(&req.method);
     if normalized.starts_with("querymt/") && normalized.len() != req.method.len() {
         req.method = std::sync::Arc::from(normalized);
@@ -1165,7 +1165,7 @@ fn user_prompt_update(
 pub fn replay_agent_events_to_session_notifications<I>(
     session_id: &str,
     events: I,
-) -> Vec<querymt_agent_runtime::acp::protocol::SessionNotification>
+) -> Vec<querymt_agent_kernel::acp::protocol::SessionNotification>
 where
     I: IntoIterator<Item = AgentEvent>,
 {
@@ -1191,7 +1191,7 @@ pub fn replay_agent_events_with_user_prompts<I>(
     session_id: &str,
     events: I,
     user_prompts: &HashMap<String, Vec<ContentBlock>>,
-) -> Vec<querymt_agent_runtime::acp::protocol::SessionNotification>
+) -> Vec<querymt_agent_kernel::acp::protocol::SessionNotification>
 where
     I: IntoIterator<Item = AgentEvent>,
 {
@@ -1238,7 +1238,7 @@ fn skill_problems_notice(problems: &[querymt_agent_core::events::SkillProblemInf
         };
         (NoticeSeverity::Warning, title, Some(lines.join("\n")))
     };
-    let meta = querymt_agent_runtime::acp::protocol::Meta::from_iter([(
+    let meta = querymt_agent_kernel::acp::protocol::Meta::from_iter([(
         QUERYMT_META_NAMESPACE.to_string(),
         serde_json::json!({
             querymt_agent_core::replay::SKILL_PROBLEMS_META_KEY: problems,
@@ -1300,7 +1300,7 @@ pub fn replay_agent_events_materialized<I>(
     events: I,
     user_prompts: &HashMap<String, Vec<ContentBlock>>,
     capabilities: &AcpSessionUpdateCapabilities,
-) -> Vec<querymt_agent_runtime::acp::protocol::SessionNotification>
+) -> Vec<querymt_agent_kernel::acp::protocol::SessionNotification>
 where
     I: IntoIterator<Item = AgentEvent>,
 {
@@ -1313,17 +1313,17 @@ pub(crate) fn replay_agent_events_with_title<I>(
     user_prompts: &HashMap<String, Vec<ContentBlock>>,
     capabilities: AcpSessionUpdateCapabilities,
     title: Option<querymt_agent_core::session::store::SessionTitle>,
-) -> Vec<querymt_agent_runtime::acp::protocol::SessionNotification>
+) -> Vec<querymt_agent_kernel::acp::protocol::SessionNotification>
 where
     I: IntoIterator<Item = AgentEvent>,
 {
     let events: Vec<AgentEvent> = events.into_iter().collect();
     let mut materialized = materialize_replay_state(&events, capabilities);
     let mut notifications = Vec::new();
-    let session = querymt_agent_runtime::acp::protocol::SessionId::from(session_id.to_string());
+    let session = querymt_agent_kernel::acp::protocol::SessionId::from(session_id.to_string());
     let push = |update: SessionUpdate, notifications: &mut Vec<_>| {
         notifications.push(
-            querymt_agent_runtime::acp::protocol::SessionNotification::new(session.clone(), update),
+            querymt_agent_kernel::acp::protocol::SessionNotification::new(session.clone(), update),
         );
     };
 
@@ -1391,7 +1391,7 @@ where
     // 4b. The latest subagent state of every child the history delegated
     // to, one update per child, ahead of the history that references it.
     let subagents = if capabilities.subagents {
-        querymt_agent_runtime::control::delegation_notifications::delegation_updates_from_events(
+        querymt_agent_kernel::control::delegation_notifications::delegation_updates_from_events(
             &events,
         )
         .into_iter()
@@ -1697,7 +1697,7 @@ fn materialize_replay_state(
 /// Materialized current state folded from durable session events.
 #[derive(Default)]
 struct MaterializedReplayState {
-    mode: Option<querymt_agent_runtime::agent::core::AgentMode>,
+    mode: Option<querymt_agent_kernel::agent::core::AgentMode>,
     config: SessionConfigProjection,
     metadata_touched: bool,
     metadata_title: Option<Option<String>>,
@@ -2188,7 +2188,7 @@ impl SessionUsageProjection {
             .accounting_snapshot()
             .and_then(|snapshot| snapshot.session.complete_total_usd)
         {
-            update = update.cost(querymt_agent_runtime::acp::protocol::Cost::new(
+            update = update.cost(querymt_agent_kernel::acp::protocol::Cost::new(
                 amount, "USD",
             ));
         }
@@ -2226,7 +2226,7 @@ pub struct AcpLiveEventTranslator {
     streamed_assistant_messages: HashSet<(String, String)>,
     structured_user_messages: HashSet<(String, String)>,
     delegation_updates:
-        querymt_agent_runtime::control::delegation_notifications::DelegationUpdateProjector,
+        querymt_agent_kernel::control::delegation_notifications::DelegationUpdateProjector,
     capabilities: AcpSessionUpdateCapabilities,
     usage: HashMap<String, SessionUsageProjection>,
     config: HashMap<String, SessionConfigProjection>,
@@ -2234,7 +2234,7 @@ pub struct AcpLiveEventTranslator {
     /// announced as emptied, and an absent session has not been announced yet.
     /// Decides when a plan-operations client is sent `plan_removed` (once, for
     /// a plan it holds) and when the `querymt/plans` metadata patch is a repeat.
-    announced_plans: HashMap<String, Vec<querymt_agent_runtime::acp::protocol::PlanEntry>>,
+    announced_plans: HashMap<String, Vec<querymt_agent_kernel::acp::protocol::PlanEntry>>,
     /// Current run and blocking waits per session, for run state updates and
     /// the run id stamped on session updates.
     runs: HashMap<String, RunTracking>,
@@ -2284,7 +2284,7 @@ fn session_reference_update(tool_call_id: &str, child_session_id: &str) -> Sessi
     SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
         ToolCallId::from(tool_call_id.to_owned()),
         ToolCallUpdateFields::new().content(vec![ToolCallContent::Session(
-            querymt_agent_runtime::acp::protocol::SessionReference::new(SessionId::from(
+            querymt_agent_kernel::acp::protocol::SessionReference::new(SessionId::from(
                 child_session_id.to_owned(),
             )),
         )]),
@@ -2340,7 +2340,7 @@ impl AcpLiveEventTranslator {
             streamed_assistant_messages: HashSet::new(),
             structured_user_messages: HashSet::new(),
             delegation_updates:
-                querymt_agent_runtime::control::delegation_notifications::DelegationUpdateProjector::for_live_stream(
+                querymt_agent_kernel::control::delegation_notifications::DelegationUpdateProjector::for_live_stream(
                 ),
             capabilities: AcpSessionUpdateCapabilities::default(),
             usage: HashMap::new(),
@@ -2645,7 +2645,7 @@ impl AcpLiveEventTranslator {
     fn seed_prior_usage(
         &mut self,
         session_id: &str,
-        summary: &querymt_agent_runtime::session::history_window::SessionHistorySummary,
+        summary: &querymt_agent_kernel::session::history_window::SessionHistorySummary,
     ) {
         let usage = self.usage.entry(session_id.to_owned()).or_default();
         if usage.summary_seeded {
@@ -2688,7 +2688,7 @@ impl AcpLiveEventTranslator {
     fn seed_whole_session_state(
         &mut self,
         session_id: &str,
-        summary: &querymt_agent_runtime::session::history_window::SessionHistorySummary,
+        summary: &querymt_agent_kernel::session::history_window::SessionHistorySummary,
     ) {
         let usage = self.usage.entry(session_id.to_owned()).or_default();
         if usage.summary_seeded {
@@ -2742,7 +2742,7 @@ impl AcpLiveEventTranslator {
     pub fn seed_config_options(
         &mut self,
         session_id: &str,
-        options: &[querymt_agent_runtime::acp::protocol::SessionConfigOption],
+        options: &[querymt_agent_kernel::acp::protocol::SessionConfigOption],
     ) {
         let config = self.config.entry(session_id.to_owned()).or_default();
         for option in options {
@@ -3250,11 +3250,11 @@ impl AcpLiveEventTranslator {
             }
             AgentEventKind::SlashCommandsChanged { commands } => {
                 match serde_json::from_value::<
-                    Vec<querymt_agent_runtime::acp::protocol::AvailableCommand>,
+                    Vec<querymt_agent_kernel::acp::protocol::AvailableCommand>,
                 >(commands.clone())
                 {
                     Ok(commands) => vec![SessionUpdate::AvailableCommandsUpdate(
-                        querymt_agent_runtime::acp::protocol::AvailableCommandsUpdate::new(
+                        querymt_agent_kernel::acp::protocol::AvailableCommandsUpdate::new(
                             commands,
                         ),
                     )],
@@ -3458,7 +3458,7 @@ impl AcpLiveEventTranslator {
     pub(crate) fn reconcile_todo_plan(
         &mut self,
         session_id: &str,
-        stored: Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
+        stored: Vec<querymt_agent_kernel::acp::protocol::PlanEntry>,
     ) -> Vec<SessionUpdate> {
         match self.announced_plans.get(session_id) {
             Some(announced) if *announced == stored => return Vec::new(),
@@ -3471,7 +3471,7 @@ impl AcpLiveEventTranslator {
     fn translate_todo_updates(
         &mut self,
         session_id: &str,
-        plan: Option<Vec<querymt_agent_runtime::acp::protocol::PlanEntry>>,
+        plan: Option<Vec<querymt_agent_kernel::acp::protocol::PlanEntry>>,
     ) -> Vec<SessionUpdate> {
         let Some(entries) = plan else {
             return Vec::new();
@@ -3505,9 +3505,9 @@ impl AcpLiveEventTranslator {
 /// connection: `_meta` sets only the top-level `querymt/plans` key, to the
 /// value `session/list` reports, or to `null` when the plan is emptied.
 fn plans_meta_patch(
-    entries: Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
+    entries: Vec<querymt_agent_kernel::acp::protocol::PlanEntry>,
 ) -> SessionUpdate {
-    let patch = querymt_agent_runtime::acp::protocol::Meta::from_iter([(
+    let patch = querymt_agent_kernel::acp::protocol::Meta::from_iter([(
         querymt_agent_core::replay::QUERYMT_PLANS_META_KEY.to_owned(),
         querymt_agent_core::replay::todo_plans_meta(entries).unwrap_or(serde_json::Value::Null),
     )]);
@@ -3637,7 +3637,7 @@ fn compaction_identity(explicit: Option<&str>, event: &EventEnvelope) -> Compact
 }
 
 /// Map tool names to ToolKind enum.
-pub use querymt_agent_runtime::agent::utils::tool_kind_for_tool;
+pub use querymt_agent_kernel::agent::utils::tool_kind_for_tool;
 
 /// Check if an event belongs to a specific connection.
 ///
@@ -3672,7 +3672,7 @@ pub async fn is_event_owned(
 /// Re-export from session_registry — the single source of truth for config option shape.
 /// Used by the config_option_update projection and by tests in this module.
 #[cfg(test)]
-use querymt_agent_runtime::agent::session_registry::config_options as session_config_options;
+use querymt_agent_kernel::agent::session_registry::config_options as session_config_options;
 
 /// Handle an RPC request and return a response.
 ///
@@ -3715,7 +3715,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
             let method = req.method.clone();
             match method.as_str() {
                 m if m == AGENT_METHOD_NAMES.initialize => {
-                    match serde_json::from_value::<querymt_agent_runtime::acp::protocol::InitializeRequest>(
+                    match serde_json::from_value::<querymt_agent_kernel::acp::protocol::InitializeRequest>(
                         req.params,
                     ) {
                         Ok(params) => {
@@ -3808,7 +3808,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     }
                 }
                 m if m == AGENT_METHOD_NAMES.session_prompt => {
-                    match serde_json::from_value::<querymt_agent_runtime::acp::protocol::PromptRequest>(req.params) {
+                    match serde_json::from_value::<querymt_agent_kernel::acp::protocol::PromptRequest>(req.params) {
                         Ok(params) => {
                             let session_id = params.session_id.to_string();
                             attach_rpc_session(
@@ -3874,7 +3874,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     }
                 }
                 m if m == AGENT_METHOD_NAMES.session_load => {
-                    match serde_json::from_value::<querymt_agent_runtime::acp::protocol::LoadSessionRequest>(
+                    match serde_json::from_value::<querymt_agent_kernel::acp::protocol::LoadSessionRequest>(
                         req.params,
                     ) {
                         Ok(params) => {
@@ -3894,7 +3894,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     }
                 }
                 m if m == AGENT_METHOD_NAMES.session_resume => {
-                    match serde_json::from_value::<querymt_agent_runtime::acp::protocol::ResumeSessionRequest>(
+                    match serde_json::from_value::<querymt_agent_kernel::acp::protocol::ResumeSessionRequest>(
                         req.params,
                     ) {
                         Ok(params) => {
@@ -3926,7 +3926,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     }
                 }
                 m if m == AGENT_METHOD_NAMES.session_close => {
-                    match serde_json::from_value::<querymt_agent_runtime::acp::protocol::CloseSessionRequest>(req.params)
+                    match serde_json::from_value::<querymt_agent_kernel::acp::protocol::CloseSessionRequest>(req.params)
                     {
                         Ok(params) => {
                             let session_id = params.session_id.to_string();
@@ -3973,7 +3973,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                             .data(serde_json::json!({"error": e.to_string()}))),
                     }
                 }
-                m if m == querymt_agent_runtime::acp::protocol::SET_SESSION_MODEL_METHOD_NAME => {
+                m if m == querymt_agent_kernel::acp::protocol::SET_SESSION_MODEL_METHOD_NAME => {
                     match serde_json::from_value(req.params) {
                         Ok(params) => agent
                             .set_session_model(params)
@@ -3997,9 +3997,9 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                         Ok(params) => {
                             // Parse action string to enum
                             let action_result = match params.action.as_str() {
-                                "accept" => Ok(querymt_agent_runtime::elicitation::ElicitationAction::Accept),
-                                "decline" => Ok(querymt_agent_runtime::elicitation::ElicitationAction::Decline),
-                                "cancel" => Ok(querymt_agent_runtime::elicitation::ElicitationAction::Cancel),
+                                "accept" => Ok(querymt_agent_kernel::elicitation::ElicitationAction::Accept),
+                                "decline" => Ok(querymt_agent_kernel::elicitation::ElicitationAction::Decline),
+                                "cancel" => Ok(querymt_agent_kernel::elicitation::ElicitationAction::Cancel),
                                 _ => Err(Error::invalid_params().data(serde_json::json!({
                                     "error": format!("Invalid action: {}", params.action)
                                 }))),
@@ -4007,7 +4007,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
 
                             match action_result {
                                 Ok(action) => {
-                                    let response = querymt_agent_runtime::elicitation::ElicitationResponse {
+                                    let response = querymt_agent_kernel::elicitation::ElicitationResponse {
                                         action,
                                         content: params.content,
                                     };
@@ -4015,7 +4015,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                                     if let Some(query_agent) =
                                         agent.local()
                                     {
-                                        match querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
+                                        match querymt_agent_kernel::elicitation::resolve_elicitation_from_connection(
                                             query_agent,
                                             params.session_id.as_deref(),
                                             &params.elicitation_id,
@@ -4024,7 +4024,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                                         )
                                         .await?
                                         {
-                                            querymt_agent_runtime::elicitation::ElicitationResolution::Resolved => {
+                                            querymt_agent_kernel::elicitation::ElicitationResolution::Resolved => {
                                                 if let (Some(registry), Some(session_id)) = (
                                                     context.elicitation_recovery.as_ref(),
                                                     params.session_id.as_deref(),
@@ -4035,12 +4035,12 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                                                 }
                                                 Ok(serde_json::Value::Null)
                                             }
-                                            querymt_agent_runtime::elicitation::ElicitationResolution::StaleDelivery => {
+                                            querymt_agent_kernel::elicitation::ElicitationResolution::StaleDelivery => {
                                                 Err(crate::elicitation_recovery::elicitation_recovery_denied(
                                                     crate::elicitation_recovery::ElicitationRecoveryDenialReason::Unauthorized,
                                                 ))
                                             }
-                                            querymt_agent_runtime::elicitation::ElicitationResolution::NotFound => {
+                                            querymt_agent_kernel::elicitation::ElicitationResolution::NotFound => {
                                                 Err(Error::internal_error().data(serde_json::json!({
                                                     "message": "No pending elicitation for this elicitation_id",
                                                     "elicitationId": params.elicitation_id,
@@ -4195,7 +4195,7 @@ fn rpc_session_load<'a, S: SendAgent>(
     session_owners: &'a SessionOwnerMap,
     conn_id: &'a str,
     context: &'a RpcDispatchContext,
-    params: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
+    params: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
     notifications: &'a mut Vec<serde_json::Value>,
     load_release: &'a mut Option<(crate::delivery::LoadHold, Option<crate::delivery::LoadCut>)>,
 ) -> futures_util::future::BoxFuture<'a, Result<serde_json::Value, Error>> {
@@ -4350,7 +4350,7 @@ fn rpc_querymt_ext_method<'a, S: SendAgent>(
         // registration says (design D4).
         let scope = agent.ext_method_scope(ext_method, &raw_params);
         let session_id_for_owner = scope.as_ref().map(|scope| scope.session_id.clone());
-        let ext_req = querymt_agent_runtime::acp::protocol::ExtRequest::new(
+        let ext_req = querymt_agent_kernel::acp::protocol::ExtRequest::new(
             ext_method,
             std::sync::Arc::from(raw_params),
         );
@@ -4452,10 +4452,10 @@ fn rpc_querymt_ext_method<'a, S: SendAgent>(
                             .map_err(Error::into_internal_error)?;
                         let synced = tokio::time::timeout(PROMPT_WAIT_LIMIT, async {
                             let marker =
-                                querymt_agent_runtime::agent::handle::ext_methods::session_delivery_barrier(local, &session_id, runtime).await?;
+                                querymt_agent_kernel::agent::handle::ext_methods::session_delivery_barrier(local, &session_id, runtime).await?;
                             if marker.tip > 0
                                 && marker.runtime.phase
-                                    == querymt_agent_runtime::agent::messages::SessionRuntimePhase::Idle
+                                    == querymt_agent_kernel::agent::messages::SessionRuntimePhase::Idle
                                 && delivery
                                     .wait_for_tip(&session_id, marker.tip, PROMPT_WAIT_LIMIT)
                                     .await
@@ -4527,7 +4527,7 @@ where
 
     if let Some(meta) = params.get("_meta")
         && let Some(parent_cx) =
-            querymt_agent_runtime::acp::trace_context::extract_acp_trace_context(meta)
+            querymt_agent_kernel::acp::trace_context::extract_acp_trace_context(meta)
     {
         let _ = span.set_parent(parent_cx);
     }
@@ -4733,8 +4733,8 @@ mod cursor_scope_tests {
 mod tests {
     use super::*;
     use querymt_agent_core::events::ReasoningPartStored;
-    use querymt_agent_runtime::acp::protocol::{PlanEntryPriority, PlanEntryStatus};
-    use querymt_agent_runtime::agent::core::AgentMode;
+    use querymt_agent_kernel::acp::protocol::{PlanEntryPriority, PlanEntryStatus};
+    use querymt_agent_kernel::agent::core::AgentMode;
 
     #[test]
     fn unknown_session_errors_are_recognized() {
@@ -4754,8 +4754,8 @@ mod tests {
     }
 
     use querymt_agent_core::events::{AgentEventKind, DurableEvent, EventEnvelope, EventOrigin};
-    use querymt_agent_runtime::session::backend::StorageBackend;
-    use querymt_agent_runtime::session::projection::NewDurableEvent;
+    use querymt_agent_kernel::session::backend::StorageBackend;
+    use querymt_agent_kernel::session::projection::NewDurableEvent;
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -4800,7 +4800,7 @@ mod tests {
     /// (task 3.1), not from a list in this file.
     #[tokio::test]
     async fn delegate_assignment_ext_requests_register_session_ownership() {
-        let agent = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let agent = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let scope = |method: &str, params: serde_json::Value| {
             let raw = serde_json::value::RawValue::from_string(params.to_string()).unwrap();
             agent
@@ -5183,7 +5183,7 @@ mod tests {
             "u-1".to_string(),
             vec![
                 ContentBlock::Text(TextContent::new("expansion")),
-                ContentBlock::Image(querymt_agent_runtime::acp::protocol::ImageContent::new(
+                ContentBlock::Image(querymt_agent_kernel::acp::protocol::ImageContent::new(
                     "AQID",
                     "image/png",
                 )),
@@ -5192,7 +5192,7 @@ mod tests {
 
         // Structured replay: every chunk of the message carries the record.
         let wire =
-            |notifications: Vec<querymt_agent_runtime::acp::protocol::SessionNotification>| {
+            |notifications: Vec<querymt_agent_kernel::acp::protocol::SessionNotification>| {
                 notifications
                     .into_iter()
                     .map(|n| serde_json::to_value(n.update).unwrap())
@@ -5247,7 +5247,7 @@ mod tests {
     fn live_prompt_blocks_preserve_order_and_share_message_id() {
         let blocks = vec![
             ContentBlock::Text(TextContent::new("before")),
-            ContentBlock::Image(querymt_agent_runtime::acp::protocol::ImageContent::new(
+            ContentBlock::Image(querymt_agent_kernel::acp::protocol::ImageContent::new(
                 "AQID",
                 "image/png",
             )),
@@ -5718,7 +5718,7 @@ mod tests {
         let prompt_blocks = HashMap::from([(
             "u-1".to_string(),
             vec![
-                ContentBlock::Image(querymt_agent_runtime::acp::protocol::ImageContent::new(
+                ContentBlock::Image(querymt_agent_kernel::acp::protocol::ImageContent::new(
                     "AQID",
                     "image/png",
                 )),
@@ -5834,14 +5834,14 @@ mod tests {
 
     #[test]
     fn mode_config_option_contains_expected_shape() {
-        use querymt_agent_runtime::acp::protocol::SessionConfigOptionCategory;
+        use querymt_agent_kernel::acp::protocol::SessionConfigOptionCategory;
         let options = session_config_options(AgentMode::Plan, None);
         assert_eq!(options.len(), 2);
         assert_eq!(options[0].id.0.as_ref(), "mode");
         assert_eq!(options[0].category, Some(SessionConfigOptionCategory::Mode));
 
         let select = match &options[0].kind {
-            querymt_agent_runtime::acp::protocol::SessionConfigKind::Select(select) => select,
+            querymt_agent_kernel::acp::protocol::SessionConfigKind::Select(select) => select,
             _ => panic!("expected select config option"),
         };
         assert_eq!(select.current_value.0.as_ref(), "plan");
@@ -5849,7 +5849,7 @@ mod tests {
 
     #[test]
     fn reasoning_effort_config_option_contains_expected_shape() {
-        use querymt_agent_runtime::acp::protocol::SessionConfigOptionCategory;
+        use querymt_agent_kernel::acp::protocol::SessionConfigOptionCategory;
         let options =
             session_config_options(AgentMode::Build, Some(querymt::chat::ReasoningEffort::High));
         assert_eq!(options.len(), 2);
@@ -5860,7 +5860,7 @@ mod tests {
         );
 
         let select = match &options[1].kind {
-            querymt_agent_runtime::acp::protocol::SessionConfigKind::Select(select) => select,
+            querymt_agent_kernel::acp::protocol::SessionConfigKind::Select(select) => select,
             _ => panic!("expected select config option"),
         };
         assert_eq!(select.current_value.0.as_ref(), "high");
@@ -5870,7 +5870,7 @@ mod tests {
     fn reasoning_effort_config_option_auto_when_none() {
         let options = session_config_options(AgentMode::Build, None);
         let select = match &options[1].kind {
-            querymt_agent_runtime::acp::protocol::SessionConfigKind::Select(select) => select,
+            querymt_agent_kernel::acp::protocol::SessionConfigKind::Select(select) => select,
             _ => panic!("expected select config option"),
         };
         assert_eq!(select.current_value.0.as_ref(), "auto");
@@ -5881,7 +5881,7 @@ mod tests {
     fn double_scope(
         method: &str,
         params: &serde_json::value::RawValue,
-    ) -> Option<querymt_agent_runtime::extension::MethodScope> {
+    ) -> Option<querymt_agent_kernel::extension::MethodScope> {
         let params: serde_json::Value = serde_json::from_str(params.get()).ok()?;
         let attach_first = matches!(
             method,
@@ -5906,7 +5906,7 @@ mod tests {
                 .or_else(|| params.get("sessionId"))?
                 .as_str()?
                 .to_owned();
-            Some(querymt_agent_runtime::extension::MethodScope {
+            Some(querymt_agent_kernel::extension::MethodScope {
                 session_id,
                 attach_first,
             })
@@ -5971,44 +5971,44 @@ mod tests {
             &self,
             method: &str,
             params: &serde_json::value::RawValue,
-        ) -> Option<querymt_agent_runtime::extension::MethodScope> {
+        ) -> Option<querymt_agent_kernel::extension::MethodScope> {
             double_scope(method, params)
         }
         async fn initialize(
             &self,
-            _: querymt_agent_runtime::acp::protocol::InitializeRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::InitializeResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::InitializeRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::InitializeResponse, Error> {
             unreachable!()
         }
         async fn authenticate(
             &self,
-            _: querymt_agent_runtime::acp::protocol::AuthenticateRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::AuthenticateResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::AuthenticateRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::AuthenticateResponse, Error> {
             unreachable!()
         }
         async fn new_session(
             &self,
-            _: querymt_agent_runtime::acp::protocol::NewSessionRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::NewSessionResponse, Error> {
-            Ok(querymt_agent_runtime::acp::protocol::NewSessionResponse::new("s-lifecycle"))
+            _: querymt_agent_kernel::acp::protocol::NewSessionRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::NewSessionResponse, Error> {
+            Ok(querymt_agent_kernel::acp::protocol::NewSessionResponse::new("s-lifecycle"))
         }
         async fn prompt(
             &self,
-            _: querymt_agent_runtime::acp::protocol::PromptRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::PromptResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::PromptRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::PromptResponse, Error> {
             if let Some(prompt_started) = &self.prompt_started {
                 prompt_started.notify_one();
             }
             if let Some(release_prompt) = &self.release_prompt {
                 release_prompt.notified().await;
             }
-            Ok(querymt_agent_runtime::acp::protocol::PromptResponse::new(
-                querymt_agent_runtime::acp::protocol::StopReason::Cancelled,
+            Ok(querymt_agent_kernel::acp::protocol::PromptResponse::new(
+                querymt_agent_kernel::acp::protocol::StopReason::Cancelled,
             ))
         }
         async fn cancel(
             &self,
-            notif: querymt_agent_runtime::acp::protocol::CancelNotification,
+            notif: querymt_agent_kernel::acp::protocol::CancelNotification,
         ) -> Result<(), Error> {
             *self.cancelled_session.lock().await = Some(notif.session_id.to_string());
             if let Some(cancel_seen) = &self.cancel_seen {
@@ -6018,50 +6018,50 @@ mod tests {
         }
         async fn load_session(
             &self,
-            _: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::LoadSessionResponse, Error> {
-            Ok(querymt_agent_runtime::acp::protocol::LoadSessionResponse::new())
+            _: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::LoadSessionResponse, Error> {
+            Ok(querymt_agent_kernel::acp::protocol::LoadSessionResponse::new())
         }
         async fn list_sessions(
             &self,
-            _: querymt_agent_runtime::acp::protocol::ListSessionsRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::ListSessionsResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::ListSessionsRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::ListSessionsResponse, Error> {
             unreachable!()
         }
         async fn fork_session(
             &self,
-            _: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::ForkSessionResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::ForkSessionRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::ForkSessionResponse, Error> {
             unreachable!()
         }
         async fn resume_session(
             &self,
-            _: querymt_agent_runtime::acp::protocol::ResumeSessionRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::ResumeSessionResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::ResumeSessionRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::ResumeSessionResponse, Error> {
             unreachable!()
         }
         async fn close_session(
             &self,
-            _: querymt_agent_runtime::acp::protocol::CloseSessionRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::CloseSessionResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::CloseSessionRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::CloseSessionResponse, Error> {
             unreachable!()
         }
         async fn delete_session(
             &self,
-            _: querymt_agent_runtime::acp::protocol::DeleteSessionRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::DeleteSessionResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::DeleteSessionRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::DeleteSessionResponse, Error> {
             unreachable!()
         }
         async fn set_session_model(
             &self,
-            _: querymt_agent_runtime::acp::protocol::SetSessionModelRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::SetSessionModelResponse, Error> {
+            _: querymt_agent_kernel::acp::protocol::SetSessionModelRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::SetSessionModelResponse, Error> {
             unreachable!()
         }
         async fn ext_method(
             &self,
-            req: querymt_agent_runtime::acp::protocol::ExtRequest,
-        ) -> Result<querymt_agent_runtime::acp::protocol::ExtResponse, Error> {
+            req: querymt_agent_kernel::acp::protocol::ExtRequest,
+        ) -> Result<querymt_agent_kernel::acp::protocol::ExtResponse, Error> {
             if let Some(control) = &self.ext_method_control {
                 if control.calls.fetch_add(1, Ordering::SeqCst) == 0 {
                     control.first_started.notify_one();
@@ -6070,7 +6070,7 @@ mod tests {
                 }
                 control.second_started.notify_one();
                 let raw = serde_json::value::RawValue::from_string("null".to_string()).unwrap();
-                return Ok(querymt_agent_runtime::acp::protocol::ExtResponse::new(
+                return Ok(querymt_agent_kernel::acp::protocol::ExtResponse::new(
                     Arc::from(raw),
                 ));
             }
@@ -6093,13 +6093,13 @@ mod tests {
                 serde_json::json!({"attached": true})
             };
             let raw = serde_json::value::RawValue::from_string(response.to_string()).unwrap();
-            Ok(querymt_agent_runtime::acp::protocol::ExtResponse::new(
+            Ok(querymt_agent_kernel::acp::protocol::ExtResponse::new(
                 Arc::from(raw),
             ))
         }
         async fn ext_notification(
             &self,
-            _: querymt_agent_runtime::acp::protocol::ExtNotification,
+            _: querymt_agent_kernel::acp::protocol::ExtNotification,
         ) -> Result<(), Error> {
             unreachable!()
         }
@@ -6374,7 +6374,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_session_load_hook_rolls_back_only_new_ownership() {
-        let local_fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let local_fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let agent = CancelTestAgent {
             cancelled_session: Arc::new(Mutex::new(None)),
             prompt_started: None,
@@ -6443,7 +6443,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_remote_attachment_hook_rolls_back_only_new_ownership() {
-        let local_fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let local_fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let agent = CancelTestAgent {
             cancelled_session: Arc::new(Mutex::new(None)),
             prompt_started: None,
@@ -6526,7 +6526,7 @@ mod tests {
     /// owner, so a local snapshot fallback would fail with "no rows".
     #[tokio::test]
     async fn remote_create_without_attach_skips_remote_attach_hook() {
-        let local_fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let local_fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let agent = CancelTestAgent {
             cancelled_session: Arc::new(Mutex::new(None)),
             prompt_started: None,
@@ -6575,7 +6575,7 @@ mod tests {
 
     #[tokio::test]
     async fn lifecycle_response_survives_bridge_attachment_failure() {
-        let local_fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let local_fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let (bridge_tx, _bridge_rx) = mpsc::channel(1);
         let agent = CancelTestAgent {
             cancelled_session: Arc::new(Mutex::new(None)),
@@ -6602,7 +6602,7 @@ mod tests {
             RpcDispatchContext {
                 session_hooks: None,
                 session_bridge: Some(
-                    querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::for_connection(
+                    querymt_agent_kernel::acp::client_bridge::ClientBridgeSender::for_connection(
                         bridge_tx,
                         "conn-lifecycle",
                     ),
@@ -6629,7 +6629,7 @@ mod tests {
 
     #[tokio::test]
     async fn prompt_rejects_bridge_attachment_failure_before_execution() {
-        let local_fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let local_fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let prompt_started = Arc::new(Notify::new());
         let (bridge_tx, _bridge_rx) = mpsc::channel(1);
         let agent = CancelTestAgent {
@@ -6660,7 +6660,7 @@ mod tests {
             RpcDispatchContext {
                 session_hooks: None,
                 session_bridge: Some(
-                    querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::for_connection(
+                    querymt_agent_kernel::acp::client_bridge::ClientBridgeSender::for_connection(
                         bridge_tx,
                         "conn-prompt",
                     ),
@@ -6696,95 +6696,95 @@ mod tests {
         impl SendAgent for Dummy {
             async fn initialize(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::InitializeRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::InitializeResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::InitializeRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::InitializeResponse, Error>
             {
                 unreachable!()
             }
             async fn authenticate(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::AuthenticateRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::AuthenticateResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::AuthenticateRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::AuthenticateResponse, Error>
             {
                 unreachable!()
             }
             async fn new_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::NewSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::NewSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::NewSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::NewSessionResponse, Error>
             {
-                Ok(querymt_agent_runtime::acp::protocol::NewSessionResponse::new("s-plain"))
+                Ok(querymt_agent_kernel::acp::protocol::NewSessionResponse::new("s-plain"))
             }
             async fn prompt(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::PromptRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::PromptResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::PromptRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::PromptResponse, Error> {
                 unreachable!()
             }
             async fn cancel(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CancelNotification,
+                _: querymt_agent_kernel::acp::protocol::CancelNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
             async fn load_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::LoadSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::LoadSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn list_sessions(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ListSessionsRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ListSessionsResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ListSessionsRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ListSessionsResponse, Error>
             {
                 unreachable!()
             }
             async fn fork_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ForkSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ForkSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ForkSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn resume_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ResumeSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ResumeSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ResumeSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ResumeSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn close_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CloseSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::CloseSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::CloseSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::CloseSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn delete_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::DeleteSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::DeleteSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::DeleteSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::DeleteSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn set_session_model(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::SetSessionModelRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::SetSessionModelResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::SetSessionModelRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::SetSessionModelResponse, Error>
             {
                 unreachable!()
             }
             async fn ext_method(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ExtResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::ExtRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ExtResponse, Error> {
                 unreachable!()
             }
             async fn ext_notification(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtNotification,
+                _: querymt_agent_kernel::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
@@ -6822,8 +6822,8 @@ mod tests {
     }
 
     fn docs_scripted_commands()
-    -> Arc<querymt_agent_runtime::extension::scripted_commands_tests::ScriptedCommands> {
-        querymt_agent_runtime::extension::scripted_commands_tests::ScriptedCommands::new(&[(
+    -> Arc<querymt_agent_kernel::extension::scripted_commands_tests::ScriptedCommands> {
+        querymt_agent_kernel::extension::scripted_commands_tests::ScriptedCommands::new(&[(
             "docs",
             "Read the docs",
         )])
@@ -6844,7 +6844,7 @@ mod tests {
     }
 
     async fn dispatch_session_rpc(
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
         method: &str,
         params: serde_json::Value,
     ) -> RpcDispatchOutput {
@@ -6874,7 +6874,7 @@ mod tests {
     }
 
     async fn dispatch_session_load_with_capabilities(
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
         session_id: &str,
         capabilities: AcpSessionUpdateCapabilities,
     ) -> RpcDispatchOutput {
@@ -6888,7 +6888,7 @@ mod tests {
     }
 
     async fn dispatch_session_load_with_preferences(
-        agent: &querymt_agent_runtime::agent::AgentRuntime,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
         session_id: &str,
         capabilities: AcpSessionUpdateCapabilities,
         preferences: AcpSessionLoadPreferences,
@@ -6928,7 +6928,7 @@ mod tests {
     /// a stored journal, loading the session replays no `skillProblems`.
     #[tokio::test]
     async fn skill_problem_notice_is_not_replayed_on_session_load() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let journal = fixture.storage.event_journal();
         for kind in [
@@ -7005,7 +7005,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_load_replays_materialized_updates_for_connection_capabilities() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let journal = fixture.storage.event_journal();
         for kind in [
@@ -7122,7 +7122,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_new_load_and_resume_advertise_slash_commands() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::with_scripted_commands(
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::with_scripted_commands(
             docs_scripted_commands(),
         )
         .await;
@@ -7186,7 +7186,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_fork_advertises_slash_commands_for_the_new_session() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::with_scripted_commands(
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::with_scripted_commands(
             docs_scripted_commands(),
         )
         .await;
@@ -7216,8 +7216,8 @@ mod tests {
                     session_id: source_id.clone(),
                     role: querymt::chat::ChatRole::User,
                     parts: vec![querymt_agent_core::model::MessagePart::Prompt {
-                        blocks: vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
-                            querymt_agent_runtime::acp::protocol::TextContent::new("hello"),
+                        blocks: vec![querymt_agent_kernel::acp::protocol::ContentBlock::Text(
+                            querymt_agent_kernel::acp::protocol::TextContent::new("hello"),
                         )],
                     }],
                     created_at: 1,
@@ -7248,7 +7248,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_rpc_message_sends_slash_catalog_after_response() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::with_scripted_commands(
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::with_scripted_commands(
             docs_scripted_commands(),
         )
         .await;
@@ -7292,11 +7292,11 @@ mod tests {
         use crate::delivery::ConnectionDelivery;
         use tokio_util::sync::CancellationToken;
 
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture
             .handle
             .new_session(
-                querymt_agent_runtime::acp::protocol::NewSessionRequest::new(
+                querymt_agent_kernel::acp::protocol::NewSessionRequest::new(
                     fixture._tempdir.path().to_path_buf(),
                 ),
             )
@@ -7355,7 +7355,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_rpc_message_replays_load_history_before_response() {
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let journal = fixture.storage.event_journal();
         journal
@@ -7446,119 +7446,119 @@ mod tests {
                 &self,
                 method: &str,
                 params: &serde_json::value::RawValue,
-            ) -> Option<querymt_agent_runtime::extension::MethodScope> {
+            ) -> Option<querymt_agent_kernel::extension::MethodScope> {
                 double_scope(method, params)
             }
             async fn initialize(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::InitializeRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::InitializeResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::InitializeRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::InitializeResponse, Error>
             {
                 unreachable!()
             }
             async fn authenticate(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::AuthenticateRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::AuthenticateResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::AuthenticateRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::AuthenticateResponse, Error>
             {
                 unreachable!()
             }
             async fn new_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::NewSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::NewSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::NewSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::NewSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn prompt(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::PromptRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::PromptResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::PromptRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::PromptResponse, Error> {
                 unreachable!()
             }
             async fn cancel(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CancelNotification,
+                _: querymt_agent_kernel::acp::protocol::CancelNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
             async fn load_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::LoadSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::LoadSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn list_sessions(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ListSessionsRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ListSessionsResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ListSessionsRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ListSessionsResponse, Error>
             {
                 unreachable!()
             }
             async fn fork_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ForkSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ForkSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ForkSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn resume_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ResumeSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ResumeSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ResumeSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ResumeSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn close_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CloseSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::CloseSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::CloseSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::CloseSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn delete_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::DeleteSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::DeleteSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::DeleteSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::DeleteSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn set_session_model(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::SetSessionModelRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::SetSessionModelResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::SetSessionModelRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::SetSessionModelResponse, Error>
             {
                 unreachable!()
             }
             async fn ext_method(
                 &self,
-                req: querymt_agent_runtime::acp::protocol::ExtRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ExtResponse, Error> {
+                req: querymt_agent_kernel::acp::protocol::ExtRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ExtResponse, Error> {
                 assert_eq!(req.method.as_ref(), "querymt/remote/attachSession");
                 let raw = serde_json::value::RawValue::from_string(
                     serde_json::json!({"attached": true}).to_string(),
                 )
                 .unwrap();
-                Ok(querymt_agent_runtime::acp::protocol::ExtResponse::new(
+                Ok(querymt_agent_kernel::acp::protocol::ExtResponse::new(
                     Arc::from(raw),
                 ))
             }
             async fn ext_notification(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtNotification,
+                _: querymt_agent_kernel::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
             async fn available_slash_commands(
                 &self,
                 session_id: &str,
-            ) -> Option<querymt_agent_runtime::acp::protocol::SessionNotification> {
-                Some(querymt_agent_runtime::acp::protocol::SessionNotification::new(
+            ) -> Option<querymt_agent_kernel::acp::protocol::SessionNotification> {
+                Some(querymt_agent_kernel::acp::protocol::SessionNotification::new(
                     session_id.to_owned(),
-                    querymt_agent_runtime::acp::protocol::SessionUpdate::AvailableCommandsUpdate(
-                        querymt_agent_runtime::acp::protocol::AvailableCommandsUpdate::new(vec![
-                            querymt_agent_runtime::acp::protocol::AvailableCommand::new("compact", "Compact"),
+                    querymt_agent_kernel::acp::protocol::SessionUpdate::AvailableCommandsUpdate(
+                        querymt_agent_kernel::acp::protocol::AvailableCommandsUpdate::new(vec![
+                            querymt_agent_kernel::acp::protocol::AvailableCommand::new("compact", "Compact"),
                         ]),
                     ),
                 ))
@@ -7602,7 +7602,7 @@ mod tests {
     #[test]
     fn querymt_ext_request_drops_the_wire_underscore_only_for_querymt() {
         let request = |method: &str| {
-            querymt_agent_runtime::acp::protocol::ExtRequest::new(
+            querymt_agent_kernel::acp::protocol::ExtRequest::new(
                 method,
                 Arc::from(serde_json::value::RawValue::from_string("{}".to_string()).unwrap()),
             )
@@ -7630,7 +7630,7 @@ mod tests {
                 .unwrap(),
         );
         let normalized =
-            normalize_querymt_ext_request(querymt_agent_runtime::acp::protocol::ExtRequest::new(
+            normalize_querymt_ext_request(querymt_agent_kernel::acp::protocol::ExtRequest::new(
                 "_querymt/session/history",
                 params,
             ));
@@ -7688,101 +7688,101 @@ mod tests {
         impl SendAgent for Dummy {
             async fn initialize(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::InitializeRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::InitializeResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::InitializeRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::InitializeResponse, Error>
             {
                 unreachable!()
             }
             async fn authenticate(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::AuthenticateRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::AuthenticateResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::AuthenticateRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::AuthenticateResponse, Error>
             {
                 unreachable!()
             }
             async fn new_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::NewSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::NewSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::NewSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::NewSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn prompt(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::PromptRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::PromptResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::PromptRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::PromptResponse, Error> {
                 unreachable!()
             }
             async fn cancel(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CancelNotification,
+                _: querymt_agent_kernel::acp::protocol::CancelNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
             async fn load_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::LoadSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::LoadSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn list_sessions(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ListSessionsRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ListSessionsResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ListSessionsRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ListSessionsResponse, Error>
             {
                 unreachable!()
             }
             async fn fork_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ForkSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ForkSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ForkSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn resume_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ResumeSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ResumeSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ResumeSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ResumeSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn close_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CloseSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::CloseSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::CloseSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::CloseSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn delete_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::DeleteSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::DeleteSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::DeleteSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::DeleteSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn set_session_model(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::SetSessionModelRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::SetSessionModelResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::SetSessionModelRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::SetSessionModelResponse, Error>
             {
                 unreachable!()
             }
             async fn ext_method(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ExtResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::ExtRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ExtResponse, Error> {
                 let raw = serde_json::value::RawValue::from_string(
                     serde_json::json!({"session_id": "s-cr","node_id": "n-1","attached":false,"config_options":[]}).to_string(),
                 )
                 .unwrap();
-                Ok(querymt_agent_runtime::acp::protocol::ExtResponse::new(
+                Ok(querymt_agent_kernel::acp::protocol::ExtResponse::new(
                     Arc::from(raw),
                 ))
             }
             async fn ext_notification(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtNotification,
+                _: querymt_agent_kernel::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
@@ -7822,95 +7822,95 @@ mod tests {
         impl SendAgent for Dummy {
             async fn initialize(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::InitializeRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::InitializeResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::InitializeRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::InitializeResponse, Error>
             {
                 unreachable!()
             }
             async fn authenticate(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::AuthenticateRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::AuthenticateResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::AuthenticateRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::AuthenticateResponse, Error>
             {
                 unreachable!()
             }
             async fn new_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::NewSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::NewSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::NewSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::NewSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn prompt(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::PromptRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::PromptResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::PromptRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::PromptResponse, Error> {
                 unreachable!()
             }
             async fn cancel(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CancelNotification,
+                _: querymt_agent_kernel::acp::protocol::CancelNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
             async fn load_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::LoadSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::LoadSessionResponse, Error>
             {
-                Ok(querymt_agent_runtime::acp::protocol::LoadSessionResponse::new())
+                Ok(querymt_agent_kernel::acp::protocol::LoadSessionResponse::new())
             }
             async fn list_sessions(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ListSessionsRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ListSessionsResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ListSessionsRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ListSessionsResponse, Error>
             {
                 unreachable!()
             }
             async fn fork_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ForkSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ForkSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ForkSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn resume_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ResumeSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ResumeSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ResumeSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ResumeSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn close_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CloseSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::CloseSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::CloseSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::CloseSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn delete_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::DeleteSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::DeleteSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::DeleteSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::DeleteSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn set_session_model(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::SetSessionModelRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::SetSessionModelResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::SetSessionModelRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::SetSessionModelResponse, Error>
             {
                 unreachable!()
             }
             async fn ext_method(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ExtResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::ExtRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ExtResponse, Error> {
                 unreachable!()
             }
             async fn ext_notification(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtNotification,
+                _: querymt_agent_kernel::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
@@ -7954,95 +7954,95 @@ mod tests {
         impl SendAgent for Dummy {
             async fn initialize(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::InitializeRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::InitializeResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::InitializeRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::InitializeResponse, Error>
             {
                 unreachable!()
             }
             async fn authenticate(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::AuthenticateRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::AuthenticateResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::AuthenticateRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::AuthenticateResponse, Error>
             {
                 unreachable!()
             }
             async fn new_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::NewSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::NewSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::NewSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::NewSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn prompt(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::PromptRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::PromptResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::PromptRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::PromptResponse, Error> {
                 unreachable!()
             }
             async fn cancel(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CancelNotification,
+                _: querymt_agent_kernel::acp::protocol::CancelNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
             async fn load_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::LoadSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::LoadSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn list_sessions(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ListSessionsRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ListSessionsResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ListSessionsRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ListSessionsResponse, Error>
             {
                 unreachable!()
             }
             async fn fork_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ForkSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ForkSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ForkSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn resume_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ResumeSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ResumeSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ResumeSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ResumeSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn close_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CloseSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::CloseSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::CloseSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::CloseSessionResponse, Error>
             {
-                Ok(querymt_agent_runtime::acp::protocol::CloseSessionResponse::new())
+                Ok(querymt_agent_kernel::acp::protocol::CloseSessionResponse::new())
             }
             async fn delete_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::DeleteSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::DeleteSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::DeleteSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::DeleteSessionResponse, Error>
             {
-                Ok(querymt_agent_runtime::acp::protocol::DeleteSessionResponse::new())
+                Ok(querymt_agent_kernel::acp::protocol::DeleteSessionResponse::new())
             }
             async fn set_session_model(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::SetSessionModelRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::SetSessionModelResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::SetSessionModelRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::SetSessionModelResponse, Error>
             {
                 unreachable!()
             }
             async fn ext_method(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ExtResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::ExtRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ExtResponse, Error> {
                 unreachable!()
             }
             async fn ext_notification(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtNotification,
+                _: querymt_agent_kernel::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
@@ -8087,95 +8087,95 @@ mod tests {
         impl SendAgent for Dummy {
             async fn initialize(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::InitializeRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::InitializeResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::InitializeRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::InitializeResponse, Error>
             {
                 unreachable!()
             }
             async fn authenticate(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::AuthenticateRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::AuthenticateResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::AuthenticateRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::AuthenticateResponse, Error>
             {
                 unreachable!()
             }
             async fn new_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::NewSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::NewSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::NewSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::NewSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn prompt(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::PromptRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::PromptResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::PromptRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::PromptResponse, Error> {
                 unreachable!()
             }
             async fn cancel(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CancelNotification,
+                _: querymt_agent_kernel::acp::protocol::CancelNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
             async fn load_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::LoadSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::LoadSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::LoadSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::LoadSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn list_sessions(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ListSessionsRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ListSessionsResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ListSessionsRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ListSessionsResponse, Error>
             {
                 unreachable!()
             }
             async fn fork_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ForkSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ForkSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ForkSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ForkSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn resume_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ResumeSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ResumeSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::ResumeSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ResumeSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn close_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::CloseSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::CloseSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::CloseSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::CloseSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn delete_session(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::DeleteSessionRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::DeleteSessionResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::DeleteSessionRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::DeleteSessionResponse, Error>
             {
                 unreachable!()
             }
             async fn set_session_model(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::SetSessionModelRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::SetSessionModelResponse, Error>
+                _: querymt_agent_kernel::acp::protocol::SetSessionModelRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::SetSessionModelResponse, Error>
             {
                 unreachable!()
             }
             async fn ext_method(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtRequest,
-            ) -> Result<querymt_agent_runtime::acp::protocol::ExtResponse, Error> {
+                _: querymt_agent_kernel::acp::protocol::ExtRequest,
+            ) -> Result<querymt_agent_kernel::acp::protocol::ExtResponse, Error> {
                 unreachable!()
             }
             async fn ext_notification(
                 &self,
-                _: querymt_agent_runtime::acp::protocol::ExtNotification,
+                _: querymt_agent_kernel::acp::protocol::ExtNotification,
             ) -> Result<(), Error> {
                 unreachable!()
             }
@@ -8427,7 +8427,7 @@ mod tests {
 
     mod session_load_snapshot_capability {
         use super::*;
-        use querymt_agent_runtime::acp::protocol::ClientCapabilities;
+        use querymt_agent_kernel::acp::protocol::ClientCapabilities;
 
         fn capabilities_with_epoch(epoch: Option<serde_json::Value>) -> ClientCapabilities {
             let mut capabilities = ClientCapabilities::default();
@@ -8507,7 +8507,7 @@ mod tests {
 
         #[tokio::test]
         async fn snapshot_capable_load_skips_history_replay_and_returns_snapshot() {
-            let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+            let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
             let session_id = fixture.create_session().await;
             let journal = fixture.storage.event_journal();
             for _ in 0..10_001 {
@@ -8626,7 +8626,7 @@ mod tests {
     }
 
     mod prompt_response_json {
-        use querymt_agent_runtime::acp::protocol::{PromptResponse, StopReason};
+        use querymt_agent_kernel::acp::protocol::{PromptResponse, StopReason};
 
         #[test]
         fn end_turn_serializes_to_acp_json() {
@@ -8686,8 +8686,8 @@ mod tests {
 mod session_update_tests {
     use super::*;
     use querymt_agent_core::events::{AgentEventKind, DurableEvent, EventEnvelope, EventOrigin};
-    use querymt_agent_runtime::acp::protocol::PlanUpdateContent;
-    use querymt_agent_runtime::agent::core::AgentMode;
+    use querymt_agent_kernel::acp::protocol::PlanUpdateContent;
+    use querymt_agent_kernel::agent::core::AgentMode;
     use std::collections::HashMap;
 
     // ── Helpers ────────────────────────────────────────────────────────────
@@ -8851,24 +8851,24 @@ mod session_update_tests {
     #[test]
     fn capability_snapshot_covers_every_combination() {
         let none = AcpSessionUpdateCapabilities::from_client_capabilities(
-            &querymt_agent_runtime::acp::protocol::ClientCapabilities::new(),
+            &querymt_agent_kernel::acp::protocol::ClientCapabilities::new(),
         );
         assert_eq!(none, AcpSessionUpdateCapabilities::default());
 
         // Top-level plan capability.
         let plan_only = AcpSessionUpdateCapabilities::from_client_capabilities(
-            &querymt_agent_runtime::acp::protocol::ClientCapabilities::new()
-                .plan(querymt_agent_runtime::acp::protocol::PlanCapabilities::default()),
+            &querymt_agent_kernel::acp::protocol::ClientCapabilities::new()
+                .plan(querymt_agent_kernel::acp::protocol::PlanCapabilities::default()),
         );
         assert!(plan_only.plan_operations && !plan_only.notices && !plan_only.compaction);
 
         // Session-scoped notices and compaction.
         let session_scoped = AcpSessionUpdateCapabilities::from_client_capabilities(
-            &querymt_agent_runtime::acp::protocol::ClientCapabilities::new().session(
-                querymt_agent_runtime::acp::protocol::ClientSessionCapabilities::new()
-                    .notices(querymt_agent_runtime::acp::protocol::NoticeCapabilities::new())
+            &querymt_agent_kernel::acp::protocol::ClientCapabilities::new().session(
+                querymt_agent_kernel::acp::protocol::ClientSessionCapabilities::new()
+                    .notices(querymt_agent_kernel::acp::protocol::NoticeCapabilities::new())
                     .compaction(
-                        querymt_agent_runtime::acp::protocol::CompactionCapabilities::new(),
+                        querymt_agent_kernel::acp::protocol::CompactionCapabilities::new(),
                     ),
             ),
         );
@@ -8879,18 +8879,18 @@ mod session_update_tests {
     #[test]
     fn capability_snapshot_treats_omitted_and_null_as_unsupported() {
         let omitted = AcpSessionUpdateCapabilities::from_client_capabilities(
-            &querymt_agent_runtime::acp::protocol::ClientCapabilities::new(),
+            &querymt_agent_kernel::acp::protocol::ClientCapabilities::new(),
         );
         assert_eq!(omitted, AcpSessionUpdateCapabilities::default());
 
         let null_session = AcpSessionUpdateCapabilities::from_client_capabilities(
-            &querymt_agent_runtime::acp::protocol::ClientCapabilities::new().session(None),
+            &querymt_agent_kernel::acp::protocol::ClientCapabilities::new().session(None),
         );
         assert!(!null_session.notices && !null_session.compaction);
     }
 
     fn capabilities_from_json(value: serde_json::Value) -> AcpSessionUpdateCapabilities {
-        let capabilities: querymt_agent_runtime::acp::protocol::ClientCapabilities =
+        let capabilities: querymt_agent_kernel::acp::protocol::ClientCapabilities =
             serde_json::from_value(value).expect("client capabilities deserialize");
         AcpSessionUpdateCapabilities::from_client_capabilities(&capabilities)
     }
@@ -9155,7 +9155,7 @@ mod session_update_tests {
     #[test]
     fn capability_snapshot_matches_documented_client_capabilities_json() {
         // Mirrors the JSON advertised in the ACP documentation.
-        let capabilities: querymt_agent_runtime::acp::protocol::ClientCapabilities =
+        let capabilities: querymt_agent_kernel::acp::protocol::ClientCapabilities =
             serde_json::from_value(serde_json::json!({
                 "plan": {},
                 "session": {"notices": {}, "compaction": {}}
@@ -9373,7 +9373,7 @@ mod session_update_tests {
 
         // History-window summary: the repeat keeps the position of the
         // selection, so the measurement after it still counts.
-        let pass = querymt_agent_runtime::session::history_window::summarize_events(
+        let pass = querymt_agent_kernel::session::history_window::summarize_events(
             "s-1",
             history.iter().map(|event| (event.seq, event)),
         );
@@ -9555,12 +9555,12 @@ mod session_update_tests {
         let mut seeded = AcpLiveEventTranslator::new();
         let mut options = update.config_options.clone();
         options.push(
-            querymt_agent_runtime::acp::protocol::SessionConfigOption::select(
+            querymt_agent_kernel::acp::protocol::SessionConfigOption::select(
                 "profile",
                 "Profile",
                 "alpha",
                 vec![
-                    querymt_agent_runtime::acp::protocol::SessionConfigSelectOption::new(
+                    querymt_agent_kernel::acp::protocol::SessionConfigSelectOption::new(
                         "alpha", "Alpha",
                     ),
                 ],
@@ -9959,9 +9959,9 @@ mod session_update_tests {
 
     #[tokio::test]
     async fn usage_snapshot_includes_requests_beyond_old_journal_cap() {
-        use querymt_agent_runtime::session::backend::StorageBackend;
-        use querymt_agent_runtime::session::projection::NewDurableEvent;
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        use querymt_agent_kernel::session::backend::StorageBackend;
+        use querymt_agent_kernel::session::projection::NewDurableEvent;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let journal = fixture.storage.event_journal();
         let mut kinds = vec![AgentEventKind::SessionCreated; 10_001];
@@ -9981,7 +9981,7 @@ mod session_update_tests {
                 .await
                 .unwrap();
         }
-        let snapshot = querymt_agent_runtime::session::load_session_snapshot(
+        let snapshot = querymt_agent_kernel::session::load_session_snapshot(
             fixture.handle.as_ref(),
             fixture.storage.view_store().unwrap(),
             &session_id,
@@ -10012,7 +10012,7 @@ mod session_update_tests {
 
     #[test]
     fn prior_usage_adds_live_requests_inside_the_window_and_excludes_earlier_ones() {
-        use querymt_agent_runtime::session::history_window::{
+        use querymt_agent_kernel::session::history_window::{
             PriorUsage, SessionHistorySummary, UsageBreakdown,
         };
         let session_id = "s";
@@ -10060,10 +10060,10 @@ mod session_update_tests {
 
     #[tokio::test]
     async fn windowed_load_seeds_whole_session_usage_and_live_requests_add_to_it() {
-        use querymt_agent_runtime::session::backend::StorageBackend;
-        use querymt_agent_runtime::session::history_window::LoadWindow;
-        use querymt_agent_runtime::session::projection::NewDurableEvent;
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        use querymt_agent_kernel::session::backend::StorageBackend;
+        use querymt_agent_kernel::session::history_window::LoadWindow;
+        use querymt_agent_kernel::session::projection::NewDurableEvent;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let journal = fixture.storage.event_journal();
         let mut kinds = vec![provider_changed(1, Some(100_000)).kind().clone()];
@@ -10093,7 +10093,7 @@ mod session_update_tests {
             let session_id = session_id.clone();
             async move {
                 let snapshot =
-                    querymt_agent_runtime::session::load_snapshot::load_session_snapshot_windowed(
+                    querymt_agent_kernel::session::load_snapshot::load_session_snapshot_windowed(
                         fixture.handle.as_ref(),
                         fixture.storage.view_store().unwrap(),
                         &session_id,
@@ -10149,10 +10149,10 @@ mod session_update_tests {
 
     #[tokio::test]
     async fn load_snapshot_carries_authoritative_accounting_without_context_or_replay() {
-        use querymt_agent_runtime::session::backend::StorageBackend;
-        use querymt_agent_runtime::session::projection::NewDurableEvent;
+        use querymt_agent_kernel::session::backend::StorageBackend;
+        use querymt_agent_kernel::session::projection::NewDurableEvent;
         use querymt_agent_services::accounting::AttemptPurpose::{Compaction, MainResponse};
-        let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
+        let fixture = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
         let journal = fixture.storage.event_journal();
         // No provider_changed: the context limit is unknown. A complete main
@@ -10183,7 +10183,7 @@ mod session_update_tests {
                 .await
                 .unwrap();
         }
-        let snapshot = querymt_agent_runtime::session::load_session_snapshot(
+        let snapshot = querymt_agent_kernel::session::load_session_snapshot(
             fixture.handle.as_ref(),
             fixture.storage.view_store().unwrap(),
             &session_id,
@@ -11216,14 +11216,14 @@ mod session_update_tests {
     #[test]
     fn output_limit_stop_reports_max_tokens_without_querymt_meta() {
         // Capable and non-capable clients get the same protocol-level reason.
-        let response = querymt_agent_runtime::acp::protocol::PromptResponse::new(
-            querymt_agent_runtime::acp::protocol::StopReason::from(
+        let response = querymt_agent_kernel::acp::protocol::PromptResponse::new(
+            querymt_agent_kernel::acp::protocol::StopReason::from(
                 querymt_agent_core::events::StopType::ModelTokenLimit,
             ),
         );
         assert_eq!(
             response.stop_reason,
-            querymt_agent_runtime::acp::protocol::StopReason::MaxTokens
+            querymt_agent_kernel::acp::protocol::StopReason::MaxTokens
         );
         let json = serde_json::to_value(&response).unwrap();
         assert!(

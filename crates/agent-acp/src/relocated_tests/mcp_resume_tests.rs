@@ -5,7 +5,7 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_runtime::test_utils::mcp_resume_rig::*;
+use querymt_agent_kernel::test_utils::mcp_resume_rig::*;
 use std::sync::Arc;
 
 /// The `querymt/session/toolsChanged` notifications of `session` that the
@@ -108,7 +108,7 @@ mod tools_changed {
             panic!("a local session");
         };
         actor
-            .ask(querymt_agent_runtime::agent::messages::SetDeniedTools {
+            .ask(querymt_agent_kernel::agent::messages::SetDeniedTools {
                 tools: vec!["shell".parse().unwrap()],
             })
             .await

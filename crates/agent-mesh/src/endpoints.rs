@@ -26,20 +26,20 @@ use querymt_agent_core::protocol::{
     ForkSessionRequest, ForkSessionResponse, ResumeSessionResponse,
 };
 use querymt_agent_protocol_types::session::listing::{SessionGroup, SessionSummary};
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-use querymt_agent_runtime::error::AgentError;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+use querymt_agent_kernel::error::AgentError;
+use querymt_agent_kernel::extension::{
     AcpRemoteQuery, ConnectedRemoteSession, DeleteHold, EndpointResolver, InstalledEndpoint,
     NewRemoteSchedule, RemoteSessionConnectError, ScheduleAction, SessionEndpoint,
 };
-use querymt_agent_runtime::session::acp_listing::{AcpSessionListError, AcpSessionListPage};
-use querymt_agent_runtime::session::domain_schedule::Schedule;
-use querymt_agent_runtime::session::error::SessionError;
-use querymt_agent_runtime::session::history_window::LoadWindow;
-use querymt_agent_runtime::session::lifecycle::SessionLifecycle;
-use querymt_agent_runtime::session::lifecycle::SessionLifecyclePatch;
-use querymt_agent_runtime::session::store::{RemoteSessionBookmark, SessionStore};
+use querymt_agent_kernel::session::acp_listing::{AcpSessionListError, AcpSessionListPage};
+use querymt_agent_kernel::session::domain_schedule::Schedule;
+use querymt_agent_kernel::session::error::SessionError;
+use querymt_agent_kernel::session::history_window::LoadWindow;
+use querymt_agent_kernel::session::lifecycle::SessionLifecycle;
+use querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch;
+use querymt_agent_kernel::session::store::{RemoteSessionBookmark, SessionStore};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -149,7 +149,7 @@ impl EndpointResolver for MeshEndpoints {
         // A delegated remote session belongs to its parent's delegation; it is
         // not a user session to bring back at startup.
         if bookmark.fork_origin
-            == Some(querymt_agent_runtime::session::domain::ForkOrigin::Delegation)
+            == Some(querymt_agent_kernel::session::domain::ForkOrigin::Delegation)
         {
             return Err(AgentError::Internal(format!(
                 "session {} is a delegated remote session and is not reattached",
@@ -413,9 +413,9 @@ impl EndpointResolver for MeshEndpoints {
         &self,
         runtime: &AgentRuntime,
         node_id: &str,
-        request: querymt_agent_runtime::control::delegate_models::DelegateModelsRequest,
+        request: querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
     ) -> Result<
-        querymt_agent_runtime::control::delegate_models::DelegateAssignmentsInfo,
+        querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo,
         agent_client_protocol::Error,
     > {
         runtime.remote_delegate_models(node_id, request).await
@@ -425,9 +425,9 @@ impl EndpointResolver for MeshEndpoints {
         &self,
         runtime: &AgentRuntime,
         node_id: &str,
-        request: querymt_agent_runtime::control::delegate_models::SetDelegateModelRequest,
+        request: querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<
-        querymt_agent_runtime::control::delegate_models::SetDelegateModelResponse,
+        querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse,
         agent_client_protocol::Error,
     > {
         runtime.remote_set_delegate_model(node_id, request).await
@@ -450,13 +450,13 @@ impl EndpointResolver for MeshEndpoints {
         runtime: &AgentRuntime,
         session_id: &str,
         bookmark: &RemoteSessionBookmark,
-        source: &querymt_agent_runtime::agent::handle::ext_session_history::HistorySource,
+        source: &querymt_agent_kernel::agent::handle::ext_session_history::HistorySource,
         position: i64,
         epoch: u64,
-        window: &querymt_agent_runtime::session::history_window::LoadWindow,
+        window: &querymt_agent_kernel::session::history_window::LoadWindow,
     ) -> Result<
         (
-            querymt_agent_runtime::session::history_window::WindowRead,
+            querymt_agent_kernel::session::history_window::WindowRead,
             Option<tokio::time::Instant>,
         ),
         agent_client_protocol::Error,
@@ -483,7 +483,7 @@ impl EndpointResolver for MeshEndpoints {
         session_id: &str,
         events: &[querymt_agent_core::events::AgentEvent],
         deadline: tokio::time::Instant,
-    ) -> Result<Vec<querymt_agent_runtime::session::load_snapshot::UserPromptRecord>, AgentError>
+    ) -> Result<Vec<querymt_agent_kernel::session::load_snapshot::UserPromptRecord>, AgentError>
     {
         runtime
             .remote_prompt_records_for(session_id, events, deadline)

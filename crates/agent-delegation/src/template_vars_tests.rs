@@ -5,13 +5,13 @@ use super::member::{
     build_local_member,
 };
 use querymt::LLMParams;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_runtime::config::{Config, ConfigSource, SingleAgentConfig, load_config};
-use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-use querymt_agent_runtime::template::TemplateVars;
-use querymt_agent_runtime::test_utils::warn_capture::WarnEvents;
-use querymt_agent_runtime::test_utils::{MockLlmProvider, SharedLlmProvider, TestProviderFactory};
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::config::{Config, ConfigSource, SingleAgentConfig, load_config};
+use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+use querymt_agent_kernel::template::TemplateVars;
+use querymt_agent_kernel::test_utils::warn_capture::WarnEvents;
+use querymt_agent_kernel::test_utils::{MockLlmProvider, SharedLlmProvider, TestProviderFactory};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,7 +50,7 @@ async fn fixture() -> Fixture {
         vec![],
     )));
     let (registry, dir) =
-        querymt_agent_runtime::test_utils::mock_plugin_registry(factory).expect("registry");
+        querymt_agent_kernel::test_utils::mock_plugin_registry(factory).expect("registry");
     Fixture {
         registry: Arc::new(registry),
         storage: Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap()),

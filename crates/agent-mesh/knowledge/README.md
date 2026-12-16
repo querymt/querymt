@@ -11,4 +11,4 @@ tags: map, orientation, mesh
 |------|---------|
 | [mesh.md](mesh.md) | How the mesh plugs into the runtime as extension factories, what the package owns and how its tests are built (`crates/agent-mesh/src`). |
 
-The runtime's notes are in [`crates/agent-runtime/knowledge`](../../agent-runtime/knowledge/README.md).
+The runtime's notes are in [`crates/agent-kernel/knowledge`](../../agent-kernel/knowledge/README.md).

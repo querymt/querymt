@@ -1,8 +1,8 @@
 //! Tests of the ACP extension (`acp/extension.rs`). The recovery test moved
 //! here from `agent/handle/ext_methods.rs` in task 9.2 (deviations.md DEV-185).
 
-use querymt_agent_runtime::acp::protocol::Error;
-use querymt_agent_runtime::test_utils::{TestAgent, call};
+use querymt_agent_kernel::acp::protocol::Error;
+use querymt_agent_kernel::test_utils::{TestAgent, call};
 
 /// Covers agent-extensions / Recovery method called outside a client
 /// connection: through the Rust API, without connection state, the two

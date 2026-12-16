@@ -7,13 +7,13 @@
 
 use querymt::LLMParams;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope, SkillProblemInfo};
-use querymt_agent_runtime::acp::protocol::{
+use querymt_agent_kernel::acp::protocol::{
     ContentBlock, NewSessionRequest, PromptRequest, TextContent,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_runtime::send_agent::SendAgent;
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::send_agent::SendAgent;
+use querymt_agent_kernel::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
 use querymt_agent_skills::extension::{SkillsSetup, factory as skills_factory};
@@ -60,7 +60,7 @@ impl Run {
         let factory = Arc::new(TestProviderFactory::new(shared));
         let (plugin_registry, plugin_dir) = mock_plugin_registry(factory).expect("plugin registry");
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await

@@ -10,12 +10,12 @@ use kameo::actor::Spawn;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventOrigin};
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::agent::core::{AgentMode, SessionRuntime};
-use querymt_agent_runtime::agent::session_actor::SessionActor;
-use querymt_agent_runtime::agent::session_registry::SessionRegistry;
-use querymt_agent_runtime::extension::SessionEndpoint;
-use querymt_agent_runtime::session::backend::StorageBackend;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::agent::core::{AgentMode, SessionRuntime};
+use querymt_agent_kernel::agent::session_actor::SessionActor;
+use querymt_agent_kernel::agent::session_registry::SessionRegistry;
+use querymt_agent_kernel::extension::SessionEndpoint;
+use querymt_agent_kernel::session::backend::StorageBackend;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -33,7 +33,7 @@ fn endpoint_of(
     config: &Arc<KernelContext>,
 ) -> Arc<dyn SessionEndpoint> {
     Arc::new(
-        querymt_agent_runtime::agent::local_session::LocalSession::new(id, actor, config.clone()),
+        querymt_agent_kernel::agent::local_session::LocalSession::new(id, actor, config.clone()),
     )
 }
 
@@ -45,7 +45,7 @@ async fn spawn_test_session_with_id(
     let (actor, id) = spawn_test_actor_with_id(config.clone(), session_id).await;
     (
         std::sync::Arc::new(
-            querymt_agent_runtime::agent::local_session::LocalSession::new(
+            querymt_agent_kernel::agent::local_session::LocalSession::new(
                 id.clone(),
                 actor,
                 config,
@@ -77,7 +77,7 @@ async fn spawn_test_actor_with_id(
     let runtime = SessionRuntime::new(
         None,
         HashMap::new(),
-        querymt_agent_runtime::agent::core::McpToolState::empty(),
+        querymt_agent_kernel::agent::core::McpToolState::empty(),
     );
     let actor = SessionActor::new(config, public_id.clone(), runtime);
     let actor_ref = SessionActor::spawn(actor);
@@ -145,7 +145,7 @@ async fn test_local_ref_mode_model_bindings_are_session_scoped() {
 
     first
         .set_session_model(
-            querymt_agent_runtime::agent::session_control::SessionModelSelection {
+            querymt_agent_kernel::agent::session_control::SessionModelSelection {
                 model_id: "mock/build-model".to_string(),
                 provider_node_id: None,
             },
@@ -155,7 +155,7 @@ async fn test_local_ref_mode_model_bindings_are_session_scoped() {
     first.set_mode(AgentMode::Plan).await.expect("enter plan");
     first
         .set_session_model(
-            querymt_agent_runtime::agent::session_control::SessionModelSelection {
+            querymt_agent_kernel::agent::session_control::SessionModelSelection {
                 model_id: "mock/plan-model".to_string(),
                 provider_node_id: Some(remote_node.to_string()),
             },
@@ -186,9 +186,9 @@ async fn test_local_ref_mode_model_bindings_are_session_scoped() {
     let runtime = SessionRuntime::new(
         None,
         HashMap::new(),
-        querymt_agent_runtime::agent::core::McpToolState::empty(),
+        querymt_agent_kernel::agent::core::McpToolState::empty(),
     );
-    let resumed = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+    let resumed = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
         SessionActor::spawn(SessionActor::new(config.clone(), first_session_id, runtime)),
         &config,
     );
@@ -242,7 +242,7 @@ async fn stale_actor_rebases_mode_after_revision_conflict() {
         .expect("initialize control state");
     assert_eq!(initial.revision, 1);
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+    let stale = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
         SessionActor::spawn(
             SessionActor::new(
                 config.clone(),
@@ -250,7 +250,7 @@ async fn stale_actor_rebases_mode_after_revision_conflict() {
                 SessionRuntime::new(
                     None,
                     HashMap::new(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_control_state(initial),
@@ -292,7 +292,7 @@ async fn stale_actor_rebases_model_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+    let stale = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
         SessionActor::spawn(
             SessionActor::new(
                 config.clone(),
@@ -300,7 +300,7 @@ async fn stale_actor_rebases_model_after_revision_conflict() {
                 SessionRuntime::new(
                     None,
                     HashMap::new(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_control_state(initial),
@@ -315,7 +315,7 @@ async fn stale_actor_rebases_model_after_revision_conflict() {
 
     let rebased = stale
         .set_session_model(
-            querymt_agent_runtime::agent::session_control::SessionModelSelection {
+            querymt_agent_kernel::agent::session_control::SessionModelSelection {
                 model_id: "mock/rebased-model".to_string(),
                 provider_node_id: None,
             },
@@ -342,7 +342,7 @@ async fn stale_actor_rebases_reasoning_effort_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+    let stale = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
         SessionActor::spawn(
             SessionActor::new(
                 config.clone(),
@@ -350,7 +350,7 @@ async fn stale_actor_rebases_reasoning_effort_after_revision_conflict() {
                 SessionRuntime::new(
                     None,
                     HashMap::new(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_control_state(initial),
@@ -393,7 +393,7 @@ async fn stale_actor_rebases_llm_config_after_revision_conflict() {
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+    let stale = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
         SessionActor::spawn(
             SessionActor::new(
                 config.clone(),
@@ -401,7 +401,7 @@ async fn stale_actor_rebases_llm_config_after_revision_conflict() {
                 SessionRuntime::new(
                     None,
                     HashMap::new(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_control_state(initial),
@@ -460,7 +460,7 @@ async fn stale_actor_keeps_explicit_llm_config_effort_after_revision_conflict() 
         .await
         .expect("initialize control state");
 
-    let stale = querymt_agent_runtime::agent::local_endpoint::test_endpoint(
+    let stale = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
         SessionActor::spawn(
             SessionActor::new(
                 config.clone(),
@@ -468,7 +468,7 @@ async fn stale_actor_keeps_explicit_llm_config_effort_after_revision_conflict() 
                 SessionRuntime::new(
                     None,
                     HashMap::new(),
-                    querymt_agent_runtime::agent::core::McpToolState::empty(),
+                    querymt_agent_kernel::agent::core::McpToolState::empty(),
                 ),
             )
             .with_control_state(initial),
@@ -711,7 +711,7 @@ mod event_relay_extended {
     /// Create an EventSink backed by an in-memory journal.
     async fn make_sink() -> Arc<EventSink> {
         let storage = Arc::new(
-            querymt_agent_runtime::session::sqlite_storage::SqliteStorage::connect(
+            querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
                 ":memory:".into(),
             )
             .await
@@ -1049,7 +1049,7 @@ mod node_manager_tests {
     use kameo::error::{RemoteSendError, SendError};
     use querymt::chat::ChatRole;
     use querymt_agent_core::model::{AgentMessage, MessagePart};
-    use querymt_agent_runtime::session::domain::IntentSnapshot;
+    use querymt_agent_kernel::session::domain::IntentSnapshot;
     use std::time::Duration;
     use tokio::sync::Mutex;
     use uuid::Uuid;
@@ -1062,7 +1062,7 @@ mod node_manager_tests {
         let nm = RemoteNodeManager::new(
             config.clone(),
             registry.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                 config.clone(),
             )),
             None,
@@ -1085,7 +1085,7 @@ mod node_manager_tests {
         let nm = RemoteNodeManager::new(
             config.clone(),
             registry.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                 config.clone(),
             )),
             Some(mesh.clone()),
@@ -1242,11 +1242,11 @@ mod node_manager_tests {
     async fn guarded_turns_do_not_control_owner_work_and_recheck_on_revocation() {
         use kameo::remote::messaging::SwarmResponse;
         use querymt_agent_core::events::AgentEventKind;
-        use querymt_agent_runtime::agent::messages::{
+        use querymt_agent_kernel::agent::messages::{
             Cancel, DiscardQueuedInput, DiscardQueuedInputResult, GetRuntimeStatus, InputDelivery,
             Prompt, SubmitInput, SubmitInputResult, SubmitSessionInput,
         };
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         use querymt_remote::mesh_ingress::{InboundRouter, MeshIngress, SharingRejection};
         use querymt_remote::peer_access::{
             GrantStore, GrantStoreError, PeerGrant, PeerGrantKey, PeerGrantState,
@@ -1289,7 +1289,7 @@ mod node_manager_tests {
         let runtime = SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
         // Keep the production execution future waiting before any history or provider IO.
         let _permit = runtime
@@ -1429,7 +1429,7 @@ mod node_manager_tests {
             panic!("peer should be able to observe the owner's active run");
         };
         let status = rmp_serde::from_slice::<
-            querymt_agent_runtime::agent::messages::SessionRuntimeStatus,
+            querymt_agent_kernel::agent::messages::SessionRuntimeStatus,
         >(&bytes)
         .unwrap();
         assert_eq!(status.active_run_id.as_deref(), Some(owner_run.as_str()));
@@ -1580,7 +1580,7 @@ mod node_manager_tests {
         let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) = response else {
             panic!("expected a typed refusal, got {response:?}");
         };
-        let error: querymt_agent_runtime::error::AgentError =
+        let error: querymt_agent_kernel::error::AgentError =
             rmp_serde::from_slice(&bytes).unwrap();
         let failure = error.transport_failure().expect("typed transport failure");
         assert_eq!(
@@ -1593,7 +1593,7 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn reference_reused_by_another_session() {
-        use querymt_agent_runtime::agent::messages::Cancel;
+        use querymt_agent_kernel::agent::messages::Cancel;
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
@@ -1613,7 +1613,7 @@ mod node_manager_tests {
         );
         // The refusal runs no handler: the actor saw no message at all.
         let status =
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone(), &config)
+            querymt_agent_kernel::agent::local_endpoint::test_endpoint(session.clone(), &config)
                 .get_runtime_status()
                 .await
                 .unwrap();
@@ -1625,13 +1625,13 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn mode_change_aimed_at_another_session() {
-        use querymt_agent_runtime::agent::messages::SetMode;
+        use querymt_agent_kernel::agent::messages::SetMode;
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
         let local =
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone(), &config);
+            querymt_agent_kernel::agent::local_endpoint::test_endpoint(session.clone(), &config);
         let before = local.get_mode().await.unwrap();
         assert_ne!(before, AgentMode::Plan);
         not_delivered_actor_not_running(
@@ -1654,7 +1654,7 @@ mod node_manager_tests {
     /// A runtime of its own on a guarded mesh that grants this node itself Full
     /// access: its sessions are served through gateways, as in production.
     async fn owner_runtime_on_guarded_mesh() -> (
-        Arc<querymt_agent_runtime::agent::handle::AgentRuntime>,
+        Arc<querymt_agent_kernel::agent::handle::AgentRuntime>,
         crate::MeshHandle,
         libp2p::PeerId,
         tempfile::TempDir,
@@ -1684,8 +1684,8 @@ mod node_manager_tests {
     /// running", not delivered.
     #[tokio::test]
     async fn session_loaded_again_on_the_owner() {
-        use querymt_agent_runtime::agent::messages::GetMode;
-        use querymt_agent_runtime::agent::session_materializer::PreparedSessionResult;
+        use querymt_agent_kernel::agent::messages::GetMode;
+        use querymt_agent_kernel::agent::session_materializer::PreparedSessionResult;
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (handle, mesh, peer, _dir) = owner_runtime_on_guarded_mesh().await;
@@ -1697,7 +1697,7 @@ mod node_manager_tests {
             .await
             .unwrap();
         let id = prepared.session_id.clone();
-        querymt_agent_runtime::agent::session_registry::register_prepared_session(
+        querymt_agent_kernel::agent::session_registry::register_prepared_session(
             &handle.registry,
             &prepared,
         )
@@ -1749,7 +1749,7 @@ mod node_manager_tests {
         else {
             panic!("the unloaded session is prepared again");
         };
-        querymt_agent_runtime::agent::session_registry::register_prepared_session(
+        querymt_agent_kernel::agent::session_registry::register_prepared_session(
             &handle.registry,
             &reloaded,
         )
@@ -1793,7 +1793,7 @@ mod node_manager_tests {
     /// looked up in the second.
     #[tokio::test]
     async fn mesh_replaced() {
-        use querymt_agent_runtime::agent::messages::GetMode;
+        use querymt_agent_kernel::agent::messages::GetMode;
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (handle, first, peer, _dir) = owner_runtime_on_guarded_mesh().await;
@@ -1809,7 +1809,7 @@ mod node_manager_tests {
             .await
             .unwrap();
         let id = prepared.session_id.clone();
-        querymt_agent_runtime::agent::session_registry::register_prepared_session(
+        querymt_agent_kernel::agent::session_registry::register_prepared_session(
             &handle.registry,
             &prepared,
         )
@@ -1864,7 +1864,7 @@ mod node_manager_tests {
     /// Loads a session on `handle` and serves it, as a session loaded on a node
     /// that is in a mesh is. Returns the session's actor and its gateway's id.
     async fn loaded_and_served(
-        handle: &querymt_agent_runtime::agent::handle::AgentRuntime,
+        handle: &querymt_agent_kernel::agent::handle::AgentRuntime,
     ) -> (
         String,
         kameo::actor::ActorRef<SessionActor>,
@@ -1877,7 +1877,7 @@ mod node_manager_tests {
             ))
             .await
             .unwrap();
-        querymt_agent_runtime::agent::session_registry::register_prepared_session(
+        querymt_agent_kernel::agent::session_registry::register_prepared_session(
             &handle.registry,
             &prepared,
         )
@@ -1913,7 +1913,7 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn request_after_the_session_was_unloaded() {
-        use querymt_agent_runtime::agent::messages::GetMode;
+        use querymt_agent_kernel::agent::messages::GetMode;
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (handle, mesh, peer, _dir) = owner_runtime_on_guarded_mesh().await;
@@ -1947,7 +1947,7 @@ mod node_manager_tests {
     /// names.
     #[tokio::test]
     async fn request_between_the_session_stopping_and_its_routes_being_withdrawn() {
-        use querymt_agent_runtime::agent::messages::SetMode;
+        use querymt_agent_kernel::agent::messages::SetMode;
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (handle, mesh, peer, _dir) = owner_runtime_on_guarded_mesh().await;
@@ -1990,7 +1990,7 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn request_for_the_session_the_actor_serves() {
-        use querymt_agent_runtime::agent::messages::SetMode;
+        use querymt_agent_kernel::agent::messages::SetMode;
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
@@ -2015,7 +2015,7 @@ mod node_manager_tests {
             "{response:?}"
         );
         assert_eq!(
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session, &config)
+            querymt_agent_kernel::agent::local_endpoint::test_endpoint(session, &config)
                 .get_mode()
                 .await
                 .unwrap(),
@@ -2073,7 +2073,7 @@ mod node_manager_tests {
         let (mesh, session, peer, _dir, config) = session_owner_fixture("session-b").await;
         let ingress = mesh.inbound_router();
         let local =
-            querymt_agent_runtime::agent::local_endpoint::test_endpoint(session.clone(), &config);
+            querymt_agent_kernel::agent::local_endpoint::test_endpoint(session.clone(), &config);
         let before = local.get_mode().await.unwrap();
         // The bare message, without the session id the owner requires.
         let legacy = || SwarmRequest::Ask {
@@ -2157,7 +2157,7 @@ mod node_manager_tests {
     /// holder's requests reach the owner's ingress as the sharing protocol
     /// delivers them, so the owner's grant decides them.
     struct ReusedAttachment {
-        viewer: querymt_agent_runtime::agent::handle::AgentRuntime,
+        viewer: querymt_agent_kernel::agent::handle::AgentRuntime,
         owner: Arc<KernelContext>,
         session: kameo::actor::ActorRef<SessionActor>,
         id: String,
@@ -2209,7 +2209,7 @@ mod node_manager_tests {
                 session_ref,
                 attachment_id: 1,
                 bookmark: Some(
-                    querymt_agent_runtime::session::store::RemoteSessionBookmark {
+                    querymt_agent_kernel::session::store::RemoteSessionBookmark {
                         session_id: id.clone(),
                         node_id: peer.to_string(),
                         peer_label: "owner".into(),
@@ -2244,7 +2244,7 @@ mod node_manager_tests {
             }
         }
 
-        async fn load(&self) -> Result<(), querymt_agent_runtime::error::AgentError> {
+        async fn load(&self) -> Result<(), querymt_agent_kernel::error::AgentError> {
             self.viewer
                 .sync_remote_for_load(&self.id, &self.connected, false)
                 .await
@@ -2258,7 +2258,7 @@ mod node_manager_tests {
         fixture.load().await.expect("the first load");
 
         // The attachment is still active and the owner has nothing new.
-        let probe = querymt_agent_runtime::agent::load_telemetry::LoadProbe::start();
+        let probe = querymt_agent_kernel::agent::load_telemetry::LoadProbe::start();
         fixture.load().await.expect("the reopening");
         let (requests, events) = probe.mesh_delta();
         assert_eq!(requests, 1, "one history request for the load");
@@ -2332,7 +2332,7 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn owner_denies_history_on_a_reused_attachment() {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
         use querymt_remote::peer_access::PeerGrant;
 
         let fixture = ReusedAttachment::new("reopen-denied").await;
@@ -2372,9 +2372,9 @@ mod node_manager_tests {
         use kameo::message::{Context, Message};
         use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
         use querymt_agent_core::events::AgentEventKind;
-        use querymt_agent_runtime::agent::messages::{AttachmentStatus, GetMode};
-        use querymt_agent_runtime::agent::session_actor::SessionActor;
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::agent::messages::{AttachmentStatus, GetMode};
+        use querymt_agent_kernel::agent::session_actor::SessionActor;
+        use querymt_agent_kernel::error::AgentError;
         use querymt_remote::NodeId;
         use querymt_remote::mesh_ingress::MeshIngress;
         use querymt_remote::mesh_ingress::SharingRejection;
@@ -2576,7 +2576,7 @@ mod node_manager_tests {
             let owner = Owner::start("older-attaching-agent", PeerGrant::Full).await;
             // The prompt as a build from before this change sends it: the old
             // message id, with a payload of that build's form.
-            let prompt = querymt_agent_runtime::agent::messages::Prompt::new(
+            let prompt = querymt_agent_kernel::agent::messages::Prompt::new(
                 querymt_agent_core::protocol::PromptRequest::new(
                     owner.id.clone(),
                     vec!["hello".into()],
@@ -2616,7 +2616,7 @@ mod node_manager_tests {
             // No run was started and no prompt was recorded.
             let status = owner
                 .session
-                .ask(querymt_agent_runtime::agent::messages::GetRuntimeStatus)
+                .ask(querymt_agent_kernel::agent::messages::GetRuntimeStatus)
                 .await
                 .unwrap();
             assert!(status.active_run_id.is_none());
@@ -2645,8 +2645,8 @@ mod node_manager_tests {
         #[tokio::test]
         async fn prompt_steer_cancel_from_one_peer_keep_their_order() {
             use crate::test_helpers::seed_loopback_peer_run;
-            use querymt_agent_runtime::agent::messages::{Cancel, Prompt, SubmitSessionInput};
-            use querymt_agent_runtime::agent::turn_control::{
+            use querymt_agent_kernel::agent::messages::{Cancel, Prompt, SubmitSessionInput};
+            use querymt_agent_kernel::agent::turn_control::{
                 InputDelivery, SubmitInput, SubmitInputResult,
             };
 
@@ -3007,7 +3007,7 @@ mod node_manager_tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             owner
                 .session
-                .ask(querymt_agent_runtime::agent::messages::SetReasoningEffort {
+                .ask(querymt_agent_kernel::agent::messages::SetReasoningEffort {
                     effort: Some(querymt::chat::ReasoningEffort::High),
                 })
                 .await
@@ -3015,7 +3015,7 @@ mod node_manager_tests {
             assert_eq!(
                 owner
                     .session
-                    .ask(querymt_agent_runtime::agent::messages::GetReasoningEffort)
+                    .ask(querymt_agent_kernel::agent::messages::GetReasoningEffort)
                     .await
                     .unwrap(),
                 Some(querymt::chat::ReasoningEffort::High)
@@ -3073,8 +3073,8 @@ mod node_manager_tests {
             use crate::event_relay::RelayLagged;
             use crate::remote_actor_impl::register_session_relay;
             use kameo::remote::messaging::SwarmResponse;
-            use querymt_agent_runtime::agent::messages::{EventStreamChunk, GetEventStreamChunk};
-            use querymt_agent_runtime::error::AgentError;
+            use querymt_agent_kernel::agent::messages::{EventStreamChunk, GetEventStreamChunk};
+            use querymt_agent_kernel::error::AgentError;
             use querymt_remote::NodeId;
             use querymt_remote::mesh_ingress::{MeshIngress, SharingRejection};
             use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
@@ -3157,7 +3157,7 @@ mod node_manager_tests {
                         tail: false,
                         max_events: 10,
                         max_bytes:
-                            querymt_agent_runtime::agent::messages::MAX_EVENT_STREAM_CHUNK_BYTES,
+                            querymt_agent_kernel::agent::messages::MAX_EVENT_STREAM_CHUNK_BYTES,
                     },
                 )
             };
@@ -3319,7 +3319,7 @@ mod node_manager_tests {
         let nm = RemoteNodeManager::spawn(RemoteNodeManager::new(
             config.clone(),
             registry.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::SessionMaterializer::new(
+            std::sync::Arc::new(querymt_agent_kernel::agent::SessionMaterializer::new(
                 config.clone(),
             )),
             Some(mesh.clone()),
@@ -3555,7 +3555,7 @@ mod node_manager_tests {
                 session_id: session.session_id.clone(),
                 prompt: "run every minute".to_string(),
                 trigger:
-                    querymt_agent_runtime::session::domain_schedule::ScheduleTrigger::Interval {
+                    querymt_agent_kernel::session::domain_schedule::ScheduleTrigger::Interval {
                         seconds: 60,
                     },
                 max_steps: Some(5),
@@ -3750,11 +3750,11 @@ mod node_manager_tests {
             PermissionOption, PermissionOptionKind, RequestPermissionRequest, ToolCallUpdate,
             ToolCallUpdateFields,
         };
-        use querymt_agent_runtime::agent::messages::{
+        use querymt_agent_kernel::agent::messages::{
             ClaimInteractionDelivery, InputDelivery, ListPendingInteractions, ResolveInteraction,
             SubmitInput, SubmitInputResult, SubmitSessionInput,
         };
-        use querymt_agent_runtime::elicitation::{
+        use querymt_agent_kernel::elicitation::{
             ClaimedElicitationDelivery, ElicitationResolution, ElicitationResponse,
             PendingElicitationSnapshot,
         };
@@ -3788,7 +3788,7 @@ mod node_manager_tests {
         let runtime = SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
         let _permit = runtime
             .execution_permit
@@ -3832,7 +3832,7 @@ mod node_manager_tests {
                 PermissionOptionKind::AllowOnce,
             )],
         );
-        querymt_agent_runtime::elicitation::register_pending_permission(
+        querymt_agent_kernel::elicitation::register_pending_permission(
             &config.pending_elicitations,
             interaction_id.clone(),
             id.clone(),
@@ -3915,10 +3915,10 @@ mod node_manager_tests {
     #[tokio::test]
     async fn guarded_full_peer_can_create_delegation_and_change_mode() {
         use crate::{CreateRemoteDelegationSession, CreateRemoteSessionResponse};
-        use querymt_agent_runtime::agent::core::AgentMode;
-        use querymt_agent_runtime::agent::messages::SetMode;
-        use querymt_agent_runtime::agent::session_control::SessionControlTransition;
-        use querymt_agent_runtime::session::domain::ForkOrigin;
+        use querymt_agent_kernel::agent::core::AgentMode;
+        use querymt_agent_kernel::agent::messages::SetMode;
+        use querymt_agent_kernel::agent::session_control::SessionControlTransition;
+        use querymt_agent_kernel::session::domain::ForkOrigin;
         use querymt_remote::mesh_ingress::{MeshIngress, SharingRejection};
         use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 
@@ -4008,9 +4008,9 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn held_scheduled_turn_survives_quota_edit_but_not_revocation() {
-        use querymt_agent_runtime::agent::messages::{GetRuntimeStatus, ScheduledPrompt};
-        use querymt_agent_runtime::error::AgentError;
-        use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+        use querymt_agent_kernel::agent::messages::{GetRuntimeStatus, ScheduledPrompt};
+        use querymt_agent_kernel::error::AgentError;
+        use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
         use querymt_remote::NodeId;
         use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 
@@ -4047,7 +4047,7 @@ mod node_manager_tests {
         let runtime = SessionRuntime::new(
             None,
             HashMap::new(),
-            querymt_agent_runtime::agent::core::McpToolState::empty(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
         );
         let permit = runtime
             .execution_permit
@@ -4161,9 +4161,9 @@ mod node_manager_tests {
     /// authorizes and meters it, whatever the host grants for its own models.
     #[tokio::test]
     async fn peer_turn_runs_its_own_model_on_its_node_and_refuses_third_nodes() {
-        use querymt_agent_runtime::agent::session_actor::TurnAuthority;
-        use querymt_agent_runtime::error::AgentError;
-        use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+        use querymt_agent_kernel::agent::session_actor::TurnAuthority;
+        use querymt_agent_kernel::error::AgentError;
+        use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
         use querymt_remote::NodeId;
         use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
 
@@ -4207,7 +4207,7 @@ mod node_manager_tests {
         };
         let prepare =
             |node: Option<String>,
-             peer: Arc<dyn querymt_agent_runtime::extension::TurnPrincipal>| {
+             peer: Arc<dyn querymt_agent_kernel::extension::TurnPrincipal>| {
                 let history = history.clone();
                 let config = config.clone();
                 let sid = sid.clone();
@@ -4217,7 +4217,7 @@ mod node_manager_tests {
                         .await
                         .unwrap();
                     let session = config.provider.with_session(&sid).await.unwrap();
-                    let binding = querymt_agent_runtime::extension::TurnPrincipal::host_binding(
+                    let binding = querymt_agent_kernel::extension::TurnPrincipal::host_binding(
                         &*peer, &session,
                     )
                     .map(|(provider, model)| (provider.to_string(), model.to_string()));
@@ -4396,8 +4396,8 @@ mod node_manager_tests {
             &self,
             pass: Option<querymt_remote::ModelPass>,
         ) -> Result<
-            querymt_agent_runtime::session::provider::SessionHandle,
-            querymt_agent_runtime::error::AgentError,
+            querymt_agent_kernel::session::provider::SessionHandle,
+            querymt_agent_kernel::error::AgentError,
         > {
             use crate::peer_turn::PeerTurn;
 
@@ -4410,11 +4410,11 @@ mod node_manager_tests {
             );
             let session = self.config.provider.with_session(&self.sid).await.unwrap();
             let binding =
-                querymt_agent_runtime::extension::TurnPrincipal::host_binding(&*peer, &session)
+                querymt_agent_kernel::extension::TurnPrincipal::host_binding(&*peer, &session)
                     .map(|(provider, model)| (provider.to_string(), model.to_string()));
             peer.grant_for(binding.as_ref().map(|(p, m)| (p.as_str(), m.as_str())))
                 .await?;
-            querymt_agent_runtime::extension::TurnPrincipal::admit_session(peer, session, None)
+            querymt_agent_kernel::extension::TurnPrincipal::admit_session(peer, session, None)
         }
     }
 
@@ -4447,7 +4447,7 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn the_host_forwards_only_the_prompters_pass() {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         let fixture = ThirdNode::new("third-node-other-pass").await;
         fixture.grant(ThirdNode::sessions_only()).await;
@@ -4534,7 +4534,7 @@ mod node_manager_tests {
     /// pass that is present and invalid refuses the turn: it never falls back.
     #[tokio::test]
     async fn a_pass_that_does_not_verify_refuses_the_turn_even_with_full_access() {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         let fixture = ThirdNode::new("third-node-full-bad-pass").await;
         fixture
@@ -4658,9 +4658,9 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn below_full_a_third_node_needs_a_pass() {
-        use querymt_agent_runtime::agent::session_actor::TurnAuthority;
-        use querymt_agent_runtime::error::AgentError;
-        use querymt_agent_runtime::session::domain_schedule::ScheduleOrigin;
+        use querymt_agent_kernel::agent::session_actor::TurnAuthority;
+        use querymt_agent_kernel::error::AgentError;
+        use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
 
         let fixture = ThirdNode::new("third-node-no-pass").await;
         fixture.grant(ThirdNode::sessions_only()).await;
@@ -4708,8 +4708,8 @@ mod node_manager_tests {
     #[tokio::test]
     async fn selecting_a_host_model_needs_full_access() {
         use kameo::remote::messaging::SwarmResponse;
-        use querymt_agent_runtime::agent::session_control::SessionModelSelection;
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::agent::session_control::SessionModelSelection;
+        use querymt_agent_kernel::error::AgentError;
         use querymt_remote::NodeId;
         use querymt_remote::mesh_ingress::MeshIngress as _;
         use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
@@ -4743,7 +4743,7 @@ mod node_manager_tests {
             session_ask_for(
                 crate::test_helpers::fixtures::gateway_id(&session),
                 &id,
-                &querymt_agent_runtime::agent::messages::SetSessionModel {
+                &querymt_agent_kernel::agent::messages::SetSessionModel {
                     selection: SessionModelSelection {
                         model_id: "mock/peer-model".into(),
                         provider_node_id: node,
@@ -5323,7 +5323,7 @@ mod node_manager_tests {
 
         // More events than one chunk holds, so the read must continue across
         // the chunk boundary (the first event, SessionCreated, makes it +2).
-        for _ in 0..querymt_agent_runtime::agent::messages::MAX_EVENT_STREAM_CHUNK_EVENTS + 1 {
+        for _ in 0..querymt_agent_kernel::agent::messages::MAX_EVENT_STREAM_CHUNK_EVENTS + 1 {
             config
                 .emit_event_persisted(
                     &resp.session_id,
@@ -5375,7 +5375,7 @@ mod node_manager_tests {
         .expect("chunked remote history");
         let events = paged;
         assert!(
-            events.len() > querymt_agent_runtime::agent::messages::MAX_EVENT_STREAM_CHUNK_EVENTS
+            events.len() > querymt_agent_kernel::agent::messages::MAX_EVENT_STREAM_CHUNK_EVENTS
         );
         assert!(events.windows(2).all(|pair| pair[0].seq < pair[1].seq));
         assert!(
@@ -5569,7 +5569,7 @@ async fn test_from_actor_ref_into_local() {
     let runtime = SessionRuntime::new(
         None,
         HashMap::new(),
-        querymt_agent_runtime::agent::core::McpToolState::empty(),
+        querymt_agent_kernel::agent::core::McpToolState::empty(),
     );
     let actor = SessionActor::new(config.clone(), "from-test".to_string(), runtime);
     let actor_ref = SessionActor::spawn(actor);
@@ -5577,7 +5577,7 @@ async fn test_from_actor_ref_into_local() {
 
     // Test the From<ActorRef<SessionActor>> conversion
     let session_ref: Arc<dyn SessionEndpoint> =
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref, &config);
+        querymt_agent_kernel::agent::local_endpoint::test_endpoint(actor_ref, &config);
     assert!(!session_ref.is_remote());
     assert_eq!(session_ref.node_label(), "local");
 }
@@ -5621,7 +5621,7 @@ async fn test_registry_insert_via_actor_ref() {
     let runtime = SessionRuntime::new(
         None,
         HashMap::new(),
-        querymt_agent_runtime::agent::core::McpToolState::empty(),
+        querymt_agent_kernel::agent::core::McpToolState::empty(),
     );
     let actor = SessionActor::new(config.clone(), "raw-actor".to_string(), runtime);
     let actor_ref = SessionActor::spawn(actor);
@@ -5630,7 +5630,7 @@ async fn test_registry_insert_via_actor_ref() {
     let mut registry = SessionRegistry::new(config.clone());
     registry.insert(
         "raw-actor".to_string(),
-        querymt_agent_runtime::agent::local_endpoint::test_endpoint(actor_ref, &config),
+        querymt_agent_kernel::agent::local_endpoint::test_endpoint(actor_ref, &config),
     );
 
     let stored = registry.get("raw-actor").expect("should exist");

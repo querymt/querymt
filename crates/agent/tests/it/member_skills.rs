@@ -13,12 +13,12 @@ use querymt_agent_delegation::AgentInfo;
 use querymt_agent_delegation::member::{
     DelegateBuildParams, MemberBuildSpec, build_member_with_installers_for_tests,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
-use querymt_agent_runtime::config::{DotagentsSubAgentPlan, SkillsConfig};
-use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_kernel::config::{DotagentsSubAgentPlan, SkillsConfig};
+use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+use querymt_agent_kernel::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
+use querymt_agent_kernel::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
 };
 use serde_json::json;
@@ -49,17 +49,17 @@ fn plan(id: &str, tools: Option<Vec<&str>>) -> DotagentsSubAgentPlan {
 /// What a member is built on: its parameters, storage and event stream.
 type Parts = (
     DelegateBuildParams,
-    Arc<dyn querymt_agent_runtime::session::backend::StorageBackend>,
+    Arc<dyn querymt_agent_kernel::session::backend::StorageBackend>,
     Arc<querymt_agent_services::event_fanout::EventFanout>,
 );
 
 async fn ctx_for(skills: Option<SkillsConfig>) -> (Parts, Option<SkillsConfig>, tempfile::TempDir) {
     let (registry, dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
     let params = DelegateBuildParams {
         plugin_registry: Arc::new(registry),
-        snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
+        snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
         workspace_service: None,
         repository_knowledge: None,
     };
@@ -162,7 +162,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     let agent =
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
     let (plugins, dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     let plugins = Arc::new(plugins);
 
     let plan = DotagentsSubAgentPlan {
@@ -180,7 +180,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     let parts: Parts = (
         DelegateBuildParams {
             plugin_registry: plugins.clone(),
-            snapshot_policy: querymt_agent_runtime::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },
@@ -219,7 +219,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
 /// user.
 #[tokio::test]
 async fn protocol_target_skill_approval_reaches_the_user() {
-    use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
+    use querymt_agent_kernel::elicitation::{ElicitationAction, ElicitationResponse};
 
     let fx = protocol_target_fixture().await;
     let config = fx.target.config.clone();
@@ -249,7 +249,7 @@ async fn protocol_target_skill_approval_reaches_the_user() {
             assert!(schema.contains(label), "missing `{label}` in {schema}");
         }
         // The user's answer, given through the root, reaches the target.
-        let resolution = querymt_agent_runtime::elicitation::resolve_elicitation_from_connection(
+        let resolution = querymt_agent_kernel::elicitation::resolve_elicitation_from_connection(
             &fx.root,
             Some(&exec.session_id),
             &id,
@@ -263,7 +263,7 @@ async fn protocol_target_skill_approval_reaches_the_user() {
         .expect("answer accepted");
         assert_eq!(
             resolution,
-            querymt_agent_runtime::elicitation::ElicitationResolution::Resolved
+            querymt_agent_kernel::elicitation::ElicitationResolution::Resolved
         );
     };
     let (result, ()) = tokio::join!(run, answer);

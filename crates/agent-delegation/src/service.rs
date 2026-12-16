@@ -12,14 +12,14 @@ use super::roster::AgentRoster;
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use querymt::plugin::host::PluginRegistry;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::config::DelegationSettings;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::config::DelegationSettings;
+use querymt_agent_kernel::extension::{
     After, AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, PortId,
     RoutingTable, WeakAgentRuntime,
 };
-use querymt_agent_runtime::session::store::SessionStore;
+use querymt_agent_kernel::session::store::SessionStore;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -106,7 +106,7 @@ pub(crate) struct ServiceParams {
     pub(crate) session_store: Arc<dyn SessionStore>,
     /// The workspace service of the runtime (the same value its members
     /// share), for the lease root and the isolation of a delegate.
-    pub(crate) workspace_service: Option<Arc<querymt_agent_runtime::worktree::WorkspaceService>>,
+    pub(crate) workspace_service: Option<Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
 }
 
 /// Starts and stops the delegation service of a root runtime.

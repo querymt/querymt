@@ -3,8 +3,8 @@ use crate::mesh_provider::ProviderSnapshotMeshInternalExt as _;
 use async_trait::async_trait;
 use querymt::LLMProvider;
 use querymt::chat::ChatCall;
-use querymt_agent_runtime::agent::agent_config::KernelContext;
-use querymt_agent_runtime::session::provider::ProviderRequest;
+use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::session::provider::ProviderRequest;
 #[cfg(any(test, feature = "test-support"))]
 use querymt_remote::ProviderHostActor;
 use querymt_remote::peer_access::quota::{QuotaEstimate, QuotaStore};
@@ -22,9 +22,9 @@ use std::sync::Arc;
 fn host_error(
     operation: &str,
     context: Option<String>,
-    error: querymt_agent_runtime::session::error::SessionError,
+    error: querymt_agent_kernel::session::error::SessionError,
 ) -> RemoteProviderHostError {
-    use querymt_agent_runtime::session::error::SessionError;
+    use querymt_agent_kernel::session::error::SessionError;
     match error {
         error @ SessionError::CredentialRefresh { .. } => RemoteProviderHostError::provider_chat(
             operation,
@@ -306,8 +306,8 @@ mod tests {
         use axum::{Json, Router, routing::post};
         use querymt::chat::{ChatMessage, GenerationOptions};
         use querymt::plugin::host::PluginRegistry;
-        use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
-        use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+        use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+        use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 
         // Configure the on-disk models.dev lookup in a dedicated process; changing
         // the environment in this test process would race unrelated tests.
@@ -411,7 +411,7 @@ mod tests {
                 querymt::LLMParams::new(),
             );
             let builder = if let Some(fallback) = fallback {
-                builder.with_middleware(querymt_agent_runtime::test_utils::FallbackSize::of(
+                builder.with_middleware(querymt_agent_kernel::test_utils::FallbackSize::of(
                     fallback,
                 ))
             } else {

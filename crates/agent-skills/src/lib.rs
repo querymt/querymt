@@ -28,7 +28,7 @@ pub use discovery::{
     SkillScanOptions, SkillScanReport, default_search_paths, discover, discover_from_source,
 };
 pub use parser::{PROTOCOL_SKILL_FILENAME, SKILL_FILENAME, parse_skill_file, parse_skill_file_ex};
-pub use querymt_agent_runtime::config::{PermissionLevel, SkillPermissions};
+pub use querymt_agent_kernel::config::{PermissionLevel, SkillPermissions};
 pub use registry::SkillRegistry;
 pub use tool::SkillTool;
 pub use types::{
@@ -39,7 +39,7 @@ pub use types::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_runtime::config::SkillsConfig;
+    use querymt_agent_kernel::config::SkillsConfig;
     use std::fs;
     use std::sync::Arc;
     use tempfile::TempDir;
@@ -73,10 +73,10 @@ mod tests {
 
         let catalog = SkillCatalog::from_config(&config, project.path());
         let rebind = || {
-            let mut registry = querymt_agent_runtime::tools::ToolRegistry::new();
+            let mut registry = querymt_agent_kernel::tools::ToolRegistry::new();
             registry.add(Arc::new(catalog.bind(
                 Some(project.path()),
-                querymt_agent_runtime::agent::core::McpToolState::empty(),
+                querymt_agent_kernel::agent::core::McpToolState::empty(),
                 Default::default(),
                 Default::default(),
             )));
@@ -134,7 +134,7 @@ mod tests {
 /// with `querymt_agent_skills` since task 8.4, so a bare `querymt_agent=debug`
 /// filter keeps matching them (`env_logger` and
 /// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
-/// filter written against the old `querymt_agent_runtime::skills` path no
+/// filter written against the old `querymt_agent_kernel::skills` path no
 /// longer does.
 #[cfg(test)]
 mod log_target_tests {
@@ -193,7 +193,7 @@ mod log_target_tests {
         ));
         // A filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::skills=debug",
+            "querymt_agent_kernel::skills=debug",
             &target
         ));
         assert!(!env_logger_enables("libp2p=debug", &target));
@@ -203,7 +203,7 @@ mod log_target_tests {
     fn tracing_env_filters_match_skills_targets() {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_skills=debug"));
-        assert!(!tracing_enables!("querymt_agent_runtime::skills=debug"));
+        assert!(!tracing_enables!("querymt_agent_kernel::skills=debug"));
         assert!(!tracing_enables!("libp2p=debug"));
     }
 }

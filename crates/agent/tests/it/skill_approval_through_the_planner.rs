@@ -8,11 +8,11 @@ use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_delegation::roster::{
     AgentRoster, Member, MemberAgent, MemberOrigin, test_roster_on,
 };
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::execution::tool_calls::execute_tool_call;
-use querymt_agent_runtime::elicitation::{ElicitationAction, ElicitationResponse};
-use querymt_agent_runtime::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_kernel::elicitation::{ElicitationAction, ElicitationResponse};
+use querymt_agent_kernel::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
+use querymt_agent_kernel::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
 };
 use querymt_agent_skills::extension::{SkillsSetup, factory as skills_factory};
@@ -47,7 +47,7 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
     let planner_agent =
         TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
     let (plugins, _dir) =
-        querymt_agent_runtime::test_utils::helpers::empty_plugin_registry().unwrap();
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
     let roster: Arc<AgentRoster> = test_roster_on(Arc::new(plugins), planner_agent.storage.clone());
     roster
         .add(Member::built(
@@ -87,7 +87,7 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
         };
         assert!(id.starts_with("skill-permission-harness.a-"), "{id}");
         let sender =
-            querymt_agent_runtime::elicitation::take_pending_elicitation_sender(&planner, &id)
+            querymt_agent_kernel::elicitation::take_pending_elicitation_sender(&planner, &id)
                 .await
                 .expect("planner finds the delegate's pending approval");
         sender

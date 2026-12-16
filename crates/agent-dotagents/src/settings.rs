@@ -1,12 +1,12 @@
 //! Load options of the serializable `.agents` Protocol settings.
 //!
-//! The settings are data of the configuration (`querymt_agent_runtime::config`, below this
+//! The settings are data of the configuration (`querymt_agent_kernel::config`, below this
 //! package, design D1); turning them into load options is this package's.
 
 use super::DotagentsLoadOptions;
-use querymt_agent_runtime::config::DotagentsSettings;
+use querymt_agent_kernel::config::DotagentsSettings;
 #[cfg(test)]
-use querymt_agent_runtime::config::{DotagentsStrictness, DotagentsTaskTrustPolicy};
+use querymt_agent_kernel::config::{DotagentsStrictness, DotagentsTaskTrustPolicy};
 
 /// Convert serializable settings to runtime load options.
 pub fn load_options(settings: &DotagentsSettings) -> DotagentsLoadOptions {

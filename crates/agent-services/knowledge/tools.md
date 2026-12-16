@@ -60,7 +60,7 @@ as reading and writing every file, used when access could not be determined at a
 agree on when two calls touch the same file. `crates/agent-services/src/tools/read_scope.rs` records the filter
 a directory walker (`search_text`, `glob`, `ls`) applies, so such a read waits only for
 writes it could actually observe. Scheduling itself is in
-[execution.md](../../agent-runtime/knowledge/execution.md).
+[execution.md](../../agent-kernel/knowledge/execution.md).
 
 ## Tools worth knowing
 

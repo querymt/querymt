@@ -36,16 +36,16 @@ pub use querymt_agent_dotagents as dotagents;
 pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
 pub mod plugin_update;
-pub use querymt_agent_runtime::{chat_session, elicitation, error, mcp_auth, send_agent};
+pub use querymt_agent_kernel::{chat_session, elicitation, error, mcp_auth, send_agent};
 /// The middleware: the trait, driver and state of the kernel
-/// (`querymt_agent_runtime::middleware`) and the built-in middleware of
+/// (`querymt_agent_kernel::middleware`) and the built-in middleware of
 /// `querymt-agent-middleware` (limits, context management, output-limit
 /// recovery, the duplicate-call check, the parallel-edit guard, the agent
 /// modes, `middleware_table`, `member_factory` and `MiddlewareBuilderExt`), at
 /// the path they had before the split.
 pub mod middleware {
     pub use querymt_agent_middleware::*;
-    pub use querymt_agent_runtime::middleware::*;
+    pub use querymt_agent_kernel::middleware::*;
 }
 /// The skills and the slash commands (`querymt-agent-skills`), at the path
 /// they had before the split.
@@ -56,14 +56,14 @@ pub mod control {
     pub use querymt_agent_acp::elicitation_recovery;
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh::control::{mesh, remote};
-    pub use querymt_agent_runtime::control::*;
+    pub use querymt_agent_kernel::control::*;
 }
 pub use querymt_agent_providers::{auth, model_inventory, model_registry};
 pub use querymt_agent_scheduler::scheduler;
 pub use querymt_agent_scheduler::{Schedules, SchedulesCell};
 
 /// The mesh's extensions (design D2): none in a build without the mesh.
-fn mesh_extensions() -> Vec<querymt_agent_runtime::extension::ExtensionFactory> {
+fn mesh_extensions() -> Vec<querymt_agent_kernel::extension::ExtensionFactory> {
     #[cfg(feature = "remote")]
     {
         querymt_agent_mesh::extension::factories()
@@ -79,7 +79,7 @@ fn mesh_extensions() -> Vec<querymt_agent_runtime::extension::ExtensionFactory> 
 /// they are installed in. The mesh comes first: the extensions after it read
 /// what it sets in the runtime's state.
 pub fn extensions() -> (
-    Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    Vec<querymt_agent_kernel::extension::ExtensionFactory>,
     SchedulesCell,
 ) {
     extensions_with_workspace(None)
@@ -91,7 +91,7 @@ pub fn extensions() -> (
 pub fn extensions_with_workspace(
     service: Option<std::sync::Arc<querymt_agent_services::worktree::WorkspaceService>>,
 ) -> (
-    Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    Vec<querymt_agent_kernel::extension::ExtensionFactory>,
     SchedulesCell,
 ) {
     let (scheduler, schedules) = querymt_agent_scheduler::factory();
@@ -114,17 +114,17 @@ pub fn extensions_with_workspace(
 /// `start_extensions`.
 #[must_use]
 pub fn local_handle(
-    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
-) -> querymt_agent_runtime::AgentRuntime {
+    config: std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
+) -> querymt_agent_kernel::AgentRuntime {
     local_handle_with_schedules(config).0
 }
 
 /// Like [`local_handle`], with the scheduler extension of the runtime.
 #[must_use]
 pub fn local_handle_with_schedules(
-    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
+    config: std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
 ) -> (
-    querymt_agent_runtime::AgentRuntime,
+    querymt_agent_kernel::AgentRuntime,
     std::sync::Arc<Schedules>,
 ) {
     local_handle_with_extensions(config, Vec::new())
@@ -135,10 +135,10 @@ pub fn local_handle_with_schedules(
 /// an agent that runs hooks, which the builder lists the same way.
 #[must_use]
 pub fn local_handle_with_extensions(
-    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
-    first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    config: std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
+    first: Vec<querymt_agent_kernel::extension::ExtensionFactory>,
 ) -> (
-    querymt_agent_runtime::AgentRuntime,
+    querymt_agent_kernel::AgentRuntime,
     std::sync::Arc<Schedules>,
 ) {
     local_handle_with_workspace(config, first, None)
@@ -148,11 +148,11 @@ pub fn local_handle_with_extensions(
 /// (see [`extensions_with_workspace`]).
 #[must_use]
 pub fn local_handle_with_workspace(
-    config: std::sync::Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
-    first: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
+    config: std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
+    first: Vec<querymt_agent_kernel::extension::ExtensionFactory>,
     service: Option<std::sync::Arc<querymt_agent_services::worktree::WorkspaceService>>,
 ) -> (
-    querymt_agent_runtime::AgentRuntime,
+    querymt_agent_kernel::AgentRuntime,
     std::sync::Arc<Schedules>,
 ) {
     let (mut extensions, schedules) = extensions_with_workspace(service);
@@ -163,7 +163,7 @@ pub fn local_handle_with_workspace(
     extensions.insert(0, plugins::Plugins::factory());
     extensions.insert(0, profile_methods::Profiles::factory());
     extensions.insert(0, delivery::Delivery::factory());
-    let handle = querymt_agent_runtime::AgentRuntime::from_config_with(config, extensions);
+    let handle = querymt_agent_kernel::AgentRuntime::from_config_with(config, extensions);
     let schedules = schedules
         .get()
         .expect("the handle installed the scheduler extension");
@@ -175,7 +175,7 @@ pub fn local_handle_with_workspace(
 pub mod agent {
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh as remote;
-    pub use querymt_agent_runtime::agent::*;
+    pub use querymt_agent_kernel::agent::*;
 }
 
 // Services, index and core layers.
@@ -195,13 +195,13 @@ pub use querymt_utils::secret_store::SecretStore;
 /// Knowledge: contract and host from the runtime, plus the SQLite store.
 pub mod knowledge {
     pub mod host;
-    pub use querymt_agent_runtime::knowledge::*;
+    pub use querymt_agent_kernel::knowledge::*;
     pub use querymt_agent_sqlite::knowledge::sqlite;
 }
 
 /// Sessions: core contracts, SQLite storage and the runtime's provider.
 pub mod session {
-    pub use querymt_agent_runtime::session::*;
+    pub use querymt_agent_kernel::session::*;
     pub use querymt_agent_sqlite::repo_schedule;
     pub use querymt_agent_sqlite::session::{
         repo_artifact, repo_decision, repo_delegation, repo_intent, repo_progress, repo_session,
@@ -229,7 +229,7 @@ pub mod tools {
         pub use querymt_agent_mesh::builtin_tools::{
             RouteDelegationToPeerTool, UseRemoteProviderTool,
         };
-        pub use querymt_agent_runtime::agent::builtin_tools::{
+        pub use querymt_agent_kernel::agent::builtin_tools::{
             all_builtin_tools, builtin_tool_names,
         };
         pub use querymt_agent_services::tools::builtins::*;
@@ -246,7 +246,7 @@ pub mod worktree {
 }
 
 #[cfg(test)]
-pub use querymt_agent_runtime::test_utils;
+pub use querymt_agent_kernel::test_utils;
 
 /// Runtime tests that exercise the top layer (`api`, `profiles`, websocket).
 #[cfg(test)]

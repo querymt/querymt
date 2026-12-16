@@ -21,14 +21,14 @@
   - `querymt-agent-index`, `querymt-agent-knowledge`: code index and repository knowledge.
   - `querymt-agent-sqlite`: SQLite session and knowledge storage (the only `rusqlite` user).
   - `querymt-agent-services`: accounting, worktrees, snapshots, export, built-in tools.
-  - `querymt-agent-runtime`: agent handle, session actors, ACP, mesh, auth, config, hooks.
+  - `querymt-agent-kernel`: agent handle, session actors, ACP, mesh, auth, config, hooks.
     Features: `remote`, `oauth`, `plugin-loaders`, `api`, `test-support`.
   - `querymt-agent`: facade that re-exports the old `querymt_agent::…` paths, plus the
     runner, quorum, profiles, WebSocket server, examples and the embedded dashboard. Its
     features forward to the runtime.
 - Test the package you changed. For facade or downstream changes (`querymt-agent-py`,
   `querymt-mobile-ffi`, examples) also test `querymt-agent`. Log targets carry the crate
-  prefix (`querymt_agent_runtime::…`); `RUST_LOG=querymt_agent=debug` covers every agent crate.
+  prefix (`querymt_agent_kernel::…`); `RUST_LOG=querymt_agent=debug` covers every agent crate.
 - `querymt-remote`: shared mesh and remote-provider primitives.
 - `querymt-service-client`: service OAuth and API client primitives, not a server.
 - Provider crates live under `crates/providers/`.
@@ -59,7 +59,7 @@
   changing dependencies or features, run `cargo hakari generate` and
   `cargo hakari manage-deps` (`cargo install cargo-hakari --locked`); the `Lint`
   workflow runs `cargo hakari verify` on every pull request. Provider crates and `querymt` must not depend on it (wasm32).
-- `querymt-agent` has a dev-dependency on `querymt-agent-runtime` with `test-support`
+- `querymt-agent` has a dev-dependency on `querymt-agent-kernel` with `test-support`
   (122 references in 22 facade files, mostly `runtime_tests/` and `acp/websocket_tests.rs`,
   which sit in the facade because they need top-layer types). That is why the runtime is
   built in a second variant (with `test-support`) for facade tests; removing it means
@@ -92,7 +92,7 @@
 - Agent packages have aliases in `.cargo/config.toml` that use the CI feature sets, so
   runs share build artifacts: `cargo t-<pkg> [filter args]` (nextest) and
   `cargo cl-<pkg>` (clippy, `-D warnings`) for `agent`, `runtime`, `services`, `sqlite`,
-  `knowledge`, `index` and `core`; for example `cargo t-runtime -E 'test(/compaction/)'`.
+  `knowledge`, `index` and `core`; for example `cargo t-kernel -E 'test(/compaction/)'`.
   `agent` uses `dashboard-server` (dashboard code, placeholder page), so it never builds
   the wasm UI and needs no `QMT_UI_DIST` (see Dashboard Boundary).
   Loop: test the package you changed with its `t-<pkg>` alias, and build the facade

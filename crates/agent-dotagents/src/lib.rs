@@ -141,7 +141,7 @@ pub use parsers::{
     parse_agent_document, parse_mcp_document, parse_memory_document, parse_models_document,
     parse_prompt_document, parse_task_document,
 };
-pub use querymt_agent_runtime::config::{
+pub use querymt_agent_kernel::config::{
     DotagentsSettings, DotagentsStrictness, DotagentsTaskTrustPolicy,
 };
 pub use settings::load_options;
@@ -172,7 +172,7 @@ mod repo_knowledge_independence_tests;
 /// start with `querymt_agent_dotagents` since task 8.5, so a bare
 /// `querymt_agent=debug` filter keeps matching them (`env_logger` and
 /// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
-/// filter written against the old `querymt_agent_runtime::dotagents` path no
+/// filter written against the old `querymt_agent_kernel::dotagents` path no
 /// longer does.
 #[cfg(test)]
 mod log_target_tests {
@@ -231,7 +231,7 @@ mod log_target_tests {
         ));
         // A filter written against the old runtime path no longer matches.
         assert!(!env_logger_enables(
-            "querymt_agent_runtime::dotagents=debug",
+            "querymt_agent_kernel::dotagents=debug",
             &target
         ));
         assert!(!env_logger_enables("libp2p=debug", &target));
@@ -241,7 +241,7 @@ mod log_target_tests {
     fn tracing_env_filters_match_dotagents_targets() {
         assert!(tracing_enables!("querymt_agent=debug"));
         assert!(tracing_enables!("querymt_agent_dotagents=debug"));
-        assert!(!tracing_enables!("querymt_agent_runtime::dotagents=debug"));
+        assert!(!tracing_enables!("querymt_agent_kernel::dotagents=debug"));
         assert!(!tracing_enables!("libp2p=debug"));
     }
 }

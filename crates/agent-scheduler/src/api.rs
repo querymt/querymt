@@ -16,13 +16,13 @@ impl Schedules {
         &self,
         session_public_id: &str,
         prompt: &str,
-        trigger: querymt_agent_runtime::session::domain_schedule::ScheduleTrigger,
+        trigger: querymt_agent_kernel::session::domain_schedule::ScheduleTrigger,
         max_steps: Option<u32>,
         max_cost_usd: Option<f64>,
         max_runs: Option<u32>,
     ) -> Result<String, agent_client_protocol::Error> {
-        use querymt_agent_runtime::session::domain::{Task, TaskKind, TaskStatus};
-        use querymt_agent_runtime::session::domain_schedule::ScheduleExecutionLimits;
+        use querymt_agent_kernel::session::domain::{Task, TaskKind, TaskStatus};
+        use querymt_agent_kernel::session::domain_schedule::ScheduleExecutionLimits;
 
         // Look up session to get the internal row ID required by FK constraints.
         let store = self.config.provider.history_store();
@@ -63,7 +63,7 @@ impl Schedules {
             .map_err(|e| agent_client_protocol::Error::internal_error().data(e.to_string()))?;
 
         // Build the schedule with valid internal IDs.
-        let mut schedule = querymt_agent_runtime::session::domain_schedule::Schedule::new(
+        let mut schedule = querymt_agent_kernel::session::domain_schedule::Schedule::new(
             task.public_id.clone(),
             session_public_id.to_string(),
             trigger,
@@ -249,7 +249,7 @@ impl Schedules {
         &self,
         session_public_id: Option<&str>,
     ) -> Result<
-        Vec<querymt_agent_runtime::session::domain_schedule::Schedule>,
+        Vec<querymt_agent_kernel::session::domain_schedule::Schedule>,
         agent_client_protocol::Error,
     > {
         let scheduler = match self.get_or_start().await {
@@ -294,7 +294,7 @@ impl Schedules {
         &self,
         schedule_public_id: &str,
     ) -> Result<
-        Option<querymt_agent_runtime::session::domain_schedule::Schedule>,
+        Option<querymt_agent_kernel::session::domain_schedule::Schedule>,
         agent_client_protocol::Error,
     > {
         let scheduler = match self.get_or_start().await {
@@ -463,15 +463,15 @@ impl Schedules {
     }
 }
 
-fn unavailable() -> querymt_agent_runtime::error::AgentError {
-    querymt_agent_runtime::error::AgentError::Internal("scheduler unavailable".to_string())
+fn unavailable() -> querymt_agent_kernel::error::AgentError {
+    querymt_agent_kernel::error::AgentError::Internal("scheduler unavailable".to_string())
 }
 
 /// The scheduler extension is the provider of `ScheduleControl` (design D14):
 /// it starts the scheduler on first use, so a peer's schedule change needs
 /// no scheduler of its own.
 #[async_trait::async_trait]
-impl querymt_agent_runtime::extension::ScheduleControl for Schedules {
+impl querymt_agent_kernel::extension::ScheduleControl for Schedules {
     async fn available(&self) -> bool {
         self.get_or_start().await.is_some()
     }
@@ -480,10 +480,10 @@ impl querymt_agent_runtime::extension::ScheduleControl for Schedules {
         &self,
         session_public_id: Option<&str>,
     ) -> Result<
-        Vec<querymt_agent_runtime::session::domain_schedule::Schedule>,
-        querymt_agent_runtime::error::AgentError,
+        Vec<querymt_agent_kernel::session::domain_schedule::Schedule>,
+        querymt_agent_kernel::error::AgentError,
     > {
-        use querymt_agent_runtime::error::AgentError;
+        use querymt_agent_kernel::error::AgentError;
 
         let scheduler = match self.get_or_start().await {
             Some(s) => s,
@@ -522,9 +522,9 @@ impl querymt_agent_runtime::extension::ScheduleControl for Schedules {
 
     async fn add(
         &self,
-        origin: Arc<dyn querymt_agent_runtime::extension::TurnPrincipal>,
-        schedule: querymt_agent_runtime::session::domain_schedule::Schedule,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+        origin: Arc<dyn querymt_agent_kernel::extension::TurnPrincipal>,
+        schedule: querymt_agent_kernel::session::domain_schedule::Schedule,
+    ) -> Result<(), querymt_agent_kernel::error::AgentError> {
         use crate::scheduler::PeerScheduleMutation;
 
         let scheduler = self.get_or_start().await.ok_or_else(unavailable)?;
@@ -544,14 +544,14 @@ impl querymt_agent_runtime::extension::ScheduleControl for Schedules {
 
     async fn apply(
         &self,
-        origin: Option<Arc<dyn querymt_agent_runtime::extension::TurnPrincipal>>,
-        action: querymt_agent_runtime::extension::ScheduleAction,
+        origin: Option<Arc<dyn querymt_agent_kernel::extension::TurnPrincipal>>,
+        action: querymt_agent_kernel::extension::ScheduleAction,
         id: &str,
-    ) -> Result<(), querymt_agent_runtime::error::AgentError> {
+    ) -> Result<(), querymt_agent_kernel::error::AgentError> {
         use crate::scheduler::PeerScheduleMutation;
         use kameo::error::SendError;
-        use querymt_agent_runtime::error::AgentError;
-        use querymt_agent_runtime::extension::ScheduleAction;
+        use querymt_agent_kernel::error::AgentError;
+        use querymt_agent_kernel::extension::ScheduleAction;
 
         if let Some(origin) = origin {
             let scheduler = self.get_or_start().await.ok_or_else(unavailable)?;
@@ -603,10 +603,10 @@ impl querymt_agent_runtime::extension::ScheduleControl for Schedules {
 }
 
 fn mutation_error(
-    error: kameo::error::SendError<(), querymt_agent_runtime::error::AgentError>,
-) -> querymt_agent_runtime::error::AgentError {
+    error: kameo::error::SendError<(), querymt_agent_kernel::error::AgentError>,
+) -> querymt_agent_kernel::error::AgentError {
     match error {
         kameo::error::SendError::HandlerError(error) => error,
-        _ => querymt_agent_runtime::error::AgentError::Internal(error.to_string()),
+        _ => querymt_agent_kernel::error::AgentError::Internal(error.to_string()),
     }
 }

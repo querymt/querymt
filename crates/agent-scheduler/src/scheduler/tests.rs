@@ -3,12 +3,12 @@
 //! Tests lease-based ownership, event subscription, reconciliation, and management handlers.
 
 use parking_lot::Mutex;
-use querymt_agent_runtime::session::domain_schedule::{
+use querymt_agent_kernel::session::domain_schedule::{
     EventTriggerFilter, Schedule, ScheduleConfig, ScheduleState, ScheduleTrigger,
 };
-use querymt_agent_runtime::session::repo_schedule::SqliteScheduleRepository;
-use querymt_agent_runtime::session::repository::ScheduleRepository;
-use querymt_agent_runtime::session::schema;
+use querymt_agent_kernel::session::repo_schedule::SqliteScheduleRepository;
+use querymt_agent_kernel::session::repository::ScheduleRepository;
+use querymt_agent_kernel::session::schema;
 use rusqlite::Connection;
 use std::sync::Arc;
 use time::OffsetDateTime;

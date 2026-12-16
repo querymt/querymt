@@ -7,9 +7,9 @@
 
 use crate::ext_recipes::recipe_service_of;
 use crate::{always, reply_value};
-use querymt_agent_runtime::acp::protocol::Error;
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::acp::protocol::Error;
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionError, ExtensionId, InstallError, Method,
     Notification, WeakAgentRuntime,
 };
@@ -72,7 +72,7 @@ impl LocalModelsPort {
 }
 
 #[async_trait::async_trait]
-impl querymt_agent_runtime::extension::LocalModels for LocalModelsPort {
+impl querymt_agent_kernel::extension::LocalModels for LocalModelsPort {
     fn local_snapshot_entries_blocking(&self) -> Vec<crate::model_registry::ModelEntry> {
         self.inventory.local_snapshot_entries_blocking()
     }
@@ -141,7 +141,7 @@ impl Method for ModelInfo {
     type Reply = serde_json::Value;
 
     fn invalid_params(error: serde_json::Error) -> Error {
-        Error::from(querymt_agent_runtime::error::AgentError::Serialization(
+        Error::from(querymt_agent_kernel::error::AgentError::Serialization(
             error.to_string(),
         ))
     }
@@ -388,8 +388,8 @@ impl Extension for Models {
 
 #[cfg(test)]
 mod tests {
-    use querymt_agent_runtime::acp::client_bridge::{ClientBridgeMessage, ClientBridgeSender};
-    use querymt_agent_runtime::test_utils::TestAgent;
+    use querymt_agent_kernel::acp::client_bridge::{ClientBridgeMessage, ClientBridgeSender};
+    use querymt_agent_kernel::test_utils::TestAgent;
     use tokio::sync::broadcast::error::TryRecvError;
 
     /// A completed model catalog refresh reaches the stdio client (bridge)

@@ -3,7 +3,7 @@
 //! (`incoming`, read-only), and per-provider / per-model token quotas.
 //!
 //! Wire types mirror querymt's `target/generated/types.ts` (typeshare of
-//! `agent-runtime/src/agent/handle/ext_mesh.rs`). Every write carries the
+//! `agent-kernel/src/agent/handle/ext_mesh.rs`). Every write carries the
 //! current `outgoing.revision`; the agent refuses a stale one
 //! (`mesh_access_conflict`) and the peer is read again. A
 //! `querymt/mesh/peerAccessChanged` notification is only a hint: the peer is

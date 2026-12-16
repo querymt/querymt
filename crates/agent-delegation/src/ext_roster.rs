@@ -8,12 +8,12 @@ use crate::roster_changes::{
     RosterChanged, announce_roster_change, apply_roster_add, apply_roster_remove,
     run_subagent_change_hooks,
 };
-use querymt_agent_runtime::acp::protocol::{Error, ExtRequest, ExtResponse};
-use querymt_agent_runtime::agent::AgentRuntime;
-use querymt_agent_runtime::agent::handle::utils::{
+use querymt_agent_kernel::acp::protocol::{Error, ExtRequest, ExtResponse};
+use querymt_agent_kernel::agent::AgentRuntime;
+use querymt_agent_kernel::agent::handle::utils::{
     ext_json_response, format_error_chain, format_prefixed_error_chain,
 };
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, InstallError, Method, Notification, RawParams, RawReply,
 };
 use std::sync::Arc;

@@ -12,8 +12,8 @@ use querymt_agent_core::events::{
     AgentEventKind, SkillProblemInfo, SlashCommandEffect, SlashCommandRecord,
 };
 use querymt_agent_core::protocol::AvailableCommand;
-use querymt_agent_runtime::config::{MemberBuildSpec, SlashCommandsConfig};
-use querymt_agent_runtime::extension::{
+use querymt_agent_kernel::config::{MemberBuildSpec, SlashCommandsConfig};
+use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CommandCatalog, Expansion, Extension, ExtensionError, ExtensionFactory,
     ExtensionId, InstallError, MemberBuilder, MemberInstaller, PromptExpansion, SessionTools,
     SessionToolsCx, SteerRejection, WeakAgentRuntime,
