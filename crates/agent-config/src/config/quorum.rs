@@ -165,7 +165,7 @@ pub struct PlannerConfig {
 
     /// Initial mode of new planner sessions: `build` (default), `plan` or `review`.
     #[serde(default)]
-    pub mode: crate::agent::core::AgentMode,
+    pub mode: querymt_agent_core::agent_mode::AgentMode,
 
     /// System prompt for the planner. Accepts a string or mixed array of
     /// inline strings and `{ file = "path" }` references.

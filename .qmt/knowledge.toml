@@ -13,6 +13,7 @@ version = 1
 [documents]
 include = [
   "crates/agent-runtime/knowledge/*.md",
+  "crates/agent-config/knowledge/*.md",
   "crates/agent-mesh/knowledge/*.md",
   "crates/agent-providers/knowledge/*.md",
   "crates/agent-delegation/knowledge/*.md",
@@ -39,7 +40,7 @@ include = [
   "crates/agent/src/profiles.rs",
   "crates/agent-runtime/src/profile_host.rs",
   "crates/agent-core/src/config/*.rs",
-  "crates/agent-runtime/src/config/*.rs",
+  "crates/agent-config/src/config/*.rs",
   "crates/agent-core/src/delegation/*.rs",
   "crates/agent-delegation/src/*.rs",
   "crates/agent-mesh/src/lib.rs",
@@ -105,7 +106,7 @@ include = [
 # the config test module is large enough to bury the config note in search results.
 exclude = [
   "crates/agent-knowledge/src/evaluation.rs",
-  "crates/agent-runtime/src/config/tests.rs",
+  "crates/agent-config/src/config/tests.rs",
   # querymt-gpui test modules are large and would bury its notes.
   "crates/querymt-gpui/src/store/open_tests.rs",
   "crates/querymt-gpui/src/session/golden.rs",

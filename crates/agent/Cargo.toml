@@ -48,6 +48,7 @@ querymt = { path = "../querymt", default-features = false, features = ["runtime"
 querymt-remote = { path = "../querymt-remote" }
 querymt-provider-common = { path = "../provider-common" }
 querymt-utils = { path = "../querymt-utils", features = ["providers", "serde", "secret-store"] }
+querymt-agent-config = { path = "../agent-config" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 querymt-agent-index = { path = "../agent-index" }

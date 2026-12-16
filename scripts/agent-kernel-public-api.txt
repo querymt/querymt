@@ -151,10 +151,9 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_policy
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_registry
 agent/agent_config_builder.rs: struct AgentConfigBuilder
 agent/builtin_tools/mod.rs: fn all_builtin_tools
-agent/builtin_tools/mod.rs: fn builtin_tool_names
+agent/builtin_tools/mod.rs: use crate::config::builtin_tool_names
 agent/core.rs: enum ListChange
 agent/core.rs: enum PublishOutcome
-agent/core.rs: enum SnapshotPolicy
 agent/core.rs: field struct ClientState::authenticated
 agent/core.rs: field struct ClientState::client_capabilities
 agent/core.rs: field struct ClientState::client_info
@@ -238,6 +237,7 @@ agent/core.rs: struct TurnSnapshot
 agent/core.rs: use crate::config::ToolPolicy
 agent/core.rs: use crate::control::notifications::SkippedMcpServer
 agent/core.rs: use querymt_agent_core::agent_mode::AgentMode
+agent/core.rs: use querymt_agent_core::config::execution::SnapshotPolicy
 agent/derive_member.rs: field struct MemberBase::event_fanout
 agent/derive_member.rs: field struct MemberBase::plugin_registry
 agent/derive_member.rs: field struct MemberBase::snapshot_policy
@@ -515,8 +515,8 @@ agent/mcp.rs: fn impl McpConnectContext::with_secret_backend
 agent/mcp.rs: fn impl SharedOAuthServers::load
 agent/mcp.rs: fn impl SharedOAuthServers::set
 agent/mcp.rs: fn mcp_server_requires_network
-agent/mcp.rs: fn validate_mcp_server
 agent/mcp.rs: struct SharedOAuthServers
+agent/mcp.rs: use querymt_agent_core::config::mcp::validate_mcp_server
 agent/mcp_server_change.rs: field ServerChangePlan::connect
 agent/mcp_server_change.rs: field ServerChangePlan::remove
 agent/mcp_server_set.rs: fn client_names
@@ -1826,7 +1826,6 @@ lib.rs: mod acp
 lib.rs: mod agent
 lib.rs: mod api
 lib.rs: mod chat_session
-lib.rs: mod config
 lib.rs: mod control
 lib.rs: mod elicitation
 lib.rs: mod error
@@ -1839,7 +1838,6 @@ lib.rs: mod plugin_update
 lib.rs: mod profile_host
 lib.rs: mod send_agent
 lib.rs: mod session
-lib.rs: mod template
 lib.rs: mod test_utils
 lib.rs: mod tools
 lib.rs: mod worktree
@@ -1851,6 +1849,7 @@ lib.rs: use mod tools::querymt_agent_services::tools::*
 lib.rs: use mod worktree::querymt_agent_services::worktree::*
 lib.rs: use mod worktree::querymt_agent_services::worktree::test_support
 lib.rs: use mod worktree::querymt_agent_sqlite::repo_workspace
+lib.rs: use querymt_agent_config::{config, template}
 lib.rs: use querymt_utils::secret_store::SecretStore
 mcp_auth.rs: const DEFAULT_MCP_OAUTH_REDIRECT_PORT
 mcp_auth.rs: const MCP_PROVIDER_PREFIX

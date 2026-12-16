@@ -92,42 +92,6 @@ impl Permissions {
             ApprovalNeed::None
         }
     }
-
-    /// `server.tool` entries that name a server present in `snapshot` but none
-    /// of its discovered tools (typos such as `placeOrder` for `place_order`).
-    /// Sorted and deduplicated.
-    pub fn unmatched(&self, snapshot: &crate::agent::core::McpToolSnapshot) -> Vec<ToolSpec> {
-        use querymt::tool_decorator::CallFunctionTool;
-        // Every tool of every server, including names an earlier server
-        // hides: `server.tool` addresses that server's tool either way.
-        let mut discovered: HashMap<&str, HashSet<String>> = HashMap::new();
-        let adapters = snapshot
-            .servers
-            .iter()
-            .flat_map(|server| server.tools.iter())
-            .chain(snapshot.tools.values());
-        for adapter in adapters {
-            discovered
-                .entry(adapter.server_name())
-                .or_default()
-                .insert(adapter.descriptor().function.name);
-        }
-        let mut out: Vec<ToolSpec> = self
-            .ask
-            .specs()
-            .into_iter()
-            .chain(self.always_ask.specs())
-            .filter(|spec| match spec {
-                ToolSpec::McpSpecific(server, name) => discovered
-                    .get(server.as_str())
-                    .is_some_and(|names| !names.contains(name.as_str())),
-                _ => false,
-            })
-            .collect();
-        out.sort_by_key(ToString::to_string);
-        out.dedup();
-        out
-    }
 }
 
 #[cfg(test)]
@@ -191,23 +155,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("remember"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn unmatched_reports_specific_entries_without_a_discovered_tool() {
-        use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
-        let harness = McpHarness::start(HarnessOptions::default()).await;
-        let p = Permissions::new()
-            .always_ask(["harness.placeOrder".parse().unwrap()])
-            .ask([
-                "harness.echo".parse().unwrap(),
-                "harness.*".parse().unwrap(),
-                "shell".parse().unwrap(),
-                "unconnected.tool".parse().unwrap(),
-            ]);
-
-        let unmatched = p.unmatched(&harness.tool_state.load());
-
-        assert_eq!(unmatched, vec!["harness.placeOrder".parse().unwrap()]);
     }
 }

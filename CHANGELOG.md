@@ -19,6 +19,21 @@
 
 ### Changed
 
+- **BREAKING (log targets): the configuration logs under
+  `querymt_agent_config`.** The quorum deprecation notice, the dotagents tool
+  warning and the template warning moved from `querymt_agent_runtime::config`
+  and `querymt_agent_runtime::template` to `querymt_agent_config::config` and
+  `querymt_agent_config::template`. A bare `querymt_agent=debug` filter still
+  matches them; a filter written against `querymt_agent_runtime::config` no
+  longer does.
+- **BREAKING (Rust API, `querymt-agent-runtime`): the configuration is the
+  package `querymt-agent-config` (task 9.4).** `config/` and `template.rs` moved
+  to `querymt_agent_config::{config, template}`; `querymt_agent_runtime::{config,
+  template}` and `querymt_agent::{config, template}` re-export them (provisional
+  paths). `SnapshotPolicy` and `validate_mcp_server` are defined in
+  `querymt_agent_core::config` and `builtin_tool_names` in
+  `querymt_agent_config::config`; the old paths re-export them.
+  `Permissions::unmatched` is removed (it had no caller outside the runtime).
 - **BREAKING (Rust API, `querymt-agent-runtime`): the ACP package is
   `querymt-agent-acp` (task 9.3).** `querymt_agent_runtime::acp::{shared,
   delivery, stdio, shutdown, transport, plans, extension}`, `AcpServer`,

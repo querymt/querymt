@@ -13,7 +13,7 @@ pub mod acp;
 pub mod agent;
 pub mod api;
 pub mod chat_session;
-pub mod config;
+pub use querymt_agent_config::{config, template};
 pub mod control;
 pub mod elicitation;
 pub mod error;
@@ -26,7 +26,6 @@ pub mod plugin_update;
 pub mod profile_host;
 pub mod send_agent;
 pub mod session;
-pub mod template;
 
 /// Tools: the services-layer tools plus the agent-aware built-ins.
 #[allow(unused_imports)]

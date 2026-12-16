@@ -58,57 +58,7 @@ pub fn mcp_server_requires_network(server: &McpServer) -> bool {
     matches!(server, McpServer::Http(_))
 }
 
-/// Validate MCP server settings that must hold wherever the server came from.
-///
-/// Called for file configs (via the config loader) and for ACP-supplied
-/// servers at connect time, since the latter bypass the loader. Rejects, with
-/// an error naming the server:
-/// - a `socket_path` that is empty, exactly `"@"`, or not valid UTF-8
-///   (`UnixSocketHttpClient::new` panics on the first two);
-/// - `socket_path` combined with `auth`;
-/// - `auth` combined with an `Authorization` header (case-insensitive).
-///
-/// # Errors
-/// Returns the first violated rule.
-pub fn validate_mcp_server(server: &McpServerConfig) -> AnyResult<()> {
-    let McpServerConfig::Http {
-        name,
-        headers,
-        auth,
-        socket_path,
-        ..
-    } = server
-    else {
-        return Ok(());
-    };
-    if let Some(path) = socket_path {
-        match path.to_str() {
-            None => bail!("MCP server `{name}`: `socket_path` must be valid UTF-8"),
-            Some("" | "@") => bail!("MCP server `{name}`: `socket_path` must not be empty or `@`"),
-            Some(_) => {}
-        }
-        if auth.is_some() {
-            bail!("MCP server `{name}`: `socket_path` cannot be combined with `auth`");
-        }
-    }
-    if auth.is_some()
-        && headers
-            .keys()
-            .any(|k| k.eq_ignore_ascii_case("authorization"))
-    {
-        bail!("MCP server `{name}`: `auth` cannot be combined with an `Authorization` header");
-    }
-    if let Some(McpAuth::OAuth {
-        scopes,
-        strict_scopes: true,
-        ..
-    }) = auth
-        && scopes.is_empty()
-    {
-        bail!("MCP server `{name}`: `strict_scopes` needs the allowed `scopes` listed");
-    }
-    Ok(())
-}
+pub use querymt_agent_core::config::mcp::validate_mcp_server;
 
 /// An OAuth HTTP server declared in the agent configuration.
 #[derive(Debug, Clone)]
@@ -599,6 +549,47 @@ pub fn agent_implementation() -> rmcp::model::Implementation {
     rmcp::model::Implementation::new("querymt-agent", querymt_utils::BUILD_VERSION)
 }
 
+/// `server.tool` entries that name a server present in `snapshot` but none
+/// of its discovered tools (typos such as `placeOrder` for `place_order`).
+/// Sorted and deduplicated.
+pub(crate) fn unmatched_permissions(
+    permissions: &crate::config::Permissions,
+    snapshot: &crate::agent::core::McpToolSnapshot,
+) -> Vec<crate::config::ToolSpec> {
+    use crate::config::ToolSpec;
+    use querymt::tool_decorator::CallFunctionTool;
+    use std::collections::{HashMap, HashSet};
+    // Every tool of every server, including names an earlier server
+    // hides: `server.tool` addresses that server's tool either way.
+    let mut discovered: HashMap<&str, HashSet<String>> = HashMap::new();
+    let adapters = snapshot
+        .servers
+        .iter()
+        .flat_map(|server| server.tools.iter())
+        .chain(snapshot.tools.values());
+    for adapter in adapters {
+        discovered
+            .entry(adapter.server_name())
+            .or_default()
+            .insert(adapter.descriptor().function.name);
+    }
+    let mut out: Vec<ToolSpec> = permissions
+        .ask
+        .specs()
+        .into_iter()
+        .chain(permissions.always_ask.specs())
+        .filter(|spec| match spec {
+            ToolSpec::McpSpecific(server, name) => discovered
+                .get(server.as_str())
+                .is_some_and(|names| !names.contains(name.as_str())),
+            _ => false,
+        })
+        .collect();
+    out.sort_by_key(ToString::to_string);
+    out.dedup();
+    out
+}
+
 /// Warn about approval entries (`ask` / `always_ask`) that name a tool the
 /// connected server does not expose. `only_server` limits the report to one
 /// server, for a refresh of that server's tool list.
@@ -607,7 +598,7 @@ pub(crate) fn warn_unmatched_permissions(
     snapshot: &crate::agent::core::McpToolSnapshot,
     only_server: Option<&str>,
 ) {
-    for spec in permissions.unmatched(snapshot) {
+    for spec in unmatched_permissions(permissions, snapshot) {
         let server = spec.server().unwrap_or_default();
         if only_server.is_some_and(|only| only != server) {
             continue;
@@ -623,7 +614,7 @@ pub(crate) fn warn_unmatched_permissions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::McpAuth;
+    use crate::config::{McpAuth, Permissions};
 
     fn oauth() -> McpAuth {
         McpAuth::OAuth {
@@ -967,5 +958,23 @@ mod tests {
                 .with_headers([("Authorization".to_string(), "Bearer x".to_string())].into()),
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn unmatched_reports_specific_entries_without_a_discovered_tool() {
+        use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+        let harness = McpHarness::start(HarnessOptions::default()).await;
+        let p = Permissions::new()
+            .always_ask(["harness.placeOrder".parse().unwrap()])
+            .ask([
+                "harness.echo".parse().unwrap(),
+                "harness.*".parse().unwrap(),
+                "shell".parse().unwrap(),
+                "unconnected.tool".parse().unwrap(),
+            ]);
+
+        let unmatched = unmatched_permissions(&p, &harness.tool_state.load());
+
+        assert_eq!(unmatched, vec!["harness.placeOrder".parse().unwrap()]);
     }
 }

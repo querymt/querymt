@@ -122,10 +122,12 @@ async fn write_config_all_sections() {
     }
 }
 
+/// What loading and starting a configuration with a `[mesh]` section gives in
+/// a build without the `remote` feature, as the text of
+/// `baseline/mesh-section-nomesh.txt`. Shared by the ignored writer and by
+/// `mesh_section_in_a_build_without_the_mesh_feature`.
 #[cfg(not(feature = "remote"))]
-#[tokio::test]
-#[ignore = "writes baseline/mesh-section-nomesh.txt; see the module doc"]
-async fn write_mesh_section_nomesh() {
+async fn render_mesh_section_nomesh() -> String {
     use std::fmt::Write;
     let mut out = String::new();
     writeln!(out, "# Loading and starting a configuration with a [mesh] section, build without the `remote` feature").unwrap();
@@ -204,6 +206,25 @@ async fn write_mesh_section_nomesh() {
         }
         Err(error) => writeln!(out, "start: error: {error:#}").unwrap(),
     }
+    out
+}
+
+/// Task 9.4: the load and start results of a `[mesh]` section in a build
+/// without the mesh feature equal `tests/fixtures/mesh-section-nomesh.txt` (a
+/// copy of the baseline of task 1.4). No alias and no CI job runs it, because
+/// both enable `remote` (tasks.md 10.4 lists the command).
+#[cfg(not(feature = "remote"))]
+#[tokio::test]
+async fn mesh_section_in_a_build_without_the_mesh_feature() {
+    let expected = include_str!("../fixtures/mesh-section-nomesh.txt");
+    assert_eq!(render_mesh_section_nomesh().await, expected);
+}
+
+#[cfg(not(feature = "remote"))]
+#[tokio::test]
+#[ignore = "writes baseline/mesh-section-nomesh.txt; see the module doc"]
+async fn write_mesh_section_nomesh() {
+    let out = render_mesh_section_nomesh().await;
     if let Some(path) = target("mesh-section-nomesh.txt") {
         std::fs::write(path, out).unwrap();
     } else {

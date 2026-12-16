@@ -21,6 +21,7 @@ pub mod server;
 pub use api as simple;
 
 // Runtime layer.
+pub use querymt_agent_config::{config, template};
 /// Delegation (`querymt-agent-delegation`), at the path it had before the split.
 pub use querymt_agent_delegation as delegation;
 /// The `.agents` Protocol (`querymt-agent-dotagents`), at the path it had before
@@ -32,7 +33,7 @@ pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
 pub use querymt_agent_runtime::plugin_update;
 pub use querymt_agent_runtime::{
-    chat_session, config, elicitation, error, mcp_auth, profile_host, send_agent, template,
+    chat_session, elicitation, error, mcp_auth, profile_host, send_agent,
 };
 /// The middleware: the trait, driver and state of the kernel
 /// (`querymt_agent_runtime::middleware`) and the built-in middleware of

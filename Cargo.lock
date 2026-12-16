@@ -14916,6 +14916,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "querymt",
  "querymt-agent-acp",
+ "querymt-agent-config",
  "querymt-agent-core",
  "querymt-agent-delegation",
  "querymt-agent-dotagents",
@@ -14993,6 +14994,39 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "typeshare",
+]
+
+[[package]]
+name = "querymt-agent-config"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "futures-util",
+ "gix",
+ "iana-time-zone",
+ "libc",
+ "log",
+ "minijinja 3.1.0",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-knowledge",
+ "querymt-agent-services",
+ "querymt-remote",
+ "querymt-workspace-hack",
+ "regex",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -15394,6 +15428,7 @@ dependencies = [
  "opentelemetry_sdk",
  "parking_lot 0.13.0",
  "querymt",
+ "querymt-agent-config",
  "querymt-agent-core",
  "querymt-agent-index",
  "querymt-agent-knowledge",

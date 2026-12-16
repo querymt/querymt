@@ -41,6 +41,7 @@ jobs:
       knowledge: ${{ steps.affected.outputs.knowledge }}
       sqlite: ${{ steps.affected.outputs.sqlite }}
       services: ${{ steps.affected.outputs.services }}
+      config: ${{ steps.affected.outputs.config }}
       runtime: ${{ steps.affected.outputs.runtime }}
       mesh: ${{ steps.affected.outputs.mesh }}
       scheduler: ${{ steps.affected.outputs.scheduler }}
@@ -92,6 +93,8 @@ jobs:
             services:
               - 'crates/agent-services/**'
               - 'crates/querymt-utils/**'
+            config:
+              - 'crates/agent-config/**'
             runtime:
               - 'crates/agent-runtime/**'
               - 'crates/querymt-remote/**'
@@ -142,6 +145,7 @@ jobs:
           F_KNOWLEDGE: ${{ steps.filter.outputs.knowledge }}
           F_SQLITE: ${{ steps.filter.outputs.sqlite }}
           F_SERVICES: ${{ steps.filter.outputs.services }}
+          F_CONFIG: ${{ steps.filter.outputs.config }}
           F_RUNTIME: ${{ steps.filter.outputs.runtime }}
           F_MESH: ${{ steps.filter.outputs.mesh }}
           F_SCHEDULER: ${{ steps.filter.outputs.scheduler }}
@@ -202,7 +206,7 @@ jobs:
   # Each package must build on its own with only the features it declares. The
   # workspace-hack crate unifies third-party features across the stack and would
   # hide a missing feature, so it is disabled here (only in this job's checkout).
-  # Packages are grouped into two jobs (`lower`: protocol..services, `upper`:
+  # Packages are grouped into two jobs (`lower`: protocol..config, `upper`:
   # runtime, scheduler and agent; see scripts/ci-agent-affected.sh) so the setup and the
   # `cargo hakari disable` are paid twice, not once per package.
   standalone:
@@ -419,6 +423,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/codecov-querymt-agent-services.json
           flags: agent-services
+          fail_ci_if_error: false
+
+      - name: Upload coverage (config)
+        if: ${{ needs.detect.outputs.config == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-config.json
+          flags: agent-config
           fail_ci_if_error: false
 
       - name: Upload coverage (runtime)

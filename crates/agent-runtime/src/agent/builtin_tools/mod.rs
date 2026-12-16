@@ -19,20 +19,7 @@ pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
     crate::tools::builtins::base_builtin_tools()
 }
 
-/// Every built-in tool name, with `delegate` in its historical place before
-/// `delete_file`. Used by selector validation and capability inference.
-pub fn builtin_tool_names() -> Vec<String> {
-    let mut names: Vec<String> = all_builtin_tools()
-        .iter()
-        .map(|tool| tool.name().to_string())
-        .collect();
-    let at = names
-        .iter()
-        .position(|name| name == "delete_file")
-        .unwrap_or(names.len());
-    names.insert(at, crate::config::DELEGATE_TOOL_NAME.to_string());
-    names
-}
+pub use crate::config::builtin_tool_names;
 
 /// The tool names baseline recorded before the crate split (task 0.1).
 #[cfg(test)]

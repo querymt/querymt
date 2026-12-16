@@ -7,21 +7,21 @@ use super::{
     DelegateConfig, ExecutionPolicy, HooksConfig, McpServerConfig, MiddlewareEntry, Permissions,
     RepositoryKnowledgeDeliveryOverride, SkillsConfig, ToolSpec,
 };
-use crate::agent::builtin_tools::all_builtin_tools;
 use crate::template::TemplateVars;
-use crate::tools::CapabilityRequirement;
-use crate::worktree::DelegationIsolation;
 use querymt::LLMParams;
 use querymt_agent_core::agent_mode::AgentMode;
 use querymt_agent_core::delegation::roster::{AgentId, AgentInfo};
+use querymt_agent_services::tools::CapabilityRequirement;
+use querymt_agent_services::tools::builtins::base_builtin_tools;
+use querymt_agent_services::worktree::DelegationIsolation;
 use std::collections::HashSet;
 
 /// Builtin tool names that require filesystem access, computed from the
 /// builtin tool definitions so it stays in sync with them.
 static FILESYSTEM_TOOLS: std::sync::LazyLock<HashSet<String>> = std::sync::LazyLock::new(|| {
-    // `delegate` is not in `all_builtin_tools()` (it needs a roster), and it
+    // `delegate` is not in `base_builtin_tools()` (it needs a roster), and it
     // needs no filesystem capability, so this list is complete.
-    all_builtin_tools()
+    base_builtin_tools()
         .into_iter()
         .filter(|tool| {
             tool.required_capabilities()
@@ -35,16 +35,29 @@ fn tool_requires_filesystem(tool_name: &str) -> bool {
     FILESYSTEM_TOOLS.contains(tool_name)
 }
 
+/// Every built-in tool name, with `delegate` in its historical place before
+/// `delete_file`. Used by selector validation and capability inference.
+pub fn builtin_tool_names() -> Vec<String> {
+    let mut names: Vec<String> = base_builtin_tools()
+        .iter()
+        .map(|tool| tool.name().to_string())
+        .collect();
+    let at = names
+        .iter()
+        .position(|name| name == "delete_file")
+        .unwrap_or(names.len());
+    names.insert(at, super::DELEGATE_TOOL_NAME.to_string());
+    names
+}
+
 /// Names of the tools a local member may select: the built-in tools, `skill`
 /// and the repository knowledge tools. Whether repository knowledge is enabled
 /// is checked separately (`check_member_against`, the config loader).
 pub fn available_local_tool_names() -> HashSet<String> {
-    let mut names: HashSet<String> = crate::agent::builtin_tools::builtin_tool_names()
-        .into_iter()
-        .collect();
+    let mut names: HashSet<String> = builtin_tool_names().into_iter().collect();
     names.insert(super::SKILL_TOOL_NAME.to_string());
     names.extend(
-        crate::tools::builtins::REPOSITORY_TOOL_NAMES
+        querymt_agent_services::tools::builtins::REPOSITORY_TOOL_NAMES
             .iter()
             .map(|name| name.to_string()),
     );

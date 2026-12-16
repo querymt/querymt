@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/agent",
+    "crates/agent-config",
     "crates/agent-core",
     "crates/agent-delegation",
     "crates/agent-dotagents",
@@ -51,6 +52,7 @@ members = [
 # explicitly.
 default-members = [
     "crates/agent",
+    "crates/agent-config",
     "crates/agent-core",
     "crates/agent-delegation",
     "crates/agent-dotagents",

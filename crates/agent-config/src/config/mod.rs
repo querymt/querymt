@@ -27,14 +27,6 @@ mod skill_permissions;
 mod tools;
 mod vars;
 
-pub use crate::knowledge::repository::settings::{
-    REPOSITORY_KNOWLEDGE_MAX_DELIVERY_BYTES, REPOSITORY_KNOWLEDGE_MAX_DELIVERY_CARDS,
-    REPOSITORY_KNOWLEDGE_MAX_DELIVERY_TOKENS, REPOSITORY_KNOWLEDGE_MAX_RESPONSE_BYTES,
-    REPOSITORY_KNOWLEDGE_MAX_RESULT_LIMIT, REPOSITORY_KNOWLEDGE_MIN_RESPONSE_BYTES,
-    RepositoryKnowledgeDeliveryOverride, RepositoryKnowledgeDeliverySettings,
-    RepositoryKnowledgeSettings,
-};
-pub use crate::worktree::storage_root::resolved_storage_root;
 pub use delegates::*;
 pub use dotagents_plan::{DotagentsLlmOverlay, DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 pub use dotagents_settings::{DotagentsSettings, DotagentsStrictness, DotagentsTaskTrustPolicy};
@@ -42,7 +34,8 @@ pub use extensions::*;
 pub use hooks::*;
 pub use loader::{ConfigSource, interpolate_env_vars, load_config};
 pub use member::{
-    MemberBuildSpec, RuntimeScope, available_local_tool_names, infer_required_capabilities,
+    MemberBuildSpec, RuntimeScope, available_local_tool_names, builtin_tool_names,
+    infer_required_capabilities,
 };
 pub use mesh::*;
 pub use permissions::*;
@@ -51,6 +44,14 @@ pub(crate) use prompt::{deserialize_system_parts, resolve_system_parts};
 pub use querymt_agent_core::config::execution::*;
 pub use querymt_agent_core::config::mcp::*;
 pub use querymt_agent_core::config::workspace::WorkspaceSettings;
+pub use querymt_agent_knowledge::settings::{
+    REPOSITORY_KNOWLEDGE_MAX_DELIVERY_BYTES, REPOSITORY_KNOWLEDGE_MAX_DELIVERY_CARDS,
+    REPOSITORY_KNOWLEDGE_MAX_DELIVERY_TOKENS, REPOSITORY_KNOWLEDGE_MAX_RESPONSE_BYTES,
+    REPOSITORY_KNOWLEDGE_MAX_RESULT_LIMIT, REPOSITORY_KNOWLEDGE_MIN_RESPONSE_BYTES,
+    RepositoryKnowledgeDeliveryOverride, RepositoryKnowledgeDeliverySettings,
+    RepositoryKnowledgeSettings,
+};
+pub use querymt_agent_services::worktree::storage_root::resolved_storage_root;
 pub use quorum::*;
 pub use schema::{schema_for_system_parts, schema_for_value, schema_for_vars};
 pub use single::*;

@@ -742,7 +742,7 @@ impl SessionTemplateContext {
 /// # Example
 ///
 /// ```no_run
-/// use querymt_agent_runtime::template::SessionTemplateContext;
+/// use querymt_agent_config::template::SessionTemplateContext;
 ///
 /// let ctx = SessionTemplateContext::builder()
 ///     .cwd("/home/user/project")
@@ -2258,7 +2258,7 @@ mod tests {
 #[cfg(test)]
 mod vars_tests {
     use super::*;
-    use crate::test_utils::warn_capture::WarnEvents;
+    use querymt_agent_services::test_helpers::warn_capture::WarnEvents;
     use tempfile::TempDir;
 
     fn lit(text: &str) -> VarSource {

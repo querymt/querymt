@@ -125,9 +125,6 @@ KERNEL_EXCLUDE = [
 DESTINATIONS = [
     # `KnowledgeMember` with `knowledge/` (deviations.md DEV-94 ruling)
     ("agent/member_installers.rs", "querymt-agent", "9.6"),
-    # querymt-agent-config (task 9.4)
-    ("config/", "querymt-agent-config", "9.4"),
-    ("template.rs", "querymt-agent-config", "9.4"),
     # querymt-agent-testkit (task 9.5, deferred by deviations.md DEV-60); the
     # two capability fixtures are `test-support` code (DEV-125 point 4)
     ("test_utils/", "querymt-agent-testkit", "9.5"),

@@ -72,6 +72,7 @@ CRATE_PACKAGE = {
 RUNTIME_CRATE = "crates/agent-runtime"
 DEFAULT_INDEXES = {
     "runtime": RUNTIME_CRATE,
+    "config": "crates/agent-config",
     "mesh": "crates/agent-mesh",
     "scheduler": "crates/agent-scheduler",
     "hooks": "crates/agent-hooks",
@@ -90,7 +91,6 @@ DEFAULT_INDEXES = {
 # (paths relative to it; "x/" is a directory, a glob has `*`). The first match
 # wins; what matches nothing is the kernel (see --show-map).
 PACKAGE_RULES = [
-    ("config", ["config/", "template.rs"]),
     ("testkit", ["test_utils/"]),
     (
         "root",

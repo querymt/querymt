@@ -87,7 +87,7 @@ pub struct DelegateConfig {
 
     /// Initial mode of new delegate sessions: `build` (default), `plan` or `review`.
     #[serde(default)]
-    pub mode: crate::agent::core::AgentMode,
+    pub mode: querymt_agent_core::agent_mode::AgentMode,
 
     /// System prompt for this delegate. Accepts a string or mixed array of
     /// inline strings and `{ file = "path" }` references.
@@ -142,7 +142,7 @@ pub struct DelegateConfig {
     /// then this value, then the parent's execution mode. `isolated` requires
     /// `[quorum.workspace] enabled = true`.
     #[serde(default)]
-    pub isolation: crate::worktree::DelegationIsolation,
+    pub isolation: querymt_agent_services::worktree::DelegationIsolation,
 
     /// Repository knowledge settings of this delegate. Only automatic delivery
     /// can be overridden; `enabled`, `root` and the limits stay profile-wide.

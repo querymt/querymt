@@ -1,5 +1,5 @@
 use super::*;
-use crate::acp::protocol::{McpServer, McpServerHttp};
+use querymt_agent_core::protocol::{McpServer, McpServerHttp};
 
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -596,7 +596,7 @@ async fn test_load_config_path_with_profile_metadata_resolves_file_references() 
     let config_path = temp_config_path("profile-single");
     let config = format!(
         "[profile]\nid = \"file-profile\"\n\n[agent]\nprovider = \"test\"\nmodel = \"test-model\"\ntools = []\nsystem = [{{ file = {} }}]\n",
-        crate::test_utils::toml_path_value(&prompt_path)
+        querymt_agent_services::test_helpers::toml_path_value(&prompt_path)
     );
     std::fs::write(&config_path, config).expect("failed to write temp config");
 
@@ -623,7 +623,7 @@ async fn test_load_config_path_resolves_file_references() {
     let config_path = temp_config_path("single");
     let config = format!(
         "[agent]\nprovider = \"test\"\nmodel = \"test-model\"\ntools = []\nsystem = [{{ file = {} }}]\n",
-        crate::test_utils::toml_path_value(&prompt_path)
+        querymt_agent_services::test_helpers::toml_path_value(&prompt_path)
     );
     std::fs::write(&config_path, config).expect("failed to write temp config");
 
@@ -1173,7 +1173,7 @@ fn dotagents_settings_are_present_in_generated_schemas() {
 /// know exactly which values are valid.
 #[test]
 fn test_schema_tools_description_covers_all_builtins() {
-    use crate::agent::builtin_tools::builtin_tool_names;
+    use crate::config::builtin_tool_names;
 
     let schema = schemars::schema_for!(SingleAgentConfig);
     let schema_json = serde_json::to_value(&schema).unwrap();
@@ -1476,7 +1476,7 @@ model = "m"
     assert!(!single.agent.workspace.enabled);
     assert_eq!(
         single.agent.workspace.baseline,
-        crate::worktree::BaselineMode::Commit
+        querymt_agent_services::worktree::BaselineMode::Commit
     );
 }
 
@@ -1490,7 +1490,7 @@ fn workspace_settings_round_trip_and_reject_unknown_keys() {
     assert_eq!(parsed.storage_root.as_deref(), Some(Path::new("/data/wt")));
     assert_eq!(
         parsed.baseline,
-        crate::worktree::BaselineMode::CurrentWorkingTree
+        querymt_agent_services::worktree::BaselineMode::CurrentWorkingTree
     );
     let back: WorkspaceSettings = toml::from_str(&toml::to_string(&parsed).unwrap()).unwrap();
     assert_eq!(back, parsed);
@@ -1572,7 +1572,7 @@ async fn delegate_isolation_defaults_to_inherit_and_isolated_requires_the_servic
     };
     assert_eq!(
         ok.delegates[0].isolation,
-        crate::worktree::DelegationIsolation::Inherit
+        querymt_agent_services::worktree::DelegationIsolation::Inherit
     );
 
     let err = load_config(ConfigSource::Toml(quorum_toml(
@@ -1620,7 +1620,7 @@ async fn oauth_mcp_example_loads_with_an_oauth_server() {
             ..
         } if scopes == &["read".to_string()]
     ));
-    crate::agent::mcp::validate_mcp_server(linear).unwrap();
+    crate::config::validate_mcp_server(linear).unwrap();
 }
 
 /// 21.12: the shipped example/embedded profiles only gain commented-out
@@ -1670,7 +1670,8 @@ async fn example_profiles_keep_workspace_disabled_and_delegates_inheriting() {
             config
                 .delegates
                 .iter()
-                .all(|d| d.isolation == crate::worktree::DelegationIsolation::Inherit)
+                .all(|d| d.isolation
+                    == querymt_agent_services::worktree::DelegationIsolation::Inherit)
         );
     }
 }
@@ -1960,7 +1961,10 @@ async fn trading_examples_load_with_split_scopes_and_a_disarmed_desk() {
     assert_eq!(desk.agent.hooks.pre_tool_use[0].matcher, None);
     assert_eq!(desk.agent.hooks.post_tool_use.len(), 1);
     assert!(desk.agent.hooks.base_dir.is_some());
-    assert_eq!(desk.agent.mode, crate::agent::core::AgentMode::Plan);
+    assert_eq!(
+        desk.agent.mode,
+        querymt_agent_core::agent_mode::AgentMode::Plan
+    );
 }
 
 /// First fenced `toml` block that follows `marker` in a docs page.
@@ -1984,7 +1988,10 @@ async fn documented_mode_snippets_load() {
     let toml = doc_toml_after(modes, "Set the initial mode with the typed `mode` key");
     match load_config(ConfigSource::Toml(toml)).await.expect("loads") {
         Config::Single(single) => {
-            assert_eq!(single.agent.mode, crate::agent::core::AgentMode::Plan)
+            assert_eq!(
+                single.agent.mode,
+                querymt_agent_core::agent_mode::AgentMode::Plan
+            )
         }
         _ => panic!("expected a single agent"),
     }
@@ -1998,7 +2005,10 @@ async fn documented_mode_snippets_load() {
         .expect("review profile loads")
     {
         Config::Single(single) => {
-            assert_eq!(single.agent.mode, crate::agent::core::AgentMode::Review)
+            assert_eq!(
+                single.agent.mode,
+                querymt_agent_core::agent_mode::AgentMode::Review
+            )
         }
         _ => panic!("expected a single agent"),
     }

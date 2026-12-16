@@ -375,7 +375,7 @@ pub(crate) fn validate_peer_delegates(
 pub(crate) fn validate_agent_delegation(config: &SingleAgentConfig) -> Result<()> {
     if let Some(policy) = config.agent.snapshot_policy.as_deref() {
         policy
-            .parse::<crate::agent::core::SnapshotPolicy>()
+            .parse::<querymt_agent_core::config::execution::SnapshotPolicy>()
             .map_err(|error| anyhow!("`[agent] snapshot_policy`: {error}"))?;
     }
     let mut seen = HashSet::new();
@@ -398,10 +398,9 @@ pub(crate) fn validate_agent_delegation(config: &SingleAgentConfig) -> Result<()
         "agent.repository_knowledge",
     )?;
     if !config.agent.workspace.enabled
-        && let Some(delegate) = config
-            .delegates
-            .iter()
-            .find(|d| d.isolation == crate::worktree::DelegationIsolation::Isolated)
+        && let Some(delegate) = config.delegates.iter().find(|d| {
+            d.isolation == querymt_agent_services::worktree::DelegationIsolation::Isolated
+        })
     {
         return Err(anyhow!(
             "delegate '{}' has `isolation = \"isolated\"` but `[agent.workspace] enabled` is false; \
@@ -418,7 +417,7 @@ pub(crate) fn selected_repository_tool(delegate: &DelegateConfig) -> Option<&str
         .tools
         .iter()
         .filter_map(ToolSpec::as_builtin)
-        .find(|name| crate::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name))
+        .find(|name| querymt_agent_services::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name))
 }
 
 /// A delegate that selects a repository knowledge tool needs the feature to be
@@ -458,7 +457,7 @@ pub(crate) fn validate_delegate_isolation(config: &QuorumConfig) -> Result<()> {
     match config
         .delegates
         .iter()
-        .find(|d| d.isolation == crate::worktree::DelegationIsolation::Isolated)
+        .find(|d| d.isolation == querymt_agent_services::worktree::DelegationIsolation::Isolated)
     {
         Some(delegate) => Err(anyhow!(
             "delegate '{}' has `isolation = \"isolated\"` but `[quorum.workspace] enabled` is false; \
@@ -523,7 +522,7 @@ pub(crate) fn validate_mcp_servers(servers: &[McpServerConfig]) -> Result<()> {
         if !seen.insert(name) {
             return Err(anyhow!("Duplicate MCP server name: {}", name));
         }
-        crate::agent::mcp::validate_mcp_server(server)?;
+        crate::config::validate_mcp_server(server)?;
     }
     Ok(())
 }

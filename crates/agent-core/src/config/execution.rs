@@ -792,6 +792,40 @@ impl From<&ExecutionPolicy> for RuntimeExecutionPolicy {
     }
 }
 
+/// Policy for filesystem snapshotting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotPolicy {
+    None,
+    Metadata,
+    Diff,
+}
+
+impl std::fmt::Display for SnapshotPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let value = match self {
+            SnapshotPolicy::None => "none",
+            SnapshotPolicy::Metadata => "metadata",
+            SnapshotPolicy::Diff => "diff",
+        };
+        write!(f, "{}", value)
+    }
+}
+
+impl std::str::FromStr for SnapshotPolicy {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "none" => Ok(Self::None),
+            "metadata" => Ok(Self::Metadata),
+            "diff" => Ok(Self::Diff),
+            other => Err(format!(
+                "Invalid snapshot_policy '{other}'. Valid options: 'none', 'metadata', 'diff'"
+            )),
+        }
+    }
+}
+
 // ============================================================================
 
 #[cfg(test)]

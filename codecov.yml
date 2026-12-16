@@ -17,6 +17,8 @@ flag_management:
       paths: [crates/agent-knowledge/]
     - name: agent-sqlite
       paths: [crates/agent-sqlite/]
+    - name: agent-config
+      paths: [crates/agent-config/]
     - name: agent-services
       paths: [crates/agent-services/]
     - name: agent-runtime

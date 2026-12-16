@@ -4,7 +4,7 @@ title: Delegation lifecycle
 description: How the root agent's delegation request is claimed, run in a child session (optionally in an isolated worktree), summarized, verified, completed, cancelled or stopped as stalled, and how the parent waits for it.
 tags: delegation, roster, orchestrator, worktree, isolation, cancellation, watchdog, stall
 knowledge_paths: ["crates/agent-delegation/src/*.rs", "crates/agent-core/src/delegation/*.rs"]
-knowledge_sources: ["crates/agent-delegation/src/core.rs", "crates/agent-delegation/src/roster.rs", "crates/agent-delegation/src/watchdog.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/config/delegates.rs"]
+knowledge_sources: ["crates/agent-delegation/src/core.rs", "crates/agent-delegation/src/roster.rs", "crates/agent-delegation/src/watchdog.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-config/src/config/delegates.rs"]
 ---
 
 # Delegation lifecycle

@@ -15,6 +15,7 @@
 #   F_KNOWLEDGE      crates/agent-knowledge
 #   F_SQLITE         crates/agent-sqlite
 #   F_SERVICES       crates/agent-services
+#   F_CONFIG         crates/agent-config
 #   F_RUNTIME        crates/agent-runtime
 #   F_MESH           crates/agent-mesh
 #   F_SCHEDULER      crates/agent-scheduler
@@ -34,10 +35,11 @@
 # Dependency edges (Cargo.toml, dev-dependencies included):
 #   protocol  <- everything (core re-exports it)
 #   core      <- everything
-#   index     <- knowledge, services, runtime, mesh, scheduler, agent
-#   knowledge <- services, runtime, mesh, scheduler, agent
-#   sqlite    <- services (dev), runtime (dev), mesh (dev), scheduler (dev), agent
-#   services  <- runtime, mesh, scheduler, agent
+#   index     <- knowledge, services, config, runtime, mesh, scheduler, agent
+#   knowledge <- services, config, runtime, mesh, scheduler, agent
+#   sqlite    <- services (dev), config (via services), runtime (dev), mesh (dev), scheduler (dev), agent
+#   services  <- config, runtime, mesh, scheduler, agent
+#   config    <- runtime, agent
 #   runtime   <- mesh, scheduler, hooks, worktree, delegation, skills, dotagents, providers, middleware, acp, agent
 #   providers <- mesh (dev), agent
 #   mesh      <- agent
@@ -57,7 +59,7 @@ set -euo pipefail
 AGENT_FEATURES="dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
 RUNTIME_FEATURES="oauth,plugin-loaders,api"
 
-PKGS="protocol core index knowledge sqlite services runtime acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent"
+PKGS="protocol core index knowledge sqlite services config runtime acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent"
 
 # flag NAME -> true when the F_NAME input is "true"
 flag() {
@@ -75,7 +77,7 @@ mark() {
 
 event="${EVENT_NAME:-pull_request}"
 anything=false
-for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES RUNTIME ACP MESH SCHEDULER HOOKS WORKTREE DELEGATION MIDDLEWARE SKILLS DOTAGENTS PROVIDERS AGENT AGENT_READ CORPUS DOCS; do
+for n in SHARED PROTOCOL CORE INDEX KNOWLEDGE SQLITE SERVICES CONFIG RUNTIME ACP MESH SCHEDULER HOOKS WORKTREE DELEGATION MIDDLEWARE SKILLS DOTAGENTS PROVIDERS AGENT AGENT_READ CORPUS DOCS; do
   if flag "$n"; then anything=true; fi
 done
 everything=false
@@ -86,10 +88,11 @@ if [[ $everything == true ]]; then
   # shellcheck disable=SC2086
   mark $PKGS
 fi
-if flag INDEX; then mark index knowledge services runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag KNOWLEDGE; then mark knowledge services runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SQLITE; then mark sqlite services runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SERVICES; then mark services runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag INDEX; then mark index knowledge services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag KNOWLEDGE; then mark knowledge services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag SQLITE; then mark sqlite services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag SERVICES; then mark services config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag CONFIG; then mark config runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
 if flag RUNTIME; then mark runtime acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
 if flag PROVIDERS; then mark providers mesh agent; fi
 if flag MESH; then mark mesh agent; fi
@@ -102,9 +105,9 @@ if flag MIDDLEWARE; then mark middleware delegation agent; fi
 if flag SKILLS; then mark skills dotagents agent; fi
 if flag DOTAGENTS; then mark dotagents agent; fi
 if flag AGENT; then mark agent; fi
-if flag AGENT_READ; then mark runtime hooks agent; fi
+if flag AGENT_READ; then mark config runtime hooks agent; fi
 if flag CORPUS; then mark agent; fi
-if flag DOCS; then mark services runtime delegation skills dotagents agent; fi
+if flag DOCS; then mark services config runtime delegation skills dotagents agent; fi
 
 pkg_name() {
   case $1 in
@@ -175,6 +178,7 @@ sa index lower "-p querymt-agent-index --no-default-features"
 sa knowledge lower "-p querymt-agent-knowledge --no-default-features"
 sa sqlite lower "-p querymt-agent-sqlite --no-default-features" "-p querymt-agent-sqlite --features test-support"
 sa services lower "-p querymt-agent-services --no-default-features" "-p querymt-agent-services --features test-support"
+sa config lower "-p querymt-agent-config"
 sa runtime upper "-p querymt-agent-runtime --no-default-features" "-p querymt-agent-runtime --features test-support" \
   "-p querymt-agent-runtime --features $RUNTIME_FEATURES"
 sa providers upper "-p querymt-agent-providers --no-default-features" "-p querymt-agent-providers --features oauth,plugin-loaders,test-support"

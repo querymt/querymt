@@ -3,8 +3,8 @@ id: agent-config
 title: Agent configuration loading and validation
 description: How an agent TOML config is parsed, env-interpolated, validated and anchored into a single-agent or quorum Config, and how tool selectors, permissions, prompts and quorum settings are modelled.
 tags: config, toml, quorum, permissions, tools, validation
-knowledge_paths: ["crates/agent-runtime/src/config/*.rs", "crates/agent-core/src/config/*.rs"]
-knowledge_sources: ["crates/agent-runtime/src/config/loader.rs", "crates/agent-runtime/src/config/mod.rs", "crates/agent-runtime/src/config/quorum.rs", "crates/agent-runtime/src/config/single.rs", "crates/agent-runtime/src/config/delegates.rs"]
+knowledge_paths: ["crates/agent-config/src/config/*.rs", "crates/agent-core/src/config/*.rs"]
+knowledge_sources: ["crates/agent-config/src/config/loader.rs", "crates/agent-config/src/config/mod.rs", "crates/agent-config/src/config/quorum.rs", "crates/agent-config/src/config/single.rs", "crates/agent-config/src/config/delegates.rs"]
 ---
 
 # Agent configuration loading and validation
@@ -20,7 +20,7 @@ and which checks run, so a change to a field or a check lands in the right place
 - `crates/agent-core/src/config/` holds the data shared with other crates: execution policy
   (`execution.rs`), MCP server and auth settings (`mcp.rs`), managed-workspace settings
   (`workspace.rs`) and `ApprovalNeed` (`approval.rs`).
-- `crates/agent-runtime/src/config/` holds the document shapes and the loader: `single.rs`,
+- `crates/agent-config/src/config/` holds the document shapes and the loader: `single.rs`,
   `delegates.rs` (`DelegateConfig` and `DelegationSettings`, shared by both shapes),
   `quorum.rs`, `loader.rs`, `permissions.rs`, `tools.rs`, `prompt.rs`, `mesh.rs`,
   `extensions.rs` (skills, slash commands), `schema.rs` (JSON-schema helpers). `mod.rs`
@@ -176,5 +176,5 @@ is in the execution note.
 - Validation failures happen at load time, with the agent and field named.
 - `permissions` entries must be selectable by the same agent's `tools`.
 
-Source: `crates/agent-runtime/src/config/loader.rs`, `tools.rs`, `permissions.rs`,
+Source: `crates/agent-config/src/config/loader.rs`, `tools.rs`, `permissions.rs`,
 `prompt.rs`, `single.rs`, `delegates.rs`, `quorum.rs`, `mod.rs`; `crates/agent-core/src/config/`.

@@ -154,6 +154,6 @@ user-declared `vars` (`SessionProvider::template_vars`, from `[agent.vars]`) tha
 configured prompt parts reference are resolved on the async side
 (`template::resolve_template_vars`: env, file and command sources) and handed to the template
 context; parts appended after the configured ones do not see them. See
-[config.md](../../agent-runtime/knowledge/config.md), "System prompts".
+[config.md](../../agent-config/knowledge/config.md), "System prompts".
 
 Related: [execution.md](../../agent-runtime/knowledge/execution.md) for when pruning and compaction run.

@@ -175,7 +175,7 @@ pub struct AgentSettings {
     /// Initial mode of new sessions: `build` (default), `plan` or `review`.
     /// Modes only inject reminders; hooks enforce restrictions.
     #[serde(default)]
-    pub mode: crate::agent::core::AgentMode,
+    pub mode: querymt_agent_core::agent_mode::AgentMode,
 
     /// System prompt. Accepts a plain string, an array of strings, or a mixed
     /// array of inline strings and `{ file = "path" }` file references.

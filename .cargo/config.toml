@@ -39,6 +39,7 @@ t-knowledge = "nextest run -p querymt-agent-knowledge --lib --tests"
 t-index = "nextest run -p querymt-agent-index --lib --tests"
 t-protocol = "nextest run -p querymt-agent-protocol-types --lib --tests --features test-support"
 t-core = "nextest run -p querymt-agent-core --lib --tests"
+t-config = "nextest run -p querymt-agent-config --lib --tests"
 # QueryMT Desktop (crates/querymt-gpui): its tests live in the bin target.
 t-gpui = "nextest run -p querymt-gpui --bins"
 # Run QueryMT Desktop as an optimized build (Cargo's default release profile:
@@ -64,4 +65,5 @@ cl-knowledge = "clippy -p querymt-agent-knowledge --all-targets -- -D warnings"
 cl-index = "clippy -p querymt-agent-index --all-targets -- -D warnings"
 cl-protocol = "clippy -p querymt-agent-protocol-types --all-targets --features test-support -- -D warnings"
 cl-core = "clippy -p querymt-agent-core --all-targets -- -D warnings"
+cl-config = "clippy -p querymt-agent-config --all-targets -- -D warnings"
 cl-gpui = "clippy -p querymt-gpui --all-targets -- -D warnings"
