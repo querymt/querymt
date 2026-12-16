@@ -21,6 +21,14 @@ some in separate files such as `src/quick/tests.rs`), so test commands need `--b
 Errors are plain `String`s (no `anyhow`/`thiserror`). Prefer `pub(crate)` for new APIs;
 older code still has many plain `pub` items.
 
+Windows open asynchronously (gpui-kit 1.0): `gpui_kit::open_window` and `cx.open_window` return
+a task and need a `'static` builder. Production code awaits it (`open_at_startup` in
+`src/main.rs`, `QuickHost`). Tests that need a window on the spot use `src/ui/test_window.rs`
+(`open`: a synchronous `TestAppContext` window with the same `base::Root`; `ready`: the output of
+a task that `run_until_parked` has already completed), and the film harness opens its window with
+`cx.run_until_parked()` then `ready`. `startup_tests` in `src/main.rs` check that the host is
+installed only after the main window exists and that `--quick` opens only the panel.
+
 The crate is a workspace member but not a default member: plain `cargo build` at the
 repository root does not build it (it needs GPUI's system libraries on Linux). Always pass
 `-p querymt-gpui`.

@@ -19,8 +19,13 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   `Entity<AgentsStore>`, the current `Page` (`Start`, `Inbox`, `Sessions`, `Automations`,
   `Agents`, `Mesh`, `Settings`, `Session`, `Setup`, `Workspaces`), page state, and the main
   `SessionPane`. It observes the store and re-renders on list-level changes.
-- `ui::open_main_window(store, cx)` builds the main window; it is used at start and by the
-  quick panel's "open in main window" when the main window is closed.
+- `ui::open_main_window(store, cx)` starts opening the main window and returns a
+  `Task<Result<(AnyWindowHandle, Entity<QmtApp>)>>` (windows open asynchronously since
+  gpui-kit 1.0). Every caller awaits it: `open_at_startup` in `main.rs` at start (native:
+  it activates the app and installs `QuickHost` only once the window exists; a refused window
+  prints `startup_failure`, kills the local agents and exits 1; the web build spawns a task
+  that panics on failure), and the quick panel's `QuickHost::with_main` when the main window
+  is closed (see [quick-panel.md](quick-panel.md)).
 - The window frame is GPUI Kit's; the app owns only its header (`src/ui/chrome.rs`). The
   header's brand mark uses the compact `brand/querymt-small.svg` glyph when it renders at
   32 physical pixels or less, otherwise the light or dark stencil.
@@ -97,8 +102,13 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   The palette has `Join mesh…` (any page) and `Invite machine…` (mesh on only).
 - Test-only hooks for the film harness ([development.md](development.md)):
   `QmtApp::show_session_for_test` and `show_page_for_test` (opens a `Page` the way the
-  sidebar does, through `go`), and `findable`, which makes the sidebar's Mesh entry
-  findable by its element id (`Mesh`) in test builds and is a no-op otherwise.
+  sidebar does, through `go`). Every sidebar entry (`nav_item`) carries `.test_support()`
+  and is found by its label as element id (`Mesh`, ...), which the film harness, the driver
+  and the headless tests click; it is inert unless the `test-support` feature is on (the old
+  `findable` wrapper is gone). Test windows open through `ui/test_window.rs` (`open`,
+  `ready`): `gpui_kit::open_window` is asynchronous and takes a `'static` builder, so
+  fixtures use `TestAppContext`'s synchronous windows with the same `base::Root` around
+  the view.
 
 ### QmtApp sub-states
 
@@ -238,6 +248,8 @@ end. Idle: Send. Running without a draft (or without run control): Stop. Running
 control and a draft: Stop, then `split_send`, one primary control in two parts. The main
 part does the selected delivery (`ComposerState::delivery`, Steer by default, or Queue) and
 names it; the chevron (`send-delivery`) opens a menu with both, the selection checked.
+The main part has the element id `composer-send` and `.test_support()`, so the driver and
+headless tests find it (`send_a_prompt_by_id`).
 Choosing one only changes the selection (`set_delivery`, which hands the focus back to the
 prompt); nothing is sent. The Session options panel has no delivery section. Both parts use
 `kit::button` (pointer cursor; `inactive` while the session cannot take input).
@@ -925,7 +937,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 
 | File | Purpose |
 |------|---------|
-| `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window`; test-only hooks for the film harness (`show_page_for_test`, the findable Mesh entry). |
+| `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window` (returns a task); test-only hooks for the film harness (`show_page_for_test`); sidebar entries are findable by label through `.test_support()`. |
+| `../src/ui/test_window.rs` | Test-only synchronous window fixtures (`open`, `ready`) used where `gpui_kit::open_window` would need a turn of the loop. |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
