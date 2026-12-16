@@ -33,8 +33,10 @@ use crate::usage::TokenKey;
 pub(crate) enum SessionPaneEvent {
     /// Back with nothing left on the back stack: show the session list.
     Leave,
-    /// Ask before forking from the turn closing at item `end`.
-    Fork { end: usize },
+    /// Ask before forking turn `turn` at `message_id`. Identities, not row
+    /// positions: the request may be taken up after the transcript changed
+    /// (a quick panel hand-off waiting for the main window).
+    Fork { turn: String, message_id: String },
     /// Show images in the lightbox.
     OpenImage {
         images: Vec<PreviewImage>,
@@ -895,7 +897,9 @@ impl QmtApp {
     ) {
         match event.clone() {
             SessionPaneEvent::Leave => self.go(Page::Sessions, cx),
-            SessionPaneEvent::Fork { end } => self.request_fork(end, cx),
+            SessionPaneEvent::Fork { turn, message_id } => {
+                self.request_fork(&turn, &message_id, cx)
+            }
             SessionPaneEvent::OpenImage { images, index } => {
                 self.open_preview(images, index, window, cx)
             }

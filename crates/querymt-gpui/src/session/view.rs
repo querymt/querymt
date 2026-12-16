@@ -954,6 +954,17 @@ impl SessionView {
         })
     }
 
+    /// [`Self::fork_target`] of turn `turn`, while it can still be forked and
+    /// still forks at `message_id`: rows may have moved (an older page
+    /// loaded above) or the turn changed since the fork was asked for.
+    pub fn fork_target_of(&self, turn: &str, message_id: &str) -> Option<ForkTarget> {
+        let end = self.turn_range(turn)?.end.checked_sub(1)?;
+        if self.reverted_from().is_some_and(|r| end >= r) {
+            return None;
+        }
+        self.fork_target(end).filter(|t| t.message_id == message_id)
+    }
+
     /// Id of the turn holding row `end`: identifies it while rows stream in.
     pub fn turn_key(&self, end: usize) -> Option<&str> {
         self.proj.turn_containing(end).map(|(id, _)| id)
