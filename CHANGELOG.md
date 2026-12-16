@@ -4,7 +4,7 @@
 
 ### Added
 
-- **`querymt_agent::acp::extension` (and `querymt_agent_runtime::acp::extension`)
+- **`querymt_agent::acp::extension` (and `querymt_agent_acp::extension`)
   is a public path** (the module was crate-private). Its `factory()` builds the
   ACP extension that a composition root lists in `RootParts::leading` of
   `querymt-agent-delegation` (`RootParts` is `#[doc(hidden)]`; `leading` lists
@@ -17,8 +17,31 @@
   delegation watchdog no longer cancels a delegate for a long quiet command,
   such as a test run piped through `tail`.
 
+- **`querymt_agent::acp::elicitation_recovery`** is a second path of the
+  recovery module (the first, `querymt_agent::control::elicitation_recovery`,
+  is unchanged): the façade re-exports the whole `querymt_agent_acp` package
+  with a glob (task 9.3).
+
 ### Changed
 
+- **BREAKING (Rust API, `querymt-agent-runtime`): the ACP package is
+  `querymt-agent-acp` (task 9.3).** `querymt_agent_runtime::acp::{shared,
+  delivery, stdio, shutdown, transport, plans, extension}`, `AcpServer`,
+  `AcpTransport`, `AcpSessionLoadOutcome`, `load_session_with_replay`,
+  `serve_stdio` and `querymt_agent_runtime::control::elicitation_recovery`
+  are in `querymt_agent_acp` (`elicitation_recovery` at its root). The kernel
+  keeps `querymt_agent_runtime::acp::{protocol, client_bridge, cwd,
+  trace_context}`. `querymt_agent::acp` paths are unchanged (the façade
+  re-exports both), as is `querymt_agent::control::elicitation_recovery`. The
+  log target of the moved code starts with `querymt_agent_acp`, so a
+  `querymt_agent=debug` filter still matches it and a filter on
+  `querymt_agent_runtime::acp::<module>` does not. For the package, nine
+  kernel items are `pub`: `NotificationForwardingState` (with `record_result`
+  and `take_flush_result`), `AgentRuntime::{session_config_options,
+  bound_session_handle, persisted_session_title, owned_session_ref}`,
+  `SessionConfigProjection::options` and
+  `agent::handle::ext_methods::session_delivery_barrier`; `MethodScope` is
+  exhaustive when `test-support` is on.
 - **BREAKING (Rust API, `querymt-agent-runtime` and below): the ACP boundary is
   prepared (task 9.2).** The `MESSAGE_ID_META_KEY` path
   `acp::delivery::MESSAGE_ID_META_KEY` and `acp::delivery::with_message_id` are

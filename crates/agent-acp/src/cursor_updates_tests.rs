@@ -325,7 +325,12 @@ fn an_anchor_is_announced_once() {
     let count = |updates: &[querymt_agent_runtime::acp::protocol::SessionUpdate]| {
         updates
             .iter()
-            .filter(|update| matches!(update, querymt_agent_runtime::acp::protocol::SessionUpdate::CursorUpdate(_)))
+            .filter(|update| {
+                matches!(
+                    update,
+                    querymt_agent_runtime::acp::protocol::SessionUpdate::CursorUpdate(_)
+                )
+            })
             .count()
     };
     assert_eq!(count(&first), 2);
@@ -415,7 +420,12 @@ fn announced_cursor_memory_is_bounded() {
     let count = |updates: Vec<querymt_agent_runtime::acp::protocol::SessionUpdate>| {
         updates
             .iter()
-            .filter(|u| matches!(u, querymt_agent_runtime::acp::protocol::SessionUpdate::CursorUpdate(_)))
+            .filter(|u| {
+                matches!(
+                    u,
+                    querymt_agent_runtime::acp::protocol::SessionUpdate::CursorUpdate(_)
+                )
+            })
             .count()
     };
 

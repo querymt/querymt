@@ -47,6 +47,7 @@ querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 # The second doc example of `shutdown.rs` serves a router with `axum::serve`;
 # no production code of the package uses axum.
 axum = { version = "0.8", features = ["macros", "ws"] }
+env_logger = "0.11"
 kameo = "0.22"
 opentelemetry_sdk = { version = "0.33", features = ["trace", "metrics", "testing"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }

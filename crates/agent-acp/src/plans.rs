@@ -80,8 +80,10 @@ pub async fn announce_session_plans<F, Fut>(
 {
     use tokio::sync::broadcast::error::RecvError;
 
-    let mut announced: std::collections::HashMap<String, Vec<querymt_agent_runtime::acp::protocol::PlanEntry>> =
-        std::collections::HashMap::new();
+    let mut announced: std::collections::HashMap<
+        String,
+        Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
+    > = std::collections::HashMap::new();
     loop {
         let event = tokio::select! {
             () = cancel.cancelled() => break,
@@ -135,7 +137,10 @@ pub async fn announce_session_plans<F, Fut>(
 /// state when the store cannot answer. Returns `false` when `deliver` did.
 async fn reconcile_announced<F, Fut>(
     plan_source: Option<&dyn querymt_agent_runtime::session::projection::ViewStore>,
-    announced: &mut std::collections::HashMap<String, Vec<querymt_agent_runtime::acp::protocol::PlanEntry>>,
+    announced: &mut std::collections::HashMap<
+        String,
+        Vec<querymt_agent_runtime::acp::protocol::PlanEntry>,
+    >,
     deliver: &mut F,
 ) -> bool
 where
@@ -172,8 +177,8 @@ where
 #[cfg(test)]
 mod plans_changed_tests {
     use super::*;
-    use querymt_agent_runtime::test_utils::TestAgent;
     use querymt_agent_core::events::AgentEventKind;
+    use querymt_agent_runtime::test_utils::TestAgent;
     use std::time::Duration;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
@@ -393,7 +398,9 @@ mod plans_changed_tests {
     /// released, so the event stream can overflow while it waits.
     fn start_held(
         fixture: &TestAgent,
-        plan_source: Option<std::sync::Arc<dyn querymt_agent_runtime::session::projection::ViewStore>>,
+        plan_source: Option<
+            std::sync::Arc<dyn querymt_agent_runtime::session::projection::ViewStore>,
+        >,
     ) -> (Notifications, std::sync::Arc<tokio::sync::Notify>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let release = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -569,7 +576,8 @@ mod plans_changed_tests {
     #[tokio::test]
     async fn capability_is_advertised() {
         let fixture = TestAgent::new().await;
-        let capabilities = querymt_agent_runtime::control::capabilities::get_capabilities(&fixture.handle);
+        let capabilities =
+            querymt_agent_runtime::control::capabilities::get_capabilities(&fixture.handle);
         assert!(
             capabilities
                 .notifications

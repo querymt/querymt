@@ -7,9 +7,9 @@
 //! `protocol`, `client_bridge`, `cwd`, `trace_context`); this package depends on
 //! the kernel and on no feature package.
 
-pub mod elicitation_recovery;
 #[doc(hidden)]
 pub mod delivery;
+pub mod elicitation_recovery;
 pub mod extension;
 pub mod plans;
 mod server;
@@ -38,3 +38,59 @@ mod subagent_updates_tests;
 pub use server::AcpServer;
 pub use stdio::{AcpSessionLoadOutcome, load_session_with_replay, serve_stdio};
 pub use transport::AcpTransport;
+
+/// Log and tracing targets come from module paths. The ACP package's paths
+/// start with `querymt_agent_acp` since task 9.3, so a bare `querymt_agent=debug`
+/// filter keeps matching them (`env_logger` and
+/// `tracing_subscriber::EnvFilter` match targets by string prefix), while a
+/// filter written against the old `querymt_agent_runtime::acp::<module>` path
+/// of a moved module no longer does.
+#[cfg(test)]
+mod log_target_tests {
+    const ACP_PATH: &str = module_path!();
+
+    fn stdio_target() -> String {
+        // The module path of `stdio`, where the transport logs.
+        let parent = ACP_PATH
+            .strip_suffix("::log_target_tests")
+            .expect("test module path ends with ::log_target_tests");
+        format!("{parent}::stdio")
+    }
+
+    fn env_logger_enables(filter: &str, target: &str) -> bool {
+        use log::Log;
+        let logger = env_logger::Builder::new().parse_filters(filter).build();
+        let metadata = log::Metadata::builder()
+            .level(log::Level::Debug)
+            .target(target)
+            .build();
+        logger.enabled(&metadata)
+    }
+
+    #[test]
+    fn agent_log_targets_keep_querymt_agent_prefix() {
+        assert!(
+            ACP_PATH.starts_with("querymt_agent"),
+            "ACP log targets must keep the `querymt_agent` prefix, got {ACP_PATH}"
+        );
+        assert_eq!(ACP_PATH, "querymt_agent_acp::log_target_tests");
+        assert_eq!(stdio_target(), "querymt_agent_acp::stdio");
+    }
+
+    #[test]
+    fn env_logger_filters_match_acp_targets() {
+        let target = stdio_target();
+        assert!(env_logger_enables("querymt_agent=debug", &target));
+        assert!(env_logger_enables("querymt_agent_acp=debug", &target));
+        assert!(env_logger_enables(
+            "querymt_agent_acp::stdio=debug",
+            &target
+        ));
+        // A filter written against the old runtime path no longer matches.
+        assert!(!env_logger_enables(
+            "querymt_agent_runtime::acp::stdio=debug",
+            &target
+        ));
+        assert!(!env_logger_enables("libp2p=debug", &target));
+    }
+}

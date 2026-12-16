@@ -10,15 +10,17 @@
 use crate::shared::{
     AcpLiveEventTranslator, AcpSessionUpdateCapabilities, replay_agent_events_materialized,
 };
-use querymt_agent_runtime::session::backend::StorageBackend as _;
-use querymt_agent_runtime::session::history_window::LoadWindow;
-use querymt_agent_runtime::session::load_snapshot::{load_session_snapshot, load_session_snapshot_windowed};
-use querymt_agent_runtime::session::store::SessionStore as _;
 use querymt_agent_core::events::{
     AgentEvent, AgentEventKind, Durability, EphemeralEvent, EventEnvelope, EventOrigin,
     classify_durability,
 };
 use querymt_agent_core::protocol::{ContentBlock, TextContent};
+use querymt_agent_runtime::session::backend::StorageBackend as _;
+use querymt_agent_runtime::session::history_window::LoadWindow;
+use querymt_agent_runtime::session::load_snapshot::{
+    load_session_snapshot, load_session_snapshot_windowed,
+};
+use querymt_agent_runtime::session::store::SessionStore as _;
 use querymt_agent_session_core::SessionCore;
 use querymt_agent_session_core::input::SessionInput;
 use querymt_agent_session_core::testing::{TraceSpec, generate};
@@ -97,7 +99,8 @@ pub(super) async fn agent_snapshots_with_live_tail(
         let mut kind = event.kind.clone();
         // Attempts are charged to the session that journals them.
         querymt_agent_session_core::testing::charge_to_session(&mut kind, &sid);
-        querymt_agent_runtime::session::run_reconcile::fixtures::seed(&fixture.storage, &sid, kind).await;
+        querymt_agent_runtime::session::run_reconcile::fixtures::seed(&fixture.storage, &sid, kind)
+            .await;
     }
     if let Some(from) = live_from {
         let tail = events.len().saturating_sub(from);
@@ -134,14 +137,15 @@ pub(super) async fn agent_snapshots_with_live_tail(
         .await
         .expect("the snapshot builds");
     // What the transport sends: the snapshot scoped to gpui's capabilities.
-    let response = |snapshot: &querymt_agent_runtime::session::load_snapshot::SessionLoadSnapshot| {
-        let mut response = json!({ "_meta": { "querymt/sessionLoadSnapshot.v1": snapshot } });
-        crate::shared::scope_load_cursor_updates(
-            response["_meta"].as_object_mut(),
-            gpui_capabilities(),
-        );
-        response
-    };
+    let response =
+        |snapshot: &querymt_agent_runtime::session::load_snapshot::SessionLoadSnapshot| {
+            let mut response = json!({ "_meta": { "querymt/sessionLoadSnapshot.v1": snapshot } });
+            crate::shared::scope_load_cursor_updates(
+                response["_meta"].as_object_mut(),
+                gpui_capabilities(),
+            );
+            response
+        };
     let stored = querymt_agent_runtime::session::projection::EventJournal::load_session_stream(
         fixture.storage.as_ref(),
         &sid,

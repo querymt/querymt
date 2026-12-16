@@ -298,8 +298,7 @@ impl RemoteDelegation {
             // Every event goes through the ownership check: the parent's
             // `SessionForked` is what extends ownership to the child.
             let owned =
-                querymt_agent_acp::shared::is_event_owned(&self.owners, "conn-1", &event)
-                    .await;
+                querymt_agent_acp::shared::is_event_owned(&self.owners, "conn-1", &event).await;
             if owned && event.session_id() == self.child && wanted(event.kind()) {
                 return std::sync::Arc::unwrap_or_clone(event);
             }
@@ -487,12 +486,7 @@ async fn remote_member_activity_reaches_the_parents_client() {
 
     // A connection that does not own the parent gets nothing.
     assert!(
-        !querymt_agent_acp::shared::is_event_owned(
-            &delegation.owners,
-            "conn-2",
-            &envelope
-        )
-        .await
+        !querymt_agent_acp::shared::is_event_owned(&delegation.owners, "conn-2", &envelope).await
     );
     delegation.root.shutdown().await;
 }

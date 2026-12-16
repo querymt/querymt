@@ -50,9 +50,9 @@ pub use querymt_agent_skills as skills;
 pub use querymt_agent_skills::slash_commands;
 /// Control requests: the runtime's, and with the mesh its `mesh` and `remote` modules.
 pub mod control {
+    pub use querymt_agent_acp::elicitation_recovery;
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh::control::{mesh, remote};
-    pub use querymt_agent_acp::elicitation_recovery;
     pub use querymt_agent_runtime::control::*;
 }
 pub use querymt_agent_providers::{auth, model_inventory, model_registry};

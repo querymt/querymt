@@ -2,10 +2,8 @@ single items | agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_c
 single items | agent/execution/tool_calls.rs: fn execute_tool_call
 single items | agent/handle/core.rs: fn impl AgentRuntime::from_config_uninstalled
 single items | agent/handle/core.rs: fn impl AgentRuntime::is_shutdown
-single items | agent/handle/ext_methods.rs: fn session_delivery_barrier
 single items | agent/handle/runtime_observation.rs: fn pause_next_probe
 single items | agent/handle/runtime_observation.rs: struct ProbePause
-single items | agent/handle/session_control.rs: fn impl AgentRuntime::owned_session_ref
 single items | agent/local_endpoint.rs: fn map_local_prompt_send_error
 single items | agent/local_endpoint.rs: fn test_endpoint
 single items | agent/local_session.rs: fn impl LocalSession::seed_run

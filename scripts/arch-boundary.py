@@ -81,6 +81,7 @@ DEFAULT_INDEXES = {
     "providers": "crates/agent-providers",
     "delegation": "crates/agent-delegation",
     "middleware": "crates/agent-middleware",
+    "acp": "crates/agent-acp",
     "testkit": "crates/agent-testkit",
     "agent": "crates/agent",
 }
@@ -103,10 +104,6 @@ PACKAGE_RULES = [
             "agent/repository_delivery.rs",
         ],
     ),
-    # The kernel keeps these acp/ files and constants (D1); everything else in
-    # acp/ and the elicitation-recovery control file is the acp package.
-    ("kernel", ["acp/client_bridge.rs", "acp/cwd.rs", "acp/trace_context.rs"]),
-    ("acp", ["acp/", "control/elicitation_recovery.rs"]),
 ]
 
 # D1 edges. Every package may use the kernel and config; testkit is used from

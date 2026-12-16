@@ -12,25 +12,18 @@ acp/client_bridge.rs: fn impl ClientBridgeSender::notify
 acp/client_bridge.rs: fn impl ClientBridgeSender::notify_ext
 acp/client_bridge.rs: fn impl ClientBridgeSender::request_permission
 acp/client_bridge.rs: fn impl ClientBridgeSender::workspace_query
+acp/client_bridge.rs: fn impl NotificationForwardingState::record_result
+acp/client_bridge.rs: fn impl NotificationForwardingState::take_flush_result
 acp/client_bridge.rs: struct ClientBridgeConnectionState
 acp/client_bridge.rs: struct ClientBridgeSender
+acp/client_bridge.rs: struct NotificationForwardingState
 acp/cwd.rs: fn acp_cwd_to_optional
 acp/cwd.rs: fn is_no_cwd_path
 acp/cwd.rs: fn no_cwd_path
 acp/mod.rs: mod client_bridge
 acp/mod.rs: mod cwd
-acp/mod.rs: mod delivery
-acp/mod.rs: mod extension
-acp/mod.rs: mod plans
-acp/mod.rs: mod shared
-acp/mod.rs: mod shutdown
-acp/mod.rs: mod stdio
 acp/mod.rs: mod trace_context
-acp/mod.rs: mod transport
 acp/mod.rs: use querymt_agent_core::protocol
-acp/mod.rs: use server::AcpServer
-acp/mod.rs: use stdio::{AcpSessionLoadOutcome, load_session_with_replay, serve_stdio}
-acp/mod.rs: use transport::AcpTransport
 acp/trace_context.rs: fn extract_acp_trace_context
 acp/trace_context.rs: fn extract_acp_trace_context_from_meta
 acp/trace_context.rs: fn inject_current_acp_trace_context
@@ -371,11 +364,13 @@ agent/handle/core.rs: fn impl AgentRuntime::member_infos
 agent/handle/core.rs: fn impl AgentRuntime::new_session
 agent/handle/core.rs: fn impl AgentRuntime::notify_all_clients
 agent/handle/core.rs: fn impl AgentRuntime::pending_elicitations
+agent/handle/core.rs: fn impl AgentRuntime::persisted_session_title
 agent/handle/core.rs: fn impl AgentRuntime::profiles
 agent/handle/core.rs: fn impl AgentRuntime::registry_lock
 agent/handle/core.rs: fn impl AgentRuntime::reload_slash_commands
 agent/handle/core.rs: fn impl AgentRuntime::remote_config_options
 agent/handle/core.rs: fn impl AgentRuntime::runtime_state
+agent/handle/core.rs: fn impl AgentRuntime::session_config_options
 agent/handle/core.rs: fn impl AgentRuntime::session_profile_config_options
 agent/handle/core.rs: fn impl AgentRuntime::set_bridge
 agent/handle/core.rs: fn impl AgentRuntime::set_profiles
@@ -434,6 +429,7 @@ agent/handle/session_config.rs: fn impl AgentRuntime::set_provider
 agent/handle/session_config.rs: fn impl AgentRuntime::undo
 agent/handle/session_control.rs: enum SessionHost
 agent/handle/session_control.rs: fn impl AgentRuntime::announce_ownership_transfer
+agent/handle/session_control.rs: fn impl AgentRuntime::bound_session_handle
 agent/handle/session_control.rs: fn impl AgentRuntime::creation_host
 agent/handle/session_control.rs: fn impl AgentRuntime::hold_session
 agent/handle/session_control.rs: fn impl AgentRuntime::hosting_config
@@ -970,7 +966,6 @@ control/mod.rs: mod capabilities
 control/mod.rs: mod capabilities_fixtures
 control/mod.rs: mod capabilities_ownership
 control/mod.rs: mod delegate_models
-control/mod.rs: mod elicitation_recovery
 control/mod.rs: mod notifications
 control/mod.rs: mod tool_inventory
 control/mod.rs: use querymt_agent_services::control::delegation_notifications
@@ -2110,6 +2105,7 @@ session/compaction.rs: struct CompactionDispatch
 session/compaction.rs: struct CompactionResult
 session/compaction.rs: struct SessionCompaction
 session/compaction.rs: use querymt_agent_core::history::{
+session/config_projection.rs: field struct SessionConfigProjection::options
 session/config_projection.rs: fn impl SessionConfigProjection::observe
 session/config_projection.rs: fn impl SessionConfigProjection::snapshot
 session/config_projection.rs: struct SessionConfigProjection

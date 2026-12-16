@@ -4,8 +4,8 @@
 //! the ACP live translator. The rig is `test_utils::mcp_resume_rig`.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
-use querymt_agent_runtime::test_utils::mcp_resume_rig::*;
 use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::test_utils::mcp_resume_rig::*;
 use std::sync::Arc;
 
 /// The `querymt/session/toolsChanged` notifications of `session` that the

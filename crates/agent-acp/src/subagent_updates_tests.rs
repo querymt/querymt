@@ -3,10 +3,12 @@
 //! reference, for clients that advertise `subagents`.
 
 use crate::shared::{AcpLiveEventTranslator, AcpSessionUpdateCapabilities};
-use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus, ForkOrigin, ForkPointType};
 use querymt_agent_core::delegation_update::DelegationStage;
 use querymt_agent_core::events::{
     AgentEventKind, DurableEvent, EphemeralEvent, EventEnvelope, EventOrigin,
+};
+use querymt_agent_runtime::session::domain::{
+    Delegation, DelegationStatus, ForkOrigin, ForkPointType,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -905,7 +907,10 @@ async fn snapshot_shows_a_running_delegation() {
 
     let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(
+            fixture.storage.as_ref(),
+        )
+        .unwrap(),
         &session_id,
     )
     .await
@@ -953,7 +958,10 @@ async fn snapshot_shows_a_queued_delegation() {
 
     let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(
+            fixture.storage.as_ref(),
+        )
+        .unwrap(),
         &session_id,
     )
     .await
@@ -1005,7 +1013,10 @@ async fn snapshot_omits_a_delegation_that_ended_without_a_child() {
 
     let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(
+            fixture.storage.as_ref(),
+        )
+        .unwrap(),
         &session_id,
     )
     .await
@@ -1057,7 +1068,10 @@ async fn snapshot_omits_delegations_that_have_a_child() {
 
     let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(
+            fixture.storage.as_ref(),
+        )
+        .unwrap(),
         &session_id,
     )
     .await
@@ -1075,7 +1089,8 @@ async fn snapshot_omits_delegations_that_have_a_child() {
 
 /// The state of `delegation-1` while it waits for a slot, as a load
 /// snapshot's `delegationUpdates` carries it.
-fn queued_observation() -> querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification {
+fn queued_observation()
+-> querymt_agent_runtime::control::delegation_notifications::DelegationUpdateNotification {
     let mut live = translator(subagents());
     live.translate_event(&requested());
     live.translate_event(&stage(3, Some(DelegationStage::Queued)))
@@ -1196,7 +1211,8 @@ fn lag_recovery_clears_the_stage_of_a_delegation_that_ended_meanwhile() {
 
     // The cancellation was lost in the lag; the recovery observes its end.
     let mut ended = queued_observation();
-    ended.state = querymt_agent_runtime::control::delegation_notifications::DelegationUpdateState::Cancelled;
+    ended.state =
+        querymt_agent_runtime::control::delegation_notifications::DelegationUpdateState::Cancelled;
     ended.finished_at = Some(5);
     ended.stage = None;
     ended.session_seq = Some(5);
@@ -1253,7 +1269,10 @@ async fn full_load_of_a_queued_delegation_then_cancel_clears_the_stage() {
     .expect("events are published");
     let snapshot = querymt_agent_runtime::session::load_session_snapshot(
         fixture.handle.as_ref(),
-        querymt_agent_runtime::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        querymt_agent_runtime::session::backend::StorageBackend::view_store(
+            fixture.storage.as_ref(),
+        )
+        .unwrap(),
         &session_id,
     )
     .await

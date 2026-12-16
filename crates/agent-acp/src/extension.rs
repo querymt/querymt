@@ -11,17 +11,17 @@
 //! denial of a connection without recovery support comes before the
 //! invalid-params answer, as it did in the dispatcher.
 
-use querymt_agent_runtime::acp::protocol::Error;
 use crate::elicitation_recovery::{
     AttachPendingElicitationSessionRequest, ELICITATION_RECOVERY_ATTACH_METHOD,
     ELICITATION_RECOVERY_LIST_PENDING_METHOD, ElicitationRecoveryDenialReason,
     ElicitationRecoveryRegistry, ListPendingElicitationSessionsRequest,
     elicitation_recovery_denied,
 };
+use querymt_agent_core::type_map::TypeMap;
+use querymt_agent_runtime::acp::protocol::Error;
 use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
 };
-use querymt_agent_core::type_map::TypeMap;
 use std::sync::Arc;
 
 /// The id of the client connection a call arrives on, in the per-call
@@ -144,9 +144,8 @@ impl Extension for Acp {
         let _ = b.notification::<RecoveryValidationFailed>();
         let _ = b.notification::<RecoveryCompleted>();
         b.report(|parts, _| {
-            parts.elicitation_recovery = Some(
-                crate::elicitation_recovery::ElicitationRecoveryCapability::default(),
-            );
+            parts.elicitation_recovery =
+                Some(crate::elicitation_recovery::ElicitationRecoveryCapability::default());
         });
         Ok(())
     }

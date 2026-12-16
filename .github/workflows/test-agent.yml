@@ -47,6 +47,7 @@ jobs:
       hooks: ${{ steps.affected.outputs.hooks }}
       worktree: ${{ steps.affected.outputs.worktree }}
       delegation: ${{ steps.affected.outputs.delegation }}
+      acp: ${{ steps.affected.outputs.acp }}
       middleware: ${{ steps.affected.outputs.middleware }}
       skills: ${{ steps.affected.outputs.skills }}
       dotagents: ${{ steps.affected.outputs.dotagents }}
@@ -101,6 +102,8 @@ jobs:
               - 'crates/agent-scheduler/**'
             delegation:
               - 'crates/agent-delegation/**'
+            acp:
+              - 'crates/agent-acp/**'
             middleware:
               - 'crates/agent-middleware/**'
             skills:
@@ -145,6 +148,7 @@ jobs:
           F_HOOKS: ${{ steps.filter.outputs.hooks }}
           F_WORKTREE: ${{ steps.filter.outputs.worktree }}
           F_DELEGATION: ${{ steps.filter.outputs.delegation }}
+          F_ACP: ${{ steps.filter.outputs.acp }}
           F_MIDDLEWARE: ${{ steps.filter.outputs.middleware }}
           F_SKILLS: ${{ steps.filter.outputs.skills }}
           F_DOTAGENTS: ${{ steps.filter.outputs.dotagents }}
@@ -469,6 +473,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/codecov-querymt-agent-delegation.json
           flags: agent-delegation
+          fail_ci_if_error: false
+
+      - name: Upload coverage (acp)
+        if: ${{ needs.detect.outputs.acp == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-acp.json
+          flags: agent-acp
           fail_ci_if_error: false
 
       - name: Upload coverage (middleware)

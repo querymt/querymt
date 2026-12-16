@@ -62,7 +62,11 @@ impl ElicitationRecoveryRegistry {
         );
     }
 
-    pub async fn remove_connection(&self, connection_id: &str, agent: &querymt_agent_runtime::agent::AgentRuntime) {
+    pub async fn remove_connection(
+        &self,
+        connection_id: &str,
+        agent: &querymt_agent_runtime::agent::AgentRuntime,
+    ) {
         let session_ids = {
             let mut state = self.inner.lock().await;
             state.connections.remove(connection_id);
@@ -108,7 +112,10 @@ impl ElicitationRecoveryRegistry {
             return;
         };
         if !supports_forms
-            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(agent, session_id).await
+            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+                agent, session_id,
+            )
+            .await
         {
             return;
         }
@@ -163,7 +170,10 @@ impl ElicitationRecoveryRegistry {
         // requests, so it may recover a session whose pending items are all
         // permissions (and only such a session).
         if !supports_forms
-            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(agent, session_id).await
+            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+                agent, session_id,
+            )
+            .await
         {
             return None;
         }
@@ -298,8 +308,11 @@ impl ElicitationRecoveryRegistry {
         for session_id in candidates {
             let session_lock = self.session_lock(&session_id).await;
             let _guard = session_lock.lock().await;
-            let pending =
-                querymt_agent_runtime::elicitation::pending_sessions_for_authority(agent, &verifier_hex).await;
+            let pending = querymt_agent_runtime::elicitation::pending_sessions_for_authority(
+                agent,
+                &verifier_hex,
+            )
+            .await;
             let mut state = self.inner.lock().await;
             if !state
                 .sessions
@@ -314,7 +327,11 @@ impl ElicitationRecoveryRegistry {
             }
             drop(state);
             if !supports_forms
-                && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(agent, &session_id).await
+                && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+                    agent,
+                    &session_id,
+                )
+                .await
             {
                 capability_mismatch = true;
                 continue;
@@ -361,8 +378,11 @@ impl ElicitationRecoveryRegistry {
             ));
         }
         if !supports_forms
-            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(agent, &request.session_id)
-                .await
+            && !querymt_agent_runtime::elicitation::session_pending_is_permission_only(
+                agent,
+                &request.session_id,
+            )
+            .await
         {
             return Err(elicitation_recovery_denied(
                 ElicitationRecoveryDenialReason::CapabilityMismatch,
@@ -380,17 +400,18 @@ impl ElicitationRecoveryRegistry {
                 .insert(connection_id.to_string());
         }
 
-        let mut elicitation_ids = querymt_agent_runtime::elicitation::claim_pending_elicitation_deliveries(
-            agent,
-            &request.session_id,
-            None,
-            &verifier_hex,
-            connection_id,
-        )
-        .await
-        .into_iter()
-        .map(|claim| claim.elicitation_id)
-        .collect::<Vec<_>>();
+        let mut elicitation_ids =
+            querymt_agent_runtime::elicitation::claim_pending_elicitation_deliveries(
+                agent,
+                &request.session_id,
+                None,
+                &verifier_hex,
+                connection_id,
+            )
+            .await
+            .into_iter()
+            .map(|claim| claim.elicitation_id)
+            .collect::<Vec<_>>();
         elicitation_ids.sort();
         if elicitation_ids.is_empty() {
             self.inner.lock().await.sessions.remove(&request.session_id);
@@ -423,7 +444,11 @@ impl ElicitationRecoveryRegistry {
         let Some(verifier) = verifier else {
             return;
         };
-        if querymt_agent_runtime::elicitation::has_pending_elicitation_for_agent_session(agent, session_id).await {
+        if querymt_agent_runtime::elicitation::has_pending_elicitation_for_agent_session(
+            agent, session_id,
+        )
+        .await
+        {
             return;
         }
 
@@ -1078,7 +1103,9 @@ mod tests {
         }
     }
 
-    async fn permission_only_fixture(session_id: &str) -> querymt_agent_runtime::test_utils::TestAgent {
+    async fn permission_only_fixture(
+        session_id: &str,
+    ) -> querymt_agent_runtime::test_utils::TestAgent {
         use querymt_agent_runtime::acp::protocol::{
             PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionRequest,
             ToolCallId, ToolCallUpdate, ToolCallUpdateFields,

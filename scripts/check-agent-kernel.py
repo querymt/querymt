@@ -125,9 +125,6 @@ KERNEL_EXCLUDE = [
 DESTINATIONS = [
     # `KnowledgeMember` with `knowledge/` (deviations.md DEV-94 ruling)
     ("agent/member_installers.rs", "querymt-agent", "9.6"),
-    # querymt-agent-acp (task 9.3; 9.2 prepares)
-    ("acp/", "querymt-agent-acp", "9.3"),
-    ("control/elicitation_recovery.rs", "querymt-agent-acp", "9.3"),
     # querymt-agent-config (task 9.4)
     ("config/", "querymt-agent-config", "9.4"),
     ("template.rs", "querymt-agent-config", "9.4"),
@@ -172,6 +169,13 @@ FEATURE_PACKAGES = [
 # package that exists in crates/ and has no entry fails the check.
 # Public types and distinctive functions of a package are read from its sources.
 MOVED_FILES = {
+    "querymt-agent-acp": [
+        r"\bacp::(?:shared|delivery|stdio|shutdown|transport|plans|extension|snapshot_view|server)\b",
+        r"\bacp::(?:extension|relocated)_tests\b",
+        r"\bcontrol::elicitation_recovery\b",
+        r"acp/(?:shared|delivery|stdio|shutdown|transport|plans|extension|snapshot_view|server)\.rs",
+        r"control/elicitation_recovery\.rs",
+    ],
     "querymt-agent-middleware": [
         r"\bmiddleware::(?:builtin|context|dedup_check|limits|modes|output_limit|parallel_edit_guard|presets)\b",
         r"\bmiddleware::context_warning_tests\b",
@@ -246,6 +250,11 @@ MOVED_FILES = {
 # (a kernel type of the same name is skipped automatically; add the rest here
 # with the reason).
 GENERIC_TYPES = {
+    "querymt-agent-acp": {
+        # the mesh's own `Admitted` (an invite admission) has the name of
+        # `delivery::Admitted`, an event the delivery queue has admitted
+        "Admitted",
+    },
     "querymt-agent-mesh": {
         # a test double of the scheduler's own tests
         "TestPeer",

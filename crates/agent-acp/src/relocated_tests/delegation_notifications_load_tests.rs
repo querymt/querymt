@@ -3,9 +3,11 @@
 //! It needs `TestAgent` and the ACP transport, so it stays with the runtime
 //! while `delegation_notifications.rs` itself belongs to the services layer.
 
-use querymt_agent_runtime::control::delegation_notifications::*;
-use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus, ForkOrigin, ForkPointType};
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope, EventOrigin};
+use querymt_agent_runtime::control::delegation_notifications::*;
+use querymt_agent_runtime::session::domain::{
+    Delegation, DelegationStatus, ForkOrigin, ForkPointType,
+};
 use time::OffsetDateTime;
 
 fn delegation() -> Delegation {
@@ -97,7 +99,9 @@ async fn load_delivers_completion_buffered_before_history_once() {
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
         let context = crate::shared::RpcDispatchContext {
             translator: Some(translator),
-            session_bridge: Some(querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::new(tx)),
+            session_bridge: Some(
+                querymt_agent_runtime::acp::client_bridge::ClientBridgeSender::new(tx),
+            ),
             session_load: Some(std::sync::Arc::new(std::sync::Mutex::new(
                 crate::shared::AcpSessionLoadPreferences {
                     snapshot_history: true,

@@ -2,13 +2,13 @@
 //! `agent/history_consistency_tests.rs` in task 9.2: it names the ACP replay.
 //! The rig is `test_utils::history_rig`.
 
-use querymt_agent_runtime::test_utils::history_rig::*;
 use querymt_agent_core::session::backend::StorageBackend;
+use querymt_agent_runtime::test_utils::history_rig::*;
 
 #[tokio::test]
 async fn replay_keeps_the_id() {
-    use querymt_agent_runtime::acp::protocol::SessionUpdate;
     use querymt_agent_core::events::{AgentEvent, AgentEventKind};
+    use querymt_agent_runtime::acp::protocol::SessionUpdate;
 
     let run = Run::new(ScriptedProvider::new(false, |_| done(10)), Setup::default()).await;
     let response = run

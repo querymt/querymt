@@ -17,13 +17,13 @@
 //! prompt produced, and releases it (with a recorded reason) when delivery is
 //! lost, so a response is never withheld indefinitely.
 
-use querymt_agent_runtime::acp::protocol::{Meta, PromptResponse};
 use crate::snapshot_view::LoadSnapshotView;
-use querymt_agent_runtime::session::projection::EventJournal;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
 use querymt_agent_core::meta::EVENT_TIP_META_KEY;
 #[cfg(test)]
 use querymt_agent_core::meta::with_event_tip;
+use querymt_agent_runtime::acp::protocol::{Meta, PromptResponse};
+use querymt_agent_runtime::session::projection::EventJournal;
 use querymt_agent_services::event_fanout::{InflightText, LIVE_EVENT_CAPACITY};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -744,10 +744,10 @@ impl ConnectionDelivery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use querymt_agent_core::events::{AgentEventKind, EphemeralEvent, EventOrigin};
     use querymt_agent_runtime::session::backend::StorageBackend;
     use querymt_agent_runtime::session::projection::NewDurableEvent;
     use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
-    use querymt_agent_core::events::{AgentEventKind, EphemeralEvent, EventOrigin};
 
     async fn journal() -> Arc<dyn EventJournal> {
         let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
@@ -1165,8 +1165,9 @@ mod tests {
             async fn append_durable(
                 &self,
                 _: &NewDurableEvent,
-            ) -> querymt_agent_runtime::session::error::SessionResult<querymt_agent_core::events::DurableEvent>
-            {
+            ) -> querymt_agent_runtime::session::error::SessionResult<
+                querymt_agent_core::events::DurableEvent,
+            > {
                 unimplemented!()
             }
             async fn load_session_stream(
@@ -1174,16 +1175,20 @@ mod tests {
                 _: &str,
                 _: Option<i64>,
                 _: Option<usize>,
-            ) -> querymt_agent_runtime::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
-            {
-                Err(querymt_agent_runtime::session::error::SessionError::Other("boom".into()))
+            ) -> querymt_agent_runtime::session::error::SessionResult<
+                Vec<querymt_agent_core::events::DurableEvent>,
+            > {
+                Err(querymt_agent_runtime::session::error::SessionError::Other(
+                    "boom".into(),
+                ))
             }
             async fn load_global_stream(
                 &self,
                 _: Option<i64>,
                 _: Option<usize>,
-            ) -> querymt_agent_runtime::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
-            {
+            ) -> querymt_agent_runtime::session::error::SessionResult<
+                Vec<querymt_agent_core::events::DurableEvent>,
+            > {
                 unimplemented!()
             }
             async fn delete_session_events_range(
@@ -1229,11 +1234,15 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
-            ) -> querymt_agent_runtime::session::error::SessionResult<Vec<querymt_agent_core::events::DurableEvent>>
-            {
+            ) -> querymt_agent_runtime::session::error::SessionResult<
+                Vec<querymt_agent_core::events::DurableEvent>,
+            > {
                 unimplemented!()
             }
-            async fn max_stream_seq(&self, _: &str) -> querymt_agent_runtime::session::error::SessionResult<i64> {
+            async fn max_stream_seq(
+                &self,
+                _: &str,
+            ) -> querymt_agent_runtime::session::error::SessionResult<i64> {
                 unimplemented!()
             }
         }

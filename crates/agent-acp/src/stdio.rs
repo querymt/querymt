@@ -21,6 +21,13 @@
 //!                                        └───────────────────────────┘
 //! ```
 
+use crate::shared::{
+    AcpLiveEventTranslator, QMT_NOTIFICATION_DELEGATION_UPDATE, QMT_NOTIFICATION_INPUT_STATE,
+    convert_elicitation_response, create_elicitation_request, input_state_from_event,
+};
+use crate::shutdown;
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::{self as acp, ByteStreams};
 use querymt_agent_runtime::acp::client_bridge::{
     ClientBridgeMessage, ClientBridgeSender, NotificationForwardingState,
 };
@@ -31,14 +38,7 @@ use querymt_agent_runtime::acp::protocol::{
     ResumeSessionRequest, SessionId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, SetSessionModelRequest,
 };
-use crate::shared::{
-    AcpLiveEventTranslator, QMT_NOTIFICATION_DELEGATION_UPDATE, QMT_NOTIFICATION_INPUT_STATE,
-    convert_elicitation_response, create_elicitation_request, input_state_from_event,
-};
-use crate::shutdown;
 use querymt_agent_runtime::send_agent::SendAgent;
-use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{self as acp, ByteStreams};
 use querymt_agent_services::event_fanout::EventFanout;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -80,7 +80,8 @@ fn session_load_span(req: &LoadSessionRequest) -> tracing::Span {
         session.load.replay_notification_count = tracing::field::Empty,
     );
     if let Some(meta) = req.meta.as_ref()
-        && let Some(parent) = querymt_agent_runtime::acp::trace_context::extract_acp_trace_context_from_meta(meta)
+        && let Some(parent) =
+            querymt_agent_runtime::acp::trace_context::extract_acp_trace_context_from_meta(meta)
     {
         let _ = span.set_parent(parent);
     }
@@ -159,14 +160,7 @@ pub async fn replay_loaded_session_with_cut(
     agent: &querymt_agent_runtime::agent::AgentRuntime,
     session_id: &str,
     capabilities: &crate::shared::AcpSessionUpdateCapabilities,
-) -> Result<
-    (
-        Vec<SessionNotification>,
-        usize,
-        crate::delivery::LoadCut,
-    ),
-    acp::Error,
-> {
+) -> Result<(Vec<SessionNotification>, usize, crate::delivery::LoadCut), acp::Error> {
     // Profile-bound sessions live in their owning runtime's registry.
     let session_ref = agent.owned_session_ref(session_id).await;
     let session_ref_missing = session_ref.is_none();
@@ -257,7 +251,11 @@ pub async fn replay_loaded_session_with_cut(
     // Historical events do not carry profile selectors. Replay the owner's full
     // current configuration, not a partial historical replacement.
     let options = agent
-        .session_config_options(Some(session_id), querymt_agent_runtime::agent::core::AgentMode::Build, None)
+        .session_config_options(
+            Some(session_id),
+            querymt_agent_runtime::agent::core::AgentMode::Build,
+            None,
+        )
         .await?;
     notifications.retain(|notification| {
         !matches!(notification.update, SessionUpdate::ConfigOptionUpdate(_))
@@ -270,9 +268,9 @@ pub async fn replay_loaded_session_with_cut(
         config_index,
         SessionNotification::new(
             SessionId::from(session_id.to_string()),
-            SessionUpdate::ConfigOptionUpdate(querymt_agent_runtime::acp::protocol::ConfigOptionUpdate::new(
-                options,
-            )),
+            SessionUpdate::ConfigOptionUpdate(
+                querymt_agent_runtime::acp::protocol::ConfigOptionUpdate::new(options),
+            ),
         ),
     );
     Ok((notifications, event_count, cut))
@@ -1184,13 +1182,12 @@ fn spawn_event_bridge_forwarder(
                         break;
                     }
                     let ids = delivery.observed_sessions();
-                    let (mut notifications, updates) =
-                        crate::shared::current_session_observations(
-                            &agent,
-                            &ids,
-                            agent.config.event_sink.fanout(),
-                        )
-                        .await;
+                    let (mut notifications, updates) = crate::shared::current_session_observations(
+                        &agent,
+                        &ids,
+                        agent.config.event_sink.fanout(),
+                    )
+                    .await;
                     let stage_updates = translator
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
@@ -1221,8 +1218,7 @@ fn spawn_event_bridge_forwarder(
                     // the stored plans say what the connection missed. The
                     // pre-child stages changed meanwhile go first.
                     let plans =
-                        crate::shared::reconcile_session_plans(&agent, &ids, &translator)
-                            .await;
+                        crate::shared::reconcile_session_plans(&agent, &ids, &translator).await;
                     for (session_id, update) in stage_updates.into_iter().chain(plans) {
                         if bridge
                             .notify(SessionNotification::new(
@@ -1253,7 +1249,9 @@ fn spawn_event_bridge_forwarder(
 }
 
 async fn forward_mesh_access_updates(
-    mut updates: tokio::sync::broadcast::Receiver<querymt_agent_runtime::acp::protocol::ExtNotification>,
+    mut updates: tokio::sync::broadcast::Receiver<
+        querymt_agent_runtime::acp::protocol::ExtNotification,
+    >,
     bridge: ClientBridgeSender,
 ) {
     loop {
@@ -1300,7 +1298,9 @@ async fn forward_mesh_access_updates(
 ///
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Current operations are allowed to complete before exit.
-pub async fn serve_stdio(agent: Arc<querymt_agent_runtime::agent::AgentRuntime>) -> anyhow::Result<()> {
+pub async fn serve_stdio(
+    agent: Arc<querymt_agent_runtime::agent::AgentRuntime>,
+) -> anyhow::Result<()> {
     log::info!("Starting ACP stdio server for QueryMTAgent");
 
     // 1. Create the channel for agent→client communication
@@ -1727,15 +1727,15 @@ mod stdio_tests {
         agent_ext_request, create_elicitation_request, run_bridge_task,
         spawn_event_bridge_forwarder, stored_user_prompt_blocks,
     };
+    use crate::shared::replay_agent_events_with_user_prompts;
+    use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcMessage};
     use querymt_agent_runtime::acp::client_bridge::ClientBridgeSender;
     use querymt_agent_runtime::acp::protocol::{
         AgentRequest, ContentBlock, CreateElicitationRequest, ElicitationAcceptAction,
         ElicitationAction as AcpElicitationAction, ElicitationContentValue, ImageContent,
         PromptResponse, SessionId, SessionNotification, SessionUpdate, StopReason, TextContent,
     };
-    use crate::shared::replay_agent_events_with_user_prompts;
     use querymt_agent_runtime::elicitation::ElicitationAction;
-    use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcMessage};
     use std::collections::BTreeMap;
     use std::sync::Arc;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, split};
@@ -1745,8 +1745,8 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn stdio_forwards_mesh_invalidation_after_lag_without_forwarding_unrelated_updates() {
-        use querymt_agent_runtime::acp::protocol::ExtNotification;
         use querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_PEER_ACCESS_CHANGED;
+        use querymt_agent_runtime::acp::protocol::ExtNotification;
         use serde_json::{json, value::to_raw_value};
 
         let (updates, subscription) = tokio::sync::broadcast::channel(2);
@@ -1873,9 +1873,9 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn corrupt_tool_result_does_not_fail_session_update_replay() {
-        use querymt_agent_runtime::session::backend::StorageBackend;
         use kameo::actor::Spawn;
         use querymt_agent_core::model::{AgentMessage, MessagePart};
+        use querymt_agent_runtime::session::backend::StorageBackend;
 
         let fixture = querymt_agent_runtime::test_utils::TestAgent::new().await;
         let session_id = fixture.create_session().await;
@@ -1960,11 +1960,13 @@ mod stdio_tests {
         let actor_ref = querymt_agent_runtime::agent::session_actor::SessionActor::spawn(actor);
         fixture.handle.registry.lock().await.insert(
             session_id.clone(),
-            std::sync::Arc::new(querymt_agent_runtime::agent::local_session::LocalSession::new(
-                session_id.clone(),
-                actor_ref,
-                fixture.config.clone(),
-            )),
+            std::sync::Arc::new(
+                querymt_agent_runtime::agent::local_session::LocalSession::new(
+                    session_id.clone(),
+                    actor_ref,
+                    fixture.config.clone(),
+                ),
+            ),
         );
 
         let (notifications, _count) = super::replay_loaded_session(
@@ -2317,18 +2319,20 @@ mod stdio_tests {
             if let Some(summary) = fallback {
                 let session = store.get_session(&id).await.unwrap().unwrap();
                 store
-                    .create_intent_snapshot(querymt_agent_runtime::session::domain::IntentSnapshot {
-                        id: 0,
-                        session_id: session.id,
-                        task_id: None,
-                        summary: summary.into(),
-                        constraints: None,
-                        next_step_hint: None,
-                        revision: 1,
-                        source: "user_prompt".into(),
-                        source_ref: None,
-                        created_at: time::OffsetDateTime::now_utc(),
-                    })
+                    .create_intent_snapshot(
+                        querymt_agent_runtime::session::domain::IntentSnapshot {
+                            id: 0,
+                            session_id: session.id,
+                            task_id: None,
+                            summary: summary.into(),
+                            constraints: None,
+                            next_step_hint: None,
+                            revision: 1,
+                            source: "user_prompt".into(),
+                            source_ref: None,
+                            created_at: time::OffsetDateTime::now_utc(),
+                        },
+                    )
                     .await
                     .unwrap();
             }
@@ -2406,8 +2410,8 @@ mod stdio_tests {
 
     #[tokio::test]
     async fn replay_corrects_stale_metadata_without_adding_patches() {
-        use querymt_agent_runtime::acp::protocol::MaybeUndefined;
         use querymt_agent_core::events::AgentEventKind;
+        use querymt_agent_runtime::acp::protocol::MaybeUndefined;
 
         let mut rig = LoadRig::new().await;
         let store = rig.fixture.config.provider.history_store();
@@ -3009,11 +3013,15 @@ mod stdio_tests {
     #[test]
     fn native_elicitation_preserves_decline_and_cancel_actions() {
         let declined = super::convert_elicitation_response(
-            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(AcpElicitationAction::Decline),
+            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
+                AcpElicitationAction::Decline,
+            ),
         )
         .expect("decline response");
         let cancelled = super::convert_elicitation_response(
-            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(AcpElicitationAction::Cancel),
+            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
+                AcpElicitationAction::Cancel,
+            ),
         )
         .expect("cancel response");
 
@@ -3206,11 +3214,13 @@ mod stdio_tests {
                             "selection".to_string(),
                             ElicitationContentValue::String("Production".to_string()),
                         )]);
-                        responder.respond(querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
-                            AcpElicitationAction::Accept(
-                                ElicitationAcceptAction::new().content(content),
+                        responder.respond(
+                            querymt_agent_runtime::acp::protocol::CreateElicitationResponse::new(
+                                AcpElicitationAction::Accept(
+                                    ElicitationAcceptAction::new().content(content),
+                                ),
                             ),
-                        ))
+                        )
                     },
                     agent_client_protocol::on_receive_request!(),
                 )
@@ -3278,7 +3288,9 @@ mod stdio_tests {
                     querymt_agent_runtime::acp::protocol::SessionUpdate::AgentMessageChunk(
                         querymt_agent_runtime::acp::protocol::ContentChunk::new(
                             querymt_agent_runtime::acp::protocol::ContentBlock::Text(
-                                querymt_agent_runtime::acp::protocol::TextContent::new("still alive"),
+                                querymt_agent_runtime::acp::protocol::TextContent::new(
+                                    "still alive",
+                                ),
                             ),
                         ),
                     ),
