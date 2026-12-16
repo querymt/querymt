@@ -95,6 +95,8 @@ jobs:
               - 'crates/querymt-utils/**'
             config:
               - 'crates/agent-config/**'
+              # config depends on querymt-remote (config/mesh.rs)
+              - 'crates/querymt-remote/**'
             runtime:
               - 'crates/agent-runtime/**'
               - 'crates/querymt-remote/**'

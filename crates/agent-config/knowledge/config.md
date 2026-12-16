@@ -81,7 +81,8 @@ to the configured part count first, so those parts neither select vars nor rende
   var is anchored at the config folder (`anchor_vars`, `~` expanded) and is a load error for
   inline TOML (`reject_file_vars`); a `[quorum]` delegate with `vars` is rejected.
 - **MCP servers** (`validate_mcp_servers`): names must be unique within a list, and each server
-  passes `agent::mcp::validate_mcp_server`. The top-level list and each delegate's own list
+  passes `validate_mcp_server` (agent-core `config/mcp.rs`; the kernel re-exports it as
+  `agent::mcp::validate_mcp_server`). The top-level list and each delegate's own list
   are checked separately.
 - **Permissions** (`validate_permissions`): every `permissions.ask` / `always_ask` selector
   must name a configured MCP server (for MCP selectors; a delegate may name the top-level
@@ -130,8 +131,9 @@ the known built-in names include the four `repo_knowledge_*` tools (`available_l
 `PermissionsConfig` (`ask`, `always_ask`, `timeout_sec`) converts to the runtime `Permissions`
 via `to_permissions`. `Permissions::need(tool)` returns `ApprovalNeed::EveryCall` if the tool
 is in `always_ask`, else `Session` if in `ask`, else `None`; hook decisions are merged by the
-caller with `ApprovalNeed::stricter`. `Permissions::unmatched` reports `server.tool` entries
-whose server is connected but exposes no such tool (typos).
+caller with `ApprovalNeed::stricter`. The kernel's `unmatched_permissions`
+(`crates/agent-runtime/src/agent/mcp.rs`) reports `server.tool` entries whose server is
+connected but exposes no such tool (typos).
 
 ## Delegates and delegation settings
 
