@@ -19,7 +19,12 @@ fn icon() -> Result<Icon, String> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(ICON_PNG))
         .read_info()
         .map_err(|e| e.to_string())?;
-    let mut rgba = vec![0; reader.output_buffer_size()];
+    let mut rgba = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .ok_or("png output buffer size out of range")?
+    ];
     let frame = reader.next_frame(&mut rgba).map_err(|e| e.to_string())?;
     if frame.color_type != png::ColorType::Rgba || frame.bit_depth != png::BitDepth::Eight {
         return Err("the tray icon must be 8-bit RGBA".into());
