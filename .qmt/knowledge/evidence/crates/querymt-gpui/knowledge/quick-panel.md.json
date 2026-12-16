@@ -87,7 +87,7 @@
     },
     "row:crates/querymt-gpui/src/quick/tray.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/quick/tray.rs": "sha256-v1:588c75e110392f8de61d65cd1fb57ddfdf92f37effd468296ebfe3364ddf4dc2"
+        "crates/querymt-gpui/src/quick/tray.rs": "sha256-v1:5fcc666aa926e64900968be98637700f825e2056898cbaae68ec3b8a871c72fa"
       },
       "text": "sha256-v1:53cfc251dc455a0df561466fed4a9671e93d24f9ee424eda2329ab0f145fe6b2"
     },
