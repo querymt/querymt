@@ -255,7 +255,11 @@ projection's turn slices, not by scanning for user rows. `turn_patch(range)` bui
 `turn_signature(range)` is its cheap identity (the `uid`s of the edit calls, a `Vec<u64>`) and
 `calls_with_diffs(ids)` returns the expanded calls drawn as a diff (edits, and calls whose
 result is a patch, such as `git diff`). Undo rolls back a whole run to its
-first user message id; fork uses the turn's last agent-identified reply (D7).
+first user message id; fork uses the turn's last agent-identified reply (D7). A fork is asked
+for by identity, not row position: `turn_key(end)` names the turn and `fork_point(end)` the
+message, and `fork_target_of(turn, message_id)` later returns the `ForkTarget` only while that
+turn still exists, is not reverted, and still forks at that message (rows may have moved when
+an older page loaded, or the turn changed, before the request is taken up).
 
 ## Testing
 

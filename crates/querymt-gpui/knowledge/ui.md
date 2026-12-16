@@ -114,7 +114,7 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 
 `QmtApp` keeps the shell (the store, `page`, `nav`, `smooth_scroll`, `app_focus` and
 `preview_focus`, the shared `pane`, `inbox_cards` and `model_picker`, `preview`, `fork`,
-`worktree`, `confirm_undo`, `copied`, the header-press flags, `last_escape`, `dismissed`,
+`worktree`, `confirm_undo` (the session asked from and the turn), `copied`, the header-press flags, `last_escape`, `dismissed`,
 `_subs`) and the page structs that existed before (`AutomationPage`, `DelegateDialog`,
 `SetupState`, `WorkspacesPage`, `TextUi`, `LogView`, `SideUi`). The state of every other
 page or popover is a plain struct held by value, in the module of its page (design D3 and
@@ -218,6 +218,18 @@ pane only through its methods.
   `ConnectorSettings`, `OpenInMain`), handled by `QmtApp` or `QuickPanel`. Opening a
   delegated child session or a verified transcript reference is handled by the pane and
   adds the source to its back stack; it does not emit an app event.
+- `SessionPaneEvent::Fork { turn, message_id }` carries identities, not a row index:
+  the turn action calls `SessionPane::request_fork_at(ix)`, which names the turn
+  (`turn_key`) and its fork message (`fork_point`), and `QmtApp::request_fork` opens the
+  dialog only if `SessionView::fork_target_of(turn, message_id)` still finds that target
+  (a quick panel hand-off may be taken up after the transcript changed).
+- A fork or undo confirmation belongs to the session it was asked from: `ForkDialog::key`
+  and `QmtApp::confirm_undo` (`Option<(SessionKey, String)>`) hold that key, because a quick
+  panel hand-off can show another session in the main window before the user confirms.
+  `show_session` drops an undo confirmation and a fork dialog not yet creating when the
+  session shown changes (a fork being created finishes on its own); `confirm_fork` forks
+  from the dialog's key, and the undo runs only while the main window still shows its key.
+  `ConfirmUndo` is ignored when no session is shown.
 
 ## Composer `+` menu and MCP servers button
 
