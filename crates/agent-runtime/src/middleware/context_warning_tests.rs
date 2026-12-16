@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::watch;
 
 /// Context limit of the tests' manual model, in tokens.
-const LIMIT: usize = 1000;
+const LIMIT: usize = 100_000;
 
 /// A reply that reports `used` tokens of context.
 fn reply_using(used: u32, response: MockChatResponse) -> MockChatResponse {
@@ -148,28 +148,28 @@ async fn notices_after_each_run(
 #[tokio::test]
 async fn warning_stored_once_in_a_run() {
     // 82% of the limit on every step of a run with three tool steps.
-    let counts = notices_after_each_run(manual_limit(), 3, 820, 1).await;
+    let counts = notices_after_each_run(manual_limit(), 3, 82_000, 1).await;
 
     assert_eq!(counts, [1]);
 }
 
 #[tokio::test]
 async fn next_run_above_the_threshold_warns_again() {
-    let counts = notices_after_each_run(manual_limit(), 1, 820, 2).await;
+    let counts = notices_after_each_run(manual_limit(), 1, 82_000, 2).await;
 
     assert_eq!(counts, [1, 2], "each run stores one notice");
 }
 
 #[tokio::test]
 async fn usage_below_the_threshold_stores_no_warning() {
-    let counts = notices_after_each_run(manual_limit(), 3, 500, 1).await;
+    let counts = notices_after_each_run(manual_limit(), 3, 50_000, 1).await;
 
     assert_eq!(counts, [0]);
 }
 
 #[tokio::test]
 async fn warning_turned_off() {
-    let counts = notices_after_each_run(manual_limit().warn_at_percent(0), 3, 820, 1).await;
+    let counts = notices_after_each_run(manual_limit().warn_at_percent(0), 3, 82_000, 1).await;
 
     assert_eq!(counts, [0]);
 }
@@ -265,7 +265,7 @@ async fn sessions_on_different_models_each_get_one_warning() {
         })
     };
     let fixture = UndoTestFixture::with_provider_and_middleware(
-        stepping_provider(3, 820),
+        stepping_provider(3, 82_000),
         vec![
             alternate(Role::BeforeContext),
             context_middleware(manual_limit()),

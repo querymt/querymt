@@ -141,8 +141,8 @@ and suggest concrete fixes. Prioritize findings by severity. Focus on:
 # Note: auto_compact is controlled by [agent.execution.compaction].auto
 [[middleware]]
 type = "context"
-warn_at_percent = 80
-compact_at_percent = 90
+warn_at_percent = 70
+compact_at_percent = 80
 fallback_max_tokens = 150000
 
 # add Context7 as mcp

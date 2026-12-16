@@ -1168,6 +1168,12 @@ pub(crate) struct CompactionModel {
     pub(crate) provider_name: String,
     pub(crate) model: String,
     pub(crate) basis: BillingBasis,
+    /// Output caps resolved with the provider (the configured `max_tokens`
+    /// among them); `None` when unknown.
+    pub(crate) output_caps: Option<OutputCaps>,
+    /// The session's own provider and model, whose token counts calibrate
+    /// the session's estimate margin.
+    pub(crate) is_session_model: bool,
 }
 
 pub(crate) struct ProviderSnapshot {
@@ -1688,11 +1694,14 @@ impl SessionHandle {
     ) -> SessionResult<CompactionModel> {
         let (provider_name, model) = (target.provider.as_str(), target.model.as_str());
         if target.is_session_model {
+            let built = self.snapshot().await?;
             return Ok(CompactionModel {
-                provider: self.provider().await?,
+                provider: Arc::clone(&built.provider),
                 provider_name: target.provider.clone(),
                 model: target.model.clone(),
                 basis: self.billing_basis_for_model(model),
+                output_caps: built.output_caps,
+                is_session_model: true,
             });
         }
 
@@ -1721,9 +1730,11 @@ impl SessionHandle {
         let oauth_backed = built.provider.key_resolver().is_some();
         Ok(CompactionModel {
             basis: resolve_billing_basis(provider_name, model, oauth_backed),
+            output_caps: built.output_caps,
             provider: built.provider,
             provider_name: target.provider.clone(),
             model: target.model.clone(),
+            is_session_model: false,
         })
     }
 

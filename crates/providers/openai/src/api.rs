@@ -3074,9 +3074,11 @@ fn openai_error_kind(code: &str) -> Option<ProviderErrorKind> {
         | "rate_limited"
         | "rate_limit"
         | "too_many_requests" => Some(ProviderErrorKind::RateLimited),
-        "context_length_exceeded" | "context_length_error" | "context_length" => {
-            Some(ProviderErrorKind::ContextWindowExceeded)
-        }
+        // llama-server (llama.cpp) reports `"type": "exceed_context_size_error"`.
+        "context_length_exceeded"
+        | "context_length_error"
+        | "context_length"
+        | "exceed_context_size_error" => Some(ProviderErrorKind::ContextWindowExceeded),
         // usage_limit_reached: account/plan cap (chatgpt-style); same permanent
         // bucket as insufficient_quota so openai-compatible paths (incl. xai chat)
         // do not retry plan caps as TPM rate limits.
@@ -5295,6 +5297,29 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
             let error = classify_openai_http_error(&response);
             assert_eq!(error.is_retryable(), expected_retryable, "status={status}");
         }
+    }
+
+    /// llama-server's own refusal of a prompt longer than its context, so
+    /// the agent compacts and retries instead of failing the turn.
+    #[test]
+    fn classify_http_llama_server_context_overflow() {
+        let response = Response::builder()
+            .status(400)
+            .body(
+                br#"{"error":{"code":400,"message":"request (40000 tokens) exceeds the available context size (32768 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":40000,"n_ctx":32768}}"#
+                    .to_vec(),
+            )
+            .unwrap();
+
+        let error = classify_openai_http_error(&response);
+
+        assert!(matches!(
+            error,
+            LLMError::ProviderResponseError(ref failure)
+                if failure.kind() == ProviderErrorKind::ContextWindowExceeded
+        ));
+        assert!(error.is_context_overflow());
+        assert!(!error.is_retryable());
     }
 
     #[test]

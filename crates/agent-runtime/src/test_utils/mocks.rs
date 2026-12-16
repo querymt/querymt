@@ -361,6 +361,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub struct MockCompactionProvider {
     responses: Arc<Mutex<VecDeque<Result<String, LLMError>>>>,
     received_messages: Arc<Mutex<Vec<Vec<ChatMessage>>>>,
+    received_options: Arc<Mutex<Vec<querymt::chat::GenerationOptions>>>,
     call_count: Arc<AtomicUsize>,
 }
 
@@ -370,6 +371,7 @@ impl MockCompactionProvider {
         Self {
             responses: Arc::new(Mutex::new(responses.into_iter().collect())),
             received_messages: Arc::new(Mutex::new(Vec::new())),
+            received_options: Arc::new(Mutex::new(Vec::new())),
             call_count: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -389,6 +391,11 @@ impl MockCompactionProvider {
         self.received_messages.lock().await.clone()
     }
 
+    /// The generation options each request was sent with.
+    pub async fn get_received_options_async(&self) -> Vec<querymt::chat::GenerationOptions> {
+        self.received_options.lock().await.clone()
+    }
+
     /// Get the number of times chat() was called
     pub fn call_count(&self) -> usize {
         self.call_count.load(Ordering::SeqCst)
@@ -398,6 +405,7 @@ impl MockCompactionProvider {
     pub async fn reset(&self) {
         self.call_count.store(0, Ordering::SeqCst);
         self.received_messages.lock().await.clear();
+        self.received_options.lock().await.clear();
     }
 }
 
@@ -409,6 +417,7 @@ impl querymt::chat::ChatProvider for MockCompactionProvider {
             .lock()
             .await
             .push(call.messages.to_vec());
+        self.received_options.lock().await.push(call.options);
 
         let mut responses = self.responses.lock().await;
         match responses.pop_front() {

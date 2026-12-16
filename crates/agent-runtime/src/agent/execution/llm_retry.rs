@@ -7,7 +7,7 @@ use crate::agent::utils::genai::RequestAttempts;
 use crate::agent::utils::u32_from_usize;
 use futures_util::{Stream, StreamExt};
 use log::{info, warn};
-use querymt::chat::StreamChunk;
+use querymt::chat::{StreamChunk, StructuredStreamEvent};
 use querymt::error::LLMError;
 use querymt_agent_core::events::AgentEventKind;
 use std::future::Future;
@@ -372,8 +372,13 @@ pub(super) async fn next_stream_chunk(
     }
 }
 
+/// Whether a chunk is output the attempt has committed to: once one is seen,
+/// a retry may duplicate visible output and a failure is no longer recovered
+/// by compacting. Response metadata (`response.created`, `message_start`)
+/// only opens the response, so a refusal right after it is still recoverable.
 pub(super) fn stream_chunk_commits_output(chunk: &StreamChunk) -> bool {
     match chunk {
+        StreamChunk::Structured(StructuredStreamEvent::ResponseMetadata { .. }) => false,
         StreamChunk::Structured(_) => true,
         StreamChunk::Text(text) | StreamChunk::Thinking(text) => !text.is_empty(),
         StreamChunk::ThinkingSignature(_) | StreamChunk::RedactedThinking(_) => true,
@@ -1651,6 +1656,33 @@ mod tests {
         assert!(!stream_chunk_commits_output(&StreamChunk::Done {
             finish_reason: FinishReason::Stop,
         }));
+    }
+
+    #[test]
+    fn response_metadata_does_not_commit_output_but_structured_content_does() {
+        assert!(!stream_chunk_commits_output(&StreamChunk::Structured(
+            StructuredStreamEvent::ResponseMetadata {
+                response_id: Some("resp_1".into()),
+                status: None,
+                usage: Some(querymt::Usage::default()),
+                finish_reason: None,
+                provenance: None,
+            }
+        )));
+        assert!(stream_chunk_commits_output(&StreamChunk::Structured(
+            StructuredStreamEvent::ReasoningPartDelta {
+                output_index: 0,
+                part: querymt::chat::ReasoningPartKind::Summary,
+                part_index: 0,
+                delta: "x".into(),
+            }
+        )));
+        assert!(stream_chunk_commits_output(&StreamChunk::Structured(
+            StructuredStreamEvent::FunctionArgumentsDelta {
+                output_index: 0,
+                delta: "{".into(),
+            }
+        )));
     }
 
     fn overloaded_error(retry_after_secs: Option<u64>) -> LLMError {

@@ -23,6 +23,7 @@ use crate::knowledge::KnowledgeStore;
 use crate::knowledge::repository::RepositoryKnowledgeRegistry;
 use crate::knowledge::repository::budget::DeliveryBudget;
 use crate::middleware::{AgentStats, HookCx, HookInputs, PendingNotice};
+use crate::session::context_budget::PromptBasis;
 use crate::session::error::SessionResult;
 use crate::session::provider::{ResolvedModel, SessionHandle};
 use crate::session::runtime::RuntimeContext;
@@ -326,6 +327,10 @@ pub(crate) struct Turn {
     /// Files the run's tool calls changed. It starts empty and goes with the
     /// run, so nothing of an earlier or another run is ever in it.
     pub changed_paths: querymt_agent_index::DiffPaths,
+    /// What the provider counted for the last request of the run and what we
+    /// estimated for it. The next request is sized from it. `None` before the
+    /// first counted reply and after a compaction, which rewrites the history.
+    pub prompt_basis: Option<PromptBasis>,
     /// Counters and flags that bound the run.
     pub(super) budgets: TurnBudgets,
 }
@@ -372,6 +377,7 @@ impl Turn {
             budget_warnings: BudgetWarnings::default(),
             snapshot: PreTurnSnapshot::None,
             changed_paths: Default::default(),
+            prompt_basis: None,
             budgets: TurnBudgets::default(),
         }
     }
@@ -524,6 +530,9 @@ pub(crate) struct TurnBudgets {
     llm_requests: u32,
     /// Value of `llm_requests` at the last automatic compaction.
     last_compaction_request: Option<u32>,
+    /// Times a request the provider refused as too long was answered by
+    /// compacting and sending it again.
+    overflow_recoveries: u8,
     /// Step at which the last periodic progress review was queued.
     last_objective_checkpoint_step: usize,
     /// Whether the latest request offered the task-completion tool.
@@ -599,6 +608,15 @@ impl TurnBudgets {
         );
         self.last_compaction_request = Some(self.llm_requests);
         Ok(())
+    }
+
+    /// Spend the run's one recovery from a request the provider refused as
+    /// too long: `true` the first time, `false` after, so a request that is
+    /// still refused after compaction fails instead of looping.
+    pub(crate) fn take_overflow_recovery(&mut self) -> bool {
+        let available = self.overflow_recoveries == 0;
+        self.overflow_recoveries = self.overflow_recoveries.saturating_add(1);
+        available
     }
 
     /// Step of the last periodic progress review.
