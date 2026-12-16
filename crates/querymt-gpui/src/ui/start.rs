@@ -1092,12 +1092,9 @@ mod launch_option_tests {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| crate::store::launch::peer_fixture());
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| crate::store::launch::peer_fixture()));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -1160,12 +1157,9 @@ mod launch_option_tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -1230,12 +1224,9 @@ mod mode_model_tests {
         let mut store = crate::store::launch::models_fixture(0);
         let _ = store.rpc_for_test("test-agent");
         setup(&mut store);
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

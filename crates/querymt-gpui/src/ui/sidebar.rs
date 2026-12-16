@@ -1403,12 +1403,9 @@ mod ui_tests {
                 )
             })
             .collect();
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         render(handle, cx);
         (handle, app, rpc, requests)

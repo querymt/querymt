@@ -386,7 +386,7 @@ pub(super) fn turn_actions(
                 )
                 .xsmall()
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |_, cx| cx.emit(SessionPaneEvent::Fork { end: ix }));
+                    let _ = weak.update(cx, |this, cx| this.request_fork_at(ix, cx));
                 }),
             )
         })

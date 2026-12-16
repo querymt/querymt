@@ -795,16 +795,12 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let source: SharedString = source.to_string().into();
-        let (handle, view) = cx.update(|cx| {
-            open_window(Default::default(), cx, |_, cx| {
-                cx.new(|_| Fixture {
-                    source,
-                    width: px(width),
-                })
+        crate::ui::test_window::open(cx, None, |_, cx| {
+            cx.new(|_| Fixture {
+                source,
+                width: px(width),
             })
-            .unwrap()
-        });
-        (handle, view)
+        })
     }
 
     /// Frame the window and give the column's size.

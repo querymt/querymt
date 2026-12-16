@@ -17,7 +17,7 @@ if [[ "${1:-}" == "--release" ]]; then
 fi
 
 # Stable Rust: Cargo.toml leaves out gpui-kit's `web-threads` feature, so
-# gpui-pre-web does not pull in `wasm_thread` (a nightly-only feature gate). The
+# GPUI's web platform does not pull in `wasm_thread` (a nightly-only feature gate). The
 # app runs single-threaded (see src/main.rs), so no special server headers are needed.
 cargo build --locked -p querymt-gpui --bin querymt-gpui --target wasm32-unknown-unknown --profile "$profile"
 

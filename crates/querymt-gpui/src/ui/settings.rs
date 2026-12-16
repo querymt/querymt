@@ -1767,22 +1767,19 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let store = crate::store::automations::schedule_ui_fixture();
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            let window = gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store.clone(), window, cx))
-            })
-            .unwrap();
-            // The host starts with the panel off; a desktop without a
-            // shortcut service is stood in for before it is turned on, so
-            // that no real shortcut, tray icon or socket is created.
-            let host = QuickHost::install(store.clone(), Some(window.clone()), cx);
-            host.update(cx, |host, _| {
-                host.set_hotkey_for_test(Hotkey::Unavailable("no GlobalShortcuts portal".into()))
-            });
-            store.update(cx, |s, _| s.prefs_mut().quick.enabled = true);
-            window
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store.clone(), window, cx))
         });
+        // The host starts with the panel off; a desktop without a
+        // shortcut service is stood in for before it is turned on, so
+        // that no real shortcut, tray icon or socket is created.
+        let host =
+            cx.update(|cx| QuickHost::install(store.clone(), Some((handle, app.clone())), cx));
+        host.update(cx, |host, _| {
+            host.set_hotkey_for_test(Hotkey::Unavailable("no GlobalShortcuts portal".into()))
+        });
+        store.update(cx, |s, _| s.prefs_mut().quick.enabled = true);
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
@@ -1818,14 +1815,14 @@ mod tests {
             .accounts
             .by_provider
             .insert("test".into(), AccountEntry::Ok(account));
-        let (handle, app) = cx.update(|cx| {
+        let store = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+
+            cx.new(|_| store)
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -1848,21 +1845,13 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let store = crate::store::automations::schedule_ui_fixture();
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            // Tall: the Advanced section is far down the General page.
-            let options = gpui_kit::WindowOptions {
-                window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::bounds(
-                    gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
-                    gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
-                ))),
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
-        });
+        let store = cx.update(|cx| cx.new(|_| store));
+        // Tall: the Advanced section is far down the General page.
+        let (handle, app) = crate::ui::test_window::open(
+            cx,
+            Some(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.))),
+            |window, cx| cx.new(|cx| QmtApp::new(store, window, cx)),
+        );
         let store = cx.update(|cx| app.read(cx).store.clone());
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -1889,12 +1878,9 @@ mod tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let store = cx.update(|cx| app.read(cx).store.clone());
         let render = |cx: &mut gpui_kit::TestAppContext| {
@@ -1987,13 +1973,9 @@ mod tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         prefs(store.prefs_mut());
-        let (handle, app, store) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            let (handle, app) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store.clone(), window, cx))
-            })
-            .unwrap();
-            (handle, app, store)
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store.clone(), window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

@@ -9,10 +9,13 @@ use gpui_kit::*;
 use super::agents::modal_scrim;
 use super::{QmtApp, kit};
 use crate::session::ForkTarget;
+use crate::session::open::SessionKey;
 use crate::theme::palette;
 
 /// The fork confirmation: what the fork keeps, and its progress.
 pub(super) struct ForkDialog {
+    /// The session forked: the one shown when the fork was asked for.
+    pub(super) key: SessionKey,
     pub(super) target: ForkTarget,
     /// Title of the source session, for the description.
     source: String,
@@ -21,9 +24,10 @@ pub(super) struct ForkDialog {
 }
 
 impl QmtApp {
-    /// Ask before forking the open session from the turn closing at item
-    /// `end` (desktop `openForkDialog`).
-    pub(super) fn request_fork(&mut self, end: usize, cx: &mut Context<Self>) {
+    /// Ask before forking the open session from turn `turn` at `message_id`
+    /// (desktop `openForkDialog`). Nothing is asked when that turn is gone or
+    /// no longer forks there.
+    pub(super) fn request_fork(&mut self, turn: &str, message_id: &str, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let Some(skey) = self.main_key(cx) else {
             return;
@@ -37,10 +41,11 @@ impl QmtApp {
         if view.loading || view.running() || view.undo_pending {
             return;
         }
-        let Some(target) = view.fork_target(end) else {
+        let Some(target) = view.fork_target_of(turn, message_id) else {
             return;
         };
         self.fork = Some(ForkDialog {
+            key: skey,
             target,
             source: view.title.clone(),
             pending: false,
@@ -52,12 +57,12 @@ impl QmtApp {
     /// Create the fork; the store opens it, then the dialog closes. A
     /// failure stays in the dialog.
     pub(super) fn confirm_fork(&mut self, cx: &mut Context<Self>) {
-        let Some(skey) = self.main_key(cx) else {
-            return;
-        };
         let Some(dialog) = self.fork.as_mut().filter(|d| !d.pending) else {
             return;
         };
+        // The message belongs to the session the fork was asked from, not
+        // necessarily the one shown now.
+        let skey = dialog.key.clone();
         let message_id = dialog.target.message_id.clone();
         let Some(task) = self
             .store
@@ -73,13 +78,29 @@ impl QmtApp {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                // Only this request's dialog: another may have replaced it.
+                let ours = this
+                    .fork
+                    .as_ref()
+                    .is_some_and(|d| d.pending && d.key == skey);
+                if !ours {
+                    if let Err(err) = result {
+                        tracing::warn!(error = %err, "fork failed");
+                    }
+                    return;
+                }
                 match result {
                     Ok(_) => this.fork = None,
-                    Err(err) => {
+                    // A retry is offered only over the session it forks.
+                    Err(err) if this.main_key(cx).as_ref() == Some(&skey) => {
                         if let Some(dialog) = this.fork.as_mut() {
                             dialog.pending = false;
                             dialog.error = Some(err);
                         }
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "fork failed after the session changed");
+                        this.fork = None;
                     }
                 }
                 cx.notify();
@@ -217,6 +238,19 @@ mod tests {
         requests: async_channel::Receiver<String>,
     }
 
+    /// Ask to fork the main session's turn closing at row `row`, as its
+    /// fork button does.
+    fn ask_fork(app: &mut QmtApp, row: usize, cx: &mut gpui_kit::Context<QmtApp>) {
+        let (turn, message_id) = {
+            let view = app.main_view(cx).expect("main view");
+            (
+                view.turn_key(row).expect("turn").to_owned(),
+                view.fork_point(row).expect("fork point").to_owned(),
+            )
+        };
+        app.request_fork(&turn, &message_id, cx);
+    }
+
     /// The open session `s` with turns u1 → r-u1 and u2 → r-u2, on an agent
     /// that can fork.
     fn harness(cx: &mut gpui_kit::TestAppContext) -> Harness {
@@ -244,16 +278,15 @@ mod tests {
             .catalog
             .can_fork_sessions = true;
         let main_view = view;
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 store.install_main_for_test(main_view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         Harness {
             handle,
@@ -269,7 +302,7 @@ mod tests {
         cx.update_window(h.handle, |_, window, cx| {
             h.app.update(cx, |app, cx| {
                 app.go(Page::Session, cx);
-                app.request_fork(1, cx);
+                ask_fork(app, 1, cx);
                 let dialog = app.fork.as_ref().expect("fork dialog");
                 assert_eq!(dialog.target.message_id, "r-u1");
                 assert_eq!(dialog.target.prompt, "prompt u1");
@@ -313,6 +346,119 @@ mod tests {
             assert_eq!(fork.fork_origin.as_deref(), Some("user"));
             assert!(!store.fork_pending(&crate::session::open::SessionKey::new("test-agent", "s")));
         });
+    }
+
+    /// A fork or undo asked from session `s` (as a quick panel hand-off
+    /// does) is dropped when another session is shown before it is
+    /// confirmed: its message belongs to `s`, not to the new session.
+    #[gpui_kit::test]
+    fn confirmations_do_not_survive_a_session_change(cx: &mut gpui_kit::TestAppContext) {
+        use crate::session::open::{SessionKey, SessionRef};
+        use crate::ui::session_pane::SessionPaneEvent;
+        use gpui_kit::AppContext as _;
+        let h = harness(cx);
+        cx.update_window(h.handle, |_, window, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                ask_fork(app, 1, cx);
+                app.apply_pane_event(SessionPaneEvent::ConfirmUndo("u1".into()), window, cx);
+                let dialog = app.fork.as_ref().expect("fork dialog");
+                assert_eq!(dialog.key, SessionKey::new("test-agent", "s"));
+                assert_eq!(
+                    app.confirm_undo.as_ref().map(|(k, _)| k.clone()),
+                    Some(SessionKey::new("test-agent", "s"))
+                );
+                // Showing the same session again keeps them.
+                app.show_session(
+                    SessionRef {
+                        key: SessionKey::new("test-agent", "s"),
+                        cwd: "/w".into(),
+                        title: "Source".into(),
+                    },
+                    cx,
+                );
+                assert!(app.fork.is_some() && app.confirm_undo.is_some());
+                // Another session: both are dropped.
+                app.show_session(
+                    SessionRef {
+                        key: SessionKey::new("test-agent", "b"),
+                        cwd: "/w".into(),
+                        title: "Other".into(),
+                    },
+                    cx,
+                );
+                assert!(app.fork.is_none(), "the fork dialog is dropped");
+                assert!(app.confirm_undo.is_none(), "the undo is dropped");
+                // Confirming afterwards forks nothing.
+                app.confirm_fork(cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let forks: Vec<Value> = std::iter::from_fn(|| h.requests.try_recv().ok())
+            .map(|text| serde_json::from_str(&text).unwrap())
+            .filter(|r: &Value| r["method"] == "session/fork")
+            .collect();
+        assert!(forks.is_empty(), "no fork was sent: {forks:?}");
+    }
+
+    /// A hand-off names its turn and message: a turn that is gone, or no
+    /// longer forks at that message, asks nothing.
+    #[gpui_kit::test]
+    fn a_fork_request_no_longer_matching_its_turn_asks_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::session_pane::SessionPaneEvent;
+        use gpui_kit::AppContext as _;
+        let h = harness(cx);
+        cx.update_window(h.handle, |_, window, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                let turn = app.main_view(cx).unwrap().turn_key(1).unwrap().to_owned();
+                let event = |turn: &str, message_id: &str| SessionPaneEvent::Fork {
+                    turn: turn.into(),
+                    message_id: message_id.into(),
+                };
+                app.apply_pane_event(event(&turn, "r-u2"), window, cx);
+                assert!(app.fork.is_none(), "another turn's message");
+                app.apply_pane_event(event("gone", "r-u1"), window, cx);
+                assert!(app.fork.is_none(), "a turn no longer shown");
+                app.apply_pane_event(event(&turn, "r-u1"), window, cx);
+                let dialog = app.fork.as_ref().expect("the turn itself");
+                assert_eq!(dialog.target.message_id, "r-u1");
+            });
+        })
+        .unwrap();
+    }
+
+    /// A fork still being created when another session is shown finishes
+    /// on its own, but its failure is not offered for retry over that
+    /// other session.
+    #[gpui_kit::test]
+    fn a_fork_failing_after_a_session_change_is_not_retried_there(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::session::open::{SessionKey, SessionRef};
+        let h = harness(cx);
+        let request = fork_request(&h, cx);
+        h.app.update(cx, |app, cx| {
+            app.show_session(
+                SessionRef {
+                    key: SessionKey::new("test-agent", "b"),
+                    cwd: "/w".into(),
+                    title: "Other".into(),
+                },
+                cx,
+            );
+            assert!(
+                app.fork.as_ref().is_some_and(|d| d.pending),
+                "still creating"
+            );
+        });
+        h.rpc.handle(
+            &json!({ "id": request["id"], "error": { "code": -32603, "message": "boom" } })
+                .to_string(),
+        );
+        cx.run_until_parked();
+        cx.update(|cx| assert!(h.app.read(cx).fork.is_none(), "no retry over b"));
     }
 
     #[gpui_kit::test]

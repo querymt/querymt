@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Changed
+
+- **QueryMT Desktop moves to GPUI Kit 1.0 and the official GPUI.** The app was
+  built on GPUI Kit 0.12 and a Kit-maintained GPUI snapshot; it now uses
+  `gpui-kit` 1.0 and the official `gpui` 0.3.0 crates (native, web, the
+  `hot-patch` feature and the film harness). Windows now open asynchronously:
+  a second request for the main window or the quick panel while one is still
+  opening waits for it instead of opening another window, a desktop that
+  refuses the main window at startup prints "QueryMT Desktop could not open its
+  main window at startup: <reason>" and exits with status 1, and the quick panel still falls back to a normal window where the
+  desktop refuses its preferred kind. Behaviour the upgrade brings with it:
+  - Buttons and toggles show a focus ring only for keyboard focus, not after a
+    click.
+  - On macOS, Ctrl-F, Ctrl-B, Ctrl-H and Ctrl-K move and delete inside a
+    focused text field, as in native fields. Ctrl-B therefore no longer toggles
+    the sidebar while a text field is focused; Cmd-B still does.
+  - Pasting several lines into a single-line field turns each line break into
+    a space.
+  - Moving focus with Tab, the arrows, Home/End or Page Up/Down scrolls the
+    focused control into view.
+  - A tooltip closes on any mouse press.
+  - Inline images in Markdown sit on the text baseline instead of the middle of
+    the line.
+  - Markdown gains footnotes, `<sup>`, `<sub>` and more inline HTML tags.
+
+### Added
+
+- **A UI driver for QueryMT Desktop developers.** A `driver` cargo feature and
+  `cargo d-gpui` run a debug build that a script or a coding agent can click,
+  type into and screenshot when `GPUI_KIT_DRIVER` is set. It is a developer
+  tool: release and packaged builds never start it, and the quick panel is not
+  driven. See "Driving the app" in
+  `crates/querymt-gpui/knowledge/development.md`.
+
 ## 1.0.0 - 2026-12-11
 
 ### Added

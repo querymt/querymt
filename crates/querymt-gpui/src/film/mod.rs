@@ -306,7 +306,7 @@ fn open(resolved: &Resolved) -> Film {
     if let Some(address) = &resolved.address {
         seed(&mut cx, &store, address);
     }
-    let (main, app) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         if let Some(open) = &scene.world.session {
             store.update(cx, |store, cx| {
                 let cwd = scene
@@ -338,11 +338,12 @@ fn open(resolved: &Resolved) -> Film {
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| QmtApp::new(shared, window, cx))
         })
-        .expect(
-            "open the window (on Linux this needs a Vulkan or GL driver, \
-             e.g. mesa-vulkan-drivers for lavapipe)",
-        )
     });
+    cx.run_until_parked();
+    let (main, app) = crate::ui::test_window::ready(opening).expect(
+        "open the window (on Linux this needs a Vulkan or GL driver, \
+         e.g. mesa-vulkan-drivers for lavapipe)",
+    );
     let has_session = scene.world.session.is_some();
     let page = scene.world.page.map(|page| match page {
         PageName::Start => Page::Start,

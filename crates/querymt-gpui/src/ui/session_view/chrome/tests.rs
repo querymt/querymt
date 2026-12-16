@@ -131,9 +131,7 @@ impl Rig {
     /// longer active and a later [`Self::activate`] fires the observer
     /// again (activating the active window does not).
     fn activate_elsewhere(&self, cx: &mut TestAppContext) {
-        let (other, _) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Elsewhere)).unwrap()
-        });
+        let (other, _) = crate::ui::test_window::open(cx, None, |_, cx| cx.new(|_| Elsewhere));
         cx.update_window(other, |_, window, _| window.activate_window())
             .unwrap();
         cx.run_until_parked();

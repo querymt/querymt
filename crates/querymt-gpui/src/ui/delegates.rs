@@ -985,8 +985,8 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = crate::store::automations::schedule_ui_fixture();
                 store.install_main_for_test(crate::session::SessionView::new(
                     "test-agent",
@@ -1007,11 +1007,10 @@ mod tests {
                     .unwrap(),
                 );
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -1054,19 +1053,18 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = crate::store::automations::schedule_ui_fixture();
                 store.install_main_for_test(
                     crate::session::SessionView::new("test-agent", "s", "/w", "Session"),
                     cx,
                 );
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let local_target = |remote: Option<crate::store::RemoteOwner>,
                             cx: &mut gpui_kit::TestAppContext| {
@@ -1148,19 +1146,18 @@ mod tests {
             )
             .unwrap(),
         );
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 store.install_main_for_test(
                     crate::session::SessionView::new("test-agent", "s", "/w", "Session"),
                     cx,
                 );
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

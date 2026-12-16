@@ -27,6 +27,33 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
 - Every opening builds a **new window and a new `SessionPane`** (Compact density) from
   `QuickState`; closing writes the session and draft back. Text inputs belong to a window,
   so panes are not reused across windows.
+- **Windows open asynchronously** (gpui-kit 1.0, change design D4/D5). `panel::open_window`
+  returns a task; `QuickHost::show` keeps it in `opening_panel` (`PanelOpening`: the task,
+  the `Resume` it opens with, `cancelled`, `reopen`, `expired`) and `panel_opened` takes the window
+  when it resolves. While it opens, the session and draft are held by the opening, not by
+  `state`; `show` is a no-op, and `toggle`/`hide` cancel it (the resume goes back to the
+  state at once and the window that still comes up is closed in `panel_opened`, because a
+  window request already made can still complete). Showing again while a cancelled opening is
+  on its way takes it back, or, when the resume had expired (`release_if_due`), marks it
+  `reopen` so a fresh opening starts after it resolves. The expiry is remembered on the
+  opening (`expired`): the release timer sets it when it releases the state while a cancelled
+  opening is still on its way, so a later `show` does not take back a window that holds the
+  already released session and draft even though the state no longer shows the expiry. A
+  failed opening warns and returns the
+  resume. A panel that closed before the host listened for `Closed` is detected
+  (`QuickPanel::is_closed`, `kept`) and its session and draft returned (`return_resume`);
+  `live_panel` likewise forgets a window that went away unheard. `first_to_open` tries each
+  window kind in order and returns the first success or the last error.
+- **The main window** is reopened the same way: `with_main(request, cx)` runs a
+  `MainRequest` now when the window is open, otherwise queues it in `after_main` and starts
+  one `opening_main` task; `main_opened` runs the queued requests in order, or warns and
+  drops them. `show_main`, `open_in_main` and the link handling go through it.
+  `open_in_main` takes `from` (a `HandoffFrom`: the asking panel's entity id with the
+  session and draft it showed when it asked) and closes only that panel, and only while it
+  still shows those (`HandoffFrom::matches`), so a panel opened, or a draft typed or session
+  picked in it, while the main window was reopening stays. At startup `QuickHost::install`
+  runs once the main window exists (`open_at_startup` in `main.rs`); `--quick` installs it
+  with no main window.
 - `Picks { cwd, reasoning, mode }` are the panel's own. `Picks` holds no model: the
   model of the next quick chat is the mode's model, `launch_model(agent, mode_now)`, which
   the bar's label, the launch and the picker's chosen row all read. A pick before the first
@@ -223,6 +250,12 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
 
 `src/quick/tests.rs` covers summoning, dismissing, quick chats, the session picker and the
 hand-off to the main window, using GPUI's test context and clock (`advance_clock`). It also
+covers the asynchronous openings: cancelling and taking back an opening, a reopen after the
+resume expired (also when the release timer fires while a cancelled opening is on its way),
+a failed opening returning the resume, a panel that closed before the host
+listened, a hand-off leaving a replacement panel or a draft typed while the main window
+reopens, and queued main-window requests keeping their order (`first_to_open` is tested
+with fake kinds). It also
 covers the mode's model in the panel: the bar's label following the quick chat's mode, a
 pick becoming that mode's model (and leaving other modes alone) and a recent pick the main
 window's picker lists, Shift+click on the model before the first prompt, in a conversation
@@ -244,8 +277,8 @@ in `src/ui/session_view/render_ctx/tests.rs` (the old `compact_tests`), `overlay
 
 | File | Purpose |
 |------|---------|
-| `../src/quick/mod.rs` | `QuickHost`, `QuickState`, `Picks` (no model), show/hide/toggle, release timer, enable/disable. |
-| `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers (sheets, `set_sheet`), the session list's keys (Cmd/Ctrl+P, Cmd/Ctrl+1…8), `swap_model`, sizing. |
+| `../src/quick/mod.rs` | `QuickHost`, `QuickState`, `Picks` (no model), show/hide/toggle with the asynchronous panel and main-window openings (`PanelOpening`, `with_main`), release timer, enable/disable. |
+| `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers (sheets, `set_sheet`), the session list's keys (Cmd/Ctrl+P, Cmd/Ctrl+1…8), `swap_model`, sizing, `open_window` (a task) and `first_to_open`. |
 | `../src/quick/hotkey.rs` | Global shortcut backends, shortcut recording, and recognizing the held shortcut (`is_shortcut`, `held_shortcut`). |
 | `../src/quick/instance.rs` | Single instance socket, `--quick` and `qmt://` link forwarding. |
 | `../src/quick/links.rs` | Links held until the host exists or while the signal queue is full, delivery as `Signal::Join`, token-free logging. |
