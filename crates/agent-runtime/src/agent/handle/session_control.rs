@@ -185,6 +185,7 @@ impl AgentRuntime {
         Ok(())
     }
 
+    /// The profile runtime (built if needed) and binding of a profile-bound session.
     pub async fn bound_session_handle(
         &self,
         session_id: &str,

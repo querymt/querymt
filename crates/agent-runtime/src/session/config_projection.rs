@@ -12,6 +12,7 @@ use querymt_agent_core::events::AgentEventKind;
 /// The mode, reasoning-effort and model options a session's events last set.
 #[derive(Default)]
 pub struct SessionConfigProjection {
+    /// The options as last set (the ACP translator seeds them).
     pub options: Vec<SessionConfigOption>,
 }
 
@@ -127,8 +128,8 @@ mod tests {
     }
 }
 
-/// Test-support accessor (`pub` under `test-support` only): the options stay a
-/// `pub(crate)` field.
+/// Test-support accessor (`pub` under `test-support` only), kept for the tests
+/// that read the options through it; the field is `pub` since task 9.3.
 #[cfg(any(test, feature = "test-support"))]
 mod test_access {
     use super::*;

@@ -109,12 +109,14 @@ pub enum ClientBridgeMessage {
     },
 }
 
+/// The first failure of a connection's notification forwarding, kept until the next flush.
 #[derive(Default)]
 pub struct NotificationForwardingState {
     pending_error: Option<String>,
 }
 
 impl NotificationForwardingState {
+    /// Records a forwarding result; only the first error is kept.
     pub fn record_result<E: std::fmt::Debug>(&mut self, result: Result<(), E>) {
         if let Err(error) = result
             && self.pending_error.is_none()
@@ -123,6 +125,7 @@ impl NotificationForwardingState {
         }
     }
 
+    /// The kept error, if any, cleared for the next flush.
     pub fn take_flush_result(&mut self) -> Result<(), String> {
         match self.pending_error.take() {
             Some(error) => Err(error),

@@ -17,11 +17,6 @@
   delegation watchdog no longer cancels a delegate for a long quiet command,
   such as a test run piped through `tail`.
 
-- **`querymt_agent::acp::elicitation_recovery`** is a second path of the
-  recovery module (the first, `querymt_agent::control::elicitation_recovery`,
-  is unchanged): the façade re-exports the whole `querymt_agent_acp` package
-  with a glob (task 9.3).
-
 ### Changed
 
 - **BREAKING (Rust API, `querymt-agent-runtime`): the ACP package is

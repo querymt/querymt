@@ -379,6 +379,7 @@ impl AgentRuntime {
         }
     }
 
+    /// The configuration options of the live session `session_id`, or of `mode` without an id.
     pub async fn session_config_options(
         &self,
         session_id: Option<&str>,
@@ -1168,6 +1169,7 @@ impl AgentRuntime {
         Ok(response)
     }
 
+    /// The stored title of a session; `None` when the store does not name sessions.
     pub async fn persisted_session_title(
         &self,
         session_id: &str,
