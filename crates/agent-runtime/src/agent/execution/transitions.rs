@@ -731,18 +731,20 @@ fn fail_llm_call(
     map_failed_llm_call(error, streaming, env)
 }
 
-/// A stream that failed after it opened. Before any semantic output it is
-/// recovered like a request that failed to open ([`fail_llm_call`]), so a
-/// "too long" refusal delivered as a stream error still compacts once. Once
-/// output has reached the client it is a terminal error.
+/// A streamed request that failed. While no attempt of the request has
+/// committed output it is recovered like a request that failed to open
+/// ([`fail_llm_call`]), so a "too long" refusal delivered as a stream error
+/// still compacts once. Once any attempt's output has reached the client it
+/// is a terminal error. `request_output_seen` covers every attempt of the
+/// logical request, not only the one that failed.
 fn fail_stream(
     config: &AgentConfig,
     error: LLMError,
-    semantic_output_seen: bool,
+    request_output_seen: bool,
     env: &TurnEnv,
     turn: &mut Turn,
 ) -> Result<Step, TurnError> {
-    if semantic_output_seen {
+    if request_output_seen {
         return Err(contextualize_llm_error(error, "streaming", env));
     }
     fail_llm_call(config, error, true, env, turn)
@@ -1370,6 +1372,11 @@ pub(super) async fn transition_call_llm(
             )
             .with_attempts(request_attempts.clone());
             let mut timing = genai::StreamTiming::default();
+            // Output any attempt of this request has committed. Once set, a
+            // failure is terminal: the client has seen output a compaction
+            // and resend would not take back. The attempt-local flag below
+            // only shapes the retry warning.
+            let mut request_output_seen = false;
             let streamed_output: ChatOutput = 'stream: loop {
                 let mut semantic_output_seen = false;
 
@@ -1466,7 +1473,7 @@ pub(super) async fn transition_call_llm(
                             return Ok(Step::Break(CycleOutcome::Cancelled));
                         }
                         super::llm_retry::StreamFailureAction::Terminal(error) => {
-                            return fail_llm_call(config, error, true, env, turn);
+                            return fail_stream(config, error, request_output_seen, env, turn);
                         }
                     },
                 };
@@ -1528,14 +1535,27 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return fail_stream(config, error, semantic_output_seen, env, turn);
+                                return fail_stream(config, error, request_output_seen, env, turn);
                             }
                         },
                     };
 
                     timing.chunk_received(&chat_span, genai::chunk_commits_output(&chunk));
                     response_started = true;
-                    semantic_output_seen |= super::llm_retry::stream_chunk_commits_output(&chunk);
+                    if super::llm_retry::stream_chunk_commits_output(&chunk) {
+                        semantic_output_seen = true;
+                        request_output_seen = true;
+                    }
+                    // Usage carried by response metadata belongs to this
+                    // attempt even when the accumulator rejects the chunk or
+                    // a later metadata chunk carries none.
+                    if let StreamChunk::Structured(StructuredStreamEvent::ResponseMetadata {
+                        usage: Some(usage),
+                        ..
+                    }) = &chunk
+                    {
+                        attempt.observe_usage(Some(usage.clone()));
+                    }
 
                     // Canonical accumulation. Accumulator violations are provider
                     // stream-contract failures and follow the retry policy.
@@ -1567,7 +1587,7 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return fail_stream(config, error, semantic_output_seen, env, turn);
+                                return fail_stream(config, error, request_output_seen, env, turn);
                             }
                         }
                     }
@@ -1836,7 +1856,7 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return fail_stream(config, error, semantic_output_seen, env, turn);
+                                return fail_stream(config, error, request_output_seen, env, turn);
                             }
                         }
                     }
@@ -3865,6 +3885,107 @@ mod tests {
                 })
                 .collect();
             (state, seen, factory, held)
+        }
+
+        /// Run a streamed request over scripted physical attempts and return
+        /// what the call ends in.
+        async fn run_streamed_attempts(attempts: Vec<TimedChunks>) -> Result<Step, TurnError> {
+            let (mut fixture, _factory) = timed_fixture(true, attempts, "openai", None).await;
+            Arc::make_mut(&mut fixture.config)
+                .execution_policy
+                .rate_limit
+                .max_stream_retries = 2;
+            let (exec, mut turn) = fixture.turn().await;
+            let mut prepared = (*request()).clone();
+            prepared.tools = vec![serde_json::from_value(serde_json::json!({
+                "type": "function",
+                "function": {"name": "write_file", "description": "", "parameters": {"type": "object"}}
+            }))
+            .unwrap()]
+            .into();
+            call_llm_in_test(&fixture.config, &Arc::new(prepared), &exec, &mut turn).await
+        }
+
+        fn too_long() -> LLMError {
+            LLMError::InvalidRequest(
+                "Prompt + max_tokens (300000) exceeds context window (262144)".into(),
+            )
+        }
+
+        fn connection_closed() -> LLMError {
+            LLMError::Transport {
+                kind: querymt::error::TransportErrorKind::ConnectionClosed,
+                message: "closed".into(),
+            }
+        }
+
+        fn is_compaction_stop(step: &Step) -> bool {
+            matches!(
+                step,
+                Step::Continue(Stage::Stopping(Stop {
+                    stop_type: StopType::ContextThreshold,
+                    ..
+                }))
+            )
+        }
+
+        /// Response metadata opens a response without output, so a "too
+        /// long" refusal right after it is still recovered by compacting.
+        #[tokio::test]
+        async fn a_refusal_after_response_metadata_is_compacted() {
+            let metadata = StreamChunk::Structured(StructuredStreamEvent::ResponseMetadata {
+                response_id: Some("resp_1".into()),
+                status: Some(querymt::chat::ChatOutputStatus::InProgress),
+                usage: None,
+                finish_reason: None,
+                provenance: None,
+            });
+            let step =
+                run_streamed_attempts(vec![Ok(vec![(0, Ok(metadata)), (0, Err(too_long()))])])
+                    .await
+                    .expect("a refusal before output is recoverable");
+            assert!(is_compaction_stop(&step), "{step:?}");
+        }
+
+        /// Output an earlier attempt delivered is not taken back by a later
+        /// attempt failing first: the refusal is terminal, not compacted.
+        #[tokio::test]
+        async fn a_refusal_after_an_earlier_attempts_output_is_terminal() {
+            let step = run_streamed_attempts(vec![
+                Ok(vec![
+                    (0, Ok(StreamChunk::Text("partial".into()))),
+                    (0, Err(connection_closed())),
+                ]),
+                Ok(vec![(0, Err(too_long()))]),
+            ])
+            .await;
+            assert!(step.is_err(), "{step:?}");
+        }
+
+        /// The same holds when the replacement stream fails to open.
+        #[tokio::test]
+        async fn a_replacement_setup_refusal_after_earlier_output_is_terminal() {
+            let step = run_streamed_attempts(vec![
+                Ok(vec![
+                    (0, Ok(StreamChunk::Text("partial".into()))),
+                    (0, Err(connection_closed())),
+                ]),
+                Err(too_long()),
+            ])
+            .await;
+            assert!(step.is_err(), "{step:?}");
+        }
+
+        /// A retried attempt that produced no output keeps the recovery.
+        #[tokio::test]
+        async fn a_refusal_after_attempts_without_output_is_compacted() {
+            let step = run_streamed_attempts(vec![
+                Ok(vec![(0, Err(connection_closed()))]),
+                Ok(vec![(0, Err(too_long()))]),
+            ])
+            .await
+            .expect("no attempt committed output");
+            assert!(is_compaction_stop(&step), "{step:?}");
         }
 
         #[tokio::test]

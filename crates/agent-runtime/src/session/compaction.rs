@@ -374,6 +374,15 @@ impl SessionCompaction {
     ) -> Result<(String, ShrinkLevel)> {
         let overhead = self.estimator.estimate(&compaction_prompt(instructions));
         let mut target = fit.prompt_target();
+        // The reply the provider sets aside fills the window: no history
+        // fits, and a request sent anyway would only be refused.
+        if target == 0 {
+            return Err(anyhow::anyhow!(
+                "Compaction cannot run: the model's reply cap of {} tokens leaves no room for the history in the {} token window",
+                fit.output_limit.unwrap_or_else(|| fit.output_cap()),
+                fit.window
+            ));
+        }
         // The size of the first request sent and not answered; later targets
         // are shares of it.
         let mut refused_size: Option<usize> = None;

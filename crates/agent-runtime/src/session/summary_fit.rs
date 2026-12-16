@@ -21,7 +21,7 @@
 //! (or a worktree successor seeded with it) knows to look in the stored
 //! transcript.
 
-use crate::session::context_budget::{self, summary_room};
+use crate::session::context_budget::{self, summary_room, usable_window};
 #[cfg(test)]
 use querymt::chat::GenerationOptions;
 use querymt::chat::{ChatRole, ToolResultPart};
@@ -52,9 +52,23 @@ pub(crate) struct SummaryFit {
 
 impl SummaryFit {
     /// The largest summary request that still leaves room for the reply the
-    /// model can actually write (see [`Self::output_cap`]).
+    /// model can actually write.
+    ///
+    /// When the provider takes a per-request cap the reply is fitted down to
+    /// what the prompt leaves ([`Self::reply_cap`]), so the reserve may be
+    /// clipped to keep room for the history ([`summary_room`]). When it does
+    /// not, the provider sets aside its whole configured cap, so all of it is
+    /// reserved: [`Self::output_limit`] (which includes the configured
+    /// `max_tokens`), or [`Self::output_cap`] when that is unknown. A cap
+    /// that leaves no room in the window gives `0`: no history fits.
     pub(crate) fn prompt_target(&self) -> usize {
-        usize::try_from(summary_room(self.window, self.output_cap())).unwrap_or(usize::MAX)
+        let room = if self.honours_max_tokens {
+            summary_room(self.window, self.output_cap())
+        } else {
+            let reserve = self.output_limit.unwrap_or_else(|| self.output_cap());
+            usable_window(self.window).saturating_sub(u64::from(reserve))
+        };
+        usize::try_from(room).unwrap_or(usize::MAX)
     }
 
     /// The reply asked for: [`SUMMARY_OUTPUT_TOKENS`], or the model's own
@@ -99,10 +113,35 @@ pub(crate) enum ShrinkLevel {
     ExchangesDropped(usize),
 }
 
+/// Opening tag of [`ShrinkLevel::coverage_note`].
+const COVERAGE_TAG: &str = "<summary_coverage";
+
+/// `summary` as seeded into a handoff successor of `previous`.
+///
+/// A summary carrying a [`ShrinkLevel::coverage_note`] points at a transcript
+/// the successor cannot read: `session_history` reads only the calling
+/// session. The successor is told so, and that the missing material has to
+/// be brought forward by an operator authorized to replay `previous`.
+/// Other summaries are returned as they are.
+pub(crate) fn for_handoff(summary: String, previous: &str) -> String {
+    if !summary.contains(COVERAGE_TAG) {
+        return summary;
+    }
+    format!(
+        "{summary}\n\n<handoff_coverage source_session=\"{previous}\">\n\
+         This summary was carried over from session {previous}. Its transcript is not \
+         readable from this session: `session_history` here searches only this session. \
+         Do not assume the material the summary is missing can be recovered; if you need it, \
+         say so and ask an operator authorized to replay session {previous} to bring the \
+         relevant evidence forward.\n</handoff_coverage>"
+    )
+}
+
 impl ShrinkLevel {
     /// A note for a summary written from a history shortened this far: what
-    /// its writer did not see, and that the stored transcript still holds
-    /// it. `None` for a history sent whole.
+    /// its writer did not see, and that the stored transcript of the session
+    /// that wrote it still holds it. `None` for a history sent whole.
+    /// A handoff successor gets [`for_handoff`] on top.
     pub(crate) fn coverage_note(self) -> Option<String> {
         let unseen = match self {
             Self::Whole => return None,
@@ -118,8 +157,9 @@ impl ShrinkLevel {
             "<summary_coverage note=\"this summary was written from a shortened history\">\n\
              To fit the summarizing model's context window, {unseen}. Decisions, evidence and \
              verification results from that material may be missing above. The full transcript \
-             is still stored: retrieve it with `session_history` before relying on anything \
-             this summary does not state.\n</summary_coverage>"
+             is still stored with the session this summary was written in: in that session, \
+             retrieve it with `session_history` before relying on anything this summary does \
+             not state.\n</summary_coverage>"
         ))
     }
 }
@@ -611,5 +651,60 @@ mod tests {
         let note = ShrinkLevel::ExchangesDropped(3).coverage_note().unwrap();
         assert!(note.contains("3 oldest exchange(s)"));
         assert!(note.contains("session_history"));
+        assert!(note.starts_with(COVERAGE_TAG));
+    }
+
+    #[test]
+    fn a_handoff_of_a_shortened_summary_names_the_source_and_the_operator() {
+        let note = ShrinkLevel::ToolOutputsOmitted.coverage_note().unwrap();
+        let seeded = for_handoff(format!("summary\n\n{note}"), "prev-1");
+        assert!(seeded.contains("source_session=\"prev-1\""));
+        assert!(seeded.contains("not readable from this session"));
+        assert!(seeded.contains("authorized to replay session prev-1"));
+
+        assert_eq!(for_handoff("whole".into(), "prev-1"), "whole");
+    }
+
+    #[test]
+    fn a_provider_without_a_per_request_cap_gets_its_whole_configured_cap_reserved() {
+        // A cap above a quarter of the window, which `summary_room` would clip.
+        let fit = SummaryFit {
+            window: 32_000,
+            margin: 1.15,
+            output_limit: Some(12_000),
+            honours_max_tokens: false,
+        };
+        let usable = usable_window(32_000);
+        assert_eq!(fit.prompt_target() as u64, usable - 12_000);
+        // A configured cap above the summary's own is reserved whole.
+        let large = SummaryFit {
+            window: 200_000,
+            output_limit: Some(32_000),
+            ..fit
+        };
+        assert_eq!(
+            large.prompt_target() as u64,
+            usable_window(200_000) - 32_000
+        );
+        // Unknown: the summary's cap.
+        let unknown = SummaryFit {
+            output_limit: None,
+            ..large
+        };
+        assert_eq!(
+            unknown.prompt_target() as u64,
+            usable_window(200_000) - u64::from(SUMMARY_OUTPUT_TOKENS)
+        );
+    }
+
+    #[test]
+    fn a_cap_that_fills_the_window_leaves_no_prompt_target() {
+        let fit = SummaryFit {
+            window: 8_192,
+            margin: 1.15,
+            output_limit: Some(8_192),
+            honours_max_tokens: false,
+        };
+        assert_eq!(fit.prompt_target(), 0);
     }
 }
