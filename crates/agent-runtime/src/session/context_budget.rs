@@ -27,7 +27,9 @@ use querymt::chat::GenerationOptions;
 /// (see [`output_headroom`]).
 pub(crate) const RESERVE_MIN: u64 = 16_000;
 
-/// The smallest output budget a request is fitted down to.
+/// The least room for the reply a request is admitted with. A prompt that
+/// leaves less is compacted (or refused) before it is sent, and a summary
+/// request reserves at least this much (see [`summary_room`]).
 pub(crate) const OUTPUT_MIN: u32 = 1_024;
 
 /// Share of the window, in percent, left unused when the output cap is fitted.
@@ -120,14 +122,15 @@ impl PromptSize {
     ///
     /// The estimate of the request that was counted is taken out of the new
     /// one, leaving the reply, the tool results and the notices that came
-    /// after it. A request that shrank (a context hook dropped messages)
-    /// leaves nothing to add and keeps the counted size, which can only err
-    /// high.
+    /// after it. A request that shrank (a context hook dropped or replaced
+    /// messages) no longer holds what was counted, so it is all estimated,
+    /// with the calibrated margin, instead of keeping a count that no longer
+    /// applies.
     pub(crate) fn new(basis: Option<PromptBasis>, estimated_now: usize) -> Self {
-        match basis {
+        match basis.filter(|basis| estimated_now >= basis.estimated) {
             Some(basis) => Self {
                 measured: basis.measured,
-                estimated: estimated_now.saturating_sub(basis.estimated),
+                estimated: estimated_now - basis.estimated,
             },
             None => Self {
                 measured: 0,
@@ -168,40 +171,69 @@ pub(crate) fn output_headroom(window: u64, reserve: u32) -> u64 {
     floor.max(u64::from(reserve).min(window / 4))
 }
 
+/// The window less the share left unused for what providers count beyond
+/// our estimate. Prompt and reply are both fitted into this.
+pub(crate) fn usable_window(window: u64) -> u64 {
+    window - window * WINDOW_HEADROOM_PERCENT / 100
+}
+
 /// The prompt size at which a request is compacted before it is sent.
 ///
-/// With a policy (`compact_at_percent`) it is the lower of that share of the
-/// window and the window less [`output_headroom`]. Without one (no context
-/// middleware, or automatic compaction off) it is only the hard limit: the
-/// window less the output reservation, which counts for at most a quarter of
-/// the window: a larger cap is fitted down to the room left instead
-/// ([`fit_output`]).
-pub(crate) fn ceiling(window: u64, compact_at_percent: Option<u32>, reserve: u32) -> u64 {
+/// Never more than leaves the reply room in the [`usable_window`]: at least
+/// [`OUTPUT_MIN`], and the whole of `fixed_reserve` (at most a quarter of the
+/// window), the output the provider will set aside that cannot be fitted
+/// down (`0` when the cap is fitted to the room left, [`fit_output`]). With
+/// a policy (`compact_at_percent`, which the caller passes only when it can
+/// compact) it is also at most that share of the window and the window less
+/// [`output_headroom`]. Without one it is only that hard limit, so a request
+/// that can be sent is never stopped for a compaction that cannot run.
+pub(crate) fn ceiling(
+    window: u64,
+    compact_at_percent: Option<u32>,
+    reserve: u32,
+    fixed_reserve: u32,
+) -> u64 {
+    let reply = u64::from(fixed_reserve)
+        .min(window / 4)
+        .max(u64::from(OUTPUT_MIN));
+    let hard = usable_window(window).saturating_sub(reply);
     match compact_at_percent {
         Some(percent) => {
             let by_percent = window.saturating_mul(u64::from(percent.min(100))) / 100;
-            by_percent.min(window.saturating_sub(output_headroom(window, reserve)))
+            by_percent
+                .min(window.saturating_sub(output_headroom(window, reserve)))
+                .min(hard)
         }
-        None => window.saturating_sub(u64::from(reserve).min(window / 4)),
+        None => hard,
     }
 }
 
-/// `cap` lowered to the room the prompt leaves in the window, and never below
-/// [`OUTPUT_MIN`]. A cap that already fits is returned as it is.
+/// `cap` lowered to the room the prompt leaves in the [`usable_window`]. A
+/// cap that already fits is returned as it is.
+///
+/// The result never makes prompt plus reply exceed the usable window, so it
+/// can fall below [`OUTPUT_MIN`], and to `0` when the prompt fills the window.
+/// Admission ([`ceiling`]) keeps [`OUTPUT_MIN`] free; a caller that gets less
+/// has a request it must shorten or refuse.
 pub(crate) fn fit_output(window: u64, cap: u32, prompt_tokens: usize) -> u32 {
-    let usable = window - window * WINDOW_HEADROOM_PERCENT / 100;
-    let room = usable.saturating_sub(prompt_tokens as u64);
-    let room = u32::try_from(room).unwrap_or(u32::MAX);
-    cap.min(room.max(OUTPUT_MIN))
+    let room = usable_window(window).saturating_sub(prompt_tokens as u64);
+    cap.min(u32::try_from(room).unwrap_or(u32::MAX))
 }
 
 /// The largest summary request that still leaves room for the summary itself:
-/// the window less the output budget, which is at most [`RESERVE_MIN`] and at
-/// most a quarter of the window, so a small window still leaves room for the
-/// history. A reply that does not fit what is left is fitted down to it
-/// ([`fit_output`]).
+/// the [`usable_window`] less the output budget. That budget is `output`, at
+/// most [`RESERVE_MIN`] and a quarter of the usable window so a small window
+/// still leaves room for the history, and at least [`OUTPUT_MIN`] (or
+/// `output`, when lower). A request of this size gets the whole budget from
+/// [`fit_output`], and the two together never exceed the window.
 pub(crate) fn summary_room(window: u64, output: u32) -> u64 {
-    window.saturating_sub(u64::from(output).min(RESERVE_MIN).min(window / 4))
+    let usable = usable_window(window);
+    let output = u64::from(output);
+    let reserve = output
+        .min(RESERVE_MIN)
+        .min(usable / 4)
+        .max(output.min(u64::from(OUTPUT_MIN)));
+    usable.saturating_sub(reserve)
 }
 
 #[cfg(test)]
@@ -287,12 +319,19 @@ mod tests {
     }
 
     #[test]
-    fn a_request_that_shrank_keeps_the_counted_size() {
+    fn a_request_that_shrank_is_estimated_whole() {
         let basis = PromptBasis {
             measured: 200_000,
             estimated: 150_000,
         };
-        assert_eq!(PromptSize::new(Some(basis), 100_000).tokens(1.5), 200_000);
+        assert_eq!(
+            PromptSize::new(Some(basis), 100_000),
+            PromptSize {
+                measured: 0,
+                estimated: 100_000
+            }
+        );
+        assert_eq!(PromptSize::new(Some(basis), 100_000).tokens(1.5), 150_000);
     }
 
     #[test]
@@ -314,25 +353,54 @@ mod tests {
 
     #[test]
     fn ceiling_is_the_percentage_when_that_leaves_the_reservation() {
-        assert_eq!(ceiling(WINDOW, Some(75), 32_768), 196_608);
+        assert_eq!(ceiling(WINDOW, Some(75), 32_768, 0), 196_608);
     }
 
     #[test]
     fn ceiling_leaves_the_reservation_even_at_a_high_percentage() {
         // 90% would be 235,929; the 32,768 reservation caps it lower.
-        assert_eq!(ceiling(WINDOW, Some(90), 32_768), WINDOW - 32_768);
+        assert_eq!(ceiling(WINDOW, Some(90), 32_768, 0), WINDOW - 32_768);
     }
 
     #[test]
-    fn ceiling_without_a_policy_is_the_hard_limit() {
-        assert_eq!(ceiling(WINDOW, None, 32_768), WINDOW - 32_768);
-        assert_eq!(ceiling(WINDOW, None, 0), WINDOW);
+    fn ceiling_without_a_policy_only_keeps_the_minimum_reply() {
+        // The reservation is fitted down instead of stopping the request.
+        let hard = usable_window(WINDOW) - u64::from(OUTPUT_MIN);
+        assert_eq!(ceiling(WINDOW, None, 32_768, 0), hard);
+        assert_eq!(ceiling(WINDOW, None, 0, 0), hard);
+    }
+
+    #[test]
+    fn ceiling_keeps_a_reservation_that_cannot_be_fitted() {
+        // A provider that sets aside its configured cap whatever is asked.
+        assert_eq!(
+            ceiling(WINDOW, None, 32_768, 32_768),
+            usable_window(WINDOW) - 32_768
+        );
+        assert_eq!(
+            ceiling(WINDOW, None, u32::MAX, u32::MAX),
+            usable_window(WINDOW) - WINDOW / 4
+        );
+    }
+
+    #[test]
+    fn ceiling_always_leaves_the_minimum_reply() {
+        let small = 8_192;
+        let hard = usable_window(small) - u64::from(OUTPUT_MIN);
+        assert_eq!(ceiling(small, Some(100), 0, 0), hard);
+        assert_eq!(
+            fit_output(small, 4_096, ceiling(small, Some(100), 0, 0) as usize),
+            OUTPUT_MIN
+        );
     }
 
     #[test]
     fn a_huge_cap_does_not_empty_the_ceiling() {
-        assert_eq!(ceiling(WINDOW, None, u32::MAX), WINDOW - WINDOW / 4);
-        assert!(ceiling(WINDOW, Some(85), u32::MAX) > 0);
+        assert_eq!(
+            ceiling(WINDOW, None, u32::MAX, 0),
+            usable_window(WINDOW) - u64::from(OUTPUT_MIN)
+        );
+        assert!(ceiling(WINDOW, Some(85), u32::MAX, u32::MAX) > 0);
     }
 
     #[test]
@@ -350,21 +418,42 @@ mod tests {
     }
 
     #[test]
-    fn fit_output_never_goes_below_the_minimum() {
-        assert_eq!(fit_output(WINDOW, 32_768, 300_000), OUTPUT_MIN);
+    fn fit_output_never_exceeds_the_room_left() {
+        let usable = usable_window(WINDOW);
+        assert_eq!(
+            u64::from(fit_output(WINDOW, 32_768, (usable - 500) as usize)),
+            500
+        );
+        assert_eq!(fit_output(WINDOW, 32_768, 300_000), 0);
     }
 
     #[test]
     fn summary_room_reserves_the_output_budget_up_to_the_floor() {
-        assert_eq!(summary_room(WINDOW, 8_192), WINDOW - 8_192);
-        assert_eq!(summary_room(WINDOW, 64_000), WINDOW - RESERVE_MIN);
+        let usable = usable_window(WINDOW);
+        assert_eq!(summary_room(WINDOW, 8_192), usable - 8_192);
+        assert_eq!(summary_room(WINDOW, 64_000), usable - RESERVE_MIN);
     }
 
     #[test]
     fn summary_room_never_empties_a_small_window() {
-        assert_eq!(summary_room(8_192, 2_048), 8_192 - 2_048);
-        assert_eq!(summary_room(8_192, 16_000), 8_192 - 2_048);
-        assert_eq!(summary_room(16_000, 16_000), 12_000);
+        let usable = usable_window(8_192);
+        assert_eq!(summary_room(8_192, 2_048), usable - usable / 4);
+        assert_eq!(summary_room(8_192, 1_000), usable - 1_000);
+        let usable = usable_window(16_000);
+        assert_eq!(summary_room(16_000, 16_000), usable - usable / 4);
+    }
+
+    #[test]
+    fn summary_room_keeps_the_minimum_reply_on_a_tiny_window() {
+        for (window, output) in [(2_048, 16_000), (3_000, 4_096), (1_500, 2_000)] {
+            let prompt = summary_room(window, output);
+            let reply = fit_output(window, output, prompt as usize);
+            assert!(reply >= OUTPUT_MIN, "{window}: reply {reply}");
+            assert!(prompt + u64::from(reply) <= window);
+        }
+        // A model that writes less than the minimum keeps only its own limit.
+        let prompt = summary_room(2_048, 512);
+        assert_eq!(fit_output(2_048, 512, prompt as usize), 512);
     }
 
     /// The five failures of session 01a27f4b: the prompt the next request
@@ -382,7 +471,7 @@ mod tests {
         ];
         for (window, prompt) in cases {
             assert!(
-                prompt >= ceiling(window, Some(85), 32_768),
+                prompt >= ceiling(window, Some(85), 32_768, 0),
                 "{prompt} should be past the ceiling of a {window} window"
             );
         }

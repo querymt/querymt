@@ -440,9 +440,9 @@ struct RequestFit {
     /// The window the request is checked against; `None` when the model
     /// publishes none and no middleware supplies a fallback.
     window: Option<u64>,
-    /// The window the model publishes, as opposed to a configured fallback.
-    /// Output is only fitted to a window that is real.
-    published_window: Option<u64>,
+    /// The window set by hand or published by the model, as opposed to a
+    /// configured fallback. Output is only fitted to a window that is real.
+    fit_window: Option<u64>,
     size: PromptSize,
     /// Prompt tokens to plan with, margin included.
     prompt_tokens: usize,
@@ -463,23 +463,38 @@ impl RequestFit {
     ) -> Self {
         let policy = config.context_policy();
         let published_window = (context_window != u32::MAX).then_some(u64::from(context_window));
-        // A limit set by hand is the window; else the model's own; else the
-        // middleware's fallback for a model that publishes none.
-        let window = policy
+        // A limit set by hand is the window; else the model's own. Both are
+        // real, and the output cap is fitted to them. A limit of 0 is no
+        // limit, as the context middleware reads it.
+        let fit_window = policy
             .and_then(|policy| policy.manual_window)
             .map(|window| window as u64)
-            .or(published_window)
-            .or_else(|| policy.map(|policy| policy.fallback_window as u64));
+            .filter(|&window| window > 0)
+            .or(published_window);
+        // Else the middleware's fallback for a model that publishes none: a
+        // guess, planned with but never fitted to.
+        let window = fit_window.or_else(|| {
+            policy
+                .map(|policy| policy.fallback_window as u64)
+                .filter(|&window| window > 0)
+        });
+        // The compaction threshold applies only when the run can compact:
+        // otherwise a request is stopped only when no reply fits at all.
+        let can_compact = config.execution_policy.compaction.auto && !env.restricted_mesh_turn();
+        let compact_at_percent = policy
+            .and_then(|policy| policy.compact_at_percent)
+            .filter(|_| can_compact);
         let margin = env.runtime.token_calibration.lock().margin();
         let size = PromptSize::new(turn.prompt_basis, estimated_tokens);
         let prompt_tokens = size.tokens(margin);
-        let reserve = output_reserve(turn.request_overrides, &env.model.profile);
+        let profile = &env.model.profile;
+        let reserve = output_reserve(turn.request_overrides, profile);
+        // What the provider sets aside and `fitted_options` cannot lower has
+        // to fit beside the prompt as it is.
+        let fits_output = fit_window.is_some() && profile.capabilities.options.max_tokens;
+        let fixed_reserve = if fits_output { 0 } else { reserve };
         let ceiling = window.map_or(u64::MAX, |window| {
-            budget_ceiling(
-                window,
-                policy.and_then(|policy| policy.compact_at_percent),
-                reserve,
-            )
+            budget_ceiling(window, compact_at_percent, reserve, fixed_reserve)
         });
         debug!(
             "Request size: counted={} estimated={} margin={:.2} prompt={} reserve={} ceiling={} window={:?}",
@@ -487,7 +502,7 @@ impl RequestFit {
         );
         Self {
             window,
-            published_window,
+            fit_window,
             size,
             prompt_tokens,
             margin,
@@ -516,20 +531,26 @@ impl RequestFit {
     }
 
     /// The request's generation options with the output cap lowered to the
-    /// room the prompt leaves. Only a cap that is known is lowered, and never
-    /// raised: a provider that picks its own cap keeps picking it.
+    /// room the prompt leaves. Only a cap that is known is lowered, never
+    /// raised, and only for a provider that takes a per-request cap: one that
+    /// picks its own keeps picking it.
     fn fitted_options(
         &self,
         overrides: querymt::chat::GenerationOptions,
         profile: &crate::middleware::ModelProfile,
     ) -> querymt::chat::GenerationOptions {
         let mut options = overrides;
-        let Some(window) = self.published_window else {
+        if !profile.capabilities.options.max_tokens {
+            return options;
+        }
+        let Some(window) = self.fit_window else {
             return options;
         };
         let Some(cap) = options.max_tokens.or(profile.caps.map(|caps| caps.initial)) else {
             return options;
         };
+        // Admission checked this same window and kept `OUTPUT_MIN` free, so
+        // the cap is never fitted below it.
         let fitted = fit_output(window, cap, self.prompt_tokens);
         if fitted < cap {
             debug!(
@@ -708,6 +729,23 @@ fn fail_llm_call(
         ));
     }
     map_failed_llm_call(error, streaming, env)
+}
+
+/// A stream that failed after it opened. Before any semantic output it is
+/// recovered like a request that failed to open ([`fail_llm_call`]), so a
+/// "too long" refusal delivered as a stream error still compacts once. Once
+/// output has reached the client it is a terminal error.
+fn fail_stream(
+    config: &AgentConfig,
+    error: LLMError,
+    semantic_output_seen: bool,
+    env: &TurnEnv,
+    turn: &mut Turn,
+) -> Result<Step, TurnError> {
+    if semantic_output_seen {
+        return Err(contextualize_llm_error(error, "streaming", env));
+    }
+    fail_llm_call(config, error, true, env, turn)
 }
 
 fn map_failed_llm_call(error: LLMError, streaming: bool, env: &TurnEnv) -> Result<Step, TurnError> {
@@ -1490,7 +1528,7 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return Err(contextualize_llm_error(error, "streaming", env));
+                                return fail_stream(config, error, semantic_output_seen, env, turn);
                             }
                         },
                     };
@@ -1529,7 +1567,7 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return Err(contextualize_llm_error(error, "streaming", env));
+                                return fail_stream(config, error, semantic_output_seen, env, turn);
                             }
                         }
                     }
@@ -1798,7 +1836,7 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return Err(contextualize_llm_error(error, "streaming", env));
+                                return fail_stream(config, error, semantic_output_seen, env, turn);
                             }
                         }
                     }
@@ -5239,7 +5277,9 @@ mod tests {
 
         #[tokio::test]
         async fn recovery_cap_is_clamped_after_preparing_the_request() {
-            let (mut fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (mut fixture, factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            // Only a cap the provider takes per request is fitted.
+            *factory.provider.support.lock().unwrap() = querymt::chat::GenerationOptionSupport::ALL;
             // The mock model is not in the catalog; give it a real window so
             // the cap has something to be fitted to.
             let window = 200_000;
@@ -5512,6 +5552,120 @@ mod tests {
                     Ok(Step::Continue(Stage::Stopping(_)))
                 ),
                 "the recovery is still available"
+            );
+        }
+
+        /// A refusal that arrives as a stream error before any output is
+        /// recovered like one at stream setup; after output it is terminal.
+        #[tokio::test]
+        async fn a_refusal_mid_stream_before_output_is_compacted() {
+            let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (exec, mut turn) = fixture.turn().await;
+            let refused = || {
+                LLMError::InvalidRequest(
+                    "Prompt + max_tokens (300000) exceeds context window (262144)".into(),
+                )
+            };
+
+            assert!(
+                fail_stream(&fixture.config, refused(), true, &exec, &mut turn).is_err(),
+                "after output the failure is terminal"
+            );
+            assert!(
+                matches!(
+                    fail_stream(&fixture.config, refused(), false, &exec, &mut turn),
+                    Ok(Step::Continue(Stage::Stopping(Stop {
+                        stop_type: StopType::ContextThreshold,
+                        ..
+                    })))
+                ),
+                "before output it compacts, and the terminal path did not spend the recovery"
+            );
+        }
+
+        /// With automatic compaction off nothing can compact, so a request
+        /// past the compaction percentage is still sent while a reply fits.
+        #[tokio::test]
+        async fn request_is_sent_when_the_run_cannot_compact() {
+            use crate::session::context_budget::{OUTPUT_MIN, usable_window};
+            let (mut fixture, _factory) = fixture_with_compaction_policy(200_000, 85).await;
+            Arc::make_mut(&mut fixture.config)
+                .execution_policy
+                .compaction
+                .auto = false;
+            let (exec, mut turn) = fixture.turn().await;
+            turn.prompt_basis = Some(PromptBasis {
+                measured: 180_000,
+                estimated: 0,
+            });
+            let state = prepare_in(&fixture, &exec, &mut turn).await;
+            assert!(
+                matches!(state, Step::Continue(Stage::CallModel(_))),
+                "{state:?}"
+            );
+
+            // A prompt that leaves less than the least reply is still stopped.
+            let (exec, mut turn) = fixture.turn().await;
+            turn.prompt_basis = Some(PromptBasis {
+                measured: (usable_window(200_000) - u64::from(OUTPUT_MIN)) as usize,
+                estimated: 0,
+            });
+            let state = prepare_in(&fixture, &exec, &mut turn).await;
+            assert!(
+                matches!(state, Step::Continue(Stage::Stopping(_))),
+                "{state:?}"
+            );
+        }
+
+        /// A cap the provider sets aside and does not take per request cannot
+        /// be fitted down, so it still has to fit beside the prompt.
+        #[tokio::test]
+        async fn a_reservation_that_cannot_be_fitted_still_counts() {
+            let (mut fixture, _factory) = fixture_with_compaction_policy(200_000, 85).await;
+            Arc::make_mut(&mut fixture.config)
+                .execution_policy
+                .compaction
+                .auto = false;
+            let caps = Some(querymt_agent_services::model_heuristics::OutputCaps {
+                initial: 32_768,
+                ceiling: 32_768,
+            });
+            for (support, sent) in [
+                (querymt::chat::GenerationOptionSupport::ALL, true),
+                (querymt::chat::GenerationOptionSupport::default(), false),
+            ] {
+                let (mut exec, mut turn) = fixture.turn().await;
+                exec.model.profile = profile_with(support, caps);
+                turn.prompt_basis = Some(PromptBasis {
+                    measured: 180_000,
+                    estimated: 0,
+                });
+                let state = prepare_in(&fixture, &exec, &mut turn).await;
+                assert_eq!(
+                    matches!(state, Step::Continue(Stage::CallModel(_))),
+                    sent,
+                    "{support:?}: {state:?}"
+                );
+            }
+        }
+
+        /// A fallback window of 0 means none, as the context middleware reads
+        /// it: it does not stop every request.
+        #[tokio::test]
+        async fn a_zero_fallback_window_is_no_limit() {
+            let (mut fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            Arc::make_mut(&mut fixture.config)
+                .middleware_drivers
+                .push(Arc::new(crate::middleware::ContextMiddleware::new(
+                    crate::middleware::ContextConfig::default().fallback_max_tokens(0),
+                )));
+            let (exec, mut turn) = fixture.turn().await;
+
+            let state = prepare_in(&fixture, &exec, &mut turn).await;
+
+            assert!(
+                matches!(state, Step::Continue(Stage::CallModel(_))),
+                "{state:?}"
             );
         }
 

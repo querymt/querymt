@@ -72,17 +72,29 @@ fn summary_fit(
     let window = crate::middleware::state::first_known_window(capabilities.context_window, || {
         info.as_ref().and_then(|info| info.context_limit())
     })?;
-    let margin = turn.map_or(crate::session::context_budget::MARGIN_MIN, |env| {
-        env.runtime.token_calibration.lock().margin()
-    });
+    // The session's calibration describes the session model's tokenizer; a
+    // summary written by another model gets the uncalibrated margin.
+    let margin = turn
+        .filter(|_| built.is_session_model)
+        .map_or(crate::session::context_budget::MARGIN_MIN, |env| {
+            env.runtime.token_calibration.lock().margin()
+        });
+    // The summary never asks for more than the model may write: its catalog
+    // limit, nor more than the `max_tokens` it is configured with.
+    let catalog_limit = info
+        .as_ref()
+        .and_then(|info| info.limits.output)
+        .and_then(|limit| u32::try_from(limit).ok());
+    let configured = built.output_caps.map(|caps| caps.initial);
+    let output_limit = [catalog_limit, configured]
+        .into_iter()
+        .flatten()
+        .filter(|&limit| limit > 0)
+        .min();
     Some(crate::session::summary_fit::SummaryFit {
         window: window.get(),
         margin,
-        output_limit: info
-            .as_ref()
-            .and_then(|info| info.limits.output)
-            .and_then(|limit| u32::try_from(limit).ok())
-            .filter(|&limit| limit > 0),
+        output_limit,
         honours_max_tokens: capabilities.options.max_tokens,
     })
 }

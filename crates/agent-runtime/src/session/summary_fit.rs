@@ -15,11 +15,16 @@
 //! 4. the oldest exchanges dropped, a whole exchange at a time so a tool call
 //!    never loses its result. The newest exchange and a leading summary stay.
 //!
-//! What is dropped is not lost to the compaction: the user's own prompts are
-//! appended verbatim to the summary from the full history.
+//! The user's recent prompts are appended verbatim to the summary from the
+//! full history, and a summary written from a shortened history says what its
+//! writer did not see ([`ShrinkLevel::coverage_note`]), so the next request
+//! (or a worktree successor seeded with it) knows to look in the stored
+//! transcript.
 
 use crate::session::context_budget::{self, summary_room};
-use querymt::chat::{ChatRole, GenerationOptions, ToolResultPart};
+#[cfg(test)]
+use querymt::chat::GenerationOptions;
+use querymt::chat::{ChatRole, ToolResultPart};
 use querymt_agent_core::model::{AgentMessage, MessagePart, PromptContentError};
 use std::collections::HashSet;
 
@@ -38,7 +43,8 @@ pub(crate) struct SummaryFit {
     /// Margin on the estimated size of the request, from the session's
     /// calibration.
     pub margin: f64,
-    /// The model's output limit, when the catalog knows it.
+    /// The most the model may write: the lower of the catalog's output limit
+    /// and the `max_tokens` the model is configured with, when either is known.
     pub output_limit: Option<u32>,
     /// The provider takes a per-request `max_tokens`.
     pub honours_max_tokens: bool,
@@ -53,25 +59,30 @@ impl SummaryFit {
 
     /// The reply asked for: [`SUMMARY_OUTPUT_TOKENS`], or the model's own
     /// output limit when that is lower.
-    fn output_cap(&self) -> u32 {
+    pub(crate) fn output_cap(&self) -> u32 {
         self.output_limit.map_or(SUMMARY_OUTPUT_TOKENS, |limit| {
             limit.min(SUMMARY_OUTPUT_TOKENS)
         })
     }
 
-    /// Generation options for a request of `prompt_tokens`: the reply capped
-    /// at [`SUMMARY_OUTPUT_TOKENS`] (and the model's own limit), fitted to the
-    /// room the prompt leaves. Empty when the provider takes no per-request
-    /// cap, in which case its own configuration applies.
+    /// The reply cap for a request of `prompt_tokens`: [`Self::output_cap`]
+    /// fitted to the room the prompt leaves, `0` when it leaves none. `None`
+    /// when the provider takes no per-request cap, in which case its own
+    /// configuration applies.
+    pub(crate) fn reply_cap(&self, prompt_tokens: usize) -> Option<u32> {
+        self.honours_max_tokens
+            .then(|| context_budget::fit_output(self.window, self.output_cap(), prompt_tokens))
+    }
+
+    /// Generation options for a request of `prompt_tokens`, with the reply
+    /// capped as [`Self::reply_cap`] says. Empty when the provider takes no
+    /// per-request cap.
+    #[cfg(test)]
     pub(crate) fn output_options(&self, prompt_tokens: usize) -> GenerationOptions {
-        if !self.honours_max_tokens {
-            return GenerationOptions::NONE;
-        }
-        GenerationOptions::NONE.with_max_tokens(context_budget::fit_output(
-            self.window,
-            self.output_cap(),
-            prompt_tokens,
-        ))
+        self.reply_cap(prompt_tokens)
+            .map_or(GenerationOptions::NONE, |cap| {
+                GenerationOptions::NONE.with_max_tokens(cap)
+            })
     }
 }
 
@@ -86,6 +97,31 @@ pub(crate) enum ShrinkLevel {
     ToolOutputsOmitted,
     /// Whole exchanges were dropped, oldest first; the count.
     ExchangesDropped(usize),
+}
+
+impl ShrinkLevel {
+    /// A note for a summary written from a history shortened this far: what
+    /// its writer did not see, and that the stored transcript still holds
+    /// it. `None` for a history sent whole.
+    pub(crate) fn coverage_note(self) -> Option<String> {
+        let unseen = match self {
+            Self::Whole => return None,
+            Self::ToolOutputsClipped => {
+                "long tool outputs were cut to their head and tail".to_string()
+            }
+            Self::ToolOutputsOmitted => "tool outputs were omitted".to_string(),
+            Self::ExchangesDropped(count) => format!(
+                "tool outputs were omitted and the {count} oldest exchange(s) were left out"
+            ),
+        };
+        Some(format!(
+            "<summary_coverage note=\"this summary was written from a shortened history\">\n\
+             To fit the summarizing model's context window, {unseen}. Decisions, evidence and \
+             verification results from that material may be missing above. The full transcript \
+             is still stored: retrieve it with `session_history` before relying on anything \
+             this summary does not state.\n</summary_coverage>"
+        ))
+    }
 }
 
 /// A history as it will be sent, and how it got that way.
@@ -468,7 +504,10 @@ mod tests {
             output_limit: Some(2_048),
             honours_max_tokens: true,
         };
-        assert_eq!(fit.prompt_target(), 8_192 - 2_048);
+        let usable = context_budget::usable_window(8_192);
+        assert_eq!(fit.prompt_target() as u64, usable - usable / 4);
+        let reply = fit.reply_cap(fit.prompt_target()).unwrap();
+        assert!(fit.prompt_target() as u64 + u64::from(reply) <= 8_192);
 
         // A short history that fits with its reply is sent as it is.
         let history = vec![user("hello"), assistant_with_tool_result("ok")];
@@ -484,7 +523,10 @@ mod tests {
             output_limit: Some(4_096),
             honours_max_tokens: true,
         };
-        assert_eq!(fit.prompt_target(), 32_000 - 4_096);
+        assert_eq!(
+            fit.prompt_target() as u64,
+            context_budget::usable_window(32_000) - 4_096
+        );
     }
 
     #[test]
@@ -542,6 +584,32 @@ mod tests {
             output_limit: None,
             honours_max_tokens: true,
         };
-        assert_eq!(fit.prompt_target(), 340_992 - 16_000);
+        assert_eq!(
+            fit.prompt_target() as u64,
+            context_budget::usable_window(340_992) - 16_000
+        );
+        assert_eq!(
+            fit.reply_cap(fit.prompt_target()),
+            Some(SUMMARY_OUTPUT_TOKENS)
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_fills_the_window_leaves_no_reply() {
+        let fit = SummaryFit {
+            window: 8_192,
+            margin: 1.15,
+            output_limit: None,
+            honours_max_tokens: true,
+        };
+        assert_eq!(fit.reply_cap(8_192), Some(0));
+    }
+
+    #[test]
+    fn only_a_shortened_history_gets_a_coverage_note() {
+        assert_eq!(ShrinkLevel::Whole.coverage_note(), None);
+        let note = ShrinkLevel::ExchangesDropped(3).coverage_note().unwrap();
+        assert!(note.contains("3 oldest exchange(s)"));
+        assert!(note.contains("session_history"));
     }
 }
