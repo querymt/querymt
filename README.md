@@ -77,11 +77,11 @@ these standalone tools:
 | --- | --- |
 | Send a prompt directly to a model | [`qmt`](docs/docs/cli/index.md) |
 | Run an agent for a browser or editor | [`qmtcode`](crates/agent/examples/qmtcode.rs) |
-| Script agent sessions over the Agent Client Protocol (ACP) | [`qmacp`](crates/qmacp/README.md) |
+| Let one agent control others from the command line via the Agent Client Protocol (ACP) | [`qmacp`](crates/qmacp/README.md) |
 | Let an MCP client control a running QueryMT agent | [`qmcp`](crates/qmcp/README.md) |
 
-You can also use `qmacp` with other agents, such as Claude Code or Codex CLI,
-through their ACP adapters.
+You can also script these workflows with `qmacp`. It works with other agents,
+such as Claude Code or Codex CLI, through their ACP adapters.
 
 ## Build with QueryMT
 
