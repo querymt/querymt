@@ -12,7 +12,7 @@
 #   QMT_FILM_OUT  where the film harness writes clips (default: target/film)
 set -euo pipefail
 
-HYPERFRAMES="${HYPERFRAMES:-0.9.98}"
+HYPERFRAMES="${HYPERFRAMES:-0.10.46}"
 
 cd "$(git rev-parse --show-toplevel)"
 ROOT="$PWD"

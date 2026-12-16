@@ -104,6 +104,18 @@ Step actions (one per step): `wait`, `type` (+`cps`), `press`, `click` (+`zoom =
     `mark` on the next target is a way to bridge a gap, such as a dialog appearing.
   - Plan the big result (the page filling in) for *after* the return ends, so it's seen wide.
 - **Navigation clicks** (sidebar, tabs) should stay wide: `zoom = false`.
+- **Directing the camera yourself:** `mark` steps named `cam@<zoom>[/<seconds>]` are shots (frame the
+  target at that zoom; `cam@1` is wide). With them the zoom rules above are off. **Use few:** find one
+  framing that holds every beat, move in once and out once (about 1 s each), and never move while the
+  app changes its layout. Every extra move makes the viewer find their place again. Read "Effects" in
+  `demos/README.md` first; `demos/clips/readme-ask/scene.toml` is the model.
+- **Halo and spotlight:** a `mark` named `call:<label>` puts a halo on the target; `spot:<label>` dims
+  everything else. Neither zooms. `call@0.3:` sets how long it stays (seconds). Clear a halo before a
+  click that reflows the page.
+- **Key caps** appear by themselves on `press` steps (`"keycaps": false` in `clip.json` turns them off).
+- **The cursor** hides while text is typed and when idle, by itself.
+- **Opening on the Start page:** leave `session` out of `[world]`, click `start-prompt`, type, then
+  click `start-launch`. `notify` steps for the new session use `sessionId = "q1"`.
 - **Captions:** one short sentence per beat, set on the step that starts the beat. Each lasts
   until the next caption.
 - **Opening shot:** open wide on a believable, settled state, not on the feature's page. For a

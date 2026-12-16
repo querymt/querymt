@@ -212,6 +212,9 @@ QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/smoke.toml \
 `demos/` turns filmed scenes into finished 1920x1080 videos (window frame, cursor, zoom, captions,
 title cards) with HyperFrames: `demos/film.sh <clip>` films, assembles and renders. See
 `demos/README.md` for the prerequisites, how to add a clip and the composition variables.
+`demos/gif.sh <clip>` turns a rendered clip into a GIF for READMEs and docs pages (cards cut,
+960 px, 15 fps; `--var drift=false` for a smaller one); the `readme-ask` clip is made for it. A scene can click the turn's diff pill
+through the test-only id `turn-diff-pill`.
 
 ### Scene format (`version = 1`)
 
@@ -293,6 +296,26 @@ A `click` step with `zoom = false` moves the cursor and clicks, but the composit
 to it (the timing file marks the event `no_zoom`). Use it for a click that only navigates, such as
 the sidebar's Mesh entry (id `Mesh`), so the clip stays wide until the click that matters. The key is
 refused on any other step.
+
+### Marks that annotate or direct
+
+A `mark`'s name tells the composition what to do with it (`demos/shared/app-clip.html`, `markKind`);
+the harness only records the name and the target's bounds. A plain name is a zoom point. `spot:<label>`
+dims the window around the target and `call:<label>` puts a halo on it; neither zooms, and
+`spot@1.6:<label>` keeps the annotation for 1.6 s (default 2.2 s). `cam@<zoom>[/<seconds>]` is a camera
+shot (frame the target at that zoom, taking that long; default 1 s) and `drift@...` the same shot
+marked as optional; a scene with camera marks directs every shot itself and the zoom rules are off.
+`demos/README.md` ("Effects") has the rules for composing shots; the main one is to use few. `press` steps need nothing: the
+composition shows their `key` as key caps.
+
+### Starting on the Start page
+
+A fixture world without `session` opens on the Start page, ready to use: the world's `model` counts as
+the one chosen for new sessions (so "Finish setup" does not show) and `agent_title` names the agent.
+A scene clicks the prompt by the test-only id `start-prompt` and then types; a click on the Start
+button (`start-launch`) or Enter sends it through the app's real path, and the scripted agent answers
+`session/new` with the id `q1`, so `notify` steps for the new session use `sessionId = "q1"`. See
+`demos/clips/readme-ask/scene.toml`.
 
 ### The bundled agent and the Mesh page
 
