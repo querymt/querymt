@@ -41,16 +41,24 @@ impl LocalAgentHandle {
                     "sessionId": session_id,
                 })))
             }
-            // Some callers register a local actor without a durable row.
-            SessionLocation::NotFound
-                if self
+            SessionLocation::NotFound => {
+                // A profile runtime can own the session in a separate store.
+                // Also keep supporting local actors registered without a row.
+                let local_actor = self
                     .registry
                     .lock()
                     .await
                     .get(session_id)
-                    .is_some_and(|actor| !actor.is_remote()) =>
-            {
-                Ok(SessionLocation::Local)
+                    .is_some_and(|actor| !actor.is_remote());
+                if local_actor {
+                    return Ok(SessionLocation::Local);
+                }
+                if let Some(profiles) = self.profiles()
+                    && profiles.session_binding(session_id).await.is_some()
+                {
+                    return Ok(SessionLocation::Local);
+                }
+                Ok(SessionLocation::NotFound)
             }
             location => Ok(location),
         }

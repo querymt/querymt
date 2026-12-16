@@ -1862,15 +1862,21 @@ mod remote_impl {
                 .get_session(session_id)
                 .await
                 .map_err(agent_client_protocol::Error::into_internal_error)?
-                .is_none()
+                .is_some()
             {
-                return Err(agent_client_protocol::Error::new(
-                    agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
-                    "Session not found on its mesh owner",
-                )
-                .data(serde_json::json!({"sessionId": session_id})));
+                return Ok(());
             }
-            Ok(())
+            let profiles = self.profiles.load_full();
+            if let Some(profiles) = profiles.as_ref().as_ref()
+                && profiles.session_binding(session_id).await.is_some()
+            {
+                return Ok(());
+            }
+            Err(agent_client_protocol::Error::new(
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+                "Session not found on its mesh owner",
+            )
+            .data(serde_json::json!({"sessionId": session_id})))
         }
     }
 
