@@ -212,9 +212,15 @@ QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/smoke.toml \
 `demos/` turns filmed scenes into finished 1920x1080 videos (window frame, cursor, zoom, captions,
 title cards) with HyperFrames: `demos/film.sh <clip>` films, assembles and renders. See
 `demos/README.md` for the prerequisites, how to add a clip and the composition variables.
-`demos/gif.sh <clip>` turns a rendered clip into a GIF for READMEs and docs pages (cards cut,
-960 px, 15 fps; `--var drift=false` for a smaller one); the `readme-ask` clip is made for it. A scene can click the turn's diff pill
+`demos/webp.sh <clip>` turns a rendered clip into an animated WebP for the GitHub README, which
+cannot play video from another host (cards cut, 960 px, 15 fps, quality 75; `--var drift=false` for a
+smaller one); the `readme-ask` clip is made for it. A scene can click the turn's diff pill
 through the test-only id `turn-diff-pill`.
+`film.sh`'s MP4 is a near-lossless master. `demos/web.sh <clip>` encodes it for streaming (AV1 and
+H.264 faststart MP4s, a poster), and `demos/publish.sh <clip>` uploads those and the WebP under
+content-hashed names to Cloudflare R2 (`https://store.query.mt/demos/`) and updates
+`demos/manifest.json` there, which the website reads; videos are never committed. Setup and details:
+"Serving on the web" and "Publishing" in `demos/README.md`.
 
 ### Scene format (`version = 1`)
 

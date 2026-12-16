@@ -42,7 +42,10 @@ Per clip, `film.sh`:
 1. films `demos/clips/<clip>/scene.toml` with the `film::film_scene` test;
 2. runs `node demos/build.mjs <clip>`, which writes the HyperFrames project to `target/demos/<clip>/`;
 3. lints it (`hyperframes lint`; errors stop the clip);
-4. renders it (`hyperframes render`, `--quality delivery`) to `target/demos/<clip>.mp4`.
+4. renders it (`hyperframes render`, `--quality delivery --crf 12`) to `target/demos/<clip>.mp4`.
+
+That MP4 is the master: near-lossless (`MASTER_CRF`, default 12), for `web.sh` and `webp.sh` to start
+from. It is not what a page serves; see "Serving on the web".
 
 The scene's `name` must equal the clip's folder name.
 
@@ -56,31 +59,136 @@ The scene's `name` must equal the clip's folder name.
 | `mesh-join` | an invite link on the clipboard: Join a mesh, the preview, the restart confirmation, the steps (turning mesh on, connecting), then the inviter's machine dialog |
 | `mesh-invite` | Invite machine: create a single-use link, its QR code, Copy, and the pending invite |
 | `mesh-share` | a machine opened in its dialog: Custom access, one provider added, saved |
-| `readme-ask` | the README clip: it opens on the Start page, a prompt is typed there and sent with the Start button, the session opens, four tool rows land (search, read, edit, `cargo test`), a short reply streams in, then the turn's diff opens beside the chat. The camera moves twice: in, and out again; one framing holds for everything between. A halo lights the two controls the cursor presses. No cards, no captions; made into a GIF with `demos/gif.sh` |
+| `readme-ask` | the README clip: it opens on the Start page, a prompt is typed there and sent with the Start button, the session opens, four tool rows land (search, read, edit, `cargo test`), a short reply streams in, then the turn's diff opens beside the chat. The camera moves twice: in, and out again; one framing holds for everything between. A halo lights the two controls the cursor presses. No cards, no captions; made into an animated WebP with `demos/webp.sh` |
 
 The mesh clips click through the app's real mesh code (`set_mesh_enabled`, the join flow, `createInvite`, `setPeerAccess`). Only the restarted `qmtcode` and the other machines are scripted
 (`world.process` and `[world.mesh]` in its scene), so no process starts and the peers are the same on
 every run; see "The bundled agent and the Mesh page" in `crates/querymt-gpui/knowledge/development.md`.
 
-## Making a GIF
+## Making an animated WebP
+
+For the GitHub README, which cannot play a video from another host. Pages use `<video>` (see "Serving
+on the web").
 
 ```bash
-demos/film.sh readme-ask      # the MP4 first
-demos/gif.sh readme-ask       # target/demos/readme-ask.gif
-demos/gif.sh --width 800 --fps 12 readme-ask   # smaller
-demos/gif.sh --var cursor=false readme-ask     # with a composition variable changed
+demos/film.sh readme-ask      # the master first
+demos/webp.sh readme-ask      # target/demos/readme-ask.webp
+demos/webp.sh --width 800 --fps 12 readme-ask   # smaller
+demos/webp.sh --var cursor=false readme-ask     # with a composition variable changed
 ```
 
-`--var name=value` renders the clip once more for the GIF with that composition variable changed; the
-MP4 is left as it is. A GIF pays for camera movement: while the view moves every pixel changes on every
-frame, and nothing compresses. `readme-ask` is 3.4 MB with its two moves; an earlier cut with six moves
-and slow drifts was about 10 MB. `drift=false` skips a clip's `drift@` shots, if it has any.
+`webp.sh` cuts the title and end cards (or the frames held in their place), scales the master to
+960 px wide at 15 fps and encodes lossy WebP at quality 75 (`WEBP_Q`) with a key frame every 5 frames
+(`WEBP_KMAX`). With fewer key frames, faint ghosts of earlier frames stay behind in the dark UI, since
+each frame is blended over the last; every 5 frames costs about a quarter more and removes them.
 
-`gif.sh` cuts the title and end cards (or the frames held in their place), scales to 960 px wide at
-15 fps and builds a palette from the clip itself. Aim for under about 5 MB; if a clip is larger,
-lower `--width` or `--fps`. For a GIF clip set `show_title_card` and `show_end_card` to `false` in
+`--var name=value` renders the clip once more for the WebP with that composition variable changed;
+the master is left as it is. Animated images pay for camera movement: WebP has no motion prediction,
+so while the view moves most of every frame is stored again. `readme-ask` is 1.2 MB with its two moves
+(the GIF this replaced was 3.4 MB; H.264 at the same size and rate would be 0.35 MB). `drift=false`
+skips a clip's `drift@` shots, if it has any. Aim for under about 2 MB; if a clip is larger, lower
+`--width` or `--fps`. For a README clip set `show_title_card` and `show_end_card` to `false` in
 `clip.json` (nothing needs a title card there) and leave captions out of the scene, so the page text
 explains the clip.
+
+## Serving on the web
+
+```bash
+demos/web.sh readme-ask      # one clip
+demos/web.sh --all           # every clip that has a master
+```
+
+encodes the master twice for streaming, into `target/demos/web/<clip>/`:
+
+| File | What |
+|---|---|
+| `<clip>.av1.mp4` | AV1 (SVT-AV1, CRF 35, preset 4): about 20 to 45 % smaller than the H.264 at the same or better quality. Listed first; a browser that cannot decode it skips it |
+| `<clip>.h264.mp4` | H.264 High, level 4.1 (CRF 23, `slow`): plays everywhere, the fallback |
+| `<clip>.jpg` | the poster: the first frame, what the video opens on |
+| `web.json` | size, duration, the RFC 6381 codec strings for `<source type>`, the master's hash |
+
+Both are faststart MP4s (the index first, so playback starts before the download ends) with a keyframe
+every 2 seconds, no audio. `H264_CRF`, `AV1_CRF` and `AV1_PRESET` change the settings. Measured on
+`readme-ask` (20.9 s): H.264 1.4 MB at VMAF 96.5, AV1 1.1 MB at 97.2, against the master; UI text
+looked the same in both. A plain MP4 suits clips this short; HLS or DASH would add nothing but files,
+and WebM/VP9 reaches no browser that lacks both AV1 and H.264.
+
+On a page:
+
+```html
+<video autoplay muted loop playsinline preload="metadata" width="1920" height="1080" poster="…jpg">
+  <source src="…av1.mp4" type='video/mp4; codecs="av01.0.08M.08"'>
+  <source src="…h264.mp4" type='video/mp4; codecs="avc1.640029"'>
+</video>
+```
+
+The `codecs` part matters: without it a browser that plays MP4 but not AV1 picks the first source and
+fails. A GitHub README cannot play a video from another host, so it gets the animated WebP instead.
+
+## Publishing
+
+The videos are served from Cloudflare R2 at `https://store.query.mt`, never from git.
+
+```bash
+demos/publish.sh readme-ask             # one clip
+demos/publish.sh --all                  # every clip that has a master
+demos/publish.sh --dry-run readme-ask   # show what would be uploaded
+```
+
+Per clip, `publish.sh`:
+
+1. runs `web.sh` again if the encodes are missing or were made from another master;
+2. uploads the AV1, the H.264, the poster and `target/demos/<clip>.webp` (if there is one; one older
+   than the master stops the script) as `demos/<clip>/<clip>.<hash>.<ext>`, where `<hash>` is the start
+   of the file's SHA-256. These are `Cache-Control: public, max-age=31536000, immutable`. A name that is
+   already in the bucket is not uploaded again, and nothing is ever overwritten or deleted, so old
+   links keep working;
+3. replaces the clip's entry in `demos/manifest.json` (5 minutes' cache; a local copy is left in
+   `target/demos/web/manifest.json`) and prints the `<video>` and Markdown snippets.
+
+`manifest.json` lists, per clip: `title`, `width`, `height`, `duration`, `poster`, `sources` (`src`,
+`type`, `bytes`, AV1 first), `webp` (`src`, `bytes`, or `null`), the `commit` it was made from (`-dirty` when `demos/` or
+`crates/querymt-gpui` had changes) and when it was `published`. The website reads it at build time.
+Two publishes at once can lose one's manifest entries; run it again.
+
+The bucket only grows: old hashes stay. The free tier holds 10 GB, several hundred clips at about
+4 MB each (AV1, H.264, poster and WebP).
+
+### One-time setup
+
+The script holds no secrets; the credentials live in your rclone config, outside the repository.
+
+1. Cloudflare dashboard (the account with the `query.mt` zone), R2: create the bucket `querymt`
+   (Standard storage).
+2. The bucket's Settings, Custom Domains: connect `store.query.mt`. Cloudflare adds the DNS record and
+   certificate, and serves it through its cache. Leave the `r2.dev` URL off: it is rate limited and
+   not cached.
+3. R2, Manage API tokens: create a token with Object Read & Write on `querymt` only. Note the access
+   key ID, the secret and the account's S3 endpoint.
+4. Add the remote to `~/.config/rclone/rclone.conf`:
+
+   ```ini
+   [querymt]
+   type = s3
+   provider = Cloudflare
+   access_key_id = <access key ID>
+   secret_access_key = <secret>
+   endpoint = https://<account ID>.r2.cloudflarestorage.com
+   acl = private
+   no_check_bucket = true
+   ```
+
+   `QMT_STORE_REMOTE` (default `querymt:querymt`, remote and bucket) and `QMT_STORE_URL` (default
+   `https://store.query.mt`) point the script elsewhere.
+5. Optional: Caching, Tiered Cache, Smart Tiered Caching (free) sends fewer cache misses to R2.
+
+Check a published file:
+
+```bash
+url=https://store.query.mt/demos/<clip>/<file>
+curl -sI "$url" | grep -iE 'content-type|cache-control|cf-cache-status'   # run twice: HIT
+curl -s -o /dev/null -w '%{http_code}\n' -r 0-1023 "$url"                  # 206: seeking works
+```
 
 ## Where things go
 
@@ -92,10 +200,13 @@ explains the clip.
 | `demos/shared/hyperframes.json` | project settings, copied into every generated project |
 | `target/film/<clip>/` | footage and timing file from the film harness (`QMT_FILM_OUT` changes the base) |
 | `target/demos/<clip>/` | the generated HyperFrames project |
-| `target/demos/<clip>.mp4` | the finished video |
-| `target/demos/<clip>.gif` | the GIF, from `demos/gif.sh` |
+| `target/demos/<clip>.mp4` | the master, from `demos/film.sh` |
+| `target/demos/<clip>.webp` | the animated WebP, from `demos/webp.sh` |
+| `target/demos/web/<clip>/` | the streaming encodes and poster, from `demos/web.sh` |
+| `target/demos/web/manifest.json` | the last manifest `demos/publish.sh` uploaded |
+| `https://store.query.mt/demos/` | the published files and `manifest.json` |
 
-Everything generated is under `target/`; nothing is committed except the sources in `demos/`.
+Everything generated is under `target/` or in the store; nothing is committed except the sources in `demos/`.
 
 ## Adding a clip
 
@@ -125,7 +236,7 @@ Set in `clip.json`; any left out use the default.
 | `accent` | color | `#f97316` | click ring, card rule, callout outline and label, and the `accent` background |
 | `motion` | `spring` or `classic` | `spring` | `spring`: the camera trails its target on a critically damped spring, the cursor follows arcs that slow into the target, and the `cam@` shots are played. `classic`: the older eased tweens |
 | `frame` | number | `0.8` | the window's size as a fraction of the stage (0.5 to 1) |
-| `drift` | boolean | `true` | play the `drift@` camera shots; `false` holds the view instead (for a GIF) |
+| `drift` | boolean | `true` | play the `drift@` camera shots; `false` holds the view instead (for an animated image) |
 | `keycaps` | boolean | `true` | show the keys of a `press` step as key caps (`cmd-enter` is ⌘ ↵) in a tray at the bottom of the frame |
 | `annotations` | boolean | `true` | draw `spot` and `call` marks (below) |
 
@@ -162,8 +273,8 @@ six moves lost its viewers. What works, as in `readme-ask`:
   the Start page's prompt, the session's turn and the diff panel alike. The page then changes under a
   camera that is still, and it reads as the app changing.
 - Two moves are enough for most clips: in almost at once (the whole window needs only an instant, and a
-  wait before anything happens loses the viewer), and out at the end, where the clip began, so a GIF
-  loops without a jump.
+  wait before anything happens loses the viewer), and out at the end, where the clip began, so an animated
+  image loops without a jump.
 - Never move the camera while the app is changing its layout.
 - Keep moves short: about 1 s in and under 1 s out. A slow pull back reads as the clip stalling.
 - Let the cursor point. Send with the button rather than Enter, so the cause of a page change is seen.

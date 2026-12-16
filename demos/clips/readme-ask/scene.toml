@@ -4,7 +4,7 @@
 # and runs the test (scripted `notify` steps), a short reply streams in, and the
 # turn's diff pill opens the changes beside the chat. Only the agent's side is
 # scripted; the app is real. Rendered without the title and end cards and
-# turned into a GIF (`demos/gif.sh readme-ask`).
+# turned into an animated WebP (`demos/webp.sh readme-ask`).
 #
 # The camera makes two moves in the whole clip: in, and out again. The one
 # framing between them (1.55x on the top of the main column, the sidebar just

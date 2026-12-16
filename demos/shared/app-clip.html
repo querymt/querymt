@@ -30,7 +30,7 @@
     {"id":"background","type":"string","label":"Background: dark, light or accent","default":"dark"},
     {"id":"motion","type":"string","label":"Camera and cursor: spring or classic","default":"spring"},
     {"id":"frame","type":"number","label":"Window size as a fraction of the stage (0.5 to 1)","default":0.8},
-    {"id":"drift","type":"boolean","label":"Play the drift@ camera shots (slow moves a GIF can do without)","default":true},
+    {"id":"drift","type":"boolean","label":"Play the drift@ camera shots (slow moves an animated image can do without)","default":true},
     {"id":"keycaps","type":"boolean","label":"Key caps on press steps","default":true},
     {"id":"annotations","type":"boolean","label":"Spotlight and callout marks","default":true},
     {"id":"accent","type":"color","label":"Accent","default":"#f97316"}
@@ -475,7 +475,7 @@
       // "cam@1.6/3:note" frames the target at 1.6x, taking 3 s to get there
       // (default 1 s); the text after the colon is only a note for the author.
       // "drift@1.7/5" is the same shot, marked as one the clip can do without:
-      // `drift: false` skips it (the view holds), which a GIF needs.
+      // `drift: false` skips it (the view holds), which an animated image needs.
       function markKind(name) {
         var c = /^(cam|drift)@([0-9.]+)(?:\/([0-9.]+))?(?::.*)?$/.exec(name || "");
         if (c) {
@@ -814,7 +814,7 @@
         var shots = spring ? camShots(film) : [];
         var director = shots.length > 0;
         // Without drift the view holds where a `drift@` shot would have moved it:
-        // every frame of a drift differs from the last, which a GIF pays for in size.
+        // every frame of a drift differs from the last, which an animated image pays for in size.
         if (vars.drift === false) {
           shots = shots.filter(function (sh) {
             return !sh.drift;
