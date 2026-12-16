@@ -819,6 +819,14 @@ impl QmtApp {
         // A session still waiting from a link or history travel must not
         // replace this one when it is listed later.
         self.abandon_pending_open();
+        // A confirmation asked from another session is not for this one
+        // (a fork being created finishes on its own).
+        if self.main_key(cx).as_ref() != Some(&target.key) {
+            self.confirm_undo = None;
+            if self.fork.as_ref().is_some_and(|d| !d.pending) {
+                self.fork = None;
+            }
+        }
         self.pane.update(cx, |pane, cx| pane.open(target, cx));
         self.page = Page::Session;
         cx.notify();
@@ -892,8 +900,10 @@ impl QmtApp {
                 self.open_preview(images, index, window, cx)
             }
             SessionPaneEvent::ConfirmUndo(message_id) => {
-                self.confirm_undo = Some(message_id);
-                cx.notify();
+                if let Some(key) = self.main_key(cx) {
+                    self.confirm_undo = Some((key, message_id));
+                    cx.notify();
+                }
             }
             SessionPaneEvent::Worktree(action) => self.open_worktree_dialog(action, window, cx),
             SessionPaneEvent::DebugEvents { agent, session } => {

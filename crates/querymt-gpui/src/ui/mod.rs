@@ -268,8 +268,9 @@ pub struct QmtApp {
     settings: settings::SettingsUi,
     /// Appearance > Text: open family menu, its search, the size inputs.
     text: text_settings::TextUi,
-    /// Workspace undo awaiting confirmation: user turn to go back to.
-    confirm_undo: Option<String>,
+    /// Workspace undo awaiting confirmation: the session asked from and the
+    /// user turn to go back to.
+    confirm_undo: Option<(crate::session::open::SessionKey, String)>,
     /// Fork from a reply awaiting confirmation, or being created.
     fork: Option<fork::ForkDialog>,
     /// New worktree session / worktree handoff dialog.

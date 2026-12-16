@@ -743,6 +743,7 @@ fn every_window_kind_refused(cx: &mut TestAppContext) {
                 resume: h.state.resume(now),
                 cancelled: false,
                 reopen: false,
+                expired: false,
             });
             h.panel_opened(refused("refused"), cx);
         })
@@ -793,6 +794,7 @@ fn panel_closed_before_the_host_listens(cx: &mut TestAppContext) {
                 resume: resume_with_draft("half typed"),
                 cancelled: false,
                 reopen: false,
+                expired: false,
             });
             h.panel_opened(Ok((window, view)), cx);
         })
@@ -834,7 +836,11 @@ fn hand_off_leaves_a_replacement_panel_open(cx: &mut TestAppContext) {
     let (window, panel) = rig.open_panel(cx);
     type_draft(cx, window, &panel, "my own draft");
     // The asking panel is some other, already closed one.
-    let other = rig.app.entity_id();
+    let other = super::HandoffFrom {
+        panel: rig.app.entity_id(),
+        session: None,
+        draft: "my own draft".into(),
+    };
     cx.update(|cx| {
         rig.host.update(cx, |h, cx| {
             h.open_in_main(session_ref("a", "Session A"), None, Some(other), cx)
@@ -873,6 +879,7 @@ fn show_after_expiry_does_not_reuse_the_stale_opening(cx: &mut TestAppContext) {
                 resume: resume_with_draft("stale"),
                 cancelled: true,
                 reopen: false,
+                expired: false,
             });
         })
     });
@@ -892,6 +899,96 @@ fn show_after_expiry_does_not_reuse_the_stale_opening(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let (_, panel) = rig.panel(cx).expect("a fresh panel opened");
     assert_eq!(draft(cx, &panel), "");
+}
+
+/// The release timer fires while a cancelled opening is still on its way,
+/// clearing the state before the next `show`: that `show` must not take the
+/// opening back, whose window still holds the expired session and draft.
+#[gpui_kit::test]
+fn release_timer_while_opening_keeps_the_stale_window_out(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    // The window the opening will yield, built from the old draft.
+    let opening = cx.update(|cx| {
+        super::panel::open_window(rig.store.clone(), resume_with_draft("stale"), None, cx)
+    });
+    cx.run_until_parked();
+    let (stale, view) = crate::ui::test_window::ready(opening).expect("the panel window opened");
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.opening_panel = Some(super::PanelOpening {
+                _task: gpui_kit::Task::ready(()),
+                resume: resume_with_draft("stale"),
+                cancelled: false,
+                reopen: false,
+                expired: false,
+            });
+            // Hidden while opening: the draft goes back to the state and the
+            // release timer starts.
+            h.hide(cx);
+        })
+    });
+    assert_eq!(
+        rig.host.read_with(cx, |h, _| h.state().draft.clone()),
+        "stale"
+    );
+
+    cx.executor().advance_clock(RELEASE_AFTER);
+    cx.run_until_parked();
+    rig.host.read_with(cx, |h, _| {
+        assert_eq!(h.state().draft, "", "the timer released the draft");
+        assert!(h.state().hidden_at.is_none());
+    });
+
+    cx.update(|cx| rig.host.update(cx, |h, cx| h.show(cx)));
+    rig.host.read_with(cx, |h, _| {
+        let opening = h.opening_panel.as_ref().expect("still opening");
+        assert!(opening.cancelled && opening.reopen, "not taken back");
+    });
+
+    // The stale opening completes: its window closes, a fresh panel opens.
+    cx.update(|cx| {
+        rig.host
+            .update(cx, |h, cx| h.panel_opened(Ok((stale, view)), cx))
+    });
+    cx.run_until_parked();
+    let (window, panel) = rig.panel(cx).expect("a fresh panel opened");
+    assert_ne!(window, stale, "the stale window is not the panel");
+    assert_eq!(draft(cx, &panel), "");
+    assert_eq!(pane_key(cx, &panel), None);
+    assert_eq!(cx.windows().len(), 2, "the main window and the fresh panel");
+}
+
+/// Work done in the panel while the main window reopens for its hand-off is
+/// kept: the panel no longer shows what it asked with, so it is not cleared.
+#[gpui_kit::test]
+fn hand_off_keeps_a_draft_typed_while_main_reopens(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let a = summary("a", "Session A", "idle", "2");
+    rig.summaries(cx, vec![a.clone()]);
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &a);
+    cx.update_window(rig.main, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(rig.panel(cx).is_some());
+
+    cx.update(|cx| panel.update(cx, |p, cx| p.open_in_main(None, cx)));
+    assert!(rig.host.read_with(cx, |h, _| h.opening_main.is_some()));
+    // Typed before the main window is ready.
+    type_draft(cx, window, &panel, "typed meanwhile");
+    cx.run_until_parked();
+
+    let app = rig
+        .host
+        .read_with(cx, |h, _| h.main_app_for_test())
+        .expect("main app");
+    let shown = app.read_with(cx, |app, cx| app.main_key(cx));
+    assert_eq!(shown.map(|k| k.session.to_string()).as_deref(), Some("a"));
+    // Open, or dismissed by the focus moving to the main window: either way
+    // the draft and the session are still there.
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(draft(cx, &panel), "typed meanwhile");
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("a"));
 }
 
 /// An error such as the desktop gives for a refused window.

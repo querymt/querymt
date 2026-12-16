@@ -380,7 +380,7 @@ impl QmtApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(message_id) = self.confirm_undo.clone() {
+        if let Some((_, message_id)) = self.confirm_undo.clone() {
             let affected = self
                 .main_view(cx)
                 .and_then(|v| v.undo_affected_turns(&message_id))
@@ -419,7 +419,11 @@ impl QmtApp {
                                     .danger()
                                     .label("Undo changes")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(message_id) = this.confirm_undo.take() {
+                                        // Only on the session it was asked
+                                        // from: the turn is one of its own.
+                                        if let Some((key, message_id)) = this.confirm_undo.take()
+                                            && this.main_key(cx).as_ref() == Some(&key)
+                                        {
                                             this.pane.update(cx, |pane, cx| {
                                                 pane.undo_to(message_id, cx)
                                             });

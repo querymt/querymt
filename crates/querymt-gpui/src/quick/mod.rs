@@ -170,12 +170,45 @@ struct PanelOpening {
     /// builds still holds the expired session and draft, so it stays
     /// cancelled and a fresh opening starts once it resolves.
     reopen: bool,
+    /// The resume this opening was built with was released while it was
+    /// cancelled: it is never taken back, even once the state no longer
+    /// remembers the expiry.
+    expired: bool,
 }
 
 impl PanelOpening {
     /// The panel will be shown once this opening (or its replacement) resolves.
     fn showing(&self) -> bool {
         !self.cancelled || self.reopen
+    }
+}
+
+/// The panel that asked to hand its session to the main window, as it was
+/// when it asked. The hand-off closes it only if it still shows that: work
+/// done in it while the main window was reopening is not thrown away.
+pub(crate) struct HandoffFrom {
+    pub(crate) panel: EntityId,
+    pub(crate) session: Option<EntityId>,
+    pub(crate) draft: String,
+}
+
+impl HandoffFrom {
+    fn of(view: &Entity<QuickPanel>, cx: &App) -> Self {
+        let kept = view.read(cx).kept(cx);
+        Self {
+            panel: view.entity_id(),
+            session: kept.session.map(|s| s.entity_id()),
+            draft: kept.draft,
+        }
+    }
+
+    /// `view` is the asking panel and still shows what it asked with.
+    fn matches(&self, view: &Entity<QuickPanel>, cx: &App) -> bool {
+        if view.entity_id() != self.panel {
+            return false;
+        }
+        let kept = view.read(cx).kept(cx);
+        kept.session.map(|s| s.entity_id()) == self.session && kept.draft == self.draft
     }
 }
 
@@ -485,6 +518,9 @@ impl QuickHost {
             if opening.cancelled {
                 self.release = None;
                 if self.state.release_if_due(now) {
+                    opening.expired = true;
+                }
+                if opening.expired {
                     // The window on its way holds the expired session and
                     // draft: let it close, then open a fresh one.
                     opening.reopen = true;
@@ -513,6 +549,7 @@ impl QuickHost {
             resume,
             cancelled: false,
             reopen: false,
+            expired: false,
         });
     }
 
@@ -662,7 +699,8 @@ impl QuickHost {
                 cx.notify();
             }
             QuickPanelEvent::OpenInMain { target, then } => {
-                self.open_in_main(target.clone(), then.clone(), Some(view.entity_id()), cx);
+                let from = HandoffFrom::of(&view, cx);
+                self.open_in_main(target.clone(), then.clone(), Some(from), cx);
             }
         }
     }
@@ -670,13 +708,14 @@ impl QuickHost {
     /// Show `target` in the main window (reopening it when closed), bring it
     /// to the front and close the panel (design D7). `then` is an app-level
     /// request of the panel's pane (a fork, an undo) the main window takes up.
-    /// `from` is the panel that asked: only that panel is closed, so a panel
-    /// opened while the main window was reopening is left as it is.
+    /// `from` is the panel that asked: only that panel is closed, and only
+    /// while it shows what it asked with, so a panel opened or worked in
+    /// while the main window was reopening is left as it is.
     pub(crate) fn open_in_main(
         &mut self,
         target: SessionRef,
         then: Option<SessionPaneEvent>,
-        from: Option<EntityId>,
+        from: Option<HandoffFrom>,
         cx: &mut Context<Self>,
     ) {
         self.with_main(
@@ -692,7 +731,9 @@ impl QuickHost {
                 let _ = window.update(cx, |_, window, _| window.activate_window());
                 cx.activate(true);
                 if let Some(open) = &host.panel
-                    && from == Some(open.view.entity_id())
+                    && from
+                        .as_ref()
+                        .is_some_and(|from| from.matches(&open.view, cx))
                 {
                     let view = open.view.clone();
                     let _ = open.window.update(cx, |_, window, cx| {
@@ -711,6 +752,13 @@ impl QuickHost {
             let _ = this.update(cx, |host, cx| {
                 let now = cx.background_executor().now();
                 if host.state.release_if_due(now) {
+                    // A cancelled opening still on its way holds what was
+                    // just released: it must not be taken back.
+                    if let Some(opening) = &mut host.opening_panel
+                        && opening.cancelled
+                    {
+                        opening.expired = true;
+                    }
                     cx.notify();
                 }
             });

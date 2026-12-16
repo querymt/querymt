@@ -9,10 +9,13 @@ use gpui_kit::*;
 use super::agents::modal_scrim;
 use super::{QmtApp, kit};
 use crate::session::ForkTarget;
+use crate::session::open::SessionKey;
 use crate::theme::palette;
 
 /// The fork confirmation: what the fork keeps, and its progress.
 pub(super) struct ForkDialog {
+    /// The session forked: the one shown when the fork was asked for.
+    pub(super) key: SessionKey,
     pub(super) target: ForkTarget,
     /// Title of the source session, for the description.
     source: String,
@@ -41,6 +44,7 @@ impl QmtApp {
             return;
         };
         self.fork = Some(ForkDialog {
+            key: skey,
             target,
             source: view.title.clone(),
             pending: false,
@@ -52,12 +56,12 @@ impl QmtApp {
     /// Create the fork; the store opens it, then the dialog closes. A
     /// failure stays in the dialog.
     pub(super) fn confirm_fork(&mut self, cx: &mut Context<Self>) {
-        let Some(skey) = self.main_key(cx) else {
-            return;
-        };
         let Some(dialog) = self.fork.as_mut().filter(|d| !d.pending) else {
             return;
         };
+        // The message belongs to the session the fork was asked from, not
+        // necessarily the one shown now.
+        let skey = dialog.key.clone();
         let message_id = dialog.target.message_id.clone();
         let Some(task) = self
             .store
@@ -312,6 +316,60 @@ mod tests {
             assert_eq!(fork.fork_origin.as_deref(), Some("user"));
             assert!(!store.fork_pending(&crate::session::open::SessionKey::new("test-agent", "s")));
         });
+    }
+
+    /// A fork or undo asked from session `s` (as a quick panel hand-off
+    /// does) is dropped when another session is shown before it is
+    /// confirmed: its message belongs to `s`, not to the new session.
+    #[gpui_kit::test]
+    fn confirmations_do_not_survive_a_session_change(cx: &mut gpui_kit::TestAppContext) {
+        use crate::session::open::{SessionKey, SessionRef};
+        use crate::ui::session_pane::SessionPaneEvent;
+        use gpui_kit::AppContext as _;
+        let h = harness(cx);
+        cx.update_window(h.handle, |_, window, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                app.request_fork(1, cx);
+                app.apply_pane_event(SessionPaneEvent::ConfirmUndo("u1".into()), window, cx);
+                let dialog = app.fork.as_ref().expect("fork dialog");
+                assert_eq!(dialog.key, SessionKey::new("test-agent", "s"));
+                assert_eq!(
+                    app.confirm_undo.as_ref().map(|(k, _)| k.clone()),
+                    Some(SessionKey::new("test-agent", "s"))
+                );
+                // Showing the same session again keeps them.
+                app.show_session(
+                    SessionRef {
+                        key: SessionKey::new("test-agent", "s"),
+                        cwd: "/w".into(),
+                        title: "Source".into(),
+                    },
+                    cx,
+                );
+                assert!(app.fork.is_some() && app.confirm_undo.is_some());
+                // Another session: both are dropped.
+                app.show_session(
+                    SessionRef {
+                        key: SessionKey::new("test-agent", "b"),
+                        cwd: "/w".into(),
+                        title: "Other".into(),
+                    },
+                    cx,
+                );
+                assert!(app.fork.is_none(), "the fork dialog is dropped");
+                assert!(app.confirm_undo.is_none(), "the undo is dropped");
+                // Confirming afterwards forks nothing.
+                app.confirm_fork(cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let forks: Vec<Value> = std::iter::from_fn(|| h.requests.try_recv().ok())
+            .map(|text| serde_json::from_str(&text).unwrap())
+            .filter(|r: &Value| r["method"] == "session/fork")
+            .collect();
+        assert!(forks.is_empty(), "no fork was sent: {forks:?}");
     }
 
     #[gpui_kit::test]
