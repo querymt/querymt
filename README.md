@@ -1,8 +1,5 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="crates/querymt-gpui/assets/brand/querymt-stencil-dark.svg">
-    <img alt="" src="crates/querymt-gpui/assets/brand/querymt-stencil.svg" width="56" height="56">
-  </picture><br>
+  <img alt="" src="crates/querymt-gpui/packaging/icons/128x128@2x.png" width="56" height="56"><br>
   QueryMT
 </h1>
 
